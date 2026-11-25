@@ -4,6 +4,9 @@
 // order), dates and instants by time (their text forms are fixed width, so the same order), false
 // before true, and nulls last whichever the direction.
 
+import type { CompiledBaseField } from "@fluxvita/saveslot-contract-core";
+import { column } from "../store/layout.ts";
+import type { QueryPlan } from "./params.ts";
 import type { KeySpec } from "./rows.ts";
 import type { Params } from "./select.ts";
 
@@ -77,4 +80,50 @@ export function afterKeysSql(
     alternatives.push(`(${[...equal, later].join(" AND ")})`);
   }
   return alternatives.length === 0 ? "FALSE" : `(${alternatives.join(" OR ")})`;
+}
+
+/** The SQL type a field's column orders as (03-data-model/11-restricted-sql.md «类型»). */
+export function sqlKeyType(f: CompiledBaseField): SqlKeyType {
+  switch (f.type) {
+    case "integer":
+    case "decimal":
+    case "quantity":
+      return "numeric";
+    case "boolean":
+      return "boolean";
+    case "date":
+      return "date";
+    case "zoned_datetime":
+      return "timestamptz"; // the instant column: zoned date-times order by instant
+    default:
+      return "text";
+  }
+}
+
+/**
+ * A query's keys over its business table, as `keySpecs` / `rowKeys` (./rows.ts) give them: the
+ * order asked for, then the default order (04-contract «默认排序»): an event table's time
+ * descending and its row ID; a state table's entity ID and `valid_from`. Not for timeless tables,
+ * whose default order is by `ver`, not a column there.
+ */
+export function queryKeys(plan: QueryPlan, specs: readonly KeySpec[]): SqlKey[] {
+  const t = plan.table;
+  const asked = plan.order.map((o) => ({ expr: column(o.field), type: sqlKeyType(o.field) }));
+  let defaults: { expr: string; type: SqlKeyType }[];
+  if (plan.kind === "state" && t.time.type === "state")
+    defaults = [
+      { expr: "entity_id", type: "text" },
+      { expr: "valid_from", type: t.time.granularity === "date" ? "date" : "timestamptz" },
+    ];
+  else if (plan.kind === "event" && t.time.type === "event") {
+    const id = t.time.field;
+    const f = t.fields.find((x) => x.id === id) as CompiledBaseField;
+    defaults = [
+      { expr: column(f), type: sqlKeyType(f) },
+      { expr: "row_id", type: "text" },
+    ];
+  } else throw new TypeError(`no SQL keys for a ${plan.kind} table`);
+  const all = [...asked, ...defaults];
+  if (all.length !== specs.length) throw new TypeError("the keys and their specs disagree");
+  return all.map((k, i) => ({ ...k, spec: specs[i] as KeySpec }));
 }
