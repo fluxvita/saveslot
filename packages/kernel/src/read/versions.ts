@@ -94,13 +94,20 @@ export async function changedSince(
 }
 
 /**
- * Whether, after operation `x`, a schema switch or a deletion was carried out (in any slot): the
- * business and version tables may then hold what the cells after `x` alone do not say.
+ * Whether, after operation `x`, a schema switch or any step of a deletion (confirmed, cancelled,
+ * carried out; 09-event-format §4) happened, in any slot: what a reader can read may then differ
+ * from what the cells after `x` alone say. A confirmed deletion already hides the blocks it lists
+ * from every reader, a cancelled one gives them back. Wider than the slot read, on purpose: one
+ * statement, no slot to resolve; a later page it sends to the whole read is the same page.
+ *
+ * Not here: a restore or an import. Either changes the restore count, and a position from before
+ * it is refused when decoded (`handle_expired`, `restored`), before any page is read.
  */
 export async function switchedOrDeletedSince(tx: ReadTx, x: number): Promise<boolean> {
   const r = await tx.query<{ one: unknown }>(
     `SELECT 1 AS one FROM events WHERE op > $1
-       AND type IN ('schema.switched', 'deletion.executed') LIMIT 1`,
+       AND type IN ('schema.switched', 'deletion.confirmed', 'deletion.cancelled',
+                    'deletion.executed') LIMIT 1`,
     [x],
   );
   return r.rows.length > 0;

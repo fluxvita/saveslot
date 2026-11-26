@@ -282,7 +282,8 @@ export const changedLimit = (limit: number): number => Math.max(1000, 20 * limit
  * The total is the first page's, from the position; a position without one counts A and B.
  *
  * Undefined, for the whole read: timeless tables; state tables over an interval with an order
- * asked for; a schema switch or deletion carried out since X; more than `changedLimit` rows in C.
+ * asked for; a schema switch or a step of a deletion since X (`switchedOrDeletedSince`); more
+ * than `changedLimit` rows in C.
  */
 async function queryRowsLater(
   tx: ReadTx,

@@ -5,9 +5,9 @@
 // business table read with LIMIT and without the rows changed since the first page, or, where a
 // later page cannot be pushed down, the version table read whole.
 //
-// Not here: a deletion carried out between pages. 0.1.0 has no privacy deletion; the check that
-// sends a later page to the whole read after one is the same statement as after a schema switch,
-// which is here.
+// A deletion between pages cannot be made through the operations in 0.1.0 (no privacy deletion):
+// its events are appended here as stand-ins, only for the check that sends a later page to the
+// whole read after one.
 
 import {
   createOpsContext,
@@ -453,6 +453,27 @@ describe("a later page pushed down", () => {
         expect({ n, path: paths[0] }).toEqual({ n, path: expected });
         expect(out.flatMap(ids)).toHaveLength(8);
       }
+    },
+    T,
+  );
+
+  it.each(["deletion.confirmed", "deletion.cancelled", "deletion.executed"])(
+    "is the whole read after a %s since the first page",
+    async (type) => {
+      const { out, paths } = await pages({ table: "spend", limit: 3 }, async (i) => {
+        if (i !== 0) return;
+        // A stand-in event of the type, the latest operation: nothing reads it but that check.
+        await s.store.write((tx) =>
+          tx.query(
+            `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+             SELECT max(seq) + 1, '{}', 'h', $1, 'system', '2026-11-15T03:59:00.000Z', max(op) + 1
+             FROM events`,
+            [type],
+          ),
+        );
+      });
+      expect(paths).toEqual(["whole", "whole"]);
+      expect(out.flatMap(ids)).toHaveLength(8);
     },
     T,
   );
