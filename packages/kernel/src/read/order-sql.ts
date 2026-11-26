@@ -7,8 +7,19 @@
 import type { CompiledBaseField } from "@fluxvita/saveslot-contract-core";
 import { column } from "../store/layout.ts";
 import type { QueryPlan } from "./params.ts";
-import type { KeySpec } from "./rows.ts";
-import type { Params } from "./select.ts";
+
+/** How `cmpKeys` (./rows.ts) compares a key. Defined here, the module ./rows.ts and ./select.ts both use. */
+export type KeyType = "number" | "text" | "plain" | "boolean" | "count";
+
+export interface KeySpec {
+  readonly type: KeyType;
+  readonly dir: "asc" | "desc";
+}
+
+/** Where a statement's parameters go (./select.ts `Params`): each added, its placeholder back. */
+export interface Params {
+  add(v: string | number | boolean | null, cast?: string): string;
+}
 
 /** The SQL type a key's column is compared as. */
 export type SqlKeyType = "numeric" | "bigint" | "text" | "date" | "timestamptz" | "boolean";

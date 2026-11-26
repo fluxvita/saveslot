@@ -897,7 +897,7 @@ describe("query's two paths and its pages", () => {
                 ...(p.full as object),
               });
             });
-            const first = (pages[0]?.full as { result: { total: number } }).result;
+            const first = (pages[0] as { full: { result: { total: number } } }).full.result;
             const pushable =
               params["table"] === "spend" ||
               (params["valid_during"] === undefined &&
