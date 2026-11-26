@@ -227,6 +227,43 @@ describe("a later page pushed down", () => {
     T,
   );
 
+  it.each(["asc", "desc"] as const)(
+    "breaks ties on a key asked for by the default keys on later pages, rows changed between them (%s)",
+    async (dir) => {
+      // Five more rows share a note, three of them a day too: ordered by the note, the default
+      // keys (the time, then the row ID) order them, and pages of two cut through the three, so
+      // that the last keys and the next row are equal on every key but the row ID. One of the
+      // others changes between pages (read as of the first page, from the version table), and
+      // one more with that note is inserted.
+      const same: string[] = [];
+      for (const day of [5, 5, 5, 3, 3])
+        same.push(
+          (
+            await w([
+              { intent: "insert", table: "spend", set: { date: `2026-11-0${day}`, note: "same" } },
+            ])
+          ).ops[0].target.row,
+        );
+      const params = { table: "spend", order: [{ field: "note", dir }], limit: 2 };
+      const whole = await both({ ...params, limit: 200 });
+      const { out, paths } = await pages(params, async (i) => {
+        if (i === 0) {
+          await w([{ intent: "update", table: "spend", row: same[4], set: { pieces: 9 } }]);
+          await w([
+            { intent: "insert", table: "spend", set: { date: "2026-11-04", note: "same" } },
+          ]);
+        }
+      });
+      expect(paths.every((p) => p === "pushed")).toBe(true);
+      expect(out.flatMap(ids)).toEqual(ids(whole.full));
+      // The tied rows in the default keys' order: the later time first, then by row ID.
+      const tied = out.flatMap(ids).filter((x) => same.includes(x as string));
+      const byDay = (d: number) => same.filter((_, k) => [5, 5, 5, 3, 3][k] === d).sort();
+      expect(tied).toEqual([...byDay(5), ...byDay(3)]);
+    },
+    T,
+  );
+
   it(
     "keeps a row whose time is corrected across the last keys between pages where it was",
     async () => {
