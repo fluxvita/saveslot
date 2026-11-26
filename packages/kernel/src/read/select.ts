@@ -181,6 +181,27 @@ export class Params {
   }
 }
 
+/** Where a later page narrows the rows the plan selects (./query.ts). */
+export interface Narrowing {
+  /** Rows (entities on state tables) left out: those changed after the first page's operation. */
+  readonly exclude?: readonly string[];
+  /** State tables: entities from this one on, by code point. */
+  readonly entityFrom?: string;
+}
+
+/** The conditions of a narrowing, on the row or entity ID. */
+function narrowingSql(plan: QueryPlan, n: Narrowing | undefined, p: Params): string[] {
+  const id = plan.kind === "state" ? "entity_id" : "row_id";
+  return [
+    ...(n?.exclude !== undefined && n.exclude.length > 0
+      ? [`NOT (${id} = ANY(${p.add([...n.exclude] as never, "::text[]")}))`]
+      : []),
+    ...(n?.entityFrom !== undefined
+      ? [`${id} COLLATE "C" >= ${p.add(n.entityFrom)} COLLATE "C"`]
+      : []),
+  ];
+}
+
 /** The SQL type a point of the table's business time is cast to. */
 const pointCast = (plan: QueryPlan): string =>
   plan.table.time.type === "state"
@@ -299,8 +320,8 @@ export async function selectRows(tx: ReadTx, plan: QueryPlan): Promise<SelectedR
 
 /**
  * The first `limit` rows the plan selects in the order of `keys` (./order-sql.ts), after the keys
- * `after` when given: a first page pushed down to SQL where each selected row is a row shown, or
- * a batch of a state table's segments read in order over an interval.
+ * `after` when given, narrowed when asked: a page pushed down to SQL where each selected row is a
+ * row shown, or a batch of a state table's segments read in order over an interval.
  */
 export async function selectFirst(
   tx: ReadTx,
@@ -308,12 +329,14 @@ export async function selectFirst(
   keys: readonly SqlKey[],
   limit: number,
   after?: readonly KeyValue[],
+  narrowing?: Narrowing,
 ): Promise<SelectedRow[]> {
   const p = new Params();
   const { from, where, cols } = selection(plan, p);
   const all = [
     ...(where !== "" ? [where] : []),
     ...(after !== undefined ? [afterKeysSql(keys, after, p)] : []),
+    ...narrowingSql(plan, narrowing, p),
   ];
   const r = await tx.query<Record<string, unknown>>(
     `SELECT ${cols.join(", ")} FROM ${from}${all.length > 0 ? ` WHERE ${all.join(" AND ")}` : ""}` +
@@ -324,11 +347,16 @@ export async function selectFirst(
 }
 
 /** How many rows the plan selects (rows shown, under the same condition as `selectFirst`). */
-export async function countRows(tx: ReadTx, plan: QueryPlan): Promise<number> {
+export async function countRows(
+  tx: ReadTx,
+  plan: QueryPlan,
+  narrowing?: Narrowing,
+): Promise<number> {
   const p = new Params();
   const { from, where } = selection(plan, p);
+  const all = [...(where !== "" ? [where] : []), ...narrowingSql(plan, narrowing, p)];
   const r = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM ${from}${where !== "" ? ` WHERE ${where}` : ""}`,
+    `SELECT count(*)::text AS n FROM ${from}${all.length > 0 ? ` WHERE ${all.join(" AND ")}` : ""}`,
     p.list,
   );
   return Number(r.rows[0]?.n ?? 0);

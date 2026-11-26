@@ -33,6 +33,7 @@ import {
 import {
   countRows,
   logPosition,
+  type Narrowing,
   premiseFacts,
   restoreCount,
   rowFacts,
@@ -42,7 +43,7 @@ import {
 } from "./select.ts";
 import { resolveTable, visibleSlots } from "./slots.ts";
 import { invalid, type QueryReadResult } from "./types.ts";
-import { rowFactsAsOf, selectRowsAsOf } from "./versions.ts";
+import { changedSince, rowFactsAsOf, selectRowsAsOf, switchedOrDeletedSince } from "./versions.ts";
 
 export type { QueryInput, QueryOutput };
 
@@ -163,35 +164,47 @@ const pageBatch = (limit: number) => 4 * (limit + 1);
 const COUNT_BATCH = 10_000;
 
 /**
+ * The rows shown that a state table's segments over an interval give (./rows.ts `overInterval`),
+ * without marks: marks never change how rows are cut (04-contract §15), so neither which rows
+ * there are nor their keys.
+ */
+function shownOver(plan: QueryPlan, segments: readonly SelectedRow[]): SelectedRow[] {
+  const none = () => undefined;
+  return overInterval(
+    plan,
+    segments.map((r) => ({ r, marks: undefined })),
+    none,
+    none,
+  ).map((x) => x.r);
+}
+
+/** A selected row's keys: those of the row it is shown as (`rowKeys`; not timeless tables). */
+const selectedKeys = (plan: QueryPlan, r: SelectedRow) => rowKeys(plan, { ...r, ver: 0 });
+
+/**
  * A state table's segments over an interval, in the order of entity and `valid_from`, an entity
  * at a time: each entity's segments whole (merging needs them all), with the rows shown they
- * give (./rows.ts `overInterval`, without marks). Read in batches after the last segment read;
- * `take` says, after each entity, whether to go on.
+ * give (`shownOver`). Read in batches after the last segment read, narrowed when asked; `take`
+ * says, after each entity, whether to go on.
  */
 async function eachEntity(
   tx: ReadTx,
   plan: QueryPlan,
   keys: readonly SqlKey[],
   batch: number,
-  take: (segments: SelectedRow[], shown: number) => boolean,
+  take: (segments: SelectedRow[], shown: SelectedRow[]) => boolean,
+  narrowing?: Narrowing,
 ): Promise<void> {
-  const none = () => undefined;
   let pending: SelectedRow[] = [];
   const flush = (): boolean => {
     if (pending.length === 0) return true;
-    const shown = overInterval(
-      plan,
-      pending.map((r) => ({ r, marks: undefined })),
-      none,
-      none,
-    );
-    const go = take(pending, shown.length);
+    const go = take(pending, shownOver(plan, pending));
     pending = [];
     return go;
   };
   let after: KeyValue[] | undefined;
   for (;;) {
-    const rows = await selectFirst(tx, plan, keys, batch, after);
+    const rows = await selectFirst(tx, plan, keys, batch, after, narrowing);
     for (const r of rows) {
       if (pending.length > 0 && (pending[0] as SelectedRow).id !== r.id && !flush()) return;
       pending.push(r);
@@ -220,18 +233,122 @@ async function intervalPage(
   const keys = queryKeys(plan, specs);
   const segments: SelectedRow[] = [];
   let shown = 0;
-  await eachEntity(tx, plan, keys, pageBatch(plan.limit), (s, n) => {
-    if (n > 0) segments.push(...s);
-    shown += n;
+  await eachEntity(tx, plan, keys, pageBatch(plan.limit), (s, rows) => {
+    if (rows.length > 0) segments.push(...s);
+    shown += rows.length;
     return shown <= plan.limit;
   });
   const rows = await shownInOrder(tx, plan, specs, restore, segments, undefined);
+  return {
+    page: rows.slice(0, plan.limit),
+    total: await countOverInterval(tx, plan, keys),
+    more: rows.length > plan.limit,
+  };
+}
+
+/** How many rows a state table over an interval shows: every segment streamed, counting only. */
+async function countOverInterval(
+  tx: ReadTx,
+  plan: QueryPlan,
+  keys: readonly SqlKey[],
+  narrowing?: Narrowing,
+): Promise<number> {
   let total = 0;
-  await eachEntity(tx, plan, keys, COUNT_BATCH, (_, n) => {
-    total += n;
-    return true;
-  });
-  return { page: rows.slice(0, plan.limit), total, more: rows.length > plan.limit };
+  await eachEntity(
+    tx,
+    plan,
+    keys,
+    COUNT_BATCH,
+    (_, rows) => {
+      total += rows.length;
+      return true;
+    },
+    narrowing,
+  );
+  return total;
+}
+
+/** Above this many rows changed since the first page, a later page is the whole read. */
+export const changedLimit = (limit: number): number => Math.max(1000, 20 * limit);
+
+/**
+ * A later page pushed down (table-indexes-format-6 decision, «第 2 页起怎么下推»): the state after
+ * the first page's operation X, after the keys K of the last row given. C is the rows changed
+ * since X (`changedSince`). The others the business table holds as they were after X: A, read in
+ * SQL after K and without C, the page's rows and one more; state tables over an interval an
+ * entity at a time from K's entity, whose earlier rows are left behind by K. C itself, B, is read
+ * as of X (`selectRowsAsOf`), its rows after K kept. The page is the first rows of A and B by
+ * `cmpKeys`, shown from their selected rows with the facts as of X, as the whole read gives them.
+ * The total is the first page's, from the position; a position without one counts A and B.
+ *
+ * Undefined, for the whole read: timeless tables; state tables over an interval with an order
+ * asked for; a schema switch or deletion carried out since X; more than `changedLimit` rows in C.
+ */
+async function queryRowsLater(
+  tx: ReadTx,
+  plan: QueryPlan,
+  specs: readonly KeySpec[],
+  restore: number,
+  position: Position,
+): Promise<PageRows | undefined> {
+  if (plan.kind === "timeless") return undefined;
+  const during = plan.kind === "state" && plan.time.kind === "during";
+  if (during && plan.order.length > 0) return undefined;
+  const x = position.seq;
+  if (await switchedOrDeletedSince(tx, x)) return undefined;
+  const c = await changedSince(tx, plan.table, x, changedLimit(plan.limit));
+  if (c === undefined) return undefined;
+  const k = position.keys;
+  const n = plan.limit;
+  const keys = queryKeys(plan, specs);
+  const afterK = (r: SelectedRow) => cmpKeys(specs, selectedKeys(plan, r), k) > 0;
+  const byKeys = (a: SelectedRow, b: SelectedRow) =>
+    cmpKeys(specs, selectedKeys(plan, a), selectedKeys(plan, b));
+  const bSelected = await selectRowsAsOf(tx, plan, x, c);
+  let chosen: SelectedRow[];
+  let counted: () => Promise<number>;
+  if (!during) {
+    const a = await selectFirst(tx, plan, keys, n + 1, k, { exclude: c });
+    chosen = [...a, ...bSelected.filter(afterK)].sort(byKeys).slice(0, n + 1);
+    counted = async () => (await countRows(tx, plan, { exclude: c })) + bSelected.length;
+  } else {
+    // A, an entity at a time from K's entity; its rows after K, until they give the page and one.
+    const aSegments: SelectedRow[] = [];
+    const aShown: SelectedRow[] = [];
+    await eachEntity(
+      tx,
+      plan,
+      keys,
+      pageBatch(n),
+      (segments, rows) => {
+        const later = rows.filter(afterK);
+        if (later.length > 0) {
+          aSegments.push(...segments);
+          aShown.push(...later);
+        }
+        return aShown.length <= n;
+      },
+      { exclude: c, entityFrom: k[0] as string },
+    );
+    const bShown = shownOver(plan, bSelected);
+    // The entities of the first rows of A and B: their segments whole, to be shown again.
+    const entities = new Set(
+      [...aShown, ...bShown.filter(afterK)]
+        .sort(byKeys)
+        .slice(0, n + 1)
+        .map((r) => r.id),
+    );
+    chosen = [...aSegments, ...bSelected].filter((r) => entities.has(r.id));
+    counted = async () => (await countOverInterval(tx, plan, keys, { exclude: c })) + bShown.length;
+  }
+  const rows = (await shownInOrder(tx, plan, specs, restore, chosen, x)).filter(
+    (r) => cmpKeys(specs, r.keys, k) > 0,
+  );
+  return {
+    page: rows.slice(0, n),
+    total: position.total ?? (await counted()),
+    more: rows.length > n,
+  };
 }
 
 export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOutput> {
@@ -254,18 +371,21 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
           specs,
           restoreCount: restore,
           latest,
+          total: true,
         });
   const plan =
     position === undefined || has(params, "at")
       ? first
       : queryPlan(params, named, { now: position.at as Instant, task: input.task });
   const asOf = position?.seq ?? input.asOf;
-  // A first page of the latest state is pushed down to SQL where it can be; the rest, and what
-  // cannot yet, is the whole read.
+  // A page is pushed down to SQL where it can be: a first page of the latest state, a later page
+  // after its first page's operation. The rest is the whole read.
   const pushed =
-    input.full === true || position !== undefined || asOf !== undefined
+    input.full === true || (position === undefined && asOf !== undefined)
       ? undefined
-      : await queryRowsPushed(tx, plan, specs, restore);
+      : position !== undefined
+        ? await queryRowsLater(tx, plan, specs, restore, position)
+        : await queryRowsPushed(tx, plan, specs, restore);
   const { page, total, more } =
     pushed ?? (await queryRowsFull(tx, plan, specs, restore, position?.keys, asOf));
   const last = page.at(-1);
@@ -300,6 +420,7 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
             at: position?.at ?? plan.at,
             restoreCount: restore,
             keys: last.keys,
+            total,
           }),
         }
       : {}),
