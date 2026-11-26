@@ -494,6 +494,32 @@ const EXAMPLE_CLEARED = [
   true,
 ];
 
+/**
+ * The state tables read at a point a row a page, entities written between pages: later pages read
+ * pushed down at a point, in every run. `marks` with a second entity, so that the point has two.
+ */
+const EXAMPLE_BUDGETS_AT = [
+  EXAMPLE_DATA,
+  [{ table: "budgets", valid_at: "2026-11-05" }, 1],
+  [
+    { kind: "update", i: 0, row: EXAMPLE_DATA.rows[0] },
+    { kind: "update", i: 1, row: EXAMPLE_DATA.rows[1] },
+  ],
+  true,
+];
+const EXAMPLE_MARKS_AT = [
+  {
+    ...EXAMPLE_DATA,
+    marks: [...EXAMPLE_DATA.marks, [{ x: "q", y: null, clear: false, from: 0, len: undefined }]],
+  },
+  [{ table: "marks", valid_at: "2026-11-01" }, 1],
+  [
+    { kind: "update", i: 1, row: EXAMPLE_DATA.rows[0] },
+    { kind: "update", i: 0, row: EXAMPLE_DATA.rows[1] },
+  ],
+  true,
+];
+
 let s: ReusableStore;
 beforeAll(async () => {
   s = await openReusable("saveslot-query-pages-");
@@ -1086,7 +1112,13 @@ describe("query's two paths and its pages", () => {
       {
         numRuns: RUNS,
         ...seeded,
-        examples: [EXAMPLE_PAGES as never, EXAMPLE_GAP as never, EXAMPLE_CLEARED as never],
+        examples: [
+          EXAMPLE_PAGES as never,
+          EXAMPLE_GAP as never,
+          EXAMPLE_CLEARED as never,
+          EXAMPLE_BUDGETS_AT as never,
+          EXAMPLE_MARKS_AT as never,
+        ],
       },
     );
     // The example pages; the random samples mostly do (half have no condition).
@@ -1095,7 +1127,8 @@ describe("query's two paths and its pages", () => {
     expect(pagedEmpty).toBeGreaterThanOrEqual(1);
     if (process.env["JUDGE_STATS"])
       console.log(JSON.stringify({ done, refusedWrites, laterPushed }));
-    // Later pages pushed down, on each table and on a state table over an interval.
+    // Later pages pushed down, on each table and on a state table over an interval: each in
+    // every run (EXAMPLE_PAGES, EXAMPLE_GAP, EXAMPLE_CLEARED, EXAMPLE_BUDGETS_AT, EXAMPLE_MARKS_AT).
     for (const k of ["spend", "budgets", "marks", "budgets during", "marks during"])
       expect({ k, reached: (laterPushed[k] ?? 0) >= 1 }).toEqual({ k, reached: true });
     // Each kind of write between pages took effect in some samples.
