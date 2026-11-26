@@ -272,7 +272,7 @@ async function countOverInterval(
 export const changedLimit = (limit: number): number => Math.max(1000, 20 * limit);
 
 /**
- * A later page pushed down (table-indexes-format-6 decision, «第 2 页起怎么下推»): the state after
+ * A later page pushed down (process/decisions/table-indexes-format-6.md, "第 2 页起怎么下推"): the state after
  * the first page's operation X, after the keys K of the last row given. C is the rows changed
  * since X (`changedSince`). The others the business table holds as they were after X: A, read in
  * SQL after K and without C, the page's rows and one more; state tables over an interval an

@@ -1,5 +1,5 @@
 // `query`'s later pages pushed down (kernel read/query.ts `queryRowsLater`; 04-contract §10 `query`,
-// §15; the decision on storage format 6's indexes, «第 2 页起怎么下推»): the cases query-pages.prop
+// §15; process/decisions/table-indexes-format-6.md, "第 2 页起怎么下推"): the cases query-pages.prop
 // must not leave to chance. Writes fall between the pages; each page is held to the whole read
 // (`full`), result and read recorded, and the path taken is shown by the statements sent: the
 // business table read with LIMIT and without the rows changed since the first page, or, where a
