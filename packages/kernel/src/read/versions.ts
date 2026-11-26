@@ -75,6 +75,9 @@ async function cellsAsOf(
  * The rows (entities on state tables) of table `t` changed after operation `x`: those with a cell
  * opened or closed since (`rec_from > x` or `rec_to > x`). Every other row has the same cells now
  * as then, so the business table holds it as it was after `x`. Undefined when more than `max`.
+ * A write that closes a cell opens one in the same operation, so `rec_to > x` adds no row today:
+ * only a deletion closes cells without opening others, and after one a later page is the whole
+ * read (`switchedOrDeletedSince`). It is kept so that C stays right without that.
  */
 export async function changedSince(
   tx: ReadTx,

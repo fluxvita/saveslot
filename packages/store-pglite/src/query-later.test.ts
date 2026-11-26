@@ -316,6 +316,52 @@ describe("a later page pushed down", () => {
     T,
   );
 
+  it(
+    "streams over an interval from the last keys' entity, not from the first",
+    async () => {
+      const params = { table: "budgets", valid_during: ["2026-11-01", null], limit: 1 };
+      const first = await both(params);
+      const position = first.pushed.result.next_position as string;
+      const { sent } = await both({ ...params, position });
+      // The first statement on the business table starts at the entity of the last keys.
+      const reads = sent.filter((x) => /FROM "t_[^"]*"/.test(x) && !x.includes("__ver"));
+      expect(reads[0]).toMatch(/entity_id COLLATE "C" >= \$\d+ COLLATE "C"/);
+    },
+    T,
+  );
+
+  it(
+    "leaves behind the rows before the last keys of an entity changed between pages",
+    async () => {
+      // A row a page, not merged: each entity two rows. After the third page, the first entity
+      // (both its rows before the last keys) is changed: as of the first page, B holds its two
+      // rows, neither of them after the keys.
+      const params = {
+        table: "budgets",
+        valid_during: ["2026-11-01", null],
+        coalesce: false,
+        limit: 1,
+      };
+      const whole = await both({ ...params, limit: 200 });
+      const firstEntity = ids(whole.full)[0] as string;
+      const { out, paths } = await pages(params, async (i) => {
+        if (i === 2)
+          await w([
+            {
+              intent: "update",
+              table: "budgets",
+              entity: firstEntity,
+              set: { amount: 30 },
+              valid_from: "2026-11-03",
+            },
+          ]);
+      });
+      expect(paths.every((p) => p === "pushed")).toBe(true);
+      expect(out.flatMap(ids)).toEqual(ids(whole.full));
+    },
+    T,
+  );
+
   it.each([1, 4, 7])(
     "gives a next position only when a row follows, on every later page (limit %i)",
     async (limit) => {
@@ -342,8 +388,12 @@ describe("a later page pushed down", () => {
         delete o.n;
         return Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
       };
+      let edits = 0;
       const changed = async () => {
+        // A row inserted (not there as of the first page) and one there changed: B counts the
+        // second, A no longer does.
         await w([{ intent: "insert", table: "spend", set: { date: "2026-11-02" } }]);
+        await w([{ intent: "update", table: "spend", row: rows[0], set: { note: `e${++edits}` } }]);
         await w([
           {
             intent: "update",
