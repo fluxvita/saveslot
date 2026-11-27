@@ -3031,6 +3031,17 @@ export function evaluateLog(
      */
     readonly forcedDecided?: ReadonlyMap<OpNumber, readonly string[]>;
     /**
+     * Candidates a cancellation put back, with the judgement it gave them on the state at the
+     * cancellation and the cancellation's operation (`LogStep.putBack`): the baseline keeps that
+     * judgement, as the replays after the cancellation do (03-deletion «撤回与宽限期»).
+     */
+    readonly forcedRejudged?: readonly {
+      readonly event: Seq;
+      readonly target: Target;
+      readonly judged: "dropped" | "corroborated" | "candidate";
+      readonly at: OpNumber;
+    }[];
+    /**
      * For a deletion event's operation and a replay's deleted set, the units (fields, "existence")
      * whose record is on a current deletion's list of positions (09-references «冲突判据», L's
      * interval), as the log's blocks and their deps say; `undefined` leaves it to the
@@ -3445,16 +3456,22 @@ export function evaluateLog(
     prevState = state;
   }
   // The baseline of «撤回还原»: a replay of this log as written, with the given writes counted as
-  // already in effect and so taking effect at their own write numbers, and the given writes whose
-  // items were kept superseded closed (as at a cancellation: they do not take effect). The
-  // write-time judgements stay those of the log; only the final replay sees the forced sets.
+  // already in effect and so taking effect at their own write numbers, the given writes whose
+  // items were kept superseded closed (as at a cancellation: they do not take effect), and the
+  // given put-back candidates judged as the cancellation judged them. The write-time judgements
+  // stay those of the log; only the final replay sees the forced sets.
   const forced = options.forcedEffective ?? [];
   const superseded = options.forcedSuperseded ?? [];
   const decidedAs = options.forcedDecided ?? new Map<OpNumber, readonly string[]>();
-  if (forced.length > 0 || superseded.length > 0 || decidedAs.size > 0) {
+  const rejudged = options.forcedRejudged ?? [];
+  if (forced.length > 0 || superseded.length > 0 || decidedAs.size > 0 || rejudged.length > 0) {
     for (const x of forced) rec.keptEffective.add(etKey(x.event, x.target));
     for (const e of superseded) rec.keptSuperseded.add(e);
     for (const [op, keys] of decidedAs) rec.decidedItems.set(op, new Set(keys));
+    for (const x of rejudged) {
+      rec.rejudged.set(etKey(x.event, x.target), x.judged);
+      rec.rejudgedAt.set(etKey(x.event, x.target), x.at);
+    }
     return { steps, final: replay(deletedNow()).result(), removed: [...rec.removed].sort() };
   }
   return { steps, final: prevState, removed: [...rec.removed].sort() };

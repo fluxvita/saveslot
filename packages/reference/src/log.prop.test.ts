@@ -774,7 +774,7 @@ const counts = {
   restoredByCancel: 0,
   keptEffective: 0,
   refusedInBase: 0,
-  putBackDiffers: 0,
+  putBack: 0,
   withDecisions: 0,
   decidedInGrace: 0,
   decidedDiffers: 0,
@@ -851,7 +851,8 @@ function noEndpointLeak(full: readonly LogEntry[], run: LogEvaluation): void {
  * cancellation kept in effect forced in effect and those it kept superseded forced out. Compared:
  * field values outside grace-period coverage, and the judgement and openness of every item of
  * the operations in `prefix`. The cancellation's own rules go first: a grace-period decision the
- * replay refuses, and a candidate put back and judged again, are compared by what they gave.
+ * replay refuses is compared by what it gave; a candidate put back keeps, in the replay too, the
+ * judgement the cancellation gave it, which is checked on its own against the state there.
  * Undefined when the deletion itself is refused.
  */
 /** Grace-period resolutions' candidates partly the same as the value after the cancellation. */
@@ -867,7 +868,7 @@ function checkCancelRestores(
   | {
       kept: number;
       refusedInBase: number;
-      putBackDiffers: number;
+      putBack: number;
       withDecisions: boolean;
       decided: { nonEmpty: boolean; differs: boolean };
     }
@@ -894,11 +895,66 @@ function checkCancelRestores(
       decidedInGrace.set(st.entry.op, st.decided);
     }
   }
+  // Candidates the cancellation put back keep the judgement it gave them on the state at the
+  // cancellation (03-deletion «撤回与宽限期»), in every replay after it: the baseline too. That
+  // judgement is checked against the state at the cancellation below.
+  const putBack = (cancelStep?.putBack ?? []).map((x) => ({ ...x, at: cancelOp }));
+  // The re-judgement itself, against the state at the cancellation (the run's last step), not
+  // through what the evaluator recorded: a put-back candidate the same as the value in effect
+  // over its whole interval is a corroboration with evidence pointed at, a no-op without;
+  // otherwise a candidate (03-deletion «撤回与宽限期»). Its interval is the one it resolves to at
+  // its own write number after the cancellation: read from the same log with it forced to stay a
+  // candidate (a candidate, a no-op and a put-back corroboration give no value, so nothing else
+  // changes).
+  const runLog: LogEntry[] = [...withD, ...graceAll, { kind: "cancel", op: cancelOp, id: "pi_d" }];
+  for (const x of cancelStep?.putBack ?? []) {
+    const o = [...withD, ...graceAll].find(
+      (e): e is WriteOp => e.kind === "write" && e.event === x.event,
+    );
+    // Only a write's field candidates are put back (`cancelDeletion`).
+    if (x.target === "existence") continue;
+    const f = x.target;
+    const input = o?.fields[f];
+    if (o === undefined || input === undefined) continue;
+    const live = cancelled.items.filter(
+      (y) => y.event === x.event && y.target === x.target && y.status !== "dropped",
+    );
+    const asCandidate = evaluateLog(schema, runLog, {
+      forcedRejudged: [{ ...x, judged: "candidate", at: cancelOp }],
+    }).final;
+    const valid = union(
+      ...asCandidate.items
+        .filter((y) => y.event === x.event && y.target === x.target && y.status === "candidate")
+        .map((y) => y.valid),
+    );
+    const segs = state
+      ? elementarySegments(
+          endpoints([valid, ...(cancelled.fields[f] ?? []).map((g) => g.valid)]),
+        ).filter((g) => covers(valid, g))
+      : [{ from: null, to: null }];
+    const same =
+      segs.length > 0 &&
+      (state || cancelled.exists) &&
+      segs.every(
+        (g) =>
+          JSON.stringify((cancelled.fields[f] ?? []).find((h) => covers(h.valid, g))?.value) ===
+          JSON.stringify(input.value),
+      );
+    const want = same ? (input.explicit ? "corroborated" : "dropped") : "candidate";
+    expect({ putBack: etKey(x), judged: x.judged }).toEqual({ putBack: etKey(x), judged: want });
+    if (want === "candidate") {
+      expect({ putBack: etKey(x), live: live.map((y) => y.status) }).toEqual({
+        putBack: etKey(x),
+        live: live.map(() => "candidate"),
+      });
+    }
+  }
   const baseLog = [...prefix.filter((e) => !refused.has(e)), ...grace];
   const baseRun = evaluateLog(schema, baseLog, {
     forcedEffective: kept,
     forcedSuperseded: cancelStep?.keptSuperseded ?? [],
     forcedDecided: decidedInGrace,
+    forcedRejudged: putBack,
   });
   const base = baseRun.final;
   // Checked without the record passed: each grace-period decision's items are, after the
@@ -974,7 +1030,11 @@ function checkCancelRestores(
               ? [{ kind: "deletion" as const, op: at + 0.5, id: "pi_at", sources: later }]
               : []),
           ],
-          { forcedEffective: kept, forcedSuperseded: cancelStep?.keptSuperseded ?? [] },
+          {
+            forcedEffective: kept,
+            forcedSuperseded: cancelStep?.keptSuperseded ?? [],
+            forcedRejudged: putBack,
+          },
         ).final;
       };
       const seenState = stateAt(seenAt);
@@ -1026,17 +1086,6 @@ function checkCancelRestores(
   const graceEvents = new Set(
     grace.filter((e): e is Op => e.kind !== "deletion" && e.kind !== "cancel").map((e) => e.event),
   );
-  // A candidate the cancellation put back is judged again on the state at the cancellation
-  // (03-deletion «撤回与宽限期»), which is the definition; the forced replay may judge it otherwise
-  // (a write kept in effect can change its judgement there). Where the two judgements differ, its
-  // intervals go by the cancellation's, not the replay's (03-deletion «推论» «撤回还原»).
-  const putBackOf = (ev: Evaluation, x: { event: number; target: string }) =>
-    ev.items.filter((y) => y.event === x.event && y.target === x.target);
-  const judgedAs = (items: ItemResult[]) =>
-    JSON.stringify(items.map((y) => [y.status, y.closed === true, y.valid]));
-  const putBackDiffers = (cancelStep?.putBack ?? []).filter(
-    (x) => judgedAs(putBackOf(cancelled, x)) !== judgedAs(putBackOf(base, x)),
-  );
   for (const f of ["f2", "f3"] as FieldId[]) {
     const coveredBy = (ev: Evaluation): IvSet[] =>
       ev.items
@@ -1050,15 +1099,7 @@ function checkCancelRestores(
               schema.required.includes(x.target as FieldId)),
         )
         .map((x) => x.valid);
-    const rejudged = putBackDiffers
-      .filter(
-        (x) =>
-          x.target === f ||
-          x.target === "existence" ||
-          schema.required.includes(x.target as FieldId),
-      )
-      .flatMap((x) => [...putBackOf(cancelled, x), ...putBackOf(base, x)].map((y) => y.valid));
-    const covered = union(...coveredBy(cancelled), ...coveredBy(base), ...rejudged);
+    const covered = union(...coveredBy(cancelled), ...coveredBy(base));
     const sets: IvSet[] = [covered, cancelled.gaps, base.gaps];
     for (const ev of [cancelled, base]) for (const x of ev.fields[f] ?? []) sets.push(x.valid);
     const segs = state ? elementarySegments(endpoints(sets)) : [{ from: null, to: null }];
@@ -1076,7 +1117,7 @@ function checkCancelRestores(
   const prefixEvents = new Set(
     prefix.filter((e): e is Op => e.kind !== "deletion" && e.kind !== "cancel").map((e) => e.event),
   );
-  const excluded = new Set((cancelStep?.putBack ?? []).map((x) => String(x.event)));
+  const excluded = new Set<string>();
   // A decision taken in the grace period is judged on the state after the deletion, and stays
   // in effect after the cancellation (03-deletion «撤回与宽限期»). The baseline may refuse it
   // (a take_candidate whose required field has no value there without the deletion): what it
@@ -1109,6 +1150,7 @@ function checkCancelRestores(
         evaluateLog(schema, baseLog, {
           forcedEffective: kept,
           forcedSuperseded: cancelStep?.keptSuperseded ?? [],
+          forcedRejudged: putBack,
         }).final,
       ),
     ) !== JSON.stringify(judgement(base));
@@ -1117,7 +1159,7 @@ function checkCancelRestores(
   return {
     kept: kept.length,
     refusedInBase: refusedInBase.length,
-    putBackDiffers: putBackDiffers.length,
+    putBack: putBack.length,
     withDecisions: grace.some(
       (e) =>
         e.kind === "resolve" || e.kind === "confirm" || e.kind === "reject" || e.kind === "undo",
@@ -2116,7 +2158,7 @@ describe.each(both)("%s table", (_, schema, state) => {
           fc.pre(checked !== undefined);
           counts.keptEffective += checked.kept;
           counts.refusedInBase += checked.refusedInBase;
-          counts.putBackDiffers += checked.putBackDiffers;
+          counts.putBack += checked.putBack;
           if (checked.decided.nonEmpty) counts.decidedInGrace++;
           if (checked.decided.differs) counts.decidedDiffers++;
           if (checked.withDecisions) counts.withDecisions++;
@@ -2800,7 +2842,7 @@ it("«撤回还原»: a grace-period decision the replay without the deletion re
   expect(checkCancelRestores(STATE, prefix, withD, grace, 130)).toEqual({
     kept: 0,
     refusedInBase: 1,
-    putBackDiffers: 0,
+    putBack: 0,
     withDecisions: true,
     decided: { nonEmpty: true, differs: false },
   });
@@ -2858,8 +2900,9 @@ it("«撤回还原»: a put-back candidate judged again where the forced replay 
   // effect. 51's item was resolved in the grace period: put back, it is judged again on the state
   // at the cancellation (03-deletion «撤回与宽限期»): 3 against 1 on [11-03, 11-05), a candidate
   // of a conflict item of its own. In the forced replay 41 in effect moves 51's `next_change` end
-  // to 11-05, where nothing changed since its version: it takes effect there, 3. The cancellation's
-  // rule is the definition; the comparison takes 51's interval by it.
+  // to 11-05, where nothing changed since its version: judged anew, it would take effect there, 3.
+  // The cancellation's judgement is the definition, and the forced replay keeps it
+  // (`forcedRejudged`): 51 a candidate, 1, as after the cancellation.
   const given = (from: string, to?: string) => ({
     from: { mode: "given" as const, value: from as BizPoint },
     to:
@@ -2909,7 +2952,7 @@ it("«撤回还原»: a put-back candidate judged again where the forced replay 
   expect(checkCancelRestores(STATE, prefix, withD, grace, 90)).toEqual({
     kept: 1,
     refusedInBase: 0,
-    putBackDiffers: 1,
+    putBack: 1,
     withDecisions: true,
     decided: { nonEmpty: true, differs: false },
   });
@@ -2927,13 +2970,154 @@ it("«撤回还原»: a put-back candidate judged again where the forced replay 
   // After the cancellation: 1 on [11-03, 11-05), 51 an open candidate there.
   expect(valueAt(run.final)).toBe("1");
   expect(item51(run.final)).toEqual({ status: "candidate", closed: false, valid: [seg] });
-  // The forced replay: 51 in effect, 3.
-  const base = evaluateLog(STATE, [...prefix, ...grace], {
+  // The forced replay judging 51 anew: in effect, 3.
+  const anew = evaluateLog(STATE, [...prefix, ...grace], {
     forcedEffective: cancel?.keptEffective ?? [],
     forcedSuperseded: cancel?.keptSuperseded ?? [],
   }).final;
-  expect(valueAt(base)).toBe("3");
-  expect(item51(base)).toEqual({ status: "applied", closed: false, valid: [seg] });
+  expect(valueAt(anew)).toBe("3");
+  expect(item51(anew)).toEqual({ status: "applied", closed: false, valid: [seg] });
+  // The forced replay keeping the cancellation's judgement: as after the cancellation.
+  const base = evaluateLog(STATE, [...prefix, ...grace], {
+    forcedEffective: cancel?.keptEffective ?? [],
+    forcedSuperseded: cancel?.keptSuperseded ?? [],
+    forcedRejudged: (cancel?.putBack ?? []).map((x) => ({ ...x, at: 90 })),
+  }).final;
+  expect(valueAt(base)).toBe("1");
+  expect(item51(base)).toEqual({ status: "candidate", closed: false, valid: [seg] });
+});
+
+describe("«撤回还原»: a put-back candidate the same as the value at the cancellation", () => {
+  // The log of the case above, with a grace-period write of 3 over [11-01, 11-05): at the
+  // cancellation 51's interval, [11-03, 11-05) (41 kept in effect moves its default end there),
+  // has 3 in effect, 51's value. Put back, 51 is no change there (03-deletion «撤回与宽限期»): a
+  // corroboration with evidence pointed at, a no-op without. The forced replay keeps that, and
+  // the re-judgement is checked against the state at the cancellation.
+  const given = (from: string, to?: string) => ({
+    from: { mode: "given" as const, value: from as BizPoint },
+    to:
+      to === undefined
+        ? { mode: "open" as const }
+        : to === "next"
+          ? { mode: "next_change" as const }
+          : { mode: "given" as const, value: to as BizPoint },
+  });
+  const w = (
+    op: number,
+    seen: number,
+    from: string,
+    to: string | undefined,
+    value: string,
+    src: string,
+    explicit: boolean,
+    ack: boolean,
+  ): LogEntry => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    valid: given(from, to),
+    fields: { f2: { value, sources: [src], explicit } },
+    ...(ack ? { acknowledge: ["overwrite" as const] } : {}),
+  });
+  it.each([
+    [true, "corroborated"],
+    [false, "dropped"],
+  ] as const)("51 explicit %s: %s", (explicit, judged) => {
+    const prefix: LogEntry[] = [
+      w(10, 0, "2026-10-01", undefined, "1", "S1", false, true),
+      w(20, 0, "2026-11-05", undefined, "2", "S2", false, false),
+      w(30, 10, "2026-11-07", undefined, "2", "S4", true, true),
+      w(40, 10, "2026-11-05", undefined, "3", "S1", true, false),
+      w(50, 20, "2026-11-03", "next", "3", "S4", explicit, true),
+    ];
+    const withD: LogEntry[] = [
+      ...prefix,
+      { kind: "deletion", op: 60, id: "pi_d", sources: ["S4"] },
+    ];
+    const grace: LogEntry[] = [
+      {
+        kind: "resolve",
+        op: 70,
+        event: 71,
+        decision: "take_candidate",
+        candidates: [21],
+        unit: "f2",
+        take: 21,
+      },
+      w(80, 70, "2026-11-01", "2026-11-05", "3", "S9", false, true),
+    ];
+    const run = evaluateLog(STATE, [...withD, ...grace, { kind: "cancel", op: 90, id: "pi_d" }]);
+    expect(run.steps.at(-1)?.putBack).toEqual([{ event: 51, target: "f2", judged }]);
+    expect(checkCancelRestores(STATE, prefix, withD, grace, 90)).toEqual({
+      kept: 1,
+      refusedInBase: 0,
+      putBack: 1,
+      withDecisions: true,
+      decided: { nonEmpty: true, differs: false },
+    });
+  });
+});
+
+it("«撤回还原»: a put-back candidate kept a candidate in the forced replay too (event table)", () => {
+  // Issue #65's counterexample, written out. #11 (2, S4); #21 (3, stale: a candidate); #31 f3;
+  // #41 (3); #51 (2, explicit, stale: a candidate); #81 (2, explicit) and #91 (2). Deleting S3 and
+  // S4 removes #11, #31 and #51. In the grace period #111 keeps the effective value against #91,
+  // and #121 writes 1. The cancellation keeps #21 in effect, and puts #51 back: judged on the
+  // state there, still a candidate (03-deletion «撤回与宽限期»). Judged anew instead, with #21 in
+  // effect at its own number #41 is no change of value and #51 has no L and takes effect; #81 and
+  // #91 follow. The forced replay keeps the cancellation's judgement (`forcedRejudged`), and
+  // everything the grace period did not cover is then as after the cancellation.
+  const write = (
+    op: number,
+    seen: number,
+    f: FieldId,
+    value: string,
+    src: string,
+    explicit: boolean,
+    ack = false,
+  ): LogEntry => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    fields: { [f]: { value, sources: [src], explicit } },
+    ...(ack ? { acknowledge: ["overwrite" as const] } : {}),
+  });
+  const prefix: LogEntry[] = [
+    write(10, 0, "f2", "2", "S4", false, true),
+    write(20, 0, "f2", "3", "S1", false),
+    write(30, 0, "f3", "3", "S3", true),
+    write(40, 10, "f2", "3", "S1", false),
+    write(50, 30, "f2", "2", "S3", true),
+    write(80, 70, "f2", "2", "S1", true),
+    write(90, 60, "f2", "2", "S1", false),
+  ];
+  const withD: LogEntry[] = [
+    ...prefix,
+    { kind: "deletion", op: 100, id: "pi_d", sources: ["S3", "S4"] },
+  ];
+  const grace: LogEntry[] = [
+    {
+      kind: "resolve",
+      op: 110,
+      event: 111,
+      decision: "keep_effective",
+      candidates: [91],
+      unit: "f2",
+    },
+    write(120, 110, "f2", "1", "G1", false),
+  ];
+  const run = evaluateLog(EVENT, [...withD, ...grace, { kind: "cancel", op: 140, id: "pi_d" }]);
+  expect(run.steps.at(-1)?.keptEffective).toEqual([{ event: 21, target: "f2" }]);
+  expect(run.steps.at(-1)?.putBack).toEqual([{ event: 51, target: "f2", judged: "candidate" }]);
+  expect(checkCancelRestores(EVENT, prefix, withD, grace, 140)).toEqual({
+    kept: 1,
+    refusedInBase: 0,
+    putBack: 1,
+    withDecisions: true,
+    decided: { nonEmpty: true, differs: false },
+  });
 });
 
 describe("state table: a revert covers by (event, target)", () => {
