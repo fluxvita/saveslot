@@ -1438,6 +1438,57 @@ describe("fixed histories through the delete operation's entry", () => {
     return r.store.read(async (tx) => (await listedOf(tx, r.done[n]?.seq as number, ids)).listed);
   };
 
+  /**
+   * #6 (f2 = 6 from 11-01) ends at the next change, #2's start; #3, #4 and #5 change f2 after it,
+   * two days apart. Deleting #2, #3, #4 and #5 in turn moves #6's end each time.
+   */
+  const nextChanges = (): Op[] => [
+    sv(1, 0, "1", "2026-10-01"),
+    sv(2, 1, "2", "2026-11-03"),
+    sv(3, 2, "3", "2026-11-05"),
+    sv(4, 3, "4", "2026-11-07"),
+    sv(5, 4, "5", "2026-11-09"),
+    sv(6, 5, "6", "2026-11-01", "next_change"),
+  ];
+  // Four deletions pending on one row, never cancelled (清查第 3 项: whether a row with several
+  // pending deletions replays from empty as it is live). Each list is from the deletion's replay
+  // alone, the other pending deletions skipped (09 §3.5 rule 1); each event's restatements are
+  // worked out with them. runFixed compares the store as applied, replayed from empty, and the
+  // reference evaluator after each deletion. #6's blocks on each list, by who gave them: "written"
+  // for its blocks as written, or the deletion (by its place in the order) whose restatement it is.
+  for (const [order, want] of [
+    // In order: each deletion moves #6's end on, resting on the next change; each list holds the
+    // restatement of the deletion before, its dep deleted, and not #6's blocks as written.
+    [
+      [[2], [3], [4], [5]],
+      [["written"], [0], [1], [2]],
+    ],
+    // Backwards: only the last moves #6's end, alone or with the others; the others list nothing of it.
+    [
+      [[5], [4], [3], [2]],
+      [[], [], [], ["written"]],
+    ],
+    // Interleaved: #3's deletion alone leaves #6 at #2's start; #2's moves it on to #4's start with
+    // #3's pending, resting on #4; #5's lists nothing of it; #4's lists that restatement.
+    [
+      [[3], [2], [5], [4]],
+      [[], ["written"], [], [1]],
+    ],
+  ] as [number[][], (number | "written")[][]][])
+    it(`four deletions pending on one row, ${JSON.stringify(order)}: each list holds the restatements its replay alone reaches (state table)`, async () => {
+      const r = await runFixed({ schema: STATE, ops: nextChanges(), deletions: order });
+      const ids = r.done.map((d) => d.id);
+      for (let i = 0; i < order.length; i++) {
+        expect({
+          deletion: i,
+          of6: (await listOf(r, i)).filter((x) => x.endsWith(" 62/f2/0")).sort(),
+        }).toEqual({
+          deletion: i,
+          of6: (want[i] ?? []).map((g) => `${g === "written" ? "written" : ids[g]} 62/f2/0`).sort(),
+        });
+      }
+    });
+
   it("a block listed for a dep the deletion alone restates (state table)", async () => {
     // Deleting #2's words restates the take (#5) on #4's candidate, which rests on #2: the take's
     // blocks as written are on the list because this deletion alone restates their dep, not
