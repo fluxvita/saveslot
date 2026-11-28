@@ -23,8 +23,16 @@ import {
   type FieldId,
   type FieldValue,
   type JcsValue,
+  type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
+import {
+  contentThrough,
+  mapsBetween,
+  type SlotVersion,
+  slotVersions,
+  versionAt,
+} from "../apply/shapes.ts";
 import type { NormalizedField } from "../request/index.ts";
 import { foldKey, type Match, matchKey } from "../request/keymatch/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -55,12 +63,24 @@ export async function tableKeys(
   only?: EntityId,
 ): Promise<Map<EntityId, KeyValues>> {
   const ids = new Set<string>(keyFields(t).map((f) => f.id));
-  const r = await tx.query<{ row_id: string; path: string; body: string }>(
-    `SELECT o.row_id, c.path, c.body FROM row_origins o
+  const r = await tx.query<{ row_id: string; path: string; body: string; origin_seq: unknown }>(
+    `SELECT o.row_id, c.path, c.body, o.origin_seq FROM row_origins o
      JOIN ${READABLE_CONTENT} c ON c.seq = o.origin_seq AND c.body IS NOT NULL AND c.path LIKE 'fields/%'
      WHERE o.table_id = $1 ${only === undefined ? "" : "AND o.row_id = $2"} ORDER BY o.row_id, c.path`,
     only === undefined ? [t.id] : [t.id, only],
   );
+  // A key written before a schema switch is in the shape of its version: converted to the current
+  // one (07 «确定性转换怎么重放»), as every read of an item's value.
+  const versions = r.rows.length === 0 ? [] : await versionsOfTable(tx, t.id);
+  const now = versions.at(-1)?.sv;
+  const shaped = (seq: number, f: FieldId, v: FieldValue): FieldValue => {
+    if (now === undefined || v === null) return v;
+    const c = contentThrough(mapsBetween(versions, t.id, versionAt(versions, seq as Seq), now), f, {
+      kind: "value",
+      value: v,
+    });
+    return c.ok && c.content !== null && c.content.kind === "value" ? c.content.value : v;
+  };
   const out = new Map<EntityId, Record<FieldId, FieldValue>>();
   for (const x of r.rows) {
     const [, f] = x.path.split("/");
@@ -69,7 +89,7 @@ export async function tableKeys(
     // A key field has one value over the entity's time: the first item gives it.
     if (!Object.hasOwn(key, f)) {
       const block = JSON.parse(x.body) as { value?: FieldValue };
-      key[f as FieldId] = block.value ?? null;
+      key[f as FieldId] = shaped(Number(x.origin_seq), f as FieldId, block.value ?? null);
     }
     out.set(x.row_id as EntityId, key);
   }
@@ -216,7 +236,7 @@ async function snapshotOf(
   }
   const stored = (await storedKeys(tx, t, cache)).byEntity;
   const latest = await tx.query<{ row_id: string; at: unknown }>(
-    `SELECT row_id, max(rec_from) AS at FROM "${name}__ver" GROUP BY row_id`,
+    `SELECT row_id, max(rec_from) AS at FROM "${name}__ver" WHERE intent <> 'schema_switch' GROUP BY row_id`,
   );
   const at = new Map(latest.rows.map((x) => [x.row_id, Number(x.at)]));
   const valued = new Set(
@@ -311,4 +331,14 @@ export async function similarKeys(
       match: x.match,
       ...(x.revoked ? { revoked: true as const } : {}),
     }));
+}
+
+/** The versions that took effect of the slot table `table` is in. */
+async function versionsOfTable(tx: ReadTx, table: string): Promise<SlotVersion[]> {
+  const r = await tx.query<{ slot_id: string }>(
+    "SELECT slot_id FROM catalog WHERE table_id = $1 LIMIT 1",
+    [table],
+  );
+  const slot = r.rows[0]?.slot_id;
+  return slot === undefined ? [] : slotVersions(tx, slot);
 }
