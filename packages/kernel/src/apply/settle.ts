@@ -180,13 +180,17 @@ function settleState(table: SettleTable, items: readonly SettleItem[]): Settled 
   for (const piece of pieces) {
     const governing = new Map(table.fields.map((f) => [f, fieldItem(items, f, piece, true)]));
     const valued = (f: FieldId) => governing.get(f)?.content.kind === "value";
+    // A schema switch's constant is settled as its event records it, whether or not the entity
+    // exists there (09 §5.5: the stretch is built with that field only).
+    const filled = table.fields.some((f) => valued(f) && governing.get(f)?.constant === true);
     const has =
-      table.required.length > 0
+      filled ||
+      (table.required.length > 0
         ? table.required.every(valued)
         : table.fields.some(valued) ||
           (table.gone ?? []).some(
             (f) => fieldItem(items, f, piece, true)?.content.kind === "value",
-          );
+          ));
     if (!has) {
       let revoke: SettleItem | undefined;
       for (const f of table.required.length > 0 ? table.required : table.fields) {

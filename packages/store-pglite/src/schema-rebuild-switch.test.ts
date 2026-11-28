@@ -1359,4 +1359,88 @@ describe("a switch rebuilding tables", () => {
     },
     T,
   );
+  it(
+    "a constant recorded where the row or entity does not exist at the switch (09 §5.5): a timeless row only in the sources table, a state stretch with that field only",
+    async () => {
+      // State, with a required amount: 1 over [10-01, 11-01). Timeless: one note.
+      const b1 = await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-01",
+        set: { amount: "1" },
+      });
+      const e = b1.ops[0].target.entity as string;
+      const r1 = await w({ table: "notes", intent: "insert", set: { a: "kept" } });
+      const id1 = r1.ops[0].target.row as string;
+      // A row the fill lists that is not there at the switch (a deletion took it away).
+      const ghost = `r_${"7".repeat(26)}`;
+      const owner = () => ({
+        name: "owner",
+        type: "text",
+        required: true,
+        description: "whose",
+        backfill: { const: "me" },
+      });
+      const d = await draftFrom(1, [
+        { ...BUDGET, fields: [...BUDGET.fields, owner()] },
+        { ...NOTES, fields: [...NOTES.fields, owner()] },
+      ]);
+      const budget = d.compiled.tables.find((x: Any) => x.name === "budget");
+      const notes = d.compiled.tables.find((x: Any) => x.name === "notes");
+      const bf = (n: string) => budget.fields.find((f: Any) => f.name === n).id;
+      const nf = (n: string) => notes.fields.find((f: Any) => f.name === n).id;
+      const dep = [{ event: b1.seq + 2, existence: 0 }];
+      const bfields = (amount: string | null) => ({
+        [bf("amount")]: amount,
+        [bf("note")]: null,
+        [bf("owner")]: "me",
+      });
+      await migrate(d, 1, `m_${"0".repeat(15)}7`, [budget.id, notes.id], {
+        [`tables/${budget.id}`]: check([
+          { id: e, valid: { from: "2026-10-01", to: "2026-11-01" }, fields: bfields("1") },
+          // Where the entity does not exist (its amount, required, missing): the owner only.
+          { id: e, valid: { from: "2026-11-01", to: "2026-11-15" }, fields: bfields(null) },
+        ]),
+        [`tables/${notes.id}`]: check([
+          {
+            id: id1,
+            fields: { [nf("a")]: "kept", [nf("b")]: null, [nf("k")]: null, [nf("owner")]: "me" },
+          },
+        ]),
+        [`backfill/${budget.id}/${bf("owner")}/0`]: {
+          entity: e,
+          valid: { from: "2026-10-01", to: "2026-11-01" },
+          deps: dep,
+        },
+        [`backfill/${budget.id}/${bf("owner")}/1`]: {
+          entity: e,
+          valid: { from: "2026-11-01", to: "2026-11-15" },
+          deps: dep,
+        },
+        [`backfill_rows/${notes.id}/${nf("owner")}/0`]: [ghost, id1].sort(),
+      });
+      expect(
+        (await rows("budget")).map((r: Any) => [
+          r.valid_from,
+          r.valid_to,
+          r.values.amount,
+          r.values.owner,
+        ]),
+      ).toEqual([
+        ["2026-10-01", "2026-11-01", "1", "me"],
+        ["2026-11-01", "2026-11-15", null, "me"],
+      ]);
+      // The listed row that is not there gets no row, only its constant in the sources table.
+      expect((await rows("notes")).map((r: Any) => r.row)).toEqual([id1]);
+      const ghostSources = await read(
+        async (tx) =>
+          (await tx.query<Any>("SELECT source_kind FROM base_sources WHERE row_id = $1", [ghost]))
+            .rows,
+      );
+      expect(ghostSources).toEqual([{ source_kind: "schema_const" }]);
+      await replaysTheSame();
+    },
+    T,
+  );
 });
