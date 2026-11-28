@@ -21,8 +21,24 @@ export function looksSynced(dir: string): boolean {
   return SYNCED.some((s) => d.includes(s));
 }
 
-/** GET `path` from the local service as the user session; undefined when not to be had. */
-export async function withSession(home: string, path: string): Promise<unknown> {
+/**
+ * Whether the CLI runs as a connection instance: `SAVESLOT_TOKEN` set, even empty. Then the
+ * home's user session is never used in its place (06-cli «凭连接实例令牌运行»): what needs the
+ * session is skipped, and said so.
+ */
+export const runsAsToken = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  env["SAVESLOT_TOKEN"] !== undefined;
+
+/**
+ * GET `path` from the local service as the user session; undefined when not to be had, and when
+ * the CLI runs as a connection instance (`runsAsToken`): the session is not read then.
+ */
+export async function withSession(
+  home: string,
+  path: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<unknown> {
+  if (runsAsToken(env)) return undefined;
   let token: string | undefined;
   try {
     token = (await readPrivate(sessionFile(home)))?.trim();

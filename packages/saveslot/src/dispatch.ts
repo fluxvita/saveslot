@@ -61,14 +61,19 @@ export function dispatch(
     // doctor: the hosts' entries are the CLI's to look at (06 §3 step 7).
     return first === "doctor"
       ? serviceCommand("doctor", rest, cmdIO, undefined, {
+          env,
           hosts: (home, ready) =>
             doctorHosts({
               env,
               entry: io.entry,
-              ...(ready ? { session: () => localSession(home, env) } : {}),
+              // The hosts' reads are the user session's to ask: with SAVESLOT_TOKEN set, not asked
+              // (doctor says so; 06 §2 «凭连接实例令牌运行»).
+              ...(ready && env["SAVESLOT_TOKEN"] === undefined
+                ? { session: () => localSession(home, env) }
+                : {}),
             }),
         })
-      : serviceCommand(first as ServiceName, rest, cmdIO);
+      : serviceCommand(first as ServiceName, rest, cmdIO, undefined, { env });
   }
   // `setup` spans both: the service's steps are the daemon package's own code (06 §3.3).
   return run(argv, env, io, {

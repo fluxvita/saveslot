@@ -471,6 +471,22 @@ describe("start, status, stop", () => {
     expect(st.out).toContain(`  lock      the home's single-writer lock, held by pid ${pid}\n`);
     expect(st.out).not.toContain("warning");
 
+    // Run as a connection instance (06-cli «凭连接实例令牌运行»): the home's session is not used in
+    // its place, set or empty; the parts it would read are said not checked, the rest as before.
+    for (const token of [`slt_${"A".repeat(43)}`, ""]) {
+      const lines: string[] = [];
+      const asToken = await status(
+        h,
+        { out: (l) => lines.push(l), err: () => {} },
+        { env: { SAVESLOT_TOKEN: token } },
+      );
+      expect(asToken).toBe(0);
+      const said = lines.join("\n");
+      expect(said).toContain("ready");
+      expect(said).toContain("pending   not checked: SAVESLOT_TOKEN is set");
+      expect(said).not.toContain("pending   0");
+    }
+
     const stopped = await run("stop", h);
     expect(stopped.code).toBe(0);
     expect(stopped.out).toContain(`pid ${pid}`);

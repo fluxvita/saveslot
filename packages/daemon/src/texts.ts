@@ -121,6 +121,8 @@ export const TEXTS = {
     readonly data: string | undefined;
     readonly socket: string;
     readonly pending: number | undefined;
+    /** Run as a connection instance (`SAVESLOT_TOKEN`): the pending count and the clock not asked. */
+    readonly asToken?: boolean;
     readonly lock: boolean;
     /** How far this computer's clock is behind the log's end, when it is by more than the limit. */
     readonly behindMs: number | undefined;
@@ -146,7 +148,9 @@ export const TEXTS = {
       `  home      ${s.home}`,
       `  data      ${s.data ?? "unknown"}`,
       `  socket    ${s.socket}`,
-      `  pending   ${s.pending === undefined ? "unknown" : s.pending}`,
+      s.asToken === true
+        ? "  pending   not checked: SAVESLOT_TOKEN is set, and the pending items and the clock are read as the user session, which is not used in its place"
+        : `  pending   ${s.pending === undefined ? "unknown" : s.pending}`,
       ...(s.behindMs !== undefined
         ? [
             `warning: this computer's clock is ${Math.floor(s.behindMs / 60_000)} minutes behind the log's end (${s.logEnd}). New events are recorded at the log's end until the clock catches up; check the system clock.`,
@@ -217,6 +221,8 @@ export const TEXTS = {
   doctorNoJob:
     "not installed (saveslot service install); an MCP host starts the service when it connects",
   doctorNeedsService: "not checked: the saveslot service is not ready",
+  doctorAsToken:
+    "not checked: SAVESLOT_TOKEN is set, and these are read as the user session, which is not used in its place; unset it to check them",
   doctorClockOk: "not behind the log's end",
   doctorClockBehind: (minutes: number) =>
     `this computer's clock is ${minutes} minutes behind the log's end; new events are recorded at the log's end until it catches up. Check the system clock`,

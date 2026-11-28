@@ -24,7 +24,7 @@ import {
 import { autostartFile, jobProgram, type System } from "./autostart.ts";
 import { health } from "./local-request.ts";
 import { daemonVersion } from "./main.ts";
-import { clockBehind, looksSynced, withSession } from "./probes.ts";
+import { clockBehind, looksSynced, runsAsToken, withSession } from "./probes.ts";
 import { NODE_FLOOR_TEXT, nodeSupported } from "./runtime.ts";
 import { lastStartFile, pidFile, runDir, socketFile } from "./service.ts";
 import { TEXTS } from "./texts.ts";
@@ -60,6 +60,7 @@ async function modeProblem(path: string, mode: 0o600 | 0o700): Promise<string | 
 /** Every table of every slot, with its rows' scale when over the comfortable line. */
 async function scaled(
   home: string,
+  env: Readonly<Record<string, string | undefined>>,
 ): Promise<{ table: string; rows: number; level: string }[] | undefined> {
   const out: { table: string; rows: number; level: string }[] = [];
   const slots: { slot: string; tables: string[] }[] = [];
@@ -68,6 +69,7 @@ async function scaled(
     const v = (await withSession(
       home,
       `/v1/slots?limit=200${cursor !== undefined ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      env,
     )) as
       | { slots?: { slot: string; tables: { table: string }[] }[]; next_cursor?: string }
       | undefined;
@@ -85,6 +87,7 @@ async function scaled(
       const v = (await withSession(
         home,
         `/v1/slots/${encodeURIComponent(s.slot)}/tables?tables=${names}`,
+        env,
       )) as
         | { tables?: { table: string; profile?: { rows: number; scale?: { level: string } } }[] }
         | undefined;
@@ -144,6 +147,11 @@ export interface DoctorOptions {
    * home, and whether the service said it is ready (its reads are asked for only then).
    */
   readonly hosts?: (home: string, ready: boolean) => Promise<readonly Finding[]>;
+  /**
+   * The environment (`process.env` otherwise): with `SAVESLOT_TOKEN` set, what is asked as the
+   * user session is skipped and said so (06-cli «凭连接实例令牌运行»).
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 export async function findings(
@@ -349,7 +357,24 @@ export async function findings(
     add({ verdict: "skipped", item: "clock, data scale", says: TEXTS.doctorNeedsService });
     return out;
   }
-  const end = (await withSession(home, "/v1/log/end")) as
+  // As a connection instance (`SAVESLOT_TOKEN`), the home's user session is not used in its place
+  // (06-cli «凭连接实例令牌运行»): what it would read is skipped, and said so; the data directory's
+  // size and the last start, read without it, are still given.
+  const env = o.env ?? process.env;
+  if (runsAsToken(env)) {
+    add({ verdict: "skipped", item: "clock, data scale, hosts' reads", says: TEXTS.doctorAsToken });
+    add({
+      verdict: "pass",
+      item: "data",
+      says: TEXTS.doctorData(
+        undefined,
+        data !== undefined ? await sizeOf(data) : undefined,
+        await lastStart(home),
+      ),
+    });
+    return out;
+  }
+  const end = (await withSession(home, "/v1/log/end", env)) as
     | { seq?: unknown; recorded_at?: unknown }
     | undefined;
   const logEnd = typeof end?.recorded_at === "string" ? end.recorded_at : undefined;
@@ -375,7 +400,7 @@ export async function findings(
       await lastStart(home),
     ),
   });
-  const tables = await scaled(home);
+  const tables = await scaled(home, env);
   if (tables === undefined) {
     add({ verdict: "skipped", item: "data scale", says: TEXTS.doctorScaleUnread });
   } else if (tables.length === 0) {

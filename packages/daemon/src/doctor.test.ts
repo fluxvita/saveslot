@@ -246,6 +246,23 @@ describe("doctor with the service", () => {
         data: "pass",
         "data scale": "pass",
       });
+      // Run as a connection instance (06-cli «凭连接实例令牌运行»): what is read as the user
+      // session is not checked, and said why, in one line; the hosts are not given the session;
+      // the data line is still given, without the log's end.
+      const asToken = await findings(home, system(), {
+        env: { SAVESLOT_TOKEN: `slt_${"A".repeat(43)}` },
+        hosts: async () => [],
+      });
+      const v = verdicts(asToken);
+      expect(v).toMatchObject({
+        service: "pass",
+        "clock, data scale, hosts' reads": "skipped",
+        data: "pass",
+      });
+      expect(v).not.toHaveProperty("clock");
+      expect(v).not.toHaveProperty("data scale");
+      expect(by(asToken, "clock, data scale, hosts' reads")[0]?.says).toBe(TEXTS.doctorAsToken);
+      expect(by(asToken, "data")[0]?.says).not.toContain("the log's end at");
       // The start just made is on record; once its record is gone, doctor says so.
       expect(by(all, "data")[0]?.says).toMatch(
         /^the log's end at #\d+; the data directory \d+\.\d MiB; the last cold start \d+\.\d s \(\d{4}-/,
@@ -256,7 +273,13 @@ describe("doctor with the service", () => {
       );
       // The log's end 10 minutes ahead of this clock. Taken from the home: a copy's last event
       // is the template's, made before the case ran.
-      const end = (await withSession(home, "/v1/log/end")) as { recorded_at: string };
+      const end = (await withSession(home, "/v1/log/end", {})) as { recorded_at: string };
+      // The home's session is there and the service answers it; set, even empty, the variable
+      // keeps it from being read at all.
+      expect(end.recorded_at).toBeTypeOf("string");
+      for (const token of [`slt_${"A".repeat(43)}`, ""]) {
+        expect(await withSession(home, "/v1/log/end", { SAVESLOT_TOKEN: token })).toBeUndefined();
+      }
       const out: string[] = [];
       const code = await doctor(home, { out: (l) => out.push(l), err: () => {} }, system(), {
         now: () => Date.parse(end.recorded_at) - 10 * 60_000,

@@ -70,7 +70,11 @@ import { initBackend } from "./init-backend.ts";
 import { health, upgradeOf } from "./local-request.ts";
 import { daemonVersion, main } from "./main.ts";
 import { runBridge } from "./mcp-bridge.ts";
-import { CLOCK_BEHIND_MS, clockBehind, looksSynced, withSession } from "./probes.ts";
+import { CLOCK_BEHIND_MS, clockBehind, looksSynced, runsAsToken, withSession } from "./probes.ts";
+
+/** The environment the commands read. */
+type Env = Readonly<Record<string, string | undefined>>;
+
 import {
   evalClockStart,
   lastFailureFile,
@@ -509,16 +513,16 @@ export async function stop(home: string, io: CommandIO): Promise<number> {
  * A request with the home's user session, its answer as JSON; undefined when there is no session
  * to read, the service does not answer, or the answer is no 200 of JSON. Never throws.
  */
-async function pendingCount(home: string): Promise<number | undefined> {
-  const v = await withSession(home, "/v1/pending?limit=1");
+async function pendingCount(home: string, env: Env): Promise<number | undefined> {
+  const v = await withSession(home, "/v1/pending?limit=1", env);
   const total =
     typeof v === "object" && v !== null ? (v as Record<string, unknown>)["total"] : undefined;
   return typeof total === "number" ? total : undefined;
 }
 
 /** The recorded time of the log's newest event (`log.end`); undefined when not to be had. */
-async function logEndAt(home: string): Promise<string | undefined> {
-  const v = await withSession(home, "/v1/log/end");
+async function logEndAt(home: string, env: Env): Promise<string | undefined> {
+  const v = await withSession(home, "/v1/log/end", env);
   const at =
     typeof v === "object" && v !== null ? (v as Record<string, unknown>)["recorded_at"] : undefined;
   return typeof at === "string" ? at : undefined;
@@ -544,8 +548,16 @@ async function lastFailure(
 export async function status(
   home: string,
   io: CommandIO,
-  o: { readonly now?: () => number } = {},
+  o: {
+    readonly now?: () => number;
+    /** The environment: `SAVESLOT_TOKEN` set, the parts asked as the user session are skipped. */
+    readonly env?: Env;
+  } = {},
 ): Promise<number> {
+  const env = o.env ?? process.env;
+  // As a connection instance (`SAVESLOT_TOKEN`), the home's user session is not used in its place
+  // (06-cli «凭连接实例令牌运行»): the pending count and the clock are not asked, and said so.
+  const asToken = runsAsToken(env);
   const socket = socketFile(home);
   const h = await health(socket);
   if (h === undefined) {
@@ -559,7 +571,7 @@ export async function status(
     if (last !== undefined) io.out(TEXTS.statusLastFailure(last.reason, last.at, last.step));
     return 7;
   }
-  const pending = h.state === "ready" ? await pendingCount(home) : undefined;
+  const pending = h.state === "ready" ? await pendingCount(home, env) : undefined;
   // The data directory the home records (the one the service opened); unknown when unreadable.
   const data = await readTenantDirectory(home).then(
     (d) => d.dataDir,
@@ -567,7 +579,7 @@ export async function status(
   );
   // The clock behind the log's end by more than 5 minutes (02-architecture §8): said, not refused.
   // The end comes with the user session (`log.end`), not from /health; none to be had, no line.
-  const logEnd = h.state === "ready" ? await logEndAt(home) : undefined;
+  const logEnd = h.state === "ready" ? await logEndAt(home, env) : undefined;
   // Under the test clock, behind is measured from its moment, not this computer's.
   const clockNow =
     h.eval_clock !== undefined ? Date.parse(h.eval_clock.now) : (o.now ?? Date.now)();
@@ -591,6 +603,7 @@ export async function status(
       data,
       socket,
       pending,
+      asToken: asToken && h.state === "ready",
     }),
   );
   return h.state === "ready" ? 0 : 7;
@@ -743,7 +756,7 @@ export async function serviceCommand(
     case "stop":
       return stop(home, io);
     case "status":
-      return status(home, io);
+      return status(home, io, more.env !== undefined ? { env: more.env } : {});
     case "config":
       return configCommand(home, positionals, io);
     case "mcp": {
