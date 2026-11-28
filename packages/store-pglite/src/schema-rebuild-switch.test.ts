@@ -1239,4 +1239,39 @@ describe("a switch rebuilding tables", () => {
     },
     T,
   );
+  it(
+    "a ver from before a switch whose only cells were in the dropped field: accepted, and judged on the state then, no conflict",
+    async () => {
+      const h = await history();
+      const d = await draftFrom(1, [RUNS_2]);
+      const runsT = d.compiled.tables.find((t: Any) => t.id === "t1");
+      const id = (name: string) => runsT.fields.find((f: Any) => f.name === name).id;
+      await migrate(d, 1, `m_${"0".repeat(15)}6`, ["t1"], {
+        "tables/t1": check([
+          {
+            id: h.run1,
+            fields: { [id("distance")]: { value: "5123", unit: "m" }, [id("shoe")]: null },
+          },
+        ]),
+      });
+      // The note's update was the run's latest version before the switch; its cells are gone.
+      const old = h.u1.ops[0].ver as string;
+      expect((await rows("runs"))[0].ver).not.toBe(old);
+      const r = await w(
+        { table: "runs", intent: "update", row: h.run1, ver: old, set: { shoe: "blue" } },
+        2,
+      );
+      expect(r.ops[0].fields.shoe.result).toBe("applied");
+      expect(r.pending ?? []).toEqual([]);
+      // The ver after the switch is current too.
+      const now = (await rows("runs"))[0].ver as string;
+      const r2 = await w(
+        { table: "runs", intent: "update", row: h.run1, ver: now, set: { shoe: "green" } },
+        2,
+      );
+      expect(r2.ops[0].fields.shoe.result).toBe("applied");
+      await replaysTheSame();
+    },
+    T,
+  );
 });

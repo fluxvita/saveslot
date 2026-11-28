@@ -41,7 +41,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.ts";
 import { dateInZone, type Interval, type IntervalSet, nextDay, startOfDay } from "../time/index.ts";
 import { entitiesByKey } from "./keys.ts";
-import { rowTable, rowVersions } from "./reads.ts";
+import { rowTable, rowVersionsEver } from "./reads.ts";
 
 /** How many declarations in force may point at one target (02-integrity «上限»). */
 let fanInLimit = 1000;
@@ -384,7 +384,7 @@ export async function resolvePremises(
         },
       };
     // The version seen. A row this request creates: the request's own, at its end; no ver to give.
-    const versions = own ? new Set<number>() : await rowVersions(tx, verTableOf(t), id);
+    const versions = own ? new Set<number>() : await rowVersionsEver(tx, t.id, id);
     let ver: ResolvedPremise["ver"];
     if (own) {
       if (p.ver !== undefined)
