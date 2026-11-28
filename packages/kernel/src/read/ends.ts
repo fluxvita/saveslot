@@ -82,7 +82,11 @@ function vote(
     return withheld(own, start ? "from" : "to");
   if (other !== undefined && endsAt(other, start ? "to" : "from", p))
     return withheld(other, start ? "to" : "from");
-  // A gap a revoke leaves: its interval gives the end.
+  // A revoke covering the stretch from P (a change that took the value away): its own end there.
+  const covering = revokes.find((c) => (start ? c.vf === p : c.vt === p));
+  if (covering !== undefined && endsAt(covering, start ? "from" : "to", p))
+    return withheld(covering, start ? "from" : "to");
+  // A gap a revoke leaves next to the stretch: its interval gives the end.
   const gap = revokes.find((c) => (start ? c.vt === p : c.vf === p));
   if (gap !== undefined && endsAt(gap, start ? "to" : "from", p))
     return withheld(gap, start ? "to" : "from");
@@ -127,9 +131,32 @@ export function targetEndWithheld(
 ): boolean {
   for (const cells of sides) {
     const revokes = cells.filter((c) => c.field_id === "existence" && c.revoked === true);
-    const mine = target === "existence" ? revokes : cells.filter((c) => c.field_id === target);
-    const v = vote(mine, revokes, p, start);
-    if (v !== undefined) return v;
+    if (target !== "existence") {
+      const v = vote(
+        cells.filter((c) => c.field_id === target),
+        revokes,
+        p,
+        start,
+      );
+      if (v !== undefined) return v;
+      continue;
+    }
+    // Existence changes where the fields that make it exist start or stop, or a revoke does: as a
+    // row's end (`rowEndWithheld`), withheld only when every one with an end at P has it withheld.
+    const votes: boolean[] = [];
+    for (const f of new Set(cells.map((c) => c.field_id))) {
+      if (f === "existence") continue;
+      const v = vote(
+        cells.filter((c) => c.field_id === f),
+        revokes,
+        p,
+        start,
+      );
+      if (v !== undefined) votes.push(v);
+    }
+    const r = vote(revokes, revokes, p, start);
+    if (r !== undefined) votes.push(r);
+    if (votes.length > 0) return votes.every((x) => x);
   }
   return false;
 }

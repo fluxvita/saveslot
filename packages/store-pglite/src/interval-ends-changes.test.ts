@@ -114,11 +114,20 @@ afterEach(() => {
 
 const changesSince = (since: number): Promise<Any> =>
   history(s.store, ctx(), { table: "budget", mode: "changes", since }) as Promise<Any>;
-/** Every start and end a result gives (`valid_from`, `valid_to`, at any depth), as a set. */
-const daysOf = (x: unknown): string[] =>
+/**
+ * Every start and end a result gives (`valid_from`, `valid_to`, `valid_to_inclusive`, at any
+ * depth), as a set.
+ */
+const daysOf = (x: unknown, inclusive = true): string[] =>
   [
     ...new Set(
-      [...text(x).matchAll(/"valid_(?:from|to)":"([0-9-]+)"/g)].map((m) => m[1] as string),
+      [
+        ...text(x).matchAll(
+          inclusive
+            ? /"valid_(?:from|to|to_inclusive)":"([0-9-]+)"/g
+            : /"valid_(?:from|to)":"([0-9-]+)"/g,
+        ),
+      ].map((m) => m[1] as string),
     ),
   ].sort();
 /** Each changed stretch of an entry: its op, start, end ("—" when left out) and mark. */
@@ -178,7 +187,7 @@ describe("changes: an end from deleted content is left out, the entry marked", (
       // The first write, untouched: as ever.
       expect(stretches(r)).toContainEqual([a.seq, "2026-10-01", null, false]);
       // The days the two reads give of this history are the same.
-      expect(daysOf(r.changes)).toEqual(daysOf((await asOf(entity, c.seq)).rows));
+      expect(daysOf(r.changes, false)).toEqual(daysOf((await asOf(entity, c.seq)).rows, false));
     },
     T,
   );
@@ -232,6 +241,138 @@ describe("changes: an end from deleted content is left out, the entry marked", (
       expect(daysOf(r.changes)).not.toContain("2026-11-10");
       // From one removed value to the other is still a change (each its own).
       expect(stretches(r).length).toBeGreaterThan(2);
+    },
+    T,
+  );
+});
+
+describe("changes: the existence entry, a revocation, an insert and an open end from deleted content", () => {
+  /** A date a result gives, as any of `valid_from`, `valid_to` or `valid_to_inclusive`. */
+  const gives = (r: Any, day: string) => daysOf(r).includes(day);
+
+  it(
+    "a stretch only deleted content made exist: neither the field nor the existence entry gives its end",
+    async () => {
+      const a = await w("5000 for october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-01",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      await w("DELETED 4000 for 11-01 to 11-20", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      const before = await changesSince(0);
+      expect(gives(before, "2026-11-20")).toBe(true);
+      await deleteSources("DELETED 4000 for 11-01 to 11-20");
+      const r = await changesSince(0);
+      expect(gives(r, "2026-11-20")).toBe(false);
+      expect(gives(r, "2026-11-19")).toBe(false);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+
+  it(
+    "a deleted insert, the whole entity: none of its dates, on any entry",
+    async () => {
+      await w("DELETED 3000 for 11-05 to 11-25", {
+        intent: "insert",
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-25",
+        set: { amount: "SECRET-3000" },
+      });
+      await deleteSources("DELETED 3000 for 11-05 to 11-25");
+      const r = await changesSince(0);
+      for (const day of ["2026-11-05", "2026-11-25", "2026-11-24"])
+        expect(gives(r, day)).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    "a deleted revocation: its stated dates are given on no entry, the field's included",
+    async () => {
+      const { entity, ver } = await base();
+      await w("DELETED none for 11-01 to 11-10", {
+        intent: "revoke",
+        entity,
+        ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-10",
+      });
+      const before = await changesSince(0);
+      expect(gives(before, "2026-11-01")).toBe(true);
+      await deleteSources("DELETED none for 11-01 to 11-10");
+      const r = await changesSince(0);
+      for (const day of ["2026-11-01", "2026-11-10", "2026-11-09"])
+        expect(gives(r, day)).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    "a deleted write stated open: its change's end is left out, not null",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED 4000 from 11-01 on", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-01",
+        valid_to: "open",
+        set: { amount: "SECRET-4000" },
+      });
+      await deleteSources("DELETED 4000 from 11-01 on");
+      const r = await changesSince(0);
+      const mine = (r.changes as Any[]).find((e) => e.seq === b.seq);
+      for (const p of (mine?.fields.amount ?? []) as Any[]) {
+        expect(p.valid).not.toHaveProperty("valid_to");
+        expect(p.valid).not.toHaveProperty("valid_to_inclusive");
+      }
+      expect(gives(r, "2026-11-01")).toBe(false);
+    },
+    T,
+  );
+  it(
+    "a change over a withheld value and a given one beside it: two stretches, not run together",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED 4000 for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      const c = await w("3000 for 11-05 to 11-15", {
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-15",
+        set: { amount: "3000" },
+        // Over the removed write's change point at 11-10: high impact, taken into effect.
+        acknowledge: ["overwrite"],
+      });
+      expect(c.ops[0].fields.amount[0].result).toBe("applied");
+      await deleteSources("DELETED 4000 for 11-10 to 11-20");
+      const r = await changesSince(0);
+      // Before 3000: 5000 over [11-05, 11-10), the removed value over [11-10, 11-15). They differ
+      // (a withheld value equals only another withheld one), so the change has two stretches there.
+      const mine = stretches(r).filter((x) => x[0] === c.seq);
+      expect(mine.slice(0, 2)).toEqual([
+        [c.seq, "2026-11-05", "—", true],
+        [c.seq, "—", "2026-11-15", true],
+      ]);
+      expect(text(r)).not.toContain("SECRET");
     },
     T,
   );
