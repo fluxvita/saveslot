@@ -7,8 +7,8 @@ import {
   READ_OPERATIONS,
   type ReadsListResult,
 } from "@fluxvita/saveslot-client";
-import { actorOf, arr, count, idOf, int, isObj, obj, op, type R, str, targetOf } from "./reads.ts";
 import { code, handle, join, type Line, name, num, t, table, time, untrusted } from "./text.ts";
+import { actorOf, arr, count, idOf, int, isObj, obj, op, type R, str, targetOf } from "./values.ts";
 
 const OPERATIONS: ReadonlySet<string> = new Set<string>(READ_OPERATIONS);
 

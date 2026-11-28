@@ -78,7 +78,8 @@ describe("slot list (06 §4.3)", () => {
       `  health.weekly_mileage (${TEXTS.derived})  「每周跑量」`,
       "ledger · schema v2 · 「UTC」",
       "  ledger.expenses  「日常支出」 · aliases: 「花销」, 「spending」",
-      `${TEXTS.warning} renamed 「from」=「"old"」 「to」=「"health.runs"」`,
+      `${TEXTS.warning}: 「old」 was renamed to 「health.runs」`,
+      // Without the fields its sentence needs: written as its fields.
       `${TEXTS.notice} schema_updated 「slot」=「"ledger"」`,
     ]);
   });

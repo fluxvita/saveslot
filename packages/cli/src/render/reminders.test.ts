@@ -1,0 +1,168 @@
+import type { Notice, Warning } from "@fluxvita/saveslot-client";
+import { NOTICE_CODES, WARNING_CODES } from "@fluxvita/saveslot-client";
+import { describe, expect, it } from "vitest";
+import { TEXTS } from "../texts.ts";
+import { warningsAndNotices } from "./results.ts";
+import { type Boundary, render } from "./text.ts";
+
+const plain: Boundary = { kind: "plain" };
+const ID = (p: string) => `${p}_01JF0000000000000000000000`;
+const VER = `v12.${"0"}`;
+
+/** One of each code, with the fields the contract gives (04-contract-types §7). */
+const WARNINGS: Record<Warning["code"], Warning> = {
+  unit_converted: {
+    code: "unit_converted",
+    op: 0,
+    field: "distance",
+    from: { value: "5", unit: "mi" },
+    to: { value: "8.04672", unit: "km" },
+  } as Warning,
+  rounded: {
+    code: "rounded",
+    op: 1,
+    field: "amount",
+    from: "1.005",
+    to: "1.01",
+    scale: 2,
+  } as Warning,
+  timezone_assumed: {
+    code: "timezone_assumed",
+    op: 0,
+    field: "at",
+    timezone: "Asia/Shanghai",
+  } as Warning,
+  time_truncated: {
+    code: "time_truncated",
+    param: "valid_at",
+    from: "2026-11-10T13:04:00.000Z",
+    to: "2026-11-10",
+  } as Warning,
+  ver_fallback: { code: "ver_fallback", op: 0, ver: VER, read: ID("rd") } as Warning,
+  sv_fallback: { code: "sv_fallback", sv: 3, from_write: 41 } as Warning,
+  item_ver_fallback: { code: "item_ver_fallback", item_ver: ID("iv") } as Warning,
+  renamed: { code: "renamed", op: 0, table: "health.runs", from: "km", to: "distance" } as Warning,
+  multi_segment_unmapped: {
+    code: "multi_segment_unmapped",
+    op: 2,
+    fields: ["distance", "date"],
+  } as Warning,
+  evidence_unreferenced: { code: "evidence_unreferenced", evidence: [1, 2] } as Warning,
+  overwrote_corroborated: {
+    code: "overwrote_corroborated",
+    op: 0,
+    field: "amount",
+    valid: { valid_from: "2026-11-02", valid_to: null },
+    sources: [ID("s")],
+  } as Warning,
+  pending_deletion_on_target: { code: "pending_deletion_on_target", item: ID("pi") } as Warning,
+  clock_behind_log: { code: "clock_behind_log", behind_seconds: 600 } as Warning,
+  premise_ver_fallback: {
+    code: "premise_ver_fallback",
+    op: 0,
+    premise: 1,
+    ver: VER,
+    read: ID("rd"),
+  } as Warning,
+  premise_already_changed: {
+    code: "premise_already_changed",
+    op: 0,
+    premise: 0,
+    since: 57,
+  } as Warning,
+  evidence_not_stored: {
+    code: "evidence_not_stored",
+    evidence: [0],
+    op_evidence: [{ op: 1, evidence: [0, 1] }],
+  } as Warning,
+  external_key_skipped: { code: "external_key_skipped", ops: [1, 3] } as Warning,
+  external_key_resync: {
+    code: "external_key_resync",
+    rows: [{ table: "health.runs", row: ID("r") }],
+    rows_total: 1,
+  } as Warning,
+  single_field_external_key: { code: "single_field_external_key", table: "health.runs" } as Warning,
+  group_key_free_text: { code: "group_key_free_text", table: "health.weekly" } as Warning,
+};
+const NOTICES: Record<Notice["code"], Notice> = {
+  pending_items: {
+    code: "pending_items",
+    slot: "health",
+    count: 2,
+    oldest_opened_at: "2026-11-10T13:04:00.000Z",
+  } as Notice,
+  schema_updated: {
+    code: "schema_updated",
+    slot: "health",
+    from: 1,
+    to: 2,
+    changed: ["health.runs.pace"],
+  } as Notice,
+  migration_progress: {
+    code: "migration_progress",
+    slot: "health",
+    target_sv: 3,
+    done: 40,
+    total: 100,
+    item: ID("pi"),
+  } as Notice,
+  deletion_overdue: { code: "deletion_overdue", slot: "health", item: ID("pi") } as Notice,
+};
+
+describe("warnings and notices (06 §6.1)", () => {
+  it("every code the contract has is a sentence, not its fields", () => {
+    expect(Object.keys(WARNINGS).sort()).toEqual([...WARNING_CODES].sort());
+    expect(Object.keys(NOTICES).sort()).toEqual([...NOTICE_CODES].sort());
+    const lines = render(
+      warningsAndNotices({ warnings: Object.values(WARNINGS), notices: Object.values(NOTICES) }),
+      plain,
+    ).split("\n");
+    expect(lines).toHaveLength(WARNING_CODES.length + NOTICE_CODES.length);
+    for (const [i, l] of lines.entries()) {
+      const label = i < WARNING_CODES.length ? TEXTS.warning : TEXTS.notice;
+      expect(l.startsWith(`${label}: `)).toBe(true);
+      // No code and no key=value: a sentence.
+      expect(l).not.toMatch(/\w+=/);
+      expect(l).not.toContain("undefined");
+    }
+  });
+
+  it("a notice ends with the CLI command that shows more", () => {
+    const text = (n: Notice) => render(warningsAndNotices({ notices: [n] }), plain);
+    expect(text(NOTICES.pending_items)).toBe(
+      `${TEXTS.notice}: health has 2 pending items, the oldest opened 2026-11-10T13:04:00.000Z: saveslot pending list --slot health`,
+    );
+    expect(text(NOTICES.schema_updated)).toBe(
+      `${TEXTS.notice}: the schema of health was updated from v1 to v2; changed: health.runs.pace: saveslot slot show health`,
+    );
+    expect(text(NOTICES.migration_progress)).toContain(
+      `40 of 100 done: saveslot pending show ${ID("pi")}`,
+    );
+    expect(text(NOTICES.deletion_overdue)).toContain(": saveslot status");
+  });
+
+  it("a warning says what it carries", () => {
+    const text = (w: Warning) => render(warningsAndNotices({ warnings: [w] }), plain);
+    expect(text(WARNINGS.unit_converted)).toBe(
+      `${TEXTS.warning}: op 0: distance converted to the field's unit: 5 mi → 8.04672 km`,
+    );
+    expect(text(WARNINGS.clock_behind_log)).toContain("clock is 10 min behind the log's end");
+    expect(text(WARNINGS.sv_fallback)).toContain(
+      "schema v3 was used, the one the receipt of #41 gave",
+    );
+  });
+
+  it("a code the contract does not have, or one without its fields: its fields, as before", () => {
+    const text = render(
+      warningsAndNotices({
+        warnings: [{ code: "not_a_code", x: 1 } as never],
+        notices: [{ code: "pending_items", slot: "health" } as never],
+      }),
+      plain,
+    );
+    expect(text.split("\n")).toEqual([
+      `${TEXTS.warning} not_a_code x=1`,
+      `${TEXTS.notice} pending_items slot="health"`,
+    ]);
+  });
+});

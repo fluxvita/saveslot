@@ -12,7 +12,6 @@ import {
   SNIPPET_HOSTS,
 } from "../connect.ts";
 import { TEXTS } from "../texts.ts";
-import { arr, obj, str } from "./reads.ts";
 import {
   code,
   handle,
@@ -28,6 +27,7 @@ import {
   untrusted,
   words,
 } from "./text.ts";
+import { arr, obj, str } from "./values.ts";
 
 const SCOPE_SET: ReadonlySet<string> = new Set<string>(SCOPES);
 const scopesOf = (x: unknown) =>

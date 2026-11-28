@@ -18,6 +18,8 @@ import {
   SUPERSEDED_REASONS,
   VERSION_INTENTS,
 } from "@fluxvita/saveslot-client";
+import { warningsAndNotices } from "./results.ts";
+import { code, handle, join, type Line, name, num, type Part, t, time, untrusted } from "./text.ts";
 import {
   actorOf,
   arr,
@@ -34,9 +36,7 @@ import {
   type R,
   str,
   targetOf,
-} from "./reads.ts";
-import { warningsAndNotices } from "./results.ts";
-import { code, handle, join, type Line, name, num, type Part, t, time, untrusted } from "./text.ts";
+} from "./values.ts";
 
 const TYPES: ReadonlySet<string> = new Set<string>(ITEM_TYPES);
 const STATUSES: ReadonlySet<string> = new Set<string>(ITEM_STATUSES);

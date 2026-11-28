@@ -15,6 +15,7 @@ import {
 } from "@fluxvita/saveslot-client";
 import { TEMPLATES } from "../templates.ts";
 import { gap, type Static, TEXTS } from "../texts.ts";
+import { noticeText, warningText } from "./reminders.ts";
 import {
   bizTime,
   code,
@@ -44,11 +45,24 @@ function field(k: string, v: unknown): Part[] {
   return t`${untrusted(k)}=${value}`;
 }
 
-/** Every warning, then the notices (06 §6.1): code outside when it is the contract's. */
+/**
+ * Every warning, then the notices (06 §6.1): a sentence each (./reminders.ts); a code the contract
+ * does not have as its fields, the code outside when it is the contract's.
+ */
 export function warningsAndNotices(r: CommonResult): Line[] {
   const out: Line[] = [];
-  const each = (label: Static, set: ReadonlySet<string>, xs: readonly unknown[] | undefined) => {
+  const each = (
+    label: Static,
+    set: ReadonlySet<string>,
+    xs: readonly unknown[] | undefined,
+    text: (x: unknown) => Part[] | undefined,
+  ) => {
     for (const x of xs ?? []) {
+      const said = text(x);
+      if (said !== undefined) {
+        out.push(t`${words(label)}: ${said}`);
+        continue;
+      }
       const o = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
       const c = typeof o["code"] === "string" ? o["code"] : "";
       const rest = Object.keys(o)
@@ -60,8 +74,8 @@ export function warningsAndNotices(r: CommonResult): Line[] {
       ]);
     }
   };
-  each(TEXTS.warning, WARNINGS, r.warnings);
-  each(TEXTS.notice, NOTICES, r.notices);
+  each(TEXTS.warning, WARNINGS, r.warnings, warningText);
+  each(TEXTS.notice, NOTICES, r.notices, noticeText);
   return out;
 }
 
