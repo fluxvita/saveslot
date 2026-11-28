@@ -39,6 +39,8 @@ function stubStore(keys: readonly string[]) {
         return { rows: keys.map((_, i) => ({ row_id: id(i), at: i + 1 })) };
       if (sql.includes("SELECT DISTINCT entity_id"))
         return { rows: keys.map((_, i) => ({ id: id(i) })) };
+      // The slot's versions, for keys written before a schema switch: none here.
+      if (sql.includes("FROM catalog")) return { rows: [] };
       throw new Error(`not stubbed: ${sql}`);
     },
   } as unknown as ReadTx;
