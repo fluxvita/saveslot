@@ -60,6 +60,11 @@ export interface Item {
   /** Given by a write by external key (a sync contribution, ./sync.ts). */
   readonly sync?: true;
   /**
+   * A schema switch's constant (`SwitchRecord`): never a change after a version seen, and a value
+   * given back from it is a schema constant, not carried.
+   */
+  readonly schemaConst?: { readonly sv: number; readonly field: FieldId };
+  /**
    * The start and explicit end the caller gave that lie on the item's interval: its
    * corroboration endpoints when it is a corroboration (09 §5.7).
    */
@@ -149,6 +154,7 @@ function itemsOf(records: readonly OpRecord[]): Item[] {
         deps: x.deps,
         ...(x.onExistence ? { onExistence: true as const } : {}),
         ...(r.kind === "write" && r.byKey === true ? { sync: true as const } : {}),
+        ...(x.schemaConst !== undefined ? { schemaConst: x.schemaConst } : {}),
         explicitEnds: ends.filter((p) => bounds(x.valid, p)),
         defaultEnd: nextChange && x.target !== "existence",
       });
@@ -594,8 +600,10 @@ export class RowState {
   /** Operations after `seen` and before `n` (other requests) with an item in effect. */
   opsBetween(seen: OpNumber, n: OpNumber): OpNumber[] {
     const ops = new Set<OpNumber>();
+    // A schema switch's constants are no change after a version seen (`SwitchRecord`).
     for (const x of this.items)
-      if (x.op > seen && x.op < n && x.status === "applied") ops.add(x.op);
+      if (x.op > seen && x.op < n && x.status === "applied" && x.schemaConst === undefined)
+        ops.add(x.op);
     return [...ops].sort((a, b) => a - b);
   }
 

@@ -168,8 +168,17 @@ function compute(state: RowState, r: Revert) {
         status: "applied",
         valid,
         content: run.content,
-        ...(run.content.kind === "value" && giver !== undefined ? { carried: [refOf(giver)] } : {}),
-        deps: writeBackDeps(state, t, valid, run.by, zai, coveringOf, posAt, r.k),
+        // A value a schema switch's constant gives is written back as that constant, never
+        // carried (09 §5.7 «值落回 schema 切换的补值时»).
+        ...(run.content.kind === "value" && giver !== undefined
+          ? giver.schemaConst !== undefined
+            ? { constSource: giver.schemaConst }
+            : { carried: [refOf(giver)] }
+          : {}),
+        deps: withoutConstants(
+          state,
+          writeBackDeps(state, t, valid, run.by, zai, coveringOf, posAt, r.k),
+        ),
       });
       run = undefined;
     };
@@ -509,6 +518,8 @@ export function judgeRevertOf(
         x.status === status &&
         (x.content.kind === "value" || x.content.kind === "no_value") &&
         !c.inR(x) &&
+        // A schema switch's constants are never listed in a revert (07 «确定性转换怎么重放»).
+        x.schemaConst === undefined &&
         x.op > lower &&
         (("before" in pos &&
           c.asWritten.some(
@@ -536,7 +547,8 @@ export function judgeRevertOf(
           (x) =>
             x.op > (o.seenCurrent === true ? o.op - 1 : (o.seen as number)) &&
             x.op < o.op &&
-            x.status === "applied",
+            x.status === "applied" &&
+            x.schemaConst === undefined,
         );
       // Undoing a revoke restores what it took away: not ① (05-time «高影响写入»).
       const onlyRevokes = c.zai.every((y) => y.content.kind === "revoke");
@@ -633,6 +645,7 @@ export function coveredSince(
   for (const x of state.items) {
     if (
       x.op > mergeBase &&
+      x.schemaConst === undefined &&
       state.sees(x, cur) &&
       effective(x.status) &&
       (r.unit === "existence" || (x.target !== "existence" && r.unit.fields.includes(x.target))) &&
@@ -656,4 +669,26 @@ export function judgeTakePrevious(
     ...judgeRevertOf(state, t, entries, { asOf: mergeBase }, k, false),
     mergeBase,
   };
+}
+
+/**
+ * `deps` with each schema switch's constant replaced by the `deps` of the stretch it fills: the
+ * constant itself is never a dependency (09 §3.5: a block whose interval comes from a fill copies
+ * that `backfill/…` block's `deps`).
+ */
+function withoutConstants(state: RowState, deps: readonly ItemRef[]): ItemRef[] {
+  const out: ItemRef[] = [];
+  const seen = new Set<string>();
+  const add = (d: ItemRef) => {
+    const key = `${d.event}/${d.target}/${d.k}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(d);
+  };
+  for (const d of deps) {
+    const x = state.items.find((y) => y.event === d.event && y.target === d.target && y.k === d.k);
+    if (x?.schemaConst !== undefined) for (const e of x.deps) add(e);
+    else add(d);
+  }
+  return out;
 }
