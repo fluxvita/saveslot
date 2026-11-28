@@ -419,7 +419,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.
 - When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.
 - When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence.
-- Before creating a slot (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.
+- Before creating a slot or changing its tables or fields (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.
 ```
 
 ```
@@ -427,10 +427,10 @@ My own things (numbers, plans, habits, progress, what happened before) are recor
 我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。
 - 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。
 - 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上。
-- 建新 slot 前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。
+- 建新 slot 或改它的表和字段前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。
 ```
 
-文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。三件事要问用户：建新 slot 前先展示草稿、回执里有待确认项、涉及删除。
+文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。三件事要问用户：建新 slot 或改它的表和字段前先展示草稿、回执里有待确认项、涉及删除。它们与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些（05 第 4.3 节「`instructions` 与工具描述的分工」），不交出 `instructions` 的宿主只能从这里拿到。
 
 **接入收尾：连上并读回一次后，由 Agent 自己存好。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
 
