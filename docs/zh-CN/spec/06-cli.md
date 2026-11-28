@@ -415,6 +415,7 @@ My long-term records (things that change over time: spending, workouts, budgets,
 - When I ask about my own records, numbers or history, check saveslot first (`saveslot_catalog`, then `saveslot_query` or `saveslot_sql`) rather than answering from memory.
 - When I state a new fact that belongs in one of its tables, or correct an earlier one, save it with `saveslot_write` and include my exact words as evidence.
 - If a receipt says something is pending confirmation, or a deletion is involved, show me the details and wait for my go-ahead.
+- Before creating a slot or changing its tables or fields (`saveslot_schema_draft`), show me the draft and wait for my go-ahead.
 ```
 
 ```
@@ -423,9 +424,10 @@ My long-term records (things that change over time: spending, workouts, budgets,
 - 我问到自己的记录、数字或过去的情况时，先查 saveslot（`saveslot_catalog`，再 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。
 - 我说出一件属于其中某张表的新事实、或更正之前说过的，用 `saveslot_write` 记下，并把我的原话作为证据带上。
 - 回执说有内容待确认、或涉及删除时，先把详情给我看，等我同意再继续。
+- 新建 slot、或改它的表和字段（`saveslot_schema_draft`）之前，先把草稿给我看，等我同意再提交。
 ```
 
-文案里没有任何用户数据，也不列 slot 名（那由 `instructions` 给，会随数据变）。
+文案里没有任何用户数据，也不列 slot 名（那由 `instructions` 给，会随数据变）。它与 `instructions` 里征得用户同意的几类规矩一一对应（待确认、删除、建 slot 与改 slot 的结构）：工具描述不写这些（05 第 4.3 节「`instructions` 与工具描述的分工」），不交出 `instructions` 的宿主只能从这里拿到。
 
 **`saveslot snippet [<宿主>] [--lang en|zh-CN]`**：打印文案与该宿主的放置位置；不给宿主时打印文案与下表。`<宿主>` 取 `claude-code`、`codex`、`vscode`、`cursor`、`gemini`、`antigravity`、`claude-desktop`、`chatgpt`（下表各行；`gemini`、`antigravity`、`chatgpt` 只有 `snippet` 认，`connect` 没有这几个宿主），别的写法是用法错误。它不是契约操作，不连 saveslot 服务。不叫 `instructions`：这个词已经指 MCP 的服务级说明。
 
