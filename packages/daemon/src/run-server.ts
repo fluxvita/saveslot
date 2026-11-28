@@ -74,8 +74,10 @@ import {
   type OAuthStore,
   openControlPlane,
   openOAuthStore,
+  raiseServerGeneration,
   requestSource,
   serverCallers,
+  serverGeneration,
   stagingDiscarder,
   TenantPool,
   type TenantPoolOptions,
@@ -91,12 +93,23 @@ import {
   type PostgresBackendOptions,
 } from "@fluxvita/saveslot-store-postgres";
 import { identityRequest, readForm, sendIdentityResponse } from "./identity-http.ts";
+import { ReconnectingControlDatabase } from "./reconnecting-control.ts";
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { releaseServerLock, takeServerLock } from "./server-lock.ts";
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
+
+/**
+ * How long a server whose control database's connection broke tries to open it again before it
+ * gives up and stops (02-architecture §7 «控制面库断开»): a managed database's failover was
+ * measured at seconds; past this it is no short break, and the process manager starts it anew.
+ */
+export const RECONNECT_MS = 30_000;
+/** The first wait between two tries, doubled each time up to RECONNECT_MOST_MS. */
+const RECONNECT_FIRST_MS = 250;
+const RECONNECT_MOST_MS = 2_000;
 
 /** How long closing waits for the tenants to close (step 3) before it goes on without them. */
 export const TENANTS_CLOSE_MS = 10_000;
@@ -215,6 +228,8 @@ export interface RunServerOptions {
     readonly formatUpgrade?: PostgresBackendOptions["formatUpgrade"];
     /** How long a use waits for a place among the open tenants (OPEN_WAIT_MS otherwise). */
     readonly openWaitMs?: number;
+    /** How long a broken control database is tried again (RECONNECT_MS otherwise). */
+    readonly reconnectMs?: number;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -318,11 +333,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       : undefined;
   // The external login's settings read before anything is opened.
   const external = await readIdentity(config);
-  let db: ControlDatabase;
+  const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
+  let db: ReconnectingControlDatabase;
   try {
-    db = await (o.openControl ?? ((at) => openControlDatabase(at.cell, at.database)))(
-      config.control,
-    );
+    db = new ReconnectingControlDatabase(await openControl(config.control));
   } catch {
     throw new ControlUnreachable("the control database could not be reached");
   }
@@ -330,17 +344,84 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   // Whether requests are served: from ready until step 2 of closing, or the control database lost.
   // Apart from the state, which turns `stopping` at step 1 while requests are still served.
   let serving = false;
+  // The control database's connection gone for good (`failed`), or for now, being opened again
+  // (`broken`, 02-architecture §7 «控制面库断开»).
   let lost = false;
+  let broken = false;
+  // Whether the server was ready once: a break before then is a failed start, not reconnected.
+  let wasReady = false;
+  let closingStarted = false;
+  // The server generation this server raised when it took the lock (02-architecture §7).
+  let generation = 0n;
   let fail!: () => void;
   const failed = new Promise<void>((resolve) => {
     fail = resolve;
   });
   db.onLost(() => {
     lost = true;
+    broken = false;
     serving = false;
     state = "failed";
-    warn("control_database_lost", {});
     fail();
+  });
+  /** Gives the control database up: the server stops, its host exits 7 for it to be started anew. */
+  const giveUp = (why: string) => {
+    warn("control_database_given_up", { why });
+    db.giveUp();
+  };
+  /**
+   * The control database's connection broke (02-architecture §7 «控制面库断开»): the server takes
+   * nothing new (`starting`, `/ready` 503, `/v1` `unavailable`), and opens it again for at most
+   * RECONNECT_MS, every RECONNECT_FIRST_MS doubled up to RECONNECT_MOST_MS. With a connection, it
+   * takes the "server is running" lock again and reads the generation: the lock taken by another,
+   * or the generation raised (someone held the lock alone meanwhile, and may have restored a
+   * tenant, upgraded the control database or changed the settings every process shares), and it
+   * gives up. Else it serves on. A break before the server was ready, or once it is closing, is
+   * given up at once.
+   */
+  const reconnect = async () => {
+    const started = Date.now();
+    const until = started + (o.testing?.reconnectMs ?? RECONNECT_MS);
+    let wait = RECONNECT_FIRST_MS;
+    for (;;) {
+      if (closingStarted) return giveUp("closing");
+      let c: ControlDatabase | undefined;
+      try {
+        c = await openControl(config.control);
+        if (!(await takeServerLock(c))) {
+          await c.close().catch(() => {});
+          return giveUp("lock_taken");
+        }
+        if ((await serverGeneration(c)) !== generation) {
+          await c.close().catch(() => {});
+          return giveUp("generation");
+        }
+      } catch {
+        await c?.close().catch(() => {});
+        if (Date.now() + wait > until) return giveUp("unreachable");
+        await new Promise((r) => setTimeout(r, wait));
+        wait = Math.min(wait * 2, RECONNECT_MOST_MS);
+        continue;
+      }
+      if (closingStarted) {
+        await c.close().catch(() => {});
+        return giveUp("closing");
+      }
+      db.attach(c);
+      broken = false;
+      state = "ready";
+      serving = true;
+      warn("control_database_reconnected", { ms: String(Date.now() - started) });
+      return;
+    }
+  };
+  db.onBreak(() => {
+    warn("control_database_lost", {});
+    serving = false;
+    if (!wasReady || closingStarted) return giveUp(closingStarted ? "closing" : "starting");
+    broken = true;
+    state = "starting";
+    void reconnect();
   });
   let pool: TenantPool | undefined;
   try {
@@ -378,6 +459,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       if (code === "control_format_mismatch") throw new ServerStartRefused("oauth", "format");
       throw e;
     });
+    // The lock is held alone: the server generation is raised, and kept to compare after a break
+    // of the control database's connection (02-architecture §7 «控制面库断开»).
+    generation = await raiseServerGeneration(db);
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
     const backend = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
     const cursors = await CursorKeys.fromFile(config.handleKeyFile);
@@ -556,7 +640,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             version: o.version,
             pid: process.pid,
             since,
-            ...(lost ? { reason: "control_database_lost" } : {}),
+            ...(lost || broken ? { reason: "control_database_lost" } : {}),
           });
           res.writeHead(path === "/health" || state === "ready" ? 200 : 503, {
             "content-type": "application/json",
@@ -658,9 +742,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     sweep.unref();
     const at = server.address() as AddressInfo;
     const lent = pool;
-    if (!lost) {
+    if (!lost && !broken) {
       state = "ready";
       serving = true;
+      wasReady = true;
     }
     const drainMs = o.testing?.drainMs ?? config.shutdown.drainSeconds * 1000;
     const timeoutMs = o.testing?.timeoutMs ?? config.shutdown.timeoutSeconds * 1000;
@@ -689,9 +774,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // or roll back with its connection), its answer is lost, and the client's retry is recognised
     // by its idempotency key or request key (02-architecture §5), not written twice.
     const close = async () => {
-      // Step 1: out of the load balancer's rotation, still serving. A lost control database
-      // serves nothing already: no drain.
-      if (!lost) {
+      closingStarted = true;
+      // Step 1: out of the load balancer's rotation, still serving. A lost control database, or
+      // one being opened again, serves nothing already: no drain.
+      if (!lost && !broken) {
         state = "stopping";
         await bounded(new Promise<never>(() => {}), drainMs, true);
       }
@@ -725,9 +811,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // Call records dropped and not yet told: told now, not at a minute's end the process misses.
       callRecords?.flushDropped();
       // A lost connection took the lock with it: there is nothing to release, and none to close.
-      if (!lost) await releaseServerLock(db);
+      if (!lost && db.connected) await releaseServerLock(db);
       await db.close().catch((e: unknown) => {
-        if (!lost) throw e;
+        if (!lost && db.connected) throw e;
       });
       return { tenantsLeft };
     };

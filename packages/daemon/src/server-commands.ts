@@ -35,6 +35,7 @@ import {
   NAME_SHAPE,
   PASSWORD_MAX,
   PASSWORD_MIN,
+  raiseServerGeneration,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { daemonVersion } from "./main.ts";
@@ -323,6 +324,8 @@ async function initWith(
       });
       await initOAuthTables(db);
       await initIdentityTables(db, external);
+      // Held alone: the server generation is raised (02-architecture §7 «控制面库断开»).
+      if (alone) await raiseServerGeneration(db);
     } catch (e) {
       if (!(e instanceof ControlPlaneError) && !(e instanceof IdentityTablesRefused)) throw e;
       if (e instanceof ControlPlaneError && e.code === "control_format_old") {

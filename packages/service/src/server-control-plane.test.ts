@@ -25,7 +25,9 @@ import {
   INIT_LOCK,
   initControlPlane,
   openControlPlane,
+  raiseServerGeneration,
   type ServerControlPlane,
+  serverGeneration,
   upgradeControlPlane,
 } from "./server-control-plane.ts";
 
@@ -186,6 +188,8 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
+      // Format 2 holds the server generation, from 0 (02-architecture §7 «控制面库断开»).
+      expect(await serverGeneration(db)).toBe(0n);
       expect((await cp.tenant(TENANT))?.owner).toBe(USER);
       // Nothing to do the second time: nothing told.
       told.length = 0;
@@ -220,6 +224,24 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
           code: "control_format_mismatch",
         });
       }
+    },
+    T,
+  );
+});
+
+describe("the server generation (02-architecture §7 «控制面库断开»)", () => {
+  it(
+    "made at 0; each raise adds 1 and gives it; a database without the row gets it at 1",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      expect(await serverGeneration(db)).toBe(0n);
+      expect(await raiseServerGeneration(db)).toBe(1n);
+      expect(await raiseServerGeneration(db)).toBe(2n);
+      expect(await serverGeneration(db)).toBe(2n);
+      await db.write((tx) => tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"));
+      expect(await serverGeneration(db)).toBe(0n);
+      expect(await raiseServerGeneration(db)).toBe(1n);
     },
     T,
   );

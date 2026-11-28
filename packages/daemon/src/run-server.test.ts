@@ -3987,3 +3987,169 @@ describe("runServer: the cell's server told apart", () => {
     expect(refused).toMatchObject({ sqlState: "XX000" });
   });
 });
+
+// A break of the control database's connection (02-architecture §7 «控制面库断开»): the server
+// takes nothing new while it opens the database again, takes the lock again, checks the server
+// generation, and serves on; or gives up and stops (exit 7 by its host). The connection is cut
+// from another session (`pg_terminate_backend` on the one holding the lock); opening it again is
+// held back by the case until it lets it through. PostgreSQL only: PGlite has one connection.
+describe.skipIf(TEST_BACKEND !== "postgres")(
+  "runServer: the control database's connection breaks",
+  () => {
+    const LOCK_HI = (BigInt.asUintN(64, SERVER_LOCK) >> 32n).toString();
+    const LOCK_LO = (BigInt.asUintN(64, SERVER_LOCK) & 0xffff_ffffn).toString();
+
+    /** A server over real connections to the control database, its reopening gated by `mode`. */
+    async function broken(reconnectMs = 30_000) {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const gate = { mode: "pass" as "pass" | "fail", opened: 0 };
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => {
+          gate.opened++;
+          if (gate.opened > 1 && gate.mode === "fail") throw new Error("not reachable now");
+          return await secondConnection(c.dir);
+        },
+        backend: tenants().backend,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing: { reconnectMs },
+      });
+      const other = await secondConnection(c.dir);
+      /** Cuts the server's control connection: the session holding the server lock. */
+      const cut = async () => {
+        const r = await other.write((tx) =>
+          tx.query<{ ok: boolean }>(
+            `SELECT pg_terminate_backend(pid) AS ok FROM pg_locks
+           WHERE locktype = 'advisory' AND granted AND classid = $1::oid AND objid = $2::oid
+             AND objsubid = 1
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+            [LOCK_HI, LOCK_LO],
+          ),
+        );
+        expect(r.rows.map((x) => x.ok)).toEqual([true]);
+      };
+      const until = async (what: () => Promise<boolean>) => {
+        for (let i = 0; i < 1000; i++) {
+          if (await what()) return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error("never so");
+      };
+      const health = async () => JSON.parse((await send(s, { path: "/health" })).body);
+      return { c, s, gate, warned, other, cut, until, health };
+    }
+
+    it(
+      "cut and opened again: meanwhile starting, /ready 503, /v1 unavailable (starting); then ready, serving on",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          expect(await b.health()).toMatchObject({
+            state: "starting",
+            reason: "control_database_lost",
+          });
+          expect((await send(b.s, { path: "/ready" })).status).toBe(503);
+          const refused = await send(b.s, { path: "/v1/slots" });
+          expect(refused.status).toBe(503);
+          expect(JSON.parse(refused.body)).toMatchObject({
+            error: { code: "unavailable", reason: "starting", retry_after: 1 },
+          });
+          b.gate.mode = "pass";
+          await b.until(async () => (await send(b.s, { path: "/ready" })).status === 200);
+          expect(await b.health()).not.toHaveProperty("reason");
+          // Served on a new connection: a credential is looked up in the control database again.
+          const r = await send(b.s, {
+            path: "/v1/slots",
+            headers: { authorization: `Bearer slt_${"A".repeat(43)}` },
+          });
+          expect(r.status).toBe(401);
+          expect(b.warned.map(([e]) => e)).toEqual(
+            expect.arrayContaining(["control_database_lost", "control_database_reconnected"]),
+          );
+          expect(b.warned.map(([e]) => e)).not.toContain("control_database_given_up");
+        } finally {
+          await b.s.close();
+          await b.other.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "the lock taken by another meanwhile: gives up, the server stops",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          const got = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(got.rows[0]?.got).toBe(true);
+          b.gate.mode = "pass";
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "lock_taken" }]);
+          expect((await b.health()).state).toBe("failed");
+        } finally {
+          await b.s.close();
+          await b.other.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "the server generation raised meanwhile (the lock held alone and released): gives up",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          // As a `server restore` does, the lock taken alone, then let go.
+          await b.other.write(async (tx) => {
+            await tx.query("SELECT pg_advisory_lock($1)", [SERVER_LOCK.toString()]);
+            await tx.query(
+              "UPDATE control_meta SET value = ((value)::bigint + 1)::text WHERE key = 'server_generation'",
+            );
+            await tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]);
+          });
+          b.gate.mode = "pass";
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "generation" }]);
+        } finally {
+          await b.s.close();
+          await b.other.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "not reachable for the whole window: gives up, as before",
+      async () => {
+        const b = await broken(1_500);
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+        } finally {
+          await b.s.close();
+          await b.other.close();
+        }
+      },
+      T,
+    );
+  },
+);

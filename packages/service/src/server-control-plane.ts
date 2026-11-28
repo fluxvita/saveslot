@@ -51,7 +51,8 @@ export interface ControlDb {
 
 /**
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
- * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9).
+ * import holding the tenant, §8), `control_meta`'s `config_fingerprint` row (§9), and its
+ * `server_generation` row (§7 «控制面库断开»: raised each time the server lock is taken alone).
  */
 export const CONTROL_FORMAT = 2;
 
@@ -71,7 +72,11 @@ export interface ControlUpgradeStep {
 /** The steps, in order: the `n`th takes format `OLDEST_CONTROL_FORMAT + n` to the next. */
 export const CONTROL_UPGRADE_STEPS: readonly ControlUpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
-  { from: 1, sql: "ALTER TABLE tenants ADD COLUMN import_holder text" },
+  {
+    from: 1,
+    sql: `ALTER TABLE tenants ADD COLUMN import_holder text;
+INSERT INTO control_meta (key, value) VALUES ('server_generation', '0') ON CONFLICT (key) DO NOTHING`,
+  },
 ];
 
 const DDL = `
@@ -340,14 +345,44 @@ export async function initControlPlane(
     await tx.query("SELECT pg_advisory_xact_lock($1)", [INIT_LOCK]);
     if (!(await hasControlMeta(tx))) {
       await tx.exec(DDL);
-      await tx.query("INSERT INTO control_meta (key, value) VALUES ('format', $1)", [
-        String(CONTROL_FORMAT),
-      ]);
+      await tx.query(
+        "INSERT INTO control_meta (key, value) VALUES ('format', $1), ('server_generation', '0')",
+        [String(CONTROL_FORMAT)],
+      );
       return;
     }
     await checkFormat(tx);
   });
   return ServerControlPlane.over(db);
+}
+
+/**
+ * Raises the server generation and gives its new value (02-architecture §7 «控制面库断开»): called
+ * by every holder that takes the "server is running" lock alone, right after taking it. A server
+ * that lost the control database's connection and took the lock again serves on only when the
+ * generation is still the one it raised or read: else someone held the lock alone meanwhile, and
+ * may have changed what this server rests on. A database with no row yet (format 2 before the row
+ * was part of it) gets one.
+ */
+export async function raiseServerGeneration(db: ControlDb): Promise<bigint> {
+  return await db.write(async (tx) => {
+    const r = await tx.query<{ value: string }>(
+      `INSERT INTO control_meta (key, value) VALUES ('server_generation', '1')
+       ON CONFLICT (key) DO UPDATE SET value = ((control_meta.value)::bigint + 1)::text
+       RETURNING value`,
+    );
+    return BigInt(r.rows[0]?.value ?? "0");
+  });
+}
+
+/** The server generation as recorded; 0 when the row is not there. */
+export async function serverGeneration(db: ControlDb): Promise<bigint> {
+  return await db.read(async (tx) => {
+    const r = await tx.query<{ value: string }>(
+      "SELECT value FROM control_meta WHERE key = 'server_generation'",
+    );
+    return BigInt(r.rows[0]?.value ?? "0");
+  });
 }
 
 /** The control plane over a control database `initControlPlane` made; its format checked first. */

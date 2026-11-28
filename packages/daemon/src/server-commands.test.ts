@@ -428,10 +428,18 @@ describe.skipIf(TEST_BACKEND !== "postgres")("saveslot server start: the connect
   const pg = testPostgres(cellFromEnv());
 
   it(
-    "exits 7 saying so, for the process manager to start it again; the lock is free",
+    "and not taken back (the lock taken by another meanwhile): exits 7 saying so, for the process manager to start it again",
     async () => {
       const name = pg.name();
-      const open = () => openControlDatabase(pg.cell, name, { create: true });
+      // Opening again is held back until the lock is taken from outside (02-architecture §7
+      // «控制面库断开»): the server then finds it held, and gives up.
+      let opened = 0;
+      let reopen = false;
+      const open = async () => {
+        opened++;
+        if (opened > 2 && !reopen) throw new Error("not reachable now");
+        return await openControlDatabase(pg.cell, name, { create: true });
+      };
       const keyFile = join(keyDir(), "handle-key");
       const e = { ...env(keyFile), SAVESLOT_LISTEN: `127.0.0.1:${await freePort()}` };
       expect((await server(["init"], { env: e, openControl: open })).code).toBe(0);
@@ -457,11 +465,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("saveslot server start: the connect
            WHERE datname = $1 AND pid <> pg_backend_pid()`,
         [name],
       );
-      const r = await run;
-      expect(r.code).toBe(7);
-      expect(r.err).toContain("the connection to the control database");
-      expect(r.err).toContain("went away");
-      expect(out).not.toContain("has stopped");
+      // The lock is free now: another takes it; then the server may open the database again.
       const other = await openControlDatabase(pg.cell, name);
       try {
         const got = await other.write((tx) =>
@@ -470,6 +474,12 @@ describe.skipIf(TEST_BACKEND !== "postgres")("saveslot server start: the connect
           ]),
         );
         expect(got.rows[0]?.got).toBe(true);
+        reopen = true;
+        const r = await run;
+        expect(r.code).toBe(7);
+        expect(r.err).toContain("the connection to the control database");
+        expect(r.err).toContain("went away");
+        expect(out).not.toContain("has stopped");
       } finally {
         await other.close();
       }
