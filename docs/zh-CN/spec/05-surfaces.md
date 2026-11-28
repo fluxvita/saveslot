@@ -640,7 +640,7 @@ ledger: 2 张表
 
 **`saveslot_resolve`**：处理一个待处理事项（冲突、待确认、〔P2 起〕已标记、〔P4 起〕schema 变更、〔P3 起〕撤回删除）。可选的处理方式在 `saveslot_pending` 的详情和各回执里给出。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`）。
 
-**`saveslot_schema_draft`**：用一份 schema 文档新建 slot（表、字段与单位），或改已有 slot 的 schema。新 slot 编译通过即生效，之后没有任何确认。改已有 slot 时，交 `saveslot_catalog` 以 `level: "schema"` 给出的文档、改好，ID 与 `base_version` 原样保留；slot 策略定为自动生效的改动（新增表、说明、别名、放宽约束）当场生效，其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。带单位的字段用单位词表里的代码（如 `km`、`min`、`CNY`）；每分钟的次数（如心率）写 `/min`。返回新 slot 编译后的各表与 schema 版本 `sv: 1`；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕用 `saveslot_write` 写入时带上这个 `sv`。
+**`saveslot_schema_draft`**：用一份 schema 文档新建 slot（表、字段与单位），或改已有 slot 的 schema。调用即提交：名字里的 draft 指交来的 schema 文档，不是一份等用户过目的草稿。新 slot 编译通过即生效，下面所说自动生效的改动（如新增表）也当场生效：用户在生效前看不到它们，也没有确认这一步。改已有 slot 时，交 `saveslot_catalog` 以 `level: "schema"` 给出的文档、改好，ID 与 `base_version` 原样保留；slot 策略定为自动生效的改动（新增表、说明、别名、放宽约束）当场生效，其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。带单位的字段用单位词表里的代码（如 `km`、`min`、`CNY`）；每分钟的次数（如心率）写 `/min`。返回新 slot 编译后的各表与 schema 版本 `sv: 1`；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕用 `saveslot_write` 写入时带上这个 `sv`。
 
 **已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，这一版移除不了。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。
 
