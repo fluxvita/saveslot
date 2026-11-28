@@ -515,6 +515,8 @@ My long-term records (things that change over time: spending, workouts, budgets,
 
 **连接预算**：一个部署用到的 PostgreSQL 连接要满足 `SAVESLOT_TENANT_CONNECTIONS` × 进程数 + 4 × 进程数 + 同时进行的导入数 × 3 ≤ 实例可用的连接数。每个进程的 4 条是不计入上限的固定连接：控制面库一条；建库用的维护库一条，正在建的租户的库一条——建库与建租户在一个进程里各一次一个，排在后面的至多等 5 秒，等不到就回暂时忙（外部登录的首次登录回 503，带 `Retry-After`；`server user`、`server init` 退出码 7）；删库用的维护库一条——删库在一个进程里一次一个，没有人等它的应答，所以不设等待上限（删库要等一次检查点，忙的时候很慢，不与建库共用，免得把首次登录挡在后面）；导入一次直接打开两个库，另用一条控制面库连接持有它的占有锁（[`02-architecture.md`](02-architecture.md) §8「跨进程的占有」）；可用的连接数是 `max_connections` 减去 `superuser_reserved_connections`、`reserved_connections` 与运维自己要用的。
 
+**连接直连数据库，不经事务级连接池**：「服务器在运行」的锁与导入的占有锁都是会话级的 advisory lock，只在直连的会话上成立。放在事务模式的连接池（如 PgBouncer 的 `pool_mode = transaction`）后面时，一个会话的锁会落到别的客户端头上，或在事务结束时被换走，这两把锁就不再可靠。控制面库与租户库的连接都要直连，或经会话模式的连接池。
+
 必填的变量缺了，或值写法不对，命令什么都不做，写明是哪个变量，退出码 5（与 `config.toml` 被拒的退出码相同，6.2）；报错里不写变量的值（连接串里可能有口令），只有 `SAVESLOT_TRUSTED_PROXIES` 与 `SAVESLOT_ALLOWED_ORIGINS` 写明不合的那一项（地址与来源里没有需要保密的内容）。
 
 ### 4.2 登录与配置

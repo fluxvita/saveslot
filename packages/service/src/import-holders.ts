@@ -11,12 +11,27 @@
 // the other (`busy`), or the other's holder for alive; nothing is lost either way.
 
 import { createHash } from "node:crypto";
+import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { TenantId } from "./control-plane.ts";
 import type { ControlDb } from "./server-control-plane.ts";
 
-/** A control database connection of the holder's own: closing it releases its session locks. */
+/**
+ * A control database connection of the holder's own: closing it releases its session locks, and
+ * so does its going away, told by `onLost`, whether or not the process lives on.
+ */
 export interface HolderConnection extends ControlDb {
   close(): Promise<void>;
+  onLost(listener: () => void): void;
+}
+
+/**
+ * The hold is no longer this import's: its connection went away (the lock with it) or the mark is
+ * another's. The import stops where it is: no seal, no swap. Another process may have taken the
+ * tenant up meanwhile, as it would for a holder that died.
+ */
+export class ImportHoldLost extends Error {
+  override readonly name = "ImportHoldLost";
+  readonly code = "import_hold_lost";
 }
 
 /** The holder lock's key of a tenant: its ID's SHA-256, the first 8 bytes, signed. */
@@ -34,6 +49,16 @@ function lockParts(key: bigint): [string, string] {
 export interface ImportHold {
   /** Writes the tenant's mark: this import holds it. */
   mark(importId: string): Promise<void>;
+  /**
+   * Confirms the hold, on its own connection: the connection still there, the lock held by its
+   * session, the mark this import's. Else `ImportHoldLost`. Asked right before ④'s seal.
+   */
+  confirm(): Promise<void>;
+  /**
+   * Runs `fn` in a transaction on the hold's connection after confirming the hold in it, the mark
+   * row locked: ⑤'s swap is done only by the import that holds the tenant at that moment.
+   */
+  confirmed<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   /** Clears the tenant's mark, whoever's it was: last, before `release`. */
   clear(): Promise<void>;
   /** Releases the lock and closes the connection. */
@@ -81,12 +106,53 @@ export function controlImportHolders(o: {
         if (!got) await conn.close().catch(() => {});
       }
       if (!got) return undefined;
+      // Gone, the lock goes with it, though this process lives on: the hold is lost for good.
+      let lost = false;
+      conn.onLost(() => {
+        lost = true;
+      });
+      let marked: string | undefined;
+      const [hi, lo] = lockParts(BigInt(key));
+      const check = async (tx: Tx) => {
+        if (lost || marked === undefined) throw new ImportHoldLost("the import's hold is lost");
+        const r = await tx.query<{ mine: boolean; held: boolean }>(
+          `SELECT
+             (SELECT import_holder FROM tenants WHERE id = $1 FOR UPDATE) IS NOT DISTINCT FROM $2
+               AS mine,
+             EXISTS (
+               SELECT 1 FROM pg_locks
+               WHERE locktype = 'advisory' AND granted AND classid = $3::oid AND objid = $4::oid
+                 AND objsubid = 1 AND pid = pg_backend_pid()
+             ) AS held`,
+          [tenant, marked, hi, lo],
+        );
+        if (r.rows[0]?.mine !== true || r.rows[0]?.held !== true) {
+          throw new ImportHoldLost("the import's hold is lost");
+        }
+      };
+      const onConn = async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => {
+        try {
+          return await conn.write(fn);
+        } catch (e) {
+          if (lost && !(e instanceof ImportHoldLost)) {
+            throw new ImportHoldLost("the import's hold is lost", { cause: e });
+          }
+          throw e;
+        }
+      };
       return {
         mark: async (importId) => {
           await conn.write((tx) =>
             tx.query("UPDATE tenants SET import_holder = $2 WHERE id = $1", [tenant, importId]),
           );
+          marked = importId;
         },
+        confirm: () => onConn(check),
+        confirmed: (fn) =>
+          onConn(async (tx) => {
+            await check(tx);
+            return await fn(tx);
+          }),
         clear: async () => {
           await conn.write((tx) =>
             tx.query("UPDATE tenants SET import_holder = NULL WHERE id = $1", [tenant]),

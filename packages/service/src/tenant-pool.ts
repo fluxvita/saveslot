@@ -84,6 +84,7 @@ import {
   abortImportOnOpen,
   finishImport,
   importEventInLog,
+  META_KEYS,
   type OpenTenantDecision,
   type OpenTenantStop,
   openTenant,
@@ -124,6 +125,12 @@ export interface TenantPoolOptions {
    * (one process, the local mode's pool or a test's).
    */
   readonly holders?: ImportHolders;
+  /**
+   * Told that an opening lifted a seal no import accounts for (02-architecture §8 «跨进程的占有»):
+   * the storage sealed with neither the anchor's import marker nor a holder's mark, as an import
+   * whose hold was lost between its confirmation and its seal leaves it. The tenant's ID only.
+   */
+  readonly onSealLifted?: (tenant: TenantId) => void;
   /**
    * Told that a use was refused with `pool_full`: it waited `wait`, or the database refused the
    * connection as too many (`database`). The tenant's ID only.
@@ -888,6 +895,13 @@ export class TenantPool {
         await discard().catch((e) => this.#reportDiscard(tenant, e));
       }
       if (tail === undefined) throw new TenantPoolError("tenant_empty", "the tenant has no events");
+      // A seal no import accounts for: no holder's mark (looked at above) and no anchor marker
+      // (taken up above). An import whose hold was lost right after its confirmation may still
+      // have sealed; nothing else would lift it, and every write would be refused for good.
+      if (decision.kind === "serve" && store.unseal !== undefined && (await sealed(store))) {
+        await store.unseal();
+        this.options.onSealLifted?.(tenant);
+      }
       if (decision.kind !== "serve") {
         // An import's decision again, after it was taken up, is a marker that stayed.
         const what = decision.kind === "not_implemented" ? decision.what : "import_in_progress";
@@ -900,6 +914,14 @@ export class TenantPool {
       throw e;
     }
   }
+}
+
+/** Whether the storage holds a seal (`meta`'s `sealed`, written by ④ of an import). */
+async function sealed(store: TenantStore): Promise<boolean> {
+  const r = await store.read((tx) =>
+    tx.query("SELECT 1 FROM meta WHERE key = $1", [META_KEYS.sealed]),
+  );
+  return r.rows.length > 0;
 }
 
 /**

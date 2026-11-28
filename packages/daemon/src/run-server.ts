@@ -431,6 +431,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     const holders = controlImportHolders({ db, open: () => openControl(config.control) });
     pool = new TenantPool({
       holders,
+      // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
+      onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
       control,
       backend,
       idleMs: o.idleMs ?? config.tenants.idleSeconds * 1000,

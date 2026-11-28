@@ -53,8 +53,9 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import type { ServerControl, TenantId, UserId } from "./control-plane.ts";
-import type { ImportHolders } from "./import-holders.ts";
+import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import { appendImportEventCounted } from "./import-result.ts";
+import { swapInStagingIn } from "./server-control-plane.ts";
 import { databaseOf } from "./server-tenant.ts";
 import { type TenantPool, TenantPoolError, takeUpImport } from "./tenant-pool.ts";
 
@@ -194,9 +195,13 @@ export async function importServerTenant(o: {
   const after: string[] = [];
   let held: Awaited<ReturnType<typeof importHeld>>;
   try {
-    held = await o.pool.exclusive(o.tenant, () => holding(o, (id) => importHeld(o, after, id)), {
-      refuse: "importing",
-    });
+    held = await o.pool.exclusive(
+      o.tenant,
+      () => holding(o, (id, hold) => importHeld(o, after, id, hold)),
+      {
+        refuse: "importing",
+      },
+    );
   } catch (e) {
     const dropped = dropAllQuietly(o, after);
     try {
@@ -257,10 +262,10 @@ async function dropQuietly(
  */
 async function holding<T>(
   o: Parameters<typeof importServerTenant>[0],
-  run: (importId: ReturnType<typeof newImportId>) => Promise<T>,
+  run: (importId: ReturnType<typeof newImportId>, hold: ImportHold | undefined) => Promise<T>,
 ): Promise<T> {
   const importId = newImportId();
-  if (o.holders === undefined) return await run(importId);
+  if (o.holders === undefined) return await run(importId, undefined);
   const hold = await o.holders.take(o.tenant);
   if (hold === undefined) {
     throw new TenantPoolError("busy", "another process imports into the tenant", {
@@ -269,17 +274,36 @@ async function holding<T>(
   }
   try {
     await hold.mark(importId);
-    return await run(importId);
+    return await run(importId, hold);
   } finally {
     await hold.clear().catch(() => {});
     await hold.release();
   }
 }
 
+/** `store` with its `seal` asked only once `hold` is confirmed; every other member its own. */
+function confirmingSeal(store: TenantStore, hold: ImportHold): TenantStore {
+  const seal = store.seal;
+  if (seal === undefined) return store;
+  return new Proxy(store, {
+    get(t, k) {
+      if (k === "seal") {
+        return async (importId: string) => {
+          await hold.confirm();
+          return await seal.call(t, importId);
+        };
+      }
+      const v = Reflect.get(t, k, t);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
 async function importHeld(
   o: Parameters<typeof importServerTenant>[0],
   after: string[],
   importId: ReturnType<typeof newImportId>,
+  hold: ImportHold | undefined,
 ): Promise<{ readonly result: Omit<ServerImportResult, "dropped">; readonly replaced: string }> {
   const entry = await o.control.tenant(o.tenant);
   if (entry === undefined || entry.state !== "active") {
@@ -363,7 +387,10 @@ async function importHeld(
     let finished: Awaited<ReturnType<typeof runImport>>;
     try {
       finished = await runImport({
-        target,
+        // ④'s seal only while this import still holds the tenant (./import-holders.ts): its hold
+        // confirmed on its own connection right before, so that one whose connection went away,
+        // which another process may have rolled back meanwhile, seals nothing.
+        target: hold === undefined ? target : confirmingSeal(target, hold),
         anchor: o.control.anchors,
         tenant: o.tenant,
         importId,
@@ -371,8 +398,11 @@ async function importHeld(
         staging: store,
         importSeq: ev.seq,
         importedUpto: ev.importedUpto,
+        // ⑤ in the same transaction as the hold's confirmation, on the hold's connection: a swap
+        // by an import that no longer holds the tenant cannot happen.
         swap: async () => {
-          await o.control.swapInStaging(o.tenant);
+          if (hold === undefined) await o.control.swapInStaging(o.tenant);
+          else await hold.confirmed((tx) => swapInStagingIn(tx, o.tenant));
           return store;
         },
       });

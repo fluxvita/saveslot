@@ -383,6 +383,34 @@ const tenantEntry = (r: TenantRow): TenantEntry => ({
 });
 
 /**
+ * ⑤ of an import in `tx`: the tenant's staging database and its database exchanged (§8), the one
+ * replaced recorded as staging until it is dropped. A transaction of the caller's own, so that an
+ * import holder can confirm its hold in it first (./import-holders.ts).
+ */
+export async function swapInStagingIn(tx: Tx, id: TenantId): Promise<void> {
+  await tx.query("SELECT pg_advisory_xact_lock($1)", [NAMES_LOCK]);
+  const clash = await tx.query(
+    `SELECT 1 FROM tenants t JOIN tenants o ON o.cell = t.cell AND o.id <> t.id
+       WHERE t.id = $1 AND o.database = t.staging_database`,
+    [id],
+  );
+  if (clash.rows.length > 0) {
+    throw new ControlPlaneError("tenant_taken", "the staging database is another tenant's");
+  }
+  const r = await tx.query(
+    // The two exchanged: the database replaced stays recorded until it is dropped.
+    `UPDATE tenants SET database = staging_database, staging_database = database
+       WHERE id = $1 AND staging_database IS NOT NULL RETURNING id`,
+    [id],
+  );
+  if (r.rows.length > 0) return;
+  const t = await tx.query("SELECT 1 FROM tenants WHERE id = $1", [id]);
+  throw t.rows.length === 0
+    ? new ControlPlaneError("unknown_tenant", "no such tenant")
+    : new ControlPlaneError("no_staging", "the tenant has no staging database");
+}
+
+/**
  * The server mode's control plane over the control database. Had only from `initControlPlane` or
  * `openControlPlane`, which check the database's format first.
  */
@@ -495,28 +523,7 @@ export class ServerControlPlane implements ServerControl {
   }
 
   async swapInStaging(id: TenantId): Promise<void> {
-    await this.#db.write(async (tx) => {
-      await tx.query("SELECT pg_advisory_xact_lock($1)", [NAMES_LOCK]);
-      const clash = await tx.query(
-        `SELECT 1 FROM tenants t JOIN tenants o ON o.cell = t.cell AND o.id <> t.id
-           WHERE t.id = $1 AND o.database = t.staging_database`,
-        [id],
-      );
-      if (clash.rows.length > 0) {
-        throw new ControlPlaneError("tenant_taken", "the staging database is another tenant's");
-      }
-      const r = await tx.query(
-        // The two exchanged: the database replaced stays recorded until it is dropped.
-        `UPDATE tenants SET database = staging_database, staging_database = database
-           WHERE id = $1 AND staging_database IS NOT NULL RETURNING id`,
-        [id],
-      );
-      if (r.rows.length > 0) return;
-      const t = await tx.query("SELECT 1 FROM tenants WHERE id = $1", [id]);
-      throw t.rows.length === 0
-        ? new ControlPlaneError("unknown_tenant", "no such tenant")
-        : new ControlPlaneError("no_staging", "the tenant has no staging database");
-    });
+    await this.#db.write((tx) => swapInStagingIn(tx, id));
   }
 
   /** Runs an UPDATE of one tenant's row, `RETURNING id`; refuses a tenant not there. */
