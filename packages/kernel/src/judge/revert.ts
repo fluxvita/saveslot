@@ -169,7 +169,7 @@ function compute(state: RowState, r: Revert) {
         valid,
         content: run.content,
         // A value a schema switch's constant gives is written back as that constant, never
-        // carried (09 §5.7 «值落回 schema 切换的补值时»).
+        // carried (09-event-format §5.7: "值落回 schema 切换的补值时，来源写 `schema_const` 条目").
         ...(run.content.kind === "value" && giver !== undefined
           ? giver.schemaConst !== undefined
             ? { constSource: giver.schemaConst }
