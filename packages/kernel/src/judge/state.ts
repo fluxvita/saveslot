@@ -374,6 +374,15 @@ export class RowState {
   /** State tables: a point has a value when every required field has one (05-time «无值区间»). */
   hasValue(seg: Interval, at: Limit): boolean {
     const req = this.table.valued;
+    // A schema switch's constant gives its stretch a value whether or not the entity had one
+    // there (09 §5.5; apply/settle.ts, a state table's constant).
+    if (
+      this.table.fields.some((f) => {
+        const s = this.fieldState(f, seg, at);
+        return s.kind === "value" && s.by.schemaConst !== undefined;
+      })
+    )
+      return true;
     if (req.length > 0) return req.every((f) => this.fieldState(f, seg, at).kind === "value");
     // With no field required, any field with a value, a field a schema switch dropped included:
     // a switch does not recompute existence (09 §5.5; apply/settle.ts `SettleTable.gone`).

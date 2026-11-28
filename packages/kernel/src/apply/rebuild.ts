@@ -358,12 +358,28 @@ export async function planRebuildRow(
       if (!inside) throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
     }
   }
+  // On a state table every stretch the switch records settles as the constant's (09 §5.5: as
+  // recorded, whether or not the entity exists there).
+  if (state)
+    for (const field of new Set(consts.map((x) => x.target))) {
+      const given = unionOf(
+        ...settled.cells
+          .filter((c) => c.field === field && c.by?.event === spec.switchSeq)
+          .map((c) => cellSet(c.valid?.from ?? null, c.valid?.to ?? null)),
+      );
+      if (!sameSet(given, recorded(field)))
+        throw inconsistent(
+          `a constant of ${field} the switch records does not settle where recorded`,
+        );
+    }
   const cellsChange = changes.find((c) => c.kind === "cells");
   if (cellsChange?.kind === "cells")
     for (const x of cellsChange.close) {
       const c = openCells.find(
         (y) => y.field === x.field && y.valid_from === x.valid_from && y.rec_from === x.rec_from,
       ) as OpenCell;
+      // An empty cell (nothing gives it a value) the switch leaves as it is (below).
+      if (c.src === null && !c.no_value) continue;
       const whole = cellSet(c.valid_from, c.valid_to);
       const left = minus(whole, recorded(c.field));
       const remainders = unionOf(
@@ -389,8 +405,20 @@ export async function planRebuildRow(
       "src_event",
       "no_value",
     ].map(at) as [number, number, number, number, number];
+    // Nor does it close one: an empty cell's extent changing with a constant's stretch beside it
+    // is no version (09 §6.2), and nothing it holds changes.
+    const empty = (x: { field: string; valid_from: string | null; rec_from: number }) =>
+      openCells.some(
+        (y) =>
+          y.field === x.field &&
+          y.valid_from === x.valid_from &&
+          y.rec_from === x.rec_from &&
+          y.src === null &&
+          !y.no_value,
+      );
     return {
       ...c,
+      close: c.close.filter((x) => !empty(x)),
       rows: c.rows.filter(
         (row) =>
           row[iSrc] !== null ||
