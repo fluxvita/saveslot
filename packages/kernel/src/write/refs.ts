@@ -36,6 +36,7 @@ import { restoreHistory } from "../store/restore-point.ts";
 import { tableShape } from "./plan.ts";
 import { rowEvents, rowTable } from "./reads.ts";
 import { decodeRecords } from "./record.ts";
+import { recordsInShape } from "./switched.ts";
 
 /** A row or entity this request has worked on so far: its table and state. */
 export interface KnownRow {
@@ -164,6 +165,9 @@ async function readTarget(tx: Tx, c: RefCheck, id: string): Promise<StoredTarget
   } as const;
   return {
     table,
-    state: stateFromRecord(shape, decodeRecords(ctx, await rowEvents(tx, table, id))),
+    state: stateFromRecord(
+      shape,
+      await recordsInShape(tx, table, id, decodeRecords(ctx, await rowEvents(tx, table, id))),
+    ),
   };
 }

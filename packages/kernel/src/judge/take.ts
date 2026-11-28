@@ -220,6 +220,7 @@ export function coveredOutsideO(
       x.status === "applied" &&
       x.op > rec.mergeBase &&
       x.op < n &&
+      x.schemaConst === undefined &&
       !inO.has(`${x.event}/${x.target}`) &&
       x.content.kind !== "uncovered" &&
       !(revokeOnField(x) && !state.isState) &&

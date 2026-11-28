@@ -14,11 +14,13 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  pending,
   previewDeletion,
   query,
   type ReadTx,
   history as readHistory,
   reconcileLog,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -1013,6 +1015,202 @@ describe("a switch rebuilding tables", () => {
       expect((await rows("runs")).map((r: Any) => r.values)).toEqual([
         { distance: { value: "5123", unit: "m" }, shoe: "red" },
       ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "after a switch filling a required field, a write judged on the entity sees the constant: applied, the constant kept",
+    async () => {
+      const h = await history();
+      const B2 = {
+        ...BUDGET,
+        fields: [
+          ...BUDGET.fields,
+          {
+            name: "owner",
+            type: "text",
+            required: true,
+            description: "whose",
+            backfill: { const: "me" },
+          },
+        ],
+      };
+      const d = await draftFrom(1, [B2]);
+      const t2 = d.compiled.tables.find((x: Any) => x.id === "t2");
+      const [amount, note, owner] = ["amount", "note", "owner"].map(
+        (x) => t2.fields.find((f: Any) => f.name === x).id,
+      );
+      const f = (a: string, n: string | null) => ({ [amount]: a, [note]: n, [owner]: "me" });
+      await migrate(d, 1, `m_${"0".repeat(15)}1`, ["t2"], {
+        "tables/t2": check([
+          {
+            id: h.entity,
+            valid: { from: "2026-10-01", to: "2026-11-01" },
+            fields: f("100.25", null),
+          },
+          {
+            id: h.entity,
+            valid: { from: "2026-11-01", to: "2026-11-15" },
+            fields: f("90.5", null),
+          },
+          { id: h.entity, valid: { from: "2026-11-15" }, fields: f("90.5", "tight") },
+        ]),
+        [`backfill/t2/${owner}/0`]: {
+          entity: h.entity,
+          valid: { from: "2026-10-01" },
+          deps: [{ event: h.b1.seq + 2, existence: 0 }],
+        },
+      });
+      const ver = (await rows("budget"))[0].ver as string;
+      const r = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver,
+          valid_from: "2026-12-01",
+          set: { amount: "80" },
+        },
+        2,
+      );
+      expect(r.ops[0].fields.amount[0].result).toBe("applied");
+      expect(
+        (await rows("budget")).map((x: Any) => [x.valid_from, x.values.amount, x.values.owner]),
+      ).toEqual([
+        ["2026-10-01", "100.25", "me"],
+        ["2026-11-01", "90.5", "me"],
+        ["2026-11-15", "90.5", "me"],
+        ["2026-12-01", "80", "me"],
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "after a switch filling a required field, undoing a write over the constant gives the constant back",
+    async () => {
+      const h = await history();
+      const B2 = {
+        ...BUDGET,
+        fields: [
+          ...BUDGET.fields,
+          {
+            name: "owner",
+            type: "text",
+            required: true,
+            description: "whose",
+            backfill: { const: "me" },
+          },
+        ],
+      };
+      const d = await draftFrom(1, [B2]);
+      const t2 = d.compiled.tables.find((x: Any) => x.id === "t2");
+      const [amount, note, owner] = ["amount", "note", "owner"].map(
+        (x) => t2.fields.find((f: Any) => f.name === x).id,
+      );
+      const f = (a: string, n: string | null) => ({ [amount]: a, [note]: n, [owner]: "me" });
+      await migrate(d, 1, `m_${"0".repeat(15)}2`, ["t2"], {
+        "tables/t2": check([
+          {
+            id: h.entity,
+            valid: { from: "2026-10-01", to: "2026-11-01" },
+            fields: f("100.25", null),
+          },
+          {
+            id: h.entity,
+            valid: { from: "2026-11-01", to: "2026-11-15" },
+            fields: f("90.5", null),
+          },
+          { id: h.entity, valid: { from: "2026-11-15" }, fields: f("90.5", "tight") },
+        ]),
+        [`backfill/t2/${owner}/0`]: {
+          entity: h.entity,
+          valid: { from: "2026-10-01" },
+          deps: [{ event: h.b1.seq + 2, existence: 0 }],
+        },
+      });
+      const ver = (await rows("budget"))[0].ver as string;
+      const you = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver,
+          valid_from: "2026-11-15",
+          set: { owner: "you" },
+        },
+        2,
+      );
+      expect(you.ops[0].fields.owner[0].result).toBe("applied");
+      const ver2 = (await rows("budget"))[0].ver as string;
+      const un = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver: ver2,
+          revert: { undo: you.seq },
+        },
+        2,
+      );
+      // It erases the change point at 11-15: high impact ① (04-write-and-read «撤回某次写入（undo）»),
+      // proposing the constant back.
+      expect(un.ops[0].fields.owner[0]).toMatchObject({ result: "awaiting", after: "me" });
+      const item = un.pending[0].id as string;
+      const d1: Any = await pending(s.store, ctx(), { id: item });
+      await resolve(s.store, ctx(), {
+        id: item,
+        decision: "confirm",
+        item_ver: d1.item_ver,
+      } as never);
+      // The write-back's value is the schema constant's: its source says so, nothing carried.
+      const src = await read(async (tx) =>
+        (
+          await tx.query<Any>(
+            `SELECT c.body FROM content c WHERE c.seq = $1 AND c.path LIKE 'sources/${owner}/%'`,
+            [un.seq + 2],
+          )
+        ).rows.map((x: Any) => JSON.parse(x.body)),
+      );
+      expect(src).toEqual([[{ kind: "schema_const", sv: 2, field: owner }]]);
+      expect((await rows("budget")).map((x: Any) => [x.valid_from, x.values.owner])).toEqual([
+        ["2026-10-01", "me"],
+        ["2026-11-01", "me"],
+        ["2026-11-15", "me"],
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "after a unit change, writing the converted value again is judged the same value: no new version",
+    async () => {
+      const h = await history();
+      const d = await draftFrom(1, [RUNS_2]);
+      const runsT = d.compiled.tables.find((t: Any) => t.id === "t1");
+      const id = (name: string) => runsT.fields.find((f: Any) => f.name === name).id;
+      await migrate(d, 1, `m_${"0".repeat(15)}5`, ["t1"], {
+        "tables/t1": check([
+          {
+            id: h.run1,
+            fields: { [id("distance")]: { value: "5123", unit: "m" }, [id("shoe")]: null },
+          },
+        ]),
+      });
+      const ver = (await rows("runs"))[0].ver as string;
+      const r = await w(
+        {
+          table: "runs",
+          intent: "update",
+          row: h.run1,
+          ver,
+          set: { distance: { value: "5123", unit: "m" } },
+        },
+        2,
+      );
+      expect(r.ops[0].fields?.distance?.[0]?.result).not.toBe("applied");
+      expect((await rows("runs"))[0].ver).toBe(ver);
       await replaysTheSame();
     },
     T,

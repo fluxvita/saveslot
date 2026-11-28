@@ -176,6 +176,7 @@ import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
+import { recordsInShape } from "./switched.ts";
 
 export { WriteError };
 
@@ -1185,7 +1186,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     });
   }
   const events = await rowEvents(tx, ctx.table, id);
-  const state = stateFromRecord(ctx.shape, decodeRecords(ctx, events));
+  // In the current version's shape, with the constants schema switches gave it.
+  const state = stateFromRecord(
+    ctx.shape,
+    await recordsInShape(tx, ctx.table, id, decodeRecords(ctx, events)),
+  );
   const open = await openItemsOn(tx, ctx.table, id);
   const items = withProposals(
     state,
