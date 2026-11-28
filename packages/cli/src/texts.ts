@@ -725,6 +725,7 @@ export const TEXTS = {
           "- When I ask about my own records, numbers or history, check saveslot first (`saveslot_catalog`, then `saveslot_query` or `saveslot_sql`) rather than answering from memory.",
           "- When I state a new fact that belongs in one of its tables, or correct an earlier one, save it with `saveslot_write` and include my exact words as evidence.",
           "- If a receipt says something is pending confirmation, or a deletion is involved, show me the details and wait for my go-ahead.",
+          "- Before creating a slot or changing its tables or fields (`saveslot_schema_draft`), show me the draft and wait for my go-ahead.",
         ] as const
       ).map(s),
     ],
@@ -737,6 +738,7 @@ export const TEXTS = {
           "- 我问到自己的记录、数字或过去的情况时，先查 saveslot（`saveslot_catalog`，再 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
           "- 我说出一件属于其中某张表的新事实、或更正之前说过的，用 `saveslot_write` 记下，并把我的原话作为证据带上。",
           "- 回执说有内容待确认、或涉及删除时，先把详情给我看，等我同意再继续。",
+          "- 新建 slot、或改它的表和字段（`saveslot_schema_draft`）之前，先把草稿给我看，等我同意再提交。",
         ] as const
       ).map(s),
     ],

@@ -311,10 +311,9 @@ export const WRITE = {
   title: "Record or correct data",
   description: [
     "Write one or more records to base tables (one slot, one transaction).",
-    'Use it when the user tells you a new fact that belongs to a table ("I ran 5 km today"), when something has changed, or when the user says something was recorded wrongly; not when the user is asking, supposing or chatting.',
     "The intent is one of four: `insert` a new record; `update` when something changed or more is known; `correct` when the value was recorded wrongly in the first place; `revoke` when the record should not exist (its history is kept).",
     { text: "A `correct` also finds the tasks that read the wrong value.", later: "P2" },
-    "When changing an existing row, bring back the `ver` and `sv` you read. Put the user's own words in `evidence` (`kind: user_message`).",
+    "When changing an existing row, bring back the `ver` and `sv` you read.",
     {
       text: "To make the words evidence for a value that did not change, name it in `evidence_by_field`.",
       later: "P2",
@@ -333,7 +332,7 @@ export const WRITE = {
       text: "When it changed retroactively or as a plan, the mark gives no business time, and a read without one gives the current period only: see the change with saveslot_history.",
       needs: "saveslot_history",
     },
-    "A write that would overwrite recorded changes does not take effect at once: the receipt lists what would be overwritten, and the pending item. Tell the user that list in this same reply and ask them; confirm it with saveslot_resolve only after they say yes to it. What they said before the item appeared is not agreement to it. Writing never deletes the original words.",
+    "A write that would overwrite recorded changes does not take effect at once: the receipt lists what would be overwritten, and the pending item; it takes effect when that item is confirmed with saveslot_resolve. Writing never deletes the original words.",
     {
       text: "To delete what the user said, preview it with `deletion_preview` of saveslot_sources, then use saveslot_delete.",
       needs: "saveslot_delete",
@@ -419,9 +418,8 @@ export const RESOLVE = {
       text: "The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts.",
       needs: "saveslot_pending",
     },
-    "Before a resolution with a large effect (confirming a change), tell the user the detail and ask them; resolve it only after they say yes to that. What they said before the item appeared is not agreement to it.",
     {
-      text: "Cancelling a deletion brings back what it removed: do it only when the user asks for it.",
+      text: "Cancelling a deletion brings back what it removed.",
       later: "P3",
     },
     "Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`.",
@@ -453,9 +451,8 @@ export const SCHEMA_DRAFT = {
   title: "Create or change a slot's schema",
   description: [
     "Create a new slot from a schema document (its tables, their fields and units), or change an existing slot's.",
-    "Show the user the draft (each table, its fields and units) and submit it only after they agree to it: a new slot takes effect as soon as it compiles, and nothing asks them to confirm it afterwards.",
-    "Use it when the user wants to start recording a kind of thing that none of their tables fits; look with saveslot_catalog first, and when a slot for it exists already, use that slot instead of creating another.",
-    "To change a slot, submit the document saveslot_catalog gives with level \"schema\", changed, its IDs and base_version kept. Changes the slot's policy makes automatic (a new table, a description, aliases, looser constraints) take effect at once; the others (a rename, a dropped table) wait for the user's confirmation as a schema_change item: once they agree, saveslot_resolve confirms it (or rejects it). Only a connection that can see every slot can create one, and changing a slot needs every table of it in range.",
+    "A new slot takes effect as soon as it compiles; nothing asks the user to confirm it afterwards.",
+    'To change a slot, submit the document saveslot_catalog gives with level "schema", changed, its IDs and base_version kept. Changes the slot\'s policy makes automatic (a new table, a description, aliases, looser constraints) take effect at once; the others (a rename, a dropped table) wait as a schema_change item, confirmed or rejected with saveslot_resolve. Only a connection that can see every slot can create one, and changing a slot needs every table of it in range.',
     "Fields with a unit take a code from the unit vocabulary, such as km, min or CNY; a count per minute, such as a heart rate, is /min.",
     "Returns a new slot's tables as compiled and its schema version, sv 1; for a change, each change and whether it took effect or waits.",
     {
@@ -506,7 +503,7 @@ export const INSTRUCTIONS = {
       {
         // The one gate before a slot is created: given to every credential that can create one,
         // whatever else it can do.
-        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it.",
+        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When a slot for it exists already, use that slot instead of creating another.",
         needs: "saveslot_schema_draft",
         range: "all",
       },
@@ -514,6 +511,12 @@ export const INSTRUCTIONS = {
         text: "Only a connection that can see every slot can create a slot, and this one cannot: when none of the tables it can see fits, tell the user.",
         needs: "saveslot_schema_draft",
         range: "scoped",
+      },
+      {
+        // Changing a slot, in either range: the description says what the tool does, this says
+        // that the user agrees first (05 §9 «服务器的 instructions»).
+        text: "To change a slot's tables or fields, show the user the change and submit it with saveslot_schema_draft only after they agree. A change that waits as a schema_change item is confirmed with saveslot_resolve only after the user has seen it and agreed; what they said before it appeared is not agreement to it.",
+        needs: "saveslot_schema_draft",
       },
     ],
     [
