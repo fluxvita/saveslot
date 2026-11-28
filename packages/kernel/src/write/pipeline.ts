@@ -153,6 +153,7 @@ import {
   rowEvents,
   rowTable,
   rowVersions,
+  rowVersionsEver,
   type SeenSlot,
   svFromWrite,
   verFromWrite,
@@ -2267,7 +2268,8 @@ async function writeIn(
     else if (o.ver !== undefined) {
       const versions = await rowVersions(tx, verTable, id);
       const read = seenOfVer(o.ver, current);
-      if (read === undefined || !verOfRow(o.ver, versions, read)) {
+      // One of the row's versions in any table its table has had; current, in the current one.
+      if (read === undefined || !verOfRow(o.ver, await rowVersionsEver(tx, table.id, id), read)) {
         throw new WriteError("invalid_argument", "the ver is not a version of this row or entity", {
           reason: "not_this_target",
           param: `${param}/ver`,

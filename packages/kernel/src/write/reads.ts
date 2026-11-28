@@ -13,6 +13,7 @@ import type {
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
 import { SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
+import { slotVersions } from "../apply/shapes.ts";
 import { FieldVisibilityNotImplemented, type Visibility, visibleTables } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import {
@@ -311,6 +312,32 @@ export async function rowVersions(tx: ReadTx, verTable: string, row: string): Pr
     [row],
   );
   return new Set(r.rows.map((x) => Number(x.v)));
+}
+
+/**
+ * The operations of the row's versions in every physical table its table has had (01-objects
+ * «版本标记»: not `schema_switch`): whether a `ver` is one of the row's. A switch that drops a field
+ * leaves the versions only that field's cells made in the retired tables, and a `ver` given from
+ * before it is still the row's (04-contract §2). Which one is current is the current table's.
+ */
+export async function rowVersionsEver(
+  tx: ReadTx,
+  table: string,
+  row: string,
+): Promise<Set<number>> {
+  const slot = (
+    await tx.query<{ slot_id: string }>("SELECT slot_id FROM catalog WHERE table_id = $1 LIMIT 1", [
+      table,
+    ])
+  ).rows[0]?.slot_id;
+  const tables = new Set<string>();
+  for (const v of slot === undefined ? [] : await slotVersions(tx, slot)) {
+    const t = v.compiled.tables.find((x) => x.id === table);
+    if (t?.kind === "base") tables.add(t.physical.table);
+  }
+  const out = new Set<number>();
+  for (const name of tables) for (const v of await rowVersions(tx, `${name}__ver`, row)) out.add(v);
+  return out;
 }
 
 /** The current restore count: taken where every path takes it (store/restore-point.ts). */
