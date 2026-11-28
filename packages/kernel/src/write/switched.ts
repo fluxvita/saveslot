@@ -167,3 +167,26 @@ async function backfillDeps(
       : { event: d.event, target: "existence" as const, k: d.existence ?? 0 },
   );
 }
+
+/**
+ * A value written by event `event` in field `field` of `table`, in the current version's shape: for
+ * a reader comparing a value from a block with the current version's cells (`SourceOptions.held`).
+ * A slot with one version gives the identity.
+ */
+export async function heldInShape(
+  tx: ReadTx,
+  table: string,
+): Promise<((event: number, field: FieldId, value: FieldValue) => FieldValue) | undefined> {
+  const v = await versionsOf(tx, table);
+  if (v === undefined || v.versions.length <= 1) return undefined;
+  const now = (v.versions.at(-1) as SlotVersion).sv;
+  return (event, field, value) => {
+    if (value === null) return value;
+    const c = contentThrough(
+      mapsBetween(v.versions, table, versionAt(v.versions, event as Seq), now),
+      field,
+      { kind: "value", value },
+    );
+    return c.ok && c.content !== null && c.content.kind === "value" ? c.content.value : value;
+  };
+}
