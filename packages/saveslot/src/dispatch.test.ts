@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createClient, resolveCredential } from "@fluxvita/saveslot-cli/testing";
 import { type CommandIO, serviceCommand, socketFile } from "@fluxvita/saveslot-daemon";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { dispatch } from "./dispatch.ts";
+import { dispatch, doctorOptions } from "./dispatch.ts";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 180_000 });
 
@@ -100,5 +100,34 @@ describe("saveslot", () => {
     expect((await saveslot("schema", "templates")).out).toMatch(/^running /);
     const r = await saveslot("nope");
     expect(r.code).toBe(2);
+  });
+});
+
+// doctor's hosts (06 §2 «凭连接实例令牌运行»): their reads are asked as the user session, and only
+// when the service is ready; with SAVESLOT_TOKEN set, set or empty, they are given no session.
+describe("doctor's hosts and the user session", () => {
+  const given = async (env: Record<string, string>, ready: boolean) => {
+    let seen: Parameters<typeof import("@fluxvita/saveslot-cli").doctorHosts>[0] | undefined;
+    const o = doctorOptions(env, "/usr/local/bin/saveslot", async (h) => {
+      seen = h;
+      return [];
+    });
+    await o.hosts?.("/nonexistent-home", ready);
+    return seen;
+  };
+
+  it("ready and no SAVESLOT_TOKEN: a session; SAVESLOT_TOKEN set or empty, or not ready: none", async () => {
+    expect((await given({}, true))?.session).toBeTypeOf("function");
+    for (const token of [`slt_${"A".repeat(43)}`, ""]) {
+      const h = await given({ SAVESLOT_TOKEN: token }, true);
+      expect(h).toBeDefined();
+      expect(h?.session).toBeUndefined();
+    }
+    expect((await given({}, false))?.session).toBeUndefined();
+  });
+
+  it("the environment is handed to doctor itself too", () => {
+    const env = { SAVESLOT_TOKEN: "" };
+    expect(doctorOptions(env, undefined).env).toBe(env);
   });
 });

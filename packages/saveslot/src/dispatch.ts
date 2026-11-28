@@ -27,6 +27,30 @@ const SERVICE = new Set([
 ] as const);
 type ServiceName = typeof SERVICE extends Set<infer N> ? N : never;
 
+/**
+ * What `doctor` is given beside the daemon's own checks: the environment, and the hosts' entries
+ * from the CLI package (06 §3 step 7). The hosts' reads are asked as the user session, and only
+ * when the service is ready; with `SAVESLOT_TOKEN` set (empty included) they are given no session
+ * (06 §2 «凭连接实例令牌运行»): doctor says why they were not checked. `hostsOf` is for tests.
+ */
+export function doctorOptions(
+  env: Readonly<Record<string, string | undefined>>,
+  entry: string | undefined,
+  hostsOf: typeof doctorHosts = doctorHosts,
+): NonNullable<Parameters<typeof serviceCommand>[4]> {
+  return {
+    env,
+    hosts: (home, ready) =>
+      hostsOf({
+        env,
+        entry,
+        ...(ready && env["SAVESLOT_TOKEN"] === undefined
+          ? { session: () => localSession(home, env) }
+          : {}),
+      }),
+  };
+}
+
 /** Runs one command line (without the program name); resolves with its exit code. */
 export function dispatch(
   argv: readonly string[],
@@ -60,19 +84,7 @@ export function dispatch(
     const cmdIO = { out: (l: string) => io.out(`${l}\n`), err: (l: string) => io.err(`${l}\n`) };
     // doctor: the hosts' entries are the CLI's to look at (06 §3 step 7).
     return first === "doctor"
-      ? serviceCommand("doctor", rest, cmdIO, undefined, {
-          env,
-          hosts: (home, ready) =>
-            doctorHosts({
-              env,
-              entry: io.entry,
-              // The hosts' reads are the user session's to ask: with SAVESLOT_TOKEN set, not asked
-              // (doctor says so; 06 §2 «凭连接实例令牌运行»).
-              ...(ready && env["SAVESLOT_TOKEN"] === undefined
-                ? { session: () => localSession(home, env) }
-                : {}),
-            }),
-        })
+      ? serviceCommand("doctor", rest, cmdIO, undefined, doctorOptions(env, io.entry))
       : serviceCommand(first as ServiceName, rest, cmdIO, undefined, { env });
   }
   // `setup` spans both: the service's steps are the daemon package's own code (06 §3.3).
