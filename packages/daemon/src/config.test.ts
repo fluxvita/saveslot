@@ -303,7 +303,10 @@ describe("the configuration of a home", () => {
   it("config set: a key not in use, a value not of its type or limits, a key unknown: 2, nothing written", async () => {
     for (const [args, says] of [
       [["read_log.retention_days", "60"], "read_log.retention_days: not supported in this version"],
-      [["http.loopback", "on"], "http.loopback: not supported in this version"],
+      [
+        ["http.loopback", "on"],
+        "http.loopback: not supported in this version, so it cannot be set",
+      ],
       [["read_log.flush_seconds", "0"], "read_log.flush_seconds: must be at least 1 and at most"],
       [["read_log.flush_seconds", "2147484"], "must be at least 1 and at most 2147483"],
       [["read_log.flush_seconds", "5s"], "read_log.flush_seconds: must be a whole number"],
@@ -316,8 +319,19 @@ describe("the configuration of a home", () => {
       const a = io();
       expect(await configCommand(home, ["set", ...args], a.io)).toBe(2);
       expect(a.err.join("\n")).toContain(says);
+      // A key not in use is said to be one that cannot be set, not one to remove from the file.
+      expect(a.err.join("\n")).not.toContain("remove it");
       expect(a.out).toEqual([]);
       expect(existsSync(configFile(home))).toBe(false);
+    }
+  });
+
+  it("config's help and the refusal of a key not in use name every key config set takes", () => {
+    const settable = [...KEYS].filter(([, spec]) => spec.used).map(([key]) => key);
+    expect(settable.length).toBeGreaterThanOrEqual(3);
+    for (const key of settable) {
+      expect(TEXTS.commandHelp.config).toContain(key);
+      expect(TEXTS.configSetUnsupported("http.loopback")).toContain(key);
     }
   });
 

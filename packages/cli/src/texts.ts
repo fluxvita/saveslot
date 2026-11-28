@@ -70,6 +70,7 @@ export const TEXTS = {
       "  init | start | stop | status | config get | config set | mcp   the local service",
       "  service install | uninstall   start the saveslot service at login, or no longer",
       "  doctor                    check the home, the credentials, the service; what to fix",
+      "  server init | start | restore | user …   the server mode, run on the server (saveslot server for its usage)",
       "",
       "options: --home <dir> (default ~/.saveslot)  --profile <name> (this command's profile)",
       "         --json  --limit <n>  --cursor <handle>",
@@ -77,6 +78,12 @@ export const TEXTS = {
       "         --version (alone: this saveslot's version)  --help",
     ].join("\n"),
   ),
+  /**
+   * `saveslot <command> --help` (06 §4): the lines of the commands' list that begin with the
+   * command's word (with the lines that go on from them), then the options; undefined for a word
+   * the list has no line for.
+   */
+  ownUsage: (command: string): Static | undefined => ownUsage(command),
   usageError: (what: Static) => s(`error: ${what}. See saveslot --help.`),
   badArguments: s("error: the arguments are not the command's (see saveslot --help):"),
   unknownCommand: s("error: not a command of saveslot. See saveslot --help."),
@@ -994,3 +1001,19 @@ export const TEXTS = {
   warning: s("warning"),
   notice: s("note"),
 } as const;
+
+/** The lines of the commands' list (`TEXTS.usage`) for one command word, and the options. */
+function ownUsage(command: string): Static | undefined {
+  const lines = TEXTS.usage.split("\n");
+  const options = lines.findIndex((l) => l.startsWith("options:"));
+  const own: string[] = [];
+  let mine = false;
+  for (const line of lines.slice(1, options)) {
+    // A command's line is indented by two spaces; the lines that go on from it, by more.
+    if (/^ {2}\S/.test(line)) mine = line.slice(2).split(" ")[0] === command;
+    else if (!/^ {3,}\S/.test(line)) mine = false;
+    if (mine) own.push(line);
+  }
+  if (own.length === 0) return undefined;
+  return s(["usage:", ...own, "", ...lines.slice(options)].join("\n"));
+}

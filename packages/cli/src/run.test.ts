@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { run } from "./run.ts";
+import { COMMAND_NAMES, run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
 
 const TOKEN = `slt_${"A".repeat(43)}`;
@@ -1339,6 +1339,34 @@ describe("usage", () => {
     const h = await cli(["--help"]);
     expect(h.code).toBe(0);
     expect(h.out).toBe(`${TEXTS.usage}\n`);
+    // The commands' list names the server mode's commands, which the daemon package has.
+    expect(TEXTS.usage).toContain("\n  server init | start | restore | user ");
+  });
+
+  it("<command> --help: that command's own lines and the options, not the whole list", async () => {
+    const words = [...new Set(COMMAND_NAMES.map((n) => n.split(" ")[0] as string))];
+    expect(words.length).toBeGreaterThan(15);
+    for (const word of words.filter((w) => w !== "setup")) {
+      const r = await cli([word, "--help"]);
+      expect([word, r.code]).toEqual([word, 0]);
+      const lines = r.out.split("\n");
+      expect(lines[0]).toBe("usage:");
+      // Every command line shown is this word's; the options follow.
+      const commandLines = lines.filter((l) => /^ {2}\S/.test(l));
+      expect(commandLines.length).toBeGreaterThan(0);
+      for (const l of commandLines) expect([word, l.slice(2).split(" ")[0]]).toEqual([word, word]);
+      expect(r.out).toContain("options: --home <dir>");
+      expect(r.out.length).toBeLessThan(TEXTS.usage.length);
+    }
+    // A two-word command: the lines of its first word, the others of that word with it.
+    const pending = await cli(["pending", "show", "--help"]);
+    expect(pending.out).toContain("  pending resolve <pi_…>");
+    expect(pending.out).toContain("  pending show <pi_…>");
+    expect(pending.out).not.toContain("  slot list");
+    // The lines that go on from a command's line come with it.
+    expect((await cli(["query", "--help"])).out).toContain("quote a condition with < or >");
+    // A word that is no command: the whole list.
+    expect((await cli(["nope", "--help"])).out).toBe(`${TEXTS.usage}\n`);
   });
 
   it("schema templates needs no service and no credential", async () => {
