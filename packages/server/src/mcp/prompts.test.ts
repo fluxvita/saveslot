@@ -111,6 +111,18 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     await expect(list).toMatchFileSnapshot(golden("instructions-slot-list-cut.txt"));
   });
 
+  it("at most 4,096 characters with every tool and a full slot list (05 §4.3, §9)", () => {
+    const many = Array.from({ length: 120 }, (_, k) => ({
+      name: `slot_${String(k).padStart(3, "0")}`,
+      tables: k % 3,
+      byUser: k % 2 === 0,
+    }));
+    for (const scoped of [false, true]) {
+      const text = instructionsFor(tools("every"), many, { scoped });
+      expect(text.length).toBeLessThanOrEqual(4096);
+    }
+  });
+
   it("the list in name order; a table, tables; a long name counted, not listed", () => {
     const list = slotList(
       [

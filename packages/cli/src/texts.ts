@@ -830,7 +830,7 @@ export const TEXTS = {
           "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
           "- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.",
           "- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence.",
-          "- Before creating a slot (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.",
+          "- Before creating a slot or changing its tables or fields (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.",
         ] as const
       ).map(s),
     ],
@@ -842,7 +842,7 @@ export const TEXTS = {
           "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
           "- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
           "- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上。",
-          "- 建新 slot 前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。",
+          "- 建新 slot 或改它的表和字段前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。",
         ] as const
       ).map(s),
     ],
