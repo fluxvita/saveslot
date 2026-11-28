@@ -375,7 +375,23 @@ export class RowState {
   hasValue(seg: Interval, at: Limit): boolean {
     const req = this.table.valued;
     if (req.length > 0) return req.every((f) => this.fieldState(f, seg, at).kind === "value");
-    return this.table.fields.some((f) => this.fieldState(f, seg, at).kind === "value");
+    // With no field required, any field with a value, a field a schema switch dropped included:
+    // a switch does not recompute existence (09 §5.5; apply/settle.ts `SettleTable.gone`).
+    return [...this.table.fields, ...this.goneFields()].some(
+      (f) => this.fieldState(f, seg, at).kind === "value",
+    );
+  }
+
+  /** Fields the row has items on that the table no longer has (a schema switch dropped them). */
+  private goneFields(): FieldId[] {
+    const own = new Set<string>(this.table.fields);
+    return [
+      ...new Set(
+        this.items.flatMap((x) =>
+          x.target === "existence" || own.has(x.target) ? [] : [x.target as FieldId],
+        ),
+      ),
+    ];
   }
 
   /**

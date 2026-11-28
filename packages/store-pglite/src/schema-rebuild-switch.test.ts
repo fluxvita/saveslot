@@ -1300,4 +1300,28 @@ describe("a switch rebuilding tables", () => {
     },
     T,
   );
+  it(
+    "after a drop, a write in the stretch whose only value was the dropped field fills no stretch without a value",
+    async () => {
+      const e = await planWithoutB();
+      const r = await w(
+        {
+          table: "plan",
+          intent: "update",
+          entity: e,
+          ver: await planVer(),
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-10",
+          set: { a: "z" },
+        },
+        2,
+      );
+      // The stretch exists (the dropped field kept it): the write does not fill a stretch without a
+      // value (05-time «无值区间»), as apply sees it too.
+      expect(r.ops[0].fields.a[0].result).toBe("applied");
+      expect(r.ops[0].resolved.a).not.toHaveProperty("filled");
+      await replaysTheSame();
+    },
+    T,
+  );
 });
