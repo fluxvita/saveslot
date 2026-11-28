@@ -993,4 +993,28 @@ describe("a switch rebuilding tables", () => {
     },
     T,
   );
+  it(
+    "a write after a switch settles the row from its items in the new shape: an untouched converted field keeps its converted value",
+    async () => {
+      const h = await history();
+      const d = await draftFrom(1, [RUNS_2]);
+      const runsT = d.compiled.tables.find((t: Any) => t.id === "t1");
+      const id = (name: string) => runsT.fields.find((f: Any) => f.name === name).id;
+      await migrate(d, 1, `m_${"9".repeat(16)}`, ["t1"], {
+        "tables/t1": check([
+          {
+            id: h.run1,
+            fields: { [id("distance")]: { value: "5123", unit: "m" }, [id("shoe")]: null },
+          },
+        ]),
+      });
+      const ver = (await rows("runs"))[0].ver as string;
+      await w({ table: "runs", intent: "update", row: h.run1, ver, set: { shoe: "red" } }, 2);
+      expect((await rows("runs")).map((r: Any) => r.values)).toEqual([
+        { distance: { value: "5123", unit: "m" }, shoe: "red" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
 });
