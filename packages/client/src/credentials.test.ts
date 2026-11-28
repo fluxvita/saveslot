@@ -68,14 +68,14 @@ describe("SAVESLOT_TOKEN", () => {
   });
 
   it.each([
-    ["empty", ""],
-    ["a session token", SESSION],
-    ["with a line end", `${CONNECTION}\n`],
-    ["too short", CONNECTION.slice(0, -1)],
-    ["with a space", ` ${CONNECTION}`],
-  ])("is refused, not passed over for the session, when %s", async (_, value) => {
+    ["empty", "", "token_empty"],
+    ["a session token", SESSION, "token_session"],
+    ["with a line end", `${CONNECTION}\n`, "token_malformed"],
+    ["too short", CONNECTION.slice(0, -1), "token_malformed"],
+    ["with a space", ` ${CONNECTION}`, "token_malformed"],
+  ])("is refused, not passed over for the session, when %s", async (_, value, code) => {
     await initHome();
-    expect(await refusal({ SAVESLOT_TOKEN: value })).toBe("malformed");
+    expect(await refusal({ SAVESLOT_TOKEN: value })).toBe(code);
   });
 
   it("left undefined counts as not set", async () => {

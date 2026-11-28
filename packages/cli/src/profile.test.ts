@@ -184,9 +184,9 @@ describe("profile list and use", () => {
     expect(after.out).toContain(`  cloud  ${CLOUD_SERVER}\n`);
   });
 
-  it("use: an unknown profile 6; no name 2", async () => {
+  it("use: an unknown profile 4 (not found); no name 2", async () => {
     const r = await cli(["profile", "use", "nowhere"]);
-    expect([r.code, r.err]).toEqual([6, `${TEXTS.credential("unknown_profile")}\n`]);
+    expect([r.code, r.err]).toEqual([4, `${TEXTS.credential("unknown_profile")}\n`]);
     expect((await cli(["profile", "use"])).code).toBe(2);
   });
 

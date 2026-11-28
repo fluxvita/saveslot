@@ -549,7 +549,11 @@ export const TEXTS = {
   // `saveslot mcp`: stderr gets event names and reason codes only; the error texts go to the host
   // in JSON-RPC errors. None holds a token, a path, or anything of a request or an answer.
   mcpNoToken:
-    "saveslot mcp: no_token: SAVESLOT_TOKEN must be a connection instance token (slt_…). Issue one with saveslot connect.",
+    "saveslot mcp: no_token: SAVESLOT_TOKEN is not set, or empty; it must be a connection instance token (slt_…). Issue one with saveslot connect.",
+  mcpSessionToken:
+    "saveslot mcp: session_token: SAVESLOT_TOKEN holds the user session token; the bridge takes a connection instance token (slt_…). Issue one with saveslot connect.",
+  mcpMalformedToken:
+    "saveslot mcp: malformed_token: SAVESLOT_TOKEN is not of a connection instance token's form (slt_ and 43 characters). Issue one with saveslot connect.",
   mcpEvent: (event: string) => `saveslot mcp: ${event}`,
   mcpVersionMismatch:
     "saveslot mcp: version_mismatch: the running saveslot service is another version; restart it (saveslot stop, then saveslot start).",

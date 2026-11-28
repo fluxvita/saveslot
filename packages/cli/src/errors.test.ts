@@ -250,7 +250,9 @@ describe("an error's text (06 §6.3)", () => {
       "not_initialized",
       "permissions",
       "malformed",
-      "unknown_profile",
+      "token_empty",
+      "token_session",
+      "token_malformed",
       "signed_out",
       "server_mismatch",
       "refresh_refused",
@@ -262,6 +264,8 @@ describe("an error's text (06 §6.3)", () => {
         c === "busy" ? 7 : 6,
       ]);
     }
+    // A profile that is not there: not found (06 §6.2).
+    expect(describeError(new CredentialError("unknown_profile", "m")).exit).toBe(4);
     expect(describeError(new TransportError("unreachable", "m")).exit).toBe(7);
     expect(describeError(new TransportError("broken", "m")).exit).toBe(7);
     expect(describeError(new TransportError("bad_answer", "m", 500)).exit).toBe(1);

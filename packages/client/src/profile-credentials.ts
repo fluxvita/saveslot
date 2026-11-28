@@ -20,12 +20,7 @@
 import { constants } from "node:fs";
 import { lstat, open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  CONNECTION_FORM,
-  CredentialError,
-  readSessionToken,
-  TOKEN_VARIABLE,
-} from "./credentials.ts";
+import { CredentialError, readSessionToken, tokenVariable } from "./credentials.ts";
 import {
   checkPrivatePaths,
   privateDirectories,
@@ -356,16 +351,8 @@ export async function resolveProfileCredential(o: {
 }): Promise<ProfileCredential> {
   const profile = o.profile ?? (await readProfiles(o.home)).current;
   const server = await profileServer(o.home, profile);
-  if (Object.hasOwn(o.env, TOKEN_VARIABLE) && o.env[TOKEN_VARIABLE] !== undefined) {
-    const token = o.env[TOKEN_VARIABLE];
-    if (!CONNECTION_FORM.test(token)) {
-      throw new CredentialError(
-        "malformed",
-        `${TOKEN_VARIABLE} is set but does not hold a connection token; unset it to run as the user session`,
-      );
-    }
-    return { kind: "connection", token, server, profile };
-  }
+  const connection = tokenVariable(o.env);
+  if (connection !== undefined) return { kind: "connection", token: connection, server, profile };
   if (server === undefined) {
     return { kind: "session", token: await readSessionToken(o.home), server, profile };
   }

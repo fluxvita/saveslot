@@ -1387,6 +1387,20 @@ describe("usage", () => {
     expect((await cli(["nope", "--help"])).out).toBe(`${TEXTS.usage}\n`);
   });
 
+  it("SAVESLOT_TOKEN not a connection token: 6, the text names the variable and what it holds", async () => {
+    for (const [value, code] of [
+      ["", "token_empty"],
+      [`sls_${"A".repeat(43)}`, "token_session"],
+      ["slt_short", "token_malformed"],
+    ] as const) {
+      seen.length = 0;
+      const r = await cli(["slot", "list"], { env: { SAVESLOT_TOKEN: value } });
+      expect([code, r.code, r.err]).toEqual([code, 6, `${TEXTS.credential(code)}\n`]);
+      expect(r.err).toContain("SAVESLOT_TOKEN");
+      expect(seen).toHaveLength(0);
+    }
+  });
+
   it("schema templates needs no service and no credential", async () => {
     seen.length = 0;
     const r = await cli(["schema", "templates"], { env: {} });

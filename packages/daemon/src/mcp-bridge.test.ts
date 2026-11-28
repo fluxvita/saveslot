@@ -1018,6 +1018,14 @@ describe("the bridge against a stand-in service", () => {
       expect(io.lines).toEqual([]);
       expect(s.seen).toHaveLength(0);
       expect(io.err.join("\n")).not.toContain("sls_");
+      // Which it is: not set or empty, a user session's, or of another form.
+      expect(io.err).toEqual([
+        token === undefined || token === ""
+          ? TEXTS.mcpNoToken
+          : token.startsWith("sls_")
+            ? TEXTS.mcpSessionToken
+            : TEXTS.mcpMalformedToken,
+      ]);
     }
   });
 });
