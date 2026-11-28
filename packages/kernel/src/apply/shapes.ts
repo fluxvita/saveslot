@@ -22,7 +22,8 @@ import {
   tableMapOf,
   tightenedOf,
 } from "./convert.ts";
-import type { SettleContent } from "./settle.ts";
+import type { RowItem } from "./row-items.ts";
+import type { SettleContent, SettleItem } from "./settle.ts";
 
 /** A version of a slot that took effect, with what its draft changed. */
 export interface SlotVersion {
@@ -115,4 +116,29 @@ export function contentThrough(
     c = { kind: "value", value: r.value };
   }
   return { ok: true, content: c };
+}
+
+/**
+ * A row's items in the shape of version `to` of table `table`: each one's content converted from the
+ * version it was written in. An item of a field dropped on the way stays as it is: it still
+ * decides whether the row exists (`SettleTable.gone`) and gives no value. The first item that does
+ * not convert is returned as a failure.
+ */
+export function itemsInShape(
+  versions: readonly SlotVersion[],
+  table: string,
+  to: number,
+  items: readonly RowItem[],
+):
+  | { readonly ok: true; readonly items: SettleItem[] }
+  | (ConvertFailure & { readonly item: RowItem }) {
+  const out: SettleItem[] = [];
+  for (const x of items) {
+    const sv = x.constSv ?? versionAt(versions, x.shapeSeq);
+    const c = contentThrough(mapsBetween(versions, table, sv, to), x.target, x.content);
+    if (!c.ok) return { ...c, item: x };
+    const { shapeSeq: _, constSv: __, ...item } = x;
+    out.push(c.content === null ? item : { ...item, content: c.content });
+  }
+  return { ok: true, items: out };
 }
