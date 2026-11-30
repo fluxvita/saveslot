@@ -7,7 +7,7 @@
 // storage. Fictional names.
 
 import { createHash } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -30,7 +30,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -251,9 +251,16 @@ const append = (events: unknown[]) =>
 
 const MIGRATION = `m_${"7".repeat(16)}`;
 
-/** An anchor store of its own, for a deletion to confirm. */
-const anchorStore = () =>
-  openFileAnchorStore(join(mkdtempSync(join(tmpdir(), "saveslot-rebuild-anchor-")), "anchor.json"));
+/** An anchor store of its own, for a deletion to confirm; its directory removed after the case. */
+const anchorDirs: string[] = [];
+const anchorStore = () => {
+  const dir = mkdtempSync(join(tmpdir(), "saveslot-rebuild-anchor-"));
+  anchorDirs.push(dir);
+  return openFileAnchorStore(join(dir, "anchor.json"));
+};
+afterEach(() => {
+  for (const d of anchorDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 
 /** JCS of the values these checks hold: objects (keys sorted), strings, null. */
 const jcs = (v: unknown): string =>

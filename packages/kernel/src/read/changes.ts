@@ -31,7 +31,7 @@ import { stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellWithheld, READABLE_CONTENT, withholdingIn } from "../store/readable-content.ts";
+import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
 import {
   type HistoryInput,
@@ -411,8 +411,8 @@ export async function changesInTx(
     const withheld = new Set<number>();
     if (added.length > 0) {
       const r = await tx.query<{ seq: unknown }>(
-        `SELECT DISTINCT c.seq FROM ${READABLE_CONTENT} c
-         WHERE c.seq = ANY($1) AND c.path LIKE 'fields/%' AND c.pending_by IS NOT NULL`,
+        `SELECT DISTINCT c.seq FROM ${readableContentOf("$1", "x.path LIKE 'fields/%'")} c
+         WHERE c.pending_by IS NOT NULL`,
         [added.map((x) => Number(x.seq))] as never,
       );
       for (const x of r.rows) withheld.add(Number(x.seq));
