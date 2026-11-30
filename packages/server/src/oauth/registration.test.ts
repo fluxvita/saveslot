@@ -1,7 +1,7 @@
 // Dynamic client registration over real HTTP on the loopback, on a real control database and
 // tenant (05-surfaces §15 «动态客户端注册»): the endpoint and what it answers, its bounds, the metadata
 // that names it, the authorization page for such a client — where its code goes as its identity,
-// its name as its claim, reading only ticked — consent to a working credential, the client known by
+// its name as its claim, what it asked for ticked — consent to a working credential, the client known by
 // its grant once the key it was signed with is gone, the bound on a user's clients, and the
 // deployment turning it off. Fictional IDs, names and clients.
 
@@ -320,7 +320,7 @@ describe("the registration endpoint", () => {
 
 describe("the authorization page for a dynamically registered client", () => {
   it(
-    "HTTPS: its host as identity, its name as its claim and escaped, the note, reading only ticked",
+    "HTTPS: its host as identity, its name as its claim and escaped, the note, what it asked for ticked",
     async () => {
       const id = await registered({ client_name: "Example <Agent>", redirect_uris: [REDIRECT] });
       const r = await page(query(id));
@@ -331,8 +331,7 @@ describe("the authorization page for a dynamically registered client", () => {
       );
       expect(html).toContain("saveslot hasn&#39;t checked its name");
       expect(html).toContain('<input type="hidden" name="scope" value="saveslot.read">');
-      expect(html).toContain('name="scope" value="saveslot.write">');
-      expect(html).not.toContain('value="saveslot.write" checked');
+      expect(html).toContain('name="scope" value="saveslot.write" checked');
       expect(html).not.toContain('<img src="http');
       expect(html).not.toMatch(/<a [^>]*agent\.example/);
     },
@@ -370,7 +369,7 @@ describe("the authorization page for a dynamically registered client", () => {
 
 describe("consent to token", () => {
   it(
-    "reading only: a connection credential with saveslot.read",
+    "reading only, when the user unticks writing: a connection credential with saveslot.read",
     async () => {
       const id = await registered({ client_name: "Example Agent", redirect_uris: [REDIRECT] });
       const t = await redeem(id, await consent(query(id), ["saveslot.read"]));
@@ -386,7 +385,7 @@ describe("consent to token", () => {
   );
 
   it(
-    "writing when the user ticks it",
+    "writing, as ticked by default",
     async () => {
       const id = await registered({ redirect_uris: [REDIRECT] });
       const t = await redeem(id, await consent(query(id), ["saveslot.read", "saveslot.write"]));
