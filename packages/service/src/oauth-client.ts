@@ -69,8 +69,10 @@ export type ClientProblem =
   | "fetch_limited"
   /** As many fetches under way as allowed: try again shortly. */
   | "fetch_busy"
-  /** A dynamically registered client ID not signed here, expired, or not taken now. */
-  | "client_unknown";
+  /** A dynamically registered client ID not signed here, or signed with a key retired since. */
+  | "client_unknown"
+  /** A dynamically registered client ID, where the deployer turned registration off. */
+  | "registration_off";
 
 export class ClientError extends Error {
   override readonly name = "ClientError";

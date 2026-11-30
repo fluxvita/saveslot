@@ -126,8 +126,18 @@ export async function resolveClient(
   source: string,
 ): Promise<OAuthClient> {
   if (clientId === CLI_CLIENT_ID) return CLI_CLIENT;
+  const limits = deps.clientFetches ?? PROCESS_CLIENT_FETCHES;
   if (clientId.startsWith(DCR_PREFIX)) {
-    return dynamicClient(clientId, deps.registration, (id) => deps.store.clientGranted(id, now));
+    // Asked only for an ID whose key is no longer held: bounded as a fetch is, since anyone can
+    // make up such an ID before signing in.
+    return dynamicClient(clientId, deps.registration, async (id) => {
+      take(limits, source, now);
+      try {
+        return await deps.store.clientGranted(id, now);
+      } finally {
+        limits.done();
+      }
+    });
   }
   const url = clientIdUrl(clientId);
   const cached = await deps.store.cachedClient(clientId);
@@ -138,12 +148,7 @@ export async function resolveClient(
       // A cached document that no longer passes (the rules changed): fetched again below.
     }
   }
-  const limits = deps.clientFetches ?? PROCESS_CLIENT_FETCHES;
-  const place = limits.take(source, Date.parse(now));
-  if (place === "busy") throw new ClientError("fetch_busy", "client: too many fetches under way");
-  if (place === "limited") {
-    throw new ClientError("fetch_limited", "client: too many fetches from this source");
-  }
+  take(limits, source, now);
   let fetched: Awaited<ReturnType<ClientFetcher>>;
   try {
     fetched = await deps.fetchClient(url);
@@ -159,6 +164,15 @@ export async function resolveClient(
     limits.bounds.cachedRows,
   );
   return client;
+}
+
+/** Takes a place among the bounded client lookups for `source`, or throws a `ClientError`. */
+function take(limits: ClientFetchLimits, source: string, now: string): void {
+  const place = limits.take(source, Date.parse(now));
+  if (place === "busy") throw new ClientError("fetch_busy", "client: too many fetches under way");
+  if (place === "limited") {
+    throw new ClientError("fetch_limited", "client: too many fetches from this source");
+  }
 }
 
 /** Whether a connection instance of the tenant already has this name (code point equality). */

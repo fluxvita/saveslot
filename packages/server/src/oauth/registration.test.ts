@@ -70,6 +70,17 @@ let keys: DerivedKeys | undefined = keysOf("k1");
 let bounds: ClientFetchBounds = { ...CLIENT_FETCH_BOUNDS, perSource: 1_000_000 };
 let origin: string | undefined;
 let names = 0;
+/** The request's source address. */
+let remote = "192.0.2.10";
+/** Bounds on the authorization page's client lookups, when a test sets its own. */
+let lookups: ClientFetchLimits | undefined;
+
+/** The registration endpoint's bounds, one count for as long as `bounds` stays the same. */
+let held: { bounds: ClientFetchBounds; limits: ClientFetchLimits } | undefined;
+function registrationLimits(): ClientFetchLimits {
+  if (held?.bounds !== bounds) held = { bounds, limits: new ClientFetchLimits(bounds) };
+  return held.limits;
+}
 
 beforeAll(async () => {
   bed = await oauthTestBed({
@@ -85,13 +96,17 @@ beforeAll(async () => {
   });
   server = createServer((req, res) => {
     handleOAuth(req, res, {
-      deps: { ...bed.deps, ...(keys === undefined ? {} : { registration: { keys } }) },
+      deps: {
+        ...bed.deps,
+        ...(keys === undefined ? {} : { registration: { keys } }),
+        ...(lookups === undefined ? {} : { clientFetches: lookups }),
+      },
       identity,
-      remote: () => "192.0.2.10",
+      remote: () => remote,
       now: () => NOW,
       log: () => {},
       warn: () => {},
-      registrations: new ClientFetchLimits(bounds),
+      registrations: registrationLimits(),
     }).then((handled) => {
       if (!handled) {
         res.writeHead(404);
@@ -269,6 +284,28 @@ describe("the registration endpoint", () => {
   );
 
   it(
+    "counted per IPv6 /48 as well as per address",
+    async () => {
+      const was = bounds;
+      bounds = { ...CLIENT_FETCH_BOUNDS, perSource: 1_000_000, perWideSource: 2 };
+      try {
+        const from = async (address: string) => {
+          remote = address;
+          return (await register({ redirect_uris: [REDIRECT] })).status;
+        };
+        expect(await from("2001:db8:1:1::1")).toBe(201);
+        expect(await from("2001:db8:1:2::1")).toBe(201);
+        expect(await from("2001:db8:1:3::1")).toBe(429);
+        expect(await from("2001:db8:2::1")).toBe(201);
+      } finally {
+        bounds = was;
+        remote = "192.0.2.10";
+      }
+    },
+    T,
+  );
+
+  it(
     "named in the authorization server's metadata",
     async () => {
       const m = (await (
@@ -382,6 +419,56 @@ describe("once the key it was signed with is gone", () => {
     },
     T,
   );
+
+  it(
+    "a grant for one ID makes no other ID known, however alike",
+    async () => {
+      const authorized = await registered({ client_name: "Alike", redirect_uris: [REDIRECT] });
+      expect(
+        (await redeem(authorized, await consent(query(authorized), ["saveslot.read"]))).status,
+      ).toBe(200);
+      const [payload, sig] = authorized.slice(4).split(".") as [string, string];
+      const alike = [
+        `dcr_${payload}.${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`,
+        `dcr_${payload}.${"A".repeat(43)}`,
+      ];
+      const was = keys;
+      keys = keysOf("k2");
+      try {
+        expect((await page(query(authorized))).status).toBe(200);
+        for (const id of alike) expect((await page(query(id))).status).toBe(400);
+      } finally {
+        keys = was;
+      }
+    },
+    T,
+  );
+
+  it(
+    "looking up its grants is bounded per source, as a client document fetch is; a forged ID under a key still held is refused before any lookup",
+    async () => {
+      const id = await registered({ client_name: "Bounded", redirect_uris: [REDIRECT] });
+      const [payload, sig] = id.slice(4).split(".") as [string, string];
+      const forged = `dcr_${payload}.${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`;
+      lookups = new ClientFetchLimits({ ...CLIENT_FETCH_BOUNDS, perSource: 0 });
+      try {
+        // Under the key held: no lookup, so not counted.
+        expect((await page(query(forged))).status).toBe(400);
+        const was = keys;
+        keys = keysOf("k2");
+        try {
+          const r = await page(query(id));
+          expect(r.status).toBe(429);
+          expect(await r.text()).toContain("Too many requests.");
+        } finally {
+          keys = was;
+        }
+      } finally {
+        lookups = undefined;
+      }
+    },
+    T,
+  );
 });
 
 describe("a client whose grant has ended", () => {
@@ -471,7 +558,48 @@ describe("turned off by the deployment", () => {
           await fetch(`${base}/.well-known/oauth-authorization-server`)
         ).json()) as Record<string, unknown>;
         expect(m["registration_endpoint"]).toBeUndefined();
-        expect((await page(query(authorized))).status).toBe(400);
+        const r = await page(query(authorized));
+        expect(r.status).toBe(400);
+        const html = await r.text();
+        expect(html).toContain("doesn&#39;t take apps that register themselves");
+        expect(html).not.toContain("add it again");
+      } finally {
+        keys = was;
+      }
+    },
+    T,
+  );
+
+  it(
+    "connections it already gave still refresh and can be revoked",
+    async () => {
+      const id = await registered({ client_name: "Before off", redirect_uris: [REDIRECT] });
+      const t = (await (await redeem(id, await consent(query(id), ["saveslot.read"]))).json()) as {
+        access_token: string;
+        refresh_token: string;
+      };
+      const was = keys;
+      keys = undefined;
+      try {
+        const refreshed = await fetch(`${base}/oauth/token`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "refresh_token",
+            refresh_token: t.refresh_token,
+            client_id: id,
+          }).toString(),
+        });
+        expect(refreshed.status).toBe(200);
+        const next = (await refreshed.json()) as { access_token: string; refresh_token: string };
+        expect(await bed.cp.credential(tokenHash(next.access_token))).toBeDefined();
+        const revoked = await fetch(`${base}/oauth/revoke`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ token: next.refresh_token, client_id: id }).toString(),
+        });
+        expect(revoked.status).toBe(200);
+        expect(await bed.deps.store.clientGranted(id, NOW)).toBe(false);
       } finally {
         keys = was;
       }

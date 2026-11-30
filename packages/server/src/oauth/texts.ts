@@ -43,6 +43,7 @@ export interface OAuthTexts {
   readonly errors: {
     readonly client: string;
     readonly clientUnknown: string;
+    readonly registrationOff: string;
     readonly clientLimited: string;
     readonly clientBusy: string;
     readonly redirect: string;
@@ -106,6 +107,8 @@ const EN: OAuthTexts = {
     client: "This app's client ID isn't one saveslot can use.",
     clientUnknown:
       "This app's registration expired or isn't valid here. Remove saveslot in the app, then add it again.",
+    registrationOff:
+      "This saveslot server doesn't take apps that register themselves. Ask whoever runs it how to connect this app.",
     clientLimited: "Too many requests. Try again later.",
     clientBusy: "saveslot is busy. Try again in a moment.",
     redirect: "The app asked to return to an address it didn't register. Nothing was sent.",
@@ -168,6 +171,7 @@ const ZH: OAuthTexts = {
   errors: {
     client: "无法识别这个应用的客户端 ID。",
     clientUnknown: "这个应用的登记已过期或在这里无效。请在应用里移除 saveslot，再重新添加。",
+    registrationOff: "这台 saveslot 服务器不接受应用自行登记。请问它的管理员这个应用该怎么连接。",
     clientLimited: "请求太多，请稍后再试。",
     clientBusy: "saveslot 正忙，请稍后再试。",
     redirect: "应用要求回到一个未登记的地址，没有发送任何内容。",

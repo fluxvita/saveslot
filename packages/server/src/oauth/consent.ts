@@ -419,6 +419,9 @@ export async function handleAuthorize(
     if (checked.client === "fetch_limited") return errorPage(res, t, 429, t.errors.clientLimited);
     if (checked.client === "fetch_busy") return errorPage(res, t, 503, t.errors.clientBusy);
     if (checked.client === "client_unknown") return errorPage(res, t, 400, t.errors.clientUnknown);
+    if (checked.client === "registration_off") {
+      return errorPage(res, t, 400, t.errors.registrationOff);
+    }
     return errorPage(
       res,
       t,

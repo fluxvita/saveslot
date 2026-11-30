@@ -7,6 +7,7 @@ import { connectionSource } from "./caller-source.ts";
 import type { DerivedKeys } from "./cursor.ts";
 import { ClientError } from "./oauth-client.ts";
 import {
+  DCR_CLIENT_ID_MAX,
   dynamicClient,
   RegistrationError,
   registerClient,
@@ -77,6 +78,23 @@ describe("registering", () => {
     expect(r.grant_types).toEqual(["authorization_code", "refresh_token"]);
   });
 
+  it("gives an ID within its bound for five redirect URIs of 255 characters", () => {
+    const r = register({
+      client_name: "x".repeat(64),
+      redirect_uris: Array.from(
+        { length: 5 },
+        (_, i) => `https://a.example/${i}${"p".repeat(236)}`,
+      ),
+    });
+    expect(r.client_id.length).toBeLessThanOrEqual(DCR_CLIENT_ID_MAX);
+  });
+
+  it("takes a name with an apostrophe", () => {
+    expect(
+      register({ redirect_uris: ["https://a.example/cb"], client_name: "Ann's Agent" }).client_name,
+    ).toBe("Ann's Agent");
+  });
+
   it("stays short for a usual registration", () => {
     const r = register({
       client_name: "Example Agent",
@@ -85,7 +103,7 @@ describe("registering", () => {
     expect(r.client_id.length).toBeLessThan(300);
   });
 
-  it.each([
+  it.each<[string, unknown, string]>([
     ["no body object", [], "invalid_client_metadata"],
     ["no redirect URIs", {}, "invalid_redirect_uri"],
     ["an empty list", { redirect_uris: [] }, "invalid_redirect_uri"],
@@ -108,6 +126,32 @@ describe("registering", () => {
     [
       "a name that turns the text around",
       { redirect_uris: ["https://a.example/cb"], client_name: "Example‮Agent" },
+      "invalid_client_metadata",
+    ],
+    ...['"', "“", "”", "‘", "’", "«", "「", "」", "『", "』"].map(
+      (q): [string, unknown, string] => [
+        `a name with the quotation mark ${q}`,
+        {
+          redirect_uris: ["https://a.example/cb"],
+          client_name: `Cursor${q} wants access. It returns to www.cursor.com`,
+        },
+        "invalid_client_metadata",
+      ],
+    ),
+    ...["\u2028", "\u2029"].map((sep): [string, unknown, string] => [
+      `a name with the separator U+${sep.codePointAt(0)?.toString(16).toUpperCase()}`,
+      { redirect_uris: ["https://a.example/cb"], client_name: `Example${sep}Agent` },
+      "invalid_client_metadata",
+    ]),
+    [
+      "redirect URIs and a name that make the client ID too long",
+      {
+        redirect_uris: Array.from(
+          { length: 5 },
+          (_, i) => `https://a.example/${i}${"é".repeat(200)}`,
+        ),
+        client_name: "Example Agent",
+      },
       "invalid_client_metadata",
     ],
     [
@@ -225,8 +269,41 @@ describe("a dynamically registered client ID", () => {
     );
   });
 
-  it("is never taken while registration is off, granted or not", async () => {
-    expect(await problem(dynamicClient(id, undefined, always))).toBe("client_unknown");
+  it("has one spelling of its signature: the last character swapped within its group is refused", async () => {
+    const [payload, sig] = id.slice(4).split(".") as [string, string];
+    // The last of 43 base64url characters carries 4 bits of the MAC and 2 that decoders drop.
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const last = alphabet.indexOf(sig.at(-1) as string);
+    const group = last - (last % 4);
+    const spellings = [0, 1, 2, 3]
+      .map((i) => alphabet[group + i] as string)
+      .filter((c) => c !== sig.at(-1));
+    expect(spellings).toHaveLength(3);
+    for (const c of spellings) {
+      const other = `dcr_${payload}.${sig.slice(0, -1)}${c}`;
+      expect(Buffer.from(`${sig.slice(0, -1)}${c}`, "base64url")).toEqual(
+        Buffer.from(sig, "base64url"),
+      );
+      expect(await problem(dynamicClient(other, K1, always))).toBe("client_unknown");
+    }
+  });
+
+  it("naming a key still held with a signature that does not match: refused without asking for grants", async () => {
+    const [payload, sig] = id.slice(4).split(".") as [string, string];
+    let asked = 0;
+    const counting = async () => {
+      asked++;
+      return true;
+    };
+    const flipped = `${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`;
+    expect(await problem(dynamicClient(`dcr_${payload}.${flipped}`, K1, counting))).toBe(
+      "client_unknown",
+    );
+    expect(asked).toBe(0);
+  });
+
+  it("is never taken while registration is off, granted or not, and says so", async () => {
+    expect(await problem(dynamicClient(id, undefined, always))).toBe("registration_off");
   });
 
   it("not of the form is malformed", async () => {

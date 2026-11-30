@@ -36,6 +36,18 @@ const NAME_MAX = 64;
 const GRANT_TYPES = ["authorization_code", "refresh_token"] as const;
 /** Characters that change the direction text is shown in (Unicode bidirectional controls). */
 const BIDI = /[؜‎‏‪-‮⁦-⁩]/;
+/**
+ * Characters a name may not hold beyond those: quotation marks, so it cannot close the quotes the
+ * authorization page sets it in and read as part of the fixed text; and line and paragraph
+ * separators, so it stays on one line.
+ */
+const NAME_REFUSED = /["\p{Pi}\p{Pf}「」『』〝〞〟＂\p{Zl}\p{Zp}]/u;
+/**
+ * The longest client ID a registration gives: it travels in the authorization request, which the
+ * sign-in takes back whole (`RETURN_TO_MAX`, 4096), beside the redirect URI, the PKCE challenge and
+ * the client's state.
+ */
+export const DCR_CLIENT_ID_MAX = 2048;
 /** Schemes a browser handles itself, never a native app's way back. */
 const NEVER = new Set([
   "javascript:",
@@ -95,7 +107,7 @@ function registrableName(raw: unknown): string {
   if (raw === undefined) return "";
   if (typeof raw !== "string") throw metadata("client_name is not a string");
   const name = raw.trim();
-  if (name.length > NAME_MAX || CONTROL.test(name) || BIDI.test(name)) {
+  if (name.length > NAME_MAX || CONTROL.test(name) || BIDI.test(name) || NAME_REFUSED.test(name)) {
     throw metadata("client_name is too long or has characters not taken");
   }
   return name;
@@ -178,8 +190,12 @@ export function registerClient(
   const signed = `${DCR_PREFIX}${payload}`;
   const key = o.keys.byId.get(o.keys.current);
   if (key === undefined) throw new Error("unreachable: no current registration key");
+  const clientId = `${signed}.${mac(key, signed).toString("base64url")}`;
+  if (clientId.length > DCR_CLIENT_ID_MAX) {
+    throw metadata("the redirect URIs and name make a client ID too long");
+  }
   return {
-    client_id: `${signed}.${mac(key, signed).toString("base64url")}`,
+    client_id: clientId,
     client_id_issued_at: issued,
     ...(name === "" ? {} : { client_name: name }),
     redirect_uris: uris as string[],
@@ -234,9 +250,11 @@ function carried(clientId: string): Carried | undefined {
 
 /**
  * The client of a dynamically registered client ID: one this server signed with a key it still
- * holds, however long ago; or one with a grant still in use (`granted`). Throws a
- * `ClientError`: `client_id_malformed` when it is not of the form, `client_unknown` otherwise —
- * registration being off (`o` undefined) included.
+ * holds, however long ago; or, signed with a key it no longer holds, one with a grant still in use
+ * (`granted`, asked only then). An ID that names a key still held but whose signature does not match
+ * is forged, and refused without asking. Throws a `ClientError`: `client_id_malformed` when it is
+ * not of the form, `registration_off` when registration is off (`o` undefined), `client_unknown`
+ * otherwise.
  */
 export async function dynamicClient(
   clientId: string,
@@ -247,14 +265,21 @@ export async function dynamicClient(
   if (c === undefined) {
     throw new ClientError("client_id_malformed", "client: not a registered client ID");
   }
+  if (o === undefined) {
+    throw new ClientError("registration_off", "client: dynamic registration is off here");
+  }
   const unknown = () =>
     new ClientError("client_unknown", "client: not registered here, or its key is retired");
-  if (o === undefined) throw unknown();
   const key = o.keys.byId.get(c.key);
-  const given = Buffer.from(c.mac, "base64url");
-  const signedHere =
-    key !== undefined && given.length === 32 && timingSafeEqual(given, mac(key, c.signed));
-  if (!signedHere && !(await granted(clientId))) throw unknown();
+  if (key !== undefined) {
+    // Compared as text, re-encoded: base64url's last character carries two bits a decoder drops, so
+    // comparing decoded bytes would take four spellings of one signature.
+    const expected = Buffer.from(mac(key, c.signed).toString("base64url"), "ascii");
+    const given = Buffer.from(c.mac, "ascii");
+    if (!timingSafeEqual(given, expected)) throw unknown();
+  } else if (!(await granted(clientId))) {
+    throw unknown();
+  }
   return {
     id: clientId,
     name: c.name,
