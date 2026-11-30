@@ -135,6 +135,8 @@ export interface SlotPolicy
 export interface CatalogTablesResult {
   readonly level: "table";
   readonly tables: readonly CatalogTable[];
+  /** 04-contract-types §7; here, `renamed` for a table named by a former name. */
+  readonly warnings?: readonly ReadWarning[];
 }
 
 export interface CatalogSchemaResult {

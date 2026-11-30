@@ -250,6 +250,9 @@ export interface QueryReadResult {
 /** §4.5 `AsOfResult`. */
 export interface AsOfResult {
   readonly mode: "as_of";
+  /** 04-contract-types §7; here, `renamed` for a table named by a former name. */
+  readonly warnings?: readonly ReadWarning[];
+
   /** `recorded_at` absent before any operation (`seq` 0). */
   readonly as_of: { readonly seq: Seq; readonly recorded_at?: string };
   readonly sv: number;
@@ -350,6 +353,9 @@ export interface TimelineEntry {
 /** §4.5 `TimelineResult`. */
 export interface TimelineResult {
   readonly mode: "timeline";
+  /** 04-contract-types §7; here, `renamed` for a table named by a former name. */
+  readonly warnings?: readonly ReadWarning[];
+
   readonly target: TargetRef;
   readonly sv: number;
   /** The slot's time zone: the moments of the result are shown in it (05-surfaces §4.1). */
@@ -398,6 +404,9 @@ export interface ChangeEntry {
 /** §4.5 `ChangesResult`. */
 export interface ChangesResult {
   readonly mode: "changes";
+  /** 04-contract-types §7; here, `renamed` for a table named by a former name. */
+  readonly warnings?: readonly ReadWarning[];
+
   /** The table, or the row or entity, asked about. */
   readonly target: TargetRef;
   /** The slot's time zone: the moments of the result are shown in it (05-surfaces §4.1). */

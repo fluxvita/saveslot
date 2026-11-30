@@ -163,6 +163,7 @@ export function resolveTable(
  * The table a read names at `param`, as `resolveTable`, or else by a name a visible table had in
  * its slot's last 10 retired versions (./former.ts), read only then: the current name comes first.
  * A former name that names more than one table now is `ambiguous_table`, as a current one is.
+ * `renamed.to` is the table's name now, bare when the name given was and it is in one visible slot.
  */
 export async function resolveTableAt(
   tx: ReadTx,
@@ -196,10 +197,16 @@ export async function resolveTableAt(
     if (first === undefined) throw e;
     if (second !== undefined) {
       throw invalid("ambiguous_table", param, {
-        candidates: holders.map((h) => `${h.slot.name}.${h.table.name}`),
+        candidates: holders.map((h) => `${h.slot.name}.${h.table.name}`).sort(),
       });
     }
-    const to = s === undefined ? first.table.name : `${first.slot.name}.${first.table.name}`;
+    // `to` reads as the name given does: bare for a bare name, when the table's name now is bare
+    // enough, in one visible slot only; qualified otherwise, so that reading by it resolves.
+    const bare =
+      s === undefined &&
+      slots.filter((x) => x.tables.some((y) => fold(y.name) === fold(first.table.name))).length ===
+        1;
+    const to = bare ? first.table.name : `${first.slot.name}.${first.table.name}`;
     return { ...first, renamed: { from: name, to } };
   }
 }
