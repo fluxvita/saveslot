@@ -94,11 +94,16 @@ export function headersOf(req: IncomingMessage): Map<string, string> {
  * The pages' one script, in every page and allowed by its hash alone: a form answers once. The first
  * submit marks the form sent and shows the busy text of the button that sent it (`data-busy`); a
  * second submit while the answer is on its way is dropped, so a second tap cannot send the used
- * token again. The submitter is never disabled: a disabled button drops its `decision` from the
- * form. A page taken back from the browser's history is loaded again, with a new token.
+ * token again. The mark lasts `SENT_SECONDS`: an answer that hands the page to the system (a
+ * callback with a scheme of an app) leaves the page where it is, and a later click then goes
+ * through and gets the page again with a new token. The submitter is never disabled: a disabled
+ * button drops its `decision` from the form. A page taken back from the browser's history is
+ * loaded again, with a new token.
  */
+export const SENT_SECONDS = 10;
 export const PAGE_SCRIPT =
-  'for(const f of document.forms)f.addEventListener("submit",e=>{if(f.classList.contains("sent")){e.preventDefault();return}f.classList.add("sent");const b=e.submitter;if(b&&b.dataset.busy)b.textContent=b.dataset.busy});addEventListener("pageshow",e=>{if(e.persisted)location.reload()})';
+  'for(const f of document.forms)f.addEventListener("submit",e=>{if(f.classList.contains("sent")){e.preventDefault();return}f.classList.add("sent");const b=e.submitter,t=b&&b.textContent;if(b&&b.dataset.busy)b.textContent=b.dataset.busy;setTimeout(()=>{f.classList.remove("sent");if(b)b.textContent=t},' +
+  `${SENT_SECONDS * 1000})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()})`;
 const SCRIPT_SOURCE = `'sha256-${createHash("sha256").update(PAGE_SCRIPT).digest("base64")}'`;
 
 /** The pages' content security policy; `formSource`, a source `form-action` allows besides 'self'. */
@@ -311,6 +316,8 @@ interface Shown {
   readonly name?: string;
   readonly ticked?: readonly string[];
   readonly problem?: string;
+  /** The problem is with the name sent: the name field opens. */
+  readonly nameProblem?: boolean;
   /** 200 when not given. */
   readonly status?: number;
 }
@@ -377,7 +384,7 @@ async function consentPage(
     parts.push(
       `</fieldset><p class="fine">${escapeHtml(t.allSlots)}</p>`,
       // The name is filled in already; a problem with the one sent shows it open.
-      `<details${s.problem === undefined || s.problem === t.errors.formAgain ? "" : " open"}><summary>${escapeHtml(t.nameLabel)}</summary>`,
+      `<details${s.nameProblem === true ? " open" : ""}><summary>${escapeHtml(t.nameLabel)}</summary>`,
       `<label class="field"><input type="text" name="name" maxlength="100" required value="${escapeHtml(s.name ?? "")}" aria-describedby="name-hint"></label>`,
       `<p class="fine" id="name-hint">${escapeHtml(t.nameHint)}</p></details>`,
     );
@@ -539,6 +546,7 @@ export async function handleAuthorize(
         name: wanted,
         ticked: given,
         problem,
+        nameProblem: true,
       });
     if (!connectionNameOk(wanted)) return again(t.errors.name);
     const taken = await ctx.deps.pool.use(tenant.id, (o) => connectionNameTaken(o.store, wanted));

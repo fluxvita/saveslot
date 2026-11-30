@@ -339,6 +339,27 @@ describe("the authorization page for a dynamically registered client", () => {
   );
 
   it(
+    "a form token not good, sent with writing ticked: the page again ticks reading only",
+    async () => {
+      const id = await registered({ client_name: "Example Agent", redirect_uris: [REDIRECT] });
+      const q = query(id);
+      const r = await fetch(`${base}/oauth/authorize?${q}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: "sid=s-user" },
+        body: "form_token=not-a-token&decision=allow&scope=saveslot.read&scope=saveslot.write&name=Chosen",
+      });
+      expect(r.status).toBe(400);
+      const html = await r.text();
+      expect(html).toContain("This page expired. Confirm again.");
+      expect(html).toContain('name="scope" value="saveslot.write">');
+      expect(html).not.toContain('value="saveslot.write" checked');
+      expect(html).not.toContain('value="Chosen"');
+    },
+    T,
+  );
+
+  it(
     "loopback, an app's scheme, no name; in Chinese",
     async () => {
       const loop = "http://127.0.0.1:8787/callback";
