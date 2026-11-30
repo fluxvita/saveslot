@@ -756,6 +756,41 @@ describe("with the external login configured: disable and enable an account by i
   );
 
   it(
+    "its tables of a format this saveslot does not know: 5, nothing changed",
+    async () => {
+      const d = await deployment({ init: false });
+      const ext = { ...d.env, ...externalEnv() };
+      expect((await d.run(["init"], { env: ext })).code).toBe(0);
+      await d.store.write(async (tx) => {
+        await tx.query("DELETE FROM control_meta WHERE key = 'external_format'");
+        await tx.query("INSERT INTO control_meta (key, value) VALUES ('external_format', '999')");
+      });
+      const r = await d.run(["user", "disable", "--subject", "acct_alex"], { env: ext });
+      expect(r.code).toBe(5);
+      expect(r.err).toContain("external login tables are of a format this saveslot does not know");
+    },
+    T,
+  );
+
+  it(
+    "the control database out of reach: 7",
+    async () => {
+      const d = await deployment({ init: false });
+      const r = await d.run(["user", "enable", "--subject", "acct_alex"], {
+        env: { ...d.env, ...externalEnv() },
+        openControl: async () => {
+          throw new Error("connection refused");
+        },
+      });
+      expect(r.code).toBe(7);
+      expect(r.err).toContain(
+        "the control database (SAVESLOT_CONTROL_DATABASE_URL) could not be reached",
+      );
+    },
+    T,
+  );
+
+  it(
     "--subject and --issuer: usage errors (2) where they do not fit, before the database is opened",
     async () => {
       const d = await deployment();
@@ -769,6 +804,21 @@ describe("with the external login configured: disable and enable an account by i
         [["user", "disable", "--subject", "a", "--subject", "b"], ext],
         [["user", "disable", "--subject", ""], ext],
         [["user", "disable", "--issuer", TEST_ISSUER], ext],
+        // An issuer empty, or given twice.
+        [["user", "disable", "--subject", "acct_alex", "--issuer", ""], ext],
+        [
+          [
+            "user",
+            "disable",
+            "--subject",
+            "acct_alex",
+            "--issuer",
+            TEST_ISSUER,
+            "--issuer",
+            TEST_ISSUER,
+          ],
+          ext,
+        ],
       ] as const) {
         const before = d.opened();
         const r = await d.run([...argv], { env });
