@@ -241,13 +241,13 @@
 | `deletion.executed` | 到期物理删除；导入时为占位的待删除项补的墓碑 |
 | `schema.draft_submitted` | 提交一份 schema 草稿 |
 | `schema.switched`、`schema.migration_failed` | 后台迁移走到切换或失败 |
-| `slot.policy_set` | 改 slot 策略（建 slot 时的初始策略属于 `schema.draft_submitted` 的操作）。**作头事件是保留的形状，第一版不产生**：第一版里它只作为建 slot 那次操作的一员出现 |
+| `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2：改策略（契约 `policy.set`），头事件，由用户会话产生 |
 | `principal.registered`、`principal.renamed`、`principal.revoked` | 主体管理 |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
 
 `premise.changed`（§5.10）不是头事件：它只作为写入、解决、删除确认、撤回删除、schema 切换（新版删除了前提声明所声明的字段时）这几种操作的一员出现。
 
-带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、三种 `principal.*`；将来作头事件的 `slot.policy_set` 也带），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
+带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、三种 `principal.*`、`v` = 2 的 `slot.policy_set`、`slot.removed`），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
 
 ### 4.2 写入
 
@@ -410,9 +410,9 @@
 | 键 | 含义 |
 |---|---|
 | `now` | 调用上下文里的当前时刻（入口取的，可能早于事件头的 `at`） |
-| `today` | `now` 在该 slot 时区下的日期。没有 slot 的操作（`principal.*`）与不做判定的 `slot.removed` 缺省不写 |
+| `today` | `now` 在该 slot 时区下的日期。没有 slot 的操作（`principal.*`）与不做判定的 `slot.removed`、`v` = 2 的 `slot.policy_set` 缺省不写 |
 | `ruleset_version` | 这次操作做机械判定时用的规则版本（内核的整数版本号）。不做判定的操作也照记当时内核的版本。内核不认识的版本：`apply` 停止（§1.6） |
-| `policy_version` | 这次操作判定时该 slot 的策略版本。没有 slot 的操作（`principal.*`）与 `slot.removed` 缺省不写；新建 slot 的 `schema.draft_submitted` 记同一操作里初始策略的版本 |
+| `policy_version` | 这次操作判定时该 slot 的策略版本。没有 slot 的操作（`principal.*`）与 `slot.removed`、`v` = 2 的 `slot.policy_set` 缺省不写；新建 slot 的 `schema.draft_submitted` 记同一操作里初始策略的版本 |
 | `literal_checker` | 字面命中核对器的版本（含同义表版本）。只有 `write.head` 有。内核不认识的版本：`apply` 停止（§1.6） |
 
 删除重放时，每次旧写入按它自己的头事件记下的 `ruleset_version` 与 `policy_version` 重算。
@@ -517,10 +517,14 @@
 
 #### `slot.policy_set`
 
-建 slot 时作为 `schema.draft_submitted` 操作的一员产生（初始策略）；之后改策略时是头事件（第一版没有改策略的操作，只产生初始的那一条）。
+两种形状，按 `v` 区分（§1.6）：
+
+- **`v` = 1**：建 slot 时作为 `schema.draft_submitted` 操作的一员产生，初始策略，`policy_version` 为 1。不带 `ctx`。
+- **`v` = 2**：改策略（契约 `policy.set`），头事件：没有 `op`，`actor` 是发起修改的用户主体，事件头的 `slot` 是这个 slot。带 §5.1 的 `ctx`，只有 `now` 与 `ruleset_version`（不做判定，同 `slot.removed`）；不带 `task`、`request_key`、`idempotency`：`policy.set` 与当前相同时不记事件，重发同一个请求天然得到同一个结果。`policy` 是整份新策略：`auto_apply` 是新的集合，其余键从当前策略原样抄过来，`policy_version` 是当前加 1。
 
 | path | 种类 | 内容 |
 |---|---|---|
+| `ctx` | 元 | 只在 `v` = 2：`{"now": …, "ruleset_version": …}`（§5.1） |
 | `policy` | 元 | 见下 |
 
 ```json
@@ -537,14 +541,35 @@
 
 | 键 | 含义 |
 |---|---|
-| `policy_version` | 这个 slot 的策略版本，每条 `slot.policy_set` 加 1 |
+| `policy_version` | 这个 slot 的策略版本：初始为 1，每条 `v` = 2 的 `slot.policy_set` 加 1 |
 | `effective_value_rule` | 冲突期间的生效值规则。第一版只有 `keep_current` |
 | `rank` | 来源级别的秩表：字面命中时取声明级别的秩，未命中取 `miss`。第一版只记不用 |
-| `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，第一版也没有改策略的操作 |
+| `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里，之后可由 `policy.set` 改（`v` = 2 的这条事件）：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，直到改策略把它加进来。按 §5.4 上面列出的次序写，同一个集合总是同一份字节 |
 | `high_impact` | 策略额外指定为高影响的表或字段：`[{"table": <表 ID>, "fields": [<字段 ID>]}]`。第一版恒为空；**非空是保留的形状，不属于 `v` = 1**，启用时 `slot.policy_set` 的 `v` 加一 |
 | `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。第一版恒为空；非空同上，是保留的形状 |
 
-`apply`：更新 `slots` 的当前策略指针。
+`v` = 2 的示例（改策略，拿掉 `add_optional_field`）：
+
+```json
+{
+  "header": {"seq": 57, "v": 2, "type": "slot.policy_set", "actor": "u_01JF3K8YQ2ZB5N6P7R8S9T0V1W",
+             "at": "2026-11-30T03:12:00.000Z", "prev_hash": "<上一条的哈希>", "slot": "sl_01JF3K9A2B3C4D5E"},
+  "blocks": {
+    "ctx": {"now": "2026-11-30T03:12:00.000Z", "ruleset_version": 1},
+    "policy": {
+      "policy_version": 2,
+      "effective_value_rule": "keep_current",
+      "rank": {"user_stated": 2, "agent_inferred": 1, "miss": 0},
+      "auto_apply": ["add_table", "add_derived_table", "description", "rename_unused",
+                     "loosen_constraint", "duplicate_keys", "restructure_unused"],
+      "high_impact": [],
+      "user_session_only": []
+    }
+  }
+}
+```
+
+`apply`：更新 `slots` 的当前策略指针。`v` = 2 时先核对：这个 slot 存在（没有被移除），且 `policy.policy_version` 等于它当前的策略版本加 1；不符时 `apply` 停止（不一致）。`slot.policy_set` 不论哪个 `v` 都不算记录：只改过策略的 slot 仍能用 `slots.remove` 移除。
 
 #### `slot.removed`
 
@@ -1506,6 +1531,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `write`、`resolve`、`schema_draft`、`delete`、撤回删除 | 是（上文） |
 | 签发、改名、吊销连接实例 | 是（`principal.*`） |
 | 移除空 slot | 是（`slot.removed`）；再移除一次已移除的 slot：否 |
+| 改 slot 策略 | 是（`v` = 2 的 `slot.policy_set`）；与当前策略相同：否 |
 | 导入到空租户 | 是：导入的事件原样追加，之后一条 `tenant.imported`，再为每一项占位的待删除项各补一条墓碑（§5.2） |
 | 被拒的请求（校验失败、`read_first`、`insufficient_scope`、编译失败、确认时表已被写入的 `resolve`……） | 否。被拒的写入不产生事件，也不做去重 |
 | 全部字段都是无操作的写入 | `write.head` 与 `source.recorded`；没有 `write.base` |
@@ -1951,7 +1977,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 抽取作业（重新抽取类迁移、新字段补抽） | 新事件类型 `schema.migration_result`（翻译结果按 `items/<工作项>/<字段ID>` 切块，来源是工作项附带的全部原文）、`schema.migration_abandoned`（第一版不产生：确定性迁移没有人工放弃的出口）；`schema.switched` 加可选块 `pending_extraction`；事项类型 `migration_diff` 及其处理方式；`compiled` 的字段加 `reextract`；`deletion.confirmed` 加可选块 `reextract/<k>`；数据标记 `pending_extraction` |
 | 大写入作业 | 新事件类型 `job.accepted`（请求内容按 op 切块）、`job.completed`、`job.failed`；`trigger` 加 `job`；数据标记 `stale` |
 | 退役表清理 | 新事件类型 `schema.retired_purged`（`actor: "system"`，`trigger: "retired_purge"`），列出被清理的物理表 |
-| slot 策略修改、策略指定的高影响 | `slot.policy_set` 作为头事件由用户会话产生（没有 `op` 字段、带 `ctx`，是新的形状，`v` 加一）；`high_impact`、`user_session_only` 开始有内容；成因码 `policy_high_impact` |
+| 策略指定的高影响 | `high_impact`、`user_session_only` 开始有内容（`slot.policy_set` 的 `v` 再加一）；成因码 `policy_high_impact` |
 | scope 变更 | 新事件类型 `principal.scope_changed`；slot 范围随它一起改，不另设事件 |
 | 外部权威级别（`external_authority`） | `principal.registered` 的 `principal` 块加可选键，记这个连接实例是否被授予声明这一级别（授予只能由用户会话在签发时做）；源数据 `target.level` 启用保留值 `external_authority` |
 | 以派生行为前提 | `ops/<i>/premises/<j>` 的目标加可选键 `partition`；`premise.changed` 由派生写入触发 |
