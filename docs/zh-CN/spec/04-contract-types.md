@@ -792,7 +792,7 @@ interface ChangesResult extends CommonResult, PageResult {
     target: TargetRef;
     /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体开始存在的操作总有条目，fields 可以为空（只在后来被删的字段上写过值），为空的只会是新增。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给。 */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: ChangeInterval }>>;
-    /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）。 */
+    /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）；或某一段 valid 的一端缺着（ChangeInterval）。 */
     partially_deleted?: true;
   }>;
 }
