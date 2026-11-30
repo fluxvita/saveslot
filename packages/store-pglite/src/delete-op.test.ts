@@ -15,6 +15,7 @@ import {
   createOpsContext,
   createTenant,
   type DeletionBinding,
+  history,
   type NewEvent,
   pending,
   previewDeletion,
@@ -341,6 +342,56 @@ describe("a deletion previewed and confirmed", () => {
       const read = await query(s.store, ctx(), { table: "budget" });
       expect(read.rows.map((x: Any) => x.ver)).toEqual([`v${receipt.seq}.0`]);
       await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("history changes of a deletion's operation (04-contract «`changes` 的条目»)", () => {
+  it(
+    "is given the intent the deletion wrote, deletion, when it only closes cells",
+    async () => {
+      // An entity whose whole existence rests on one source: revoked whole, then that source
+      // deleted. The confirmation closes the entity's cells and opens none.
+      const r1 = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "5000 a month from October",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      await w([{ intent: "revoke", table: "budget", entity }]);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("5000 a month from October")],
+      });
+      const receipt = await confirm(binding);
+      const r = (await history(s.store, ctx(), {
+        mode: "changes",
+        table: "budget",
+        entity,
+        since: 0,
+      })) as Any;
+      const entry = r.changes.find((c: Any) => c.seq === receipt.seq);
+      expect(entry?.intent).toBe("deletion");
+      // The deletion cancelled: the cells it closed come back, under deletion_cancelled.
+      const { table, slot } = await compiledOf("budget");
+      await cancelDeletion(s.store, {
+        slot,
+        table,
+        row: entity,
+        sources: [await sourceSeq("5000 a month from October")],
+        id: receipt.deletion.id,
+        actor: USER,
+        now: now(),
+      });
+      const cancelled = await tail();
+      const after = (await history(s.store, ctx(), {
+        mode: "changes",
+        table: "budget",
+        entity,
+        since: receipt.seq,
+      })) as Any;
+      expect(after.changes.map((c: Any) => [c.seq, c.intent])).toEqual([
+        [cancelled, "deletion_cancelled"],
+      ]);
     },
     T,
   );

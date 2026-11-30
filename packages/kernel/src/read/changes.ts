@@ -182,6 +182,13 @@ const givenOf = (v: unknown): JsonValue =>
   typeof v === "number" || typeof v === "string" ? v : isJsonNumber(v) ? Number(v.text) : null;
 
 /** `history` with `mode: "changes"`. */
+
+/** The intent an operation that only closes cells writes, by its event's type. */
+const CLOSING_INTENT: Readonly<Record<string, VersionIntent>> = {
+  "deletion.confirmed": "deletion",
+  "deletion.cancelled": "deletion_cancelled",
+  "schema.switched": "schema_switch",
+};
 export async function changesInTx(
   tx: ReadTx,
   input: HistoryInput,
@@ -282,7 +289,8 @@ export async function changesInTx(
   interface Change {
     readonly op: number;
     readonly row: string;
-    readonly intent: string;
+    /** Undefined until read from the operation's event, when it opened no cell. */
+    intent: string | undefined;
     readonly fields: Record<string, ChangedField | (ChangedField & { valid: Interval })[]>;
     readonly partial?: true;
   }
@@ -369,18 +377,33 @@ export async function changesInTx(
         }
       }
       if (Object.keys(fields).length === 0) continue;
-      // The operation's intent: the latest contribution's among the cells it opened.
+      // The operation's intent: the latest contribution's among the cells it opened; an operation
+      // that opened none, and only closed some, by its own event below.
       const opened = cells
         .filter((c) => Number(c.rec_from) === op)
         .sort((x, y) => Number(y.src_event ?? 0) - Number(x.src_event ?? 0));
       found.push({
         op,
         row,
-        intent: opened[0]?.intent ?? "update",
+        intent: opened[0]?.intent,
         fields,
         ...(partial ? { partial: true } : {}),
       });
     }
+  }
+
+  // The intent of an operation that only closed cells: the one its own event writes into the
+  // version table (04-contract «`changes` 的条目»): a deletion confirmed, a deletion cancelled, a
+  // schema switch. A write always opens the cells of what it gives.
+  const closing = [...new Set(found.filter((c) => c.intent === undefined).map((c) => c.op))];
+  if (closing.length > 0) {
+    const r = await tx.query<{ op: unknown; type: string }>(
+      `SELECT op, type FROM events WHERE op = ANY($1)
+         AND type IN ('deletion.confirmed', 'deletion.cancelled', 'schema.switched')`,
+      [closing] as never,
+    );
+    const kind = new Map(r.rows.map((x) => [Number(x.op), CLOSING_INTENT[x.type]]));
+    for (const c of found) if (c.intent === undefined) c.intent = kind.get(c.op) ?? "update";
   }
 
   // Who and when: the operation's head event.
