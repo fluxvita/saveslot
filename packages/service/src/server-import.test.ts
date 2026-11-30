@@ -1705,20 +1705,30 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
     const conn = await secondConnection(controlDir);
     open.push(conn);
     const control = wrap(await openControlPlane(conn));
+    /** The process's holder connections: open now, and the most open at once. */
+    const live = { now: 0, peak: 0 };
     const holders = controlImportHolders({
       db: conn,
       open: async () => {
         const c = await secondConnection(controlDir);
         open.push(c);
-        if (afterHolderWrite === undefined) return c;
+        live.now++;
+        live.peak = Math.max(live.peak, live.now);
+        let closed = false;
         return {
           read: (fn) => c.read(fn),
           write: async (fn) => {
             const r = await c.write(fn);
-            await afterHolderWrite();
+            await afterHolderWrite?.();
             return r;
           },
-          close: () => c.close(),
+          close: async () => {
+            if (!closed) {
+              closed = true;
+              live.now--;
+            }
+            await c.close();
+          },
           onLost: (l) => c.onLost(l),
         };
       },
@@ -1734,7 +1744,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       onCloseFailure,
     });
     mine.push(pool);
-    return { control, holders, pool };
+    return { control, holders, pool, live };
   }
 
   /** The control plane with its own and its anchors' methods named in `own`, `anchors` wrapped. */
@@ -2844,6 +2854,96 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       });
       await writeThrough(b.pool, tenant, 17);
       expect(await writable(tenant)).toBe(true);
+    },
+    T,
+  );
+
+  /**
+   * The tenant left as an import whose process ended leaves it before ①: its holder's mark, the
+   * lock free, and (given) a staging database recorded. Made through `by`, a process of its own.
+   */
+  async function abandoned(
+    by: Awaited<ReturnType<typeof processOf>>,
+    tenant: TenantId,
+    staging?: string,
+  ): Promise<void> {
+    const hold = await by.holders.take(tenant);
+    if (hold === undefined) throw new Error("no hold");
+    await hold.mark(newImportId());
+    if (staging !== undefined) await by.control.setStaging(tenant, staging);
+    await hold.release();
+  }
+
+  /** A pool of process `p` whose `discardStaging` runs `before` first. */
+  function poolDiscarding(
+    p: Awaited<ReturnType<typeof processOf>>,
+    before: (tenant: TenantId) => Promise<void>,
+  ): TenantPool {
+    const discard = stagingDiscarder({ control: p.control, discardDatabase, inFlight: "leave" });
+    const pool = new TenantPool({
+      control: p.control,
+      backend,
+      idleMs: 60_000,
+      now: () => NOW,
+      discardStaging: async (t, s) => {
+        await before(t);
+        await discard(t, s);
+      },
+      discardScratch: async () => {},
+      holders: p.holders,
+    });
+    mine.push(pool);
+    return pool;
+  }
+
+  it(
+    "a process finishes one tenant's import at a time: another meanwhile is refused (importing), and no more than one holder connection of its own is open",
+    async () => {
+      const setup = await processOf();
+      const p = await processOf();
+      const first = await newTenant();
+      const second = await newTenant();
+      await abandoned(setup, first.tenant, stagingDatabaseOf(first.tenant, newImportId()));
+      await abandoned(setup, second.tenant);
+      const atDiscard = gateOf();
+      const go = gateOf();
+      const pool = poolDiscarding(p, async (t) => {
+        if (t !== first.tenant) return;
+        atDiscard.open();
+        await go.wait;
+      });
+      // The first is being finished, held at its staging database's drop.
+      const finishing = tailOf(pool, first.tenant).catch((e: unknown) => e);
+      await reached(atDiscard.wait, finishing);
+      await expect(tailOf(pool, second.tenant)).rejects.toMatchObject(importing);
+      expect(p.live.peak).toBe(1);
+      go.open();
+      expect(await finishing).toMatchObject({ seq: 1 });
+      // Then the second is finished as usual.
+      expect((await tailOf(pool, second.tenant))?.seq).toBe(1);
+      expect((await entryOf(second.tenant))?.importHolder).toBeUndefined();
+      expect(p.live.peak).toBe(1);
+      expect(p.live.now).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "a finishing that fails lets the next one through: the process's gate is released however it ends",
+    async () => {
+      const setup = await processOf();
+      const p = await processOf();
+      const first = await newTenant();
+      const second = await newTenant();
+      await abandoned(setup, first.tenant, stagingDatabaseOf(first.tenant, newImportId()));
+      await abandoned(setup, second.tenant);
+      const pool = poolDiscarding(p, async (t) => {
+        if (t === first.tenant) throw new Error("the drop failed");
+      });
+      await expect(tailOf(pool, first.tenant)).rejects.toThrow("the drop failed");
+      expect((await tailOf(pool, second.tenant))?.seq).toBe(1);
+      expect((await entryOf(second.tenant))?.importHolder).toBeUndefined();
+      expect(p.live.now).toBe(0);
     },
     T,
   );

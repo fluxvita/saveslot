@@ -333,6 +333,8 @@ export class TenantPool {
   readonly options: TenantPoolOptions;
   readonly #slots = new Map<TenantId, Slot>();
   #closed = false;
+  /** A holder connection of the pool's own is open (`#finishGated`): at most one at once. */
+  #finishing = false;
   /** The places held. */
   #held = 0;
   /** The uses waiting for a place, in the order they came. */
@@ -842,18 +844,43 @@ export class TenantPool {
   async #settleHolder(tenant: TenantId, holders: ImportHolders): Promise<TenantEntry | undefined> {
     const importing = () => new TenantPoolError("importing", "the tenant is being imported into");
     if (await holders.held(tenant)) throw importing();
-    const hold = await holders.take(tenant);
-    if (hold === undefined) throw importing();
-    try {
-      // Read again under the lock: another finder may have finished it meanwhile.
-      const now = await this.options.control.tenant(tenant);
-      if (now?.importHolder === undefined) return now;
-      await this.exclusive(tenant, () => this.#finishAbandoned(tenant, now));
-      await hold.clear(now.importHolder);
-    } finally {
-      await hold.release();
+    const settled = await this.#finishGated(async () => {
+      const hold = await holders.take(tenant);
+      if (hold === undefined) throw importing();
+      try {
+        // Read again under the lock: another finder may have finished it meanwhile.
+        const now = await this.options.control.tenant(tenant);
+        if (now?.importHolder === undefined) return { now };
+        await this.exclusive(tenant, () => this.#finishAbandoned(tenant, now));
+        await hold.clear(now.importHolder);
+        return undefined;
+      } finally {
+        await hold.release();
+      }
+    });
+    return settled !== undefined ? settled.now : await this.options.control.tenant(tenant);
+  }
+
+  /**
+   * Runs `fn`, which holds a holder connection of the pool's own (an opening that finishes an
+   * import or lifts a seal; a use that finishes one whose holder ended), only while no other such
+   * runs in this process: at most one connection to the control database beyond the process's
+   * fixed ones (02-architecture §7 «连接»). Another meanwhile is refused at once (`importing`, to
+   * retry), not queued: finishing may wait for a database's drop. Released however `fn` ends.
+   */
+  async #finishGated<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.#finishing) {
+      throw new TenantPoolError(
+        "importing",
+        "another tenant's import is being finished in this process",
+      );
     }
-    return await this.options.control.tenant(tenant);
+    this.#finishing = true;
+    try {
+      return await fn();
+    } finally {
+      this.#finishing = false;
+    }
   }
 
   /**
@@ -943,30 +970,37 @@ export class TenantPool {
           // writes its mark before it records its staging database, and the row above had none.
           if (staging !== undefined) await discard().catch((e) => this.#reportDiscard(tenant, e));
         } else {
-          const hold = await holders.take(tenant);
-          if (hold === undefined) {
-            throw new TenantPoolError("importing", "the tenant is being imported into");
-          }
-          try {
-            const now = await control.tenant(tenant);
-            if (now?.importHolder !== undefined) {
+          const taken = await this.#finishGated(async () => {
+            const hold = await holders.take(tenant);
+            if (hold === undefined) {
               throw new TenantPoolError("importing", "the tenant is being imported into");
             }
-            if (now === undefined || !sameRef(now.ref, entry.ref)) {
-              // An import finished meanwhile: the database opened is not the tenant's any more.
-              if (again || now === undefined) {
+            try {
+              const now = await control.tenant(tenant);
+              if (now?.importHolder !== undefined) {
                 throw new TenantPoolError("importing", "the tenant is being imported into");
               }
-              await store.close().catch(() => {});
-              return await this.#open(tenant, true);
+              if (now === undefined || !sameRef(now.ref, entry.ref)) {
+                // An import finished meanwhile: the database opened is not the tenant's any more.
+                if (again || now === undefined) {
+                  throw new TenantPoolError("importing", "the tenant is being imported into");
+                }
+                return "reopen" as const;
+              }
+              const nowStaging = now.staging;
+              return await this.#takeUp(tenant, store, tail?.seq ?? 0, nowStaging, async () => {
+                if (nowStaging !== undefined) await this.options.discardStaging(tenant, nowStaging);
+              });
+            } finally {
+              await hold.release();
             }
-            const nowStaging = now.staging;
-            decision = await this.#takeUp(tenant, store, tail?.seq ?? 0, nowStaging, async () => {
-              if (nowStaging !== undefined) await this.options.discardStaging(tenant, nowStaging);
-            });
-          } finally {
-            await hold.release();
+          });
+          if (taken === "reopen") {
+            // Opened again outside the gate and the lock: the opening takes them afresh.
+            await store.close().catch(() => {});
+            return await this.#open(tenant, true);
           }
+          decision = taken;
         }
       }
       if (tail === undefined) throw new TenantPoolError("tenant_empty", "the tenant has no events");
