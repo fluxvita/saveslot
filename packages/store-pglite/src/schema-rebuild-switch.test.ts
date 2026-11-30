@@ -1891,3 +1891,148 @@ describe("a switch rebuilding tables", () => {
     T,
   );
 });
+
+/** Version 1's writes (`history`), then the switch to version 2 as the first case makes it. */
+async function switchedTo2() {
+  const h = await history();
+  const { draft, slot, compiled } = await draft2();
+  const runsT = compiled.tables.find((t: Any) => t.id === "t1");
+  const budgetT = compiled.tables.find((t: Any) => t.id === "t2");
+  const owner = budgetT.fields.find((f: Any) => f.name === "owner").id;
+  const id = (t: Any, name: string) => t.fields.find((f: Any) => f.name === name).id;
+  const fields = (amount: string, note: string | null) => ({
+    [id(budgetT, "amount")]: amount,
+    [id(budgetT, "note")]: note,
+    [owner]: "me",
+  });
+  await start(slot);
+  const sw = await append([
+    switched(slot, draft, {
+      "tables/t1": check([
+        {
+          id: h.run1,
+          fields: {
+            [id(runsT, "distance")]: { value: "5123", unit: "m" },
+            [id(runsT, "shoe")]: null,
+          },
+        },
+      ]),
+      "tables/t2": check([
+        {
+          id: h.entity,
+          valid: { from: "2026-10-01", to: "2026-11-01" },
+          fields: fields("100.3", null),
+        },
+        {
+          id: h.entity,
+          valid: { from: "2026-11-01", to: "2026-11-15" },
+          fields: fields("90.5", null),
+        },
+        { id: h.entity, valid: { from: "2026-11-15" }, fields: fields("90.5", "tight") },
+      ]),
+      [`backfill/t2/${owner}/0`]: {
+        entity: h.entity,
+        valid: { from: "2026-10-01" },
+        deps: [{ event: h.b1.seq + 2, existence: 0 }],
+      },
+    }),
+  ]);
+  return { h, sw };
+}
+
+describe("history across a rebuilding switch: in the current version (05-time «返回契约»)", () => {
+  it(
+    "timeline: each entry's values in the current version, a dropped field left out and marked",
+    async () => {
+      const { h } = await switchedTo2();
+      const tl: Any = await readHistory(s.store, ctx(), { table: "runs", row: h.run1 } as never);
+      expect(tl.sv).toBe(2);
+      // The update wrote the dropped note only; the insert, the distance (now in metres) and it.
+      expect(
+        tl.entries.map((e: Any) => [
+          e.intent,
+          Object.fromEntries(Object.entries(e.fields).map(([k, v]: Any) => [k, v.after])),
+          e.dropped_fields,
+        ]),
+      ).toEqual([
+        ["update", {}, true],
+        ["insert", { distance: { value: "5123", unit: "m" } }, true],
+      ]);
+      // No field is named by its ID.
+      expect(JSON.stringify(tl.entries)).not.toMatch(/"f\d+"/);
+    },
+    T,
+  );
+
+  it(
+    "timeline: values written before the switch at the current precision, before and after alike",
+    async () => {
+      const { h } = await switchedTo2();
+      const tb: Any = await readHistory(s.store, ctx(), {
+        table: "budget",
+        entity: h.entity,
+      } as never);
+      expect(
+        tb.entries.map((e: Any) => [
+          e.intent,
+          Object.fromEntries(
+            Object.entries(e.fields).map(([k, v]: Any) => [k, [v.before ?? null, v.after]]),
+          ),
+          e.dropped_fields,
+        ]),
+      ).toEqual([
+        ["update", { note: [null, "tight"] }, undefined],
+        ["update", { amount: ["100.3", "90.5"] }, undefined],
+        ["insert", { amount: [null, "100.3"] }, undefined],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "changes: in the current version, with its sv; a write of a dropped field alone has no entry",
+    async () => {
+      const { h } = await switchedTo2();
+      const ch: Any = await readHistory(s.store, ctx(), {
+        table: "runs",
+        mode: "changes",
+        since: 0,
+      } as never);
+      expect(ch.sv).toBe(2);
+      expect(
+        ch.changes
+          .filter((c: Any) => c.target.row === h.run1)
+          .map((c: Any) => [c.intent, c.fields]),
+      ).toEqual([["insert", { distance: { after: { value: "5123", unit: "m" } } }]]);
+    },
+    T,
+  );
+
+  it(
+    "changes: the operation that made a row has an entry though its only field was dropped",
+    async () => {
+      const r1 = await w({ table: "notes", intent: "insert", set: { b: "only-b" } });
+      const id1 = r1.ops[0].target.row as string;
+      const d = await draftFrom(1, [{ ...NOTES, fields: [TXT("a"), K(1)], drop_fields: ["b"] }]);
+      const t = d.compiled.tables.find((x: Any) => x.name === "notes");
+      const [a, k] = ["a", "k"].map((n) => t.fields.find((f: Any) => f.name === n).id);
+      await migrate(d, 1, `m_${"4".repeat(16)}`, [t.id], {
+        [`tables/${t.id}`]: check([{ id: id1, fields: { [a]: null, [k]: null } }]),
+      });
+      const ch: Any = await readHistory(s.store, ctx(), {
+        table: "notes",
+        row: id1,
+        mode: "changes",
+        since: 0,
+      } as never);
+      expect(ch.changes.map((c: Any) => [c.seq, c.intent, c.fields])).toEqual([
+        [r1.seq, "insert", {}],
+      ]);
+      const tl: Any = await readHistory(s.store, ctx(), { table: "notes", row: id1 } as never);
+      expect(tl.entries.map((e: Any) => [e.intent, e.fields, e.dropped_fields])).toEqual([
+        ["insert", {}, true],
+      ]);
+    },
+    T,
+  );
+});
