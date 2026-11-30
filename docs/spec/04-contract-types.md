@@ -692,6 +692,7 @@ interface CompositionParams extends CommonParams, Target {   // @later
 
 interface TimelineResult extends CommonResult, PageResult {
   mode: "timeline";
+  /** sv: the current version. All values, units and field names in entries are in this version's shape (except affected): values from before a switch are the converted ones in the new version's tables. */
   target: TargetRef; sv: Sv;
   timezone: string;              // the slot's time zone (same as timezone in catalog): instants in the result are shown in it
   /** The current version. Only it can be used for writes; returning it counts as a per-row read. */
@@ -712,6 +713,8 @@ interface TimelineEntry {
   valid?: Interval;              // state table: the largest interval this write touches; per-field ones are in fields
   /** On a state table, a field can have several items in one write (the segments differ in value or result); the value is then an array ordered by interval. */
   fields: Record<FieldName | "*", TimelineField | TimelineField[]>;
+  /** This write also wrote fields that have since been dropped: those fields are not in the current version and do not appear in fields, with neither name nor value; to see them, read this entry's seq with as_of of history. */
+  dropped_fields?: true;
   /** The premises this write declared, in the same shape as the write receipt (5.1), one to one with the request; state is the current state. A restate and a clear are one entry each (fields may be empty); for a clear it is an empty array.
    *  Several ops on the same row in one request are one entry each, and within the same operation number they go by op index from largest to smallest (consistent with newest first for the whole table).
    *  A declaration that no longer counts (superseded by a later declaration on the same target, or cleared) gives state: "ended", without reason and since: it takes part in no flag now.
@@ -726,7 +729,8 @@ interface TimelineEntry {
     state: "current" | "changed" | "ended";
     since?: Seq;                   // only when state is changed
   }>;
-  affected?: { derived: DerivedChange[]; reads: number };
+  /** Derived values are given by the derived table's definition at the time of that write (derived tables keep no history). When a later switch changed that derived table (its rule version changed or it was rebuilt), sv is given: these derived values are of that version. */
+  affected?: { derived: DerivedChange[]; reads: number; sv?: Sv };
 }
 
 interface TimelineField {
@@ -766,6 +770,8 @@ interface ChangedField { before?: Value; after?: Value }
 interface ChangesResult extends CommonResult, PageResult {
   mode: "changes";
   target: TargetRef;             // the table, or the row / entity looked at
+  /** The current version. All values, units and field names in changes are in this version's shape: values from before a switch are the converted ones in the new version's tables, and the conversion itself is not a change. */
+  sv: Sv;
   timezone: string;              // the slot's time zone (same as timezone in catalog): instants in the result are shown in it
   since: Seq; until: Seq;        // the resolved operation numbers: after (exclusive) up to and including this one
   /** Newest first. One entry is the change one operation made to one row / entity. */
@@ -773,7 +779,7 @@ interface ChangesResult extends CommonResult, PageResult {
     seq: Seq; recorded_at: Instant; actor: Actor;
     intent: VersionIntent;       // includes deletion, deletion_cancelled: versions produced by a deletion confirmation or cancellation
     target: TargetRef;
-    /** Lists only the fields whose value actually changed. Event tables, timeless tables: one object per field. State tables: each field is an array ordered by interval, each segment with its own interval (the same shape as TimelineField[] in timeline). "*" is whether this row / this segment exists, given when a revoke or the undo of a revoke changes it. */
+    /** Lists only the fields whose value actually changed; dropped fields do not appear. The operation that made this row / entity begin to exist always has an entry, and fields can be empty (it wrote values only to fields dropped later); an entry with empty fields can only be an addition. Event tables, timeless tables: one object per field. State tables: each field is an array ordered by interval, each segment with its own interval (the same shape as TimelineField[] in timeline). "*" is whether this row / this segment exists, given when a revoke or the undo of a revoke changes it. */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
     /** A field's before or after came from a contribution a deletion removed (in its grace period or carried out): that side is not given (data-model "Deletion · Version table"). */
     partially_deleted?: true;
@@ -1018,6 +1024,9 @@ type ItemDetail = AwaitingDetail | FlaggedDetail | ConflictDetail | SchemaChange
 interface ItemBase {
   id: ItemId;
   item_ver: ItemVer;             // viewing the details counts as having read it
+  /** The schema version that the values, units and field names in the item belong to: the current version at the last time the item was open. For an open item, the current version;
+   *  for a closed one, the version before the operation that closed it (for one superseded by a switch, the version before the switch, with dropped fields under their names in that version). Given in both the list and the details. */
+  sv: Sv;
   status: ItemStatus;
   slot: SlotName;
   reason: ItemReason;
@@ -1188,7 +1197,7 @@ Example (details of a conflict item):
 ```
 ```json
 {
-  "id": "pi_7C2E…", "item_ver": "iv_4f81…", "type": "conflict", "status": "open", "slot": "ledger", "reason": "stale_write",
+  "id": "pi_7C2E…", "item_ver": "iv_4f81…", "sv": 1, "type": "conflict", "status": "open", "slot": "ledger", "reason": "stale_write",
   "opened_at": "2026-11-10T15:02:11+08:00",
   "opened_by": { "kind": "connection", "id": "ci_01A…", "name": "MacBook · Claude Code" },
   "decisions": ["keep_effective", "take_candidate", "take_previous"],
@@ -1274,6 +1283,7 @@ interface PremiseRef {
 interface WriteResult extends CommonResult {
   /** saved: all fields have taken effect (also when flagged items were generated). pending: some field became a candidate or went to awaiting confirmation. A skipped op by external key does not affect it. */
   status: "saved" | "pending" | "job" /* @later */;
+  /** The current version at the time of the write. In a replay (replayed), the values, units, field names and table names of the per-field results all follow this version, not converted to the current version, the same byte for byte as the first receipt. */
   sv: Sv;
   /** The write number of this write. Not given when all ops in the request are by external key and unchanged / skipped, since no event is produced. */
   seq?: Seq;
