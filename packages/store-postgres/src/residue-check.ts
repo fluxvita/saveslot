@@ -11,3 +11,12 @@ export function deadNotRemovable(notices: readonly string[]): number | undefined
   );
   return counts.length === 0 ? undefined : counts.reduce((a, b) => a + b, 0);
 }
+
+/**
+ * The first warning of a relation skipped for want of a grant: PostgreSQL does not refuse a VACUUM
+ * or ANALYZE of a relation the role may not process, it warns and goes on. PostgreSQL 18 words it
+ * `permission denied to vacuum "…", skipping it` (and `analyze`); earlier versions `skipping "…"`.
+ */
+export function skipWarning(notices: readonly string[]): string | undefined {
+  return notices.find((n) => /^(?:permission denied to (?:vacuum|analyze) "|skipping ")/.test(n));
+}
