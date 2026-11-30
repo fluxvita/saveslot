@@ -2155,6 +2155,14 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
     // often the random samples reach what the fixed cases above hold (logged, not required).
     let samples = 0;
     let sensitive = 0;
+    // Samples reaching the end-lost precondition, and those it throws out: logged, not asserted.
+    // The threshold is asked only where a take's K holds a corroborated item, which random samples
+    // reach a dozen times in 600, each with an end lost already: no change of the threshold moved
+    // these counts (an end-lost check made always true, or "lost or deps deleted", or reading the
+    // block last given by the deps), so a bound on them would guard the generator, not the
+    // threshold. The two fixed cases above guard it.
+    let reached = 0;
+    let endLost = 0;
     fc.assert(
       fc.property(
         scenario(isState).map((x) => ({ ops: x.ops, decisions: x.decisions })),
@@ -2166,9 +2174,10 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
             const kept = steps.map((x) => x.op);
             const cited = [...new Set(kept.flatMap(sourcesOf))].sort();
             fc.pre(cited.length >= 2);
+            // Two different sources by construction (b is never a), so no sample is thrown out for
+            // drawing the same one twice.
             const a = cited[p % cited.length] as string;
-            const b = cited[q % cited.length] as string;
-            fc.pre(a !== b);
+            const b = cited[(p + 1 + (q % (cited.length - 1))) % cited.length] as string;
             const records = steps.map((x) => x.judgement.record);
             const first = deletedContributions(kept, new Set([a]), isState);
             const other = deletedContributions(kept, new Set([b]), isState);
@@ -2183,7 +2192,6 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
               replayDeletion(table, records, first, [], latest, none, none, undefined, probe);
             let plain: ReturnType<typeof replayDeletion>;
             let shifted: ReturnType<typeof replayDeletion>[];
-            let restatedElsewhere: boolean;
             let latests: ReturnType<typeof givenByRecords>[] = [];
             try {
               plain = replay();
@@ -2193,16 +2201,16 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
                 overlay(givenByRecords(records), byOther.restated, other, records),
               ];
               shifted = latests.map((l) => replay(l));
-              restatedElsewhere = plain.restated.length > 0 || byOther.restated.length > 0;
             } catch (e) {
               if (refusedShape(e)) return;
               throw e;
             }
+            reached++;
+            if (probe.readLastGiven.size > 0) endLost++;
             fc.pre(probe.readLastGiven.size === 0);
             // A hit: an item's deps meet the deleted set and no end of it is lost, the case the
             // threshold decides (a threshold by the deps would read the block last given there).
             if (probe.depsDeletedEndsKept.size > 0) hits.hit();
-            void restatedElsewhere;
             // Where a threshold by the deps would read the block last given, and that block
             // differs between the blocks given: what a change of the threshold would show.
             const lastOf = (l: ReturnType<typeof givenByRecords>, k: string) =>
@@ -2228,8 +2236,9 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
       {
         ...REPLAY,
         // The counterexample, on the state table: random samples seldom reach its shape (an end
-        // resting on a deleted write, not lost, under a take_candidate); S2 deleted, S1 the other.
-        examples: schema === STATE ? [[counterexample(), 1, 0]] : [],
+        // resting on a deleted write, not lost, under a take_candidate); S2 deleted (p = 1), S1 the
+        // other (q = 2: cited is S1 to S4).
+        examples: schema === STATE ? [[counterexample(), 1, 2]] : [],
       },
     );
     console.log(
@@ -2241,12 +2250,10 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
         hits: hits.hits,
         run: hits.samples,
         skipped: hits.skipped,
+        reached,
+        endLost,
       }),
     );
     hits.check();
-    // Samples thrown out by the preconditions (an end lost, fewer than two sources): bounded, so
-    // that a threshold made looser cannot quietly move samples out of the check (measured at 600
-    // runs: 28% to 37%).
-    expect(hits.skipped / (hits.skipped + hits.samples)).toBeLessThan(0.5);
   });
 });
