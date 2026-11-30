@@ -969,8 +969,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 | 端点 | 用途 |
 |---|---|
-| `GET /.well-known/oauth-protected-resource` | 受保护资源元数据（RFC 9728）：指向授权服务器，列出四个 scope |
-| `GET /.well-known/oauth-authorization-server` | 授权服务器元数据（RFC 8414） |
+| `GET /.well-known/oauth-protected-resource` | 受保护资源元数据（RFC 9728）：指向授权服务器，列出四个 scope；配置了接入说明页（`SAVESLOT_SETUP_URL`，06-cli §4.1）时另给 `resource_documentation` |
+| `GET /.well-known/oauth-authorization-server` | 授权服务器元数据（RFC 8414）；配置了接入说明页时另给 `service_documentation`，与上面是同一个地址 |
 | `GET /oauth/authorize` | 授权页：用户给这次接入起名字、选 scope |
 | `POST /oauth/token` | 换取与刷新令牌：`authorization_code`、`refresh_token`；CLI 登录另用设备码（RFC 8628）；身份提供者收身份声明时（外部登录），另收 `urn:ietf:params:oauth:grant-type:jwt-bearer`（RFC 7523）：表单里每个参数至多一次、`assertion` 恰好一个且非空，先核这些再问提供者；声明由身份提供者核（第一次见到的账户按请求的来源计数），换来 15 分钟的用户会话，不发刷新令牌；这个会话记在以提供者给的 `session` 为 ID、客户端为 `saveslot-console` 的授权下，先记授权再签会话，提供者不签（账户此间被停用、租户不在启用状态）时这次授权作废。提供者不收声明时回 `unsupported_grant_type`，声明不被接受或用户没有租户时回 `invalid_grant`。授权服务器元数据的 `grant_types_supported` 只在收声明时列出它 |
 | `POST /oauth/device` | 设备码授权的发起（`saveslot login --device`） |
