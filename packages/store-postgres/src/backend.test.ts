@@ -1081,9 +1081,14 @@ describe.skipIf(cell === undefined)("against a server", () => {
             () => ctx.skip(),
             grants,
             async (s, db) => {
-              expect(s.residueMode).toEqual(modeOf([missing, ...(await walMissing(db))]));
+              const wal = await walMissing(db);
+              expect(s.residueMode).toEqual(modeOf([missing, ...wal]));
+              // wal_recycle on: the clean-up refuses before its first step.
               const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-              expect(stepOf(e)).toEqual(["purge_permission", step]);
+              expect(stepOf(e)).toEqual([
+                "purge_permission",
+                wal.length > 0 ? "wal_recycle" : step,
+              ]);
             },
           );
         },
@@ -1098,11 +1103,13 @@ describe.skipIf(cell === undefined)("against a server", () => {
           () => ctx.skip(),
           { maintain: true, checkpoint: true, switchWal: true, noinherit: true },
           async (s, db) => {
-            expect(s.residueMode).toEqual(
-              modeOf(["pg_maintain", "pg_checkpoint", ...(await walMissing(db))]),
-            );
+            const wal = await walMissing(db);
+            expect(s.residueMode).toEqual(modeOf(["pg_maintain", "pg_checkpoint", ...wal]));
             const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-            expect(stepOf(e)).toEqual(["purge_permission", "rewrite"]);
+            expect(stepOf(e)).toEqual([
+              "purge_permission",
+              wal.length > 0 ? "wal_recycle" : "rewrite",
+            ]);
           },
         );
       },
@@ -1125,9 +1132,12 @@ describe.skipIf(cell === undefined)("against a server", () => {
             minMessages: "error",
           },
           async (s, db) => {
-            if ((await walMissing(db)).length > 0) return;
+            const wal = await walMissing(db);
             const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-            expect(stepOf(e)).toEqual(["purge_permission", "analyze"]);
+            expect(stepOf(e)).toEqual([
+              "purge_permission",
+              wal.length > 0 ? "wal_recycle" : "analyze",
+            ]);
           },
         );
       },
@@ -1141,9 +1151,12 @@ describe.skipIf(cell === undefined)("against a server", () => {
           () => ctx.skip(),
           { maintain: false, checkpoint: true, switchWal: true, ownsNotes: true },
           async (s, db) => {
-            if ((await walMissing(db)).length > 0) return;
+            const wal = await walMissing(db);
             const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-            expect(stepOf(e)).toEqual(["purge_permission", "analyze"]);
+            expect(stepOf(e)).toEqual([
+              "purge_permission",
+              wal.length > 0 ? "wal_recycle" : "analyze",
+            ]);
           },
         );
       },
@@ -1219,6 +1232,9 @@ describe.skipIf(cell === undefined)("against a server", () => {
             )
             .catch(() => {});
           await pg.admin("SELECT pg_reload_conf()").catch(() => {});
+          // Back as it was before the next test: a reload takes effect a moment later.
+          for (let i = 0; i < 50 && (await read()) !== "off"; i++)
+            await new Promise((f) => setTimeout(f, 100));
           await s.close();
         }
       },
