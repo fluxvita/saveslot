@@ -422,6 +422,44 @@ export class OAuthStore {
   }
 
   /**
+   * Whether a client ID has a grant still in use at `now`: not voided, with a refresh token not
+   * used and not expired. A dynamically registered client that has one is known without its
+   * signature (05-surfaces §15 «动态客户端注册»).
+   */
+  async clientGranted(clientId: string, now: string): Promise<boolean> {
+    const r = await this.#db.read((tx) =>
+      tx.query(
+        `SELECT 1 FROM oauth_grants g
+           WHERE g.client_id = $1 AND g.voided_at IS NULL AND EXISTS (
+             SELECT 1 FROM oauth_refresh_tokens t
+               WHERE t.grant_id = g.id AND t.replaced_by IS NULL AND t.expires_at > $2)
+           LIMIT 1`,
+        [clientId, now],
+      ),
+    );
+    return r.rows.length > 0;
+  }
+
+  /**
+   * How many dynamically registered clients other than `except` have a grant of the tenant's in use
+   * at `now`.
+   */
+  async dynamicClientsGranted(tenant: TenantId, except: string, now: string): Promise<number> {
+    const r = await this.#db.read((tx) =>
+      tx.query<{ n: number }>(
+        `SELECT count(DISTINCT g.client_id)::int AS n FROM oauth_grants g
+           WHERE g.tenant = $1 AND left(g.client_id, 4) = 'dcr_' AND g.client_id <> $3
+             AND g.voided_at IS NULL
+             AND EXISTS (
+               SELECT 1 FROM oauth_refresh_tokens t
+                 WHERE t.grant_id = g.id AND t.replaced_by IS NULL AND t.expires_at > $2)`,
+        [tenant, now, except],
+      ),
+    );
+    return Number(r.rows[0]?.n ?? 0);
+  }
+
+  /**
    * Records the connection instance a grant issued, and with it the grant's first refresh token
    * when given, in one transaction, only while the grant is not voided: false when it is (a replay
    * of its code came first), and nothing is recorded.

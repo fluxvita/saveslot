@@ -4,6 +4,7 @@
 // how it was registered and, for a client document, the URL's origin.
 
 import { CLI_CLIENT_ID, CONSOLE_CLIENT_ID } from "./oauth-client.ts";
+import { DCR_PREFIX } from "./oauth-registration.ts";
 
 export interface CallerSource {
   /** `session`: a user session; `token`: an issued connection token; `oauth`: an authorization. */
@@ -27,10 +28,11 @@ export function connectionSource(via: string | null, client: string | null): Cal
   if (client === CLI_CLIENT_ID || client === CONSOLE_CLIENT_ID) {
     return { via: "oauth", registration: "builtin", client };
   }
+  // Dynamic registration (RFC 7591): by its prefix, and nothing of the ID, which carries the name
+  // the client gave itself.
+  if (client.startsWith(DCR_PREFIX)) return { via: "oauth", registration: "dynamic" };
   // A client document: its ID is an HTTPS URL (`clientIdUrl` takes no other); the origin is what
   // the authorization vouched for.
-  // Dynamic registration (RFC 7591) is not in this version: when it is, its client IDs are
-  // recognized here (`registration: "dynamic"`, no `client`), by the form that registration gives.
   try {
     const url = new URL(client);
     if (url.protocol === "https:") {
