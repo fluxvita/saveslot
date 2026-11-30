@@ -42,6 +42,17 @@ const LUNCH = {
   time: { type: "none" },
   fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
 };
+/** A required field and an optional one: a row the optional one alone cannot hold up. */
+const TABS = {
+  name: "tabs",
+  kind: "base",
+  description: "one row per tab",
+  time: { type: "none" },
+  fields: [
+    { name: "amount", type: "text", required: true, description: "what it came to" },
+    { name: "note", type: "text", description: "how it was paid" },
+  ],
+};
 const BUDGET = {
   name: "budget",
   kind: "base",
@@ -227,7 +238,7 @@ beforeEach(async () => {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [LUNCH, BUDGET, KEYED, MEALS, DISHES, DUPS, PAIRS],
+      tables: [LUNCH, BUDGET, KEYED, MEALS, DISHES, DUPS, PAIRS, TABS],
     },
   });
 }, T);
@@ -1803,6 +1814,130 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
       );
       expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
       expect(await tail()).toBe(at);
+    },
+    T,
+  );
+});
+
+/**
+ * Carries out the deletion `id` as a stand-in for the physical deletion this version does not do:
+ * a `deletion.executed` listing its positions is appended, the blocks it lists are cleared (marked
+ * removed by it), and the deletion is no longer pending.
+ */
+async function executeStandIn(id: string): Promise<void> {
+  await s.store.write(async (tx) => {
+    const d = (
+      await tx.query<{ seq: unknown; slot: string | null }>(
+        `SELECT d.confirmed_seq AS seq, e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+         WHERE d.id = $1`,
+        [id],
+      )
+    ).rows[0] as { seq: unknown; slot: string | null };
+    const confirmed = Number(d.seq);
+    const body = (
+      await tx.query<{ body: string }>(
+        "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+        [confirmed],
+      )
+    ).rows[0]?.body as string;
+    const t = Number(
+      (await tx.query<{ n: unknown }>("SELECT max(seq) + 1 AS n FROM events")).rows[0]?.n,
+    );
+    await tx.query(
+      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+       VALUES ($1, '{}', 'h', 'deletion.executed', 'system', '2026-11-10T09:00:00.000Z', $1, $2)`,
+      [t, d.slot],
+    );
+    await tx.query(
+      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'positions', $2, 'x')",
+      [t, body],
+    );
+    for (const p of JSON.parse(body) as { seq: number; path: string }[]) {
+      await tx.query(
+        "UPDATE content SET body = NULL, checksum = NULL, removed_by = $3 WHERE seq = $1 AND path = $2",
+        [p.seq, p.path, t],
+      );
+    }
+    await tx.query("DELETE FROM pending_blocks WHERE deletion_seq = $1", [confirmed]);
+    await tx.query("UPDATE deletions SET state = 'executed' WHERE id = $1", [id]);
+  });
+}
+
+describe("not_found names the pending deletions only when taking them out brings the row back", () => {
+  it(
+    "the required field from one source, an optional one from another, each deleted: once the first is carried out, the ordinary not_found",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "tabs", set: { amount: "45" } }],
+        "the tab was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      await w(
+        [{ intent: "update", table: "tabs", row, ver: r1.ops[0].ver, set: { note: "by card" } }],
+        "paid the tab by card",
+      );
+      const d1 = await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("the tab was 45")] })).binding,
+      );
+      // The amount gone, the note cannot hold the row up (03-deletion «行 / 实体的存在»).
+      expect((await query(s.store, ctx(), { table: "tabs" })).rows).toHaveLength(0);
+      const d2 = await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("paid the tab by card")] }))
+          .binding,
+        "dc_second",
+      );
+      const at = await tail();
+      const update = () =>
+        thrown(() =>
+          w([{ intent: "update", table: "tabs", row, set: { note: "cash" } }], "cash then"),
+        );
+      // Both pending: without them the row is back, and both touch it.
+      const both = await update();
+      expect({ code: both?.code, ...both?.detail }).toEqual({
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+        deletions: [d1.deletion.id, d2.deletion.id],
+      });
+      // The amount's deletion carried out: without the pending one the row is still gone.
+      await executeStandIn(d1.deletion.id);
+      const after = await update();
+      expect({ code: after?.code, ...after?.detail }).toEqual({
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+      });
+      expect(await tail()).toBe(at + 1);
+    },
+    T,
+  );
+
+  it(
+    "insert and correct from two sources, each deleted: once the insert's is carried out, the correct still holds the row up without the pending deletion, which is named",
+    async () => {
+      const { row } = await lunch();
+      await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("lunch was 45")] })).binding,
+      );
+      const d2 = await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("no, lunch was 35")] })).binding,
+        "dc_second",
+      );
+      const [d1] = (
+        await s.store.read((tx) =>
+          tx.query<{ id: string }>("SELECT id FROM deletions ORDER BY confirmed_seq LIMIT 1"),
+        )
+      ).rows;
+      await executeStandIn(d1?.id as string);
+      const e = await thrown(() =>
+        w([{ intent: "correct", table: "lunches", row, set: { amount: "30" } }], "30 then"),
+      );
+      expect({ code: e?.code, ...e?.detail }).toEqual({
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+        deletions: [d2.deletion.id],
+      });
     },
     T,
   );
