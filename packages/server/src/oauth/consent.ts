@@ -25,6 +25,7 @@ import {
   connectionNameOk,
   connectionNameTaken,
   consentScopes,
+  DCR_CLIENTS_PER_USER,
   DEFAULT_SCOPES,
   escapeHtml,
   type IdentityProvider,
@@ -277,6 +278,19 @@ function formBinding(session: string, query: string): string {
   return `${session} ${tokenHash(query)}`;
 }
 
+/**
+ * Who a dynamically registered client is, as the page can say it: where its code goes — the
+ * redirect's host, this computer (loopback), or the app its scheme opens — and its name only as
+ * its own claim, never a link. HTML, every part escaped.
+ */
+function dynamicAsks(t: OAuthTexts, name: string, redirectUri: string): string {
+  const who = escapeHtml(name === "" ? t.unnamed : t.calledItself(name));
+  const u = new URL(redirectUri);
+  if (u.protocol === "https:") return t.dynamicWeb(who, `<strong>${escapeHtml(u.host)}</strong>`);
+  if (u.protocol === "http:") return t.dynamicLocal(who);
+  return t.dynamicApp(who, `<strong>${escapeHtml(u.protocol)}</strong>`);
+}
+
 interface Shown {
   readonly request: AuthorizationRequest;
   readonly query: string;
@@ -306,6 +320,9 @@ async function consentPage(
   const parts: string[] = [`<h1>${escapeHtml(t.title)}</h1>`];
   if (r.client.builtIn) {
     parts.push(`<p class="sub">${escapeHtml(t.cliAsks)}</p>`);
+  } else if (r.client.dynamic) {
+    parts.push(`<p class="sub">${dynamicAsks(t, r.client.name, r.redirectUri)}</p>`);
+    parts.push(`<p class="note">${escapeHtml(t.dynamicNote)}</p>`);
   } else {
     parts.push(
       // The host is the client's only identity, the name is its own claim (05 §15): the host is
@@ -323,7 +340,9 @@ async function consentPage(
     // Shown first, ticked are the default scopes the client asked for (05 §15: read and write);
     // making schemas and deleting are offered when asked for, never ticked for the user, and
     // marked as the ones to think twice about.
-    const ticked = s.ticked ?? offered.filter((x) => DEFAULT_SCOPES.includes(x));
+    // A dynamically registered client: reading only, its name being no identity (05 §15).
+    const defaults: readonly Scope[] = r.client.dynamic ? ["saveslot.read"] : DEFAULT_SCOPES;
+    const ticked = s.ticked ?? offered.filter((x) => defaults.includes(x));
     parts.push(`<fieldset><legend>${escapeHtml(t.scopesLabel)}</legend>`);
     for (const scope of SCOPES.filter((x) => offered.includes(x))) {
       if (scope === "saveslot.read") {
@@ -399,6 +418,7 @@ export async function handleAuthorize(
     // Bounded fetches: not the client's fault, so not its error page.
     if (checked.client === "fetch_limited") return errorPage(res, t, 429, t.errors.clientLimited);
     if (checked.client === "fetch_busy") return errorPage(res, t, 503, t.errors.clientBusy);
+    if (checked.client === "client_unknown") return errorPage(res, t, 400, t.errors.clientUnknown);
     return errorPage(
       res,
       t,
@@ -496,6 +516,15 @@ export async function handleAuthorize(
     const taken = await ctx.deps.pool.use(tenant.id, (o) => connectionNameTaken(o.store, wanted));
     if (taken) return again(t.errors.nameTaken);
     name = wanted;
+    // A user's dynamically registered clients in use are bounded (05 §15): a new one past the
+    // bound is refused, one already in use is not counted against itself.
+    if (
+      r.client.dynamic &&
+      (await ctx.deps.store.dynamicClientsGranted(tenant.id, r.client.id, now)) >=
+        DCR_CLIENTS_PER_USER
+    ) {
+      return errorPage(res, t, 403, t.errors.tooManyApps);
+    }
   }
 
   const code = await issueCode(ctx.deps, {

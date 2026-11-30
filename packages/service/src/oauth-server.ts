@@ -42,6 +42,7 @@ import {
   type OAuthClient,
 } from "./oauth-client.ts";
 import { type ClientFetchLimits, PROCESS_CLIENT_FETCHES } from "./oauth-client-limits.ts";
+import { DCR_PREFIX, dynamicClient, type RegistrationKeys } from "./oauth-registration.ts";
 import type { Grant, OAuthStore, RefreshEntry } from "./oauth-store.ts";
 import { issueServerConnection, revokeServerConnection } from "./server-connections.ts";
 import type { OpenTenant } from "./tenant-pool.ts";
@@ -76,6 +77,11 @@ export interface OAuthDeps {
   readonly windows: { readonly requestKey: number; readonly idempotencyKey: number };
   /** The bounds on fetching client documents; the process's own when not given. */
   readonly clientFetches?: ClientFetchLimits;
+  /**
+   * Dynamic client registration's keys (05-surfaces §15 «动态客户端注册»): absent when the deployment turned it
+   * off, and then a dynamically registered client ID is never taken.
+   */
+  readonly registration?: RegistrationKeys;
 }
 
 export const after = (now: string, seconds: number) =>
@@ -107,18 +113,24 @@ export function newRefreshToken(
 }
 
 /**
- * The client of a client ID: the CLI's, or a client document's, from the cache while it is fresh,
+ * The client of a client ID: the CLI's, a dynamically registered one's (`dynamicClient`), or a
+ * client document's, from the cache while it is fresh,
  * else fetched, checked and cached. A document that fails its checks is not cached; one that the
  * full cache has no room for is used for this request only. A fetch is bounded (`ClientFetchLimits`):
  * per `source`, the request's source address, and in how many run at once. Throws a `ClientError`.
  */
 export async function resolveClient(
-  deps: Pick<OAuthDeps, "store" | "fetchClient" | "clientFetches">,
+  deps: Pick<OAuthDeps, "store" | "fetchClient" | "clientFetches" | "registration">,
   clientId: string,
   now: string,
   source: string,
 ): Promise<OAuthClient> {
   if (clientId === CLI_CLIENT_ID) return CLI_CLIENT;
+  if (clientId.startsWith(DCR_PREFIX)) {
+    return dynamicClient(clientId, deps.registration, now, (id) =>
+      deps.store.clientGranted(id, now),
+    );
+  }
   const url = clientIdUrl(clientId);
   const cached = await deps.store.cachedClient(clientId);
   if (cached !== undefined && cached.expiresAt > now) {
