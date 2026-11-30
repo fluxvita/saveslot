@@ -29,6 +29,12 @@
 // import's process ended, and the use takes the lock, finishes the import under `exclusive` by the
 // re-entry rules below, lifts the seal ④ wrote, clears the mark last, and goes on.
 //
+// An opening that would take up the anchor's import marker or lift a seal takes the holder lock
+// first, and reads the row again under it: an import that began after the row was read may be the
+// one it would roll back. With neither, it changes nothing and takes no lock. A write refused as
+// sealed while the row names no holder marks the open tenant to be opened again by the next use,
+// which lifts that seal (02-architecture §8 «跨进程的占有»).
+//
 // Opening takes up an import a crash left (§8 «重入»), as the kernel's `openTenant` decides it: with
 // the anchor's import marker, the import's event in the log says it was swapped in, and the import
 // is finished (`finishImport`); without it, the staging database is discarded and the marker cleared
@@ -92,9 +98,13 @@ import {
   type StorageBackend,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
+import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
 import type { ImportHolders } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
+
+/** Why an open tenant is closed and opened again for a use (02-architecture §7 «连接»). */
+export type ReopenReason = "connection" | "database" | "sealed";
 
 /** A tenant lent by the pool, as the local mode's `LocalTenant`. */
 export interface OpenTenant {
@@ -113,9 +123,10 @@ export interface TenantPoolOptions {
   readonly maxOpen?: number;
   /**
    * Told that an open tenant was closed and opened again for a use: its storage was no longer
-   * usable (`connection`), or the directory names another database (`database`). Its ID only.
+   * usable (`connection`), the directory names another database (`database`), or a write was
+   * refused as sealed while no import held the tenant (`sealed`). Its ID only.
    */
-  readonly onReopen?: (tenant: TenantId, why: "connection" | "database") => void;
+  readonly onReopen?: (tenant: TenantId, why: ReopenReason) => void;
   /** Tests only: how long a use waits for a place (OPEN_WAIT_MS otherwise). */
   readonly openWaitMs?: number;
   /**
@@ -230,6 +241,12 @@ interface Slot {
   open?: boolean | undefined;
   /** The storage lent while open, and the reference it was opened by. */
   lent?: { readonly store: TenantStore; readonly ref: TenantEntry["ref"] } | undefined;
+  /**
+   * A write on the storage lent was refused as sealed (`tenant_sealed`) while the directory named no
+   * import holding the tenant: the next use opens it again, and the opening lifts a seal no import
+   * accounts for (02-architecture §8 «跨进程的占有»). The server mode only (`holders`).
+   */
+  sealedSeen?: boolean | undefined;
   /** It holds one of the `maxOpen` places: from before it is opened until its connection is gone. */
   place?: boolean | undefined;
   /** A place being waited for, shared by the uses of this tenant that need it. */
@@ -455,6 +472,7 @@ export class TenantPool {
             if (slot.opening === p) {
               slot.open = true;
               slot.lent = { store: t.store, ref: t.ref };
+              slot.sealedSeen = false;
             }
           },
           // A tenant that did not open is not kept, nor its place: the next use tries again.
@@ -464,7 +482,23 @@ export class TenantPool {
           },
         );
       }
-      return await fn(await slot.opening);
+      const t = await slot.opening;
+      try {
+        return await fn(t);
+      } catch (e) {
+        // Sealed with no import holding the tenant (its row read for this use says so): what a
+        // hold lost between its confirmation and its seal leaves. Opened again by the next use,
+        // which lifts it; while an import holds the tenant, the next use is refused before that.
+        if (
+          this.options.holders !== undefined &&
+          entry?.importHolder === undefined &&
+          slot.lent?.store === t.store &&
+          storageRefusal(e) === "tenant_sealed"
+        ) {
+          slot.sealedSeen = true;
+        }
+        throw e;
+      }
     } finally {
       slot.uses--;
       if (slot.uses === 0) {
@@ -514,15 +548,16 @@ export class TenantPool {
    * Why an open tenant is not to be lent as it is: its storage no longer usable, or another database
    * named for it than the one open; none when it is good, or not open.
    */
-  #stale(slot: Slot, entry: TenantEntry | undefined): "connection" | "database" | undefined {
+  #stale(slot: Slot, entry: TenantEntry | undefined): ReopenReason | undefined {
     if (slot.open !== true || slot.lent === undefined) return undefined;
     if (slot.lent.store.usable === false) return "connection";
     // A tenant gone from the directory is not opened again here: what refuses it is not the pool.
     if (entry !== undefined && !sameRef(entry.ref, slot.lent.ref)) return "database";
+    if (slot.sealedSeen === true) return "sealed";
     return undefined;
   }
 
-  #reportReopen(tenant: TenantId, why: "connection" | "database"): void {
+  #reportReopen(tenant: TenantId, why: ReopenReason): void {
     try {
       this.options.onReopen?.(tenant, why);
     } catch {
@@ -814,7 +849,7 @@ export class TenantPool {
       const now = await this.options.control.tenant(tenant);
       if (now?.importHolder === undefined) return now;
       await this.exclusive(tenant, () => this.#finishAbandoned(tenant, now));
-      await hold.clear();
+      await hold.clear(now.importHolder);
     } finally {
       await hold.release();
     }
@@ -848,7 +883,11 @@ export class TenantPool {
     }
   }
 
-  async #open(tenant: TenantId): Promise<OpenTenant & { readonly ref: TenantEntry["ref"] }> {
+  async #open(
+    tenant: TenantId,
+    /** Opened again once already: the directory named another database under the holder lock. */
+    again = false,
+  ): Promise<OpenTenant & { readonly ref: TenantEntry["ref"] }> {
     const { control, backend } = this.options;
     const entry = await control.tenant(tenant);
     if (entry === undefined) throw new TenantPoolError("unknown_tenant", "no such tenant");
@@ -881,27 +920,56 @@ export class TenantPool {
     });
     try {
       const tail = await store.read((tx) => readTail(tx));
-      const { decision, taken } = await takeUpImport({
-        store,
-        anchors: control.anchors,
-        tenant,
-        logEnd: tail?.seq ?? 0,
-        discardStaging: discard,
-      });
-      if (taken !== "aborted" && staging !== undefined) {
-        // No marker (any more): left by a crash before ④, or the database a swap replaced (see the
-        // top of this file). No import holds the tenant either: in the server mode a holder's mark
-        // was looked at above, so this is no live import's staging database (§8).
-        await discard().catch((e) => this.#reportDiscard(tenant, e));
+      const holders = this.options.holders;
+      let decision: OpenTenantDecision;
+      if (holders === undefined) {
+        decision = await this.#takeUp(tenant, store, tail?.seq ?? 0, staging, discard);
+      } else {
+        // Across processes, what the opening would take up or lift may be a live import's: one
+        // that began after the row above was read. Nothing to take up and nothing sealed, the
+        // opening changes nothing; else it takes the holder lock first, and looks at the row again
+        // under it (02-architecture §8 «跨进程的占有»).
+        const a = await control.anchors.read(tenant);
+        const sealedNow = store.unseal !== undefined && (await sealed(store));
+        if (a.importInProgress === undefined && !sealedNow) {
+          decision = await openTenant({
+            importInProgress: undefined,
+            importEventInLog: undefined,
+            restoreInProgress: a.restoreInProgress,
+            logEnd: tail?.seq ?? 0,
+            highWater: a.highWater,
+          });
+          // A staging database recorded with no marker: no live import's either, since an import
+          // writes its mark before it records its staging database, and the row above had none.
+          if (staging !== undefined) await discard().catch((e) => this.#reportDiscard(tenant, e));
+        } else {
+          const hold = await holders.take(tenant);
+          if (hold === undefined) {
+            throw new TenantPoolError("importing", "the tenant is being imported into");
+          }
+          try {
+            const now = await control.tenant(tenant);
+            if (now?.importHolder !== undefined) {
+              throw new TenantPoolError("importing", "the tenant is being imported into");
+            }
+            if (now === undefined || !sameRef(now.ref, entry.ref)) {
+              // An import finished meanwhile: the database opened is not the tenant's any more.
+              if (again || now === undefined) {
+                throw new TenantPoolError("importing", "the tenant is being imported into");
+              }
+              await store.close().catch(() => {});
+              return await this.#open(tenant, true);
+            }
+            const nowStaging = now.staging;
+            decision = await this.#takeUp(tenant, store, tail?.seq ?? 0, nowStaging, async () => {
+              if (nowStaging !== undefined) await this.options.discardStaging(tenant, nowStaging);
+            });
+          } finally {
+            await hold.release();
+          }
+        }
       }
       if (tail === undefined) throw new TenantPoolError("tenant_empty", "the tenant has no events");
-      // A seal no import accounts for: no holder's mark (looked at above) and no anchor marker
-      // (taken up above). An import whose hold was lost right after its confirmation may still
-      // have sealed; nothing else would lift it, and every write would be refused for good.
-      if (decision.kind === "serve" && store.unseal !== undefined && (await sealed(store))) {
-        await store.unseal();
-        this.options.onSealLifted?.(tenant);
-      }
       if (decision.kind !== "serve") {
         // An import's decision again, after it was taken up, is a marker that stayed.
         const what = decision.kind === "not_implemented" ? decision.what : "import_in_progress";
@@ -913,6 +981,46 @@ export class TenantPool {
       await store.close().catch(() => {});
       throw e;
     }
+  }
+
+  /**
+   * The opening's re-entry on `store` (§8 «重入»): an import a crash or a failure left taken up, a
+   * staging database with no marker discarded, and a seal no import accounts for lifted. In the
+   * server mode, only under the holder lock, with no holder's mark in the row read under it.
+   */
+  async #takeUp(
+    tenant: TenantId,
+    store: TenantStore,
+    logEnd: number,
+    staging: string | undefined,
+    discard: () => Promise<void>,
+  ): Promise<OpenTenantDecision> {
+    const { decision, taken } = await takeUpImport({
+      store,
+      anchors: this.options.control.anchors,
+      tenant,
+      logEnd,
+      discardStaging: discard,
+    });
+    if (taken !== "aborted" && staging !== undefined) {
+      // No marker (any more): left by a crash before ④, or the database a swap replaced (see the
+      // top of this file). No import holds the tenant either: in the server mode the holder's
+      // mark was looked at under its lock, so this is no live import's staging database (§8).
+      await discard().catch((e) => this.#reportDiscard(tenant, e));
+    }
+    // A seal no import accounts for: no holder's mark and no anchor marker (taken up above). An
+    // import whose hold was lost right after its confirmation may still have sealed; nothing
+    // else would lift it, and every write would be refused for good.
+    if (
+      logEnd > 0 &&
+      decision.kind === "serve" &&
+      store.unseal !== undefined &&
+      (await sealed(store))
+    ) {
+      await store.unseal();
+      this.options.onSealLifted?.(tenant);
+    }
+    return decision;
   }
 }
 

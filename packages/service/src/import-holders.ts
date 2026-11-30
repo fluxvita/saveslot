@@ -56,11 +56,17 @@ export interface ImportHold {
   confirm(): Promise<void>;
   /**
    * Runs `fn` in a transaction on the hold's connection after confirming the hold in it, the mark
-   * row locked: ⑤'s swap is done only by the import that holds the tenant at that moment.
+   * row locked: what the import writes to the control database from ① on (①'s staging database,
+   * ④'s marker, ⑤'s swap) is written only by the import that holds the tenant at that moment.
    */
   confirmed<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
-  /** Clears the tenant's mark, whoever's it was: last, before `release`. */
-  clear(): Promise<void>;
+  /** The hold's connection as a control database whose every write is `confirmed`. */
+  readonly fenced: ControlDb;
+  /**
+   * Clears the tenant's mark if it is still `importId`'s: last, before `release`. A mark another
+   * import wrote since is left.
+   */
+  clear(importId: string): Promise<void>;
   /** Releases the lock and closes the connection. */
   release(): Promise<void>;
 }
@@ -140,6 +146,11 @@ export function controlImportHolders(o: {
           throw e;
         }
       };
+      const confirmed = <T>(fn: (tx: Tx) => Promise<T>): Promise<T> =>
+        onConn(async (tx) => {
+          await check(tx);
+          return await fn(tx);
+        });
       return {
         mark: async (importId) => {
           await conn.write((tx) =>
@@ -148,14 +159,14 @@ export function controlImportHolders(o: {
           marked = importId;
         },
         confirm: () => onConn(check),
-        confirmed: (fn) =>
-          onConn(async (tx) => {
-            await check(tx);
-            return await fn(tx);
-          }),
-        clear: async () => {
+        confirmed,
+        fenced: { read: (fn) => conn.read(fn), write: confirmed },
+        clear: async (importId) => {
           await conn.write((tx) =>
-            tx.query("UPDATE tenants SET import_holder = NULL WHERE id = $1", [tenant]),
+            tx.query(
+              "UPDATE tenants SET import_holder = NULL WHERE id = $1 AND import_holder = $2",
+              [tenant, importId],
+            ),
           );
         },
         release: async () => {

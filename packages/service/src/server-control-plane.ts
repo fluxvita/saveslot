@@ -131,6 +131,8 @@ CREATE TABLE anchor_deletions (
  * - `invalid_database`: a database name not of a PostgreSQL database's shape, the server's own, or
  *   one ending in `_reconcile` (a tenant's `log.reconcile` scratch database, §3).
  * - `no_staging`: a swap asked of a tenant with no staging database.
+ * - `staging_replaced`: a swap asked for one staging database while the directory records another
+ *   (an import whose hold was lost, and another's recorded since).
  */
 export type ControlPlaneErrorCode =
   | "control_format_mismatch"
@@ -143,7 +145,8 @@ export type ControlPlaneErrorCode =
   | "unknown_tenant"
   | "tenant_taken"
   | "invalid_database"
-  | "no_staging";
+  | "no_staging"
+  | "staging_replaced";
 
 export class ControlPlaneError extends Error {
   override readonly name = "ControlPlaneError";
@@ -383,11 +386,30 @@ const tenantEntry = (r: TenantRow): TenantEntry => ({
 });
 
 /**
+ * ① of an import in `tx`: `database` recorded as the tenant's staging database, never one a tenant
+ * of its cell has (§5 `tenants`). A transaction of the caller's own, so that an import holder can
+ * confirm its hold in it first (./import-holders.ts).
+ */
+export async function setStagingIn(tx: Tx, id: TenantId, database: string): Promise<void> {
+  checkDatabase(database);
+  await tx.query("SELECT pg_advisory_xact_lock($1)", [NAMES_LOCK]);
+  const t = await tx.query<{ cell: string }>("SELECT cell FROM tenants WHERE id = $1", [id]);
+  if (t.rows[0] === undefined) throw new ControlPlaneError("unknown_tenant", `no tenant ${id}`);
+  // An import writes into its staging database before the swap: never a database in use.
+  if (await databaseTaken(tx, t.rows[0].cell, database, id)) {
+    throw new ControlPlaneError("tenant_taken", "the database is a tenant's of that cell");
+  }
+  await tx.query("UPDATE tenants SET staging_database = $2 WHERE id = $1", [id, database]);
+}
+
+/**
  * ⑤ of an import in `tx`: the tenant's staging database and its database exchanged (§8), the one
  * replaced recorded as staging until it is dropped. A transaction of the caller's own, so that an
- * import holder can confirm its hold in it first (./import-holders.ts).
+ * import holder can confirm its hold in it first (./import-holders.ts). Given `expected`, the
+ * import's own staging database: another recorded in its place is `staging_replaced`, nothing
+ * swapped.
  */
-export async function swapInStagingIn(tx: Tx, id: TenantId): Promise<void> {
+export async function swapInStagingIn(tx: Tx, id: TenantId, expected?: string): Promise<void> {
   await tx.query("SELECT pg_advisory_xact_lock($1)", [NAMES_LOCK]);
   const clash = await tx.query(
     `SELECT 1 FROM tenants t JOIN tenants o ON o.cell = t.cell AND o.id <> t.id
@@ -400,14 +422,29 @@ export async function swapInStagingIn(tx: Tx, id: TenantId): Promise<void> {
   const r = await tx.query(
     // The two exchanged: the database replaced stays recorded until it is dropped.
     `UPDATE tenants SET database = staging_database, staging_database = database
-       WHERE id = $1 AND staging_database IS NOT NULL RETURNING id`,
-    [id],
+       WHERE id = $1 AND staging_database IS NOT NULL
+         AND ($2::text IS NULL OR staging_database = $2) RETURNING id`,
+    [id, expected ?? null],
   );
   if (r.rows.length > 0) return;
-  const t = await tx.query("SELECT 1 FROM tenants WHERE id = $1", [id]);
-  throw t.rows.length === 0
-    ? new ControlPlaneError("unknown_tenant", "no such tenant")
-    : new ControlPlaneError("no_staging", "the tenant has no staging database");
+  const t = await tx.query<{ staging_database: string | null }>(
+    "SELECT staging_database FROM tenants WHERE id = $1",
+    [id],
+  );
+  const row = t.rows[0];
+  if (row === undefined) throw new ControlPlaneError("unknown_tenant", "no such tenant");
+  if (row.staging_database === null) {
+    throw new ControlPlaneError("no_staging", "the tenant has no staging database");
+  }
+  throw new ControlPlaneError("staging_replaced", "another staging database is recorded");
+}
+
+/**
+ * The anchor store over `db`: the server's own is the control plane's `anchors`; an
+ * import holder gives one whose writes confirm its hold first (./import-holders.ts), for ④'s marker.
+ */
+export function controlAnchorsOn(db: ControlDb): AnchorStore {
+  return new ControlAnchorStore(db);
 }
 
 /**
@@ -501,16 +538,7 @@ export class ServerControlPlane implements ServerControl {
       return;
     }
     checkDatabase(database);
-    await this.#db.write(async (tx) => {
-      await tx.query("SELECT pg_advisory_xact_lock($1)", [NAMES_LOCK]);
-      const t = await tx.query<{ cell: string }>("SELECT cell FROM tenants WHERE id = $1", [id]);
-      if (t.rows[0] === undefined) throw new ControlPlaneError("unknown_tenant", `no tenant ${id}`);
-      // An import writes into its staging database before the swap: never a database in use.
-      if (await databaseTaken(tx, t.rows[0].cell, database, id)) {
-        throw new ControlPlaneError("tenant_taken", "the database is a tenant's of that cell");
-      }
-      await tx.query("UPDATE tenants SET staging_database = $2 WHERE id = $1", [id, database]);
-    });
+    await this.#db.write((tx) => setStagingIn(tx, id, database));
   }
 
   async forgetStaging(id: TenantId, database: string): Promise<void> {
