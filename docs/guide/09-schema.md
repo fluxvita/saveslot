@@ -148,7 +148,7 @@ This is decided by the slot's policy. When a slot is created, saveslot writes a 
 
 What they have in common: they do not change existing values, do not make writes that carry an old version fail, and do not make existing reads see something different. **If even one item in a draft is not in this list, the whole draft goes to awaiting confirmation.**
 
-> The first version has no operation for changing the slot policy; every slot uses the policy written when it was created. The policy is written in the log and does not change with the kernel: if a later default policy adds kinds, it applies only to slots created afterwards.
+> The user can change a slot's list: `saveslot policy set <slot> --deny add_optional_field` (takes a kind out), `--allow` (puts one in); it shows the change and asks first. Only the user can change it, not an agent: changing the list lets every later draft through at once. A change only affects drafts submitted after it; a draft already awaiting confirmation keeps waiting, and submitting it again judges it by the new list. The policy is written in the log and does not change with the kernel: if a later default policy adds kinds, it applies only to slots created afterwards.
 >
 > 0.2.0 differs from the table above in two places. First, "nobody else is using it" is not computed yet: every table and every field counts as in use, so a rename, and a change to the structure of a table that has never been written, always wait for confirmation. Second, adding a derived table to an existing slot, or changing a derived table, is not provided yet; the draft reports `not_in_this_version`.
 

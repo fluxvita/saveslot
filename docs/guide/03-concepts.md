@@ -30,7 +30,7 @@ A slot is the unit for three things:
 
 Export is not per slot: the first version exports the whole log of the tenant (chapter 11). Exporting only one slot is for later.
 
-Each slot also carries a **policy**: a setting that states which schema changes may take effect automatically without confirmation, which value counts while a conflict is open, and so on. saveslot writes a default one when the slot is created; the first version has no operation to modify it (chapter 9).
+Each slot also carries a **policy**: a setting that states which schema changes may take effect automatically without confirmation, which value counts while a conflict is open, and so on. saveslot writes a default one when the slot is created; later the user can change which changes take effect automatically (`saveslot policy set`), which only affects drafts submitted after it (chapter 9).
 
 Slots do not overlap:
 
