@@ -1184,6 +1184,14 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const read = async () =>
           (await pg.admin("SELECT current_setting('wal_recycle') AS v")).rows[0]?.["v"];
         if ((await read()) !== "off") ctx.skip();
+        // Whether the instance's `off` comes from ALTER SYSTEM: then it is set back, not reset.
+        const byAlterSystem =
+          (
+            await pg.admin(
+              `SELECT count(*)::int AS n FROM pg_file_settings
+               WHERE name = 'wal_recycle' AND sourcefile LIKE '%postgresql.auto.conf'`,
+            )
+          ).rows[0]?.["n"] !== 0;
         const db = pg.name();
         const s = await backend.open(pg.ref(db), { create: true });
         try {
@@ -1203,7 +1211,13 @@ describe.skipIf(cell === undefined)("against a server", () => {
           const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
           expect(stepOf(e)).toEqual(["purge_permission", "wal_recycle"]);
         } finally {
-          await pg.admin("ALTER SYSTEM RESET wal_recycle").catch(() => {});
+          await pg
+            .admin(
+              byAlterSystem
+                ? "ALTER SYSTEM SET wal_recycle = off"
+                : "ALTER SYSTEM RESET wal_recycle",
+            )
+            .catch(() => {});
           await pg.admin("SELECT pg_reload_conf()").catch(() => {});
           await s.close();
         }
