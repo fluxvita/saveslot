@@ -40,6 +40,7 @@ import type { OAuthClient } from "./oauth-client.ts";
 import { ClientFetchLimits } from "./oauth-client-limits.ts";
 import { connectionNameTaken, issueCode, type OAuthDeps, redeemCode } from "./oauth-server.ts";
 import { initOAuthTables, openOAuthStore } from "./oauth-store.ts";
+import { poolContractError } from "./server-callers.ts";
 import {
   initControlPlane,
   openControlPlane,
@@ -3042,7 +3043,13 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       await killHolder(tenant);
       const c = await importHeldAtSeal(tenant, owner);
       go.open();
-      await finishing;
+      // The finisher stops where its lock went, and its use is answered as meeting an import.
+      const answered = await finishing;
+      expect(answered).toMatchObject({ name: "TenantPoolError", code: "importing" });
+      expect(poolContractError(answered)).toMatchObject({
+        code: "unavailable",
+        detail: { reason: "importing" },
+      });
       // C's seal and marker stand while C lives.
       expect(await writable(tenant)).toBe("tenant_sealed");
       expect((await cp.anchors.read(tenant)).importInProgress).toBeDefined();
@@ -3080,7 +3087,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       await killHolder(tenant);
       const c = await importHeldAtSeal(tenant, owner);
       go.open();
-      await finishing;
+      expect(await finishing).toMatchObject({ code: "importing" });
       expect(await writable(tenant)).toBe("tenant_sealed");
       expect((await cp.anchors.read(tenant)).importInProgress).toBeDefined();
       c.go();

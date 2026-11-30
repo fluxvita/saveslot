@@ -11,7 +11,7 @@
 // the other (`busy`), or the other's holder for alive; nothing is lost either way.
 
 import { createHash } from "node:crypto";
-import type { AnchorStore, Tx } from "@fluxvita/saveslot-kernel";
+import type { AnchorStore, ReadTx, Tx } from "@fluxvita/saveslot-kernel";
 import type { TenantId } from "./control-plane.ts";
 import { type ControlDb, controlAnchorsOn } from "./server-control-plane.ts";
 
@@ -110,6 +110,9 @@ export function controlImportHolders(o: {
       const key = holderLockKey(tenant).toString();
       const conn = await o.open();
       let got = false;
+      // Ready only once the lock is held and the timeout turned off: anything short of that,
+      // a failure of either statement included, closes the connection (and the lock with it).
+      let ready = false;
       try {
         const r = await conn.write((tx) =>
           tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1::bigint) AS got", [key]),
@@ -118,8 +121,9 @@ export function controlImportHolders(o: {
         // The connection idles while its holder waits (a replay, a database's drop): a server's
         // idle_session_timeout must not end it, and the lock with it (02-architecture §8).
         if (got) await conn.write((tx) => tx.query("SET idle_session_timeout = 0"));
+        ready = got;
       } finally {
-        if (!got) await conn.close().catch(() => {});
+        if (!ready) await conn.close().catch(() => {});
       }
       if (!got) return undefined;
       // Gone, the lock goes with it, though this process lives on: the hold is lost for good.
@@ -148,14 +152,24 @@ export function controlImportHolders(o: {
           throw new ImportHoldLost("the import's hold is lost");
         }
       };
+      // What fails on the hold's connection once it is gone is the hold lost, for a read as for a
+      // write: the connection tells it gone (`onLost`) before it fails a statement for that.
+      const lostOr = (e: unknown): unknown =>
+        lost && !(e instanceof ImportHoldLost)
+          ? new ImportHoldLost("the import's hold is lost", { cause: e })
+          : e;
       const onConn = async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => {
         try {
           return await conn.write(fn);
         } catch (e) {
-          if (lost && !(e instanceof ImportHoldLost)) {
-            throw new ImportHoldLost("the import's hold is lost", { cause: e });
-          }
-          throw e;
+          throw lostOr(e);
+        }
+      };
+      const readOn = async <T>(fn: (tx: ReadTx) => Promise<T>): Promise<T> => {
+        try {
+          return await conn.read(fn);
+        } catch (e) {
+          throw lostOr(e);
         }
       };
       const confirmed = <T>(fn: (tx: Tx) => Promise<T>): Promise<T> =>
@@ -163,7 +177,7 @@ export function controlImportHolders(o: {
           await check(tx);
           return await fn(tx);
         });
-      const fenced: ControlDb = { read: (fn) => conn.read(fn), write: confirmed };
+      const fenced: ControlDb = { read: readOn, write: confirmed };
       return {
         mark: async (importId) => {
           await conn.write((tx) =>

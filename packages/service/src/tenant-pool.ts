@@ -101,7 +101,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
-import type { ImportHold, ImportHolders } from "./import-holders.ts";
+import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
 
 /** Why an open tenant is closed and opened again for a use (02-architecture §7 «连接»). */
@@ -855,7 +855,9 @@ export class TenantPool {
    * import or lifts a seal; a use that finishes one whose holder ended), only while no other such
    * runs in this process: at most one connection to the control database beyond the process's
    * fixed ones (02-architecture §7 «连接»). Another meanwhile is refused at once (`importing`, to
-   * retry), not queued: finishing may wait for a database's drop. Released however `fn` ends.
+   * retry), not queued: finishing may wait for a database's drop. Released however `fn` ends. A
+   * hold lost meanwhile (`ImportHoldLost`) is answered `importing` too. Finishing waits for the
+   * tenant's uses to drain, as any `exclusive` does, with no time limit of its own.
    */
   async #finishGated<T>(fn: () => Promise<T>): Promise<T> {
     if (this.#finishing) {
@@ -867,6 +869,13 @@ export class TenantPool {
     this.#finishing = true;
     try {
       return await fn();
+    } catch (e) {
+      // The lock went while finishing (02-architecture §8 «跨进程的占有»): this use stops there and
+      // is answered as one meeting an import, to retry; whoever holds the lock now finishes it.
+      if (e instanceof ImportHoldLost) {
+        throw new TenantPoolError("importing", "the tenant is being imported into");
+      }
+      throw e;
     } finally {
       this.#finishing = false;
     }
