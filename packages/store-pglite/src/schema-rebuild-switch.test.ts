@@ -962,6 +962,91 @@ describe("a switch rebuilding tables", () => {
     },
     T,
   );
+  for (const kept of [0, 1] as const)
+    it(
+      `a constant recorded on part of an empty converted cell (fill block ${kept} only): the rest stays empty`,
+      async () => {
+        const b1 = await w({
+          table: "plan",
+          intent: "insert",
+          valid_from: "2026-10-01",
+          valid_to: "2026-11-01",
+          set: { a: "a1" },
+        });
+        const e = b1.ops[0].target.entity as string;
+        const b2 = await w({
+          table: "plan",
+          intent: "update",
+          entity: e,
+          ver: b1.ops[0].ver,
+          valid_from: "2026-10-15",
+          valid_to: "2026-11-15",
+          set: { b: "b1" },
+        });
+        const b3 = await w({
+          table: "plan",
+          intent: "update",
+          entity: e,
+          ver: b2.ops[0].ver,
+          valid_from: "2026-11-15",
+          valid_to: "2026-12-01",
+          set: { b: "b2" },
+        });
+        // `a` is empty over [11-01, 12-01), one open empty cell. Version 2 makes it required with
+        // a constant; its fill is recorded in two blocks, [11-01, 11-15) and [11-15, 12-01), of
+        // which only one is left, as if a deletion had taken the other away.
+        const d = await draftFrom(1, [
+          {
+            ...PLAN,
+            fields: [{ ...TXT("a"), required: true, backfill: { const: "x" } }, TXT("b"), K(2)],
+          },
+        ]);
+        const t = d.compiled.tables.find((x: Any) => x.name === "plan");
+        const [a, b, k] = ["a", "b", "k"].map((n) => t.fields.find((f: Any) => f.name === n).id);
+        const f = (av: string | null, bv: string | null) => ({ [a]: av, [b]: bv, [k]: null });
+        const fills = [
+          {
+            entity: e,
+            valid: { from: "2026-11-01", to: "2026-11-15" },
+            deps: [{ event: b2.seq + 2, existence: 0 }],
+          },
+          {
+            entity: e,
+            valid: { from: "2026-11-15", to: "2026-12-01" },
+            deps: [{ event: b3.seq + 2, existence: 0 }],
+          },
+        ];
+        await migrate(d, 1, `m_${"0".repeat(15)}${5 + kept}`, [t.id], {
+          [`tables/${t.id}`]: check([
+            { id: e, valid: { from: "2026-10-01", to: "2026-10-15" }, fields: f("a1", null) },
+            { id: e, valid: { from: "2026-10-15", to: "2026-11-01" }, fields: f("a1", "b1") },
+            {
+              id: e,
+              valid: { from: "2026-11-01", to: "2026-11-15" },
+              fields: f(kept === 0 ? "x" : null, "b1"),
+            },
+            {
+              id: e,
+              valid: { from: "2026-11-15", to: "2026-12-01" },
+              fields: f(kept === 1 ? "x" : null, "b2"),
+            },
+          ]),
+          [`backfill/${t.id}/${a}/${kept}`]: fills[kept],
+        });
+        const plan = await query(s.store, ctx(), {
+          table: "plan",
+          valid_during: ["2026-01-01", null],
+        } as never).then((r: Any) => r.rows);
+        expect(plan.map((r: Any) => [r.valid_from, r.valid_to, r.values.a, r.values.b])).toEqual([
+          ["2026-10-01", "2026-10-15", "a1", null],
+          ["2026-10-15", "2026-11-01", "a1", "b1"],
+          ["2026-11-01", "2026-11-15", kept === 0 ? "x" : null, "b1"],
+          ["2026-11-15", "2026-12-01", kept === 1 ? "x" : null, "b2"],
+        ]);
+        await replaysTheSame();
+      },
+      T,
+    );
   it(
     "a privacy deletion on a row written before a switch that rebuilt its table: refused, not worked out on old shapes",
     async () => {

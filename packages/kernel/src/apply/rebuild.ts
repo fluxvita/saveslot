@@ -290,7 +290,8 @@ export async function planRebuildRow(
   // 3. The settled cells held to the converted open cells and to the positions the switch records
   // (its event's blocks, not the items made from them): a cell the switch gives lies inside them;
   // a converted cell is closed only where they meet it, and what is left of it, less them, is
-  // covered exactly by its reopened remainders (same field and source, same value). Anything else,
+  // covered exactly by its reopened remainders (same field and source, same value; of an empty
+  // cell, empty ones, which `withoutEmpty` below then leaves unopened). Anything else,
   // a constant spread wider than recorded included, is a defect.
   const recorded = (field: string): IntervalSet =>
     state
@@ -367,9 +368,16 @@ export async function planRebuildRow(
       ) as OpenCell;
       const whole = cellSet(c.valid_from, c.valid_to);
       const left = minus(whole, recorded(c.field));
+      // An empty converted cell (no source, not `no_value`) is reopened as empty remainders, which
+      // have no source either: they are its own.
+      const empty = c.src === null && !c.no_value;
       const remainders = unionOf(
         ...opened
-          .filter((y) => y.field === c.field && sameSrc(y.by, c.src))
+          .filter(
+            (y) =>
+              y.field === c.field &&
+              (empty ? y.by === null && y.noValue !== true : sameSrc(y.by, c.src)),
+          )
           .map((y) => cellSet(y.valid?.from ?? null, y.valid?.to ?? null)),
       );
       if (sameSet(left, whole) || !sameSet(meet(remainders, whole), left))
