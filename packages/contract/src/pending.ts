@@ -130,6 +130,11 @@ export interface PendingListResult extends CommonResult, PageResult {
 export interface ItemBase {
   id: ItemId;
   item_ver: ItemVer;
+  /**
+   * The schema version the item's values, units and field names are in: the current one when it
+   * was last open (open: the current version; closed: the one before the operation that closed it).
+   */
+  sv: Sv;
   status: ItemStatus;
   slot: SlotName;
   reason: ItemReason;

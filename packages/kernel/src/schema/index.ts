@@ -1,3 +1,12 @@
+// The versions of a slot and an item's content from one version's shape to another's
+// (07-schema-evolution «确定性转换怎么重放»), for the reads that answer in the current version.
+export {
+  contentThrough,
+  mapsBetween,
+  type SlotVersion,
+  slotVersions,
+  versionAt,
+} from "../apply/shapes.ts";
 export {
   type ChangedFields,
   changedSinceOf,

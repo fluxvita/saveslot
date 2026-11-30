@@ -45,7 +45,7 @@ import {
   targetOut,
 } from "../pending/index.ts";
 import { fold, get, has, isObj, keysOf } from "../request/index.ts";
-import { changesByName } from "../schema/index.ts";
+import { changesByName, type SlotVersion, slotVersions, versionAt } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
@@ -194,6 +194,38 @@ function namingOf(
   };
 }
 
+type Place = { slot: VisibleSlot; table: VisibleSlot["tables"][number] | undefined };
+
+/**
+ * The version an item's values, units and names are in (04-contract «事项里的值、单位、字段名按哪一版»):
+ * the version current when it was last open. An open item's is the current one; a closed one's,
+ * the one in effect before the operation that closed it (`version_op`), a switch that superseded
+ * it included. The item is then read in that version's definition: its names, and its table's
+ * physical table, a retired one after a switch that rebuilt it.
+ */
+async function itemPlace(
+  tx: ReadTx,
+  x: ItemRow,
+  place: Place,
+  versions: Map<string, SlotVersion[]>,
+): Promise<{ readonly place: Place; readonly sv: number }> {
+  if (x.state === "open") return { place, sv: place.slot.sv };
+  let vs = versions.get(place.slot.slot);
+  if (vs === undefined) {
+    vs = await slotVersions(tx, place.slot.slot);
+    versions.set(place.slot.slot, vs);
+  }
+  if (vs.length === 0) return { place, sv: place.slot.sv };
+  const sv = versionAt(vs, (Number(x.version_op) - 1) as never);
+  const then = vs.find((v) => v.sv === sv)?.compiled;
+  if (sv === place.slot.sv || then === undefined) return { place, sv: place.slot.sv };
+  // The tables the caller sees, as that version defines them.
+  const seen = new Set(place.slot.tables.map((t) => t.id as string));
+  const tables = then.tables.filter((t) => seen.has(t.id));
+  const table = x.target_table === null ? undefined : tables.find((t) => t.id === x.target_table);
+  return { place: { slot: { ...place.slot, sv, compiled: then, tables }, table }, sv };
+}
+
 /** An item's reason: every item event gives one (09-event-format §5.8 `item.created`). */
 function reasonOf(x: ItemRow): ItemCreatedReason {
   if (x.reason === null) throw new ReadError("internal", `item ${x.id} without its reason`);
@@ -316,7 +348,11 @@ async function listOf(
   const pendingTargets = page.some((p) => p.x.state === "open" && p.x.target_row !== null)
     ? await readPendingTargets(tx)
     : undefined;
-  const items = page.map(({ x, place }) => {
+  const versions = new Map<string, SlotVersion[]>();
+  const placed = new Map<string, { place: Place; sv: number }>();
+  for (const p of page) placed.set(p.x.id, await itemPlace(tx, p.x, p.place, versions));
+  const items = page.map(({ x }) => {
+    const { place, sv } = placed.get(x.id) as { place: Place; sv: number };
     const n = namingOf(place.table, who, place.slot);
     const e = entries.get(x.id);
     const blocked =
@@ -330,6 +366,7 @@ async function listOf(
       type: x.type,
       status: x.state,
       slot: place.slot.name,
+      sv,
       ...(x.target_table !== null
         ? { target: { ...targetRef(x, place, n), ...(e !== undefined ? targetOut(e, n) : {}) } }
         : {}),
@@ -386,7 +423,9 @@ async function detailOf(
   const closed = await closingOf(tx, x.id);
   const who = await whoOf(tx, [x], [e]);
   for (const [, a] of await actors(tx, closed.principals)) who.set(a.id, a);
-  const n = namingOf(place.table, who, place.slot);
+  // Read in the version it was last open in (`itemPlace`).
+  const { place: inVersion, sv } = await itemPlace(tx, x, place, new Map());
+  const n = namingOf(inVersion.table, who, inVersion.slot);
   const versionOp = Number(x.version_op);
   const open = x.state === "open";
   // An open item whose target a pending deletion affects takes no decision now (04-contract
@@ -400,6 +439,7 @@ async function detailOf(
     item_ver: itemVer(x.id, versionOp, restore),
     status: x.state,
     slot: place.slot.name,
+    sv,
     reason: reasonOf(x),
     opened_at: x.opened_at,
     opened_by: n.actor(x.opened_by),
@@ -421,22 +461,22 @@ async function detailOf(
       : x.type === "flagged"
         ? {
             ...common,
-            target: { ...targetRef(x, place, n), ...targetOut(e, n) },
+            target: { ...targetRef(x, inVersion, n), ...targetOut(e, n) },
             type: "flagged" as const,
-            ...(await flaggedOf(tx, e, n, place, versionOp)),
+            ...(await flaggedOf(tx, e, n, inVersion, versionOp)),
           }
         : x.type === "conflict"
           ? {
               ...common,
-              target: { ...targetRef(x, place, n), ...targetOut(e, n) },
+              target: { ...targetRef(x, inVersion, n), ...targetOut(e, n) },
               type: "conflict" as const,
-              ...(await conflictOf(tx, e, n, place.table, versionOp)),
+              ...(await conflictOf(tx, e, n, inVersion.table, versionOp)),
             }
           : {
               ...common,
-              target: { ...targetRef(x, place, n), ...targetOut(e, n) },
+              target: { ...targetRef(x, inVersion, n), ...targetOut(e, n) },
               type: "awaiting_confirmation" as const,
-              ...(await awaitingOf(tx, e, n, place.table, versionOp)),
+              ...(await awaitingOf(tx, e, n, inVersion.table, versionOp)),
             };
   const entry: ReadEntry = {
     ...base,
