@@ -359,6 +359,24 @@ describe("runServer: what answers which request", () => {
     });
   });
 
+  it("dynamic client registration is on by default: named in the metadata, a client ID signed by the handle key file's", async () => {
+    const as = JSON.parse(
+      (await send(s, { path: "/.well-known/oauth-authorization-server" })).body,
+    );
+    expect(as.registration_endpoint).toBe(`${PUBLIC}/oauth/register`);
+    const r = await send(s, {
+      method: "POST",
+      path: "/oauth/register",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Example Agent",
+        redirect_uris: ["https://agent.example/cb"],
+      }),
+    });
+    expect(r.status).toBe(201);
+    expect(JSON.parse(r.body).client_id).toMatch(/^dcr_/);
+  });
+
   it("a page of another site: 403 before /v1/ and /mcp, plain text; the external origin goes on", async () => {
     const auth = { authorization: `Bearer ${session}` };
     for (const path of ["/v1/slots", "/mcp"]) {

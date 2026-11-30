@@ -110,6 +110,8 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_TENANT_CONNECTIONS", "10001", "not an integer of 1 to 10000"],
     ["SAVESLOT_TENANT_IDLE", "0", "not an integer of 1 to 86400"],
     ["SAVESLOT_TENANT_IDLE", "5m", "not an integer of 1 to 86400"],
+    ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
+    ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
   ] as const)("%s = %s: %s", (variable, value, what) => {
     expect(problems({ ...GOOD, [variable]: value })).toEqual([
       { kind: "malformed", variable, what },
@@ -195,6 +197,16 @@ describe("the server mode's configuration", () => {
       drainSeconds: 10,
       timeoutSeconds: 0,
     });
+  });
+
+  it("dynamic client registration: on unless SAVESLOT_OAUTH_DCR is off", () => {
+    expect(readServerConfig(GOOD).dynamicRegistrationOff).toBeUndefined();
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_OAUTH_DCR: "on" }).dynamicRegistrationOff,
+    ).toBeUndefined();
+    expect(readServerConfig({ ...GOOD, SAVESLOT_OAUTH_DCR: "off" }).dynamicRegistrationOff).toBe(
+      true,
+    );
   });
 
   it("the open tenants: at most SAVESLOT_TENANT_CONNECTIONS at once, closed after SAVESLOT_TENANT_IDLE seconds unused", () => {

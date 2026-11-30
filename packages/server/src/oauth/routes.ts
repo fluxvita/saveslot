@@ -12,6 +12,10 @@
 // - `POST /oauth/revoke` (RFC 7009): a form of the same kind and limit; 200 with an empty body
 //   whether or not the token was one to revoke, an error only for a request missing what it needs.
 // - `POST /oauth/device` (RFC 8628 §3.1): a form of the same kind and limit; the CLI's only.
+// - `POST /oauth/register` (RFC 7591): JSON of at most 4 KiB, while dynamic registration is on
+//   (`deps.registration`), else 404. Writes nothing; bounded per source and in how many run at
+//   once, as client document fetches are. A request with an `Origin` other than the external
+//   address's is refused with 403: hosts call it from their programs, not from pages.
 //
 // Logged per request, as the API does: method, route name, status, milliseconds. Never a header,
 // a query, a form or a token.
@@ -19,17 +23,21 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AssertionTokenResponse,
+  ClientFetchLimits,
   ContractError,
   creatingBusy,
+  DCR_BODY_MAX_BYTES,
   DEVICE_VERIFY_PATH,
   exchangeRefreshToken,
   type IdentityProvider,
   JWT_BEARER,
   type OAuthDeps,
   poolContractError,
+  RegistrationError,
   redeemAssertion,
   redeemCode,
   redeemDeviceCode,
+  registerClient,
   revokeToken,
   SCOPES,
   startDeviceAuthorization,
@@ -42,6 +50,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
+import { originGuard } from "./origin.ts";
 
 /** The device code's grant type (RFC 8628 §3.4). */
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -58,6 +67,7 @@ export const OAUTH_PATHS = {
   token: "/oauth/token",
   revoke: "/oauth/revoke",
   device: "/oauth/device",
+  register: "/oauth/register",
   deviceVerify: DEVICE_VERIFY_PATH,
 } as const;
 
@@ -73,13 +83,18 @@ export function protectedResourceMetadata(external: string, resource: string) {
 
 /**
  * RFC 8414 §2: the authorization server's metadata. `jwt-bearer` is among the grant types only when
- * the identity provider takes assertions.
+ * the identity provider takes assertions; `registration_endpoint` is there only while dynamic
+ * registration is on.
  */
-export function authorizationServerMetadata(external: string, o: { readonly jwtBearer: boolean }) {
+export function authorizationServerMetadata(
+  external: string,
+  o: { readonly jwtBearer: boolean; readonly registration: boolean },
+) {
   return {
     issuer: external,
     authorization_endpoint: `${external}${OAUTH_PATHS.authorize}`,
     token_endpoint: `${external}${OAUTH_PATHS.token}`,
+    ...(o.registration ? { registration_endpoint: `${external}${OAUTH_PATHS.register}` } : {}),
     revocation_endpoint: `${external}${OAUTH_PATHS.revoke}`,
     revocation_endpoint_auth_methods_supported: ["none"],
     device_authorization_endpoint: `${external}${OAUTH_PATHS.device}`,
@@ -110,7 +125,12 @@ export interface OAuthRoutesContext {
   readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
   /** The verification page's counts of wrong codes; the process's own when not given. */
   readonly deviceTries?: DeviceTries;
+  /** The bounds on registrations; the process's own when not given. */
+  readonly registrations?: ClientFetchLimits;
 }
+
+/** The process's own bounds on registrations: the numbers of client document fetches. */
+const PROCESS_REGISTRATIONS = new ClientFetchLimits();
 
 function send(
   res: ServerResponse,
@@ -186,7 +206,10 @@ export async function handleOAuth(
     case OAUTH_PATHS.authorizationServer:
       name = "oauth.authorization_server";
       status = metadata(
-        authorizationServerMetadata(external, { jwtBearer: takesAssertions(ctx.deps.identity) }),
+        authorizationServerMetadata(external, {
+          jwtBearer: takesAssertions(ctx.deps.identity),
+          registration: ctx.deps.registration !== undefined,
+        }),
       );
       break;
     case OAUTH_PATHS.token:
@@ -200,6 +223,11 @@ export async function handleOAuth(
     case OAUTH_PATHS.device:
       name = "oauth.device";
       status = await device(req, res, ctx);
+      break;
+    case OAUTH_PATHS.register:
+      if (ctx.deps.registration === undefined) return false;
+      name = "oauth.register";
+      status = await register(req, res, ctx);
       break;
     case OAUTH_PATHS.authorize:
       name = "oauth.authorize";
@@ -383,5 +411,76 @@ async function device(
     return 200;
   } catch (e) {
     return failed(res, ctx, "oauth.device_failed", e);
+  }
+}
+
+/** RFC 7591 §3.2.2's error: 400 with the code. */
+function registrationError(res: ServerResponse, e: RegistrationError): number {
+  send(res, 400, { error: e.code, error_description: e.message }, NO_STORE);
+  return 400;
+}
+
+async function register(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: OAuthRoutesContext,
+): Promise<number> {
+  const keys = ctx.deps.registration;
+  if (keys === undefined) throw new Error("unreachable: registration is off");
+  if (req.method !== "POST") {
+    send(res, 405, { error: "method_not_allowed" }, { allow: "POST", ...NO_STORE });
+    return 405;
+  }
+  const refused = originGuard(req, new URL(ctx.deps.external).origin);
+  if (refused !== undefined) {
+    res.writeHead(refused.status, refused.headers);
+    res.end(refused.body);
+    return refused.status;
+  }
+  const limits = ctx.registrations ?? PROCESS_REGISTRATIONS;
+  const place = limits.take(ctx.remote(req), Date.parse(ctx.now()));
+  if (place === "busy") {
+    send(res, 503, { error: "temporarily_unavailable" }, { ...NO_STORE, "retry-after": "1" });
+    return 503;
+  }
+  if (place === "limited") {
+    const after = String(Math.ceil(limits.bounds.windowMs / 1000));
+    send(res, 429, { error: "too_many_requests" }, { ...NO_STORE, "retry-after": after });
+    return 429;
+  }
+  try {
+    const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
+    if (type !== "application/json") {
+      return registrationError(
+        res,
+        new RegistrationError("invalid_client_metadata", "the body is JSON (application/json)"),
+      );
+    }
+    const body = await readBody(req, DCR_BODY_MAX_BYTES);
+    if (body === undefined) {
+      send(
+        res,
+        413,
+        { error: "invalid_client_metadata", error_description: "the body is too large" },
+        NO_STORE,
+      );
+      return 413;
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+    } catch {
+      return registrationError(
+        res,
+        new RegistrationError("invalid_client_metadata", "the body is not JSON"),
+      );
+    }
+    send(res, 201, registerClient(json, keys, ctx.now()), NO_STORE);
+    return 201;
+  } catch (e) {
+    if (e instanceof RegistrationError) return registrationError(res, e);
+    return failed(res, ctx, "oauth.register_failed", e);
+  } finally {
+    limits.done();
   }
 }

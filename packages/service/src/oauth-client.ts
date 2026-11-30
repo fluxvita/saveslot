@@ -1,5 +1,6 @@
 // Who is asking for an authorization (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»): a client is
-// either saveslot's own CLI, built in, or a client ID metadata document (CIMD) — the client ID is
+// either saveslot's own CLI, built in, a dynamically registered one (oauth-registration.ts), or a
+// client ID metadata document (CIMD) — the client ID is
 // an HTTPS URL on the client's own domain, and the document fetched from it says the client's name
 // and where it may be sent back to. Nothing a client sends about itself is an identity: what the
 // authorization page can vouch for is the client ID's host, nothing more.
@@ -37,6 +38,11 @@ export interface OAuthClient {
   readonly redirectUris: readonly string[];
   /** Saveslot's CLI: it signs a user in (a user session), with no scopes or slot range to pick. */
   readonly builtIn: boolean;
+  /**
+   * Registered dynamically (oauth-registration.ts): no host to vouch for, a name that may be empty
+   * (the page says it is unnamed), and only reading ticked for the user.
+   */
+  readonly dynamic?: true;
 }
 
 /** The built-in client of saveslot's CLI. */
@@ -62,7 +68,11 @@ export type ClientProblem =
   /** Too many fetches from this request's source lately (`ClientFetchLimits`). */
   | "fetch_limited"
   /** As many fetches under way as allowed: try again shortly. */
-  | "fetch_busy";
+  | "fetch_busy"
+  /** A dynamically registered client ID not signed here, or signed with a key retired since. */
+  | "client_unknown"
+  /** A dynamically registered client ID, where the deployer turned registration off. */
+  | "registration_off";
 
 export class ClientError extends Error {
   override readonly name = "ClientError";

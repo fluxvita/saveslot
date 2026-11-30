@@ -452,9 +452,9 @@ export const TEXTS = {
   remoteSignsIn: s(
     "No token here: the host signs in itself. It opens the server's authorization page, where you name this connection and choose its scopes; it sees every slot.",
   ),
-  cursorServerStatic: (profile: string) =>
+  cursorServerFallback: (profile: string) =>
     s(
-      `Cursor cannot sign in to a server in this version (its remote sign-in needs dynamic client registration). Issue it a static token instead, saveslot connect http --profile ${profile} --name <name>, and put the token in the entry's header in place of TOKEN.`,
+      `If this server turned dynamic client registration off, Cursor cannot sign in: issue it a static token instead, saveslot connect http --profile ${profile} --name <name>, and add it to the entry as the header Authorization: Bearer <token>.`,
     ),
   remoteAddress: (host: string) =>
     s(
