@@ -25,6 +25,7 @@ import type {
   UpgradeReply,
   WireError,
 } from "./protocol.ts";
+import { deadNotRemovable } from "./residue-check.ts";
 
 class WorkerError extends Error {
   readonly code: ErrorCode;
@@ -453,10 +454,10 @@ async function maintain(step: MaintainStep): Promise<MaintainReply> {
       await pg.query("VACUUM (VERBOSE) pg_statistic", [], {
         onNotice: (n) => lines.push(n.message ?? ""),
       });
-      const m = /(\d+) are dead but not yet removable/.exec(lines.join("\n"));
-      if (m === null)
+      const n = deadNotRemovable(lines);
+      if (n === undefined)
         throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
-      return { notRemovable: Number(m[1]) };
+      return { notRemovable: n };
     }
   }
 }

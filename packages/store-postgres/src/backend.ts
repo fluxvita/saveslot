@@ -58,6 +58,7 @@ import {
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
 import { withCreationTurn } from "./maintenance.ts";
+import { deadNotRemovable } from "./residue-check.ts";
 import { affectedRows } from "./values.ts";
 
 export interface PostgresBackendOptions {
@@ -786,9 +787,10 @@ export class PostgresTenantStore implements TenantStore {
     await this.#purgeStep("checkpoint", "CHECKPOINT");
     await this.#purgeStep("checkpoint", "CHECKPOINT");
     const check = await this.#purgeStep("check", "VACUUM (VERBOSE) pg_statistic");
-    const m = /(\d+) are dead but not yet removable/.exec(check.notices.join("\n"));
-    if (m === null) throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
-    return Number(m[1]) === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
+    const n = deadNotRemovable(check.notices);
+    if (n === undefined)
+      throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
+    return n === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
   }
 
   /**
