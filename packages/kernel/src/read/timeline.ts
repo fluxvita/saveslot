@@ -221,6 +221,21 @@ export async function timelineInTx(
      FROM ${versions} v WHERE row_id = $1 AND rec_to IS NOT NULL`,
     [target.id],
   );
+  // Every value in the current version (05-time «返回契约»): a value an event wrote in an earlier
+  // version's shape is converted to the current one's; a field the current version no longer has
+  // is left out, the entry marked `dropped_fields`.
+  const slotVers = await slotVersions(tx, target.named.slot.slot);
+  const nowSv = target.named.slot.sv;
+  const inCurrent = (seq: number, fieldId: string, value: FieldValue): FieldValue => {
+    const maps = mapsBetween(slotVers, t.id, versionAt(slotVers, seq as never), nowSv);
+    if (maps.length === 0) return value;
+    const c = contentThrough(maps, fieldId as never, { kind: "value", value });
+    if (!c.ok || c.content === null || c.content.kind !== "value")
+      throw new ReadError("internal", "a value written before a switch does not convert", {
+        reason: "inconsistent",
+      });
+    return c.content.value;
+  };
   const before = (fieldId: string, e: BaseEvent, from: string | null): FieldValue | undefined => {
     const f = t.fields.find((x) => x.id === fieldId);
     if (f === undefined) return undefined;
@@ -246,7 +261,8 @@ export async function timelineInTx(
         }
         if (body["no_value"] === true || body["uncovered"] === true) return undefined;
         const value = body["value"] as FieldValue | undefined;
-        return value === null ? undefined : value;
+        // Written in its event's version: in the current one, as the entry's `after` is.
+        return value === null || value === undefined ? undefined : inCurrent(p.seq, fieldId, value);
       }
     }
     const c = closed.rows.find(
@@ -393,21 +409,6 @@ export async function timelineInTx(
 
   const who = await actors(tx, [...events.map((e) => e.actor), ...restated.map((d) => d.actor)]);
   const fieldName = new Map(t.fields.map((f) => [f.id as string, f.name]));
-  // Every value in the current version (05-time «返回契约»): a value an event wrote in an earlier
-  // version's shape is converted to the current one's; a field the current version no longer has
-  // is left out, the entry marked `dropped_fields`.
-  const slotVers = await slotVersions(tx, target.named.slot.slot);
-  const nowSv = target.named.slot.sv;
-  const inCurrent = (seq: number, fieldId: string, value: FieldValue): FieldValue => {
-    const maps = mapsBetween(slotVers, t.id, versionAt(slotVers, seq as never), nowSv);
-    if (maps.length === 0) return value;
-    const c = contentThrough(maps, fieldId as never, { kind: "value", value });
-    if (!c.ok || c.content === null || c.content.kind !== "value")
-      throw new ReadError("internal", "a value written before a switch does not convert", {
-        reason: "inconsistent",
-      });
-    return c.content.value;
-  };
   const state = t.time.type === "state";
   const date = t.time.type === "state" && t.time.granularity === "date";
   const entries: TimelineEntry[] = events.map((e) => {

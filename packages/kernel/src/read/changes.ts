@@ -31,7 +31,7 @@ import { stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { cellWithheld, READABLE_CONTENT, withholdingIn } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
 import {
   type HistoryInput,
@@ -397,16 +397,34 @@ export async function changesInTx(
   // rebuilt table; it is given with no field.
   if (until > since) {
     const only = target.id === undefined ? "" : " AND o.row_id = $4";
-    const made = await tx.query<{ row_id: string; op: unknown }>(
-      `SELECT o.row_id, e.op FROM row_origins o JOIN events e ON e.seq = o.origin_seq
-       WHERE o.table_id = $1 AND e.op > $2 AND e.op <= $3${only}`,
+    // From the window's base events (`events_op`), not the whole table's origins.
+    const made = await tx.query<{ row_id: string; op: unknown; seq: unknown }>(
+      `SELECT o.row_id, e.op, e.seq FROM events e JOIN row_origins o ON o.origin_seq = e.seq
+       WHERE e.op > $2 AND e.op <= $3 AND e.type = 'write.base' AND o.table_id = $1${only}`,
       target.id === undefined ? [t.id, since, until] : [t.id, since, until, target.id],
     );
-    for (const x of made.rows) {
-      const op = Number(x.op);
-      if (found.some((c) => c.op === op && c.row === x.row_id)) continue;
-      found.push({ op, row: x.row_id, intent: "insert", fields: Object.create(null) });
+    const added = made.rows.filter(
+      (x) => !found.some((c) => c.op === Number(x.op) && c.row === x.row_id),
+    );
+    // Its fields' blocks a pending deletion lists: the entry is marked, as a withheld cell marks
+    // one (03-deletion «版本表»).
+    const withheld = new Set<number>();
+    if (added.length > 0) {
+      const r = await tx.query<{ seq: unknown }>(
+        `SELECT DISTINCT c.seq FROM ${READABLE_CONTENT} c
+         WHERE c.seq = ANY($1) AND c.path LIKE 'fields/%' AND c.pending_by IS NOT NULL`,
+        [added.map((x) => Number(x.seq))] as never,
+      );
+      for (const x of r.rows) withheld.add(Number(x.seq));
     }
+    for (const x of added)
+      found.push({
+        op: Number(x.op),
+        row: x.row_id,
+        intent: "insert",
+        fields: Object.create(null),
+        ...(withheld.has(Number(x.seq)) ? { partial: true as const } : {}),
+      });
   }
 
   // The intent of an operation that only closed cells: the one its own event writes into the
