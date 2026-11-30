@@ -40,14 +40,15 @@ import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./
 import type { KeySpec } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import {
-  resolveTable,
+  type NamedTable,
+  resolveTableAt,
   type Visibility,
   type VisibleSlot,
   visibleSlots,
   wholeSlot,
 } from "./slots.ts";
 import { actors } from "./timeline.ts";
-import { type Actor, invalid, ReadError } from "./types.ts";
+import { type Actor, invalid, ReadError, type ReadWarning } from "./types.ts";
 
 export interface CatalogInput {
   readonly actor: PrincipalId;
@@ -134,6 +135,8 @@ export interface SlotPolicy
 export interface CatalogTablesResult {
   readonly level: "table";
   readonly tables: readonly CatalogTable[];
+  /** 04-contract-types §7; here, `renamed` for a table named by a former name. */
+  readonly warnings?: readonly ReadWarning[];
 }
 
 export interface CatalogSchemaResult {
@@ -386,7 +389,8 @@ export async function catalogInTx(
     const v = get(params, "tables");
     if (!isDenseArray(v) || v.length === 0 || v.length > MAX_TABLES)
       throw invalid("malformed", "tables");
-    const named = v.map((x, i) => resolveTable(x, `tables/${i}`, slots));
+    const named: NamedTable[] = [];
+    for (const [i, x] of v.entries()) named.push(await resolveTableAt(tx, x, `tables/${i}`, slots));
     const seen = new Set<string>();
     named.forEach((n, i) => {
       if (seen.has(n.table.id)) throw invalid("malformed", `tables/${i}`);
@@ -408,7 +412,11 @@ export async function catalogInTx(
         ...(profile !== undefined ? { profile } : {}),
       });
     }
-    result = { level, tables };
+    // Each table named by a former name, in the order asked (07-schema-evolution «旧名字还认多久»).
+    const warnings: ReadWarning[] = named.flatMap((n) =>
+      n.renamed === undefined ? [] : [{ code: "renamed" as const, ...n.renamed }],
+    );
+    result = { level, tables, ...(warnings.length > 0 ? { warnings } : {}) };
   } else {
     if (!has(params, "slot")) throw invalid("missing", "slot");
     const s = slotNamed(get(params, "slot"), slots);

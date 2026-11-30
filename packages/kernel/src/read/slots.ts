@@ -1,7 +1,9 @@
 // The slots and tables a read can see, and the table a read names (04-contract §1; 03-data-model/
 // 04-write-and-read.md «可见范围»): names only within the visible range, without ASCII case,
 // qualified `slot.table` or bare when one visible slot has it; unknown names with the nearest
-// visible ones (aliases first, 04-contract-types §9).
+// visible ones (aliases first, 04-contract-types §9). A name a table had in the last 10 schema
+// versions still names it when no visible table has it now (03-data-model/07-schema-evolution.md
+// «旧名字还认多久»): the read says so with `renamed`.
 
 import type { CompiledSchema, CompiledTable, SlotId } from "@fluxvita/saveslot-contract-core";
 import {
@@ -13,7 +15,8 @@ import {
   visibleTables,
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { invalid, ReadError } from "./types.ts";
+import { formerVersions } from "./former.ts";
+import { invalid, ReadError, type ReadWarning } from "./types.ts";
 
 export type { Visibility };
 
@@ -104,6 +107,8 @@ export async function slotCreators(
 export interface NamedTable {
   readonly slot: VisibleSlot;
   readonly table: CompiledTable;
+  /** Named by a former name: the name given, and the table's name now in the same form. */
+  readonly renamed?: { readonly from: string; readonly to: string };
 }
 
 /** The table a read names at `param`: `unknown_table`, `ambiguous_table` as for writes. */
@@ -152,4 +157,64 @@ export function resolveTable(
     });
   }
   return first;
+}
+
+/**
+ * The table a read names at `param`, as `resolveTable`, or else by a name a visible table had in
+ * its slot's last 10 retired versions (./former.ts), read only then: the current name comes first.
+ * A former name that names more than one table now is `ambiguous_table`, as a current one is.
+ * `renamed.to` is the table's name now, bare when the name given was and it is in one visible slot.
+ */
+export async function resolveTableAt(
+  tx: ReadTx,
+  name: unknown,
+  param: string,
+  slots: readonly VisibleSlot[],
+): Promise<NamedTable> {
+  try {
+    return resolveTable(name, param, slots);
+  } catch (e) {
+    if (!(e instanceof ReadError) || e.code !== "unknown_table" || typeof name !== "string")
+      throw e;
+    const [s, t] = splitTableName(name);
+    const among = s === undefined ? slots : slots.filter((x) => fold(x.name) === fold(s));
+    const former = await formerVersions(
+      tx,
+      among.map((x) => x.slot),
+    );
+    const holders: { slot: VisibleSlot; table: CompiledTable }[] = [];
+    for (const slot of among) {
+      for (const old of former.get(slot.slot) ?? []) {
+        for (const ot of old.tables) {
+          if (fold(ot.name) !== fold(t)) continue;
+          const now = slot.tables.find((x) => x.id === ot.id);
+          if (now === undefined || holders.some((h) => h.table === now)) continue;
+          holders.push({ slot, table: now });
+        }
+      }
+    }
+    const [first, second] = holders;
+    if (first === undefined) throw e;
+    if (second !== undefined) {
+      throw invalid("ambiguous_table", param, {
+        candidates: holders.map((h) => `${h.slot.name}.${h.table.name}`).sort(),
+      });
+    }
+    // `to` reads as the name given does: bare for a bare name, when the table's name now is bare
+    // enough, in one visible slot only; qualified otherwise, so that reading by it resolves.
+    const bare =
+      s === undefined &&
+      slots.filter((x) => x.tables.some((y) => fold(y.name) === fold(first.table.name))).length ===
+        1;
+    const to = bare ? first.table.name : `${first.slot.name}.${first.table.name}`;
+    return { ...first, renamed: { from: name, to } };
+  }
+}
+
+/** `out` with the `renamed` warning of a table named by a former name first among its warnings. */
+export function withRenamed<O extends { readonly result: object }>(out: O, named: NamedTable): O {
+  if (named.renamed === undefined) return out;
+  const result = out.result as { readonly warnings?: readonly ReadWarning[] };
+  const warning: ReadWarning = { code: "renamed", ...named.renamed };
+  return { ...out, result: { ...result, warnings: [warning, ...(result.warnings ?? [])] } };
 }

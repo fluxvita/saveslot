@@ -63,7 +63,7 @@ import {
   restoreCount,
   selectOf,
 } from "./select.ts";
-import { type NamedTable, resolveTable, type Visibility, visibleSlots } from "./slots.ts";
+import { type NamedTable, resolveTableAt, type Visibility, visibleSlots } from "./slots.ts";
 import {
   type AsOfResult,
   invalid,
@@ -181,7 +181,7 @@ export async function historyTarget(
   mode?: "changes",
 ): Promise<Target | TableTarget> {
   const slots = await visibleSlots(tx, visibility);
-  const named = resolveTable(get(params, "table"), "table", slots);
+  const named = await resolveTableAt(tx, get(params, "table"), "table", slots);
   if (named.table.kind === "derived") {
     if (mode === "changes") throw invalid("derived_table", "table");
     // Computed when read: no operation made its rows, and it has no state as of a record time.
