@@ -26,19 +26,13 @@ import {
   type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
-import {
-  contentThrough,
-  mapsBetween,
-  type SlotVersion,
-  slotVersions,
-  versionAt,
-} from "../apply/shapes.ts";
+import { mapsBetween, type SlotVersion, slotVersions, versionAt } from "../apply/shapes.ts";
 import type { NormalizedField } from "../request/index.ts";
 import { foldKey, type Match, matchKey } from "../request/keymatch/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { zonedText } from "../time/index.ts";
-import { WriteError } from "./errors.ts";
+import { convertedOrInconsistent } from "./switched.ts";
 
 export type EntityKey = Readonly<Record<FieldId, NormalizedField>>;
 export type KeyValues = Readonly<Record<FieldId, FieldValue>>;
@@ -76,20 +70,15 @@ export async function tableKeys(
   const now = versions.at(-1)?.sv;
   const shaped = (seq: number, f: FieldId, v: FieldValue): FieldValue => {
     if (now === undefined || v === null) return v;
-    const c = contentThrough(mapsBetween(versions, t.id, versionAt(versions, seq as Seq), now), f, {
-      kind: "value",
-      value: v,
-    });
-    if (!c.ok)
-      throw new WriteError(
-        "internal",
-        `a key of ${f} from event ${seq} does not convert to version ${now}`,
-        {
-          reason: "inconsistent",
-        },
-      );
-    return c.content !== null && c.content.kind === "value" ? c.content.value : v;
+    const c = convertedOrInconsistent(
+      mapsBetween(versions, t.id, versionAt(versions, seq as Seq), now),
+      f,
+      { kind: "value", value: v },
+      `a key of ${f} from event ${seq} to version ${now}`,
+    );
+    return c !== null && c.kind === "value" ? c.value : v;
   };
+
   const out = new Map<EntityId, Record<FieldId, FieldValue>>();
   for (const x of r.rows) {
     const [, f] = x.path.split("/");

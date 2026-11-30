@@ -288,9 +288,9 @@ export class RowState {
 
   sees(x: Item, at: Limit): boolean {
     if (x.op <= at.upTo) return true;
-    // A schema switch's constant is no change (07 «确定性转换怎么重放»: a fill does not change
-    // `ver`): read in the current shape, the row at any version seen, a merge base before the
-    // switch included, has it.
+    // A schema switch's constant is no change: a fill does not change `ver` (01-objects «编码»;
+    // 09-references-conflict-sync «②»; 07-schema-evolution «确定性转换怎么重放»). Read in the
+    // current shape, the row at any version seen, a merge base before the switch included, has it.
     if (x.schemaConst !== undefined) return true;
     return at.request !== undefined && x.op === at.request.op && x.index < at.request.below;
   }

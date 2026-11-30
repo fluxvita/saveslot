@@ -6,7 +6,9 @@
 // as it is: it still decides whether the row exists, and gives no value.
 
 import type { FieldId, FieldValue, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
+import type { TableMap } from "../apply/convert.ts";
 import { constsOf } from "../apply/row-items.ts";
+import type { SettleContent } from "../apply/settle.ts";
 import {
   contentThrough,
   mapsBetween,
@@ -74,6 +76,22 @@ async function versionsOf(
 const inconsistent = (what: string) => new WriteError("internal", what, { reason: "inconsistent" });
 
 /**
+ * `content` of `field` converted through `maps` (null: the field is dropped on the way). A value
+ * that does not convert would have failed the build at its switch, so meeting one here is the log
+ * at odds with itself: `inconsistent`, never a fall back to the old shape. `what` names it.
+ */
+export function convertedOrInconsistent(
+  maps: readonly TableMap[],
+  field: FieldId | "existence",
+  content: SettleContent,
+  what: string,
+): SettleContent | null {
+  const c = contentThrough(maps, field, content);
+  if (!c.ok) throw inconsistent(`${what} does not convert (${c.why})`);
+  return c.content;
+}
+
+/**
  * `records` (decoded from the row's events) in the current version's shape, with the constants of
  * every switch on the row. A slot with one version is returned as it is.
  */
@@ -92,10 +110,13 @@ export async function recordsInShape(
     if (sv === now) return r;
     const maps = mapsBetween(v.versions, table, sv, now);
     const items = r.items.map((x): RecordedItem => {
-      const c = contentThrough(maps, x.target, x.content as never);
-      if (!c.ok)
-        throw inconsistent(`item ${r.event}/${x.target}/${x.k} does not convert to version ${now}`);
-      return c.content === null ? x : { ...x, content: c.content as ItemContent };
+      const c = convertedOrInconsistent(
+        maps,
+        x.target,
+        x.content as SettleContent,
+        `item ${r.event}/${x.target}/${x.k} to version ${now}`,
+      );
+      return c === null ? x : { ...x, content: c as ItemContent };
     });
     return { ...r, items } as OpRecord;
   });
@@ -146,21 +167,16 @@ async function switchRecords(
     const value = await constOf(x.schema_const_sv, table, x.field_id);
     if (value === undefined)
       throw inconsistent(`no constant backfill of ${x.field_id} in version ${x.schema_const_sv}`);
-    const c = contentThrough(
+    const c = convertedOrInconsistent(
       mapsBetween(versions, table, x.schema_const_sv, now),
       x.field_id as FieldId,
       { kind: "value", value: value as FieldValue },
+      `the constant of ${x.field_id} from switch ${event} to version ${now}`,
     );
-    if (!c.ok)
-      throw inconsistent(
-        `the constant of ${x.field_id} from switch ${event} does not convert to version ${now}`,
-      );
     // A field dropped since: the item stays as it is, for existence only (as apply/shapes.ts
     // `itemsInShape` keeps it; judge counts it where a state table asks whether a field has a value).
     const content: ItemContent =
-      c.content === null
-        ? { kind: "value", value: value as FieldValue }
-        : (c.content as ItemContent);
+      c === null ? { kind: "value", value: value as FieldValue } : (c as ItemContent);
     const deps = state
       ? await backfillDeps(tx, event, table, x.field_id, row, x.valid_from as string)
       : [];
@@ -242,15 +258,12 @@ export async function heldInShape(
   const now = (v.versions.at(-1) as SlotVersion).sv;
   return (event, field, value) => {
     if (value === null) return value;
-    const c = contentThrough(
+    const c = convertedOrInconsistent(
       mapsBetween(v.versions, table, versionAt(v.versions, event as Seq), now),
       field,
       { kind: "value", value },
+      `a value of ${field} from event ${event} to version ${now}`,
     );
-    if (!c.ok)
-      throw inconsistent(
-        `a value of ${field} from event ${event} does not convert to version ${now}`,
-      );
-    return c.content !== null && c.content.kind === "value" ? c.content.value : value;
+    return c !== null && c.kind === "value" ? c.value : value;
   };
 }
