@@ -1942,3 +1942,130 @@ describe("not_found names the pending deletions only when taking them out brings
     T,
   );
 });
+
+describe("writes while a deletion is pending: entities, withheld revocations, undo", () => {
+  it(
+    "a write to an entity whose interval revocation's span block a pending deletion lists: refused as not implemented, nothing appended",
+    async () => {
+      const a = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "5000 from october",
+      );
+      const entity = a.ops[0].target.entity as string;
+      await w(
+        [
+          {
+            intent: "revoke",
+            table: "budget",
+            entity,
+            ver: a.ops[0].ver,
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+          },
+        ],
+        "no budget from the 5th to the 10th",
+      );
+      // The revocation's interval comes from that evidence: its span block is listed, the block
+      // saying it is a revocation of an interval stays.
+      await confirm(
+        (
+          await previewDeletion(s.store, {
+            sources: [await sourceId("no budget from the 5th to the 10th")],
+          })
+        ).binding,
+      );
+      const [cur] = (await query(s.store, ctx(), { table: "budget" })).rows as Any[];
+      const at = await tail();
+      const e = await thrown(() =>
+        w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              ver: cur.ver,
+              valid_from: "2026-12-01",
+              set: { amount: "2000" },
+            },
+          ],
+          "2000 from december",
+        ),
+      );
+      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "an entity removed whole by a pending deletion: a write to it is not_found, naming the deletion",
+    async () => {
+      const a = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "4000" } }],
+        "4000 from october",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const d = await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("4000 from october")] }))
+          .binding,
+      );
+      expect((await query(s.store, ctx(), { table: "budget" })).rows).toHaveLength(0);
+      const at = await tail();
+      const e = await thrown(() =>
+        w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              valid_from: "2026-12-01",
+              set: { amount: "2000" },
+            },
+          ],
+          "2000 from december",
+        ),
+      );
+      expect({ code: e?.code, ...e?.detail }).toEqual({
+        code: "not_found",
+        reason: "entity",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "an undo on a row absent even without the pending deletions: the ordinary not_found",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "tabs", set: { amount: "45" } }],
+        "the tab was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      const r2 = await w(
+        [{ intent: "update", table: "tabs", row, ver: r1.ops[0].ver, set: { note: "by card" } }],
+        "paid the tab by card",
+      );
+      const d1 = await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("the tab was 45")] })).binding,
+      );
+      await confirm(
+        (await previewDeletion(s.store, { sources: [await sourceId("paid the tab by card")] }))
+          .binding,
+        "dc_second",
+      );
+      await executeStandIn(d1.deletion.id);
+      const e = await thrown(() =>
+        w([{ table: "tabs", row, revert: { undo: r2.seq } }], "undo the card"),
+      );
+      expect({ code: e?.code, ...e?.detail }).toEqual({
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+      });
+    },
+    T,
+  );
+});
