@@ -43,7 +43,7 @@ import {
   selectFirst,
   selectRows,
 } from "./select.ts";
-import { resolveTable, visibleSlots } from "./slots.ts";
+import { resolveTableAt, visibleSlots, withRenamed } from "./slots.ts";
 import { invalid, type QueryReadResult } from "./types.ts";
 import { changedSince, rowFactsAsOf, selectRowsAsOf, switchedOrExecutedSince } from "./versions.ts";
 
@@ -378,8 +378,9 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
   const params = input.params;
   if (!isObj(params)) throw invalid("malformed", "");
   const slots = await visibleSlots(tx, input.visibility);
-  const named = resolveTable(get(params, "table"), "table", slots);
-  if (named.table.kind === "derived") return queryDerived(tx, input, params, named);
+  const named = await resolveTableAt(tx, get(params, "table"), "table", slots);
+  if (named.table.kind === "derived")
+    return withRenamed(await queryDerived(tx, input, params, named), named);
   const first = queryPlan(params, named, { now: input.now, task: input.task });
   const restore = await restoreCount(tx);
   const latest = await logPosition(tx);
@@ -506,5 +507,5 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
       { kind: "sv" as const, target: named.slot.slot, op: named.slot.sv, restoreCount: 0 },
     ],
   };
-  return { result, entry };
+  return withRenamed({ result, entry }, named);
 }

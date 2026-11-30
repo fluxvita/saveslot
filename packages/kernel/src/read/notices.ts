@@ -10,7 +10,7 @@ import { lastRead, readBufferOf } from "../audit/index.ts";
 import { fold } from "../request/names.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { ITEMS, type ItemRow, placeOf } from "./pending.ts";
-import { resolveTable, type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
+import { resolveTableAt, type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
 
 /** At most this many notices in a result (04-contract-types `CommonResult.notices`). */
 export const MAX_NOTICES = 3;
@@ -47,7 +47,7 @@ async function involved(
   }
   for (const name of refs.tables ?? []) {
     try {
-      out.add(resolveTable(name, "table", slots).slot.slot);
+      out.add((await resolveTableAt(tx, name, "table", slots)).slot.slot);
     } catch {
       // Not a table the caller sees (the call itself answered for it): nothing to tell.
     }

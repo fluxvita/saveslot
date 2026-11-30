@@ -231,7 +231,9 @@ export type ReadWarning =
       readonly from: string;
       readonly to: DateStr;
     }
-  | { readonly code: "timezone_assumed"; readonly param: string; readonly timezone: string };
+  | { readonly code: "timezone_assumed"; readonly param: string; readonly timezone: string }
+  /** A table named by a name it had in the last 10 schema versions (04-contract-types §7). */
+  | { readonly code: "renamed"; readonly from: string; readonly to: string };
 
 /** §4.3 `QueryReadResult`. */
 export interface QueryReadResult {
