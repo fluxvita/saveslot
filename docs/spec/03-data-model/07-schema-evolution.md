@@ -122,7 +122,7 @@ Changes fall into three categories, each costlier than the one before; in design
 | Writing the migration function | The Agent that drafts the schema (a model) | For example which enum value "good / average / poor" maps to; saveslot compiles, validates and does a trial run |
 | Execution: metadata changes, deterministic transformations, cache rebuilds | saveslot, automatically | The result can be replayed |
 | Re-extraction | The calling Agent (first version); once the user has authorized model calls, it can also be done by the background executor (worker) that calls the model | The result is a proposal; when it differs from a confirmed value it goes to awaiting confirmation |
-| Approval | Graded by risk | The slot policy lists which kinds of change take effect automatically (by default eight kinds: those that change no existing value, make no old write fail, and make no existing read see something different, see the table above); the rest need confirmation |
+| Approval | Graded by risk | The slot policy lists which kinds of change take effect automatically (by default eight kinds: those that change no existing value, make no old write fail, and make no existing read see something different, see the table above); the rest need confirmation. A user session can change this list (contract `policy.set`), which only affects drafts submitted after it |
 | Ambiguity: a rename, or a drop and an add? | Ask | When an existing field is matched neither way and is not listed for dropping, an error is reported and it is returned to the submitting Agent for clarification; no guessing |
 
 ### Principles

@@ -41,7 +41,7 @@
 | 标记 | `stale`、`pending_extraction`；`possibly_affected` 的 `applied_by_rule` |
 | 提醒 | `job_items_appended` |
 | 提示 | `job_failed` |
-| 操作 | `extract_claim`、`extract_submit`、`policy.set` |
+| 操作 | `extract_claim`、`extract_submit` |
 | 错误 | `lease_expired`、`referenced` |
 | slot 策略 | 冲突期间按来源级别裁定（第一版只有 `keep_current`）；额外的高影响表 / 字段；"某类处理只接受用户会话的确认"开关 |
 | 概况 | `catalog` 的表概况第一版只有行数、业务时间范围与规模提示 `scale`（`table` 档的 `profile`）；没有"最近一次写入时间"。字段的取值示例（`examples`，最近 K 个不同取值）与 `described_by` 第一版不给 |
@@ -53,7 +53,7 @@
 | 隐私删除 | `deletion_preview`、`delete`、撤回删除（`deletion` 事项的 `cancel`）；只因它们而有的字段、标记（`pending_deletion`、`dangling_ref`）、事项类型 `deletion`、句柄 `dc_`，与 `sources` 的 `deletion` 字段 | 4.7、5.4；`Marks`（第 3 节）、`ErrorCode` 表里与删除有关的行（`preview_outdated`、`pending_deletion_source`、`pending_deletion_target`、`handle_expired` 的 `executed` 等） |
 | 重建物理表的迁移 | 在写入过的表上加字段、删字段、收紧约束、改精度、换单位；迁移的进度（`migration`、`migration_progress`） | 5.3（`SchemaChange`、`SchemaImpact`、`MigrationStatus`）；`draft_outdated` 与 `not_in_this_version` 的 `table_written`、`migrate_failed` |
 | 对拍 | `log.reconcile` | 8.4 里 `log.reconcile` 的部分 |
-| 修改 slot 策略 | `policy.set`（它本来就在第一版之后，也在上表里） | 8.2 |
+| 修改 slot 策略 | `policy.set` | 8.2 |
 
 ---
 
@@ -1978,7 +1978,12 @@ interface SlotPolicy {
   set_by: Actor; set_at: Instant; seq: Seq;
 }
 
-interface PolicySetParams extends Omit<SlotPolicy, "policy_version" | "set_by" | "set_at" | "seq"> {}   // @later
+/** 只改 auto_apply：改后的完整集合，不是增量（contract §17 policy.set）。其余策略键出现时报 not_in_this_version。 */
+interface PolicySetParams {
+  slot: SlotName | SlotId;       // 名字或 slot_id
+  auto_apply: SlotPolicy["auto_apply"];
+}
+// 结果：SlotPolicy（改后的当前策略；与当前相同时就是当前策略）
 ```
 
 ### 8.3 `reads.list`
@@ -2246,5 +2251,6 @@ type ValidationDetailCode =
 | `connections.*` | `not_found`（含 `connections.issue` 的 `slots` 里不存在的 slot：`slot`） |
 | `slots.remove` | `not_found`（`slot`） |
 | `policy.get` | `not_found`（`slot`） |
+| `policy.set` | `not_found`（`slot`）、`invalid_argument`（`auto_apply`：未知或重复的类别）、`not_in_this_version`（`param` 指到不能改的策略键）、`insufficient_scope`（`required_scope: "user_session"`） |
 | `log.reconcile` | `rate_limited`（`busy`：同一租户已有一次在跑） |
 | `import` | `invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`：这个租户已有一次导入在进行）、`too_large`（`import_line`） |

@@ -89,7 +89,7 @@
 | 事项统一对象：`pi_` 稳定 ID、`item_ver`、判定顺序、不过期 / 合并 / 刷新 / 取代 | data-model「待处理事项」 | 做 | — | 确认绑定内容靠它 | K14 | P1 |
 | `awaiting_confirmation` | contract §6 | 做 | — | eval 4 | K14 | P1 |
 | 高影响 ①（抹掉变化点）、②（撤销仍被 `ref` 引用的行）、④（`undo` 带 `include_later`） | data-model「写状态」 | 做 | ② 随 `ref` 字段类型一起做 | eval 4 覆盖 ①④ | K14 | P1（①④）、P2（②） |
-| 高影响 ③（slot 策略指定的表 / 字段）与 slot 策略修改 | data-model「写状态」；contract §17 `policy.*` | 简化 | 建 slot 时写一条默认策略事件；`policy.set` 与 ③ 后续。策略结构里为"某类操作只接受用户会话确认"留位，不实现 | 新增策略事件即可加回 | — | P1 |
+| 高影响 ③（slot 策略指定的表 / 字段） | data-model「写状态」；contract §17 `policy.*` | 简化 | 建 slot 时写一条默认策略事件；`policy.set` 只改 `auto_apply`；③ 与 `user_session_only` 后续。策略结构里为"某类操作只接受用户会话确认"留位，不实现 | 新增策略事件即可加回 | — | P1 |
 | op 级 `acknowledge` | data-model「写状态」；surfaces §2 | 做 | 只在内核与 HTTP；MCP 不开放 | 内核校验很小 | K14 | P1 |
 | 确认记录（内容哈希在内容区、`seq`、凭证、`via`） | architecture §3、§4 | 做 | `via` 第一版只会出现 `call` | 进事件格式 | K14 | P1 |
 | `undo`：默认只撤回仍生效的部分、`skipped_superseded`、`include_later`、"第 n 次写入是什么"表 | data-model「回退到某个版本」 | 做 | — | eval 4 | K4（值来源为搬运引用） | P1 |
