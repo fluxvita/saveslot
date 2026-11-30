@@ -416,7 +416,8 @@ export interface ChangeEntry {
   >;
   /**
    * A side of a field here was given by a contribution a deletion removed (03-data-model/
-   * 03-deletion «版本表»): that side is not given.
+   * 03-deletion «版本表»): that side is not given; or an end of a stretch's `valid` is left out
+   * (`ChangeInterval`).
    */
   readonly partially_deleted?: true;
 }
