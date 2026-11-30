@@ -101,7 +101,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
-import type { ImportHolders } from "./import-holders.ts";
+import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
 
 /** Why an open tenant is closed and opened again for a use (02-architecture §7 «连接»). */
@@ -840,7 +840,7 @@ export class TenantPool {
         // Read again under the lock: another finder may have finished it meanwhile.
         const now = await this.options.control.tenant(tenant);
         if (now?.importHolder === undefined) return { now };
-        await this.exclusive(tenant, () => this.#finishAbandoned(tenant, now));
+        await this.exclusive(tenant, () => this.#finishAbandoned(tenant, now, hold));
         await hold.clear(now.importHolder);
         return undefined;
       } finally {
@@ -878,22 +878,32 @@ export class TenantPool {
    * ⑥ done), a staging database left with no marker dropped, and the seal lifted in any case, so
    * that no sealed storage stays with no holder to lift it.
    */
-  async #finishAbandoned(tenant: TenantId, entry: TenantEntry): Promise<void> {
+  async #finishAbandoned(tenant: TenantId, entry: TenantEntry, hold: ImportHold): Promise<void> {
     const store = await this.options.backend.open(entry.ref, {});
     try {
       const discard = async () => {
         if (entry.staging !== undefined) await this.options.discardStaging(tenant, entry.staging);
       };
       const tail = await store.read((tx) => readTail(tx));
+      // The anchor's markers written through the hold, and every seal lifted after confirming it:
+      // a finisher whose lock went meanwhile touches no later import's marker or seal.
       const { taken } = await takeUpImport({
         store,
-        anchors: this.options.control.anchors,
+        anchors: hold.anchors,
         tenant,
         logEnd: tail?.seq ?? 0,
         discardStaging: discard,
+        confirm: () => hold.confirm(),
       });
       if (taken !== "aborted") await discard();
-      await store.unseal?.();
+      // A seal left: the finished import's, or one whose hold was lost before its seal landed.
+      // Read, then confirmed (the read was made while the lock was held), then lifted by the ID
+      // read: a later import's seal, written since, records another ID and stays.
+      const left = await sealValue(store);
+      if (left !== undefined) {
+        await hold.confirm();
+        await store.unseal?.(left);
+      }
     } finally {
       await store.close().catch(() => {});
     }
@@ -955,8 +965,10 @@ export class TenantPool {
             logEnd: tail?.seq ?? 0,
             highWater: a.highWater,
           });
-          // A staging database recorded with no marker: no live import's either, since an import
-          // writes its mark before it records its staging database, and the row above had none.
+          // A staging database recorded with no marker, dropped with no lock: safe because its name
+          // is the one the row above gave, which carries its import's ID, so no later import's
+          // staging database has it; and forgetting it is a compare-and-set (`forgetStaging`), so a
+          // later import's record, written meanwhile, stays.
           if (staging !== undefined) await discard().catch((e) => this.#reportDiscard(tenant, e));
         } else {
           const taken = await this.#finishGated(async () => {
@@ -977,9 +989,18 @@ export class TenantPool {
                 return "reopen" as const;
               }
               const nowStaging = now.staging;
-              return await this.#takeUp(tenant, store, tail?.seq ?? 0, nowStaging, async () => {
-                if (nowStaging !== undefined) await this.options.discardStaging(tenant, nowStaging);
-              });
+              return await this.#takeUp(
+                tenant,
+                store,
+                tail?.seq ?? 0,
+                nowStaging,
+                async () => {
+                  if (nowStaging !== undefined) {
+                    await this.options.discardStaging(tenant, nowStaging);
+                  }
+                },
+                hold,
+              );
             } finally {
               await hold.release();
             }
@@ -1002,11 +1023,13 @@ export class TenantPool {
       const slot = this.#slot(tenant);
       // One storage object for as long as the tenant is open: what the kernel keeps by storage
       // (the read buffer, the restore count) stays with it.
-      const lent =
+      // A refusal noted only while this storage is the one lent: a use still on an earlier opening's
+      // storage marks nothing of the opening after it.
+      const lent: TenantStore =
         holders === undefined
           ? store
           : watchingSeal(store, () => {
-              slot.sealedSeen = true;
+              if (slot.lent?.store === lent) slot.sealedSeen = true;
             });
       return { tenant, owner: entry.owner, store: lent, anchor: control.anchors, ref: entry.ref };
     } catch (e) {
@@ -1026,13 +1049,16 @@ export class TenantPool {
     logEnd: number,
     staging: string | undefined,
     discard: () => Promise<void>,
+    /** The holder lock this opening holds (the server mode): its writes and lifts go through it. */
+    hold?: ImportHold,
   ): Promise<OpenTenantDecision> {
     const { decision, taken } = await takeUpImport({
       store,
-      anchors: this.options.control.anchors,
+      anchors: hold?.anchors ?? this.options.control.anchors,
       tenant,
       logEnd,
       discardStaging: discard,
+      ...(hold !== undefined ? { confirm: () => hold.confirm() } : {}),
     });
     if (taken !== "aborted" && staging !== undefined) {
       // No marker (any more): left by a crash before ④, or the database a swap replaced (see the
@@ -1043,13 +1069,12 @@ export class TenantPool {
     // A seal no import accounts for: no holder's mark and no anchor marker (taken up above). An
     // import whose hold was lost right after its confirmation may still have sealed; nothing
     // else would lift it, and every write would be refused for good.
-    if (
-      logEnd > 0 &&
-      decision.kind === "serve" &&
-      store.unseal !== undefined &&
-      (await sealed(store))
-    ) {
-      await store.unseal();
+    // Lifted by the ID read from it, after confirming the hold: one written since by a later import
+    // records another ID and stays.
+    const orphan = logEnd > 0 && decision.kind === "serve" ? await sealValue(store) : undefined;
+    if (orphan !== undefined && store.unseal !== undefined) {
+      await hold?.confirm();
+      await store.unseal(orphan);
       this.options.onSealLifted?.(tenant);
     }
     return decision;
@@ -1080,12 +1105,21 @@ function watchingSeal(store: TenantStore, seen: () => void): TenantStore {
   });
 }
 
-/** Whether the storage holds a seal (`meta`'s `sealed`, written by ④ of an import). */
-async function sealed(store: TenantStore): Promise<boolean> {
+/**
+ * The import ID the storage's seal records (`meta`'s `sealed`, written by ④ of an import); none
+ * when it is not sealed, or cannot be (PGlite: no `unseal`).
+ */
+async function sealValue(store: TenantStore): Promise<string | undefined> {
+  if (store.unseal === undefined) return undefined;
   const r = await store.read((tx) =>
-    tx.query("SELECT 1 FROM meta WHERE key = $1", [META_KEYS.sealed]),
+    tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [META_KEYS.sealed]),
   );
-  return r.rows.length > 0;
+  return r.rows[0]?.value;
+}
+
+/** Whether the storage holds a seal. */
+async function sealed(store: TenantStore): Promise<boolean> {
+  return (await sealValue(store)) !== undefined;
 }
 
 /**
@@ -1105,6 +1139,11 @@ export async function takeUpImport(o: {
   /** The log's end, read from `store`. */
   readonly logEnd: number;
   readonly discardStaging: () => Promise<void>;
+  /**
+   * Asked before a seal is lifted (a holder's `confirm`): the lift happens only while the caller
+   * still holds the tenant. Absent: no hold to confirm (one process, or a test's).
+   */
+  readonly confirm?: () => Promise<void>;
 }): Promise<{ decision: OpenTenantDecision; taken?: "finished" | "aborted" }> {
   const decide = async () => {
     const a = await o.anchors.read(o.tenant);
@@ -1144,9 +1183,15 @@ export async function takeUpImport(o: {
           );
         }
       },
-      // The seal ④ wrote (the server mode), lifted before the marker is cleared.
+      // The seal ④ wrote (the server mode), lifted before the marker is cleared: only that import's,
+      // and only while the caller still holds the tenant.
       ...(o.store.unseal !== undefined
-        ? { unseal: () => o.store.unseal?.() ?? Promise.resolve() }
+        ? {
+            unseal: async () => {
+              await o.confirm?.();
+              await o.store.unseal?.(decision.importId);
+            },
+          }
         : {}),
     });
     return { decision: await decide(), taken: "aborted" };

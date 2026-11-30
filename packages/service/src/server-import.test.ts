@@ -1686,10 +1686,13 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
   const controlDir = join(root, "control");
   const open: { close(): Promise<void> }[] = [];
   const mine: TenantPool[] = [];
+  /** A case's pause points still shut: opened before its processes close, so that none waits on. */
+  const pausedAt: (() => void)[] = [];
   // Each case's processes closed when it ends, the pools first, while their control connections
   // are there to take their high water: a case holds its connections only while it runs, so that
   // the block does not add up to the PostgreSQL's connection limit beside the other test files.
   afterEach(async () => {
+    for (const go of pausedAt.splice(0)) go();
     for (const p of mine.splice(0)) await p.closeAll().catch(() => {});
     for (const c of open.splice(0)) await c.close().catch(() => {});
   }, T);
@@ -1701,6 +1704,8 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
     wrap: (c: ServerControlPlane) => ServerControlPlane = (c) => c,
     /** Run after each write on a holder connection of the process commits, for a case to stop there. */
     afterHolderWrite?: () => Promise<void>,
+    /** Run before each write on a holder connection of the process, for a case to stop there. */
+    beforeHolderWrite?: () => Promise<void>,
   ) {
     const conn = await secondConnection(controlDir);
     open.push(conn);
@@ -1718,6 +1723,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
         return {
           read: (fn) => c.read(fn),
           write: async (fn) => {
+            await beforeHolderWrite?.();
             const r = await c.write(fn);
             await afterHolderWrite?.();
             return r;
@@ -2142,19 +2148,18 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
   it(
     "the holder's connection gone after ⑤, before ⑥: another process finishes ⑥; the import stands",
     async () => {
-      let tenantOf!: TenantId;
-      const a = await processOf(undefined, (c) =>
-        proxied(
-          c,
-          {},
-          {
-            endImport: () => async () => {
-              await killHolder(tenantOf);
-              throw new Error("the process stopped after the swap");
-            },
-          },
-        ),
-      );
+      // The process stops right after ⑤ committed (the directory names the new database), before ⑥:
+      // its holder connection ends with it.
+      let tenantOf: TenantId | undefined;
+      let stopped = false;
+      const a = await processOf(undefined, undefined, async () => {
+        if (stopped || tenantOf === undefined) return;
+        const ref = (await entryOf(tenantOf))?.ref;
+        if (ref?.kind !== "postgres" || ref.database === databaseOf(tenantOf)) return;
+        stopped = true;
+        await killHolder(tenantOf);
+        throw new Error("the process stopped after the swap");
+      });
       const b = await processOf();
       const { tenant, owner } = await newTenant();
       tenantOf = tenant;
@@ -2170,7 +2175,8 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
           now: "2026-11-21T10:30:00.000Z" as never,
           holders: a.holders,
         }),
-      ).rejects.toThrow("the process stopped after the swap");
+      ).rejects.toThrow();
+      expect(stopped).toBe(true);
       expect((await tailOf(b.pool, tenant))?.seq).toBe(sourceEnd + 1);
       const after = await entryOf(tenant);
       expect(after?.importHolder).toBeUndefined();
@@ -2191,19 +2197,18 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       // marker, which the next opening takes up, and a seal with neither, which it lifts. The
       // order is one more guard, not the only one.
       const a = await processOf();
-      let tenantOf!: TenantId;
-      const b = await processOf(undefined, (c) =>
-        proxied(
-          c,
-          {},
-          {
-            abortImport: () => async () => {
-              await killHolder(tenantOf);
-              throw new Error("the finisher stopped");
-            },
-          },
-        ),
-      );
+      // B stops before its next write on its holder connection once the seal is lifted and the
+      // anchor's marker is still there: before it clears the marker.
+      let tenantOf: TenantId | undefined;
+      let stopped = false;
+      const b = await processOf(undefined, undefined, undefined, async () => {
+        if (stopped || tenantOf === undefined) return;
+        if ((await cp.anchors.read(tenantOf)).importInProgress === undefined) return;
+        if ((await writable(tenantOf)) !== true) return;
+        stopped = true;
+        await killHolder(tenantOf);
+        throw new Error("the finisher stopped");
+      });
       const c = await processOf();
       const { tenant } = await newTenant();
       tenantOf = tenant;
@@ -2224,7 +2229,8 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       await target.close();
       await hold.release();
       // B finishes as far as lifting the seal, and stops before the anchor's marker is cleared.
-      await expect(writeThrough(b.pool, tenant, 12)).rejects.toThrow("the finisher stopped");
+      await expect(writeThrough(b.pool, tenant, 12)).rejects.toThrow();
+      expect(stopped).toBe(true);
       expect((await entryOf(tenant))?.importHolder).toBe(importId);
       // C finds the mark with no holder again, and finishes.
       await writeThrough(c.pool, tenant, 13);
@@ -2392,6 +2398,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
     const wait = new Promise<void>((r) => {
       open = r;
     });
+    pausedAt.push(open);
     return { wait, open };
   }
 
@@ -2500,24 +2507,19 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       );
       const paused = gateOf();
       const go = gateOf();
-      const a = await processOf(undefined, (c) =>
-        at === "swapped"
-          ? proxied(
-              c,
-              {},
-              {
-                endImport:
-                  (real) =>
-                  async (...args: unknown[]) => {
-                    paused.open();
-                    await go.wait;
-                    return await real(...args);
-                  },
-              },
-            )
-          : c,
-      );
+      // "swapped": paused right after ⑤ committed (the directory names the new database), before ⑥.
+      let swappedOf: TenantId | undefined;
+      let pausedOnce = false;
+      const a = await processOf(undefined, undefined, async () => {
+        if (at !== "swapped" || pausedOnce || swappedOf === undefined) return;
+        const ref = (await entryOf(swappedOf))?.ref;
+        if (ref?.kind !== "postgres" || ref.database === databaseOf(swappedOf)) return;
+        pausedOnce = true;
+        paused.open();
+        await go.wait;
+      });
       const { tenant, owner } = await newTenant();
+      swappedOf = tenant;
       // B's use reads the row (no mark) and opens the old database; it stops there.
       pauseOpening = true;
       const using = tailOf(bPool, tenant).catch((e: unknown) => e);
@@ -2970,6 +2972,192 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
       expect(caught).toBe("tenant_sealed");
       await writeThrough(b.pool, tenant, 19);
       expect(await writable(tenant)).toBe(true);
+    },
+    T,
+  );
+
+  /**
+   * The tenant as an import whose process ended after ④ leaves it: its holder's mark (the lock
+   * free), its staging database made and recorded, the anchor's marker, the seal. Made through `by`.
+   */
+  async function abandonedAfterSeal(
+    by: Awaited<ReturnType<typeof processOf>>,
+    tenant: TenantId,
+  ): Promise<string> {
+    const importId = newImportId();
+    const hold = await by.holders.take(tenant);
+    if (hold === undefined) throw new Error("no hold");
+    await hold.mark(importId);
+    const staging = stagingDatabaseOf(tenant, importId);
+    await by.control.setStaging(tenant, staging);
+    await (
+      await backend.open({ kind: "postgres", cell: CELL, database: staging }, { create: true })
+    ).close();
+    await by.control.anchors.beginImport(tenant, importId);
+    const entry = await entryOf(tenant);
+    const target = await backend.open((entry as NonNullable<typeof entry>).ref, {});
+    expect(await target.seal?.(importId)).toBe("sealed");
+    await target.close();
+    await hold.release();
+    return importId;
+  }
+
+  /** Another import, C, run by a process of its own until ④'s seal has landed, and held there. */
+  async function importHeldAtSeal(tenant: TenantId, owner: UserId) {
+    const c = await processOf();
+    const sealedGate = gateOf();
+    const go = gateOf();
+    const running = importBy(c, tenant, owner, {
+      backend: hooked({
+        sealed: async () => {
+          sealedGate.open();
+          await go.wait;
+        },
+      }),
+    }).catch((e: unknown) => e);
+    await reached(sealedGate.wait, running);
+    return { running, go: go.open };
+  }
+
+  it(
+    "a finisher whose holder connection ended while it waited for a drop lifts no seal of a later import: that import's seal stands, and its data is whole",
+    async () => {
+      const setup = await processOf();
+      const { tenant, owner } = await newTenant();
+      await abandonedAfterSeal(setup, tenant);
+      // P2 finishes it, held at its drop of the staging database.
+      const p2 = await processOf();
+      const atDrop = gateOf();
+      const go = gateOf();
+      let first = true;
+      const finisher = poolDiscarding(p2, async (t) => {
+        if (!first || t !== tenant) return;
+        first = false;
+        atDrop.open();
+        await go.wait;
+      });
+      const finishing = tailOf(finisher, tenant).catch((e: unknown) => e);
+      await reached(atDrop.wait, finishing);
+      // Its holder connection ends (idle_session_timeout, say); C imports, as far as ④'s seal.
+      await killHolder(tenant);
+      const c = await importHeldAtSeal(tenant, owner);
+      go.open();
+      await finishing;
+      // C's seal and marker stand while C lives.
+      expect(await writable(tenant)).toBe("tenant_sealed");
+      expect((await cp.anchors.read(tenant)).importInProgress).toBeDefined();
+      c.go();
+      expect(await c.running).toMatchObject({ importedUpto: sourceEnd });
+      await importedWhole(tenant);
+    },
+    T,
+  );
+
+  it(
+    "a finisher whose holder connection ended before it read the anchor does not take a later import's marker for the one it finishes",
+    async () => {
+      const setup = await processOf();
+      const { tenant, owner } = await newTenant();
+      await abandonedAfterSeal(setup, tenant);
+      // P2 finishes it, held right after it opened the tenant's database, before it reads the anchor.
+      const p2 = await processOf();
+      const atOpen = gateOf();
+      const go = gateOf();
+      let first = true;
+      const finisher = poolOver(
+        p2,
+        hooked({
+          opened: async () => {
+            if (!first) return;
+            first = false;
+            atOpen.open();
+            await go.wait;
+          },
+        }),
+      );
+      const finishing = tailOf(finisher, tenant).catch((e: unknown) => e);
+      await reached(atOpen.wait, finishing);
+      await killHolder(tenant);
+      const c = await importHeldAtSeal(tenant, owner);
+      go.open();
+      await finishing;
+      expect(await writable(tenant)).toBe("tenant_sealed");
+      expect((await cp.anchors.read(tenant)).importInProgress).toBeDefined();
+      c.go();
+      expect(await c.running).toMatchObject({ importedUpto: sourceEnd });
+      await importedWhole(tenant);
+    },
+    T,
+  );
+
+  it(
+    "an import whose hold was lost before it took up the import left before it does not roll back a later import",
+    async () => {
+      const setup = await processOf();
+      const { tenant, owner } = await newTenant();
+      await abandonedAfterSeal(setup, tenant);
+      // C2 holds the tenant and stops right after opening its database, before its take-up.
+      const c2 = await processOf();
+      const atOpen = gateOf();
+      const go = gateOf();
+      let first = true;
+      const c2Running = importBy(c2, tenant, owner, {
+        backend: hooked({
+          opened: async () => {
+            if (!first) return;
+            first = false;
+            atOpen.open();
+            await go.wait;
+          },
+        }),
+      }).catch((e: unknown) => e);
+      await reached(atOpen.wait, c2Running);
+      await killHolder(tenant);
+      // Another process finishes the import left; E then imports as far as ④'s seal.
+      const p4 = await processOf();
+      expect((await tailOf(p4.pool, tenant))?.seq).toBe(1);
+      const e = await importHeldAtSeal(tenant, owner);
+      go.open();
+      expect(await c2Running).toMatchObject({ name: "ImportHoldLost" });
+      expect(await writable(tenant)).toBe("tenant_sealed");
+      expect((await cp.anchors.read(tenant)).importInProgress).toBeDefined();
+      e.go();
+      expect(await e.running).toMatchObject({ importedUpto: sourceEnd });
+      await importedWhole(tenant);
+    },
+    T,
+  );
+
+  it(
+    "a seal is lifted only by the import that wrote it: one written over an orphan seal stays when the orphan's is lifted",
+    async () => {
+      const { tenant } = await newTenant();
+      const entry = await entryOf(tenant);
+      const target = await backend.open((entry as NonNullable<typeof entry>).ref, {});
+      try {
+        const orphan = newImportId();
+        const later = newImportId();
+        expect(await target.seal?.(orphan)).toBe("sealed");
+        expect(await target.seal?.(later)).toBe("sealed");
+        await (target.unseal as ((id: string) => Promise<void>) | undefined)?.(orphan);
+        expect(await writable(tenant)).toBe("tenant_sealed");
+        await (target.unseal as ((id: string) => Promise<void>) | undefined)?.(later);
+        expect(await writable(tenant)).toBe(true);
+      } finally {
+        await target.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "one opening lends one storage object to every use of it",
+    async () => {
+      const b = await processOf();
+      const { tenant } = await newTenant();
+      const first = await b.pool.use(tenant, async (t) => t.store);
+      const second = await b.pool.use(tenant, async (t) => t.store);
+      expect(second).toBe(first);
     },
     T,
   );

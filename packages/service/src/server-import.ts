@@ -56,12 +56,7 @@ import {
 import type { ServerControl, TenantId, UserId } from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { appendImportEventCounted } from "./import-result.ts";
-import {
-  ControlPlaneError,
-  controlAnchorsOn,
-  setStagingIn,
-  swapInStagingIn,
-} from "./server-control-plane.ts";
+import { ControlPlaneError, setStagingIn, swapInStagingIn } from "./server-control-plane.ts";
 import { databaseOf } from "./server-tenant.ts";
 import { type TenantPool, TenantPoolError, takeUpImport } from "./tenant-pool.ts";
 
@@ -299,12 +294,19 @@ async function holding<T>(
   }
 }
 
-/** `anchors` with ④'s marker written through `hold` (its writes confirmed first); the rest as is. */
+/**
+ * `anchors` with the import's markers written through `hold` (④'s, an abort's, ⑥'s end: each in
+ * one transaction with the hold's confirmation); reads as they are.
+ */
 function fencedMarker(anchors: AnchorStore, hold: ImportHold): AnchorStore {
-  const fenced = controlAnchorsOn(hold.fenced);
+  const fenced = hold.anchors;
+  const writes = new Set<string | symbol>(["beginImport", "abortImport", "endImport"]);
   return new Proxy(anchors, {
     get(t, k) {
-      if (k === "beginImport") return fenced.beginImport.bind(fenced);
+      if (writes.has(k)) {
+        const f = Reflect.get(fenced, k, fenced) as (...a: unknown[]) => unknown;
+        return f.bind(fenced);
+      }
       const v = Reflect.get(t, k, t);
       return typeof v === "function" ? v.bind(t) : v;
     },
@@ -383,12 +385,14 @@ async function importHeld(
     // empty and this import goes on; finished, the tenant is the imported one.
     const { taken } = await takeUpImport({
       store: target,
-      anchors: o.control.anchors,
+      // Through the hold: an import whose lock went meanwhile rolls back no later import.
+      anchors: hold === undefined ? o.control.anchors : fencedMarker(o.control.anchors, hold),
       tenant: o.tenant,
       logEnd: tail?.seq ?? 0,
       discardStaging: async () => {
         if (entry.staging !== undefined) await discard(o.tenant, entry.staging);
       },
+      ...(hold !== undefined ? { confirm: () => hold.confirm() } : {}),
     });
     // Checked first, so that a tenant not empty costs no replay; `runImport` checks it again.
     const a = await o.control.anchors.read(o.tenant);

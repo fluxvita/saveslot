@@ -11,9 +11,9 @@
 // the other (`busy`), or the other's holder for alive; nothing is lost either way.
 
 import { createHash } from "node:crypto";
-import type { Tx } from "@fluxvita/saveslot-kernel";
+import type { AnchorStore, Tx } from "@fluxvita/saveslot-kernel";
 import type { TenantId } from "./control-plane.ts";
-import type { ControlDb } from "./server-control-plane.ts";
+import { type ControlDb, controlAnchorsOn } from "./server-control-plane.ts";
 
 /**
  * A control database connection of the holder's own: closing it releases its session locks, and
@@ -51,7 +51,9 @@ export interface ImportHold {
   mark(importId: string): Promise<void>;
   /**
    * Confirms the hold, on its own connection: the connection still there, the lock held by its
-   * session, the mark this import's. Else `ImportHoldLost`. Asked right before ④'s seal.
+   * session, and, once a mark was written (an import's hold), the mark this import's. A finisher's
+   * hold writes no mark: the lock is all it confirms. Else `ImportHoldLost`. Asked right before a
+   * seal is written or lifted.
    */
   confirm(): Promise<void>;
   /**
@@ -62,6 +64,11 @@ export interface ImportHold {
   confirmed<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   /** The hold's connection as a control database whose every write is `confirmed`. */
   readonly fenced: ControlDb;
+  /**
+   * The anchor store over `fenced`: each marker it writes (④'s, an abort's, ⑥'s end) is written
+   * only while this hold holds the tenant, in one transaction with the confirmation.
+   */
+  readonly anchors: AnchorStore;
   /**
    * Clears the tenant's mark if it is still `importId`'s: last, before `release`. A mark another
    * import wrote since is left.
@@ -108,6 +115,9 @@ export function controlImportHolders(o: {
           tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1::bigint) AS got", [key]),
         );
         got = r.rows[0]?.got === true;
+        // The connection idles while its holder waits (a replay, a database's drop): a server's
+        // idle_session_timeout must not end it, and the lock with it (02-architecture §8).
+        if (got) await conn.write((tx) => tx.query("SET idle_session_timeout = 0"));
       } finally {
         if (!got) await conn.close().catch(() => {});
       }
@@ -120,17 +130,19 @@ export function controlImportHolders(o: {
       let marked: string | undefined;
       const [hi, lo] = lockParts(BigInt(key));
       const check = async (tx: Tx) => {
-        if (lost || marked === undefined) throw new ImportHoldLost("the import's hold is lost");
+        if (lost) throw new ImportHoldLost("the import's hold is lost");
+        // Unmarked (a finisher's hold), the mark is not this hold's to vouch for: the lock alone.
         const r = await tx.query<{ mine: boolean; held: boolean }>(
           `SELECT
-             (SELECT import_holder FROM tenants WHERE id = $1 FOR UPDATE) IS NOT DISTINCT FROM $2
+             ($2::text IS NULL OR
+              (SELECT import_holder FROM tenants WHERE id = $1 FOR UPDATE) IS NOT DISTINCT FROM $2)
                AS mine,
              EXISTS (
                SELECT 1 FROM pg_locks
                WHERE locktype = 'advisory' AND granted AND classid = $3::oid AND objid = $4::oid
                  AND objsubid = 1 AND pid = pg_backend_pid()
              ) AS held`,
-          [tenant, marked, hi, lo],
+          [tenant, marked ?? null, hi, lo],
         );
         if (r.rows[0]?.mine !== true || r.rows[0]?.held !== true) {
           throw new ImportHoldLost("the import's hold is lost");
@@ -151,6 +163,7 @@ export function controlImportHolders(o: {
           await check(tx);
           return await fn(tx);
         });
+      const fenced: ControlDb = { read: (fn) => conn.read(fn), write: confirmed };
       return {
         mark: async (importId) => {
           await conn.write((tx) =>
@@ -160,7 +173,8 @@ export function controlImportHolders(o: {
         },
         confirm: () => onConn(check),
         confirmed,
-        fenced: { read: (fn) => conn.read(fn), write: confirmed },
+        fenced,
+        anchors: controlAnchorsOn(fenced),
         clear: async (importId) => {
           await conn.write((tx) =>
             tx.query(

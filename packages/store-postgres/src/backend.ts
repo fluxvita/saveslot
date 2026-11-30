@@ -752,11 +752,12 @@ export class PostgresTenantStore implements TenantStore {
     return this.#enqueue(() => this.#transaction("read", fn));
   }
 
-  /** The read records only: no tenant lock, no seal; the format checked (the port's `recordReads`). */
   /**
    * Step ④ of an import (the port's `seal`): under the tenant's lock, with the format checked as
    * for any write, the log's genesis event checked to be its only event, then the seal recorded in
-   * `meta` with the import's ID. A seal already there (this import's, the step run again) is kept.
+   * `meta` with the import's ID. A seal already there is replaced: the import's own (the step run
+   * again) stays as it was; another's (an orphan seal) gives way, so that lifting that one by its ID
+   * leaves this import's in place.
    */
   seal(importId: string): Promise<"sealed" | "not_empty"> {
     return this.#enqueue(() =>
@@ -764,7 +765,7 @@ export class PostgresTenantStore implements TenantStore {
         const tail = await readTail(tx);
         if (tail === undefined || tail.seq !== 1) return "not_empty";
         await tx.query(
-          "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING",
+          "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
           [META_KEYS.sealed, importId],
         );
         return "sealed";
@@ -772,15 +773,22 @@ export class PostgresTenantStore implements TenantStore {
     );
   }
 
-  /** The seal lifted (the port's `unseal`), under the tenant's lock; nothing when there is none. */
-  unseal(): Promise<void> {
+  /**
+   * The seal lifted if it records `importId` (the port's `unseal`), under the tenant's lock;
+   * nothing when there is none or it is another import's.
+   */
+  unseal(importId: string): Promise<void> {
     return this.#enqueue(() =>
       this.#transaction("seal", async (tx) => {
-        await tx.query("DELETE FROM meta WHERE key = $1", [META_KEYS.sealed]);
+        await tx.query("DELETE FROM meta WHERE key = $1 AND value = $2", [
+          META_KEYS.sealed,
+          importId,
+        ]);
       }),
     );
   }
 
+  /** The read records only: no tenant lock, no seal; the format checked (the port's `recordReads`). */
   recordReads<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     return this.#enqueue(() => this.#transaction("reads", fn));
   }

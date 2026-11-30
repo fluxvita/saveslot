@@ -95,12 +95,17 @@ export interface TenantStore {
    * one write transaction that takes the tenant's lock, checks the log holds the genesis event
    * only, and records the seal in `meta`. From its commit every write of the tenant is refused, in
    * any process, until the swap replaces the storage or `unseal` lifts it. `not_empty` when the log
-   * holds more: nothing written. Absent (PGlite): the local mode has one process, and ④ checks the
-   * log with a read.
+   * holds more: nothing written. The seal records `importId`, in place of one already there: a
+   * seal is lifted only by the import ID it records (`unseal`). Absent (PGlite): the local mode has
+   * one process, and ④ checks the log with a read.
    */
   seal?(importId: string): Promise<"sealed" | "not_empty">;
-  /** Lifts the seal (an import rolled back before its swap); nothing when there is none. */
-  unseal?(): Promise<void>;
+  /**
+   * Lifts the seal if it records `importId` (an import rolled back before its swap, or a seal no
+   * import accounts for, by the ID read from it); nothing otherwise, nor when there is none. A seal
+   * another import wrote since is left: lifting one is never a lift of another's. Absent with `seal`.
+   */
+  unseal?(importId: string): Promise<void>;
   /** Read transaction; on PGlite it goes through the same queue as writes. */
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>;
   /**

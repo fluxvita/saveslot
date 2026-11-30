@@ -422,6 +422,8 @@ describe("authenticateServer: a tenant an import's holder left", () => {
               );
             },
             release: async () => {},
+            confirm: async () => {},
+            anchors: cp.anchors,
           } as unknown as ImportHold;
         },
       };
