@@ -394,6 +394,108 @@ const CARRIED_DROPPED = {
   pick: 6,
 } as unknown as { ops: Op[]; decisions: Decision[]; pick: number };
 
+/**
+ * State table (seed -336036144): #81, merged into #41's conflict when written, is taken out of it
+ * by an earlier deletion still pending (applied with it); this deletion brings #81 back to pending
+ * as awaiting, another kind than its original item's. The conflict's other members are applied
+ * after: it is superseded, and #81 gets a new awaiting item succeeding it one to one
+ * (03-deletion «删除结果的定义», «推论»).
+ */
+const RETURNS_AS_ANOTHER_KIND = {
+  ops: [
+    {
+      kind: "write",
+      op: 10,
+      event: 11,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "9", sources: ["S2"] } },
+    },
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f3: { value: "1", sources: ["S6"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 30,
+      event: 31,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S6"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 40,
+      event: 41,
+      seen: 30,
+      valid: { from: { mode: "given", value: "2026-11-07" }, to: { mode: "next_change" } },
+      fields: { f2: { value: "1", sources: ["S6"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 50,
+      event: 51,
+      seen: 40,
+      valid: {
+        from: { mode: "given", value: "2026-11-01" },
+        to: { mode: "given", value: "2026-11-09" },
+      },
+      fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 60,
+      event: 61,
+      seen: 20,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+      fields: { f2: { value: "9", sources: ["S5"], explicit: true } },
+    },
+    {
+      kind: "undo",
+      op: 70,
+      event: 71,
+      target: 60,
+      includeLater: false,
+      seen: 60,
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 80,
+      event: 81,
+      seen: 40,
+      valid: {
+        from: { mode: "given", value: "2026-11-07" },
+        to: { mode: "given", value: "2026-11-09" },
+      },
+      fields: { f2: { value: "9", sources: ["S2"], explicit: false } },
+    },
+    {
+      kind: "write",
+      op: 90,
+      event: 91,
+      seen: 80,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+    },
+  ],
+  decisions: [
+    { after: 1562162141, pick: 27, kind: "previous", flag: 2, focus: false },
+    { after: 3, pick: 2008996644, kind: "confirm", flag: 6, focus: false },
+    { after: 721097253, pick: 281118603, kind: "take", flag: 0, focus: false },
+    { after: 26, pick: 582305424, kind: "keep", flag: 1, focus: false },
+  ],
+  pick: 1162701414,
+} as unknown as { ops: Op[]; decisions: Decision[]; pick: number };
+
 const CTX_DELETE = {
   now: "2026-11-10T06:00:00.000Z",
   today: "2026-11-10",
@@ -1280,6 +1382,14 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         13,
       );
       expect(notYet["items_restored"]).toBe(before + 1);
+    }
+    // Built in (state table): a write an earlier deletion took out of its conflict comes back as
+    // awaiting; the conflict, superseded, is succeeded by a new awaiting item.
+    if (isState) {
+      const at = seen.opened;
+      const x = RETURNS_AS_ANOTHER_KIND;
+      await checkSample(x.ops, x.decisions, x.pick);
+      expect(seen.opened).toBe(at + 1);
     }
   });
 });
