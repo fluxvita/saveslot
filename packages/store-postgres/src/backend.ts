@@ -58,7 +58,7 @@ import {
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
 import { withCreationTurn } from "./maintenance.ts";
-import { deadNotRemovable } from "./residue-check.ts";
+import { deadNotRemovable, skipWarning } from "./residue-check.ts";
 import { affectedRows } from "./values.ts";
 
 export interface PostgresBackendOptions {
@@ -775,26 +775,57 @@ export class PostgresTenantStore implements TenantStore {
     if (unknown.length > 0) {
       throw new Error(`purgeResidue: not tables of this database: ${unknown.join(", ")}`);
     }
-    for (const t of names)
-      await this.#purgeStep("rewrite", `VACUUM FULL public."${t.replaceAll('"', '""')}"`);
-    await this.#purgeStep("analyze", "ANALYZE");
-    const until = performance.now() + this.#purgeSnapshotWaitMs;
-    for (;;) {
-      const r = await this.#purgeStep("wait_snapshots", SNAPSHOT_HELD_SQL, []);
-      if (r.result.rows[0]?.["held"] !== true) break;
-      if (performance.now() >= until) return { ok: false, why: "snapshot_timeout" };
-      await new Promise((f) => setTimeout(f, SNAPSHOT_POLL_MS));
+    // A VACUUM or ANALYZE that skips a relation for want of a grant only warns: the warnings must
+    // reach this session whatever the role's or the database's default.
+    await this.#purgeStep("settings", "SET client_min_messages = warning");
+    try {
+      // `wal_recycle` changes with a reload and no statement fails without it: read now, before
+      // any step, and again before the check (02-architecture §7 «残留清理的做法», step 6).
+      await this.#walRecycleOff();
+      for (const t of names)
+        await this.#purgeStep("rewrite", `VACUUM FULL public."${t.replaceAll('"', '""')}"`);
+      await this.#purgeStep("analyze", "ANALYZE");
+      const until = performance.now() + this.#purgeSnapshotWaitMs;
+      for (;;) {
+        const r = await this.#purgeStep("wait_snapshots", SNAPSHOT_HELD_SQL, []);
+        if (r.result.rows[0]?.["held"] !== true) break;
+        if (performance.now() >= until) return { ok: false, why: "snapshot_timeout" };
+        await new Promise((f) => setTimeout(f, SNAPSHOT_POLL_MS));
+      }
+      await this.#purgeStep("rewrite_statistics", "VACUUM FULL pg_statistic");
+      await this.#purgeStep("checkpoint", "CHECKPOINT");
+      await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
+      await this.#purgeStep("checkpoint", "CHECKPOINT");
+      await this.#purgeStep("checkpoint", "CHECKPOINT");
+      await this.#walRecycleOff();
+      const check = await this.#purgeStep("check", "VACUUM (VERBOSE) pg_statistic");
+      const n = deadNotRemovable(check.notices);
+      if (n === undefined)
+        throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
+      return n === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
+    } finally {
+      // Back to the session's default; a connection gone already has nothing to reset.
+      await this.#purgeStep("settings", "RESET client_min_messages").catch(() => {});
     }
-    await this.#purgeStep("rewrite_statistics", "VACUUM FULL pg_statistic");
-    await this.#purgeStep("checkpoint", "CHECKPOINT");
-    await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
-    await this.#purgeStep("checkpoint", "CHECKPOINT");
-    await this.#purgeStep("checkpoint", "CHECKPOINT");
-    const check = await this.#purgeStep("check", "VACUUM (VERBOSE) pg_statistic");
-    const n = deadNotRemovable(check.notices);
-    if (n === undefined)
-      throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
-    return n === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
+  }
+
+  /**
+   * The instance's `wal_recycle`, read now: not `off`, the in-place clean-up cannot be done here,
+   * as with a grant missing (02-architecture §7: missing any of them, the rebuild is used), so
+   * `PurgePermissionError` at the step `wal_recycle`.
+   */
+  async #walRecycleOff(): Promise<void> {
+    const r = await this.#purgeStep(
+      "wal_recycle",
+      "SELECT current_setting('wal_recycle') = 'off' AS off",
+      [],
+    );
+    if (r.result.rows[0]?.["off"] !== true) {
+      throw new PurgePermissionError(
+        "the instance runs with wal_recycle on: the residue clean-up cannot be done in place",
+        "wal_recycle",
+      );
+    }
   }
 
   /**
@@ -809,12 +840,7 @@ export class PostgresTenantStore implements TenantStore {
       try {
         if (params !== undefined) return { result: await this.#conn.run(sql, params), notices: [] };
         const r = await this.#conn.runWithNotices(sql);
-        // A relation the role may not vacuum or analyze is skipped with a warning, not refused:
-        // `permission denied to vacuum "…", skipping it` (and `analyze`) on PostgreSQL 18, and
-        // `skipping "…"` before it.
-        const skipped = r.notices.find((n) =>
-          /^(?:permission denied to (?:vacuum|analyze) "|skipping ")/.test(n),
-        );
+        const skipped = skipWarning(r.notices);
         if (skipped !== undefined) {
           throw new PurgePermissionError(
             `the role may not run the residue clean-up's ${step}: ${skipped}`,
