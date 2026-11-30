@@ -668,7 +668,7 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
   const r = (
     await conn.run(
       `SELECT ${member("pg_maintain")} AS pg_maintain, ${member("pg_checkpoint")} AS pg_checkpoint,
-         has_function_privilege(current_user, 'pg_switch_wal()', 'EXECUTE') AS pg_switch_wal,
+         has_function_privilege(current_user, 'pg_catalog.pg_switch_wal()', 'EXECUTE') AS pg_switch_wal,
          current_setting('wal_recycle') = 'off' AS wal_recycle`,
       [],
     )

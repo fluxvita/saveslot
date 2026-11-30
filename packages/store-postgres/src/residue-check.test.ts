@@ -47,6 +47,7 @@ describe("skipWarning", () => {
       'permission denied to vacuum "pg_statistic", skipping it',
       'permission denied to analyze "pg_authid", skipping it',
       'skipping "notes" --- only table or database owner can vacuum it',
+      'skipping vacuum of "notes" --- lock not available',
     ])
       expect(skipWarning(["some other notice", w])).toBe(w);
     expect(skipWarning(verbose(0, 0))).toBeUndefined();
