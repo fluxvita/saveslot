@@ -102,6 +102,13 @@ const PLAN = {
 };
 
 let s: ReusableStore;
+const OWNER = {
+  name: "owner",
+  type: "text",
+  required: true,
+  description: "whose",
+  backfill: { const: "me" },
+};
 let scratch: ReusableStore;
 let minute = 0;
 const now = () => `2026-11-10T08:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
@@ -1439,6 +1446,446 @@ describe("a switch rebuilding tables", () => {
             .rows,
       );
       expect(ghostSources).toEqual([{ source_kind: "schema_const" }]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  /**
+   * Version 2 as the history leaves it: the budget gains a required `owner` with the constant "me"
+   * over the entity's whole existence; `extra` are further tables of the version (new ones).
+   * Returns the fields' IDs and the entity's `ver` read before the switch.
+   */
+  async function ownerSwitch(
+    h: Any,
+    id: string,
+    extra: unknown[] = [],
+    budget: Any = { ...BUDGET, fields: [...BUDGET.fields, OWNER] },
+  ) {
+    const before = (await rows("budget"))[0].ver as string;
+    const d = await draftFrom(1, [budget, ...extra]);
+    const t2 = d.compiled.tables.find((x: Any) => x.id === "t2");
+    const [amount, note, owner] = ["amount", "note", "owner"].map(
+      (x) => t2.fields.find((f: Any) => f.name === x)?.id,
+    );
+    const f = (a: string, n: string | null) => ({ [amount]: a, [note]: n, [owner]: "me" });
+    await migrate(d, 1, id, ["t2"], {
+      "tables/t2": check([
+        {
+          id: h.entity,
+          valid: { from: "2026-10-01", to: "2026-11-01" },
+          fields: f("100.25", null),
+        },
+        { id: h.entity, valid: { from: "2026-11-01", to: "2026-11-15" }, fields: f("90.5", null) },
+        { id: h.entity, valid: { from: "2026-11-15" }, fields: f("90.5", "tight") },
+      ]),
+      [`backfill/t2/${owner}/0`]: {
+        entity: h.entity,
+        valid: { from: "2026-10-01" },
+        deps: [{ event: h.b1.seq + 2, existence: 0 }],
+      },
+    });
+    return { amount, note, owner, before, compiled: d.compiled };
+  }
+  /** The `sources/<owner>/<k>` blocks of the `write.base` events of operation `op`. */
+  const sourcesOf = (op: number, field: string) =>
+    read(async (tx) =>
+      (
+        await tx.query<Any>(
+          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+           WHERE e.op = $1 AND e.type = 'write.base' AND c.path LIKE $2 ORDER BY c.seq, c.path`,
+          [op, `sources/${field}/%`],
+        )
+      ).rows.map((x: Any) => JSON.parse(x.body)),
+    );
+  const carriedOf = (op: number, field: string) =>
+    read(async (tx) =>
+      (
+        await tx.query<Any>(
+          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+           WHERE e.op = $1 AND e.type = 'write.base' AND c.path LIKE $2 ORDER BY c.seq, c.path`,
+          [op, `fields/${field}/%`],
+        )
+      ).rows.map((x: Any) => JSON.parse(x.body).carried ?? null),
+    );
+
+  it(
+    "undo of a schema switch's operation: undo_target, nothing written",
+    async () => {
+      const h = await history();
+      await ownerSwitch(h, `m_${"0".repeat(15)}7`);
+      const switchOp = await read(
+        async (tx) =>
+          (
+            await tx.query<Any>(
+              "SELECT coalesce(op, seq) AS op FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+            )
+          ).rows[0].op as number,
+      );
+      const ver = (await rows("budget"))[0].ver as string;
+      const e = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver,
+          revert: { undo: Number(switchOp) },
+        },
+        2,
+      ).catch((x: Any) => x);
+      expect({ code: e.code, reason: e.detail?.reason }).toEqual({
+        code: "invalid_argument",
+        reason: "undo_target",
+      });
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a ver from before the switch, written straight onto the constant's field: applied, no conflict",
+    async () => {
+      const h = await history();
+      const { before } = await ownerSwitch(h, `m_${"0".repeat(15)}8`);
+      const r = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver: before,
+          valid_from: "2026-12-01",
+          set: { owner: "you" },
+        },
+        2,
+      );
+      expect(r.ops[0].fields.owner[0].result).toBe("applied");
+      expect(r.pending ?? []).toEqual([]);
+      expect((await rows("budget")).map((x: Any) => [x.valid_from, x.values.owner])).toEqual([
+        ["2026-10-01", "me"],
+        ["2026-11-01", "me"],
+        ["2026-11-15", "me"],
+        ["2026-12-01", "you"],
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "two switches, then a judged write: the first's constant carried through the second",
+    async () => {
+      const h = await history();
+      const { compiled } = await ownerSwitch(h, `m_${"0".repeat(15)}9`);
+      // Version 3 drops the note: the budget rebuilt again, its owner kept.
+      const d3 = await draftFrom(2, [
+        {
+          ...BUDGET,
+          fields: [BUDGET.fields[0], (({ backfill: _, ...o }) => o)(OWNER)],
+          drop_fields: ["note"],
+        },
+      ]);
+      expect(compiled.sv).toBe(2);
+      const t3 = d3.compiled.tables.find((x: Any) => x.id === "t2");
+      const [a3, o3] = ["amount", "owner"].map((x) => t3.fields.find((f: Any) => f.name === x).id);
+      await migrate(d3, 2, `m_${"1".repeat(15)}0`, ["t2"], {
+        "tables/t2": check([
+          {
+            id: h.entity,
+            valid: { from: "2026-10-01", to: "2026-11-01" },
+            fields: { [a3]: "100.25", [o3]: "me" },
+          },
+          { id: h.entity, valid: { from: "2026-11-01" }, fields: { [a3]: "90.5", [o3]: "me" } },
+        ]),
+      });
+      const ver = (await rows("budget"))[0].ver as string;
+      const r = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver,
+          valid_from: "2026-12-01",
+          set: { amount: "80" },
+        },
+        3,
+      );
+      expect(r.ops[0].fields.amount[0].result).toBe("applied");
+      expect(
+        (await rows("budget")).map((x: Any) => [x.valid_from, x.values.amount, x.values.owner]),
+      ).toEqual([
+        ["2026-10-01", "100.25", "me"],
+        ["2026-11-01", "90.5", "me"],
+        ["2026-12-01", "80", "me"],
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "take_candidate after a switch: a required field filled from the merge base is the constant, written as schema_const",
+    async () => {
+      const h = await history();
+      const { owner } = await ownerSwitch(h, `m_${"1".repeat(15)}1`);
+      const ver = (await rows("budget"))[0].ver as string;
+      await w(
+        { table: "budget", intent: "revoke", entity: h.entity, ver, valid_from: "2026-12-01" },
+        2,
+      );
+      const b = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver,
+          valid_from: "2026-12-01",
+          valid_to: "2027-01-01",
+          set: { amount: "70" },
+        },
+        2,
+      );
+      const item = b.pending?.[0]?.id as string;
+      expect(item).toBeDefined();
+      const detail: Any = await pending(s.store, ctx(), { id: item });
+      const took: Any = await resolve(s.store, ctx(), {
+        id: item,
+        item_ver: detail.item_ver,
+        decision: "take_candidate",
+      } as never);
+      // The owner over [12-01, 01-01) comes back from the merge base, where the constant gives it.
+      expect(await sourcesOf(took.write.seq, owner)).toEqual([
+        [{ kind: "schema_const", sv: 2, field: owner }],
+      ]);
+      expect(await carriedOf(took.write.seq, owner)).toEqual([null]);
+      expect(
+        (await rows("budget")).map((x: Any) => [x.valid_from, x.valid_to, x.values.owner]),
+      ).toContainEqual(["2026-12-01", "2027-01-01", "me"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "take_previous after a switch: the field back to the constant, written as schema_const",
+    async () => {
+      const h = await history();
+      const { owner } = await ownerSwitch(h, `m_${"1".repeat(15)}2`);
+      const ver = (await rows("budget"))[0].ver as string;
+      await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver,
+          valid_from: "2026-12-01",
+          set: { owner: "x" },
+        },
+        2,
+      );
+      const y = await w(
+        {
+          table: "budget",
+          intent: "update",
+          entity: h.entity,
+          ver,
+          valid_from: "2026-12-01",
+          set: { owner: "y" },
+        },
+        2,
+      );
+      const item = y.pending?.[0]?.id as string;
+      expect(item).toBeDefined();
+      const detail: Any = await pending(s.store, ctx(), { id: item });
+      const took: Any = await resolve(s.store, ctx(), {
+        id: item,
+        item_ver: detail.item_ver,
+        decision: "take_previous",
+      } as never);
+      expect(await sourcesOf(took.write.seq, owner)).toEqual([
+        [{ kind: "schema_const", sv: 2, field: owner }],
+      ]);
+      expect((await rows("budget")).map((x: Any) => x.values.owner)).toEqual(["me", "me", "me"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a ref to an entity only a switch's constant keeps in existence: found (the reference check reads the constant)",
+    async () => {
+      const b1 = await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-01",
+        set: { amount: "1" },
+      });
+      const e = b1.ops[0].target.entity as string;
+      const LINKS = {
+        name: "links",
+        kind: "base",
+        description: "links to a budget",
+        time: { type: "none" },
+        fields: [
+          {
+            name: "to",
+            type: "ref",
+            required: true,
+            description: "which budget",
+            ref: { table: "budget", target: "entity" },
+          },
+        ],
+      };
+      const d = await draftFrom(1, [{ ...BUDGET, fields: [...BUDGET.fields, OWNER] }, LINKS]);
+      const t2 = d.compiled.tables.find((x: Any) => x.id === "t2");
+      const [amount, note, owner] = ["amount", "note", "owner"].map(
+        (x) => t2.fields.find((f: Any) => f.name === x).id,
+      );
+      const dep = [{ event: b1.seq + 2, existence: 0 }];
+      const f = (a: string | null) => ({ [amount]: a, [note]: null, [owner]: "me" });
+      // The fill recorded also over [11-01, 11-15), where the entity is not there (a deletion took
+      // that part away): that stretch exists with the owner only.
+      await migrate(d, 1, `m_${"1".repeat(15)}3`, ["t2"], {
+        "tables/t2": check([
+          { id: e, valid: { from: "2026-10-01", to: "2026-11-01" }, fields: f("1") },
+          { id: e, valid: { from: "2026-11-01", to: "2026-11-15" }, fields: f(null) },
+        ]),
+        [`backfill/t2/${owner}/0`]: {
+          entity: e,
+          valid: { from: "2026-10-01", to: "2026-11-01" },
+          deps: dep,
+        },
+        [`backfill/t2/${owner}/1`]: {
+          entity: e,
+          valid: { from: "2026-11-01", to: "2026-11-15" },
+          deps: dep,
+        },
+      });
+      // Its own stretch revoked: only the constant's keeps it in existence.
+      const ver = (await rows("budget"))[0].ver as string;
+      await w(
+        {
+          table: "budget",
+          intent: "revoke",
+          entity: e,
+          ver,
+          valid_from: "2026-10-01",
+          valid_to: "2026-11-01",
+        },
+        2,
+      );
+      expect((await rows("budget")).map((x: Any) => [x.valid_from, x.valid_to])).toEqual([
+        ["2026-11-01", "2026-11-15"],
+      ]);
+      const r = await w({ table: "links", intent: "insert", set: { to: e } }, 2);
+      expect(r.ops[0].fields.to.result).toBe("applied");
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a flagged duplicate across a unit change: a later write on the row written before keeps it matching",
+    async () => {
+      const h = await history();
+      const R2 = { ...RUNS_2, duplicate_keys: [["distance"]] };
+      const d = await draftFrom(1, [R2]);
+      const t1 = d.compiled.tables.find((x: Any) => x.id === "t1");
+      const id1 = (name: string) => t1.fields.find((f: Any) => f.name === name).id;
+      await migrate(d, 1, `m_${"1".repeat(15)}4`, ["t1"], {
+        "tables/t1": check([
+          {
+            id: h.run1,
+            fields: { [id1("distance")]: { value: "5123", unit: "m" }, [id1("shoe")]: null },
+          },
+        ]),
+      });
+      // 5.123 km is 5123 m: the new run matches the first one, converted.
+      const r3 = await w(
+        { table: "runs", intent: "insert", set: { distance: { value: "5123", unit: "m" } } },
+        2,
+      );
+      const flagged = (r3.pending ?? []).find((x: Any) => x.type === "flagged");
+      expect(flagged).toBeDefined();
+      const ver1 = (await rows("runs")).find((x: Any) => x.row === h.run1).ver as string;
+      await w({ table: "runs", intent: "update", row: h.run1, ver: ver1, set: { shoe: "old" } }, 2);
+      const after: Any = await pending(s.store, ctx(), { id: flagged.id });
+      expect(after.status ?? after.state).not.toBe("superseded");
+      expect(after.closed ?? false).toBe(false);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a constant on a field a later switch drops: the stretch it alone held still exists for judge, as for apply",
+    async () => {
+      const b1 = await w({
+        table: "plan",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-01",
+        set: { a: "a1" },
+      });
+      const e = b1.ops[0].target.entity as string;
+      const C = { ...TXT("c"), required: true, backfill: { const: "x" } };
+      // Version 2: `c` required with a constant, recorded also where the entity is not there
+      // (a deletion took that part away): [11-01, 11-15) exists with `c` only.
+      const d2 = await draftFrom(1, [{ ...PLAN, fields: [TXT("a"), TXT("b"), K(2), C] }]);
+      const t = d2.compiled.tables.find((x: Any) => x.name === "plan");
+      const [a, b, k, c] = ["a", "b", "k", "c"].map(
+        (x) => t.fields.find((f: Any) => f.name === x).id,
+      );
+      const dep = [{ event: b1.seq + 2, existence: 0 }];
+      await migrate(d2, 1, `m_${"1".repeat(15)}5`, [t.id], {
+        [`tables/${t.id}`]: check([
+          {
+            id: e,
+            valid: { from: "2026-10-01", to: "2026-11-01" },
+            fields: { [a]: "a1", [b]: null, [k]: null, [c]: "x" },
+          },
+          {
+            id: e,
+            valid: { from: "2026-11-01", to: "2026-11-15" },
+            fields: { [a]: null, [b]: null, [k]: null, [c]: "x" },
+          },
+        ]),
+        [`backfill/${t.id}/${c}/0`]: {
+          entity: e,
+          valid: { from: "2026-10-01", to: "2026-11-01" },
+          deps: dep,
+        },
+        [`backfill/${t.id}/${c}/1`]: {
+          entity: e,
+          valid: { from: "2026-11-01", to: "2026-11-15" },
+          deps: dep,
+        },
+      });
+      // Version 3 drops `c`: [11-01, 11-15) is held only by the constant of a dropped field.
+      const d3 = await draftFrom(2, [
+        { ...PLAN, fields: [TXT("a"), TXT("b"), K(2)], drop_fields: ["c"] },
+      ]);
+      await migrate(d3, 2, `m_${"1".repeat(15)}6`, [t.id], {
+        [`tables/${t.id}`]: check([
+          {
+            id: e,
+            valid: { from: "2026-10-01", to: "2026-11-01" },
+            fields: { [a]: "a1", [b]: null, [k]: null },
+          },
+          {
+            id: e,
+            valid: { from: "2026-11-01", to: "2026-11-15" },
+            fields: { [a]: null, [b]: null, [k]: null },
+          },
+        ]),
+      });
+      const r = await w(
+        {
+          table: "plan",
+          intent: "update",
+          entity: e,
+          ver: await planVer(),
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-10",
+          set: { a: "z" },
+        },
+        3,
+      );
+      expect(r.ops[0].fields.a[0].result).toBe("applied");
+      expect(r.ops[0].resolved?.a ?? {}).not.toHaveProperty("filled");
       await replaysTheSame();
     },
     T,
