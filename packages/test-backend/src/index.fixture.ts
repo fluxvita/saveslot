@@ -35,7 +35,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { setRecheckRecomputed, type TenantRef } from "@fluxvita/saveslot-kernel";
+import type { TenantRef } from "@fluxvita/saveslot-kernel";
+import { setRecheckRecomputed } from "@fluxvita/saveslot-kernel/testing";
 import {
   type Durability,
   PgliteBackend,

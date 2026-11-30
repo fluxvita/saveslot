@@ -73,6 +73,7 @@ import {
   rebuildRows,
   tableChecksum,
 } from "./rebuild.ts";
+import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
 import { constsOf, givesContent, rowItems } from "./row-items.ts";
 import {
   type MigrationInput,
@@ -685,18 +686,16 @@ async function readDerived(
     if (key.length !== (table.rule.scope.kind === "tenant" ? 0 : table.rule.scope.key.length)) {
       recomputed = { error: `a key of ${key.length} values` };
     } else {
-      // The live write's own recomputation of this partition, on this same state, when it is
-      // of this table, rule version and key; anything else is recomputed here.
-      const g = given?.get(partition);
-      const taken =
-        g !== undefined &&
-        g.table === tableId &&
-        g.rule === table.rule.id &&
-        g.ruleVersion === table.rule.version &&
-        g.key === canonicalize(key as unknown as JsonValue)
-          ? g
-          : undefined;
-      if (taken !== undefined && !recheckRecomputed) recomputed = { rows: taken.rows };
+      // The live write's own recomputation of this partition, on this same state, when it may be
+      // taken (./recomputed.ts); anything else is recomputed here.
+      const taken = takeRecomputed(
+        schema,
+        table,
+        given?.get(partition),
+        key as unknown as JsonValue,
+      );
+      if (taken !== undefined) countTaken();
+      if (taken !== undefined && !recheckRecomputed()) recomputed = { rows: taken.rows };
       else {
         // Only the evaluation (its query and decoding) failing on the data is the recomputation's
         // error; reading the derived table or its partitions above fails as it does.
@@ -1817,30 +1816,16 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
   }
 }
 
-/**
- * Applies events in order, in the caller's transaction. Stops at the first event it cannot apply
- * (throws {@link ApplyError}); the caller's transaction then rolls back.
- */
 /** What a caller of applyEvents may give besides the events. */
 export interface ApplyOptions {
   /**
    * The partitions the caller recomputed for the `write.derived` events among these, by partition
    * ID, on the state those events are applied on: only a live write's derived step gives them
    * (06-derived «刷新范围与写入准入»), right after computing its derived writes. Apply takes one
-   * in place of recomputing when its table, rule version and key are the event's.
+   * in place of recomputing when its table, rule, rule version and key are the event's and the rule
+   * reads no derived table (./recomputed.ts).
    */
   readonly recomputed?: ReadonlyMap<string, RecomputedPartition>;
-}
-
-/**
- * Whether apply recomputes a partition given in {@link ApplyOptions.recomputed} all the same, and
- * stops as inconsistent when the two differ. Off in the product; tests turn it on, so every live
- * write they make checks the partition taken against the one recomputed.
- */
-let recheckRecomputed = false;
-
-export function setRecheckRecomputed(on: boolean): void {
-  recheckRecomputed = on;
 }
 
 const sameRows = (
@@ -1850,6 +1835,10 @@ const sameRows = (
   "rows" in r &&
   canonicalize(given as unknown as JsonValue) === canonicalize(r.rows as unknown as JsonValue);
 
+/**
+ * Applies events in order, in the caller's transaction. Stops at the first event it cannot apply
+ * (throws {@link ApplyError}); the caller's transaction then rolls back.
+ */
 export async function applyEvents(
   tx: Tx,
   events: Iterable<ApplyEvent>,

@@ -8,6 +8,13 @@
 export { matchPath } from "@fluxvita/saveslot-contract-core";
 export { withConfirmations } from "./apply/confirmation.fixture.ts";
 export { startMigrationForTests } from "./apply/migration.fixture.ts";
+// Whether apply takes a live write's recomputed partitions: the recheck the test backend turns on,
+// how many it took, and the choice itself.
+export {
+  recomputedTaken,
+  setRecheckRecomputed,
+  takeRecomputed,
+} from "./apply/recomputed.ts";
 export * from "./apply/slot.fixture.ts";
 // The states of a target at a version position, and their comparison.
 // The block model of a row's deletions: each one's list of positions by 09 §3.5 rule 1, apart from
