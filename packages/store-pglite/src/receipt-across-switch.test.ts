@@ -8,10 +8,13 @@ import { createHash } from "node:crypto";
 import {
   appendOperation,
   applyEvents,
+  catalog,
   createOpsContext,
   createTenant,
   eventsOf,
+  pending,
   type ReadTx,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -125,9 +128,18 @@ async function switchTo2(
   run: string,
   metres: string,
   budget: { entity: string; stretches: { from: string; to?: string; amount: string }[] },
+  runsName = "runs",
 ) {
+  // A rename keeps the table and its fields by their IDs, as version 1 gave them.
+  let runs: Any = RUNS_2;
+  if (runsName !== "runs") {
+    const doc: Any = await catalog(s.store, ctx(), { level: "schema", slot: "home" } as never);
+    const v1 = doc.document.tables.find((x: Any) => x.name === "runs");
+    const distance = v1.fields.find((f: Any) => f.name === "distance");
+    runs = { ...v1, name: runsName, fields: [{ ...distance, unit: "m" }], drop_fields: ["note"] };
+  }
   await schemaDraft(s.store, ctx(), {
-    document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_2, BUDGET_2] },
+    document: { slot: "home", base_version: 1, timezone: "UTC", tables: [runs, BUDGET_2] },
   });
   const v2 = await read(async (tx) => {
     const r = await tx.query<{ draft_id: string; slot_id: string; body: string }>(
@@ -138,7 +150,7 @@ async function switchTo2(
     const x = r.rows[0] as { draft_id: string; slot_id: string; body: string };
     return { draft: x.draft_id, slot: x.slot_id, compiled: JSON.parse(x.body) as Any };
   });
-  const t = v2.compiled.tables.find((x: Any) => x.name === "runs");
+  const t = v2.compiled.tables.find((x: Any) => x.name === runsName);
   const distance = t.fields.find((f: Any) => f.name === "distance").id;
   const b = v2.compiled.tables.find((x: Any) => x.name === "budget");
   const amount = b.fields.find((f: Any) => f.name === "amount").id;
@@ -272,6 +284,120 @@ describe("a write sent again after a switch that rebuilt its table (04-contract 
         expect(again.seq).toBe(receipt.seq);
         expect(again.ops).toEqual(receipt.ops);
       }
+    },
+    T,
+  );
+
+  it(
+    "a resolve sent again is replayed the same way: the write it triggered as it was",
+    async () => {
+      const r: Any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a run" }],
+        idempotency_key: "k-run",
+        ops: [{ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } }],
+      });
+      const run = r.ops[0].target.row as string;
+      const b1: Any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "100.25 a month from October" }],
+        idempotency_key: "k-b1",
+        ops: [
+          {
+            table: "budget",
+            intent: "insert",
+            valid_from: "2026-10-01",
+            set: { amount: "100.25" },
+          },
+        ],
+      });
+      const entity = b1.ops[0].target.entity as string;
+      // Two writes on the same version of it, over the first half of November: the second waits.
+      for (const [k, amount] of [
+        ["a", "90.55"],
+        ["b", "80.55"],
+      ] as const) {
+        await write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: `${amount} for the first half of November` }],
+          idempotency_key: `k-b-${k}`,
+          ops: [
+            {
+              table: "budget",
+              intent: "update",
+              entity,
+              ver: b1.ops[0].ver,
+              valid_from: "2026-11-01",
+              valid_to: "2026-11-15",
+              set: { amount },
+            },
+          ],
+        });
+      }
+      const list: Any = await pending(s.store, ctx(), {} as never);
+      const item = list.items.find((i: Any) => i.target?.entity === entity);
+      const detail: Any = await pending(s.store, ctx(), { id: item.id } as never);
+      const params = {
+        id: item.id,
+        decision: "take_candidate",
+        item_ver: detail.item_ver,
+        idempotency_key: "k-resolve",
+      };
+      const first: Any = await resolve(s.store, ctx(), params as never);
+      expect(first.write).toBeDefined();
+      await switchTo2(run, "5000", {
+        entity,
+        stretches: [
+          { from: "2026-10-01", to: "2026-11-01", amount: "100.3" },
+          { from: "2026-11-01", to: "2026-11-15", amount: "80.6" },
+          { from: "2026-11-15", amount: "100.3" },
+        ],
+      });
+      const again: Any = await resolve(s.store, ctx(), params as never);
+      expect(again.replayed).toBe(true);
+      expect(again.write?.ops).toEqual(first.write.ops);
+    },
+    T,
+  );
+
+  it(
+    "renamed by the switch that rebuilt it: the replay keeps the names as written",
+    async () => {
+      const params = {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "ran 5.123 km" }],
+        idempotency_key: "k-renamed",
+        ops: [
+          { table: "runs", intent: "insert", set: { distance: { value: "5.123", unit: "km" } } },
+        ],
+      };
+      const first: Any = await write(s.store, ctx(), params);
+      const b1: Any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "100.25 a month" }],
+        idempotency_key: "k-b",
+        ops: [
+          {
+            table: "budget",
+            intent: "insert",
+            valid_from: "2026-10-01",
+            set: { amount: "100.25" },
+          },
+        ],
+      });
+      await switchTo2(
+        first.ops[0].target.row,
+        "5123",
+        {
+          entity: b1.ops[0].target.entity,
+          stretches: [{ from: "2026-10-01", amount: "100.3" }],
+        },
+        "trips",
+      );
+      const again: Any = await write(s.store, ctx(), params);
+      expect(again.replayed).toBe(true);
+      expect(again.ops).toEqual(first.ops);
+      expect(again.ops[0].target.table).toBe("home.runs");
     },
     T,
   );
