@@ -127,6 +127,8 @@ export interface AffectedSet {
 
 export interface DeletionPlan {
   readonly slot: string;
+  /** The slot's policy version now: the deletion's `ctx` and its items record it (09 §5.1). */
+  readonly policyVersion: number;
   readonly sources: readonly Seq[];
   readonly sourceIds: readonly string[];
   readonly bases: readonly BaseCitations[];
@@ -585,6 +587,7 @@ export async function planDeletionOf(
         listed,
         self,
         newId,
+        policyVersion: slotRow.policyVersion,
       }),
     );
   let n = 0;
@@ -605,6 +608,7 @@ export async function planDeletionOf(
   };
   return {
     slot,
+    policyVersion: slotRow.policyVersion,
     sources: seqs,
     sourceIds: [...(input.sourceIds ?? [])],
     bases,

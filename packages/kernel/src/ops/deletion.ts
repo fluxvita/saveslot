@@ -710,7 +710,12 @@ export async function appendDeletion(
   const listed = plan.rows.filter((r) => r.result.result.listed);
   const items = plan.itemEvents(d.newId);
   const blocks = {
-    ctx: { now: d.now, today: d.now.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+    ctx: {
+      now: d.now,
+      today: d.now.slice(0, 10),
+      ruleset_version: 1,
+      policy_version: plan.policyVersion,
+    },
     ...(d.head ?? {}),
     ...encodeDeletion({
       id: d.id,
