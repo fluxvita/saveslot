@@ -76,6 +76,9 @@ describe("purgeResidue on PGlite", () => {
 
       const { dir, marker, store } = await deletedMarker();
       expect(await store.purgeResidue(["notes"])).toEqual({ ok: true });
+      // Before close: closing checkpoints cleanly, which would hide a checkpoint the clean-up
+      // itself left out (a store stays open after one).
+      expect(filesWith(dir, marker)).toEqual([]);
       await store.close();
       expect(filesWith(dir, marker)).toEqual([]);
     },
