@@ -10,6 +10,8 @@ import {
   catalog,
   createOpsContext,
   createTenant,
+  ImportRejected,
+  importIntoStaging,
   KERNEL_TABLES,
   policyGet,
   policySet,
@@ -19,6 +21,7 @@ import {
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bodyOf, exportLinesOf, segmentOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -332,6 +335,53 @@ describe("the log replayed", () => {
       await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
       const at = await tail();
       expect((await replayed(async () => {}, at)).result).toBe("inconsistent");
+    },
+    T,
+  );
+});
+
+// An export holding a change of the policy goes into an empty storage through the import's own
+// reading of each line (the same parsing apply uses); a `v` that FORMAT_VERSIONS does not list for
+// the type is refused there.
+describe("export and import", () => {
+  async function imported(edit?: (h: Record<string, unknown>) => void) {
+    await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
+    const lines = await s.store.read((tx) => exportLinesOf(tx));
+    const last = lines.at(-1) as { h: Record<string, unknown> };
+    expect([last.h["type"], last.h["v"]]).toEqual(["slot.policy_set", 2]);
+    edit?.(last.h);
+    const staging = await openReusable("saveslot-policy-set-staging-");
+    try {
+      return await importIntoStaging({
+        staging: staging.store,
+        body: bodyOf(segmentOf(lines, { tenant: TENANT }), 999),
+      }).then(
+        () => "imported",
+        (e: unknown) => {
+          if (!(e instanceof ImportRejected)) throw e;
+          return { reason: e.reason, seq: e.seq };
+        },
+      );
+    } finally {
+      await staging.close();
+    }
+  }
+
+  it(
+    "a change of the policy (v = 2) is imported",
+    async () => {
+      expect(await imported()).toBe("imported");
+    },
+    T,
+  );
+
+  it(
+    "the same event at v = 3 is refused where the line is read",
+    async () => {
+      const r = await imported((h) => {
+        h["v"] = 3;
+      });
+      expect(r).toMatchObject({ seq: await tail() });
     },
     T,
   );
