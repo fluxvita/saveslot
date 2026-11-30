@@ -75,6 +75,7 @@ import {
   type TableShape,
   type Unit,
   unitEntries,
+  view,
 } from "../judge/index.ts";
 import { type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
 import {
@@ -1168,6 +1169,26 @@ const valuesOf = (key: Readonly<Record<FieldId, NormalizedField>>) =>
 const EXISTING_KEYS = 10;
 
 /**
+ * Whether the row or entity exists in the replay with every pending deletion taken out: its
+ * contributions read with the blocks pending deletions list, without the events of deletion and
+ * cancellation operations; the blocks deletions carried out cleared stay out (03-deletion
+ * «撤回与宽限期»: the deleted set without the pending deletions).
+ */
+async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolean> {
+  const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
+  const events = await rowEvents(tx, ctx.table, id, { includePendingDeletionBlocks: true });
+  const deletionOps = new Set(
+    (
+      await tx.query<{ seq: unknown }>(
+        "SELECT seq FROM events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')",
+      )
+    ).rows.map((r) => Number(r.seq)),
+  );
+  const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
+  return view(stateFromRecord(ctx.shape, decodeRecords(ctx, own)), [], true).exists;
+}
+
+/**
  * A row or entity as a request finds it: its state rebuilt from its events, and its open items
  * with what they hold (conflicts and proposals; a flagged item on it is judged again at the
  * request's end, ./flagged.ts).
@@ -1179,9 +1200,13 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   if ((await rowTable(tx, id)) !== ctx.table) {
-    // Removed whole by deletions still pending: every one touching its contributions, by operation
-    // (04-contract-types `not_found` `deletions`).
-    const blocked = (await readPendingTargets(tx)).on(ctx.table, id);
+    // Removed whole by deletions still pending: absent now, present with every pending deletion
+    // taken out; then every one touching its contributions, by operation (03-deletion «撤回与宽限期»,
+    // 04-contract-types `not_found` `deletions`). Otherwise the ordinary `not_found`: a pending
+    // deletion touching the row is not why it is gone.
+    const touched = (await readPendingTargets(tx)).on(ctx.table, id);
+    const blocked =
+      touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
     throw new WriteError("not_found", "no such row or entity", {
       reason: "row" in ctx.target ? "row" : "entity",
       param,
