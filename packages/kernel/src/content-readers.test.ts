@@ -252,7 +252,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "read/timeline.ts": { why: META, readers: { timelineInTx: 1 } },
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
-    "write/pipeline.ts": { why: META, readers: { definitionsAt: 1 } },
+    "write/pipeline.ts": { why: META, readers: { definitionsAt: 1, replayBeforeResolving: 1 } },
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { reasonOf: 1 } },
     "write/reads.ts": {

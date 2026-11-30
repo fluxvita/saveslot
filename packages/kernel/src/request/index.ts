@@ -26,6 +26,7 @@ export {
   checkSvCompatibility,
   normalizeWrite,
   type ResolveWriteSlotResult,
+  requestContent,
   resolveWriteSlot,
   type SlotTables,
 } from "./normalize.ts";

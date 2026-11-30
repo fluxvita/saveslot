@@ -1166,3 +1166,89 @@ describe("a table compiled as never written, written between the confirmation an
     T,
   );
 });
+
+describe("a request sent again across a switch that dropped its field: its first receipt", () => {
+  /** A write of a run with a note, as sent: with `key` as its idempotency key, or none. */
+  const sent = (key?: string, more: Record<string, unknown> = {}) => ({
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "an easy run" }],
+    ...(key !== undefined ? { idempotency_key: key } : {}),
+    ops: [
+      {
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "5", unit: "km" }, note: "easy" },
+        ...more,
+      },
+    ],
+  });
+  const dropNote = () => confirmed([{ ...RUNS, fields: [RUNS.fields[0]], drop_fields: ["note"] }]);
+  const firstOf = (r: Any) => {
+    const { replayed: _, ...rest } = r;
+    return rest;
+  };
+
+  it(
+    "with an idempotency key: replayed as it was, the dropped field named",
+    async () => {
+      const first: Any = await write(s.store, ctx(), sent("k-resend") as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), sent("k-resend") as never);
+      expect(again.replayed).toBe(true);
+      expect(firstOf(again)).toEqual(first);
+      expect(again.ops[0].fields.note).toEqual({ result: "applied", after: "easy" });
+    },
+    T,
+  );
+  it(
+    "by its request key alone (the same request as sent): replayed as it was",
+    async () => {
+      const first: Any = await write(s.store, ctx(), sent() as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), sent() as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+    },
+    T,
+  );
+  it(
+    "from a connection that cannot see the slot: refused as before, no receipt of the original",
+    async () => {
+      await write(s.store, ctx(), sent("k-hidden") as never);
+      await dropNote();
+      const blind = createOpsContext({
+        tenant: TENANT,
+        actor: USER,
+        trigger: null,
+        task: "w",
+        visibility: { kind: "scoped", slots: [] },
+        idempotency_window: 600_000,
+        idempotency_key_window: 86_400_000,
+        now: now(),
+        confirmation: null,
+      });
+      const r: Any = await write(s.store, blind, sent("k-hidden") as never).catch((e: Any) => ({
+        code: e.code,
+        reason: e.detail?.reason,
+      }));
+      expect(r.replayed).toBeUndefined();
+      expect(r.code).toBe("unknown_table");
+    },
+    T,
+  );
+  it(
+    "with premises and an idempotency key: replayed (an explicit key is the key by itself)",
+    async () => {
+      const other: Any = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "10", unit: "km" } },
+      });
+      const premises = [{ table: "runs", row: other.ops[0].target.row, ver: other.ops[0].ver }];
+      const first: Any = await write(s.store, ctx(), sent("k-premise", { premises }) as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), sent("k-premise", { premises }) as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+    },
+    T,
+  );
+});

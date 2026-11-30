@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // The write pipeline (docs/zh-CN/spec/02-architecture.md §4 L5 `write`;
 // 03-data-model/04-write-and-read.md «写入请求», «判定顺序», «一次写入的事件构成»), in the caller's
 // transaction:
@@ -48,6 +49,7 @@ import {
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, internalDetailOf } from "../apply/index.ts";
+import { slotVersions } from "../apply/shapes.ts";
 import { lastRead, type ReadBuffer } from "../audit/index.ts";
 import { sameValue } from "../delta/index.ts";
 import {
@@ -97,6 +99,7 @@ import {
   type NormalizedWrite,
   normalizeWrite,
   type RequestError,
+  requestContent,
   resolveWriteSlot,
   type Visibility,
   visibleTables,
@@ -1433,6 +1436,13 @@ async function writeIn(
   // table or field out of range is answered as one that does not exist, with the nearest names
   // and the candidates taken from what is visible only.
   const visible = await visibleSlotRows(tx, input.visibility);
+  // A request sent again: its first receipt, before the request is resolved against the current
+  // definition (04-write-and-read «重发时返回什么»), so that a request whose fields a schema switch
+  // dropped since still gets it.
+  if (nothing === undefined) {
+    const replay = await replayBeforeResolving(tx, input, visible);
+    if (replay !== undefined) return replay;
+  }
   // The request's version on each slot: its `sv` as given, else the caller's by fallback on that
   // slot (04-contract §2); names resolve by it (07 «旧名字还认多久»: the caller's names come from the
   // version it read). Taken before the request is normalized, from its parameters as sent; a
@@ -3204,4 +3214,75 @@ function inlineNotStored(
   return req.ops
     .filter((o) => ops.has(o.index) && (o.evidence?.length ?? 0) > 0)
     .map((o) => ({ op: o.index, evidence: (o.evidence ?? []).map((_, k) => k) }));
+}
+
+/**
+ * The first receipt of a request sent again, found before the request is resolved against the
+ * current definition (04-write-and-read «重发时返回什么»; 04-contract §14): its request key worked
+ * out from the request as sent (`requestContent`, as normalizing does; an explicit idempotency key
+ * by itself). Only when the original write's slot and every table it wrote are within what the
+ * caller can see (04-contract «名字只在可见范围内解析»): a caller that cannot see them gets no
+ * receipt of theirs, and goes on to be refused as before. Not for a request with premises and no
+ * explicit key: its key takes the versions its premises rest on (04-contract §14 «例外一»), which
+ * need its tables resolved; such a request is looked up after normalizing, as before.
+ */
+async function replayBeforeResolving(
+  tx: Tx,
+  input: WriteInput,
+  visible: readonly SeenSlot[],
+): Promise<WriteReceipt | undefined> {
+  if (!isObj(input.params)) return undefined;
+  const raw = input.params;
+  const ops = get(raw, "ops");
+  if (!Array.isArray(ops)) return undefined;
+  const given = get(raw, "idempotency_key");
+  const explicit = typeof given === "string" ? given : undefined;
+  if (explicit === undefined && ops.some((o) => isObj(o) && get(o, "premises") !== undefined))
+    return undefined;
+  const rawTask = get(raw, "task");
+  const task = typeof rawTask === "string" ? rawTask : input.task;
+  let content: string;
+  try {
+    content = requestContent(raw);
+  } catch {
+    return undefined;
+  }
+  const rk = requestKeyOf(
+    input.actor,
+    task ?? null,
+    explicit !== undefined
+      ? {
+          content,
+          idempotencyKey: explicit,
+          fingerprint: createHash("sha256").update(content, "utf8").digest("hex"),
+        }
+      : { content },
+  );
+  const found = await findWriteRequest(tx, rk, input.now, input.windows);
+  if (found === undefined) return undefined;
+  // The original write: its slot, the version it was sent at, the tables it wrote.
+  const head = await tx.query<{ slot: string | null; path: string; body: string | null }>(
+    `SELECT e.slot, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+     WHERE e.op = $1 AND e.type = 'write.head' AND (c.path = 'request' OR c.path LIKE 'ops/%/target')`,
+    [found.op],
+  );
+  const slotId = head.rows[0]?.slot ?? undefined;
+  const seen = visible.find((s) => s.slot === slotId);
+  if (seen === undefined) return undefined;
+  const tables = head.rows
+    .filter((x) => x.path !== "request" && x.body !== null)
+    .map((x) => (JSON.parse(x.body as string) as { table: string }).table);
+  if (!tables.every((t) => seen.tables.some((x) => x.id === t))) return undefined;
+  if (found.deletion !== undefined) return deletedReceipt(tx, found.op, found.deletion);
+  const request = head.rows.find((x) => x.path === "request")?.body;
+  const sv = request == null ? seen.sv : (JSON.parse(request) as { sv: number }).sv;
+  const then = (await slotVersions(tx, seen.slot)).find((v) => v.sv === sv)?.compiled;
+  const restores = await restoreHistory(tx);
+  return readReceipt(tx, found.op, {
+    compiled: then ?? seen.compiled,
+    slotName: seen.name,
+    restoreCount: restoreAt(restores, found.op).restoreCount,
+    replayed: true,
+    visible: (id) => seen.tables.some((t) => t.id === id),
+  });
 }
