@@ -52,10 +52,14 @@ const ctx = () =>
 // biome-ignore lint/suspicious/noExplicitAny: results as the kernel gives them
 type Any = any;
 
-/** Submits a version of `home` with these tables, confirming it when it waits. */
-async function version(base: number, tables: Record<string, unknown>[]): Promise<void> {
+/** Submits a version of `slot` (`home` by default) with these tables, confirming it when it waits. */
+async function version(
+  base: number | null,
+  tables: Record<string, unknown>[],
+  slot = "home",
+): Promise<void> {
   const d = (await schemaDraft(s.store, ctx(), {
-    document: { slot: "home", base_version: base, timezone: "UTC", tables },
+    document: { slot, base_version: base, timezone: "UTC", tables },
   } as never)) as Any;
   if (d.outcome === "applied") return;
   expect(d).toMatchObject({ outcome: "pending" });
@@ -78,6 +82,15 @@ const tags = (name: string) => ({
   fields: [{ ...TAGS.fields[0], id: "f1" }],
 });
 const renamed = (from: string, to: string) => [{ code: "renamed", from, to }];
+/** What a call threw, as the caller sees it. */
+async function refusal(f: () => Promise<unknown>): Promise<Any> {
+  try {
+    await f();
+  } catch (e) {
+    return { code: (e as Any).code, ...((e as Any).detail ?? {}) };
+  }
+  throw new Error("not refused");
+}
 
 beforeAll(async () => {
   s = await openReusable("saveslot-read-former-");
@@ -175,6 +188,71 @@ describe("a table renamed: its former name", () => {
         since: 0,
       } as never)) as Any;
       expect(h.warnings).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a former name two tables had, in two slots: ambiguous by the bare name, each by its own",
+    async () => {
+      await version(null, [NOTES], "work");
+      await version(1, [notes("purchases"), tags("tags")]);
+      // The work slot's table, renamed with the IDs its version gave it.
+      const doc = (await catalog(s.store, ctx(), {
+        level: "schema",
+        slot: "work",
+      } as never)) as Any;
+      await version(1, [{ ...doc.document.tables[0], name: "drafts" }], "work");
+      expect(
+        await refusal(() =>
+          catalog(s.store, ctx(), { level: "table", tables: ["notes"] } as never),
+        ),
+      ).toMatchObject({
+        code: "invalid_argument",
+        reason: "ambiguous_table",
+        candidates: ["home.purchases", "work.drafts"],
+      });
+      const r = (await query(s.store, ctx(), { table: "work.notes" } as never)) as Any;
+      expect(r.table).toBe("work.drafts");
+      expect(r.warnings).toEqual(renamed("work.notes", "work.drafts"));
+    },
+    T,
+  );
+
+  it(
+    "a former name two tables of one slot had, neither has it now: ambiguous",
+    async () => {
+      // notes (t1) to purchases; then tags (t2) to notes; then that to labels.
+      await version(1, [notes("purchases"), tags("tags")]);
+      await version(2, [notes("purchases"), tags("notes")]);
+      await version(3, [notes("purchases"), tags("labels")]);
+      expect(
+        await refusal(() => query(s.store, ctx(), { table: "home.notes" } as never)),
+      ).toMatchObject({
+        code: "invalid_argument",
+        reason: "ambiguous_table",
+        candidates: ["home.labels", "home.purchases"],
+      });
+    },
+    T,
+  );
+
+  it(
+    "by a bare name, renamed to a name another visible slot has too: the hint is qualified",
+    async () => {
+      await version(null, [{ ...TAGS, name: "items" }], "work");
+      await version(1, [notes("items"), tags("tags")]);
+      const r = (await catalog(s.store, ctx(), {
+        level: "table",
+        tables: ["notes"],
+      } as never)) as Any;
+      expect(r.warnings).toEqual(renamed("notes", "home.items"));
+      // Reading by the hint gives the same table.
+      const again = (await catalog(s.store, ctx(), {
+        level: "table",
+        tables: ["home.items"],
+      } as never)) as Any;
+      expect(again.tables).toEqual(r.tables);
     },
     T,
   );
