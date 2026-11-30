@@ -445,3 +445,281 @@ describe("changes: the existence entry, a revocation, an insert and an open end 
     T,
   );
 });
+
+/**
+ * The starts the revoke(s) of operation `op` on `entity` state themselves (`given` or `now` in
+ * the head's `ops/<i>/valid`), from blocks still kept: not cleared, and listed by no deletion
+ * still pending. Read off the content table, by identity and the stated date only.
+ */
+const revokeStarts = (op: number, entity: string): Promise<Set<string>> =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ body: string }>(
+      `SELECT v.body FROM events e
+       JOIN content t ON t.seq = e.seq AND t.path LIKE 'ops/%/target'
+       JOIN content v ON v.seq = e.seq AND v.path = replace(t.path, '/target', '/valid')
+       WHERE e.type = 'write.head' AND e.op = $1
+         AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'entity' = $2
+         AND v.body IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = v.seq AND p.path = v.path)`,
+      [op, entity],
+    );
+    const out = new Set<string>();
+    for (const x of r.rows) {
+      const from = (JSON.parse(x.body) as Any).from;
+      if ((from?.mode === "given" || from?.mode === "now") && typeof from.value === "string")
+        out.add(from.value);
+    }
+    return out;
+  });
+
+/**
+ * Every day a `changes` entry of `entity` in `r` gives is one `as_of` gives at the entry's
+ * operation or just before it: a day `as_of` leaves out would be removed content's. Accepted, as
+ * in delete-log.prop.test.ts:
+ * - `valid_to_inclusive`, not checked: it is `valid_to` less a day, and `valid_to` is;
+ * - on a revoke's entry, its start, where it is the very start that revoke states in a block still
+ *   kept and `as_of` does not list the stretch before it (marked `partially_deleted`).
+ */
+async function checkDays(r: Any, entity: string): Promise<void> {
+  const days = (rows: unknown) =>
+    new Set([...text(rows).matchAll(/"valid_(?:from|to)":"([0-9-]+)"/g)].map((m) => m[1]));
+  for (const e of r.changes as Any[]) {
+    if (e.target.entity !== entity) continue;
+    const at = await asOf(entity, e.seq).catch(() => ({ rows: [] }));
+    const before = await asOf(entity, e.seq - 1).catch(() => ({ rows: [] }));
+    const known = new Set([...days(at.rows), ...days(before.rows)]);
+    for (const [name, value] of Object.entries(e.fields as Record<string, Any>))
+      for (const p of Array.isArray(value) ? value : [])
+        for (const end of ["valid_from", "valid_to"] as const) {
+          const day = p.valid[end];
+          if (typeof day !== "string" || known.has(day)) continue;
+          const accepted =
+            e.intent === "revoke" &&
+            end === "valid_from" &&
+            at.partially_deleted === true &&
+            (await revokeStarts(e.seq, entity)).has(day);
+          expect({ seq: e.seq, field: name, end, day, accepted }).toEqual({
+            seq: e.seq,
+            field: name,
+            end,
+            day,
+            accepted: true,
+          });
+        }
+  }
+}
+/** `checkDays` on `changes` since the start; returns the result. */
+async function daysInAsOf(entity: string): Promise<Any> {
+  const r = await changesSince(0);
+  await checkDays(r, entity);
+  return r;
+}
+
+describe("changes gives no day as_of leaves out, at the entry's operation or the one before", () => {
+  it(
+    "a deleted write of only one field",
+    async () => {
+      const { entity, ver } = await base();
+      await w("DELETED note for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { note: "SECRET-note" },
+      });
+      await deleteSources("DELETED note for 11-10 to 11-20");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-11-10");
+      expect(daysOf(r.changes)).not.toContain("2026-11-20");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a deleted field next to a kept write of another field over the same dates",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED note for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { note: "SECRET-note" },
+      });
+      await w("3000 for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "3000" },
+      });
+      await deleteSources("DELETED note for 11-10 to 11-20");
+      const r = await daysInAsOf(entity);
+      // The kept write states both dates itself: they stay.
+      expect(daysOf(r.changes)).toContain("2026-11-10");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a kept revoke inside a deleted write",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED 4000 for november", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-12-01",
+        set: { amount: "SECRET-4000" },
+      });
+      await w("none for 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
+      await deleteSources("DELETED 4000 for november");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-12-01");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a deleted write over a kept revoke",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("none for 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
+      await w("DELETED 4000 for 11-05 to 11-25", {
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-25",
+        set: { amount: "SECRET-4000" },
+        acknowledge: ["overwrite"],
+      });
+      await deleteSources("DELETED 4000 for 11-05 to 11-25");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-11-05");
+      expect(daysOf(r.changes)).not.toContain("2026-11-25");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a deleted insert followed by a kept update",
+    async () => {
+      const a = await w("DELETED 5000 for 11-05 to 11-25", {
+        intent: "insert",
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-25",
+        set: { amount: "SECRET-5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      await w("3000 for 11-10 to 11-15", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-15",
+        set: { amount: "3000" },
+      });
+      await deleteSources("DELETED 5000 for 11-05 to 11-25");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-11-05");
+      expect(daysOf(r.changes)).not.toContain("2026-11-25");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a deleted default-end write followed by a kept write",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED 4000 from 11-10", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        set: { amount: "SECRET-4000" },
+      });
+      await w("3000 from 11-20", {
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-20",
+        set: { amount: "3000" },
+      });
+      await deleteSources("DELETED 4000 from 11-10");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-11-10");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a deleted two-field write cutting a kept one",
+    async () => {
+      const { entity, ver } = await base();
+      await w("DELETED 4000 and a note for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "SECRET-4000", note: "SECRET-note" },
+      });
+      await deleteSources("DELETED 4000 and a note for 11-10 to 11-20");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-11-10");
+      expect(daysOf(r.changes)).not.toContain("2026-11-20");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "the check itself: a removed write's end put on a kept revoke's start is refused",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED 4000 for november", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-12-01",
+        set: { amount: "SECRET-4000" },
+      });
+      const c = await w("none for 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
+      await deleteSources("DELETED 4000 for november");
+      const r = await daysInAsOf(entity);
+      // The revoke's entry, its start replaced by the removed write's end (12-01): `as_of` gives
+      // neither, the result is marked, the entry is a revoke's. Only the stated start tells it.
+      const forged = JSON.parse(text(r));
+      const entry = forged.changes.find((e: Any) => e.seq === c.seq);
+      const stretch = Object.values(entry.fields as Record<string, Any[]>)
+        .flat()
+        .find((p: Any) => p.valid.valid_from === "2026-11-10");
+      stretch.valid.valid_from = "2026-12-01";
+      await expect(checkDays(forged, entity)).rejects.toThrow();
+    },
+    T,
+  );
+});
