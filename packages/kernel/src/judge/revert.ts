@@ -389,13 +389,22 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
   const m = undoneOp(state, u.target);
   const targets = state.records.filter((x) => x.op === m);
   if (targets.length === 0) {
-    // A schema switch's operation (its constant backfill) is `undo_target` by the contract, but is
-    // not in the row's records, so it lands here: not reached in this version; to handle when
-    // schema changes come (P4).
     throw new JudgeError("invalid_argument", "not a write of this row", {
       reason: "not_this_target",
       param: "revert/undo",
     });
+  }
+  // A schema switch's operation: its constant backfill is in the row's records (`SwitchRecord`,
+  // write/switched.ts), but a migration is not a write to take back (04-contract `undo_target`).
+  if (targets.every((x) => x.kind === "schema_switch")) {
+    throw new JudgeError(
+      "invalid_argument",
+      "a schema switch is not a write to undo; submit a new schema draft instead",
+      {
+        reason: "undo_target",
+        param: "revert/undo",
+      },
+    );
   }
   // The first creation cannot be undone: revoke instead (04-write-and-read «第 n 次写入是什么»).
   const created = state.records.find((x) => x.kind === "write" && createdBy(state, x.event));
@@ -676,7 +685,7 @@ export function judgeTakePrevious(
  * constant itself is never a dependency (09 §3.5: a block whose interval comes from a fill copies
  * that `backfill/…` block's `deps`).
  */
-function withoutConstants(state: RowState, deps: readonly ItemRef[]): ItemRef[] {
+export function withoutConstants(state: RowState, deps: readonly ItemRef[]): ItemRef[] {
   const out: ItemRef[] = [];
   const seen = new Set<string>();
   const add = (d: ItemRef) => {
