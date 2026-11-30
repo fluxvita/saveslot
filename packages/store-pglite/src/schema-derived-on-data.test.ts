@@ -1,0 +1,350 @@
+// Derived tables added on a slot with data, or made from a base table never written
+// (03-data-model/06-derived.md «schema 切换时怎么填»; 09-event-format.md §4.5 «切换时的派生表»;
+// 04-contract «resolve» step 5): the switch fills them in its own operation, one `write.derived`
+// per group right after `schema.switched`, each with its `key`, `read_pos` the switch; a rule
+// failing on the data refuses the draft when submitted (`rule_sql_rejected`) and the confirmation
+// when confirmed (`draft_outdated`, `rule_eval_failed`), nothing logged. A base table written is
+// not made derived (`table_written`). Replayed into an empty storage, the log gives the same state.
+// Fictional names.
+
+import {
+  catalog,
+  createOpsContext,
+  createTenant,
+  query,
+  readTail,
+  reconcileLog,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"2".repeat(26)}`;
+
+const RUNS = {
+  name: "runs",
+  kind: "base",
+  description: "one row per run",
+  time: { type: "event", field: "date" },
+  fields: [
+    { name: "date", type: "date", required: true, description: "the day" },
+    { name: "km", type: "integer", description: "how far" },
+  ],
+};
+const PLANS = {
+  name: "plans",
+  kind: "base",
+  description: "planned distances",
+  time: { type: "none" },
+  fields: [{ name: "note", type: "text", description: "a note" }],
+};
+const daily = (name: string) => ({
+  name,
+  kind: "derived",
+  description: "distance by day",
+  rule: {
+    sql: "SELECT date AS d, sum(km) AS total FROM runs GROUP BY date",
+    time_dependency: "bucketed",
+  },
+  fields: [
+    { name: "d", description: "the day" },
+    { name: "total", description: "how far that day" },
+  ],
+});
+const whole = {
+  name: "overall",
+  kind: "derived",
+  description: "all runs",
+  rule: { sql: "SELECT sum(km) AS total FROM runs", time_dependency: "none" },
+  fields: [{ name: "total", description: "how far in all" }],
+};
+// A value whose square is past a 64-bit integer: a rule squaring it fails on the data (11
+// «求值不因数据出错»).
+const BIG = "9223372036854775000";
+const squared = (name: string) => ({
+  ...daily(name),
+  rule: {
+    sql: "SELECT date AS d, sum(km * km) AS total FROM runs GROUP BY date",
+    time_dependency: "bucketed",
+  },
+});
+
+let s: ReusableStore;
+/** An empty storage the log is replayed into (K12). */
+let scratch: ReusableStore;
+let minute = 0;
+const ctx = (task: string | null = null) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task,
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-06T04:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+async function answer(f: () => Promise<unknown>): Promise<Any> {
+  try {
+    return await f();
+  } catch (e) {
+    const x = e as { code?: string; detail?: Record<string, unknown> };
+    if (x.code === undefined) throw e;
+    return { code: x.code, ...(x.detail ?? {}) };
+  }
+}
+const rows = async (q: string, params: unknown[] = []) =>
+  (await s.store.read((tx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
+const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+const w = (params: unknown): Promise<Any> => write(s.store, ctx("w"), params);
+const draft = (document: unknown): Promise<Any> =>
+  answer(() => schemaDraft(s.store, ctx("schema"), { document }));
+const confirm = (d: Any): Promise<Any> =>
+  answer(() =>
+    resolve(s.store, ctx("schema"), {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    }),
+  );
+async function tableId(name: string): Promise<string> {
+  const c = (await catalog(s.store, ctx("schema"), { level: "schema", slot: "ledger" })) as Any;
+  return c.document.tables.find((t: Any) => t.name === name).id;
+}
+const run = (sv: number, date: string, km: string | number) =>
+  w({ sv, ops: [{ intent: "insert", table: "runs", set: { date, km } }] });
+const adding = (...tables: unknown[]) => ({
+  slot: "ledger",
+  base_version: 1,
+  timezone: "Asia/Shanghai",
+  tables,
+});
+/** The events after `seq`: type, the `op` they belong to, and the blocks named. */
+async function eventsAfter(seq: number) {
+  const out = await rows(
+    `SELECT e.seq, e.type, e.op, e.actor,
+            (SELECT c.body FROM content c WHERE c.seq = e.seq AND c.path = 'target') AS target,
+            (SELECT c.body FROM content c WHERE c.seq = e.seq AND c.path = 'key') AS key,
+            (SELECT c.body FROM content c WHERE c.seq = e.seq AND c.path = 'checksum') AS checksum
+     FROM events e WHERE e.seq > $1 ORDER BY e.seq`,
+    [seq],
+  );
+  return out.map((x) => ({
+    seq: Number(x["seq"]),
+    type: x["type"] as string,
+    op: Number(x["op"]),
+    actor: x["actor"] as string,
+    target: x["target"] === null ? undefined : JSON.parse(x["target"] as string),
+    key: x["key"] === null ? undefined : JSON.parse(x["key"] as string),
+    checksum: x["checksum"] !== null,
+  }));
+}
+const replayedClean = async () => {
+  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+  expect(r.mismatches).toEqual([]);
+  expect(r.mismatches_total).toBe(0);
+};
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-schema-derived-on-data-");
+  scratch = await openReusable("saveslot-schema-derived-on-data-scratch-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  await scratch.reset();
+  minute = 0;
+  await createTenant(s.store, ctx());
+  await draft({
+    slot: "ledger",
+    base_version: null,
+    timezone: "Asia/Shanghai",
+    tables: [RUNS, PLANS],
+  });
+}, T);
+
+describe("a derived table added on a slot with data", () => {
+  it(
+    "applies at once; the switch fills it, one write.derived per group with its key",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      await run(1, "2026-11-01", 3);
+      await run(1, "2026-11-02", 10);
+      const before = await tail();
+      const r = await draft(adding(daily("daily"), whole));
+      expect(r).toMatchObject({
+        outcome: "applied",
+        sv: 2,
+        changes: [{ change: "add_derived_table" }, { change: "add_derived_table" }],
+      });
+      const events = await eventsAfter(before);
+      expect(events.map((e) => e.type)).toEqual([
+        "schema.draft_submitted",
+        "schema.compiled",
+        "schema.confirmed",
+        "schema.switched",
+        "write.derived",
+        "write.derived",
+        "write.derived",
+      ]);
+      const switched = events[3] as (typeof events)[number];
+      const derived = events.slice(4);
+      // One operation: the switch's, by the submitting party; read as of the switch.
+      for (const e of derived) {
+        expect(e.op).toBe(before + 1);
+        expect(e.actor).toBe(USER);
+        expect(e.target).toMatchObject({ read_pos: switched.seq, emptied: false, rule_version: 1 });
+        expect(e.checksum).toBe(true);
+      }
+      // Each partition registered by its write; within a table by partition ID, tables in order.
+      const dailyId = await tableId("daily");
+      const overallId = await tableId("overall");
+      expect(derived.map((e) => e.target.table)).toEqual([dailyId, dailyId, overallId]);
+      const dailyKeys = derived.slice(0, 2);
+      expect(dailyKeys[0]?.target.partition < (dailyKeys[1]?.target.partition as string)).toBe(
+        true,
+      );
+      expect(
+        derived
+          .map((e) => e.key)
+          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+      ).toEqual([{ values: ["2026-11-01"] }, { values: ["2026-11-02"] }, { values: [] }]);
+
+      const read = await query(s.store, ctx("r"), { table: "daily" });
+      expect(read.rows.map((x: Any) => [x.values.d, x.values.total]).sort()).toEqual([
+        ["2026-11-01", "8"],
+        ["2026-11-02", "10"],
+      ]);
+      expect(
+        (await query(s.store, ctx("r"), { table: "overall" })).rows.map((x: Any) => x.values),
+      ).toEqual([{ total: "18" }]);
+
+      // Written afterwards: refreshed as any derived table, the partition reused without a key.
+      const after = await tail();
+      await run(2, "2026-11-02", 1);
+      const refresh = (await eventsAfter(after)).filter((e) => e.type === "write.derived");
+      const day2 = refresh.find((e) => e.target.table === dailyId);
+      expect(day2?.target.partition).toBe(
+        derived.find((e) => e.key?.values?.[0] === "2026-11-02")?.target.partition,
+      );
+      expect(day2?.key).toBeUndefined();
+      await replayedClean();
+    },
+    T,
+  );
+
+  it(
+    "on a slot with no rows: switched, nothing to fill",
+    async () => {
+      const before = await tail();
+      expect(await draft(adding(daily("daily")))).toMatchObject({ outcome: "applied", sv: 2 });
+      expect((await eventsAfter(before)).map((e) => e.type)).not.toContain("write.derived");
+      expect((await query(s.store, ctx("r"), { table: "daily" })).rows).toEqual([]);
+      await run(2, "2026-11-01", 4);
+      expect((await query(s.store, ctx("r"), { table: "daily" })).rows).toHaveLength(1);
+      await replayedClean();
+    },
+    T,
+  );
+
+  it(
+    "a rule failing on the data: the draft is refused at its rule, nothing logged",
+    async () => {
+      await run(1, "2026-11-01", BIG);
+      const before = await tail();
+      expect(await draft(adding(squared("daily")))).toEqual({
+        code: "validation_failed",
+        reason: "schema",
+        details: [{ path: "tables/0/rule/sql", code: "rule_sql_rejected", sql_reason: "runtime" }],
+      });
+      expect(await tail()).toBe(before);
+      expect(await rows("SELECT current_sv FROM slots")).toEqual([{ current_sv: 1 }]);
+    },
+    T,
+  );
+});
+
+describe("a base table made derived", () => {
+  const madeDerived = async (rule = daily) => ({ ...rule("plans"), id: await tableId("plans") });
+
+  it(
+    "never written: waits, and the confirmation fills it in the switch",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      const plans = await tableId("plans");
+      const d = await draft(adding(await madeDerived()));
+      expect(d).toMatchObject({
+        outcome: "pending",
+        changes: [{ change: "change_table_kind", class: "metadata", auto: false }],
+      });
+      const before = await tail();
+      expect(await confirm(d)).toMatchObject({ status: "resolved" });
+      const events = await eventsAfter(before);
+      expect(events.map((e) => e.type)).toEqual([
+        "item.resolved",
+        "schema.confirmed",
+        "schema.switched",
+        "write.derived",
+      ]);
+      expect(events[3]).toMatchObject({
+        op: before + 1,
+        target: { table: plans, read_pos: before + 3 },
+        key: { values: ["2026-11-01"] },
+      });
+      expect(
+        (await query(s.store, ctx("r"), { table: "plans" })).rows.map((x: Any) => x.values),
+      ).toEqual([{ d: "2026-11-01", total: "5" }]);
+      // A derived table now: not written to.
+      expect(
+        await answer(() =>
+          w({ sv: 2, ops: [{ intent: "insert", table: "plans", set: { d: "2026-11-03" } }] }),
+        ),
+      ).toMatchObject({ code: "derived_readonly" });
+      await replayedClean();
+    },
+    T,
+  );
+
+  it(
+    "its rule failing on data written while it waits: draft_outdated, rule_eval_failed, nothing logged",
+    async () => {
+      const d = await draft(adding(await madeDerived(squared)));
+      expect(d).toMatchObject({ outcome: "pending" });
+      await run(1, "2026-11-01", BIG);
+      const before = await tail();
+      expect(await confirm(d)).toMatchObject({
+        code: "draft_outdated",
+        reason: "rule_eval_failed",
+        current_sv: 1,
+      });
+      expect(await tail()).toBe(before);
+      expect(await rows("SELECT state FROM pending_items WHERE id = $1", [d.item.id])).toEqual([
+        { state: "open" },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "written: not in this version (table_written)",
+    async () => {
+      await w({ sv: 1, ops: [{ intent: "insert", table: "plans", set: { note: "x" } }] });
+      expect(await draft(adding(await madeDerived()))).toMatchObject({
+        code: "not_in_this_version",
+        reason: "table_written",
+        param: "tables/0/kind",
+      });
+    },
+    T,
+  );
+});

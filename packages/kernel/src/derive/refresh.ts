@@ -334,6 +334,99 @@ async function refreshTable(
 }
 
 /**
+ * The derived tables a switch fills (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»):
+ * the stored ones of the version switched to whose rule (ID and version) the version switched from
+ * does not have, in the order their writes are appended. This version's rules read base tables
+ * only, so dependency order is the schema's.
+ */
+export function filledBySwitch(from: CompiledSchema, to: CompiledSchema): CompiledDerivedTable[] {
+  const had = new Set(
+    from.tables.flatMap((t) => (t.kind === "derived" ? [`${t.rule.id}@${t.rule.version}`] : [])),
+  );
+  return to.tables.filter(
+    (t): t is CompiledDerivedTable =>
+      t.kind === "derived" && !computedAtRead(t) && !had.has(`${t.rule.id}@${t.rule.version}`),
+  );
+}
+
+export interface FillWritesInput {
+  readonly query: Query;
+  /** The compiled definition switched to. */
+  readonly schema: CompiledSchema;
+  /** The derived tables to fill (filledBySwitch), in order. */
+  readonly tables: readonly CompiledDerivedTable[];
+  readonly newPartitionId: () => PartitionId;
+  /** The `seq` of the `schema.switched` (09 §4.5: the `read_pos` of a switch's derived writes). */
+  readonly readPos: Seq;
+}
+
+/**
+ * The derived writes with which a switch fills derived tables new in it (09 §4.5): each table's
+ * rule evaluated whole on the current base data, one write per group that has a row, each
+ * registering its partition with a `key` block (every partition is new: a table new in the version,
+ * or a base table never written now derived, has none registered). New partitions get their IDs
+ * in the order of their keys' text, as a refresh gives them; within a table, writes by partition
+ * ID. A rule failing on the data throws RuleEvaluationError (the caller's to report). Run before
+ * the switch is applied: the base tables it reads are the ones the switch keeps.
+ */
+export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]> {
+  const out: DerivedWrite[] = [];
+  for (const t of input.tables) {
+    const e = evaluateRule(input.schema, t.id);
+    const rows = await evaluating(async () => {
+      const decoded = [];
+      for (const r of (await input.query(e.all.sql, e.all.params)).rows) {
+        const d = e.decode(r);
+        if (d !== undefined) decoded.push(d);
+      }
+      return decoded;
+    });
+    const byKey = new Map<
+      string,
+      { key: readonly FieldValue[]; values: Record<FieldId, FieldValue> }
+    >();
+    for (const d of rows) {
+      const k = keyText(d.key);
+      if (byKey.has(k)) throw new Error(`derived rule ${t.rule.id}: two rows with one key`);
+      byKey.set(k, { key: d.key, values: { ...d.values } });
+    }
+    const reads = [...new Set(t.rule.depends_on.map((d) => d.table))]
+      .sort()
+      .map((table) => ({ table }));
+    const writes: DerivedWrite[] = [];
+    for (const [, c] of [...byKey].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      writes.push({
+        target: {
+          table: t.id,
+          rule: t.rule.id,
+          rule_version: t.rule.version,
+          partition: input.newPartitionId(),
+          read_pos: input.readPos,
+          reads,
+          emptied: false,
+        },
+        key: { values: c.key },
+        checksum: { checksum: rowChecksum(c.values) as ChecksumBlock["checksum"] },
+        groupKey: c.key,
+        changes: t.fields
+          .map((f) => ({ field: f.id, before: null, after: c.values[f.id] ?? null }))
+          .filter((x) => !sameValue(x.before, x.after)),
+      });
+    }
+    out.push(
+      ...writes.sort((a, b) =>
+        a.target.partition < b.target.partition
+          ? -1
+          : a.target.partition > b.target.partition
+            ? 1
+            : 0,
+      ),
+    );
+  }
+  return out;
+}
+
+/**
  * The derived writes after this operation's base changes, in the order they are appended: derived
  * tables in dependency order (this version's rules read base tables only, so in the schema's
  * order), each rule's by partition ID. A table computed when read has none. A rule is recomputed once however many of its tables

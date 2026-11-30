@@ -470,8 +470,9 @@ function physicalShape(t: CompiledTable): string {
  * their physical tables; a table it drops stays as a retired table.
  *
  * Only that: what else a switch could bring stops, never skipped (an empty or stale table would
- * leave the state silently behind the log). Not implemented: a new derived table (built empty,
- * while its sources have rows), a kept derived table whose rule changed (not evaluated again), a
+ * leave the state silently behind the log). A derived table new in the version (or a base table
+ * never written made derived) gets its physical table empty, filled by the switch's `write.derived`
+ * (09 §4.5). Not implemented: a kept derived table whose rule changed (not evaluated again), a
  * time zone other than the earlier version's (nothing here recomputes the dates and derived
  * tables that depend on it). Inconsistent: a table kept from an earlier version that the earlier
  * version does not have, or has with other physical tables or field columns; a table of the earlier
@@ -518,21 +519,22 @@ function planSwitchFrom(
   )
     throw inconsistent(`slot ${String(slot)} renamed to ${c.name}, the name of another slot`);
   const { base: built, derived } = admit(seq, c);
-  const [newDerived] = derived;
-  if (newDerived !== undefined)
-    throw notYet(`a switch adding derived table ${newDerived.id} (built from its sources)`);
   // A table of the earlier version with a physical table of this one, not rebuilt from the log:
-  // restructured while never written (08 «物理做法»). Its new physical table is built empty, as a
-  // new table's; it keeps its counts row; the earlier one is retired with the version. Whether it
-  // was never written is judged when compiling and confirming, not here.
+  // restructured while never written (08 «物理做法»), a base table made derived included (07
+  // «从未被写入的表上改结构»). Its new physical table is built empty, as a new table's; it keeps its
+  // counts row; the earlier one is retired with the version. Whether it was never written is judged
+  // when compiling and confirming, not here. A derived table built in this version is filled by the
+  // switch's `write.derived` that follow (09 §4.5), applied as any.
   const recreated = new Set<string>();
-  for (const x of built) {
+  for (const x of [...built, ...derived]) {
     if (!s.tables.has(x.id)) continue;
     if (!prev.tables.some((y) => y.id === x.id && y.kind === "base"))
       throw inconsistent(`table ${x.id} already exists`);
     recreated.add(x.id);
   }
-  const isNew = new Set(built.filter((x) => !recreated.has(x.id)).map((x) => x.id));
+  const isNew = new Set(
+    [...built, ...derived].filter((x) => !recreated.has(x.id)).map((x) => x.id),
+  );
   // The tables kept: as the earlier version has them, physically.
   for (const x of c.tables) {
     if (isNew.has(x.id) || recreated.has(x.id)) continue;

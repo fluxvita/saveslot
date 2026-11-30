@@ -3,12 +3,18 @@
 
 import { createHash } from "node:crypto";
 import type {
+  CompiledDerivedTable,
   CompiledSchema,
   DraftId,
   KernelErrorCode,
   KernelErrorDetail,
   KernelErrorReason,
+  PartitionId,
+  Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { filledBySwitch, fillWrites } from "../derive/index.ts";
+import type { NewEvent } from "../log/index.ts";
+import { RuleEvaluationError } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { randomCrockford } from "./ids.ts";
 
@@ -140,4 +146,56 @@ export function tablesToBuild(
       return was !== undefined && was.physical.table !== t.physical.table && written.has(t.id);
     })
     .map((t) => t.id);
+}
+
+/** A rule of a derived table a switch fills failed on the data (RuleEvaluationError). */
+export class FillFailed extends Error {
+  override readonly name = "FillFailed";
+  readonly table: CompiledDerivedTable;
+  constructor(table: CompiledDerivedTable) {
+    super(`derived table ${table.id}: its rule failed on the data`);
+    this.table = table;
+  }
+}
+
+/**
+ * The `write.derived` events with which a switch from `from` to `to` fills derived tables
+ * (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»): appended right after the
+ * `schema.switched` whose `seq` is `switchedSeq`, in the same operation. Computed before anything is
+ * appended, on the base data as it is (the switch keeps the base tables they read). Throws
+ * FillFailed when a rule fails on the data: the caller's to report.
+ */
+export async function switchFill(
+  tx: ReadTx,
+  from: CompiledSchema,
+  to: CompiledSchema,
+  switchedSeq: number,
+): Promise<NewEvent[]> {
+  const out: NewEvent[] = [];
+  for (const t of filledBySwitch(from, to)) {
+    let writes: Awaited<ReturnType<typeof fillWrites>>;
+    try {
+      writes = await fillWrites({
+        query: async (sql, params) => tx.query<Record<string, unknown>>(sql, params as never),
+        schema: to,
+        tables: [t],
+        newPartitionId: () => `p_${randomCrockford(16)}` as PartitionId,
+        readPos: switchedSeq as Seq,
+      });
+    } catch (e) {
+      if (e instanceof RuleEvaluationError) throw new FillFailed(t);
+      throw e;
+    }
+    for (const w of writes)
+      out.push({
+        type: "write.derived",
+        slot: to.slot,
+        blocks: {
+          target: w.target as never,
+          ...(w.key !== undefined ? { key: w.key as never } : {}),
+          ...(w.checksum !== undefined ? { checksum: w.checksum as never } : {}),
+        },
+      });
+  }
+  return out;
 }

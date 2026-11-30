@@ -1207,7 +1207,7 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
     });
     const sw = () => switched();
 
-    it("stops on a new derived table: built empty while its sources have rows", () => {
+    it("builds a new derived table empty, for the switch's derived writes to fill (09 §4.5)", () => {
       const v1 = {
         ...withRule,
         tables: withRule.tables.filter((t) => t.kind === "base"),
@@ -1215,9 +1215,14 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
       const v2 = next(withRule);
       const t9 = v2.tables.find((t) => t.id === "t9") as unknown as { physical: object };
       t9.physical = { table: "d_t9_v2" };
-      expect(reason(sw(), inputs(v2, { from: v1 }))).toBe(
-        "not_implemented: a switch adding derived table t9 (built from its sources) is not applied yet",
+      const changes = planEvent(sw(), inputs(v2, { from: v1 })) ?? [];
+      const ddl = changes.find((c) => c.kind === "ddl") as { sql: string };
+      expect(ddl.sql).toContain('CREATE TABLE "d_t9_v2"');
+      expect(changes.filter((c) => c.kind === "catalog_insert").map((c) => c.table_id)).toContain(
+        "t9",
       );
+      // A derived table has no counts row.
+      expect(changes.filter((c) => c.kind === "counts_init")).toEqual([]);
     });
 
     it("keeps a derived table as it was; stops on its rule changed", () => {

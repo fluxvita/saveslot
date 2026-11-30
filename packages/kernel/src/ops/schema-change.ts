@@ -6,8 +6,9 @@
 //
 // One operation (§4.5): `schema.draft_submitted`; when the slot has a draft still awaiting
 // confirmation, `schema.superseded` with that draft's item's `item.superseded` (`draft_replaced`);
-// `schema.compiled`; then, applied at once, `schema.confirmed` (`auto`) and `schema.switched` (no
-// table rebuilt), else `item.created` (`schema_change`). An automatic change never drops a field,
+// `schema.compiled`; then, applied at once, `schema.confirmed` (`auto`), `schema.switched` (no
+// table rebuilt) and the `write.derived` filling the derived tables new in the version (§4.5,
+// ./schema-common.ts `switchFill`), else `item.created` (`schema_change`). An automatic change never drops a field,
 // so the switch here never brings a `premise.changed` (§5.10).
 //
 // Before anything is logged: a constraint tightened without a `backfill` is counted on the current
@@ -50,11 +51,14 @@ import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { tightenViolations } from "./schema-checks.ts";
 import {
+  FillFailed,
   invalid,
+  isObject,
   newDraftId,
   numbering,
   type SchemaChange,
   SchemaDraftError,
+  switchFill,
   tablesToBuild,
   writtenTables,
 } from "./schema-common.ts";
@@ -263,7 +267,8 @@ export async function draftChangeInTx(
       fieldNames.set(t.id, [...(fieldNames.get(t.id) ?? []), ...t.fields.map((f) => f.name)]);
     }
   }
-  const { existingSlotNames, nextTableNumber, nextFieldNumber } = await numbering(tx);
+  const { existingSlotNames, nextTableNumber, nextFieldNumber, nextRuleNumber } =
+    await numbering(tx);
   const written = await writtenTables(
     tx,
     current.tables.map((t) => t.id),
@@ -275,6 +280,7 @@ export async function draftChangeInTx(
     existingSlotNames,
     nextTableNumber,
     nextFieldNumber,
+    nextRuleNumber,
     // A constant `backfill` normalized as a write normalizes a value of the field as it will be.
     constValue: (f, raw, path) => {
       if (raw === null) return { detail: { path, code: "required_missing" } };
@@ -386,6 +392,29 @@ export async function draftChangeInTx(
   const draft = newDraftId();
   const item = newItemId();
   const next = ((await readTail(tx))?.seq ?? 0) + 1;
+  // The derived tables the switch fills, evaluated on the data as it is (06 «schema 切换时怎么填»):
+  // a rule failing on it is the draft's (`rule_sql_rejected`, `runtime`), whether the draft applies
+  // now or waits; applied now, these are the switch's derived writes, right after `schema.switched`.
+  const switchedSeq = next + (older !== undefined ? 2 : 0) + 3;
+  let fill: NewEvent[];
+  try {
+    fill = await switchFill(tx, current, result.compiled, switchedSeq);
+  } catch (e) {
+    if (!(e instanceof FillFailed)) throw e;
+    const tables = Array.isArray(document["tables"]) ? (document["tables"] as unknown[]) : [];
+    const i = tables.findIndex(
+      (x) =>
+        isObject(x) &&
+        (x["id"] === e.table.id ||
+          (x["id"] === undefined &&
+            typeof x["name"] === "string" &&
+            fold(x["name"]) === fold(e.table.name))),
+    );
+    throw new SchemaDraftError("validation_failed", "the document does not compile", {
+      reason: "schema",
+      details: [{ path: `tables/${i}/rule/sql`, code: "rule_sql_rejected", sql_reason: "runtime" }],
+    });
+  }
   const events: NewEvent[] = [
     {
       type: "schema.draft_submitted",
@@ -454,6 +483,7 @@ export async function draftChangeInTx(
           },
         },
       },
+      ...fill,
     );
   else
     events.push({
