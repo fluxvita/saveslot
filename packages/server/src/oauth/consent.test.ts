@@ -5,6 +5,7 @@
 // the token endpoint turns into a working credential. The identity provider is the test's own,
 // signing in by a cookie. Fictional IDs, names and clients.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,7 +23,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 
-import { redirectSource } from "./consent.ts";
+import { PAGE_SCRIPT, redirectSource } from "./consent.ts";
 import { handleOAuth } from "./routes.ts";
 
 const T = 120_000;
@@ -180,7 +181,7 @@ async function shown(r: Response) {
 
 /** The pages' policy; `formSource`, where the consent page's forms may go besides this service. */
 const csp = (formSource?: string) =>
-  `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'${formSource === undefined ? "" : ` ${formSource}`}; frame-ancestors 'none'; base-uri 'none'`;
+  `default-src 'none'; script-src 'sha256-${createHash("sha256").update(PAGE_SCRIPT).digest("base64")}'; style-src 'unsafe-inline'; img-src data:; form-action 'self'${formSource === undefined ? "" : ` ${formSource}`}; frame-ancestors 'none'; base-uri 'none'`;
 
 /** Headers of a page; its forms go to this service only unless `formSource` is given. */
 function expectPageHeaders(r: Response, formSource?: string) {
@@ -428,22 +429,68 @@ describe("the answer", () => {
     "a form token is good once, and only for the sign-in it was shown to",
     async () => {
       const q = query();
+      const codes = async () =>
+        (await bed.control.read((tx) => tx.query("SELECT 1 FROM oauth_codes"))).rows.length;
       const a = await shown(await get(q, "s-user"));
-      // Another sign-in of the same user: refused, and the token is used up.
-      expect((await post(q, "s-user-2", allow(a.token))).status).toBe(403);
-      expect((await post(q, "s-user", allow(a.token))).status).toBe(403);
+      // Another sign-in of the same user: the page again, nothing issued, and the token is used up.
+      const before = await codes();
+      expect((await post(q, "s-user-2", allow(a.token))).status).toBe(400);
+      expect((await post(q, "s-user", allow(a.token))).status).toBe(400);
+      expect(await codes()).toBe(before);
       const b = await shown(await get(q, "s-user"));
       const sent = await post(q, "s-user", allow(b.token));
       expect(sent.status).toBe(302);
       // The redirect to the client carries the code: no referrer goes with it.
       expect(sent.headers.get("referrer-policy")).toBe("no-referrer");
+      // Sent a second time (a second tap): the page again, with a new token that answers.
       const again = await post(q, "s-user", allow(b.token));
-      expect(again.status).toBe(403);
-      expectPageHeaders(again);
-      expect((await post(q, "s-user", allow("not-a-token"))).status).toBe(403);
+      expect(again.status).toBe(400);
+      expectPageHeaders(again, "https://client.example");
+      const c = await shown(again);
+      expect(c.html).toContain("This page expired. Confirm again.");
+      expect(c.token).not.toBe(b.token);
+      expect((await post(q, "s-user", allow(c.token))).status).toBe(302);
+      expect((await post(q, "s-user", allow("not-a-token"))).status).toBe(400);
+      // No token, or two: refused.
       expect((await post(q, "s-user", "decision=allow&scope=saveslot.read&name=x")).status).toBe(
         403,
       );
+      const d = await shown(await get(q, "s-user"));
+      const twice = `form_token=${encodeURIComponent(d.token)}&${allow(d.token)}`;
+      expect((await post(q, "s-user", twice)).status).toBe(403);
+    },
+    T,
+  );
+
+  it(
+    "the page shown again for a used form has its defaults, not what that form held",
+    async () => {
+      const q = query({ scope: "saveslot.read saveslot.write saveslot.schema saveslot.delete" });
+      const r = await post(
+        q,
+        "s-user",
+        "form_token=not-a-token&decision=allow&scope=saveslot.read&scope=saveslot.schema&scope=saveslot.delete&name=Chosen",
+      );
+      expect(r.status).toBe(400);
+      const { html, name } = await shown(r);
+      expect(html).toContain('name="scope" value="saveslot.write" checked');
+      expect(html).toContain('name="scope" value="saveslot.schema">');
+      expect(html).toContain('name="scope" value="saveslot.delete">');
+      expect(html.match(/ checked/g)).toHaveLength(2);
+      expect(name).not.toBe("Chosen");
+      // The name is not the problem: its field stays folded.
+      expect(html).toContain("<details><summary>");
+    },
+    T,
+  );
+
+  it(
+    "answered once: the form is not filled back in by the browser, and is marked sent at the first submit",
+    async () => {
+      const { html } = await shown(await get(query(), "s-user"));
+      expect(html).toMatch(/<form method="post" action="[^"]+" autocomplete="off">/);
+      expect(html).toContain('value="allow" data-busy="Authorizing…">Authorize</button>');
+      expect(html).toContain(`<script>${PAGE_SCRIPT}</script>`);
     },
     T,
   );
@@ -459,8 +506,8 @@ describe("the answer", () => {
         scope: "saveslot.read saveslot.write",
         code_challenge: "A".repeat(43),
       });
-      expect((await post(other, "s-user", allow(a.token))).status).toBe(403);
-      expect((await post(readOnly, "s-user", allow(a.token))).status).toBe(403);
+      expect((await post(other, "s-user", allow(a.token))).status).toBe(400);
+      expect((await post(readOnly, "s-user", allow(a.token))).status).toBe(400);
     },
     T,
   );

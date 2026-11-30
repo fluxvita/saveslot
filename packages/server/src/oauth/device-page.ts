@@ -171,13 +171,13 @@ function verifyPage(
     parts.push(`<p class="note bad" role="alert">${escapeHtml(o.problem)}</p>`);
   }
   parts.push(
-    `<form method="post" action="${DEVICE_VERIFY_PATH}">`,
+    `<form method="post" action="${DEVICE_VERIFY_PATH}" autocomplete="off">`,
     `<input type="hidden" name="form_token" value="${escapeHtml(o.form)}">`,
     `<label class="field">${escapeHtml(t.device.codeLabel)}<input type="text" name="user_code" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" required value="${escapeHtml(o.code)}" aria-describedby="code-hint"></label>`,
     `<p class="fine" id="code-hint">${escapeHtml(t.device.codeHint)}</p>`,
     `<p class="fine">${escapeHtml(t.signedInAs(o.userName))}</p>`,
     '<div class="actions">',
-    `<button type="submit" class="primary" name="decision" value="approve">${escapeHtml(t.device.approve)}</button>`,
+    `<button type="submit" class="primary" name="decision" value="approve" data-busy="${escapeHtml(t.device.approving)}">${escapeHtml(t.device.approve)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.device.deny)}</button>`,
     "</div></form>",
   );
@@ -252,13 +252,15 @@ export async function handleDeviceVerify(
 
   // POST: the form token first, then the decision, then the code.
   const token = form?.getAll("form_token");
+  if (form === undefined || token === undefined || token.length !== 1) {
+    return errorPage(res, t, 403, t.errors.form);
+  }
   if (
-    form === undefined ||
-    token === undefined ||
-    token.length !== 1 ||
     !(await ctx.deps.store.useForm(tokenHash(token[0] as string), formBinding(who.session), now))
   ) {
-    return errorPage(res, t, 403, t.errors.form);
+    // Expired, already used (a second tap), or of another sign-in: nothing is done, and the form is
+    // shown again with a new token, empty, not with what that form held.
+    return show(400, "", t.errors.formAgain);
   }
   const decision = form.getAll("decision");
   const typed = form.getAll("user_code");
