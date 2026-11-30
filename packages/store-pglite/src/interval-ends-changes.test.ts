@@ -722,4 +722,87 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     },
     T,
   );
+  it(
+    "a revoke of the whole entity over a deleted insert: its start, the insert's, is not given",
+    async () => {
+      const a = await w("DELETED 5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "SECRET-5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      await w("gone", { intent: "revoke", entity, ver: a.ops[0].ver });
+      await deleteSources("DELETED 5000 from october");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-10-01");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a revoke of the whole entity over a kept insert: its start is given",
+    async () => {
+      const a = await w("5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      // A deletion elsewhere in the tenant, so that ends are judged at all.
+      const b = await w("DELETED note for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { note: "SECRET-note" },
+      });
+      const c = await w("gone", { intent: "revoke", entity, ver: b.ops[0].ver });
+      await deleteSources("DELETED note for 11-10 to 11-20");
+      const r = await daysInAsOf(entity);
+      const revoke = (r.changes as Any[]).find((e) => e.seq === c.seq);
+      expect(revoke.fields["*"]).toEqual([
+        { before: true, after: false, valid: { valid_from: "2026-10-01", valid_to: null } },
+      ]);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "a deleted insert, then two revokes of the whole entity (a property counterexample)",
+    async () => {
+      const a = await w("DELETED 5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "SECRET-5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("gone", { intent: "revoke", entity, ver: a.ops[0].ver });
+      await w("gone again", { intent: "revoke", entity, ver: b.ops[0].ver });
+      await deleteSources("DELETED 5000 from october");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-10-01");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "nine revokes of the whole entity over a deleted insert: the walk back reaches the insert",
+    async () => {
+      const a = await w("DELETED 5000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "SECRET-5000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      let ver = a.ops[0].ver;
+      for (let i = 0; i < 9; i++)
+        ver = (await w(`gone ${i}`, { intent: "revoke", entity, ver })).ops[0].ver;
+      await deleteSources("DELETED 5000 from october");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-10-01");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
 });

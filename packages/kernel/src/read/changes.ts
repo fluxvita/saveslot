@@ -40,7 +40,7 @@ import {
   withholdingIn,
 } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
-import { type CellEnds, targetEndWithheld } from "./ends.ts";
+import { type CellEnds, type EndCell, targetEndWithheld } from "./ends.ts";
 import {
   type HistoryInput,
   type HistoryOutput,
@@ -368,10 +368,11 @@ export async function changesInTx(
     target: string,
     from: string | null,
     to: string | null,
+    prior: (revoke: EndCell) => readonly EndCell[],
   ): ChangeInterval => {
     const whole = valid(from, to);
-    const fromGone = from !== null && targetEndWithheld(sides, target, from, true);
-    const toGone = targetEndWithheld(sides, target, open(to), false);
+    const fromGone = from !== null && targetEndWithheld(sides, target, from, true, prior);
+    const toGone = targetEndWithheld(sides, target, open(to), false, prior);
     if (!fromGone && !toGone) return whole;
     partial = true;
     const { valid_from, valid_to, valid_to_inclusive, ...rest } = whole as Interval & {
@@ -465,6 +466,8 @@ export async function changesInTx(
       const fields: Change["fields"] = Object.create(null);
       partial = false;
       const asOf = (s: number) => cells.filter((c) => effective(c, s));
+      // A revoke of the whole entity: the cells as they stood just before it (read/ends.ts).
+      const prior = (c: EndCell) => asOf(Number((c as Cell).rec_from) - 1);
       const options = { decode: decodeOrPlaceholder } as const;
       if (stretches.some((x) => x.from < op && op < x.to)) continue;
       if (stretches.some((x) => x.from === op || x.to === op)) {
@@ -541,7 +544,7 @@ export async function changesInTx(
             return {
               ...(p.hideBefore ? {} : { before: p.before }),
               ...(p.hideAfter ? {} : { after: p.after }),
-              valid: validOf([after, before], "existence", p.from, p.to),
+              valid: validOf([after, before], "existence", p.from, p.to, prior),
             };
           });
         for (const f of t.fields) {
@@ -549,7 +552,7 @@ export async function changesInTx(
           if (stretches !== undefined && stretches.length > 0)
             fields[f.name] = stretches.map((p) => ({
               ...changed(p.before ?? null, p.after ?? null),
-              valid: validOf([after, before], f.id, p.from, p.to),
+              valid: validOf([after, before], f.id, p.from, p.to, prior),
             }));
         }
       }
