@@ -1166,8 +1166,18 @@ export function decodeRecords(ctx: RowContext, events: readonly StoredEvent[]): 
         });
       } else if (ex !== null) {
         const k = Number(ex[1]);
-        const block = v as { status: ItemStatus; restored?: true };
+        const block = v as { status: ItemStatus; restored?: true; scope?: "whole" | "interval" };
         const span = b[`span/existence/${k}`] as { valid: unknown; deps?: unknown[] } | undefined;
+        // A revocation of an interval has its interval in its span block. One missing is a block a
+        // deletion lists or removed: read as a whole revocation, the row would be judged on the
+        // wrong state. Not in this version, as for a field item (above), nothing appended.
+        if (span === undefined && block.scope === "interval") {
+          throw new WriteError(
+            "internal",
+            `decodeRecords: the interval of existence/${k} (seq ${event}) is not readable: judging a row whose blocks a deletion lists or removed is not implemented`,
+            { reason: "not_implemented" },
+          );
+        }
         out.push({
           target: "existence",
           k,
