@@ -154,6 +154,7 @@ import {
   rowEvents,
   rowTable,
   rowVersions,
+  rowVersionsEver,
   type SeenSlot,
   svFromWrite,
   verFromWrite,
@@ -177,6 +178,7 @@ import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
+import { recordsInShape } from "./switched.ts";
 
 export { WriteError };
 
@@ -1216,7 +1218,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     });
   }
   const events = await rowEvents(tx, ctx.table, id);
-  const state = stateFromRecord(ctx.shape, decodeRecords(ctx, events));
+  // In the current version's shape, with the constants schema switches gave it.
+  const state = stateFromRecord(
+    ctx.shape,
+    await recordsInShape(tx, ctx.table, id, decodeRecords(ctx, events)),
+  );
   const open = await openItemsOn(tx, ctx.table, id);
   const items = withProposals(
     state,
@@ -2295,7 +2301,8 @@ async function writeIn(
     else if (o.ver !== undefined) {
       const versions = await rowVersions(tx, verTable, id);
       const read = seenOfVer(o.ver, current);
-      if (read === undefined || !verOfRow(o.ver, versions, read)) {
+      // One of the row's versions in any table its table has had; current, in the current one.
+      if (read === undefined || !verOfRow(o.ver, await rowVersionsEver(tx, table.id, id), read)) {
         throw new WriteError("invalid_argument", "the ver is not a version of this row or entity", {
           reason: "not_this_target",
           param: `${param}/ver`,

@@ -29,6 +29,7 @@ import { type ActorAsOf, actorsAsOf } from "../log/index.ts";
 import { decodeColumns } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { heldInShape } from "./switched.ts";
 
 /** 04-contract-types §5.1 `PremiseAffected`. */
 export interface PremiseAffected {
@@ -147,7 +148,12 @@ async function showing(
   const live = await inForceAt(tx, row, p);
   const out = new Map<string, Set<FieldId>>();
   if (live.size === 0) return out;
-  const of = await sourceItemsAt(tx, t, row, p, decodeColumns, { revertsUpToVer: true });
+  // A corroboration written before a schema switch is compared in the current version's shape.
+  const held = await heldInShape(tx, t.id);
+  const of = await sourceItemsAt(tx, t, row, p, decodeColumns, {
+    revertsUpToVer: true,
+    ...(held !== undefined ? { held } : {}),
+  });
   for (const c of await cellsAt(tx, t, row, p)) {
     if (c.field_id === "existence" || c.no_value === true) continue;
     for (const item of of(c.field_id as FieldId, c))

@@ -318,7 +318,10 @@ function itemsOut(
           ? { status: x.status, no_value: true }
           : { status: x.status, uncovered: true };
     if (c.kind === "value") {
-      if (x.carried !== undefined && x.carried.length > 0) {
+      if (x.constSource !== undefined) {
+        // A value a schema switch's constant gives back (09 §5.7): no carried contribution.
+        out[`sources/${at}`] = [{ kind: "schema_const", ...x.constSource }];
+      } else if (x.carried !== undefined && x.carried.length > 0) {
         // A carried item is not checked again: its check is the one of the item it carries.
         out[`sources/${at}`] = x.carried.map((r) => ({ kind: "value", carried: refOut(r) }));
       } else {

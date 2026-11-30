@@ -41,7 +41,7 @@ import { type ConvertFailure, convertFieldValue, type TableMap } from "./convert
 import { ApplyError, type Backfill, type Change } from "./model.ts";
 import { type ConstOf, rowItems } from "./row-items.ts";
 import type { SettleItem } from "./settle.ts";
-import { contentThrough, mapsBetween, type SlotVersion, versionAt } from "./shapes.ts";
+import { itemsInShape, type SlotVersion } from "./shapes.ts";
 import {
   BASE_SOURCE_COLUMNS,
   columnValues,
@@ -268,14 +268,13 @@ export async function planRebuildRow(
   const items: SettleItem[] = [];
   // An item of a field dropped on the way is kept as it is: it still decides whether the row
   // exists (a switch does not recompute existence, 09 §5.5; `settleRowChanges` takes it as gone).
-  for (const x of await rowItems(tx, to.id, rowId, spec.constOf)) {
-    if (x.event === spec.switchSeq) continue; // the constants come from the event below
-    const sv = x.constSv ?? versionAt(spec.versions, x.shapeSeq);
-    const c = contentThrough(mapsBetween(spec.versions, to.id, sv, spec.sv), x.target, x.content);
-    if (!c.ok) throw new RebuildError(rowId, c);
-    const { shapeSeq: _, constSv: __, ...item } = x;
-    items.push(c.content === null ? item : { ...item, content: c.content });
-  }
+  const stored = (await rowItems(tx, to.id, rowId, spec.constOf)).filter(
+    // The switch's own constants come from its event below.
+    (x) => x.event !== spec.switchSeq,
+  );
+  const shaped = itemsInShape(spec.versions, to.id, spec.sv, stored);
+  if (!shaped.ok) throw new RebuildError(rowId, shaped);
+  items.push(...shaped.items);
   const consts = constItems(spec, rowId);
   const { settled, changes } = settleRowChanges(
     to,
@@ -360,12 +359,28 @@ export async function planRebuildRow(
       if (!inside) throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
     }
   }
+  // On a state table every stretch the switch records settles as the constant's (09 §5.5: as
+  // recorded, whether or not the entity exists there).
+  if (state)
+    for (const field of new Set(consts.map((x) => x.target))) {
+      const given = unionOf(
+        ...settled.cells
+          .filter((c) => c.field === field && c.by?.event === spec.switchSeq)
+          .map((c) => cellSet(c.valid?.from ?? null, c.valid?.to ?? null)),
+      );
+      if (!sameSet(given, recorded(field)))
+        throw inconsistent(
+          `a constant of ${field} the switch records does not settle where recorded`,
+        );
+    }
   const cellsChange = changes.find((c) => c.kind === "cells");
   if (cellsChange?.kind === "cells")
     for (const x of cellsChange.close) {
       const c = openCells.find(
         (y) => y.field === x.field && y.valid_from === x.valid_from && y.rec_from === x.rec_from,
       ) as OpenCell;
+      // An empty cell (nothing gives it a value) the switch leaves as it is (below).
+      if (c.src === null && !c.no_value) continue;
       const whole = cellSet(c.valid_from, c.valid_to);
       const left = minus(whole, recorded(c.field));
       // An empty converted cell (no source, not `no_value`) is reopened as empty remainders, which
@@ -398,8 +413,20 @@ export async function planRebuildRow(
       "src_event",
       "no_value",
     ].map(at) as [number, number, number, number, number];
+    // Nor does it close one: an empty cell's extent changing with a constant's stretch beside it
+    // is no version (09 §6.2), and nothing it holds changes.
+    const empty = (x: { field: string; valid_from: string | null; rec_from: number }) =>
+      openCells.some(
+        (y) =>
+          y.field === x.field &&
+          y.valid_from === x.valid_from &&
+          y.rec_from === x.rec_from &&
+          y.src === null &&
+          !y.no_value,
+      );
     return {
       ...c,
+      close: c.close.filter((x) => !empty(x)),
       rows: c.rows.filter(
         (row) =>
           row[iSrc] !== null ||

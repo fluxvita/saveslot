@@ -74,6 +74,7 @@ import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { tableShape } from "./plan.ts";
 import { eventsAt, rowEvents } from "./reads.ts";
 import { decodeRecords, type StoredEvent } from "./record.ts";
+import { recordsInShape } from "./switched.ts";
 
 export type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop";
 
@@ -732,19 +733,19 @@ async function valuedBeforeSeq(
   const events = (await rowEvents(tx, table.id, entity)).filter((e) => e.header.seq < seq);
   const granularity = table.time.type === "state" ? table.time.granularity : "date";
   const shape = tableShape(table);
-  const state = stateFromRecord(
-    shape,
-    decodeRecords(
-      {
-        table: table.id,
-        target: { entity: entity as EntityId },
-        shape,
-        granularity,
-        restores: await restoreHistory(tx),
-      },
-      events,
-    ),
+  const records = decodeRecords(
+    {
+      table: table.id,
+      target: { entity: entity as EntityId },
+      shape,
+      granularity,
+      restores: await restoreHistory(tx),
+    },
+    events,
   );
+  // In the current version's shape, with the constants of the switches before `seq` (as `loadRow`).
+  const shaped = (await recordsInShape(tx, table.id, entity, records)).filter((r) => r.event < seq);
+  const state = stateFromRecord(shape, shaped);
   return canonical(state.pieces().filter((p) => state.hasValue(p, EVERYTHING)));
 }
 

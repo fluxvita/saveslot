@@ -93,6 +93,8 @@ export interface Draft {
   readonly carried?: readonly ItemRef[];
   readonly deps: readonly ItemRef[];
   readonly onExistence?: true;
+  /** A write-back whose value a schema switch's constant gives (`RecordedItem.constSource`). */
+  readonly constSource?: { readonly sv: number; readonly field: FieldId };
 }
 
 /** Positions of op `index` of request `n`: its seen version, the current state, after it. */
@@ -127,6 +129,7 @@ export function numbered(drafts: readonly Draft[]): RecordedItem[] {
         valid: d.valid,
         content: d.content,
         ...(d.carried !== undefined ? { carried: d.carried } : {}),
+        ...(d.constSource !== undefined ? { constSource: d.constSource } : {}),
         deps: d.deps,
         ...(d.onExistence ? { onExistence: true as const } : {}),
       });
@@ -572,6 +575,8 @@ function changersOf(
       (x) =>
         x.op > seen &&
         x.op < n &&
+        // A schema switch's constants are no change after a version seen (`SwitchRecord`).
+        x.schemaConst === undefined &&
         x.status === "applied" &&
         (x.target === f || x.target === "existence") &&
         !isNothing(meet(x.valid, valid)),
@@ -762,8 +767,9 @@ function acknowledges(state: RowState, w: WriteInput): boolean {
   // and a deletion or cancellation that changed the row or entity (it gave it a new version).
   const seen = seenOf(w);
   return (
-    !state.items.some((x) => x.op > seen && x.op < w.op && x.status === "applied") &&
-    !externalSince(w, seen).some((e) => e.changedEntity)
+    !state.items.some(
+      (x) => x.op > seen && x.op < w.op && x.status === "applied" && x.schemaConst === undefined,
+    ) && !externalSince(w, seen).some((e) => e.changedEntity)
   );
 }
 

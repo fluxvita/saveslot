@@ -76,7 +76,7 @@ import {
   type SwitchInput,
 } from "./schema.ts";
 import type { SettleItem } from "./settle.ts";
-import { slotVersions } from "./shapes.ts";
+import { itemsInShape, slotVersions } from "./shapes.ts";
 import {
   corroborationEnds as endsOf,
   type OpenCell,
@@ -1134,12 +1134,23 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
       `no table ${tableId} in the slot's current version`,
     );
   }
-  const items: SettleItem[] = await rowItems(
-    tx,
+  // Each item in the current version's shape: one written before a schema switch is converted
+  // through each switch since (07 «确定性转换怎么重放»); one of a field dropped since stays, for
+  // existence only.
+  const slot = ev.header["slot"] as string;
+  const shaped = itemsInShape(
+    await slotVersions(tx, slot),
     tableId,
-    rowId,
-    constsOf(tx, ev.header["slot"] as string),
+    sv,
+    await rowItems(tx, tableId, rowId, constsOf(tx, slot)),
   );
+  if (!shaped.ok)
+    throw new ApplyError(
+      "inconsistent",
+      ev.seq,
+      `item ${shaped.item.event}/${shaped.item.target}/${shaped.item.k} of ${rowId} does not convert to version ${sv} (${shaped.why})`,
+    );
+  const items: SettleItem[] = shaped.items;
   const { openCells, count } = await cellsOf(tx, table, rowId);
   const origin = await tx.query<{ table_id: string }>(
     "SELECT table_id FROM row_origins WHERE row_id = $1",
