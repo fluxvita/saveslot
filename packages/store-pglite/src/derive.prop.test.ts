@@ -35,11 +35,16 @@ import {
   readBufferOf,
   readEvents,
   readTail,
-  setRecheckRecomputed,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
 import { derivedSchema, fc, propRuns, rule, TABLES } from "@fluxvita/saveslot-kernel/rsql-testing";
-import { createSlotEvents, SLOT, writeInTx } from "@fluxvita/saveslot-kernel/testing";
+import {
+  createSlotEvents,
+  recomputedTaken,
+  SLOT,
+  setRecheckRecomputed,
+  writeInTx,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
 import { TEST_DERIVED_RECHECK, testBackend } from "./testing/test-backend.fixture.ts";
@@ -1071,6 +1076,8 @@ async function given(opts: {
   readonly recheck: boolean;
   readonly given?: (p: RecomputedPartition) => RecomputedPartition;
   readonly between?: (tx: Tx, row: string) => Promise<void>;
+  /** Give apply no partition, as a replay does. */
+  readonly none?: boolean;
 }): Promise<string> {
   setRecheckRecomputed(opts.recheck);
   try {
@@ -1098,7 +1105,7 @@ async function given(opts: {
       await opts.between?.(tx, row);
       const more = await continueOperation(tx, opened, derivedEvents([w]));
       const map = new Map([[w.target.partition, opts.given?.(p) ?? p]]);
-      await applyEvents(tx, eventsOf(more), { recomputed: map });
+      await applyEvents(tx, eventsOf(more), opts.none ? {} : { recomputed: map });
       throw ROLLBACK;
     });
   } catch (e) {
@@ -1129,6 +1136,20 @@ describe("apply takes the partition the live write recomputed (06-derived «刷�
     expect(await given({ recheck: true })).toBe("applied");
   });
 
+  it("takes it: one partition for one derived write, some for a write through the pipeline, none without them", async () => {
+    const before = recomputedTaken();
+    expect(await given({ recheck: false })).toBe("applied");
+    expect(recomputedTaken()).toBe(before + 1);
+    // A write through the pipeline takes each of its derived writes' partitions.
+    const counted = recomputedTaken();
+    await run([ins({ f1: "2026-11-02", f2: "5" })]);
+    expect(recomputedTaken()).toBeGreaterThan(counted);
+    // A replay gives apply no partition: nothing taken, the partition recomputed.
+    const replayed = recomputedTaken();
+    expect(await given({ recheck: false, none: true })).toBe("applied");
+    expect(recomputedTaken()).toBe(replayed);
+  });
+
   it("a different result is taken as given without the recheck, and the recheck stops it", async () => {
     // Taken: the event's checksum is then not the row's apply holds.
     expect(await given({ recheck: false, given: offByOne })).toBe(
@@ -1139,9 +1160,10 @@ describe("apply takes the partition the live write recomputed (06-derived «刷�
     );
   });
 
-  it("of another rule version, another table or another key: recomputed, not taken", async () => {
+  it("of another rule, rule version, table or key: recomputed, not taken", async () => {
     for (const other of [
       (p: RecomputedPartition) => ({ ...offByOne(p), ruleVersion: p.ruleVersion + 1 }),
+      (p: RecomputedPartition) => ({ ...offByOne(p), rule: "r99" }),
       (p: RecomputedPartition) => ({ ...offByOne(p), table: "t16" }),
       (p: RecomputedPartition) => ({ ...offByOne(p), key: '["2030-01-07"]' }),
     ]) {
