@@ -578,6 +578,8 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     } as never,
   };
   const after: NewEvent[] = [];
+  // The partitions the switch's fill computed, taken by apply in place of evaluating them again.
+  let recomputed: Awaited<ReturnType<typeof switchFill>>["recomputed"] | undefined;
   if (confirm && migration !== undefined) {
     after.push(
       {
@@ -603,7 +605,7 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     // The derived tables the switch fills, on the data as it is now: it went on changing while the
     // draft waited, so a rule may fail on it where it did not when submitted (04-contract «resolve»
     // step 5: `draft_outdated`, `rule_eval_failed`, nothing logged).
-    let fill: NewEvent[];
+    let fill: Awaited<ReturnType<typeof switchFill>>;
     try {
       fill = await switchFill(tx, slot.compiled, draft.compiled, switchedSeq);
     } catch (e) {
@@ -632,8 +634,9 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
           },
         },
       },
-      ...fill,
+      ...fill.events,
     );
+    recomputed = fill.recomputed;
     for (const id of await itemsSuperseded(tx, slot.compiled, draft.compiled))
       after.push({
         type: "item.superseded",
@@ -658,7 +661,7 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
   if (appended.op !== op)
     throw new WriteError("internal", "the operation's numbers are not as planned");
   try {
-    await applyEvents(tx, eventsOf(appended));
+    await applyEvents(tx, eventsOf(appended), recomputed !== undefined ? { recomputed } : {});
   } catch (e) {
     if (e instanceof ApplyError)
       throw new WriteError("internal", "the decision could not be applied", internalDetailOf(e));

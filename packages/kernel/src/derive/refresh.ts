@@ -358,6 +358,11 @@ export interface FillWritesInput {
   readonly newPartitionId: () => PartitionId;
   /** The `seq` of the `schema.switched` (09 §4.5: the `read_pos` of a switch's derived writes). */
   readonly readPos: Seq;
+  /**
+   * When given, filled with each returned write's partition as computed here, by partition ID, as
+   * derivedWrites fills its own: apply of the switch takes them in place of recomputing.
+   */
+  readonly recomputed?: Map<PartitionId, RecomputedPartition>;
 }
 
 /**
@@ -411,6 +416,13 @@ export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]
         changes: t.fields
           .map((f) => ({ field: f.id, before: null, after: c.values[f.id] ?? null }))
           .filter((x) => !sameValue(x.before, x.after)),
+      });
+      input.recomputed?.set(writes.at(-1)?.target.partition as PartitionId, {
+        table: t.id,
+        rule: t.rule.id,
+        ruleVersion: t.rule.version,
+        key: keyText(c.key),
+        rows: [{ key: c.key, values: c.values }],
       });
     }
     out.push(

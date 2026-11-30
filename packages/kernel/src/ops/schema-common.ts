@@ -14,7 +14,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { filledBySwitch, fillWrites } from "../derive/index.ts";
 import type { NewEvent } from "../log/index.ts";
-import { RuleEvaluationError } from "../rules/index.ts";
+import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { randomCrockford } from "./ids.ts";
 
@@ -163,15 +163,18 @@ export class FillFailed extends Error {
  * (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»): appended right after the
  * `schema.switched` whose `seq` is `switchedSeq`, in the same operation. Computed before anything is
  * appended, on the base data as it is (the switch keeps the base tables they read). Throws
- * FillFailed when a rule fails on the data: the caller's to report.
+ * FillFailed when a rule fails on the data: the caller's to report. `recomputed` is each partition
+ * as computed here, for applyEvents to take in place of evaluating it again: nothing the operation
+ * appends before these writes changes a base table, so apply would compute the same rows.
  */
 export async function switchFill(
   tx: ReadTx,
   from: CompiledSchema,
   to: CompiledSchema,
   switchedSeq: number,
-): Promise<NewEvent[]> {
+): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
   const out: NewEvent[] = [];
+  const recomputed = new Map<PartitionId, RecomputedPartition>();
   for (const t of filledBySwitch(from, to)) {
     let writes: Awaited<ReturnType<typeof fillWrites>>;
     try {
@@ -181,6 +184,7 @@ export async function switchFill(
         tables: [t],
         newPartitionId: () => `p_${randomCrockford(16)}` as PartitionId,
         readPos: switchedSeq as Seq,
+        recomputed,
       });
     } catch (e) {
       if (e instanceof RuleEvaluationError) throw new FillFailed(t);
@@ -197,5 +201,5 @@ export async function switchFill(
         },
       });
   }
-  return out;
+  return { events: out, recomputed };
 }

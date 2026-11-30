@@ -396,7 +396,7 @@ export async function draftChangeInTx(
   // a rule failing on it is the draft's (`rule_sql_rejected`, `runtime`), whether the draft applies
   // now or waits; applied now, these are the switch's derived writes, right after `schema.switched`.
   const switchedSeq = next + (older !== undefined ? 2 : 0) + 3;
-  let fill: NewEvent[];
+  let fill: Awaited<ReturnType<typeof switchFill>>;
   try {
     fill = await switchFill(tx, current, result.compiled, switchedSeq);
   } catch (e) {
@@ -483,7 +483,7 @@ export async function draftChangeInTx(
           },
         },
       },
-      ...fill,
+      ...fill.events,
     );
   else
     events.push({
@@ -506,7 +506,8 @@ export async function draftChangeInTx(
     events,
   });
   try {
-    await applyEvents(tx, eventsOf(op));
+    // The partitions the fill computed are taken, not evaluated again (./schema-common.ts).
+    await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed });
   } catch (e) {
     if (e instanceof ApplyError)
       throw new SchemaDraftError("internal", "the draft could not be applied", internalDetailOf(e));

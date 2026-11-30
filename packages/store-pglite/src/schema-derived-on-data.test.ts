@@ -4,7 +4,9 @@
 // per group right after `schema.switched`, each with its `key`, `read_pos` the switch; a rule
 // failing on the data refuses the draft when submitted (`rule_sql_rejected`) and the confirmation
 // when confirmed (`draft_outdated`, `rule_eval_failed`), nothing logged. A base table written is
-// not made derived (`table_written`). Replayed into an empty storage, the log gives the same state.
+// not made derived (`table_written`). Apply takes the partitions the fill computed instead of
+// evaluating them again (rechecked here: a difference stops it). Replayed into an empty storage,
+// the log gives the same state.
 // Fictional names.
 
 import {
@@ -18,6 +20,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { recomputedTaken, setRecheckRecomputed } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -155,8 +158,10 @@ const replayedClean = async () => {
 beforeAll(async () => {
   s = await openReusable("saveslot-schema-derived-on-data-");
   scratch = await openReusable("saveslot-schema-derived-on-data-scratch-");
+  setRecheckRecomputed(true);
 }, T);
 afterAll(async () => {
+  setRecheckRecomputed(false);
   await s?.close();
   await scratch?.close();
 }, T);
@@ -181,6 +186,7 @@ describe("a derived table added on a slot with data", () => {
       await run(1, "2026-11-01", 3);
       await run(1, "2026-11-02", 10);
       const before = await tail();
+      const taken = recomputedTaken();
       const r = await draft(adding(daily("daily"), whole));
       expect(r).toMatchObject({
         outcome: "applied",
@@ -219,6 +225,8 @@ describe("a derived table added on a slot with data", () => {
           .map((e) => e.key)
           .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
       ).toEqual([{ values: ["2026-11-01"] }, { values: ["2026-11-02"] }, { values: [] }]);
+      // Apply took each partition the fill computed, not evaluated again.
+      expect(recomputedTaken()).toBe(taken + 3);
 
       const read = await query(s.store, ctx("r"), { table: "daily" });
       expect(read.rows.map((x: Any) => [x.values.d, x.values.total]).sort()).toEqual([
@@ -288,7 +296,9 @@ describe("a base table made derived", () => {
         changes: [{ change: "change_table_kind", class: "metadata", auto: false }],
       });
       const before = await tail();
+      const taken = recomputedTaken();
       expect(await confirm(d)).toMatchObject({ status: "resolved" });
+      expect(recomputedTaken()).toBe(taken + 1);
       const events = await eventsAfter(before);
       expect(events.map((e) => e.type)).toEqual([
         "item.resolved",
