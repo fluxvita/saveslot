@@ -1,0 +1,573 @@
+// The internal operation `purgeResidue` (02-architecture §4 «契约操作与内部操作», §7 «物理删除按时执行»):
+// which tables it hands the backend for the tombstones after the progress, that the progress moves
+// only when the backend says done, the back-off while it is not done, and the shutdown rule.
+//
+// No deletion is executed in this version (`expireDeletions` is not there yet): the tombstones are
+// stand-ins, a `deletion.executed` event and its `positions` block appended to the log, listing
+// blocks of real writes. The backend is the real one, or a stand-in in front of it where a case
+// needs an outcome it cannot be made to give (not done, a missing grant, a crash). Each case gives
+// the kernel a store object of its own (a proxy of the reusable store), as an open does: what the
+// kernel keeps in memory about the clean-up is kept by store object. Fictional names.
+
+import {
+  createOpsContext,
+  createTenant,
+  KERNEL_TABLES,
+  nextResidueDelay,
+  type PurgeOptions,
+  type PurgeOutcome,
+  PurgePermissionError,
+  purgeResidue,
+  RESIDUE_KERNEL_TABLES,
+  RESIDUE_PURGED_KERNEL_TABLES,
+  RESIDUE_RETRY_FIRST_MS,
+  RESIDUE_RETRY_MAX_MS,
+  residueNotDone,
+  schemaDraft,
+  slotTableOf,
+  type TenantStore,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"8".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+
+const NOTES = {
+  name: "notes",
+  kind: "base",
+  description: "timeless notes",
+  time: { type: "none" },
+  fields: [{ name: "b", type: "text", required: true, description: "the note" }],
+};
+const SPEND = {
+  name: "spend",
+  kind: "base",
+  description: "one row per expense",
+  time: { type: "event", field: "date" },
+  fields: [
+    { name: "date", type: "date", required: true, description: "the day" },
+    { name: "note", type: "text", description: "what for" },
+  ],
+};
+const BUDGETS = {
+  name: "budgets",
+  kind: "base",
+  description: "a budget over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "category", type: "text", required: true, description: "kind" },
+    { name: "amount", type: "integer", description: "how much" },
+  ],
+};
+const TOTALS = {
+  name: "totals",
+  kind: "derived",
+  description: "expenses a day",
+  fields: [
+    { name: "date", description: "the day" },
+    { name: "n", description: "how many" },
+  ],
+  rule: {
+    sql: "SELECT date, count(note) AS n FROM spend GROUP BY date",
+    time_dependency: "bucketed",
+  },
+};
+
+let s: ReusableStore;
+let minute = 0;
+let key = 0;
+const now = () => `2026-11-20T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+const system = (at: string, trigger = "purgeResidue") =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: "system",
+    trigger,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 0,
+    idempotency_key_window: 0,
+    now: at,
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const rows = async (q: string, params: unknown[] = []) =>
+  (await s.store.read((tx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
+const w = (ops: unknown[]): Promise<Any> =>
+  write(s.store, ctx(), { sv: 1, idempotency_key: `k-${++key}`, ops });
+
+/** The physical tables of every slot table, by slot name. */
+async function physicalOf(slot: string): Promise<string[]> {
+  const ids = new Set(
+    (
+      await rows(
+        "SELECT DISTINCT c.table_id AS id FROM catalog c JOIN slots s ON s.id = c.slot_id WHERE s.name = $1",
+        [slot],
+      )
+    ).map((r) => r["id"] as string),
+  );
+  return (await tables()).filter((n) => {
+    const id = slotTableOf(n);
+    return id !== undefined && ids.has(id);
+  });
+}
+async function tables(): Promise<string[]> {
+  return (
+    await rows(
+      "SELECT relname AS name FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' ORDER BY relname",
+    )
+  ).map((r) => r["name"] as string);
+}
+const slotId = async (name: string) =>
+  (await rows("SELECT id FROM slots WHERE name = $1", [name]))[0]?.["id"] as string;
+
+/**
+ * A stand-in tombstone of `slot` listing `positions`, the latest event: a `deletion.executed` head
+ * event and its `positions` block. Its seq.
+ */
+async function tombstone(slot: string | null, positions: { seq: number; path: string }[]) {
+  return s.store.write(async (tx) => {
+    const seq = Number(
+      (await tx.query<{ n: string }>("SELECT max(seq) + 1 AS n FROM events")).rows[0]?.n,
+    );
+    await tx.query(
+      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+       VALUES ($1, '{}', 'h', 'deletion.executed', 'system', '2026-11-20T04:00:00.000Z', $1, $2)`,
+      [seq, slot],
+    );
+    await tx.query(
+      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'positions', $2, 'x')",
+      [seq, JSON.stringify(positions)],
+    );
+    return seq;
+  });
+}
+const progress = async () =>
+  (await rows("SELECT tombstone_seq::int AS seq FROM residue_progress"))[0]?.["seq"];
+
+type Purge = (tables: readonly string[], opts?: PurgeOptions) => Promise<PurgeOutcome>;
+/**
+ * A store object of its own over the reusable store (as an open gives), whose `purgeResidue` is
+ * `purge` given the real one; each call's tables are kept in `calls`.
+ */
+function opened(
+  purge?: (real: Purge, tables: readonly string[], opts?: PurgeOptions) => Promise<PurgeOutcome>,
+) {
+  const calls: (readonly string[])[] = [];
+  const real: Purge = (t, o) => s.store.purgeResidue(t, o);
+  const store = new Proxy(s.store, {
+    get(target, p) {
+      if (p === "purgeResidue") {
+        return (t: readonly string[], o?: PurgeOptions) => {
+          calls.push(t);
+          return purge === undefined ? real(t, o) : purge(real, t, o);
+        };
+      }
+      const v = Reflect.get(target, p, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  }) as TenantStore;
+  return { store, calls };
+}
+const answering = (outcome: PurgeOutcome) => opened(async () => outcome);
+
+/** Blocks written by the writes made in `beforeEach`: two in `ledger`, one in `other`. */
+let ledgerWrite: number;
+let ledgerUpdate: number;
+let otherWrite: number;
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-purge-progress-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  await createTenant(s.store, ctx());
+  const d = (await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "ledger",
+      base_version: null,
+      timezone: "Asia/Shanghai",
+      tables: [NOTES, SPEND, BUDGETS, TOTALS],
+    },
+  })) as Any;
+  expect(d.outcome).toBe("applied");
+  const o = (await schemaDraft(s.store, ctx(), {
+    document: { slot: "other", base_version: null, timezone: "Asia/Shanghai", tables: [NOTES] },
+  })) as Any;
+  expect(o.outcome).toBe("applied");
+  const a = await w([{ intent: "insert", table: "ledger.notes", set: { b: "XMARK one" } }]);
+  ledgerWrite = a.seq;
+  await w([
+    { intent: "insert", table: "ledger.spend", set: { date: "2026-11-01", note: "lunch" } },
+  ]);
+  await w([
+    {
+      intent: "insert",
+      table: "ledger.budgets",
+      set: { category: "food", amount: 3 },
+      valid_from: "2026-11-01",
+    },
+  ]);
+  ledgerUpdate = (
+    await w([
+      {
+        intent: "update",
+        table: "ledger.notes",
+        row: a.ops[0].target.row,
+        set: { b: "XMARK two" },
+      },
+    ])
+  ).seq;
+  otherWrite = (await w([{ intent: "insert", table: "other.notes", set: { b: "XMARK three" } }]))
+    .seq;
+  // A switch of ledger.notes: an optional field added, a new physical table; the old one stays.
+  const notes = (
+    await rows(
+      "SELECT c.table_id AS id FROM catalog c JOIN slots s ON s.id = c.slot_id WHERE s.name = 'ledger' AND c.structure LIKE '%\"name\":\"notes\"%'",
+    )
+  )[0]?.["id"] as string;
+  const sw = (await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "ledger",
+      base_version: 1,
+      timezone: "Asia/Shanghai",
+      tables: [
+        {
+          ...NOTES,
+          id: notes,
+          fields: [
+            { ...NOTES.fields[0], id: "f1" },
+            { name: "c", type: "text", description: "more" },
+          ],
+        },
+        ...(await Promise.all(
+          [SPEND, BUDGETS, TOTALS].map(async (t) => ({ ...t, id: await idOf(t.name) })),
+        )),
+      ],
+    },
+  })) as Any;
+  expect(sw).toMatchObject({ outcome: "applied", sv: 2 });
+}, T);
+
+async function idOf(name: string): Promise<string> {
+  const r = await rows(
+    "SELECT c.table_id AS id, c.structure FROM catalog c JOIN slots s ON s.id = c.slot_id WHERE s.name = 'ledger'",
+  );
+  const hit = r.find(
+    (x) => (JSON.parse(x["structure"] as string) as { name?: string }).name === name,
+  );
+  if (hit === undefined) throw new Error(`no table ${name}`);
+  return hit["id"] as string;
+}
+
+describe("the tables", () => {
+  it("every kernel table is classified, and every table whose DDL marks content is purged", () => {
+    const kernel = KERNEL_TABLES.map((t) => t.name).sort();
+    expect(Object.keys(RESIDUE_KERNEL_TABLES).sort()).toEqual(kernel);
+    const content = KERNEL_TABLES.filter((t) => /--[^\n]*\bcontent\b/.test(t.ddl)).map(
+      (t) => t.name,
+    );
+    expect(content.length).toBeGreaterThan(0);
+    for (const n of content) expect([n, RESIDUE_KERNEL_TABLES[n]]).toEqual([n, "purge"]);
+  });
+
+  it(
+    "every table of the store is a classified kernel table, or a slot table's physical table the plan takes with its slot",
+    async () => {
+      const all = await tables();
+      const kernel = new Set(Object.keys(RESIDUE_KERNEL_TABLES));
+      const ledger = await physicalOf("ledger");
+      const other = await physicalOf("other");
+      // Every table is accounted for: one more table of the store, of neither kind, fails here.
+      expect(
+        all.filter((n) => !kernel.has(n) && !ledger.includes(n) && !other.includes(n)),
+      ).toEqual([]);
+      // The switched table's earlier version, its version table and the derived table are there.
+      expect(ledger.filter((n) => n.endsWith("_v1")).length).toBeGreaterThanOrEqual(4);
+      expect(ledger.some((n) => n.endsWith("_v2"))).toBe(true);
+      expect(ledger.some((n) => n.endsWith("__ver"))).toBe(true);
+      expect(ledger.some((n) => n.startsWith("d_"))).toBe(true);
+
+      const { store, calls } = opened();
+      await tombstone(await slotId("ledger"), [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      expect(await purgeResidue(store, system(now()))).toMatchObject({ outcome: "done" });
+      expect([...(calls[0] ?? [])].sort()).toEqual(
+        [...RESIDUE_PURGED_KERNEL_TABLES.filter((n) => all.includes(n)), ...ledger].sort(),
+      );
+    },
+    T,
+  );
+
+  it(
+    "a tombstone of no slot, or listing a block of an event of no slot, takes every slot's tables",
+    async () => {
+      const all = await tables();
+      const every = [...(await physicalOf("ledger")), ...(await physicalOf("other"))];
+      const kernel = RESIDUE_PURGED_KERNEL_TABLES.filter((n) => all.includes(n));
+      const { store, calls } = answering({ ok: true });
+      await tombstone(null, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      await purgeResidue(store, system(now()));
+      expect([...(calls[0] ?? [])].sort()).toEqual([...kernel, ...every].sort());
+      // The genesis event belongs to no slot.
+      await tombstone(await slotId("ledger"), [{ seq: 1, path: "target" }]);
+      await purgeResidue(store, system(now()));
+      expect([...(calls[1] ?? [])].sort()).toEqual([...kernel, ...every].sort());
+    },
+    T,
+  );
+});
+
+describe("the progress", () => {
+  it(
+    "nothing after the progress: the backend is not called",
+    async () => {
+      const { store, calls } = opened();
+      expect(await purgeResidue(store, system(now()))).toEqual({ outcome: "nothing" });
+      expect(calls).toEqual([]);
+      expect(await progress()).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "done: the progress moves to the last tombstone, and the next run has nothing to do",
+    async () => {
+      const ledger = await slotId("ledger");
+      const t1 = await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const t2 = await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
+      const { store, calls } = opened();
+      expect(await purgeResidue(store, system(now()))).toMatchObject({ outcome: "done", upTo: t2 });
+      expect(t1).toBeLessThan(t2);
+      expect(calls.length).toBe(1);
+      expect(await progress()).toBe(t2);
+      expect(await purgeResidue(store, system(now()))).toEqual({ outcome: "nothing" });
+      expect(calls.length).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "not done: the progress does not move, from the first tombstone after it",
+    async () => {
+      const ledger = await slotId("ledger");
+      const t1 = await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
+      for (const why of ["dead_not_removable", "snapshot_timeout"] as const) {
+        const { store } = answering({ ok: false, why });
+        const at = now();
+        expect(await purgeResidue(store, system(at))).toMatchObject({
+          outcome: "not_done",
+          why,
+          fromSeq: t1,
+          at,
+        });
+        expect(await progress()).toBeUndefined();
+        expect(residueNotDone(store)).toMatchObject({ why, fromSeq: t1 });
+      }
+    },
+    T,
+  );
+
+  it(
+    "a progress behind: every tombstone after it is done again, in one run",
+    async () => {
+      const ledger = await slotId("ledger");
+      const t1 = await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const t2 = await tombstone(await slotId("other"), [{ seq: otherWrite, path: "fields/f1/0" }]);
+      const t3 = await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
+      await s.store.write((tx) =>
+        tx.query("INSERT INTO residue_progress (id, tombstone_seq) VALUES (1, $1)", [t1]),
+      );
+      const { store, calls } = answering({ ok: true });
+      expect(await purgeResidue(store, system(now()))).toMatchObject({ outcome: "done", upTo: t3 });
+      // From t2 on: the other slot's tables are taken (t2), as well as ledger's (t3).
+      const taken = calls[0] ?? [];
+      for (const n of [...(await physicalOf("other")), ...(await physicalOf("ledger"))])
+        expect(taken).toContain(n);
+      expect(await progress()).toBe(t3);
+      // The progress lost (the (c) table emptied): all of them again.
+      await s.store.write((tx) => tx.query("DELETE FROM residue_progress"));
+      const again = answering({ ok: false, why: "dead_not_removable" });
+      expect(await purgeResidue(again.store, system(now()))).toMatchObject({ fromSeq: t1 });
+      expect(t2).toBeGreaterThan(t1);
+    },
+    T,
+  );
+
+  it(
+    "a statement that fails throws, the progress does not move, and the next open does it all again",
+    async () => {
+      const ledger = await slotId("ledger");
+      await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const t2 = await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
+      const crashed = opened(async () => {
+        throw new Error("the worker ended");
+      });
+      await expect(purgeResidue(crashed.store, system(now()))).rejects.toThrow("the worker ended");
+      expect(await progress()).toBeUndefined();
+      // Opened again: the clean-up runs at the open, with the same tables, on the real backend.
+      const reopened = opened();
+      expect(await purgeResidue(reopened.store, system(now(), "openTenant"))).toMatchObject({
+        outcome: "done",
+        upTo: t2,
+      });
+      expect(reopened.calls).toEqual(crashed.calls);
+      expect(await progress()).toBe(t2);
+    },
+    T,
+  );
+
+  it(
+    "a missing grant: not done, purge_permission, with no time to try again in place",
+    async () => {
+      const t1 = await tombstone(await slotId("ledger"), [
+        { seq: ledgerWrite, path: "fields/f1/0" },
+      ]);
+      const { store } = opened(async () => {
+        throw new PurgePermissionError(
+          "the role may not run the residue clean-up's rewrite",
+          "rewrite",
+        );
+      });
+      expect(await purgeResidue(store, system(now()))).toMatchObject({
+        outcome: "not_done",
+        why: "purge_permission",
+        fromSeq: t1,
+        nextAt: null,
+      });
+      expect(await progress()).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "one at a time on a store: a second call while one runs does nothing",
+    async () => {
+      await tombstone(await slotId("ledger"), [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      let release = () => {};
+      const held = new Promise<void>((f) => {
+        release = f;
+      });
+      const { store, calls } = opened(async () => {
+        await held;
+        return { ok: true };
+      });
+      const first = purgeResidue(store, system(now()));
+      await new Promise((f) => setTimeout(f, 50));
+      expect(await purgeResidue(store, system(now()))).toEqual({ outcome: "running" });
+      release();
+      expect(await first).toMatchObject({ outcome: "done" });
+      expect(calls.length).toBe(1);
+    },
+    T,
+  );
+
+  it("refused outside the background tasks", async () => {
+    await expect(purgeResidue(s.store, system(now(), "flushReads"))).rejects.toMatchObject({
+      code: "internal",
+    });
+  });
+});
+
+describe("the back-off", () => {
+  it("1 minute, doubling, at most 1 hour", () => {
+    const waits: number[] = [];
+    let d: number | null = null;
+    for (let i = 0; i < 9; i++) {
+      d = nextResidueDelay(d);
+      waits.push(d / 60_000);
+    }
+    expect(waits).toEqual([1, 2, 4, 8, 16, 32, 60, 60, 60]);
+    expect([RESIDUE_RETRY_FIRST_MS, RESIDUE_RETRY_MAX_MS]).toEqual([60_000, 3_600_000]);
+  });
+
+  it(
+    "each run not done waits twice as long, from its own moment; one done clears it; a new store starts afresh",
+    async () => {
+      const t1 = await tombstone(await slotId("ledger"), [
+        { seq: ledgerWrite, path: "fields/f1/0" },
+      ]);
+      let outcome: PurgeOutcome = { ok: false, why: "dead_not_removable" };
+      const { store } = opened(async () => outcome);
+      const base = Date.parse("2026-11-21T00:00:00.000Z");
+      const at = (ms: number) => new Date(base + ms).toISOString();
+      let clock = 0;
+      const nexts: number[] = [];
+      for (let i = 0; i < 8; i++) {
+        const r = (await purgeResidue(store, system(at(clock)))) as Any;
+        expect(r).toMatchObject({ outcome: "not_done", fromSeq: t1, at: at(clock) });
+        const wait = Date.parse(r.nextAt) - (base + clock);
+        nexts.push(wait / 60_000);
+        clock += wait;
+      }
+      expect(nexts).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
+      // A store object of its own (an open): from 1 minute again.
+      const fresh = opened(async () => outcome);
+      const r = (await purgeResidue(fresh.store, system(at(clock)))) as Any;
+      expect(Date.parse(r.nextAt) - (base + clock)).toBe(60_000);
+      outcome = { ok: true };
+      expect(await purgeResidue(store, system(at(clock)))).toMatchObject({ outcome: "done" });
+      expect(residueNotDone(store)).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("shutdown", () => {
+  it(
+    "aborted before it starts: the backend is not called, the progress does not move",
+    async () => {
+      await tombstone(await slotId("ledger"), [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const { store, calls } = opened();
+      const stop = new AbortController();
+      stop.abort();
+      expect(await purgeResidue(store, system(now()), { signal: stop.signal })).toEqual({
+        outcome: "stopped",
+      });
+      expect(calls).toEqual([]);
+      expect(await progress()).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "aborted while the backend runs: stopped, the progress does not move, nothing kept for the reminder",
+    async () => {
+      await tombstone(await slotId("ledger"), [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const stop = new AbortController();
+      // The real backend, aborted as its call starts: it runs none of its steps after the check.
+      const { store, calls } = opened((real, t, o) => {
+        stop.abort();
+        return real(t, o);
+      });
+      expect(await purgeResidue(store, system(now()), { signal: stop.signal })).toEqual({
+        outcome: "stopped",
+      });
+      expect(calls.length).toBe(1);
+      expect(await progress()).toBeUndefined();
+      expect(residueNotDone(store)).toBeUndefined();
+      // Not stopped, the next run does it.
+      expect(await purgeResidue(store, system(now()))).toMatchObject({ outcome: "done" });
+    },
+    T,
+  );
+});

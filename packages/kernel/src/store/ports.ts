@@ -52,8 +52,17 @@ export type PurgeOutcome =
        * not yet removable (a snapshot keeps them). `snapshot_timeout`: another session of this
        * database held a snapshot or a transaction ID through the wait (PostgreSQL).
        */
-      readonly why: "dead_not_removable" | "snapshot_timeout";
+      readonly why: "dead_not_removable" | "snapshot_timeout" | "stopped";
     };
+
+/** Options of `TenantStore.purgeResidue`. */
+export interface PurgeOptions {
+  /**
+   * Aborted: the statement running finishes, no other runs, and the outcome is `stopped`
+   * (02-architecture §7 «物理删除按时执行»: on shutdown the progress does not move).
+   */
+  readonly signal?: AbortSignal;
+}
 
 /** A step of the residue clean-up refused for want of a grant (PostgreSQL): `purge_permission`. */
 export class PurgePermissionError extends Error {
@@ -99,9 +108,10 @@ export interface TenantStore {
    * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure: the
    * check after it found statistics rows a snapshot still kept, or another session held one past
    * the wait; the caller tries again later. A statement that fails throws; one refused for want of
-   * a grant (PostgreSQL) throws a `PurgePermissionError`.
+   * a grant (PostgreSQL) throws a `PurgePermissionError`. With `signal` aborted, the step running
+   * finishes and no other runs (`stopped`).
    */
-  purgeResidue(tables: readonly string[]): Promise<PurgeOutcome>;
+  purgeResidue(tables: readonly string[], opts?: PurgeOptions): Promise<PurgeOutcome>;
   /** Physical snapshot, only to speed things up; treated as a backup. Not in v1. */
   snapshot(): Promise<SnapshotRef>;
   readonly formatVersion: number;

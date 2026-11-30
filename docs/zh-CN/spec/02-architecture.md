@@ -264,7 +264,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
 | `openTenant` | 打开租户时。依次：查"导入进行中"标记 → 查"恢复进行中"标记 → 日志末端是否低于高水位 → 登记与日志对账 → 补跑到期任务。导入标记最先看：导入换入之后、重建锚点之前，日志末端高于高水位、恢复次数也还没对上，先按导入的重入协议做完（§8）。高水位检查在对账之前：日志被回退时不能先按"事务从未提交"清掉登记项。核对通过、租户可以服务时加载受限 SQL 的解析器：宿主打开租户存储时经它加载，内核的求值入口（读派生表、写入后的派生刷新、`apply` 重算派生分区）假定它已加载、不自行加载 | 视情况 |
 | `flushReads` | 调度器按落盘间隔；写事务开头也走同一段逻辑 | 否 |
 | `expireDeletions` | 调度器；`openTenant` | 是：墓碑 |
-| `purgeResidue` | `expireDeletions` 提交之后 | 否 |
+| `purgeResidue` | `expireDeletions` 提交之后；`openTenant`（补跑）；没成时按退避再跑（§7「物理删除按时执行」） | 否 |
 | `pruneReads` | 调度器 | 否 |
 | `migrationStep` | 调度器（迁移中时） | 切换时是 |
 | `advanceHighWater` | 调度器；关闭租户前 | 否 |
@@ -463,7 +463,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
 
 - 云服务：调度器到期时**主动打开租户**执行物理删除，不等用户下次访问。
 - 本机：saveslot 服务在运行就按时执行；没在运行时，下次启动时先执行再对外服务。删除回执如实写明这一点。
-- **分两段，各自幂等**：① 墓碑事务——追加墓碑事件，清空列出的内容块，清掉各版本物理表、事项条目、索引里的对应内容；② 残留清理——事务提交之后调存储后端的 `purgeResidue`，做完把残留清理进度（(c) 类）推进到这条墓碑。进度丢了或落后时，对它之后的全部墓碑重做一遍。
+- **分两段，各自幂等**：① 墓碑事务——追加墓碑事件，清空列出的内容块，清掉各版本物理表、事项条目、索引里的对应内容；② 残留清理——事务提交之后调存储后端的 `purgeResidue`，做完把残留清理进度（(c) 类）推进到这条墓碑。进度丢了或落后时，对它之后的全部墓碑重做一遍。交给后端的表取超集：内核自己的表按 03-deletion「明文残留清单」里物化状态那一行逐张归为"清"或"不含被删内容"，加上进度之后的墓碑碰到的每个 slot 里各表的全部物理表（各版本，含退役表；版本表；派生表）；墓碑或它列出的块属于不在任何 slot 的事件时，取全部 slot。多给一张表只是慢，少给就可能留下原文。关闭租户时正在跑的那条语句跑完，其余不跑，进度不推进。
 - **失败时是否对外服务**，判据只有一条：对外服务会不会让被删的内容重新可读。
 
   | 情形 | 被删内容经接口读得到吗 | 策略 |
@@ -534,7 +534,7 @@ interface StorageBackend {
 interface TenantStore {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>     // 串行写事务；本机模式开头核对 epoch（格式只在打开时读），服务器模式开头取锁、核对格式与封存
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>  // PGlite 上与写同一队列
-  purgeResidue(tables: string[]): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；做法与判据见 §7「残留清理的做法」。PurgeOutcome = { ok: true } | { ok: false, why: "dead_not_removable" | "snapshot_timeout" }，没成不是故障；语句报错照抛，缺授权（PostgreSQL）抛 purge_permission
+  purgeResidue(tables: string[], opts?: { signal?: AbortSignal }): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；做法与判据见 §7「残留清理的做法」。带 signal 时，signal 中止后正在跑的那条语句跑完、其余不跑，结果是 stopped。PurgeOutcome = { ok: true } | { ok: false, why: "dead_not_removable" | "snapshot_timeout" | "stopped" }，没成不是故障；语句报错照抛，缺授权（PostgreSQL）抛 purge_permission
   snapshot(): Promise<SnapshotRef>                     // 物理快照，只用来加速；按备份对待（第一版不做）
   formatVersion: number
   close(): Promise<void>

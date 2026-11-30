@@ -100,6 +100,42 @@ describe("purgeResidue on PGlite", () => {
   );
 
   it(
+    "aborted while a step runs: that step finishes, none after it runs, stopped",
+    async () => {
+      const stop = new AbortController();
+      let taken = 0;
+      const { dir, marker, store } = await deletedMarker({
+        // The signal aborted as the second step is taken, so after the first one finished.
+        purgeSteps: (steps) => {
+          const out = [...steps];
+          out[Symbol.iterator] = function* (): ArrayIterator<MaintainStep> {
+            for (const step of steps) {
+              if (++taken === 2) stop.abort();
+              yield step;
+            }
+          };
+          return out;
+        },
+      });
+      const node = () =>
+        store.read(
+          async (tx) => (await tx.query("SELECT pg_relation_filenode('notes') AS n")).rows[0],
+        );
+      const before = await node();
+      expect(await store.purgeResidue(["notes"], { signal: stop.signal })).toEqual({
+        ok: false,
+        why: "stopped",
+      });
+      // The rewrite ran to its end (a new file for the table); the steps after it did not.
+      expect(await node()).not.toEqual(before);
+      expect(taken).toBe(2);
+      await store.close();
+      expect(filesWith(dir, marker).length).toBeGreaterThan(0);
+    },
+    T,
+  );
+
+  it(
     "a name that is not one of the store's tables: refused, no step runs",
     async () => {
       const sent: string[] = [];

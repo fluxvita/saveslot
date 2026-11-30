@@ -39,6 +39,7 @@ import {
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
+  type PurgeOptions,
   type PurgeOutcome,
   PurgePermissionError,
   type QueryResult,
@@ -755,7 +756,10 @@ export class PostgresTenantStore implements TenantStore {
    * this database's tables is refused before any step runs. A statement refused for want of a
    * grant throws `PurgePermissionError`; the caller turns to a rebuild (`residueMode`).
    */
-  async purgeResidue(tables: readonly string[]): Promise<PurgeOutcome> {
+  async purgeResidue(tables: readonly string[], opts: PurgeOptions = {}): Promise<PurgeOutcome> {
+    // Stopped between two steps: the one that ran finished, none after it runs.
+    const stopped = () => opts.signal?.aborted === true;
+    const STOPPED = { ok: false, why: "stopped" } as const;
     const names = [...new Set(tables)].sort();
     const known = new Set(
       await this.read(async (tx) =>
@@ -770,21 +774,31 @@ export class PostgresTenantStore implements TenantStore {
     if (unknown.length > 0) {
       throw new Error(`purgeResidue: not tables of this database: ${unknown.join(", ")}`);
     }
-    for (const t of names)
+    for (const t of names) {
+      if (stopped()) return STOPPED;
       await this.#purgeStep("rewrite", `VACUUM FULL public."${t.replaceAll('"', '""')}"`);
+    }
+    if (stopped()) return STOPPED;
     await this.#purgeStep("analyze", "ANALYZE");
     const until = Date.now() + this.#purgeSnapshotWaitMs;
     for (;;) {
+      if (stopped()) return STOPPED;
       const r = await this.#purgeStep("wait_snapshots", SNAPSHOT_HELD_SQL, []);
       if (r.result.rows[0]?.["held"] !== true) break;
       if (Date.now() >= until) return { ok: false, why: "snapshot_timeout" };
       await new Promise((f) => setTimeout(f, SNAPSHOT_POLL_MS));
     }
+    if (stopped()) return STOPPED;
     await this.#purgeStep("rewrite_statistics", "VACUUM FULL pg_statistic");
+    if (stopped()) return STOPPED;
     await this.#purgeStep("checkpoint", "CHECKPOINT");
+    if (stopped()) return STOPPED;
     await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
+    if (stopped()) return STOPPED;
     await this.#purgeStep("checkpoint", "CHECKPOINT");
+    if (stopped()) return STOPPED;
     await this.#purgeStep("checkpoint", "CHECKPOINT");
+    if (stopped()) return STOPPED;
     const check = await this.#purgeStep("check", "VACUUM (VERBOSE) pg_statistic");
     const m = /(\d+) are dead but not yet removable/.exec(check.notices.join("\n"));
     if (m === null) throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");

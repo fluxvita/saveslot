@@ -19,6 +19,7 @@ import {
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
+  type PurgeOptions,
   type PurgeOutcome,
   type QueryResult,
   type ReadTx,
@@ -525,7 +526,7 @@ export class PgliteTenantStore implements TenantStore {
    * store's tables is refused before any step runs. A step that fails ends the worker
    * (`worker_failed`): the instance may be broken, as after a failed checkpoint.
    */
-  async purgeResidue(tables: readonly string[]): Promise<PurgeOutcome> {
+  async purgeResidue(tables: readonly string[], opts: PurgeOptions = {}): Promise<PurgeOutcome> {
     const names = [...new Set(tables)].sort();
     const known = new Set(
       await this.read(async (tx) =>
@@ -551,8 +552,11 @@ export class PgliteTenantStore implements TenantStore {
       { op: "check" },
     ];
     let last: MaintainReply = {};
-    for (const step of this.#purgeSteps?.(steps) ?? steps)
+    for (const step of this.#purgeSteps?.(steps) ?? steps) {
+      // Stopped between two steps: the one that ran finished, none after it runs.
+      if (opts.signal?.aborted === true) return { ok: false, why: "stopped" };
       last = await this.#enqueue(() => this.#maintain(step));
+    }
     return last.notRemovable === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
   }
 
