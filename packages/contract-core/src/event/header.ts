@@ -6,7 +6,8 @@
 // - `trigger` appears only on head events whose `actor` is `system` (§2.1, §4.6, §6.9).
 // - `node_id`, `restore_count`, `restore_id`, `restored_to`, `high_water`, `imported_upto` appear
 //   only where §2.1 lists them.
-// - `v` is 1 for every type: no type has a second format version yet (§1.6).
+// - `v` is the type's format version (§1.6): 1 for every type, and 2 for `slot.policy_set` as a
+//   head event (`policy.set`). FORMAT_VERSIONS lists the versions of each type.
 
 import type { Trigger } from "./enums.ts";
 import type {
@@ -24,9 +25,9 @@ import type {
 } from "./values.ts";
 
 /** Fields every header has. */
-interface HeaderBase<T extends string> {
+interface HeaderBase<T extends string, V extends number = 1> {
   readonly seq: Seq;
-  readonly v: 1;
+  readonly v: V;
   readonly type: T;
   readonly actor: PrincipalId;
   readonly at: Instant;
@@ -34,7 +35,11 @@ interface HeaderBase<T extends string> {
 }
 
 /** Head event (no `op`) caused by a caller: no `trigger`. */
-type CallerHead<T extends string, A extends PrincipalId = CallerId> = HeaderBase<T> & {
+type CallerHead<
+  T extends string,
+  A extends PrincipalId = CallerId,
+  V extends number = 1,
+> = HeaderBase<T, V> & {
   readonly actor: A;
   readonly op?: never;
   readonly trigger?: never;
@@ -99,10 +104,12 @@ export type PrincipalRevokedHeader =
 // --- §5.4 slot policy -------------------------------------------------------------------------
 
 /**
- * In v1 `slot.policy_set` only occurs as a member of the slot-creating operation. As a head
- * event it is a reserved shape (§4.1, §10), not part of v = 1, so `op` is required here.
+ * `slot.policy_set` (§5.4): at `v` = 1 a member of the slot-creating operation (the initial policy);
+ * at `v` = 2 a head event by a user principal, a change of the policy (`policy.set`).
  */
-export type SlotPolicySetHeader = Member<"slot.policy_set"> & InSlot;
+export type SlotPolicySetHeader =
+  | (Member<"slot.policy_set"> & InSlot)
+  | (CallerHead<"slot.policy_set", UserId, 2> & InSlot);
 
 /** Removing an empty slot (§5.4): a head event by a user principal, in the slot removed. */
 export type SlotRemovedHeader = CallerHead<"slot.removed", UserId> & InSlot;
@@ -181,7 +188,7 @@ export interface EventHeaders {
   "premise.changed": PremiseChangedHeader;
 }
 
-/** Any v1 event header. */
+/** Any event header. */
 export type EventHeader = EventHeaders[keyof EventHeaders];
 
 /** The `prev_hash` of the first event (tenant genesis): 64 zeros (§1.5). */
@@ -309,3 +316,61 @@ export const HEADER_RULES = {
     extra: readonly HeaderField[];
   }
 >;
+
+/**
+ * The format versions of each event type (§1.6): the one place where a type gains a version. A
+ * header whose `v` is not listed for its type is refused when parsed, so `apply` stops on it rather
+ * than read it as another version. Every type is at 1; `slot.policy_set` also at 2.
+ */
+export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
+  "tenant.genesis": [1],
+  "tenant.restored": [1],
+  "tenant.imported": [1],
+  "principal.registered": [1],
+  "principal.renamed": [1],
+  "principal.revoked": [1],
+  "slot.policy_set": [1, 2],
+  "slot.removed": [1],
+  "schema.draft_submitted": [1],
+  "schema.compiled": [1],
+  "schema.confirmed": [1],
+  "schema.rejected": [1],
+  "schema.superseded": [1],
+  "schema.migration_started": [1],
+  "schema.switched": [1],
+  "schema.migration_failed": [1],
+  "source.recorded": [1],
+  "write.head": [1],
+  "write.base": [1],
+  "write.derived": [1],
+  "item.created": [1],
+  "item.merged": [1],
+  "item.refreshed": [1],
+  "item.superseded": [1],
+  "item.resolved": [1],
+  "deletion.confirmed": [1],
+  "deletion.cancelled": [1],
+  "deletion.executed": [1],
+  "premise.changed": [1],
+};
+
+/**
+ * The header rules of a type at a version other than 1, where they differ from HEADER_RULES:
+ * `slot.policy_set` at `v` = 2 is a head event by a user principal (§5.4).
+ */
+export const VERSIONED_HEADER_RULES: {
+  readonly [T in keyof EventHeaders]?: Readonly<Record<number, HeaderRule>>;
+} = {
+  "slot.policy_set": {
+    2: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
+  },
+};
+
+/** One type's header rules (see HEADER_RULES). */
+export interface HeaderRule {
+  readonly head: "head" | "member" | "either";
+  readonly actor: "user" | "caller" | "system" | "caller_or_system" | "any";
+  readonly slot: boolean;
+  readonly triggers: readonly Trigger[];
+  readonly extra: readonly HeaderField[];
+}

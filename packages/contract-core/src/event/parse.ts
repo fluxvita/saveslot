@@ -18,7 +18,14 @@ import {
   SCOPES,
   TRIGGERS,
 } from "./enums.ts";
-import { HEADER_FIELDS, HEADER_RULES, type HeaderField } from "./header.ts";
+import {
+  FORMAT_VERSIONS,
+  HEADER_FIELDS,
+  HEADER_RULES,
+  type HeaderField,
+  type HeaderRule,
+  VERSIONED_HEADER_RULES,
+} from "./header.ts";
 import { DELETION_EVENT_RULES, DELETION_SHAPES } from "./shapes-deletion.ts";
 import { SCHEMA_EVENT_RULES, SCHEMA_SHAPES } from "./shapes-schema.ts";
 import { WRITE_EVENT_RULES, WRITE_SHAPES } from "./shapes-write.ts";
@@ -185,8 +192,11 @@ function parseHeader(h: Json, issues: Issues): EventType | undefined {
     return undefined;
   }
   const t = type as EventType;
-  // Every v1 type is at v = 1; an unknown v stops apply (§1.6).
-  check(h["v"] === 1, "header.v", "unknown format version", issues);
+  // The type's format versions (§1.6, FORMAT_VERSIONS); any other v stops apply, it is not read as
+  // a version it is not.
+  const v = h["v"];
+  const known = typeof v === "number" && FORMAT_VERSIONS[t as EventType].includes(v);
+  check(known, "header.v", "unknown format version", issues);
   check(isEventInteger(h["seq"]) && (h["seq"] as number) >= 1, "header.seq", "not a seq", issues);
   check(str(h["at"]) && isInstant(h["at"]), "header.at", "not an instant", issues);
   check(str(h["prev_hash"]) && isHash(h["prev_hash"]), "header.prev_hash", "not a hash", issues);
@@ -195,7 +205,8 @@ function parseHeader(h: Json, issues: Issues): EventType | undefined {
   const isCaller = isUser || (str(actor) && isId("connection", actor));
   check(isCaller || actor === "system", "header.actor", "not a principal", issues);
 
-  const rules = HEADER_RULES[t];
+  const rules: HeaderRule =
+    (known ? VERSIONED_HEADER_RULES[t]?.[v as number] : undefined) ?? HEADER_RULES[t];
   const member = "op" in h;
   if (member) check(isEventInteger(h["op"]), "header.op", "not an operation number", issues);
   if (rules.head === "head") check(!member, "header.op", "on a head event", issues);
@@ -297,6 +308,14 @@ export function parseEvent(
       seq: h["seq"] as number,
       op: (h["op"] as number | undefined) ?? (h["seq"] as number),
     });
+  }
+  // §5.4: `slot.policy_set` carries `ctx` exactly as a head event, at v = 2 (`policy.set`); the
+  // member of the slot-creating operation, at v = 1, has none.
+  if (type === "slot.policy_set") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    const has = "ctx" in blocks || removedSet.has("ctx");
+    if (v === 2) check(has, "ctx", "required at v = 2", issues);
+    else check(!has, "ctx", "only at v = 2", issues);
   }
   // §5.2: an import raises the restore count, so it is at least 1; the user it registers is its
   // actor.
