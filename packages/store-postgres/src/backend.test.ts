@@ -19,8 +19,9 @@ import {
   serverMajor,
   WRITE_LOCK,
 } from "./backend.ts";
-import { Connection } from "./connection.ts";
+import { Connection, type PostgresCell } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
+import { deadNotRemovable } from "./residue-check.ts";
 import { CELL, cellOf, testCell, testPostgres } from "./testing/test-postgres.fixture.ts";
 
 const T = 60_000;
@@ -924,6 +925,201 @@ describe.skipIf(cell === undefined)("against a server", () => {
         }
       },
       TP,
+    );
+  });
+
+  // The clean-up as a role that is neither a superuser nor the owner of the database or its tables,
+  // as a deployment's role may be: the tables are made by the test's own role, and the role under
+  // test is given what a store needs to read and write them (not MAINTAIN, which `GRANT ALL` would
+  // give). A role owning the database may VACUUM its tables and pg_statistic without pg_maintain,
+  // so a test run as the owner cannot see a VACUUM that PostgreSQL skips for want of a grant.
+  describe("purgeResidue as a role owning nothing", () => {
+    const TP = 240_000;
+    const OUTCOMES = [
+      { ok: true },
+      { ok: false, why: "dead_not_removable" },
+      { ok: false, why: "snapshot_timeout" },
+    ];
+    interface Grants {
+      readonly maintain: boolean;
+      readonly checkpoint: boolean;
+      readonly switchWal: boolean;
+      /** The role does not inherit its roles' privileges (they are not in effect without SET ROLE). */
+      readonly noinherit?: boolean;
+    }
+    /** A store made by the test's role, opened as a new role with `g`. Skipped where roles cannot be made. */
+    async function asRole(
+      skip: () => void,
+      g: Grants,
+      f: (s: PostgresTenantStore, db: string, as: PostgresCell) => Promise<void>,
+    ): Promise<void> {
+      const role = `sst_purge_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+      const db = pg.name();
+      try {
+        await pg.admin(`CREATE ROLE ${role} LOGIN${g.noinherit === true ? " NOINHERIT" : ""}`);
+      } catch {
+        skip();
+        return;
+      }
+      try {
+        const made = await backend.open(pg.ref(db), { create: true });
+        try {
+          await made.write(async (tx) => {
+            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+            await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+          });
+          await made.write((tx) => tx.exec("DELETE FROM notes"));
+        } finally {
+          await made.close();
+        }
+        await pg.admin(`GRANT CONNECT ON DATABASE ${db} TO ${role}`);
+        await pg.sql(
+          db,
+          `GRANT USAGE ON SCHEMA public TO ${role};
+           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role};
+           GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${role}`,
+        );
+        if (g.maintain) await pg.admin(`GRANT pg_maintain TO ${role}`);
+        if (g.checkpoint) await pg.admin(`GRANT pg_checkpoint TO ${role}`);
+        // A function's grant is kept in the database it is made in: the store's.
+        if (g.switchWal) await pg.sql(db, `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${role}`);
+        const as = { ...pg.cell, user: role };
+        const s = await new PostgresBackend({ cells: { [CELL]: as } }).open(pg.ref(db), {});
+        try {
+          await f(s, db, as);
+        } finally {
+          await s.close();
+        }
+      } finally {
+        await pg.admin(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => {});
+        await pg.admin(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
+      }
+    }
+    /** `wal_recycle` of the instance, which no grant changes. */
+    const walMissing = async (db: string) =>
+      (await pg.sql(db, "SELECT current_setting('wal_recycle') = 'off' AS off")).rows[0]?.[
+        "off"
+      ] === true
+        ? []
+        : ["wal_recycle"];
+    const modeOf = (missing: readonly string[]) =>
+      missing.length === 0 ? "in_place" : { rebuild: true, missing };
+    const stepOf = (e: unknown) =>
+      e instanceof PurgePermissionError ? [e.code, e.step] : [String(e)];
+
+    it(
+      "all three grants: residueMode in place, and no statement of the clean-up is skipped",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: true },
+          async (s, db, as) => {
+            const wal = await walMissing(db);
+            expect(s.residueMode).toEqual(modeOf(wal));
+            expect(OUTCOMES).toContainEqual(await s.purgeResidue(["notes"]));
+            // Each statement as the role, its notices kept: none says it skipped a relation.
+            const c = await Connection.connect(as, db);
+            try {
+              const said: string[] = [];
+              for (const q of [
+                'VACUUM FULL public."notes"',
+                "ANALYZE",
+                "VACUUM FULL pg_statistic",
+                "CHECKPOINT",
+                "VACUUM (VERBOSE) pg_statistic",
+              ])
+                said.push(...(await c.runWithNotices(q)).notices);
+              await c.run("SELECT pg_switch_wal()", []);
+              expect(said.filter((n) => /skipping|permission denied/.test(n))).toEqual([]);
+            } finally {
+              await c.end();
+            }
+          },
+        );
+      },
+      TP,
+    );
+
+    const WITHOUT: readonly (readonly [string, Grants, string])[] = [
+      ["pg_maintain", { maintain: false, checkpoint: true, switchWal: true }, "rewrite"],
+      ["pg_checkpoint", { maintain: true, checkpoint: false, switchWal: true }, "checkpoint"],
+      ["pg_switch_wal", { maintain: true, checkpoint: true, switchWal: false }, "switch_wal"],
+    ];
+    for (const [missing, grants, step] of WITHOUT) {
+      it(
+        `without ${missing}: residueMode names it, and the clean-up stops there with purge_permission`,
+        async (ctx) => {
+          await asRole(
+            () => ctx.skip(),
+            grants,
+            async (s, db) => {
+              expect(s.residueMode).toEqual(modeOf([missing, ...(await walMissing(db))]));
+              const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+              expect(stepOf(e)).toEqual(["purge_permission", step]);
+            },
+          );
+        },
+        TP,
+      );
+    }
+
+    it(
+      "a NOINHERIT role granted pg_maintain and pg_checkpoint: not in effect, residueMode names both, purge_permission",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: true, noinherit: true },
+          async (s, db) => {
+            expect(s.residueMode).toEqual(
+              modeOf(["pg_maintain", "pg_checkpoint", ...(await walMissing(db))]),
+            );
+            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            expect(stepOf(e)).toEqual(["purge_permission", "rewrite"]);
+          },
+        );
+      },
+      TP,
+    );
+  });
+
+  describe("the check after the clean-up reads every report of VACUUM (VERBOSE) pg_statistic", () => {
+    it(
+      "pg_statistic with values in its TOAST table: two reports, the heap's and the TOAST table's",
+      async () => {
+        const db = pg.name();
+        const s = await backend.open(pg.ref(db), { create: true });
+        try {
+          // Wide distinct values: their histogram is too long for a row of pg_statistic, so it is
+          // kept in pg_statistic's TOAST table.
+          await s.write(async (tx) => {
+            await tx.exec("CREATE TABLE wide (body text)");
+            await tx.exec(
+              "INSERT INTO wide SELECT repeat(md5(i::text), 40) FROM generate_series(1, 2000) i",
+            );
+          });
+          await pg.sql(db, "ANALYZE wide");
+          // Rows of pg_statistic's TOAST table: the histogram of `wide`.
+          const toasted = await pg.sql(db, `SELECT count(*)::int AS n FROM pg_toast.pg_toast_2619`);
+          expect(toasted.rows[0]?.["n"]).toBeGreaterThan(0);
+          const c = await Connection.connect(pg.cell, db);
+          try {
+            const { notices } = await c.runWithNotices("VACUUM (VERBOSE) pg_statistic");
+            const reports = notices.filter((n) => /are dead but not yet removable/.test(n));
+            expect(reports.length).toBeGreaterThanOrEqual(2);
+            expect(notices.join("\n")).toMatch(/pg_toast/);
+            expect(deadNotRemovable(notices)).toBe(
+              reports
+                .map((n) => Number(/(\d+) are dead but not yet removable/.exec(n)?.[1]))
+                .reduce((a, b) => a + b, 0),
+            );
+          } finally {
+            await c.end();
+          }
+        } finally {
+          await s.close();
+        }
+      },
+      T,
     );
   });
 

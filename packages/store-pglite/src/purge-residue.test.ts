@@ -86,6 +86,7 @@ describe("purgeResidue on PGlite", () => {
     steps.filter((s) => !left.includes(s.op));
   it.each([
     ["the table rewritten", ["rewrite"]],
+    ["ANALYZE", ["analyze"]],
     ["the statistics rewritten", ["rewrite_statistics"]],
     ["the write-ahead log (checkpoints and the segment switch)", ["checkpoint", "switch_wal"]],
   ] as const)(
@@ -95,6 +96,27 @@ describe("purgeResidue on PGlite", () => {
       await store.purgeResidue(["notes"]);
       await store.close();
       expect(filesWith(dir, marker).length).toBeGreaterThan(0);
+    },
+    T,
+  );
+
+  it(
+    "the DB Worker refuses a step while a transaction is open",
+    async () => {
+      const { store } = await deletedMarker();
+      try {
+        await store._call({ kind: "begin", mode: "write", epoch: store.epoch });
+        await expect(store._call({ kind: "maintain", step: { op: "checkpoint" } })).rejects.toThrow(
+          /a transaction is open/,
+        );
+        await store._call({ kind: "rollback" });
+        // Closed: the same request runs.
+        await expect(
+          store._call({ kind: "maintain", step: { op: "checkpoint" } }),
+        ).resolves.toEqual({});
+      } finally {
+        await store.close();
+      }
     },
     T,
   );
