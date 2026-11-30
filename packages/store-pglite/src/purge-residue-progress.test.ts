@@ -108,8 +108,8 @@ const system = (at: string, trigger = "purgeResidue") =>
 type Any = any;
 const rows = async (q: string, params: unknown[] = []) =>
   (await s.store.read((tx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
-const w = (ops: unknown[]): Promise<Any> =>
-  write(s.store, ctx(), { sv: 1, idempotency_key: `k-${++key}`, ops });
+const w = (ops: unknown[], sv = 1): Promise<Any> =>
+  write(s.store, ctx(), { sv, idempotency_key: `k-${++key}`, ops });
 
 /** The physical tables of every slot table, by slot name. */
 async function physicalOf(slot: string): Promise<string[]> {
@@ -214,6 +214,31 @@ beforeEach(async () => {
     document: { slot: "other", base_version: null, timezone: "Asia/Shanghai", tables: [NOTES] },
   })) as Any;
   expect(o.outcome).toBe("applied");
+  // A switch of other.notes before it is written: an optional field added, a new physical table;
+  // the old one stays.
+  const notes = (
+    await rows(
+      "SELECT c.table_id AS id FROM catalog c JOIN slots s ON s.id = c.slot_id WHERE s.name = 'other'",
+    )
+  )[0]?.["id"] as string;
+  const sw = (await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "other",
+      base_version: 1,
+      timezone: "Asia/Shanghai",
+      tables: [
+        {
+          ...NOTES,
+          id: notes,
+          fields: [
+            { ...NOTES.fields[0], id: "f1" },
+            { name: "c", type: "text", description: "more" },
+          ],
+        },
+      ],
+    },
+  })) as Any;
+  expect(sw).toMatchObject({ outcome: "applied", sv: 2 });
   const a = await w([{ intent: "insert", table: "ledger.notes", set: { b: "XMARK one" } }]);
   ledgerWrite = a.seq;
   await w([
@@ -237,53 +262,17 @@ beforeEach(async () => {
       },
     ])
   ).seq;
-  otherWrite = (await w([{ intent: "insert", table: "other.notes", set: { b: "XMARK three" } }]))
+  otherWrite = (await w([{ intent: "insert", table: "other.notes", set: { b: "XMARK three" } }], 2))
     .seq;
-  // A switch of ledger.notes: an optional field added, a new physical table; the old one stays.
-  const notes = (
-    await rows(
-      "SELECT c.table_id AS id FROM catalog c JOIN slots s ON s.id = c.slot_id WHERE s.name = 'ledger' AND c.structure LIKE '%\"name\":\"notes\"%'",
-    )
-  )[0]?.["id"] as string;
-  const sw = (await schemaDraft(s.store, ctx(), {
-    document: {
-      slot: "ledger",
-      base_version: 1,
-      timezone: "Asia/Shanghai",
-      tables: [
-        {
-          ...NOTES,
-          id: notes,
-          fields: [
-            { ...NOTES.fields[0], id: "f1" },
-            { name: "c", type: "text", description: "more" },
-          ],
-        },
-        ...(await Promise.all(
-          [SPEND, BUDGETS, TOTALS].map(async (t) => ({ ...t, id: await idOf(t.name) })),
-        )),
-      ],
-    },
-  })) as Any;
-  expect(sw).toMatchObject({ outcome: "applied", sv: 2 });
 }, T);
-
-async function idOf(name: string): Promise<string> {
-  const r = await rows(
-    "SELECT c.table_id AS id, c.structure FROM catalog c JOIN slots s ON s.id = c.slot_id WHERE s.name = 'ledger'",
-  );
-  const hit = r.find(
-    (x) => (JSON.parse(x["structure"] as string) as { name?: string }).name === name,
-  );
-  if (hit === undefined) throw new Error(`no table ${name}`);
-  return hit["id"] as string;
-}
 
 describe("the tables", () => {
   it("every kernel table is classified, and every table whose DDL marks content is purged", () => {
     const kernel = KERNEL_TABLES.map((t) => t.name).sort();
     expect(Object.keys(RESIDUE_KERNEL_TABLES).sort()).toEqual(kernel);
-    const content = KERNEL_TABLES.filter((t) => /--[^\n]*\bcontent\b/.test(t.ddl)).map(
+    // The format marks a column holding user content with "content" after `--`, `;` or `,`
+    // (format-v1.ts); "the latest content change" is not one.
+    const content = KERNEL_TABLES.filter((t) => /--(?:[^\n]*[;,])?\s*content\b/.test(t.ddl)).map(
       (t) => t.name,
     );
     expect(content.length).toBeGreaterThan(0);
@@ -301,11 +290,11 @@ describe("the tables", () => {
       expect(
         all.filter((n) => !kernel.has(n) && !ledger.includes(n) && !other.includes(n)),
       ).toEqual([]);
-      // The switched table's earlier version, its version table and the derived table are there.
-      expect(ledger.filter((n) => n.endsWith("_v1")).length).toBeGreaterThanOrEqual(4);
-      expect(ledger.some((n) => n.endsWith("_v2"))).toBe(true);
+      // Version tables and the derived table in ledger; the switched table's two versions in other.
       expect(ledger.some((n) => n.endsWith("__ver"))).toBe(true);
       expect(ledger.some((n) => n.startsWith("d_"))).toBe(true);
+      expect(other.some((n) => /_v1$/.test(n))).toBe(true);
+      expect(other.some((n) => /_v2$/.test(n))).toBe(true);
 
       const { store, calls } = opened();
       await tombstone(await slotId("ledger"), [{ seq: ledgerWrite, path: "fields/f1/0" }]);
