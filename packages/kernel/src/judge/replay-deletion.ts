@@ -29,7 +29,8 @@
 // undecided revoke awaiting for its referrers (high impact ②, judged again by the deletion phase);
 // on a table that may be referred to, a revoke whose conflict the deletion clears (the same).
 
-import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import { givenEnds } from "../time/given-ends.ts";
 import { canonical, type IntervalSet, isNothing, meet } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
@@ -447,6 +448,13 @@ export function replayDeletion(
   keptEffective: ReadonlySet<string> = new Set(),
   /** Blocks this deletion's own list of positions clears besides (`restatements`). */
   cleared?: Parameters<typeof restatements>[5],
+  /**
+   * For tests and diagnosis only, never in a receipt, an event or a result: filled with the
+   * (event, target) whose write-time interval had an end lost in this replay, so that whether it
+   * was a candidate when written was read from the block last given (`contributionKey`). Where
+   * none is, the state does not depend on `latest`.
+   */
+  probe?: { readonly readLastGiven: Set<string> },
 ): {
   readonly state: RowState;
   readonly records: readonly OpRecord[];
@@ -485,23 +493,42 @@ export function replayDeletion(
   // none of its items as recorded — the part a deletion extended (a default end whose blocking
   // point is gone) — takes the write's status on the target: an extension of a candidate still
   // belongs to its item (03-deletion «回掉的权威定义» step 2).
-  // An item's interval as written is not to be trusted once a contribution it rests on (its
-  // deps: what gives its ends) is in the deleted set, pending or carried out: it is read from the
-  // last block that gave it an interval (protection-unit decision, item 6); its status is the
-  // write's.
+  // An item's interval is read from its write-time block while every end of it is still given in
+  // this replay: by the write itself (its start, its given end), or by another item of the replay
+  // that may give it (its target, existence, a required field). Only an end lost that way makes it
+  // read from the last block that gave it an interval, as the reference evaluator approximates it
+  // (by ends). Whether the deps of a block are deleted is not the test: the last block given may
+  // be an earlier deletion's, and the state would follow the order of deletions. The decision
+  // protection-unit-after-execution, item 6, is about indices only: the interval last given is for
+  // numbering, not for the status.
+  const endsOf = (v: IntervalSet): BizPoint[] =>
+    v.flatMap((x) => [x.from, x.to]).filter((q): q is BizPoint => q !== null);
+  const mayGiveEnd = (x: { target: Target }, target: Target): boolean =>
+    x.target === target ||
+    x.target === "existence" ||
+    target === "existence" ||
+    table.required.includes(x.target as FieldId);
   const candidateWhenWritten = (event: number, target: Target, valid: IntervalSet): boolean => {
     const w = records.find((x) => x.event === event && (x.kind === "write" || x.kind === "revoke"));
     if (w === undefined || (w.kind !== "write" && w.kind !== "revoke")) return false;
     const given = latest.get(contributionKey(event, target)) ?? [];
+    const ownEnds = new Set(w.validGone === true ? [] : givenEnds(w.valid, w.now));
+    const others = [...state.items, ...shadows].filter(
+      (x) => !(x.event === event && x.target === target) && mayGiveEnd(x, target),
+    );
+    const lost = (v: IntervalSet) =>
+      endsOf(v).some((q) => !ownEnds.has(q) && !others.some((x) => endsOf(x.valid).includes(q)));
     const own = w.items
       .filter((x) => x.target === target)
       .map((x) => {
-        if (!x.deps.some((d) => deleted.has(contributionKey(d.event, d.target)))) return x;
+        const endLost = lost(x.valid);
+        if (endLost) probe?.readLastGiven.add(contributionKey(event, target));
+        if (!endLost) return x;
         // The last block that gave it an interval: a restatement as dropped gives none.
         const last = given.find((b) => b.k === x.k);
-        const valid =
+        const v =
           last?.landing ?? (last !== undefined && last.valid.length > 0 ? last.valid : x.valid);
-        return { ...x, valid };
+        return { ...x, valid: v };
       });
     const hit = own.filter((x) => !isNothing(meet(x.valid, valid)));
     return (hit.length > 0 ? hit : own).some((x) => x.status === "candidate");
