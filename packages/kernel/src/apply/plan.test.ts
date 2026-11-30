@@ -70,7 +70,7 @@ describe("planEvent: creating a slot", () => {
     ]);
     expect(planEvent(confirmed as ApplyEvent)).toEqual([]);
     expect(planEvent(policy as ApplyEvent)).toEqual([
-      { kind: "slot_policy", id: SLOT, seq: 5, policy_version: 1 },
+      { kind: "slot_policy", id: SLOT, seq: 5, policy_version: 1, change: false },
     ]);
     const changes = planEvent(switched as ApplyEvent, switchInput());
     expect(changes.map((c) => c.kind)).toEqual([

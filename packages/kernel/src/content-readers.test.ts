@@ -216,6 +216,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "log/actors.ts": { why: META, readers: { actorsAsOf: 1 } },
     "ops/import-finish.ts": { why: META, readers: { runImport: 1 } },
     "ops/principals.ts": { why: META, readers: { PRINCIPALS: 1 } },
+    // The slot's current policy block, written again whole with a new auto_apply.
+    "ops/policy.ts": { why: META, readers: { policyBlock: 1 } },
     "ops/schema-change.ts": {
       why: META,
       readers: { compiledOf: 1, receiptOf: 1, draftChangeInTx: 2 },

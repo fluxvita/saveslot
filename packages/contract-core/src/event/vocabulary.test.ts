@@ -83,6 +83,7 @@ const SPEC_PATHS: ReadonlyArray<readonly [string, string, "meta" | "data"]> = [
   ["principal.renamed", "name", "data"],
   ["principal.revoked", "principal", "meta"],
   // §5.4
+  ["slot.policy_set", "ctx", "meta"],
   ["slot.policy_set", "policy", "meta"],
   ["slot.removed", "target", "meta"],
   ["slot.removed", "name", "data"],
@@ -245,7 +246,6 @@ describe("matchPath rejects", () => {
     ["schema.switched", "backfill/f1/t3/0", "swapped ID kinds"],
     ["tenant.restored", "target", "a type without blocks"],
     ["principal.registered", "task", "§5.3: no task on principal events in v1"],
-    ["slot.policy_set", "ctx", "slot.policy_set as a head event is reserved"],
     ["write.unknown", "target", "unknown event type"],
   ])("%s %s (%s)", (type, path) => {
     expect(matchPath(type, path)).toBeUndefined();
