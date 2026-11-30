@@ -14,23 +14,61 @@ import {
   slotVersions,
   versionAt,
 } from "../apply/shapes.ts";
+import { storedValid } from "../apply/write-base.ts";
 import type { ItemContent, OpRecord, RecordedItem, SwitchRecord } from "../judge/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
-import { interval, WHOLE } from "../time/index.ts";
 import { WriteError } from "./errors.ts";
+
+/**
+ * What one transaction has read for this file, so that a write judging several rows of a slot that
+ * had a schema change reads and parses its versions once (`versionsOf`) and each switch's
+ * `backfill/<t>/<f>/*` blocks once (`backfillDeps`). Keyed by the transaction; the versions are
+ * read again when the slot's latest switch is not the one they were read at (a switch inside the
+ * same transaction).
+ */
+interface TxCache {
+  readonly slotOf: Map<string, string | null>;
+  readonly versions: Map<string, { readonly at: string; readonly versions: SlotVersion[] }>;
+  readonly blocks: Map<string, Map<string, RecordedItem["deps"]>>;
+}
+const caches = new WeakMap<ReadTx, TxCache>();
+const cacheOf = (tx: ReadTx): TxCache => {
+  let c = caches.get(tx);
+  if (c === undefined) {
+    c = { slotOf: new Map(), versions: new Map(), blocks: new Map() };
+    caches.set(tx, c);
+  }
+  return c;
+};
 
 /** The slot a table is in, and its versions that took effect. */
 async function versionsOf(
   tx: ReadTx,
   table: string,
 ): Promise<{ slot: string; versions: SlotVersion[] } | undefined> {
-  const r = await tx.query<{ slot_id: string }>(
-    "SELECT slot_id FROM catalog WHERE table_id = $1 LIMIT 1",
-    [table],
+  const cache = cacheOf(tx);
+  let slot = cache.slotOf.get(table);
+  if (slot === undefined) {
+    const r = await tx.query<{ slot_id: string }>(
+      "SELECT slot_id FROM catalog WHERE table_id = $1 LIMIT 1",
+      [table],
+    );
+    slot = r.rows[0]?.slot_id ?? null;
+    cache.slotOf.set(table, slot);
+  }
+  if (slot === null) return undefined;
+  const latest = await tx.query<{ at: unknown }>(
+    `SELECT max(switched_seq) AS at FROM schema_versions
+     WHERE slot_id = $1 AND state IN ('current', 'retired')`,
+    [slot],
   );
-  const slot = r.rows[0]?.slot_id;
-  return slot === undefined ? undefined : { slot, versions: await slotVersions(tx, slot) };
+  const at = String(latest.rows[0]?.at ?? "");
+  const held = cache.versions.get(slot);
+  if (held !== undefined && held.at === at) return { slot, versions: held.versions };
+  const versions = await slotVersions(tx, slot);
+  cache.versions.set(slot, { at, versions });
+  return { slot, versions };
 }
 
 const inconsistent = (what: string) => new WriteError("internal", what, { reason: "inconsistent" });
@@ -98,6 +136,10 @@ async function switchRecords(
   );
   if (r.rows.length === 0) return [];
   const constOf = constsOf(tx, slot);
+  const def = versions.at(-1)?.compiled.tables.find((t) => t.id === table);
+  if (def?.kind !== "base")
+    throw inconsistent(`table ${table} is not a base table of version ${now}`);
+  const state = def.time.type === "state";
   const bySwitch = new Map<number, { op: OpNumber; items: RecordedItem[] }>();
   for (const x of r.rows) {
     const event = Number(x.event_seq);
@@ -109,8 +151,16 @@ async function switchRecords(
       x.field_id as FieldId,
       { kind: "value", value: value as FieldValue },
     );
-    if (!c.ok || c.content === null) continue; // a field dropped since: no value to give
-    const state = x.valid_from !== null;
+    if (!c.ok)
+      throw inconsistent(
+        `the constant of ${x.field_id} from switch ${event} does not convert to version ${now}`,
+      );
+    // A field dropped since: the item stays as it is, for existence only (as apply/shapes.ts
+    // `itemsInShape` keeps it; judge counts it where a state table asks whether a field has a value).
+    const content: ItemContent =
+      c.content === null
+        ? { kind: "value", value: value as FieldValue }
+        : (c.content as ItemContent);
     const deps = state
       ? await backfillDeps(tx, event, table, x.field_id, row, x.valid_from as string)
       : [];
@@ -120,8 +170,8 @@ async function switchRecords(
       target: x.field_id as FieldId,
       k: x.k,
       status: "applied",
-      valid: state ? interval(x.valid_from as never, x.valid_to as never) : [WHOLE],
-      content: c.content as ItemContent,
+      valid: storedValid(x.valid_from, x.valid_to),
+      content,
       deps,
       schemaConst: { sv: x.schema_const_sv, field: x.field_id as FieldId },
     });
@@ -148,24 +198,34 @@ async function backfillDeps(
   entity: string,
   from: string,
 ): Promise<RecordedItem["deps"]> {
-  const r = await tx.query<{ body: string }>(
-    `SELECT c.body FROM ${READABLE_CONTENT} c WHERE c.seq = $1 AND c.path LIKE $2 AND c.body IS NOT NULL`,
-    [event, `backfill/${table}/${field}/%`],
-  );
-  const block = r.rows
-    .map((x) => JSON.parse(x.body) as { entity: string; valid: { from: string }; deps?: unknown[] })
-    .find((b) => b.entity === entity && b.valid.from === from);
-  const deps = (block?.deps ?? []) as {
-    event: Seq;
-    field?: FieldId;
-    existence?: number;
-    k?: number;
-  }[];
-  return deps.map((d) =>
-    d.field !== undefined
-      ? { event: d.event, target: d.field, k: d.k ?? 0 }
-      : { event: d.event, target: "existence" as const, k: d.existence ?? 0 },
-  );
+  // The switch's blocks of this field read once a transaction, by entity and start.
+  const cache = cacheOf(tx).blocks;
+  const key = `${event}/${table}/${field}`;
+  let byStretch = cache.get(key);
+  if (byStretch === undefined) {
+    byStretch = new Map();
+    const r = await tx.query<{ body: string }>(
+      `SELECT c.body FROM ${READABLE_CONTENT} c WHERE c.seq = $1 AND c.path LIKE $2 AND c.body IS NOT NULL`,
+      [event, `backfill/${table}/${field}/%`],
+    );
+    for (const x of r.rows) {
+      const b = JSON.parse(x.body) as {
+        entity: string;
+        valid: { from: string };
+        deps?: { event: Seq; field?: FieldId; existence?: number; k?: number }[];
+      };
+      byStretch.set(
+        JSON.stringify([b.entity, b.valid.from]),
+        (b.deps ?? []).map((d) =>
+          d.field !== undefined
+            ? { event: d.event, target: d.field, k: d.k ?? 0 }
+            : { event: d.event, target: "existence" as const, k: d.existence ?? 0 },
+        ),
+      );
+    }
+    cache.set(key, byStretch);
+  }
+  return byStretch.get(JSON.stringify([entity, from])) ?? [];
 }
 
 /**
@@ -187,6 +247,10 @@ export async function heldInShape(
       field,
       { kind: "value", value },
     );
-    return c.ok && c.content !== null && c.content.kind === "value" ? c.content.value : value;
+    if (!c.ok)
+      throw inconsistent(
+        `a value of ${field} from event ${event} does not convert to version ${now}`,
+      );
+    return c.content !== null && c.content.kind === "value" ? c.content.value : value;
   };
 }

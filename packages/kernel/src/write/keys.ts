@@ -38,6 +38,7 @@ import { foldKey, type Match, matchKey } from "../request/keymatch/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { zonedText } from "../time/index.ts";
+import { WriteError } from "./errors.ts";
 
 export type EntityKey = Readonly<Record<FieldId, NormalizedField>>;
 export type KeyValues = Readonly<Record<FieldId, FieldValue>>;
@@ -79,7 +80,15 @@ export async function tableKeys(
       kind: "value",
       value: v,
     });
-    return c.ok && c.content !== null && c.content.kind === "value" ? c.content.value : v;
+    if (!c.ok)
+      throw new WriteError(
+        "internal",
+        `a key of ${f} from event ${seq} does not convert to version ${now}`,
+        {
+          reason: "inconsistent",
+        },
+      );
+    return c.content !== null && c.content.kind === "value" ? c.content.value : v;
   };
   const out = new Map<EntityId, Record<FieldId, FieldValue>>();
   for (const x of r.rows) {
