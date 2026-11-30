@@ -127,6 +127,12 @@ export interface SourceOptions {
    * (a receipt rebuilt later must read what was so then); otherwise by every registration of now.
    */
   readonly revertsUpToVer?: boolean;
+  /**
+   * A corroboration's value as written (`fields/<f>/<k>` of event `event`) in the shape of the
+   * current version, to compare with the cell's: given by a caller that knows the slot's schema
+   * switches (07 «确定性转换怎么重放»); absent, the value is compared as written.
+   */
+  readonly held?: (event: number, field: FieldId, value: FieldValue) => FieldValue;
 }
 
 /** The origin items of a row's cells from its rows of the sources table (see `sourceItemsAt`). */
@@ -168,7 +174,11 @@ function itemsFrom(
       if (x.field_id !== field) continue;
       const reverts = JSON.parse(x.reverted) as { op?: number }[];
       if (reverts.some((r) => o.revertsUpToVer !== true || (r.op ?? 0) <= ver)) continue;
-      const held = (JSON.parse(x.body as string) as { value?: FieldValue }).value;
+      const written = (JSON.parse(x.body as string) as { value?: FieldValue }).value;
+      const held =
+        written === undefined || o.held === undefined
+          ? written
+          : o.held(Number(x.event_seq), field, written);
       if (held === undefined || !sameValue(held, value)) continue;
       if (
         state &&

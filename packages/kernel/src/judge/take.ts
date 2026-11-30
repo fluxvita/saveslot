@@ -26,7 +26,7 @@ import {
 import { JudgeError } from "./errors.ts";
 import type { ItemRef, RecordedItem, RevertEntry, TakeCandidateInput, Target } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
-import { candidatesOf, coveredSince, mergeBaseOf } from "./revert.ts";
+import { candidatesOf, coveredSince, mergeBaseOf, withoutConstants } from "./revert.ts";
 import { type Item, type Limit, type RowState, refOf, supersedes, valueToken } from "./state.ts";
 import { checkGapsOf, type Draft, type GapEntry, numbered } from "./write.ts";
 
@@ -220,6 +220,7 @@ export function coveredOutsideO(
       x.status === "applied" &&
       x.op > rec.mergeBase &&
       x.op < n &&
+      x.schemaConst === undefined &&
       !inO.has(`${x.event}/${x.target}`) &&
       x.content.kind !== "uncovered" &&
       !(revokeOnField(x) && !state.isState) &&
@@ -318,8 +319,12 @@ function carriedRequired(
         status: "applied",
         valid,
         content: { kind: "value", value: run.by.content.value },
-        carried: [ref],
-        deps: carriedDeps(state, f, valid, ref, taken, cur, at),
+        // A value a schema switch's constant gives is written as that constant, never carried, and
+        // a constant is never a dep: its block's `deps` stand for it (09-event-format §3.5, §5.7).
+        ...(run.by.schemaConst !== undefined
+          ? { constSource: run.by.schemaConst }
+          : { carried: [ref] }),
+        deps: withoutConstants(state, carriedDeps(state, f, valid, ref, taken, cur, at)),
       });
       run = undefined;
     };

@@ -74,7 +74,8 @@ between them are `workspace:*` in the repository and the exact version when publ
    the release branch itself: until the release there is nothing in it for `main`.
 3. On that push to the release branch, the release workflow builds, runs `pnpm smoke:install` (a
    throwaway local registry, an install from it, the installed `saveslot` run), and publishes the
-   versions that are not on npm yet with `changeset publish`, as `latest`, with provenance. Then it
+   versions that are not on npm yet with `changeset publish`, as `latest`, with provenance, through
+   npm trusted publishing (see "Credentials"). Then it
    tags the commit `v<version>` and pushes the tags, and has the container image of that commit
    built and pushed as `<version>` and `latest` (see "Container image").
 4. Only a commit whose `ci` passed on the release branch is released: the release workflow runs after
@@ -142,8 +143,14 @@ The image holds no credential; the workflow pushes with its own token, scoped to
 
 ## Credentials
 
-- Until the first release from the public repository, publishing uses an npm granular access token
-  limited to the `@fluxvita` scope, with an expiry of 30 days, held by the maintainers and stored as
-  the repository's Actions secret `NPM_TOKEN`, used only by the release workflow.
-- After that release, publishing moves to npm trusted publishing (OIDC from the release workflow) and
-  the token is revoked.
+- The release workflow publishes with npm trusted publishing: each published package trusts the
+  GitHub Actions workflow `release.yml` of `fluxvita/saveslot`, with "Allow npm publish" and "Allow
+  npm dist-tag" on. pnpm (12.12.1 or later) trades the job's OIDC token (`id-token: write`) for a
+  short-lived npm token, for `pnpm publish` and `pnpm dist-tag`. The repository stores no npm token,
+  and the workflow configures none.
+- A package added to the published set gets the same trusted publisher before the release that first
+  publishes it. A trusted publisher that has not published within 2 days of being created expires, so
+  it is set up shortly before that release.
+- Once the workflow has published through OIDC, each package's publishing access is "Require
+  two-factor authentication and disallow tokens". A maintainer publishing by hand (a prerelease, or
+  moving `next` in step 7 of "A release") signs in to npm with two-factor authentication.

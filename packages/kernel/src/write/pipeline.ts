@@ -75,6 +75,7 @@ import {
   type TableShape,
   type Unit,
   unitEntries,
+  view,
 } from "../judge/index.ts";
 import { type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
 import {
@@ -153,6 +154,7 @@ import {
   rowEvents,
   rowTable,
   rowVersions,
+  rowVersionsEver,
   type SeenSlot,
   svFromWrite,
   verFromWrite,
@@ -176,6 +178,7 @@ import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
+import { recordsInShape } from "./switched.ts";
 
 export { WriteError };
 
@@ -1168,6 +1171,27 @@ const valuesOf = (key: Readonly<Record<FieldId, NormalizedField>>) =>
 const EXISTING_KEYS = 10;
 
 /**
+ * Whether the row or entity exists with every pending deletion taken out (03-deletion «撤回与宽限期»):
+ * its contributions read with the blocks pending deletions list, without the events of deletion
+ * and cancellation operations; the blocks deletions carried out cleared stay out. Not the full
+ * replay the spec defines: the judgements are the write-time ones, and a carried-out deletion's
+ * restatements are not read. No deletion is carried out in this version, so the two agree here.
+ */
+async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolean> {
+  const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
+  const events = await rowEvents(tx, ctx.table, id, { includePendingDeletionBlocks: true });
+  const deletionOps = new Set(
+    (
+      await tx.query<{ seq: unknown }>(
+        "SELECT seq FROM events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')",
+      )
+    ).rows.map((r) => Number(r.seq)),
+  );
+  const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
+  return view(stateFromRecord(ctx.shape, decodeRecords(ctx, own)), [], true).exists;
+}
+
+/**
  * A row or entity as a request finds it: its state rebuilt from its events, and its open items
  * with what they hold (conflicts and proposals; a flagged item on it is judged again at the
  * request's end, ./flagged.ts).
@@ -1179,13 +1203,26 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   if ((await rowTable(tx, id)) !== ctx.table) {
+    // Removed whole by deletions still pending: absent now (by its first creation, `rowTable`, not
+    // yet by existence), present with every pending deletion taken out; then every one touching
+    // its contributions, by operation (03-deletion «撤回与宽限期», 04-contract-types `not_found`
+    // `deletions`). Otherwise the ordinary `not_found`: a pending deletion touching the row is not
+    // why it is gone.
+    const touched = (await readPendingTargets(tx)).on(ctx.table, id);
+    const blocked =
+      touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
     throw new WriteError("not_found", "no such row or entity", {
       reason: "row" in ctx.target ? "row" : "entity",
       param,
+      ...(blocked !== undefined ? { deletions: [...blocked.deletions] } : {}),
     });
   }
   const events = await rowEvents(tx, ctx.table, id);
-  const state = stateFromRecord(ctx.shape, decodeRecords(ctx, events));
+  // In the current version's shape, with the constants schema switches gave it.
+  const state = stateFromRecord(
+    ctx.shape,
+    await recordsInShape(tx, ctx.table, id, decodeRecords(ctx, events)),
+  );
   const open = await openItemsOn(tx, ctx.table, id);
   const items = withProposals(
     state,
@@ -2111,7 +2148,9 @@ async function writeIn(
           : (o.target as { entity: EntityId }).entity);
     // An `undo` of a row or entity a pending deletion affects (04-contract «宽限期内不能撤回受影响的行
     // 上的写入»): refused, the whole request with it; after the deletion runs or is cancelled, as usual.
-    if (o.kind === "undo" && !isNew) {
+    // A row or entity pending deletions removed whole is `not_found` first, as for any write to it
+    // (03-deletion «撤回与宽限期»): it no longer exists for the caller (`loadRow` below).
+    if (o.kind === "undo" && !isNew && (await rowTable(tx, id)) === table.id) {
       pendingTargets ??= await readPendingTargets(tx);
       const blocked = pendingTargets.on(table.id, id);
       if (blocked !== undefined) {
@@ -2262,7 +2301,8 @@ async function writeIn(
     else if (o.ver !== undefined) {
       const versions = await rowVersions(tx, verTable, id);
       const read = seenOfVer(o.ver, current);
-      if (read === undefined || !verOfRow(o.ver, versions, read)) {
+      // One of the row's versions in any table its table has had; current, in the current one.
+      if (read === undefined || !verOfRow(o.ver, await rowVersionsEver(tx, table.id, id), read)) {
         throw new WriteError("invalid_argument", "the ver is not a version of this row or entity", {
           reason: "not_this_target",
           param: `${param}/ver`,

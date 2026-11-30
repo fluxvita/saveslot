@@ -109,6 +109,9 @@ const PENDING_REPLAYS: readonly string[] = [
   // The delete operation's plan: it replays each row it touches as the confirmation will, from
   // every contribution, those earlier pending deletions list included.
   "kernel/src/ops/deletion-plan.ts planDeletionOf",
+  // A write to a row gone whole: whether it exists with every pending deletion taken out, which
+  // decides whether `not_found` names them; only existence is read, nothing is returned.
+  "kernel/src/write/pipeline.ts existsWithoutPending",
   // The case that the option reads what the write path does not.
   "store-pglite/src/pending-reads.test.ts the row's log as the write path reads it (rowEvents) has no pending value; a deletion's replay, asking, has it",
 ];
@@ -160,8 +163,16 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         readDeletion: 4,
         readCancellation: 5,
         lastGiven: 1,
-        readRow: 3,
+        readRow: 1,
       },
+    },
+    "apply/row-items.ts": {
+      why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
+      readers: { rowItems: 2, constsOf: 1 },
+    },
+    "apply/shapes.ts": {
+      why: "a slot's versions: their compiled definitions and changes (metadata)",
+      readers: { slotVersions: 2 },
     },
     "apply/confirmation.ts": {
       why: "checksums of item entries (confirmation_mismatch): only the hash is used",

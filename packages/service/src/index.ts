@@ -28,6 +28,7 @@ export * from "./oauth-client.ts";
 export * from "./oauth-client-limits.ts";
 export * from "./oauth-device.ts";
 export * from "./oauth-refresh.ts";
+export * from "./oauth-registration.ts";
 export * from "./oauth-server.ts";
 export * from "./oauth-store.ts";
 export * from "./operations.ts";

@@ -48,6 +48,7 @@ import { type DuplicateDep, duplicateKeysOf, matchesGroup, valuesOf } from "./du
 import { tableShape } from "./plan.ts";
 import { rowEvents } from "./reads.ts";
 import { decodeRecords } from "./record.ts";
+import { recordsInShape } from "./switched.ts";
 
 /** A row the operation wrote, as the operation leaves it. */
 export interface WrittenRow {
@@ -170,7 +171,12 @@ export async function settleFlagged(
     const ctx = { table: table.id, target: { row }, shape, granularity: "date", restores } as const;
     const state = stateFromRecord(
       shape,
-      decodeRecords(ctx as never, await rowEvents(tx, table.id, row)),
+      await recordsInShape(
+        tx,
+        table.id,
+        row,
+        decodeRecords(ctx as never, await rowEvents(tx, table.id, row)),
+      ),
     );
     logStates.set(row, state);
     return state;

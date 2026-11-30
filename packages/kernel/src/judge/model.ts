@@ -308,6 +308,13 @@ export interface RecordedItem {
    * (09-references-conflict-sync «撤销与并发修改»).
    */
   readonly onExistence?: true;
+  /** A schema switch's constant (`SwitchRecord`): the version switched to, and the field in it. */
+  readonly schemaConst?: { readonly sv: number; readonly field: FieldId };
+  /**
+   * A write-back whose value a schema switch's constant gives: its source is that constant
+   * (`schema_const`, 09 §5.7), not a carried contribution.
+   */
+  readonly constSource?: { readonly sv: number; readonly field: FieldId };
 }
 
 interface RecordBase {
@@ -431,7 +438,19 @@ export type OpRecord =
   | RejectRecord
   | KeepEffectiveRecord
   | RevertRecord
-  | TakeCandidateRecord;
+  | TakeCandidateRecord
+  | SwitchRecord;
+
+/**
+ * A schema switch's constant `backfill` on the row or entity (09 §5.5, 07 «确定性转换怎么重放»):
+ * applied items of the switch's own event, as its blocks record them, never judged. They do not
+ * count as a change after a version seen (the switch does not change `ver`), and a value a revert
+ * gives back from one is written as a schema constant, not carried.
+ */
+export interface SwitchRecord extends RecordBase {
+  readonly kind: "schema_switch";
+  readonly items: readonly RecordedItem[];
+}
 
 // ---------------------------------------------------------------------------------------------
 // Deletion events as records (09 §5.9). Decoded for the deletion replay; no judgement reads them

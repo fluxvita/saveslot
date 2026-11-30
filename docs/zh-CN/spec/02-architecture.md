@@ -321,7 +321,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
 | 租户目录（用户 → 租户；将来共享 slot 成员、开发者 → 终端用户租户） | `control/tenant.json`（只有一个租户）：`{"format": 1, "user": "u_…", "tenant": "tn_…"}`，恰好这三个键 | 控制面库 |
 | 路由（租户 → cell → 进程）、冷租户归档索引 | — | 控制面库 |
 | 锚点存储的内容（§8）：删除登记、`seq` 高水位、恢复次数、"恢复进行中"与"导入进行中"标记 | `control/anchor.json` | 控制面库里的表 |
-| 句柄签名密钥 | `control/keys/` | 环境配置，由部署方保管（第一版不接 KMS）。本地账户登录表单的密钥也由它派生：每把密钥派生一把（HMAC-SHA256，用途标签与句柄签名分开），签发用当前那把，验签认文件里的每一把，所以一个进程发出的表单另一个进程收得下 |
+| 句柄签名密钥 | `control/keys/` | 环境配置，由部署方保管（第一版不接 KMS）。本地账户登录表单的密钥与动态注册的客户端 ID 的签名密钥（[`05-surfaces.md`](05-surfaces.md) §15「动态客户端注册」）也由它派生：每把密钥为每种用途各派生一把（HMAC-SHA256，用途标签互不相同，也与句柄签名分开），签发用当前那把，验签认文件里的每一把，所以一个进程签发的另一个进程收得下 |
 
 - **本机控制面用文件**，不用第二个数据库实例：数据量极小、结构固定、单进程写。写法是写到同目录的临时文件 → 落盘 → 改名覆盖 → 目录落盘；只有 saveslot 服务进程写，进程内串行。
 - **服务器模式的控制面是独立的 PostgreSQL 库。** 库里的表（这里只写各表存什么，SQL 是实现的事）：
@@ -334,7 +334,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
   | `anchors`、`anchor_deletions` | 锚点存储（§8）：每个租户的高水位、恢复次数、"恢复进行中"与"导入进行中"标记，删除登记按登记的先后逐项存。每次写入是控制面库自己的一个事务，提交后才返回，不与任何租户存储的事务合在一起 |
   | `accounts`、`web_logins` | 只有用内置本地账户（§12「身份提供者」）的部署才有，由本地账户自己的初始化建表，格式版本记作 `control_meta` 的 `accounts_format`。`accounts`：用户 ID、账户名（唯一）、口令哈希、状态（启用 / 停用）、会话最后一次被结束的时刻（改口令时记下，只往后不往前；从没有过就是空）。`web_logins`：网页登录态，一行一次登录：登录的 ID（即 `currentUser` 给出的 `session`）、登录 cookie 的哈希（不存 cookie 本身）、用户、过期时刻 |
   | `external_users`、`external_logins`、`external_states`、`external_jti` | 只有用外部登录（§12「身份提供者」）的部署才有，由外部登录自己的初始化建表，格式版本记作 `control_meta` 的 `external_format`。`external_users`：（签发方，账户 ID）→ 用户，与账户状态（启用 / 停用）；第一次见到的账户在这里得到用户，再建它的租户。`external_logins`：网页登录态，一行一次登录：登录的 ID（即 `session`）、登录 cookie 的哈希、用户、声明里的平台会话 ID 与显示名、过期时刻（十分钟）。`external_states`：发起登录时的 `state`：它的哈希、绑定浏览器的 cookie 里那个随机秘密的哈希（`state` 本身出现在平台的登录与回调地址里，cookie 放的是另一个秘密，回调时核对它）、登录后回到的路径、过期时刻（十分钟），用过即删。`external_jti`：用过的声明 ID，按签发方记，存到声明过期为止，进程重启后照样拒绝重放。后三张表按过期时刻建索引，过期的行在下一次写这张表时删掉 |
-  | `oauth_clients` | 远程授权的客户端 ID 元数据文档的缓存：客户端 ID（客户端自己域名下的 HTTPS 地址）→ 取回的文档原文、取回时刻、过期时刻。只是缓存：过期了按地址重取，删掉不丢任何东西。saveslot 的 CLI 是内置客户端，不在这里 |
+  | `oauth_clients` | 远程授权的客户端 ID 元数据文档的缓存：客户端 ID（客户端自己域名下的 HTTPS 地址）→ 取回的文档原文、取回时刻、过期时刻。只是缓存：过期了按地址重取，删掉不丢任何东西。saveslot 的 CLI 是内置客户端，不在这里；动态注册的客户端也不在这里，它登记的内容就在客户端 ID 里，授权过之后靠 `oauth_grants` 认 |
   | `oauth_grants` | 一次授权：授权 ID、种类（连接实例 / CLI 登录的用户会话）、主体、租户、客户端 ID、签发时的对外地址（令牌的 audience）、建立时刻、作废时刻、兑换它的授权码的哈希。连接实例的一次授权就是一个连接实例；经它签发的访问令牌是 `credentials` 里带过期时刻、记着这次授权的一行，刷新令牌在 `oauth_refresh_tokens`，授权作废时一起删掉 |
   | `oauth_codes` | 授权码的哈希 → 客户端、回调地址、`code_challenge`、对外地址、用户与租户、同意授权时的那次登录（`currentUser` 给出的 `session`）、请求里的 scope、用户在授权页上定下的名字与 scope、过期时刻。兑换时在同一个事务里删掉，所以一个码只能换一次 |
   | `oauth_refresh_tokens` | 刷新令牌的哈希 → 所属的授权、签发时刻、过期时刻（30 天未用即失效）、CLI 登录的总期限（换新时原样带到新令牌上；连接实例没有）、换成了哪一张（记新令牌的哈希；记了即用过，再出示是重放）。换新时只在它还没用过时才记，与新令牌的写入在同一个事务里，所以同时换两次只有一次换得成。授权作废、或它的连接实例被吊销时删掉；过期的定期清掉 |
@@ -422,6 +422,11 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
     - `events` 放在最后单独做：事务之外的 `ANALYZE` 逐表提交，`events` 的统计行数就是「这一轮做完了」的标志，中途失败或被打断时它仍是旧的，下次检查照样算过期。
 
     统计信息不是数据，不进日志，不影响重放与对拍。失败只记一行日志（`analyze_failed`，只带错误码），不让写入或打开失败；进程在分析中途被结束时写不出这行日志，下次打开时统计信息仍算过期，重新分析。服务器模式由 PostgreSQL 的 autovacuum 收集，saveslot 不另做。
+  - **内存**：本机服务进程的常驻内存，大头不是数据，而是 V8 用优化编译器把 PGlite 的 WebAssembly 编出的机器码，约 600 MB。Node 的 `--liftoff-only` 让 V8 只用基线编译器：进程的常驻内存约减半，SQL 慢 1.3 到 2 倍（数字见本节「容量边界与实测数值」）。
+    - 配置项 `service.low_memory`（[`06-cli.md`](06-cli.md) §4.2）决定带不带它，**默认带**；关掉时用 V8 的默认编译器。
+    - V8 只从 Node 的命令行收这个参数：`NODE_OPTIONS` 不收，进程运行起来之后再设也不生效（实测）。所以只在本包拉起服务进程的两处带它：`saveslot start`（含 `saveslot mcp` 自动拉起服务），与 `service install` 写下的开机自启作业。`saveslot start --foreground` 在当前进程里运行、不另起进程，带不带取决于这个 Node 是怎么启动的。自启作业按安装时的配置写，改了配置要再 `service install` 一次。嵌入内核的 SDK 不管宿主进程怎么启动。
+    - 正在运行的服务按自己的启动参数在 `/health` 报 `low_memory`；`saveslot status` 与 `doctor` 据此显示开或关，与 `config.toml` 不一致时 `doctor` 提醒。
+    - `shared_buffers` 从 128 MB 降到 16 MB 只少约 120 MB，没有采用。
   - 钩子不把这样的 fsync 传给宿主：同一个 PGlite 实例里，这个文件上次宿主 fsync 返回之后，没有任何会改它内容、长度或身份的操作碰过它（写入，含 msync 的写回；按描述符或按路径截断，含带 `O_TRUNC` 的打开；新建；改名，搬走的与被覆盖的；删除）。省下的是崩溃后启动时 PostgreSQL 对数据目录的第二遍 fsync。每个实例里每个文件的第一次 fsync、目录的每次 fsync 都传给宿主；宿主 fsync 失败过的文件从此不再跳过。持久性的保证不变。
   - 钩子依赖 PGlite 的内部结构，所以 PGlite 版本钉死到补丁号；升级 PGlite 必须重跑持久性实验步骤一（两个平台）与钩子计数的单元测试，并核对 NODEFS 里会改文件的操作清单（上一条的跳过靠它）。
   - 能否达标由持久性实验确认（[`07-scope-v1.md`](07-scope-v1.md) 实验 1；结果报告见 [`../process/experiments/exp-1-pglite-durability.md`](../process/experiments/exp-1-pglite-durability.md)）；不达标就换成随 saveslot 打包的原生 PostgreSQL。
@@ -534,7 +539,7 @@ interface StorageBackend {
 interface TenantStore {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>     // 串行写事务；本机模式开头核对 epoch（格式只在打开时读），服务器模式开头取锁、核对格式与封存
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>  // PGlite 上与写同一队列
-  purgeResidue(): Promise<void>                        // 物理删除后清理明文残留；做法与判据见 §7「残留清理的做法」
+  purgeResidue(tables: string[]): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；做法与判据见 §7「残留清理的做法」。PurgeOutcome = { ok: true } | { ok: false, why: "dead_not_removable" | "snapshot_timeout" }，没成不是故障；语句报错照抛，缺授权（PostgreSQL）抛 purge_permission
   snapshot(): Promise<SnapshotRef>                     // 物理快照，只用来加速；按备份对待（第一版不做）
   formatVersion: number
   close(): Promise<void>
@@ -682,6 +687,8 @@ interface AnchorStore {
 | 日志规模：数据目录总大小与按表分解（`events`、`content`、业务表、版本表、`base_sources`、派生表及其读集）；每行基础数据平均占多少字节、对应多少条事件。1 万、10 万、100 万条事件三个点 | 形状 A 待测。PGlite 形状 C，50 万行（复核版）：503,591 条事件（约 1.005 条/行），数据目录 2.86 GB（含 `pg_wal` 201 MB），平均约 5.7 KB/行；按表：`content` 1.41 GB、`base_sources` 399 MB、版本表 336 MB、`events` 329 MB、业务表 75 MB、`row_origins` 67 MB、`counts` 21 MB、`derived_reads` 238 KB、两张派生表合 180 KB | 实验 9（形状 A 待测；形状 C 已测） |
 | 冷启动打开一个租户到第一次 `catalog` 返回（p50、p95）；从空库整库重放的耗时与每秒事件数 | PGlite 形状 C，50 万行：冷启动到第一次 `catalog` 返回（复核版）p50 307 ms、p95 349 ms（早期版在 500 万行为 p50 1.42 s、p95 1.66 s，1,000 万行未测）；从空库整库重放（早期版）1,290 s，约 390 条事件/秒（500 万行达 16,674 s，超 2 小时；复核版没有做重放）。形状 A 与 PostgreSQL：待测 | 实验 9（形状 C） |
 | 按时刻读；导出、`verify`、`verify --replay` 的耗时；加一个可选字段的重建耗时；一次隐私删除各阶段的耗时；进程峰值内存 | PGlite 形状 C，50 万行（复核版）：`history` 的 `as_of` p50 121 ms（p95 123 ms）；单日 `query`（命中 1,440 行）p50 325 ms（p95 874 ms），半表范围 `query`（命中约 25 万行，`limit` 20）p50 3.66 s（p95 3.75 s），日 / 月派生表读取 p50 122 ms / 120 ms；峰值 RSS 1,750 MiB。`query` 在 0.1.0 里先取出全部匹配行再排序切页，内存与耗时随命中行数增长、与 `limit` 无关，0.2.0 起分页下推到存储（没有重测）：早期版上命中约 250 万行（500 万行表）p50 59.5 s（分钟级），1,000 万行表命中约 500 万行时 PGlite 内存不足失败（`sqlState` `53200`，RSS 约 8.8 GiB；该点单日 `query` 均值 19.7 s，两张派生表读取、`history` `as_of` 与冷启动未测）。导出、`verify`、`verify --replay`、加可选字段重建、隐私删除各阶段耗时：待测 | 实验 9（形状 C） |
+| 本机 home 的磁盘按表分解（#59）；每行的字节数 | 0.2.0 开发版（main `3696f6b`，存储格式 5），Apple M4 Pro、Node.js 24.22.3、PGlite 0.5.16，经 HTTP 写入。**个人数据形状**（5 张事件类表共 3.38 万行，每次请求 200 个 op、带一条用户消息作证据，两张 `bucketed` 派生表）：`pgdata` 290 MB，其中库 207 MB、`pg_wal` 64 MB（即 `max_wal_size`），约 5.9 KB/行；`content` 99 MB（约 49.6 万个块，每行约 15 块）、`base_sources` 27 MB、版本表合计约 26 MB、`events` 24 MB。**形状 C，200 万行**：库 12.6 GB，约 6.6 KB/行；`content` 6.3 GB（其中主键 1.19 GB）、`events` 2.5 GB、`base_sources` 1.6 GB、版本表 1.3 GB。`content` 里块的正文合计约 1.5 GB，十六进制的 `checksum` 约 1.9 GB。预算测试守着每行不超过 6.5 KB，那是防退化的线，不是目标 | #59 |
+| 本机服务进程的常驻内存；省内存设置（`service.low_memory`，默认开）的代价 | 条件同上一行。常驻内存是进程的 RSS，含测量工具本身约 0.18 GB。**个人数据形状**：默认编译器，打开之后约 1.05 GB，写入期间峰值 1.75 GB，写完空闲 0.96 GB；省内存，峰值 1.22 GB，空闲 0.41 GB。只起 PGlite 不起服务：默认 630–850 MB，省内存 266–280 MB。**代价**，默认 → 省内存：个人数据建库 114 → 147 s；`query` 首页 18 → 23 ms，`history` 一行 36 → 63 ms，`sql` 按月聚合 14 → 18 ms；形状 C 200 万行上单条写入 855 → 1,566 ms，`query` 按时间范围 254 → 556 ms，`history` 3.3 → 6.5 s | #59 |
 | 残留清理（原地，10 万行）：总耗时；期间一条写入最长等；重建的耗时 | PostgreSQL 301–346 ms、PGlite 488–529 ms；最长等 PostgreSQL 8–9 ms、PGlite 40–47 ms；重建 PostgreSQL 7.7–8.3 s、PGlite 1.05–1.06 s（期间不可写）；每项取三次测量的范围，测量环境见结果报告 | 实验 7（[结果](../process/experiments/exp-7-residue-cleanup.md)） |
 
 这些数字决定：两条界线的数值；日志的快照（从某个快照之后开始重放）要不要提前做；序列类型的表要不要从后续规划往前提（positioning「后续规划」）；读结果一律给 `total` 是否保留；写入准入阈值在大表上是否仍然成立。
@@ -818,7 +825,7 @@ interface AnchorStore {
 | `tenant` | 租户 ID |
 | `actor` | 调用方的 ID：用户会话 `u_…`，连接实例 `ci_…` |
 | `via` | 凭证怎么来的：`session`（用户会话）、`token`（签发的连接实例令牌）、`oauth`（一次 OAuth 授权） |
-| `registration` | `via` 是 `oauth` 时，client 怎么登记的：`document`（client 文档）、`dynamic`（动态登记）、`builtin`（程序自带）。这一版只出得来 `document`：动态登记还没有；自带的 client 签发的是用户会话 |
+| `registration` | `via` 是 `oauth` 时，client 怎么登记的：`document`（client 文档）、`dynamic`（动态登记）、`builtin`（程序自带）。这一版出得来 `document` 与 `dynamic`：自带的 client 签发的是用户会话。`dynamic` 不带 `client`：动态登记的客户端 ID 里有它自报的名称 |
 | `client` | `document` 时 client 标识的协议加主机；`builtin` 时它的固定名字；其余情况没有。client 标识本身不放进记录：它是 client 自己选的字符串 |
 | `surface` | `http` 或 `mcp` |
 | `operation` | 契约里的操作名 |

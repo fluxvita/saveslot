@@ -65,6 +65,7 @@ import {
   CursorKeys,
   checkAudience,
   checkConfigFingerprint,
+  DCR_KEY_PURPOSE,
   type DiscardDatabase,
   type FingerprintDifference,
   fingerprintOf,
@@ -530,6 +531,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       fetchClient: o.fetchClient ?? clientFetcher(),
       external: config.publicUrl,
       windows,
+      // Dynamic registration's keys, from the handle key file as the login form's are: an ID one
+      // process signed is taken by another. None while the deployment turned it off (06-cli §4.1).
+      ...(config.dynamicRegistrationOff
+        ? {}
+        : { registration: { keys: cursors.derive(DCR_KEY_PURPOSE) } }),
     };
     const externalOrigin = new URL(config.publicUrl).origin;
     const allowed: ReadonlySet<string> = new Set(config.allowedOrigins);

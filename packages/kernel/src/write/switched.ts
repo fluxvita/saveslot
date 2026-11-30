@@ -1,0 +1,269 @@
+// A row's or entity's records as judge reads them after schema switches (07-schema-evolution
+// «确定性转换怎么重放»; 09-event-format §5.5 `schema.switched`): each item's content in the current
+// version's shape, and each switch's constant `backfill` on the row as a record of its own
+// (`SwitchRecord`). Events keep the shape of the version they were written in; a value written
+// before a switch is converted through every switch since. An item of a field dropped since stays
+// as it is: it still decides whether the row exists, and gives no value.
+
+import type { FieldId, FieldValue, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
+import type { TableMap } from "../apply/convert.ts";
+import { constsOf } from "../apply/row-items.ts";
+import type { SettleContent } from "../apply/settle.ts";
+import {
+  contentThrough,
+  mapsBetween,
+  type SlotVersion,
+  slotVersions,
+  versionAt,
+} from "../apply/shapes.ts";
+import { storedValid } from "../apply/write-base.ts";
+import type { ItemContent, OpRecord, RecordedItem, SwitchRecord } from "../judge/index.ts";
+import type { ReadTx } from "../store/ports.ts";
+import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { WriteError } from "./errors.ts";
+
+/**
+ * What one transaction has read for this file, so that a write judging several rows of a slot that
+ * had a schema change reads and parses its versions once (`versionsOf`) and each switch's
+ * `backfill/<t>/<f>/*` blocks once (`backfillDeps`). Keyed by the transaction; the versions are
+ * read again when the slot's latest switch is not the one they were read at (a switch inside the
+ * same transaction).
+ */
+interface TxCache {
+  readonly slotOf: Map<string, string | null>;
+  readonly versions: Map<string, { readonly at: string; readonly versions: SlotVersion[] }>;
+  readonly blocks: Map<string, Map<string, RecordedItem["deps"]>>;
+}
+const caches = new WeakMap<ReadTx, TxCache>();
+const cacheOf = (tx: ReadTx): TxCache => {
+  let c = caches.get(tx);
+  if (c === undefined) {
+    c = { slotOf: new Map(), versions: new Map(), blocks: new Map() };
+    caches.set(tx, c);
+  }
+  return c;
+};
+
+/** The slot a table is in, and its versions that took effect. */
+async function versionsOf(
+  tx: ReadTx,
+  table: string,
+): Promise<{ slot: string; versions: SlotVersion[] } | undefined> {
+  const cache = cacheOf(tx);
+  let slot = cache.slotOf.get(table);
+  if (slot === undefined) {
+    const r = await tx.query<{ slot_id: string }>(
+      "SELECT slot_id FROM catalog WHERE table_id = $1 LIMIT 1",
+      [table],
+    );
+    slot = r.rows[0]?.slot_id ?? null;
+    cache.slotOf.set(table, slot);
+  }
+  if (slot === null) return undefined;
+  const latest = await tx.query<{ at: unknown }>(
+    `SELECT max(switched_seq) AS at FROM schema_versions
+     WHERE slot_id = $1 AND state IN ('current', 'retired')`,
+    [slot],
+  );
+  const at = String(latest.rows[0]?.at ?? "");
+  const held = cache.versions.get(slot);
+  if (held !== undefined && held.at === at) return { slot, versions: held.versions };
+  const versions = await slotVersions(tx, slot);
+  cache.versions.set(slot, { at, versions });
+  return { slot, versions };
+}
+
+const inconsistent = (what: string) => new WriteError("internal", what, { reason: "inconsistent" });
+
+/**
+ * `content` of `field` converted through `maps` (null: the field is dropped on the way). A value
+ * that does not convert would have failed the build at its switch, so meeting one here is the log
+ * at odds with itself: `inconsistent`, never a fall back to the old shape. `what` names it.
+ */
+export function convertedOrInconsistent(
+  maps: readonly TableMap[],
+  field: FieldId | "existence",
+  content: SettleContent,
+  what: string,
+): SettleContent | null {
+  const c = contentThrough(maps, field, content);
+  if (!c.ok) throw inconsistent(`${what} does not convert (${c.why})`);
+  return c.content;
+}
+
+/**
+ * `records` (decoded from the row's events) in the current version's shape, with the constants of
+ * every switch on the row. A slot with one version is returned as it is.
+ */
+export async function recordsInShape(
+  tx: ReadTx,
+  table: string,
+  row: string,
+  records: readonly OpRecord[],
+): Promise<OpRecord[]> {
+  const v = await versionsOf(tx, table);
+  if (v === undefined || v.versions.length <= 1) return [...records];
+  const now = (v.versions.at(-1) as SlotVersion).sv;
+  const shaped = records.map((r): OpRecord => {
+    if (!("items" in r)) return r;
+    const sv = versionAt(v.versions, r.event);
+    if (sv === now) return r;
+    const maps = mapsBetween(v.versions, table, sv, now);
+    const items = r.items.map((x): RecordedItem => {
+      const c = convertedOrInconsistent(
+        maps,
+        x.target,
+        x.content as SettleContent,
+        `item ${r.event}/${x.target}/${x.k} to version ${now}`,
+      );
+      return c === null ? x : { ...x, content: c as ItemContent };
+    });
+    return { ...r, items } as OpRecord;
+  });
+  const switches = await switchRecords(tx, table, row, v.slot, v.versions, now);
+  return [...shaped, ...switches].sort((a, b) => a.op - b.op || a.event - b.event);
+}
+
+/**
+ * The constants each switch gave the row (`base_sources` rows of kind `schema_const` whose event is
+ * a `schema.switched`), one record per switch, each value converted to version `now`. On a state
+ * table each item's interval is its source row's, and its `deps` those of the switch's
+ * `backfill/<t>/<f>/<n>` block giving it (the entity's blocks of the field, in order, are its items
+ * in order, 09 §5.5).
+ */
+async function switchRecords(
+  tx: ReadTx,
+  table: string,
+  row: string,
+  slot: string,
+  versions: readonly SlotVersion[],
+  now: number,
+): Promise<SwitchRecord[]> {
+  const r = await tx.query<{
+    event_seq: unknown;
+    op: unknown;
+    field_id: string;
+    k: number;
+    valid_from: string | null;
+    valid_to: string | null;
+    schema_const_sv: number;
+  }>(
+    `SELECT b.event_seq, coalesce(e.op, e.seq) AS op, b.field_id, b.k, b.valid_from, b.valid_to,
+       b.schema_const_sv
+     FROM base_sources b JOIN events e ON e.seq = b.event_seq
+     WHERE b.row_id = $1 AND b.n = 0 AND b.source_kind = 'schema_const' AND e.type = 'schema.switched'
+     ORDER BY b.event_seq, b.field_id COLLATE "C", b.k`,
+    [row],
+  );
+  if (r.rows.length === 0) return [];
+  const constOf = constsOf(tx, slot);
+  const def = versions.at(-1)?.compiled.tables.find((t) => t.id === table);
+  if (def?.kind !== "base")
+    throw inconsistent(`table ${table} is not a base table of version ${now}`);
+  const state = def.time.type === "state";
+  const bySwitch = new Map<number, { op: OpNumber; items: RecordedItem[] }>();
+  for (const x of r.rows) {
+    const event = Number(x.event_seq);
+    const value = await constOf(x.schema_const_sv, table, x.field_id);
+    if (value === undefined)
+      throw inconsistent(`no constant backfill of ${x.field_id} in version ${x.schema_const_sv}`);
+    const c = convertedOrInconsistent(
+      mapsBetween(versions, table, x.schema_const_sv, now),
+      x.field_id as FieldId,
+      { kind: "value", value: value as FieldValue },
+      `the constant of ${x.field_id} from switch ${event} to version ${now}`,
+    );
+    // A field dropped since: the item stays as it is, for existence only (as apply/shapes.ts
+    // `itemsInShape` keeps it; judge counts it where a state table asks whether a field has a value).
+    const content: ItemContent =
+      c === null ? { kind: "value", value: value as FieldValue } : (c as ItemContent);
+    const deps = state
+      ? await backfillDeps(tx, event, table, x.field_id, row, x.valid_from as string)
+      : [];
+    const entry = bySwitch.get(event) ?? { op: Number(x.op) as OpNumber, items: [] };
+    bySwitch.set(event, entry);
+    entry.items.push({
+      target: x.field_id as FieldId,
+      k: x.k,
+      status: "applied",
+      valid: storedValid(x.valid_from, x.valid_to),
+      content,
+      deps,
+      schemaConst: { sv: x.schema_const_sv, field: x.field_id as FieldId },
+    });
+  }
+  return [...bySwitch].map(([event, x]) => ({
+    kind: "schema_switch",
+    op: x.op,
+    index: 0,
+    event: event as Seq,
+    ruleset: 1,
+    items: x.items,
+  }));
+}
+
+/**
+ * The `deps` of the `backfill/<t>/<f>/<n>` block of switch `event` giving `entity` its stretch from
+ * `from`, as readable (a block a pending deletion lists gives none).
+ */
+async function backfillDeps(
+  tx: ReadTx,
+  event: number,
+  table: string,
+  field: string,
+  entity: string,
+  from: string,
+): Promise<RecordedItem["deps"]> {
+  // The switch's blocks of this field read once a transaction, by entity and start.
+  const cache = cacheOf(tx).blocks;
+  const key = `${event}/${table}/${field}`;
+  let byStretch = cache.get(key);
+  if (byStretch === undefined) {
+    byStretch = new Map();
+    const r = await tx.query<{ body: string }>(
+      `SELECT c.body FROM ${READABLE_CONTENT} c WHERE c.seq = $1 AND c.path LIKE $2 AND c.body IS NOT NULL`,
+      [event, `backfill/${table}/${field}/%`],
+    );
+    for (const x of r.rows) {
+      const b = JSON.parse(x.body) as {
+        entity: string;
+        valid: { from: string };
+        deps?: { event: Seq; field?: FieldId; existence?: number; k?: number }[];
+      };
+      byStretch.set(
+        JSON.stringify([b.entity, b.valid.from]),
+        (b.deps ?? []).map((d) =>
+          d.field !== undefined
+            ? { event: d.event, target: d.field, k: d.k ?? 0 }
+            : { event: d.event, target: "existence" as const, k: d.existence ?? 0 },
+        ),
+      );
+    }
+    cache.set(key, byStretch);
+  }
+  return byStretch.get(JSON.stringify([entity, from])) ?? [];
+}
+
+/**
+ * A value written by event `event` in field `field` of `table`, in the current version's shape: for
+ * a reader comparing a value from a block with the current version's cells (`SourceOptions.held`).
+ * A slot with one version gives the identity.
+ */
+export async function heldInShape(
+  tx: ReadTx,
+  table: string,
+): Promise<((event: number, field: FieldId, value: FieldValue) => FieldValue) | undefined> {
+  const v = await versionsOf(tx, table);
+  if (v === undefined || v.versions.length <= 1) return undefined;
+  const now = (v.versions.at(-1) as SlotVersion).sv;
+  return (event, field, value) => {
+    if (value === null) return value;
+    const c = convertedOrInconsistent(
+      mapsBetween(v.versions, table, versionAt(v.versions, event as Seq), now),
+      field,
+      { kind: "value", value },
+      `a value of ${field} from event ${event} to version ${now}`,
+    );
+    return c !== null && c.kind === "value" ? c.value : value;
+  };
+}

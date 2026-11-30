@@ -31,6 +31,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_TENANT_IDLE",
   "SAVESLOT_CALL_RECORDS",
   "SAVESLOT_SETUP_URL",
+  "SAVESLOT_OAUTH_DCR",
 ] as const;
 export type ServerVariable = (typeof SERVER_VARIABLES)[number];
 
@@ -64,6 +65,8 @@ export interface ServerConfig {
    * `off`, off by default; 02-architecture §9 «调用记录»). Absent: off.
    */
   readonly callRecords?: true;
+  /** Dynamic client registration turned off (`SAVESLOT_OAUTH_DCR=off`); on when absent. */
+  readonly dynamicRegistrationOff?: true;
   /**
    * The page that walks a person or an agent through connecting to this deployment
    * (`SAVESLOT_SETUP_URL`; 05-surfaces §15): named as `resource_documentation` and
@@ -400,6 +403,12 @@ export function readServerConfig(
       throw new Bad("on or off");
     }) ?? false;
   const setupUrl = take("SAVESLOT_SETUP_URL", false, pageUrl);
+  const dcr =
+    take("SAVESLOT_OAUTH_DCR", false, (s) => {
+      if (s === "on") return true;
+      if (s === "off") return false;
+      throw new Bad("on or off");
+    }) ?? true;
   if (problems.length > 0) throw new ServerConfigInvalid(problems);
   if (control === undefined || cellAt === undefined || pub === undefined || keyFile === undefined) {
     throw new Error("unreachable: a required variable without a problem");
@@ -428,5 +437,6 @@ export function readServerConfig(
     tenants: { maxOpen, idleSeconds },
     ...(callRecords ? { callRecords: true as const } : {}),
     ...(setupUrl !== undefined ? { setupUrl } : {}),
+    ...(dcr ? {} : { dynamicRegistrationOff: true as const }),
   };
 }

@@ -386,23 +386,14 @@ describe("connect --profile", () => {
     });
   });
 
-  it("cursor: a static token from connect http, and the entry with its header (06 §3.2)", async () => {
+  it("cursor: it signs in itself, the entry holds the address only; a static token if the server turned registration off (06 §3.2)", async () => {
     const c = await cli(["connect", "cursor", "--profile", "lab"]);
     expect(c.code).toBe(0);
-    // Cursor cannot sign in to a server in this version: nothing says it does.
-    expect(c.out).not.toContain(TEXTS.remoteSignsIn);
-    expect(c.out).toContain(TEXTS.cursorServerStatic("lab"));
+    expect(c.out).toContain(TEXTS.remoteSignsIn);
+    expect(c.out).toContain(TEXTS.cursorServerFallback("lab"));
     expect(c.out).toContain("saveslot connect http --profile lab --name <name>");
     expect(c.out).toContain(
-      JSON.stringify(
-        {
-          mcpServers: {
-            saveslot: { url: `${origin}/mcp`, headers: { Authorization: "Bearer TOKEN" } },
-          },
-        },
-        null,
-        2,
-      ),
+      JSON.stringify({ mcpServers: { saveslot: { url: `${origin}/mcp` } } }, null, 2),
     );
     expect(c.out).not.toMatch(/sl[st]_/);
     expect(seen).toEqual([]);

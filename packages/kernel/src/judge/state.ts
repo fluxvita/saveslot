@@ -60,6 +60,11 @@ export interface Item {
   /** Given by a write by external key (a sync contribution, ./sync.ts). */
   readonly sync?: true;
   /**
+   * A schema switch's constant (`SwitchRecord`): never a change after a version seen, and a value
+   * given back from it is a schema constant, not carried.
+   */
+  readonly schemaConst?: { readonly sv: number; readonly field: FieldId };
+  /**
    * The start and explicit end the caller gave that lie on the item's interval: its
    * corroboration endpoints when it is a corroboration (09 §5.7).
    */
@@ -149,6 +154,7 @@ function itemsOf(records: readonly OpRecord[]): Item[] {
         deps: x.deps,
         ...(x.onExistence ? { onExistence: true as const } : {}),
         ...(r.kind === "write" && r.byKey === true ? { sync: true as const } : {}),
+        ...(x.schemaConst !== undefined ? { schemaConst: x.schemaConst } : {}),
         explicitEnds: ends.filter((p) => bounds(x.valid, p)),
         defaultEnd: nextChange && x.target !== "existence",
       });
@@ -282,6 +288,10 @@ export class RowState {
 
   sees(x: Item, at: Limit): boolean {
     if (x.op <= at.upTo) return true;
+    // A schema switch's constant is no change: a fill does not change `ver` (01-objects «编码»;
+    // 09-references-conflict-sync «②»; 07-schema-evolution «确定性转换怎么重放»). Read in the
+    // current shape, the row at any version seen, a merge base before the switch included, has it.
+    if (x.schemaConst !== undefined) return true;
     return at.request !== undefined && x.op === at.request.op && x.index < at.request.below;
   }
 
@@ -368,8 +378,33 @@ export class RowState {
   /** State tables: a point has a value when every required field has one (05-time «无值区间»). */
   hasValue(seg: Interval, at: Limit): boolean {
     const req = this.table.valued;
+    // A schema switch's constant gives its stretch a value whether or not the entity had one
+    // there (09 §5.5; apply/settle.ts, a state table's constant).
+    if (
+      this.table.fields.some((f) => {
+        const s = this.fieldState(f, seg, at);
+        return s.kind === "value" && s.by.schemaConst !== undefined;
+      })
+    )
+      return true;
     if (req.length > 0) return req.every((f) => this.fieldState(f, seg, at).kind === "value");
-    return this.table.fields.some((f) => this.fieldState(f, seg, at).kind === "value");
+    // With no field required, any field with a value, a field a schema switch dropped included:
+    // a switch does not recompute existence (09 §5.5; apply/settle.ts `SettleTable.gone`).
+    return [...this.table.fields, ...this.goneFields()].some(
+      (f) => this.fieldState(f, seg, at).kind === "value",
+    );
+  }
+
+  /** Fields the row has items on that the table no longer has (a schema switch dropped them). */
+  private goneFields(): FieldId[] {
+    const own = new Set<string>(this.table.fields);
+    return [
+      ...new Set(
+        this.items.flatMap((x) =>
+          x.target === "existence" || own.has(x.target) ? [] : [x.target as FieldId],
+        ),
+      ),
+    ];
   }
 
   /**
@@ -594,8 +629,10 @@ export class RowState {
   /** Operations after `seen` and before `n` (other requests) with an item in effect. */
   opsBetween(seen: OpNumber, n: OpNumber): OpNumber[] {
     const ops = new Set<OpNumber>();
+    // A schema switch's constants are no change after a version seen (`SwitchRecord`).
     for (const x of this.items)
-      if (x.op > seen && x.op < n && x.status === "applied") ops.add(x.op);
+      if (x.op > seen && x.op < n && x.status === "applied" && x.schemaConst === undefined)
+        ops.add(x.op);
     return [...ops].sort((a, b) => a - b);
   }
 

@@ -22,6 +22,14 @@ export interface OAuthTexts {
   /** `client` and `host` are escaped by the caller. */
   readonly asksAccess: (client: string, host: string) => string;
   readonly redirectsTo: (host: string) => string;
+  /** A dynamically registered client: who it says it is, `name` escaped by the caller. */
+  readonly calledItself: (name: string) => string;
+  readonly unnamed: string;
+  /** Where its code goes, as its identity: `who` from the two above, the rest escaped. */
+  readonly dynamicWeb: (who: string, host: string) => string;
+  readonly dynamicLocal: (who: string) => string;
+  readonly dynamicApp: (who: string, scheme: string) => string;
+  readonly dynamicNote: string;
   readonly cliAsks: string;
   readonly nameLabel: string;
   readonly nameHint: string;
@@ -34,6 +42,8 @@ export interface OAuthTexts {
   readonly errorTitle: string;
   readonly errors: {
     readonly client: string;
+    readonly clientUnknown: string;
+    readonly registrationOff: string;
     readonly clientLimited: string;
     readonly clientBusy: string;
     readonly redirect: string;
@@ -44,6 +54,7 @@ export interface OAuthTexts {
     readonly name: string;
     readonly nameTaken: string;
     readonly scopes: string;
+    readonly tooManyApps: string;
     readonly internal: string;
   };
   /** The device code's verification page (`saveslot login --device`). */
@@ -69,6 +80,14 @@ const EN: OAuthTexts = {
   switchAccount: "Not you? Sign in with another account.",
   asksAccess: (client, host) => `${client} (${host}) wants access to your saveslot.`,
   redirectsTo: (host) => `You will return to ${host}.`,
+  calledItself: (name) => `An app calling itself “${name}”`,
+  unnamed: "An unnamed app",
+  dynamicWeb: (who, host) => `${who} wants access to your saveslot. It returns to ${host}.`,
+  dynamicLocal: (who) => `${who}, on this computer, wants access to your saveslot.`,
+  dynamicApp: (who, scheme) =>
+    `${who}, opened on this device by ${scheme}, wants access to your saveslot.`,
+  dynamicNote:
+    "This app registered itself, and saveslot hasn't checked its name. Authorize only if you just started connecting from that app yourself.",
   cliAsks: "The saveslot command line wants to sign in as you.",
   nameLabel: "Connection instance name",
   nameHint: "Shown in history, pending items and the read audit.",
@@ -86,6 +105,10 @@ const EN: OAuthTexts = {
   errorTitle: "This request can't be used",
   errors: {
     client: "This app's client ID isn't one saveslot can use.",
+    clientUnknown:
+      "This app's registration expired or isn't valid here. Remove saveslot in the app, then add it again.",
+    registrationOff:
+      "This saveslot server doesn't take apps that register themselves. Ask whoever runs it how to connect this app.",
     clientLimited: "Too many requests. Try again later.",
     clientBusy: "saveslot is busy. Try again in a moment.",
     redirect: "The app asked to return to an address it didn't register. Nothing was sent.",
@@ -96,6 +119,8 @@ const EN: OAuthTexts = {
     name: "Use a name of 1 to 100 characters, without line breaks.",
     nameTaken: "That name is taken. Choose another.",
     scopes: "These permissions weren't offered in this request.",
+    tooManyApps:
+      "50 self-registered apps are connected already. Revoke ones you don't use, then try again.",
     internal: "Something went wrong. Try again later.",
   },
   device: {
@@ -121,6 +146,13 @@ const ZH: OAuthTexts = {
   switchAccount: "不是你？换一个账户登录。",
   asksAccess: (client, host) => `${client}（${host}）请求访问你的 saveslot。`,
   redirectsTo: (host) => `完成后回到 ${host}。`,
+  calledItself: (name) => `一个自称“${name}”的应用`,
+  unnamed: "一个未命名的应用",
+  dynamicWeb: (who, host) => `${who}请求访问你的 saveslot，授权后回到 ${host}。`,
+  dynamicLocal: (who) => `这台电脑上${who}请求访问你的 saveslot。`,
+  dynamicApp: (who, scheme) => `这台设备上用 ${scheme} 打开的${who}请求访问你的 saveslot。`,
+  dynamicNote:
+    "这个应用是自己登记的，saveslot 没有核实它的名称。只有你自己刚刚在那个应用里发起了连接，才同意。",
   cliAsks: "saveslot 命令行请求以你的身份登录。",
   nameLabel: "连接实例名称",
   nameHint: "会显示在历史、待处理事项和读取审计里。",
@@ -138,6 +170,8 @@ const ZH: OAuthTexts = {
   errorTitle: "这个请求无法使用",
   errors: {
     client: "无法识别这个应用的客户端 ID。",
+    clientUnknown: "这个应用的登记已过期或在这里无效。请在应用里移除 saveslot，再重新添加。",
+    registrationOff: "这台 saveslot 服务器不接受应用自行登记。请问它的管理员这个应用该怎么连接。",
     clientLimited: "请求太多，请稍后再试。",
     clientBusy: "saveslot 正忙，请稍后再试。",
     redirect: "应用要求回到一个未登记的地址，没有发送任何内容。",
@@ -148,6 +182,7 @@ const ZH: OAuthTexts = {
     name: "名字需 1 到 100 个字符，不能换行。",
     nameTaken: "这个名字已被使用，请换一个。",
     scopes: "提交的权限不在这次请求的范围内。",
+    tooManyApps: "自己登记的应用已接入 50 个。先吊销不用的连接，再试一次。",
     internal: "出了点问题，请稍后再试。",
   },
   device: {

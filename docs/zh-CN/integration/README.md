@@ -28,7 +28,6 @@ saveslot 有两种接入方式，按你要接的东西选：
 - **隐私删除**：没有删除的命令，MCP 上没有删除的工具，`POST /v1/deletions/preview` 和 `POST /v1/deletions` 报 `not_in_this_version`。`saveslot.delete` 权限可以签发，但没有用得上它的操作。数据写错了可以**撤销**（一次普通写入，保留历史，可以撤回）；要让内容彻底消失，0.2.0 做不到。
 - **在写入过的表上改结构**（加字段、删字段、收紧约束、改精度、换单位）：这类草案可以提交和预览，然后报 `not_in_this_version`：会自动生效的在提交时报，需要确认的先成为待处理事项、在确认时报。从未写入过的表照常可以改。
 - **本机模式下从备份恢复之后的恢复流程**：服务器模式有（`saveslot server restore --tenant <id>`），本机模式的 `saveslot start --restored` 还没有（见[数据与升级](#五数据与升级)）。
-- **只会动态客户端注册的宿主**连不上服务器模式：0.2.0 只按客户端 ID 元数据文档认客户端。
 - 另有几项尚未接入：重放对拍（`saveslot verify --replay`；`POST /v1/log/reconcile` 报 `not_in_this_version`）、修改 slot 策略（`PUT /v1/slots/{slot}/policy` 同样报）。0.2.0 不清理读取记录，只增不减。
 
 调用了这个版本还没有的操作或参数，都返回 `not_in_this_version`（状态码 501）。
@@ -120,7 +119,7 @@ saveslot connect claude-code --profile cloud --apply
 
 不带参数的 `saveslot login` 登录的是内置的 `cloud` profile，也就是云托管服务。连自己部署的服务器，用 `saveslot login --server https://<域名> --profile <名字>` 登录，本页命令里的 `cloud` 都换成这个 profile 名。
 
-宿主会打开授权页：名字已经预填，页面列出宿主请求的权限（宿主没有请求时是读和写），预选读和写，点一次"授权"。`saveslot.schema` 只有宿主请求了才能勾选。授权页不选 slot 范围，这样得到的凭证能访问全部 slot，包括以后新建的；要一个只碰某几个 slot 的凭证，用 `saveslot connect http --profile cloud --name "<名字>" --slots …` 签发（见[凭证与权限](#三凭证与权限)）。只有网页界面的宿主，在它的界面里手动填地址 `https://<域名>/mcp`；只会动态客户端注册的宿主在这个版本连不上。
+宿主会打开授权页：名字已经预填，页面列出宿主请求的权限（宿主没有请求时是读和写），预选读和写，点一次"授权"。`saveslot.schema` 只有宿主请求了才能勾选。授权页不选 slot 范围，这样得到的凭证能访问全部 slot，包括以后新建的；要一个只碰某几个 slot 的凭证，用 `saveslot connect http --profile cloud --name "<名字>" --slots …` 签发（见[凭证与权限](#三凭证与权限)）。只有网页界面的宿主，在它的界面里手动填地址 `https://<域名>/mcp`。不发布客户端 ID 元数据文档的宿主走动态客户端注册：授权页上显示的是授权后回到哪里，权限默认只勾读，要让它写得自己勾上；服务器关掉了动态注册时，这类宿主改用 `saveslot connect http` 签发的静态令牌。
 
 出处：[讲解第 11 章第 2、5 节](../guide/11-deployment.md#2-agent-怎么连)；[规格 `06-cli.md` 第 3 节](../spec/06-cli.md#3-上手流程本地从零到第一个-agent-能用)；[规格 `05-surfaces.md` §1](../spec/05-surfaces.md#1-工具与操作的对应)。
 

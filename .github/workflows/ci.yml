@@ -243,6 +243,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends postgresql-client-18
           echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
           /usr/lib/postgresql/18/bin/pg_dump --version
+      # The in-place residue clean-up needs `wal_recycle = off` (02-architecture §7), which the
+      # image leaves on: without it the clean-up refuses before its first step, and the tests
+      # would only ever see that refusal. A reload is enough for this setting; read back.
+      - name: wal_recycle off
+        run: |
+          psql "$SAVESLOT_TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET wal_recycle = off" -c "SELECT pg_reload_conf()"
+          for _ in $(seq 50); do
+            v=$(psql "$SAVESLOT_TEST_POSTGRES_URL" -Atc "SHOW wal_recycle")
+            [ "$v" = off ] && break
+            sleep 0.2
+          done
+          echo "wal_recycle = $v"
+          [ "$v" = off ]
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
