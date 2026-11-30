@@ -463,9 +463,11 @@ function physicalShape(t: CompiledTable): string {
  * their physical tables; a table it drops stays as a retired table.
  *
  * Only that: what else a switch could bring stops, never skipped (an empty or stale table would
- * leave the state silently behind the log). Not implemented: a new derived table (built empty,
- * while its sources have rows), a kept derived table whose rule changed (not evaluated again), a
- * time zone other than the earlier version's (nothing here recomputes the dates and derived
+ * leave the state silently behind the log). A new derived table is built empty: the switch's
+ * `write.derived` events fill it (09 §4.5). Not implemented: a derived table of the earlier version
+ * built anew or kept with another rule (not evaluated again), a new derived table while tables are
+ * rebuilt (no fill follows a migration's switch in this version), a time zone other than the
+ * earlier version's (nothing here recomputes the dates and derived
  * tables that depend on it). Inconsistent: a table kept from an earlier version that the earlier
  * version does not have, or has with other physical tables or field columns; a table of the earlier
  * version gone without the draft dropping it; a slot name other than the earlier version's without
@@ -511,9 +513,18 @@ function planSwitchFrom(
   )
     throw inconsistent(`slot ${String(slot)} renamed to ${c.name}, the name of another slot`);
   const { base: built, derived } = admit(seq, c);
-  const [newDerived] = derived;
-  if (newDerived !== undefined)
-    throw notYet(`a switch adding derived table ${newDerived.id} (built from its sources)`);
+  // A derived table new in this version: built empty, filled by the `write.derived` events that
+  // follow the switch in its operation (09 §4.5, §5.5). Not yet: a derived table of the earlier
+  // version built anew (its rule changed), and one added while tables are rebuilt (a migration's
+  // switch, which no fill follows in this version).
+  for (const x of derived) {
+    if (prev.tables.some((y) => y.id === x.id))
+      throw notYet(`a switch changing the rule of derived table ${x.id}`);
+    if (s.tables.has(x.id)) throw inconsistent(`table ${x.id} already exists`);
+    if (rebuilt.length > 0)
+      throw notYet(`a switch adding derived table ${x.id} while rebuilding tables`);
+  }
+  const newDerived = new Set(derived.map((x) => x.id));
   // A table of the earlier version with a physical table of this one, not rebuilt from the log:
   // restructured while never written (08 «物理做法»). Its new physical table is built empty, as a
   // new table's; it keeps its counts row; the earlier one is retired with the version. Whether it
@@ -528,7 +539,7 @@ function planSwitchFrom(
   const isNew = new Set(built.filter((x) => !recreated.has(x.id)).map((x) => x.id));
   // The tables kept: as the earlier version has them, physically.
   for (const x of c.tables) {
-    if (isNew.has(x.id) || recreated.has(x.id)) continue;
+    if (isNew.has(x.id) || recreated.has(x.id) || newDerived.has(x.id)) continue;
     const was = prev.tables.find((y) => y.id === x.id);
     if (was === undefined)
       throw inconsistent(`table ${x.id} is kept, but version ${prev.sv} does not have it`);

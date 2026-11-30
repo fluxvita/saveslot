@@ -27,6 +27,7 @@ import type {
   CompiledSchema,
   DraftId,
   JsonValue,
+  PartitionId,
   SchemaChangeRecord,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
@@ -35,7 +36,13 @@ import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../lo
 import { itemVer } from "../pending/index.ts";
 import { formerVersions, ruleTextsOf, visibleSlots } from "../read/index.ts";
 import { restoreCount } from "../read/select.ts";
-import { RULESET_VERSION } from "../rules/index.ts";
+import {
+  computedAtRead,
+  evaluateRule,
+  evaluating,
+  RULESET_VERSION,
+  RuleEvaluationError,
+} from "../rules/index.ts";
 import {
   changesByName,
   compileChange,
@@ -44,7 +51,7 @@ import {
   type TightenedCheck,
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
-import { normalizeValue, todayIn } from "../write/index.ts";
+import { appendSwitchFill, normalizeValue, SwitchFillError, todayIn } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { tightenViolations } from "./schema-checks.ts";
@@ -67,7 +74,11 @@ export interface SchemaChangeReceipt {
   readonly document: Readonly<Record<string, unknown>>;
   readonly changes: readonly SchemaChange[];
   /** No `consumers`: not computed in this version. */
-  readonly impact: { readonly rows_affected: 0; readonly derived_changed: readonly never[] };
+  readonly impact: {
+    readonly rows_affected: 0;
+    /** Applied: the rows each derived table it adds was filled with; pending: none yet. */
+    readonly derived_changed: readonly { readonly table: string; readonly rows: number }[];
+  };
   readonly outcome: "applied" | "pending";
   /** `applied`: the version switched to. */
   readonly sv?: number;
@@ -97,6 +108,13 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
   const r = await tx.query<{ type: string; path: string; body: string | null }>(
     `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
      WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created')`,
+    [op],
+  );
+  // The rows the switch filled each derived table with: its writes in the operation, from the log
+  // (09 §5.7 `target`), so a replay gives the same.
+  const filled = await tx.query<{ body: string | null }>(
+    `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.op = $1 AND e.type = 'write.derived'`,
     [op],
   );
   const block = (type: string, path: string) => {
@@ -139,7 +157,7 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
     // On the version the slot is at, as it was submitted: changed and submitted again as it is.
     document: filledDocument(document, compiled, submitted.base_version),
     changes: changesByName(changes, compiled, before),
-    impact: { rows_affected: 0, derived_changed: [] },
+    impact: { rows_affected: 0, derived_changed: derivedChanged(filled.rows, compiled) },
     ...(item !== undefined
       ? {
           outcome: "pending" as const,
@@ -153,6 +171,77 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
 }
 
 export { receiptOf as replayChange };
+
+/** `derived_changed`: per derived table, by name in table order, the rows its writes left. */
+function derivedChanged(
+  rows: readonly { readonly body: string | null }[],
+  compiled: CompiledSchema,
+): { table: string; rows: number }[] {
+  const n = new Map<string, number>();
+  for (const r of rows) {
+    if (r.body === null) continue;
+    const t = JSON.parse(r.body) as { table: string; emptied: boolean };
+    if (!t.emptied) n.set(t.table, (n.get(t.table) ?? 0) + 1);
+  }
+  return compiled.tables.flatMap((t) =>
+    n.has(t.id) ? [{ table: t.name, rows: n.get(t.id) as number }] : [],
+  );
+}
+
+/**
+ * Of the derived tables `next` adds, stored, the first whose rule fails on the data as it is now,
+ * tried as it would be filled: only those whose rule reads tables the switch keeps as they are (a
+ * table new or built anew in the switch is empty until then, and not there to read yet).
+ */
+async function trialFill(
+  tx: ReadTx,
+  current: CompiledSchema,
+  next: CompiledSchema,
+): Promise<string | undefined> {
+  for (const t of next.tables) {
+    if (t.kind !== "derived" || current.tables.some((x) => x.id === t.id)) continue;
+    if (computedAtRead(t)) continue;
+    const kept = t.rule.depends_on.every((d) => {
+      const now = current.tables.find((x) => x.id === d.table);
+      const then = next.tables.find((x) => x.id === d.table);
+      return now !== undefined && then !== undefined && now.physical.table === then.physical.table;
+    });
+    if (!kept) continue;
+    const q = evaluateRule(next, t.id).all;
+    try {
+      await evaluating(async () => (await tx.query(q.sql, q.params as never)).rows.length);
+    } catch (e) {
+      if (e instanceof RuleEvaluationError) return t.id;
+      throw e;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A derived table's rule failing on the data while tried or filled: `validation_failed`
+ * (`schema`), `rule_sql_rejected` (`runtime`), at the rule of the table the draft adds.
+ */
+function ruleRejected(
+  document: Readonly<Record<string, unknown>>,
+  compiled: CompiledSchema,
+  table: string,
+): SchemaDraftError {
+  const name = compiled.tables.find((t) => t.id === table)?.name ?? "";
+  const listed = Array.isArray(document["tables"]) ? (document["tables"] as unknown[]) : [];
+  const i = listed.findIndex(
+    (x) =>
+      typeof x === "object" &&
+      x !== null &&
+      (x as Record<string, unknown>)["kind"] === "derived" &&
+      typeof (x as Record<string, unknown>)["name"] === "string" &&
+      fold((x as Record<string, unknown>)["name"] as string) === fold(name),
+  );
+  return new SchemaDraftError("validation_failed", "the document does not compile", {
+    reason: "schema",
+    details: [{ path: `tables/${i}/rule/sql`, code: "rule_sql_rejected", sql_reason: "runtime" }],
+  });
+}
 
 /**
  * The draft changing an existing slot, in the caller's write transaction: `document` is an object
@@ -231,7 +320,8 @@ export async function draftChangeInTx(
       fieldNames.set(t.id, [...(fieldNames.get(t.id) ?? []), ...t.fields.map((f) => f.name)]);
     }
   }
-  const { existingSlotNames, nextTableNumber, nextFieldNumber } = await numbering(tx);
+  const { existingSlotNames, nextTableNumber, nextFieldNumber, nextRuleNumber } =
+    await numbering(tx);
   const written = await writtenTables(
     tx,
     current.tables.map((t) => t.id),
@@ -243,6 +333,7 @@ export async function draftChangeInTx(
     existingSlotNames,
     nextTableNumber,
     nextFieldNumber,
+    nextRuleNumber,
     // A constant `backfill` normalized as a write normalizes a value of the field as it will be.
     constValue: (f, raw, path) => {
       if (raw === null) return { detail: { path, code: "required_missing" } };
@@ -306,6 +397,16 @@ export async function draftChangeInTx(
       reason: "schema",
       details: broken,
     });
+  // A derived table added by a draft that also rebuilds a table written: that version is built in
+  // the background and switched to when the migration ends (08 «物理做法»), and filling a derived
+  // table there is not in this version, whether the draft applies at once or waits.
+  const addsDerived = result.changes.some((c) => c.change === "add_derived_table");
+  if (addsDerived && tablesToBuild(current, result.compiled, written).length > 0)
+    throw new SchemaDraftError(
+      "not_in_this_version",
+      "a derived table added with a table rebuilt is not applied yet",
+      { reason: "not_implemented", param: "document" },
+    );
   // A draft that would apply at once and rebuilds a table: the build and the switch come later, so
   // it is refused rather than left waiting (it is no change that waits for anyone).
   if (result.outcome === "applied" && tablesToBuild(current, result.compiled, written).length > 0)
@@ -317,6 +418,14 @@ export async function draftChangeInTx(
         param: "document",
       },
     );
+
+  // A derived table added by a draft that waits: its rule tried on the data as it is now (11-
+  // restricted-sql «求值不因数据出错»: what fails on the data is `rule_sql_rejected`, `runtime`).
+  // Confirming fills it on the data as it is then, and judges it again (`rule_eval_failed`).
+  if (addsDerived && result.outcome !== "applied") {
+    const failed = await trialFill(tx, current, result.compiled);
+    if (failed !== undefined) throw ruleRejected(document, result.compiled, failed);
+  }
 
   // The slot's draft still awaiting confirmation, if any: its item.
   const open = await tx.query<{ id: string; body: string | null }>(
@@ -424,9 +533,19 @@ export async function draftChangeInTx(
   });
   try {
     await applyEvents(tx, eventsOf(op));
+    // Applied at once: the derived tables it adds filled in the switch's operation (09 §4.5).
+    if (op.events.at(-1)?.type === "schema.switched")
+      await appendSwitchFill(tx, {
+        prepared: op,
+        from: current,
+        to: result.compiled,
+        after: [],
+        newPartitionId: () => `p_${randomCrockford(16)}` as PartitionId,
+      });
   } catch (e) {
     if (e instanceof ApplyError)
       throw new SchemaDraftError("internal", "the draft could not be applied", internalDetailOf(e));
+    if (e instanceof SwitchFillError) throw ruleRejected(document, result.compiled, e.table);
     throw e;
   }
   if (input.effect !== undefined) input.effect.effect = { effect: "appended", seq: op.op };

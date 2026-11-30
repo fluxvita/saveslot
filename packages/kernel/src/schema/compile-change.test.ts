@@ -53,6 +53,8 @@ const run = (
     formerNames: { tables: [], fields: new Map() },
     // Field numbers taken up to 11 in every table (a given-up version's included): f12 is next.
     nextFieldNumber: () => 12,
+    // Rule numbers taken up to 4 in the tenant: r5 is next.
+    nextRuleNumber: 5,
     // A value is its own canonical form here, but "bad", which is no value of any field.
     constValue: (_f, raw, path) =>
       raw === "bad" ? { detail: { path, code: "type_mismatch" } } : { value: raw as never },
@@ -1582,26 +1584,11 @@ describe("what is not compiled yet is named by its change code", () => {
     ]);
   });
 
-  it("a time zone, a derived table", () => {
+  it("a time zone", () => {
     expect(what(run(listing([], (d) => (d.timezone = "UTC"))))).toEqual([
       "change_timezone",
       "timezone",
     ]);
-    expect(
-      what(
-        run(
-          listing([], (d) => {
-            d.tables.push({
-              name: "totals",
-              kind: "derived",
-              description: "d",
-              rule: { sql: "SELECT 1", time_dependency: "none" },
-              fields: [],
-            });
-          }),
-        ),
-      ),
-    ).toEqual(["add_derived_table", "tables/0"]);
   });
 });
 
@@ -2103,10 +2090,10 @@ describe("findings between two tables, and what a drop list names", () => {
       const v1 = withTotals();
       const doc = documentOf(v1, 1, (id) => texts.get(id));
       expect(ok(run(doc, { current: v1, ruleTexts: texts })).changes).toEqual([]);
-      // Without the texts it cannot be told unchanged: not compiled yet, as before.
+      // Without the texts it cannot be told unchanged: taken as its rule changed, not compiled yet.
       expect(err(run(doc, { current: v1 }))).toMatchObject({
         code: "not_implemented",
-        what: "a change to a derived table",
+        what: "change_rule",
       });
     });
 
@@ -2209,20 +2196,74 @@ describe("findings between two tables, and what a drop list names", () => {
 
     it.each([
       ["its rule text", (t: Doc) => (t.rule.sql = `${SQL} `)],
-      ["its description", (t: Doc) => (t.description = "how many keys")],
-      ["a field's description", (t: Doc) => (t.fields[0].description = "a key")],
-      ["its aliases", (t: Doc) => (t.aliases = ["counts"])],
       ["its time dependency", (t: Doc) => (t.rule.time_dependency = "bucketed")],
       ["a field's inferred type", (t: Doc) => (t.fields[1].type = "decimal")],
       ["a filled key of its rule", (t: Doc) => (t.rule.version = 2)],
-    ])("changed in %s: a change to a derived table, not compiled yet", (_, f) => {
+      ["its name", (t: Doc) => (t.name = "counts")],
+      ["a field's name", (t: Doc) => (t.fields[1].name = "count")],
+    ])("changed in %s: its rule changed, not compiled yet", (_, f) => {
       const v1 = withTotals();
       const doc = documentOf(v1, 1, (id) => texts.get(id));
       f((doc["tables"] as Doc[]).find((t) => t.name === "totals"));
       expect(err(run(doc, { current: v1, ruleTexts: texts }))).toMatchObject({
         code: "not_implemented",
-        what: "a change to a derived table",
+        what: "change_rule",
         param: "tables/4",
+      });
+    });
+
+    it("its descriptions and aliases changed: the catalog only, automatic, its rule and physical table kept", () => {
+      const v1 = withTotals();
+      const doc = documentOf(v1, 1, (id) => texts.get(id));
+      const totals = (doc["tables"] as Doc[]).find((t) => t.name === "totals");
+      totals.description = "how many keys";
+      totals.aliases = ["counts"];
+      totals.fields[0].description = "a key";
+      totals.fields[1].aliases = ["count"];
+      const r = ok(run({ ...doc, tables: [totals] }, { current: v1, ruleTexts: texts }));
+      expect(r.changes.map((c) => [c.change, c.target, c.class, c.auto])).toEqual([
+        ["change_description", { table: "t5" }, "metadata", true],
+        ["change_aliases", { table: "t5" }, "metadata", true],
+        ["change_description", { table: "t5", field: "f1" }, "metadata", true],
+        ["change_aliases", { table: "t5", field: "f2" }, "metadata", true],
+      ]);
+      expect(r.outcome).toBe("applied");
+      const was = v1.tables.find((t) => t.id === "t5");
+      expect(table(r, "totals")).toEqual({
+        ...was,
+        description: "how many keys",
+        aliases: ["counts"],
+        physical: { table: was?.physical.table, since: 1 },
+        fields: [
+          { ...was?.fields[0], description: "a key" },
+          { ...was?.fields[1], aliases: ["count"] },
+        ],
+      });
+      // An alias that is a name of the slot: refused, as on a base table.
+      totals.aliases = ["settings"];
+      expect(
+        detailsOf(run({ ...doc, tables: [totals] }, { current: v1, ruleTexts: texts })),
+      ).toEqual(["tables/0/aliases/0 alias_invalid"]);
+    });
+
+    it("a base table written as derived: change_table_kind, not compiled yet", () => {
+      const v1 = withTotals();
+      const doc = listing([], (d) =>
+        d.tables.push({
+          name: "settings",
+          kind: "derived",
+          description: "d",
+          rule: { sql: SQL, time_dependency: "none" },
+          fields: [
+            { name: "k", description: "the key" },
+            { name: "n", description: "how many" },
+          ],
+        }),
+      );
+      expect(err(run(doc, { current: v1, ruleTexts: texts }))).toMatchObject({
+        code: "not_implemented",
+        what: "change_table_kind",
+        param: "tables/0",
       });
     });
 
@@ -2267,5 +2308,145 @@ describe("findings between two tables, and what a drop list names", () => {
         "drop_tables/0 still_referenced",
       ]);
     });
+  });
+});
+
+describe("a derived table added (07 «改动分类与迁移手段» add_derived_table)", () => {
+  beforeAll(() => loadRsql());
+  const BY_CATEGORY =
+    "SELECT category AS c, count(*) AS n, sum(pieces) AS p FROM expenses GROUP BY category";
+  const totals = (sql = BY_CATEGORY, more: Doc = {}) => ({
+    name: "by_category",
+    kind: "derived",
+    description: "expenses by category",
+    rule: { sql, time_dependency: "none" },
+    fields: [
+      { name: "c", description: "the category" },
+      { name: "n", description: "how many" },
+      { name: "p", description: "pieces" },
+    ],
+    ...more,
+  });
+
+  it("numbered after the new base tables, its rule after the tenant's, a physical table of this version", () => {
+    const r = ok(
+      run(
+        listing([], (d) =>
+          d.tables.push(totals(), {
+            name: "trips",
+            kind: "base",
+            description: "one row per trip",
+            time: { type: "none" },
+            fields: [{ name: "to", type: "text", description: "where" }],
+          }),
+        ),
+      ),
+    );
+    expect(r.changes.map((c) => [c.change, c.target, c.class, c.auto])).toEqual([
+      ["add_table", { table: "t7" }, "create", true],
+      ["add_derived_table", { table: "t8" }, "create", true],
+    ]);
+    expect(r.outcome).toBe("applied");
+    const t = table(r, "by_category");
+    expect(t).toMatchObject({
+      id: "t8",
+      kind: "derived",
+      physical: { table: "d_t8_v2" },
+      rule: { id: "r5", version: 1, scope: { kind: "group" } },
+    });
+    expect(t?.physical).not.toHaveProperty("since");
+    expect(t?.fields.map((f) => [f.id, f.name, f.type])).toEqual([
+      ["f1", "c", "enum"],
+      ["f2", "n", "integer"],
+      ["f3", "p", "integer"],
+    ]);
+    // After every table the slot has, then the new base table.
+    expect(ok(r).compiled.tables.map((x) => x.id)).toEqual(["t1", "t2", "t3", "t4", "t7", "t8"]);
+  });
+
+  it("not in the policy's auto_apply: waits for confirmation", () => {
+    const r = ok(
+      run(
+        listing([], (d) => d.tables.push(totals())),
+        { autoApply: DEFAULT_SLOT_POLICY.auto_apply.filter((c) => c !== "add_derived_table") },
+      ),
+    );
+    expect(r.changes.map((c) => [c.change, c.auto])).toEqual([["add_derived_table", false]]);
+    expect(r.outcome).toBe("pending");
+  });
+
+  it("its rule against the tables as the change leaves them: a field renamed by the same draft by its new name", () => {
+    const r = ok(
+      run(
+        listing(["expenses"], (d) => {
+          Object.assign(d.tables[0].fields[4], { name: "items" });
+          d.tables.push(
+            totals(
+              "SELECT category AS c, count(*) AS n, sum(items) AS p FROM expenses GROUP BY category",
+            ),
+          );
+        }),
+        { unused: () => true },
+      ),
+    );
+    expect(codes(r)).toEqual(["rename_field", "add_derived_table"]);
+    const t = table(r, "by_category");
+    expect(t?.kind === "derived" && t.rule.depends_on).toContainEqual({
+      table: "t1",
+      field: "f5",
+    });
+    // By the old name: the field is not there.
+    expect(
+      err(
+        run(
+          listing(["expenses"], (d) => {
+            Object.assign(d.tables[0].fields[4], { name: "items" });
+            d.tables.push(totals());
+          }),
+          { unused: () => true },
+        ),
+      ).code,
+    ).toBe("validation_failed");
+  });
+
+  it("a rule that does not compile: its findings at the table's position, as for a new slot", () => {
+    const e = err(
+      run(listing(["rooms"], (d) => d.tables.push(totals("SELECT nothing AS c FROM expenses")))),
+    );
+    expect(e.code).toBe("validation_failed");
+    expect(
+      e.code === "validation_failed" && e.details.every((d) => d.path.startsWith("tables/1/")),
+    ).toBe(true);
+  });
+
+  it("a rule reading a table the draft drops, a name twice, an alias that is a name: refused", () => {
+    expect(
+      err(
+        run(
+          listing([], (d) => {
+            d.drop_tables = ["rooms"];
+            d.tables.push(
+              totals("SELECT guest AS c, count(*) AS n, 1 AS p FROM rooms GROUP BY guest"),
+            );
+          }),
+        ),
+      ).code,
+    ).toBe("validation_failed");
+    // Two new tables of one name. (A derived table named as a table the slot has is that table:
+    // change_table_kind, above.)
+    expect(detailsOf(run(listing([], (d) => d.tables.push(totals(), totals()))))).toContain(
+      "tables/1/name duplicate_name",
+    );
+    expect(
+      detailsOf(
+        run(listing([], (d) => d.tables.push(totals(BY_CATEGORY, { aliases: ["expenses"] })))),
+      ),
+    ).toEqual(["tables/0/aliases/0 alias_invalid"]);
+  });
+
+  it("an ID no table has: malformed", () => {
+    expect(err(run(listing([], (d) => d.tables.push(totals(BY_CATEGORY, { id: "t99" })))))).toEqual(
+      { code: "invalid_argument", reason: "malformed", param: "tables/0/id" },
+    );
   });
 });

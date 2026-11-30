@@ -354,3 +354,32 @@ export async function derivedWrites(input: DerivedWritesInput): Promise<DerivedW
   }
   return out;
 }
+
+/**
+ * The derived writes that fill derived tables a schema switch adds (06-derived «派生规则与派生缓存»;
+ * 09 §4.5, §5.7): each table recomputed whole on the base data as the switch leaves it, one write
+ * per group it gives, each registering its partition with a `key` block (the tables are new: none
+ * of their partitions is registered). Tables in the order given, each by partition ID. A table
+ * computed when read is given none.
+ */
+export async function fillWrites(input: {
+  readonly query: Query;
+  readonly schema: CompiledSchema;
+  readonly tables: readonly TableId[];
+  readonly newPartitionId: () => PartitionId;
+  readonly readPos: Seq;
+  readonly recomputed?: Map<PartitionId, RecomputedPartition>;
+}): Promise<DerivedWrite[]> {
+  const out: DerivedWrite[] = [];
+  for (const id of input.tables) {
+    const t = input.schema.tables.find((x) => x.id === id);
+    if (t === undefined || t.kind !== "derived") throw new Error(`no derived table ${id}`);
+    if (computedAtRead(t)) continue;
+    const writes = await refreshTable({ ...input, changes: [] }, t, undefined);
+    for (const w of writes)
+      if (w.key === undefined || w.target.emptied)
+        throw new Error(`derived table ${id} is filled, but has partitions already`);
+    out.push(...writes);
+  }
+  return out;
+}

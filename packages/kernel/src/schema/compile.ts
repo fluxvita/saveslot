@@ -170,6 +170,59 @@ function ruleError(results: readonly DerivedRuleResult[]): CompileError | undefi
   return details.length > 0 ? { code: "validation_failed", details } : undefined;
 }
 
+/**
+ * Derived tables compiled against the base tables they may read (the version's, compiled): each
+ * rule by the restricted SQL compiler, its fields as it infers them, its rule numbered from
+ * `nextRuleNumber` in the order given, a new physical table of version `sv` (`since` left out: this
+ * version, 09 §7 physical). The first error over all rules (`ruleError`) when one does not compile.
+ */
+export function compileDerivedTables(input: {
+  readonly derived: readonly DocDerivedTable[];
+  /** The document the rules are written in: its slot name, its derived tables. */
+  readonly doc: DocSlot;
+  readonly bases: readonly CompiledBaseTable[];
+  readonly id: (t: DocDerivedTable) => TableId;
+  readonly nextRuleNumber: number;
+  readonly sv: number;
+}):
+  | { readonly ok: true; readonly tables: Map<DocDerivedTable, CompiledDerivedTable> }
+  | { readonly ok: false; readonly error: CompileError } {
+  const { derived, doc, bases, nextRuleNumber, sv } = input;
+  const rules = derived.map((t) => compileRule(t, doc, bases));
+  const ruleStop = ruleError(rules);
+  if (ruleStop !== undefined) return { ok: false, error: ruleStop };
+  return {
+    ok: true,
+    tables: new Map(
+      derived.map((t, k): [DocDerivedTable, CompiledDerivedTable] => {
+        const r = rules[k] as DerivedRuleResult & { ok: true };
+        const id = input.id(t);
+        const ruleId: RuleId = `r${nextRuleNumber + k}`;
+        return [
+          t,
+          {
+            id,
+            name: t.name,
+            kind: "derived",
+            description: t.description as string,
+            ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
+            physical: { table: `d_${id}_v${sv}` },
+            rule: { id: ruleId, version: 1, ...r.rule },
+            fields: r.fields.map((f, i) => ({
+              ...f,
+              id: `f${i + 1}`,
+              description: t.fields[i]?.description as string,
+              ...(t.fields[i]?.aliases?.length
+                ? { aliases: [...(t.fields[i]?.aliases ?? [])] }
+                : {}),
+            })) as unknown as CompiledDerivedTable["fields"],
+          },
+        ];
+      }),
+    ),
+  };
+}
+
 export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   const { document, slotId, nextTableNumber, nextRuleNumber, existingSlotNames } = input;
   if (!isId("slot", slotId)) throw new Error(`not a slot ID: ${JSON.stringify(slotId)}`);
@@ -214,36 +267,16 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   };
 
   const compiledBases = new Map(bases.map((t) => [t, compileTable(t, doc, ids)]));
-  const rules = derived.map((t) => compileRule(t, doc, [...compiledBases.values()]));
-  const ruleStop = ruleError(rules);
-  if (ruleStop !== undefined) return { ok: false, error: ruleStop };
-
-  const compiledDerived = new Map(
-    derived.map((t, k): [DocDerivedTable, CompiledDerivedTable] => {
-      const r = rules[k] as DerivedRuleResult & { ok: true };
-      const id = tableIds.get(t) as TableId;
-      const ruleId: RuleId = `r${nextRuleNumber + k}`;
-      return [
-        t,
-        {
-          id,
-          name: t.name,
-          kind: "derived",
-          description: t.description as string,
-          ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
-          // A new physical table: `since` is this version and left out (09 §7 physical).
-          physical: { table: `d_${id}_v1` },
-          rule: { id: ruleId, version: 1, ...r.rule },
-          fields: r.fields.map((f, i) => ({
-            ...f,
-            id: `f${i + 1}`,
-            description: t.fields[i]?.description as string,
-            ...(t.fields[i]?.aliases?.length ? { aliases: [...(t.fields[i]?.aliases ?? [])] } : {}),
-          })) as unknown as CompiledDerivedTable["fields"],
-        },
-      ];
-    }),
-  );
+  const built = compileDerivedTables({
+    derived,
+    doc,
+    bases: [...compiledBases.values()],
+    id: (t) => tableIds.get(t) as TableId,
+    nextRuleNumber,
+    sv: 1,
+  });
+  if (!built.ok) return { ok: false, error: built.error };
+  const compiledDerived = built.tables;
 
   const compiled = {
     compiler: 1,

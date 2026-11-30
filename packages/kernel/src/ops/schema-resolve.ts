@@ -34,7 +34,13 @@
 // `source_ref` the source it names), then the request itself as an `api_call` when it has a note.
 // A schema decision triggers no write, so without a note and evidence it has no source.
 
-import type { CompiledSchema, ItemId, JsonValue, OpNumber } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompiledSchema,
+  ItemId,
+  JsonValue,
+  OpNumber,
+  PartitionId,
+} from "@fluxvita/saveslot-contract-core";
 import {
   ApplyError,
   applyEvents,
@@ -57,6 +63,7 @@ import { restoreCount } from "../read/select.ts";
 import { RULESET_VERSION } from "../rules/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import {
+  appendSwitchFill,
   boundItemVer,
   closed,
   evidenceSource,
@@ -70,6 +77,7 @@ import {
   type ResolveWarning,
   requestFailure,
   requestKeyOf,
+  SwitchFillError,
   todayIn,
   WriteError,
   type WriteInput,
@@ -511,6 +519,8 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     } as never,
   };
   const after: NewEvent[] = [];
+  /** After the switch and the derived tables it fills (09 §4.5): appended once they are. */
+  const afterFill: NewEvent[] = [];
   if (confirm) {
     const switchedSeq = op + 1 + sources.length + 1;
     after.push(
@@ -533,14 +543,14 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       },
     );
     for (const id of await itemsSuperseded(tx, slot.compiled, draft.compiled))
-      after.push({
+      afterFill.push({
         type: "item.superseded",
         slot: slot.slot,
         blocks: { target: { item: id, reason: "schema_switched", by_event: switchedSeq } },
       });
     const premises = await premisesDropped(tx, slot.compiled, draft.compiled, switchedSeq);
     if (premises !== undefined)
-      after.push({ type: "premise.changed", slot: slot.slot, blocks: premises as never });
+      afterFill.push({ type: "premise.changed", slot: slot.slot, blocks: premises as never });
   } else {
     after.push({
       type: "schema.rejected",
@@ -557,9 +567,24 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     throw new WriteError("internal", "the operation's numbers are not as planned");
   try {
     await applyEvents(tx, eventsOf(appended));
+    // The derived tables the version adds, filled on the data as it is now (04-contract `resolve`:
+    // a rule failing on it is `draft_outdated`, `rule_eval_failed`, nothing logged).
+    if (confirm)
+      await appendSwitchFill(tx, {
+        prepared: appended,
+        from: slot.compiled,
+        to: draft.compiled,
+        after: afterFill,
+        newPartitionId: () => input.newId("partition") as PartitionId,
+      });
   } catch (e) {
     if (e instanceof ApplyError)
       throw new WriteError("internal", "the decision could not be applied", internalDetailOf(e));
+    if (e instanceof SwitchFillError)
+      throw new WriteError("draft_outdated", "a derived rule the draft adds fails on the data", {
+        reason: "rule_eval_failed",
+        current_sv: slot.sv,
+      });
     throw e;
   }
   const out = await readSchemaResolution(tx, op, restore, false, input.effect);

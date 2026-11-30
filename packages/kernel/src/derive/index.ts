@@ -3,6 +3,7 @@ export {
   type DerivedWrite,
   type DerivedWritesInput,
   derivedWrites,
+  fillWrites,
   type MemberKeys,
   memberKeys,
   NARROWED_KEYS_MAX,

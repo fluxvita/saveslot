@@ -24,7 +24,13 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
+import {
+  type BaseChange,
+  type DerivedWrite,
+  derivedWrites,
+  fillWrites,
+  memberKeys,
+} from "../derive/index.ts";
 import {
   appendOperation,
   continueOperation,
@@ -139,21 +145,87 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
     }),
   );
   if (derived.length === 0) return { prepared, derived };
-  const more = await continueOperation(
-    tx,
-    lastOf,
-    derived.map(
-      (w): NewEvent => ({
-        type: "write.derived",
-        slot: input.schema.slot,
-        blocks: {
-          target: w.target as never,
-          ...(w.key !== undefined ? { key: w.key as never } : {}),
-          ...(w.checksum !== undefined ? { checksum: w.checksum as never } : {}),
-        },
-      }),
-    ),
-  );
+  const more = await continueOperation(tx, lastOf, derivedEvents(input.schema, derived));
   await applyEvents(tx, eventsOf(more), { recomputed });
   return { prepared, derived };
+}
+
+/** A derived table a switch adds whose rule failed on the data while it was filled. */
+export class SwitchFillError extends Error {
+  override readonly name = "SwitchFillError";
+  readonly table: TableId;
+  constructor(table: TableId, cause: RuleEvaluationError) {
+    super(`derived table ${table}: ${cause.message}`, { cause });
+    this.table = table;
+  }
+}
+
+/** The `write.derived` events of derived writes, in their order. */
+function derivedEvents(schema: CompiledSchema, writes: readonly DerivedWrite[]): NewEvent[] {
+  return writes.map(
+    (w): NewEvent => ({
+      type: "write.derived",
+      slot: schema.slot,
+      blocks: {
+        target: w.target as never,
+        ...(w.key !== undefined ? { key: w.key as never } : {}),
+        ...(w.checksum !== undefined ? { checksum: w.checksum as never } : {}),
+      },
+    }),
+  );
+}
+
+/**
+ * The derived tables a schema switch adds, filled in its operation (09 §4.5; 06-derived «派生规则与
+ * 派生缓存»): `prepared` is the operation appended and applied up to its `schema.switched`, last;
+ * each derived table version `to` has and `from` does not, stored, is recomputed whole on the base
+ * data as the switch leaves it, one `write.derived` per group with its `key`; then `after` (the
+ * switch's `item.superseded` and `premise.changed`, 09 §4.5) is appended, and all of it applied.
+ * Nothing changes the base data between the recomputation and apply of these writes (the switch
+ * is applied, `after` changes no table a rule reads), so apply takes each partition as recomputed
+ * here (`recomputed`, as appendWithDerived passes it).
+ *
+ * Throws SwitchFillError when a rule fails on the data: the caller's to report, as the decision it
+ * is in reports it.
+ */
+export async function appendSwitchFill(
+  tx: Tx,
+  input: {
+    readonly prepared: PreparedOperation;
+    readonly from: CompiledSchema;
+    readonly to: CompiledSchema;
+    readonly after: readonly NewEvent[];
+    readonly newPartitionId: () => PartitionId;
+  },
+): Promise<{ readonly last: PreparedOperation; readonly derived: readonly DerivedWrite[] }> {
+  const last = input.prepared.events.at(-1);
+  if (last?.type !== "schema.switched")
+    throw new Error("a switch's fill after an operation not ending with its schema.switched");
+  const added = input.to.tables
+    .filter((t) => t.kind === "derived" && !input.from.tables.some((x) => x.id === t.id))
+    .map((t) => t.id);
+  const recomputed = new Map<PartitionId, RecomputedPartition>();
+  const derived: DerivedWrite[] = [];
+  for (const table of added) {
+    try {
+      derived.push(
+        ...(await fillWrites({
+          query: async (sql, params) => tx.query<Record<string, unknown>>(sql, params as never),
+          schema: input.to,
+          tables: [table],
+          newPartitionId: input.newPartitionId,
+          readPos: last.seq,
+          recomputed,
+        })),
+      );
+    } catch (e) {
+      if (e instanceof RuleEvaluationError) throw new SwitchFillError(table, e);
+      throw e;
+    }
+  }
+  const events = [...derivedEvents(input.to, derived), ...input.after];
+  if (events.length === 0) return { last: input.prepared, derived };
+  const more = await continueOperation(tx, input.prepared, events);
+  await applyEvents(tx, eventsOf(more), { recomputed });
+  return { last: more, derived };
 }
