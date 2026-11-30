@@ -341,6 +341,8 @@ export interface TimelineEntry {
     | { readonly undo: Seq };
   readonly valid?: Interval;
   readonly fields: Readonly<Record<string, TimelineField | readonly TimelineField[]>>;
+  /** The write also wrote fields the current version no longer has: not in `fields`, no name, no value. */
+  readonly dropped_fields?: true;
   /** The premises this write declared, the state the one now (a clearing's: empty). */
   readonly premises?: readonly TimelinePremise[];
 }
@@ -400,6 +402,8 @@ export interface ChangesResult {
   readonly target: TargetRef;
   /** The slot's time zone: the moments of the result are shown in it (05-surfaces §4.1). */
   readonly timezone: string;
+  /** The current version: every value, unit and field name of `changes` is in its shape. */
+  readonly sv: number;
   /** As resolved: the operations after `since` up to `until`. */
   readonly since: Seq;
   readonly until: Seq;

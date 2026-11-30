@@ -14,6 +14,7 @@ import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry } from "../audit/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
+import { contentThrough, mapsBetween, slotVersions, versionAt } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
 import { valueOut } from "../time/index.ts";
@@ -392,6 +393,21 @@ export async function timelineInTx(
 
   const who = await actors(tx, [...events.map((e) => e.actor), ...restated.map((d) => d.actor)]);
   const fieldName = new Map(t.fields.map((f) => [f.id as string, f.name]));
+  // Every value in the current version (05-time «返回契约»): a value an event wrote in an earlier
+  // version's shape is converted to the current one's; a field the current version no longer has
+  // is left out, the entry marked `dropped_fields`.
+  const slotVers = await slotVersions(tx, target.named.slot.slot);
+  const nowSv = target.named.slot.sv;
+  const inCurrent = (seq: number, fieldId: string, value: FieldValue): FieldValue => {
+    const maps = mapsBetween(slotVers, t.id, versionAt(slotVers, seq as never), nowSv);
+    if (maps.length === 0) return value;
+    const c = contentThrough(maps, fieldId as never, { kind: "value", value });
+    if (!c.ok || c.content === null || c.content.kind !== "value")
+      throw new ReadError("internal", "a value written before a switch does not convert", {
+        reason: "inconsistent",
+      });
+    return c.content.value;
+  };
   const state = t.time.type === "state";
   const date = t.time.type === "state" && t.time.granularity === "date";
   const entries: TimelineEntry[] = events.map((e) => {
@@ -425,6 +441,7 @@ export async function timelineInTx(
       .map((s) => ref(Number(s), false))
       .filter((x): x is SourceRef => x !== undefined);
     const fields: Record<string, TimelineField[]> = Object.create(null);
+    let dropped = false;
     let from: string | null | undefined;
     let to: string | null | undefined;
     const widen = (v: Span | undefined) => {
@@ -450,6 +467,10 @@ export async function timelineInTx(
       if (fm === null && em === null) continue;
       const fieldId = fm !== null ? (fm[1] as string) : "existence";
       const k = Number(fm !== null ? fm[2] : (em as RegExpExecArray)[1]);
+      if (fieldId !== "existence" && !fieldName.has(fieldId)) {
+        dropped = true;
+        continue;
+      }
       const block = e.blocks[path] as { body: JsonValue | undefined; removed: boolean };
       const body = (block.body ?? {}) as Record<string, unknown>;
       const rows = items.get(itemKey(e.seq, fieldId, k)) ?? [];
@@ -492,7 +513,9 @@ export async function timelineInTx(
         ...(noValue ? { no_value: true as const } : {}),
         ...(uncovered ? { uncovered: true as const } : {}),
         ...(prior !== undefined ? { before: valueOut(prior) } : {}),
-        ...(hasValue ? { after: valueOut(body["value"] as FieldValue) } : {}),
+        ...(hasValue
+          ? { after: valueOut(inCurrent(e.seq, fieldId, body["value"] as FieldValue)) }
+          : {}),
         ...(valid !== undefined ? { valid: intervalOf(valid.from, valid.to, date) } : {}),
         ...(block.removed ? { removed: true as const } : {}),
         // Existence has no value: a revoke over an interval has the interval's sources as its
@@ -504,7 +527,7 @@ export async function timelineInTx(
           operation: opSources,
         },
       };
-      const name = fieldId === "existence" ? "*" : (fieldName.get(fieldId) ?? fieldId);
+      const name = fieldId === "existence" ? "*" : (fieldName.get(fieldId) as string);
       fields[name] = [...(fields[name] ?? []), item];
     }
     const shown: Record<string, TimelineField | readonly TimelineField[]> = Object.create(null);
@@ -519,6 +542,7 @@ export async function timelineInTx(
       // The write's widest interval (04-contract-types §4.3): open at the start when a part is.
       ...(state && from !== undefined ? { valid: intervalOf(from, to, date) } : {}),
       fields: shown,
+      ...(dropped ? { dropped_fields: true as const } : {}),
       ...(() => {
         const d = declaring.get(`${e.op}/${opIndexOf(e)}`);
         return d !== undefined ? { premises: d.premises } : {};

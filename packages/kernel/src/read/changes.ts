@@ -392,6 +392,23 @@ export async function changesInTx(
     }
   }
 
+  // The operation that made a row or entity exist always has an entry (04-contract «`changes` 的条目»):
+  // one that wrote only fields a switch dropped since has none above, its values gone from the
+  // rebuilt table; it is given with no field.
+  if (until > since) {
+    const only = target.id === undefined ? "" : " AND o.row_id = $4";
+    const made = await tx.query<{ row_id: string; op: unknown }>(
+      `SELECT o.row_id, e.op FROM row_origins o JOIN events e ON e.seq = o.origin_seq
+       WHERE o.table_id = $1 AND e.op > $2 AND e.op <= $3${only}`,
+      target.id === undefined ? [t.id, since, until] : [t.id, since, until, target.id],
+    );
+    for (const x of made.rows) {
+      const op = Number(x.op);
+      if (found.some((c) => c.op === op && c.row === x.row_id)) continue;
+      found.push({ op, row: x.row_id, intent: "insert", fields: Object.create(null) });
+    }
+  }
+
   // The intent of an operation that only closed cells: the one its own event writes into the
   // version table (04-contract «`changes` 的条目»): a deletion confirmed, a deletion cancelled, a
   // schema switch. A write always opens the cells of what it gives.
@@ -464,6 +481,9 @@ export async function changesInTx(
           : { row: target.id as never }),
     },
     timezone: target.named.slot.timezone,
+    // Every value is in the current version (05-time «返回契约»): the version table of a table
+    // rebuilt by a switch holds the converted cells of the times before it.
+    sv: target.named.slot.sv,
     since: since as never,
     until: until as never,
     total: items.length,
