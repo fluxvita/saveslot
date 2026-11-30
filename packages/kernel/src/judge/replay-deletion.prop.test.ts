@@ -2031,3 +2031,69 @@ describe("the item layer's coverage", () => {
     );
   });
 });
+
+describe("a take_candidate's landing does not depend on which deletion's blocks are latest (a property counterexample)", () => {
+  // State table, seed -192474642 of the reverts property. #61 writes f2 = 1 from 11-01 on (S4), a
+  // candidate against #41 (2 on [11-05, 11-07)) and the revoke #31; #64 takes it. Deleting S2 (#51,
+  // #81) alone, #64 lands on [11-05, 11-07). Deleting S2, then S1, then cancelling the deletion of
+  // S1 must leave the same (03-deletion «推论», 撤回还原, 顺序无关); the replay of that cancellation
+  // reads #61's interval from the block the deletion of S2 restated, and #64 landed on
+  // [11-03, 11-07) instead.
+  it("the deletion of S2 alone, and both with the second cancelled, leave what the reference evaluator gives", () => {
+    const span = (from: string, to: string | null) => ({
+      from: { mode: "given", value: from },
+      to: to === null ? { mode: "open" } : { mode: "given", value: to },
+    });
+    const write = (
+      op: number,
+      seen: number,
+      valid: unknown,
+      value: string,
+      source: string,
+      o: { explicit?: boolean; ack?: boolean } = {},
+    ) => ({
+      kind: "write",
+      op,
+      event: op + 1,
+      seen,
+      valid,
+      fields: {
+        f2: {
+          value,
+          sources: [source],
+          ...(o.explicit !== undefined ? { explicit: o.explicit } : {}),
+        },
+      },
+      ...(o.ack !== false ? { acknowledge: ["overwrite"] } : {}),
+    });
+    const ops = [
+      write(10, 0, span("2026-10-01", null), "1", "S1"),
+      write(20, 10, span("2026-10-01", "2026-11-01"), "1", "S1", { explicit: false }),
+      {
+        kind: "revoke",
+        op: 30,
+        event: 31,
+        seen: 20,
+        valid: span("2026-11-01", "2026-11-03"),
+        validSources: ["S1"],
+      },
+      write(40, 30, span("2026-11-05", "2026-11-07"), "2", "S1", { explicit: false, ack: false }),
+      write(50, 40, span("2026-10-01", "2026-11-03"), "1", "S2", { explicit: false }),
+      write(60, 20, span("2026-11-01", null), "1", "S4", { explicit: true }),
+      write(70, 60, span("2026-11-01", null), "1", "S3", { explicit: false }),
+      write(80, 70, span("2026-11-01", "2026-11-03"), "1", "S2", { explicit: false }),
+      {
+        kind: "revoke",
+        op: 90,
+        event: 91,
+        seen: 80,
+        valid: span("2026-11-01", "2026-11-03"),
+        validSources: ["S1"],
+      },
+    ] as Op[];
+    const decisions: Decision[] = [
+      { after: 35456585, pick: 0, kind: "take", flag: 0, focus: false },
+    ];
+    compare(STATE, true, ops, decisions, ["S2", "S1"]);
+  });
+});
