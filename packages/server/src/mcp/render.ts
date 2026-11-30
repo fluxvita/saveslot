@@ -499,7 +499,7 @@ const WARNINGS = textsBy<Warning["code"]>({
   ver_fallback: () => t`no ver was given: the one you last read was used`,
   sv_fallback: () => t`no sv was given: the one you last read was used`,
   item_ver_fallback: () => t`no item_ver was given: the one you last read was used`,
-  renamed: () => t`a field was renamed`,
+  renamed: () => t`a former name was used`,
   overwrote_corroborated: () => t`a value corroborated by other evidence was overwritten`,
   pending_deletion_on_target: () => t`the row has a deletion that can still be undone`,
   clock_behind_log: () =>
@@ -556,6 +556,16 @@ function warningDetail(w: R): Part[] | undefined {
     const from = obj(w["from"]);
     const to = obj(w["to"]);
     return t`${fieldOf(w["field"])} converted: ${fieldValue({ value: from["value"], unit: from["unit"] })} → ${fieldValue({ value: to["value"], unit: to["unit"] })}`;
+  }
+  // A table's or a field's former name (05 §4.3: `duration 已改名为 minutes`); a field's with its
+  // table when the warning names one. Restricted SQL gives a field's without a table where the
+  // statement reads one, so the text does not say which of the two it is.
+  if (c === "renamed") {
+    // A fact only, beside names that may be untrusted (05 §4.3); without both names, the code's
+    // own sentence.
+    if (w["from"] === undefined || w["to"] === undefined) return undefined;
+    const table = w["table"] !== undefined ? t`${tableOf(w["table"])}: ` : [];
+    return t`${table}${tableOf(w["from"])} was renamed to ${tableOf(w["to"])}`;
   }
   if (c === "multi_segment_unmapped") {
     const fields = arr(w["fields"]).map((f) => fieldOf(f));
@@ -643,7 +653,12 @@ function remindersOf(r: R, now: Date): Line[] {
   const out: Line[] = [];
   const groups = new Map<string, R[]>();
   for (const w of arr(r["warnings"]).map(obj)) {
-    const k = JSON.stringify([String(w["code"]), w["field"] ?? null]);
+    // A renamed warning is about one name: each name its own (two renames are not one note).
+    const about =
+      w["code"] === "renamed"
+        ? [w["table"] ?? null, w["from"] ?? null, w["to"] ?? null]
+        : (w["field"] ?? null);
+    const k = JSON.stringify([String(w["code"]), about]);
     groups.set(k, [...(groups.get(k) ?? []), w]);
   }
   for (const ws of groups.values()) {
