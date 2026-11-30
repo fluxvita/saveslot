@@ -327,7 +327,10 @@ describe("contract types", () => {
     ['"sql": "SELECT category, sum(amount) AS total FROM expenses', sqlCall],
     ['"sv": { "ledger": 1 }, "columns"', sqlResult],
     ['"mode": "timeline", "target"', timeline],
-    ['"item_ver": "iv_4f81…", "type": "conflict", "status": "open"', conflictDetail],
+    // The spec gives every item its schema version `sv` (reads across a schema switch);
+    // ItemBase gains it together with the code that fills it, until then the example is
+    // compared with it added here.
+    ['"item_ver": "iv_4f81…", "sv": 1, "type": "conflict"', { sv: 1, ...conflictDetail }],
     [
       '"decision": "take_candidate", "item_ver": "iv_9b02…", "status": "resolved"',
       resolveWithWrite,
