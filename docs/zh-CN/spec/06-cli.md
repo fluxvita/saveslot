@@ -503,6 +503,7 @@ My long-term records (things that change over time: spending, workouts, budgets,
 | `SAVESLOT_TENANT_CONNECTIONS` | 一个进程同时打开的租户数上限，也就是租户连接数的上限（每个打开的租户一条连接，[`02-architecture.md`](02-architecture.md) §7「连接」），1 到 10000 的整数。到上限时先关闲置最久的租户；没有闲置的，请求排队，5 秒内等不到回 `unavailable`（`busy`）。缺省 50：按下面的连接预算，一个进程在 PostgreSQL 默认的 `max_connections`（100）里用得下，还留出控制面库、导入与运维的余量；多于一个进程时，调低这一项或调高 `max_connections`；大的部署在连接预算之内调高 | `50` |
 | `SAVESLOT_TENANT_IDLE` | 一个租户最后一次使用之后，空闲多少秒关掉它、放回它的连接，1 到 86400 的整数 | `300` |
 | `SAVESLOT_CALL_RECORDS` | `on` 时，每次调用结束在标准输出上写一行调用记录（JSON，带 `"record": "call"`；字段见 [`02-architecture.md`](02-architecture.md) §9「调用记录」），由部署方的日志收集取走；`off` 时不写，标准输出与没有这一项时相同。应答头 `Saveslot-Call` 不随它变 | `off` |
+| `SAVESLOT_SETUP_URL` | 接入说明页的地址：给人和 Agent 看的、怎么把 Agent 接到这个部署的那一页。设了，两份 OAuth 元数据里各多一项指向它（受保护资源元数据的 `resource_documentation`，授权服务器元数据的 `service_documentation`，[`05-surfaces.md`](05-surfaces.md) §15），只拿到 MCP 地址的 Agent 能顺着找到接入步骤；不设，两项都不出现。必须是 `https://`，只有主机是回环地址时才收 `http://`；可以带路径与查询，不带片段，原样写进元数据 | 不设 |
 | `SAVESLOT_OAUTH_DCR` | 动态客户端注册（[`05-surfaces.md`](05-surfaces.md) 第 15 节）：`on` 时开放 `/oauth/register`，授权服务器元数据里列出它；`off` 时没有这个端点，动态注册的客户端 ID 一律不认，已经授权得到的连接实例照常可用、可吊销。只在自己团队里用、宿主都支持客户端 ID 元数据文档的部署可以关 | `on` |
 
 **各进程相同的配置**：一个部署的各个进程必须用同一组设置：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`，登录方式（用不用外部登录；用时它的签发方、登录地址与公钥的 `kid` 集合），`SAVESLOT_HANDLE_KEY_FILE` 里各把密钥的标识（不含密钥本身），以及租户库所在的 PostgreSQL 是哪一个。`server start` 把每一项各取一个 SHA-256（名单不计顺序与重复）作为配置指纹，与控制面库里记着的比对（[`02-architecture.md`](02-architecture.md) §5「控制面存储」；只记哈希，不记配置的值）。

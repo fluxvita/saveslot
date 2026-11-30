@@ -30,6 +30,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_TENANT_CONNECTIONS",
   "SAVESLOT_TENANT_IDLE",
   "SAVESLOT_CALL_RECORDS",
+  "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
 ] as const;
 export type ServerVariable = (typeof SERVER_VARIABLES)[number];
@@ -66,6 +67,12 @@ export interface ServerConfig {
   readonly callRecords?: true;
   /** Dynamic client registration turned off (`SAVESLOT_OAUTH_DCR=off`); on when absent. */
   readonly dynamicRegistrationOff?: true;
+  /**
+   * The page that walks a person or an agent through connecting to this deployment
+   * (`SAVESLOT_SETUP_URL`; 05-surfaces §15): named as `resource_documentation` and
+   * `service_documentation` in the OAuth metadata. Absent: neither is given.
+   */
+  readonly setupUrl?: string;
   /**
    * The external login's three settings, all set; absent, the identity provider is the local
    * accounts. The address and the key file are checked when they are read (server-identity.ts).
@@ -210,6 +217,23 @@ function publicUrl(text: string): string {
     throw new Bad("has a path, a trailing /, a query or a fragment: give the origin only");
   }
   return u.origin;
+}
+
+/** An https:// address of a page (http:// on a loopback host, for a local trial), as written. */
+function pageUrl(text: string): string {
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    throw new Bad("not a URL");
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Bad("not an https:// URL");
+  if (u.protocol === "http:" && !loopback(u.hostname)) {
+    throw new Bad("http:// is taken on a loopback host only; give https://");
+  }
+  if (u.username !== "" || u.password !== "") throw new Bad("has a user or password");
+  if (u.hash !== "") throw new Bad("has a fragment");
+  return u.href;
 }
 
 function listen(text: string): { host: string; port: number } {
@@ -378,6 +402,7 @@ export function readServerConfig(
       if (s === "off") return false;
       throw new Bad("on or off");
     }) ?? false;
+  const setupUrl = take("SAVESLOT_SETUP_URL", false, pageUrl);
   const dcr =
     take("SAVESLOT_OAUTH_DCR", false, (s) => {
       if (s === "on") return true;
@@ -411,6 +436,7 @@ export function readServerConfig(
     shutdown: { drainSeconds, timeoutSeconds },
     tenants: { maxOpen, idleSeconds },
     ...(callRecords ? { callRecords: true as const } : {}),
+    ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(dcr ? {} : { dynamicRegistrationOff: true as const }),
   };
 }

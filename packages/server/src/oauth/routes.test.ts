@@ -9,7 +9,13 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type OAuthDeps, TenantPoolError } from "@fluxvita/saveslot-service";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { handleOAuth, OAUTH_PATHS, TOKEN_BODY_MAX_BYTES } from "./routes.ts";
+import {
+  authorizationServerMetadata,
+  handleOAuth,
+  OAUTH_PATHS,
+  protectedResourceMetadata,
+  TOKEN_BODY_MAX_BYTES,
+} from "./routes.ts";
 
 const EXT = "https://saveslot.example";
 let server: Server;
@@ -185,6 +191,22 @@ describe("metadata", () => {
     } finally {
       assertions = false;
     }
+  });
+
+  it("the setup page, when the deployment names one: resource_documentation and service_documentation", () => {
+    const setup = "https://saveslot.example.com/setup";
+    expect(protectedResourceMetadata(EXT, `${EXT}/mcp`, setup)).toMatchObject({
+      resource_documentation: setup,
+    });
+    expect(
+      authorizationServerMetadata(EXT, { jwtBearer: false, registration: true, setup }),
+    ).toMatchObject({ service_documentation: setup });
+    expect(protectedResourceMetadata(EXT, `${EXT}/mcp`)).not.toHaveProperty(
+      "resource_documentation",
+    );
+    expect(
+      authorizationServerMetadata(EXT, { jwtBearer: false, registration: true }),
+    ).not.toHaveProperty("service_documentation");
   });
 
   it("only GET and HEAD", async () => {

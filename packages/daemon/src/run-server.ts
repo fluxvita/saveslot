@@ -626,7 +626,15 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             return;
           }
         }
-        const oauthCtx = { deps: oauthDeps, identity, remote: () => remote, now, log, warn };
+        const oauthCtx = {
+          deps: oauthDeps,
+          identity,
+          remote: () => remote,
+          now,
+          log,
+          warn,
+          ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
+        };
         if (await handleOAuth(req, res, oauthCtx)) return;
         if (path.startsWith("/v1/") || path === "/mcp") {
           // A listed origin's page calls /v1/, never /mcp.
