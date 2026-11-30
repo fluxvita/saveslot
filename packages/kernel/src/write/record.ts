@@ -1134,13 +1134,13 @@ export function decodeRecords(ctx: RowContext, events: readonly StoredEvent[]): 
           | { valid?: unknown; seen_valid?: unknown; deps?: unknown[] }
           | undefined;
         // A state table's field item has its interval in its span block. One missing is a block a
-        // pending deletion lists, left out of the row's read (an end resting on what it deletes),
-        // with the item's other blocks still there: judging the row with it is not in this
-        // version, as for a row a deletion touched (below), nothing appended.
+        // deletion lists or removed, left out of the row's read (an end resting on what it
+        // deletes), with the item's other blocks still there: judging the row with it is not in
+        // this version, as for a row a deletion touched (below), nothing appended.
         if (isState && span === undefined) {
           throw new WriteError(
             "internal",
-            `decodeRecords: the interval of ${p} (seq ${event}) is not readable: judging a row a pending deletion affects is not implemented`,
+            `decodeRecords: the interval of ${p} (seq ${event}) is not readable: judging a row whose blocks a deletion lists or removed is not implemented`,
             { reason: "not_implemented" },
           );
         }
