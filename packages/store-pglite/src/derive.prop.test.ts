@@ -31,16 +31,23 @@ import {
   NARROWED_KEYS_MAX,
   type NewEvent,
   type Query,
+  type RecomputedPartition,
   readBufferOf,
   readEvents,
   readTail,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
 import { derivedSchema, fc, propRuns, rule, TABLES } from "@fluxvita/saveslot-kernel/rsql-testing";
-import { createSlotEvents, SLOT, writeInTx } from "@fluxvita/saveslot-kernel/testing";
+import {
+  createSlotEvents,
+  recomputedTaken,
+  SLOT,
+  setRecheckRecomputed,
+  writeInTx,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
-import { testBackend } from "./testing/test-backend.fixture.ts";
+import { TEST_DERIVED_RECHECK, testBackend } from "./testing/test-backend.fixture.ts";
 
 vi.setConfig({ testTimeout: 300_000 });
 
@@ -1054,5 +1061,130 @@ describe("which rules are narrowed", () => {
       .catch((e) => {
         if (e !== ROLLBACK) throw e;
       });
+  });
+});
+
+// --- apply takes the partitions the live write recomputed -----------------------------------------
+
+/**
+ * One insert and its derived write of t9, as the derived step makes it: derivedWrites fills the
+ * recomputed partitions, `between` runs before the derived write is appended, and apply is given the
+ * partitions as `given` makes them, with the recheck as `recheck` says. Apply's verdict, the
+ * transaction rolled back.
+ */
+async function given(opts: {
+  readonly recheck: boolean;
+  readonly given?: (p: RecomputedPartition) => RecomputedPartition;
+  readonly between?: (tx: Tx, row: string) => Promise<void>;
+  /** Give apply no partition, as a replay does. */
+  readonly none?: boolean;
+}): Promise<string> {
+  setRecheckRecomputed(opts.recheck);
+  try {
+    await store.write(async (tx) => {
+      const row = (await base(tx, ins({ f1: "2026-11-02", f2: "5", f10: true }), 0)) as string;
+      const opened = await appendOperation(tx, {
+        actor: USER as never,
+        now: nextNow(),
+        events: [head(row)],
+      });
+      await applyEvents(tx, eventsOf(opened));
+      let n = 0;
+      const recomputed = new Map<string, RecomputedPartition>();
+      const writes = await derivedWrites({
+        query: queryIn(tx),
+        schema,
+        changes: [{ table: "t1", row, fields: [] }],
+        newPartitionId: () => `p_${String(++n).padStart(16, "0")}` as const,
+        readPos: opened.op,
+        recomputed: recomputed as Map<never, RecomputedPartition>,
+      });
+      const w = writes.find((x) => x.target.table === "t9") as DerivedWrite;
+      const p = recomputed.get(w.target.partition) as RecomputedPartition;
+      expect(p).toMatchObject({ table: "t9", rule: w.target.rule, ruleVersion: 1 });
+      await opts.between?.(tx, row);
+      const more = await continueOperation(tx, opened, derivedEvents([w]));
+      const map = new Map([[w.target.partition, opts.given?.(p) ?? p]]);
+      await applyEvents(tx, eventsOf(more), opts.none ? {} : { recomputed: map });
+      throw ROLLBACK;
+    });
+  } catch (e) {
+    if (e === ROLLBACK) return "applied";
+    if (e instanceof ApplyError)
+      return `${e.reason}: ${e.message.replace(/^apply stopped at seq \d+: /, "")}`;
+    throw e;
+  } finally {
+    setRecheckRecomputed(TEST_DERIVED_RECHECK);
+  }
+  return "applied";
+}
+
+/** A partition whose row has its first numeric value changed. */
+const offByOne = (p: RecomputedPartition): RecomputedPartition => ({
+  ...p,
+  rows: p.rows.map((r) => {
+    const [id, v] = Object.entries(r.values).find(
+      ([, x]) => typeof x === "object" && x !== null && "value" in x,
+    ) as [string, { value: string }];
+    return { ...r, values: { ...r.values, [id]: { ...v, value: `${v.value}1` } } };
+  }),
+});
+
+describe("apply takes the partition the live write recomputed (06-derived «刷新范围与写入准入»)", () => {
+  it("as recomputed: applied, with and without the recheck", async () => {
+    expect(await given({ recheck: false })).toBe("applied");
+    expect(await given({ recheck: true })).toBe("applied");
+  });
+
+  it("takes it: one partition for one derived write, some for a write through the pipeline, none without them", async () => {
+    const before = recomputedTaken();
+    expect(await given({ recheck: false })).toBe("applied");
+    expect(recomputedTaken()).toBe(before + 1);
+    // A write through the pipeline takes each of its derived writes' partitions.
+    const counted = recomputedTaken();
+    await run([ins({ f1: "2026-11-02", f2: "5" })]);
+    expect(recomputedTaken()).toBeGreaterThan(counted);
+    // A replay gives apply no partition: nothing taken, the partition recomputed.
+    const replayed = recomputedTaken();
+    expect(await given({ recheck: false, none: true })).toBe("applied");
+    expect(recomputedTaken()).toBe(replayed);
+  });
+
+  it("a different result is taken as given without the recheck, and the recheck stops it", async () => {
+    // Taken: the event's checksum is then not the row's apply holds.
+    expect(await given({ recheck: false, given: offByOne })).toBe(
+      "inconsistent: partition p_0000000000000001: the checksum is not the recomputed row's",
+    );
+    expect(await given({ recheck: true, given: offByOne })).toBe(
+      "inconsistent: partition p_0000000000000001: the write's recomputation is not apply's",
+    );
+  });
+
+  it("of another rule, rule version, table or key: recomputed, not taken", async () => {
+    for (const other of [
+      (p: RecomputedPartition) => ({ ...offByOne(p), ruleVersion: p.ruleVersion + 1 }),
+      (p: RecomputedPartition) => ({ ...offByOne(p), rule: "r99" }),
+      (p: RecomputedPartition) => ({ ...offByOne(p), table: "t16" }),
+      (p: RecomputedPartition) => ({ ...offByOne(p), key: '["2030-01-07"]' }),
+    ]) {
+      expect(await given({ recheck: false, given: other })).toBe("applied");
+      expect(await given({ recheck: true, given: other })).toBe("applied");
+    }
+  });
+
+  it("the base table changed after the recomputation: the recheck stops it", async () => {
+    // A change of a row in the same week moves the group's total; the event's checksum was
+    // computed before it, as the partition given was.
+    const between = async (tx: Tx, row: string) => {
+      await tx.query(`UPDATE "${RUNS.physical.table}" SET "f_f2" = $1 WHERE row_id = $2`, [
+        "7",
+        row,
+      ]);
+    };
+    expect(await given({ recheck: true, between })).toBe(
+      "inconsistent: partition p_0000000000000001: the write's recomputation is not apply's",
+    );
+    // Without the recheck the partition is taken, and agrees with the event it was computed with.
+    expect(await given({ recheck: false, between })).toBe("applied");
   });
 });

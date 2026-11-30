@@ -5,7 +5,10 @@
 // The operation's events are appended and applied; derive computes the derived writes of its base
 // changes on the state they left; when there are any, they are appended to the same operation
 // (log continuation: same `op`, same `at`) and only they are applied in turn. No derived write: no
-// continuation, nothing applied twice.
+// continuation, nothing applied twice. Apply of those derived writes takes each partition as
+// derive recomputed it: nothing between the two changes what a rule reads (only base tables; the
+// continuation appends to the log, and a derived write changes derived tables and their
+// registrations), so recomputing it again would read the same rows.
 //
 // A rule evaluation that fails on the data (a result out of range, a database data error such as
 // a 64-bit overflow) fails the whole write: `validation_failed` with `rule_eval_failed`, nothing
@@ -28,7 +31,7 @@ import {
   type NewEvent,
   type PreparedOperation,
 } from "../log/index.ts";
-import { RuleEvaluationError } from "../rules/index.ts";
+import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import type { Tx } from "../store/ports.ts";
 import { detectPremises } from "./detect-premises.ts";
 import { WriteError } from "./errors.ts";
@@ -123,6 +126,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
   }
   if (changes.length === 0) return { prepared, derived: [] };
   const last = lastOf.events.at(-1)?.seq as Seq;
+  const recomputed = new Map<PartitionId, RecomputedPartition>();
   const derived = await asWriteError(() =>
     derivedWrites({
       query,
@@ -131,6 +135,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
       ...(before !== undefined ? { before } : {}),
       newPartitionId: input.newPartitionId,
       readPos: last,
+      recomputed,
     }),
   );
   if (derived.length === 0) return { prepared, derived };
@@ -149,6 +154,6 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
       }),
     ),
   );
-  await applyEvents(tx, eventsOf(more));
+  await applyEvents(tx, eventsOf(more), { recomputed });
   return { prepared, derived };
 }

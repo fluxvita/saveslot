@@ -34,7 +34,13 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
 import { readEvents } from "../log/log.ts";
-import { type DerivedRow, evaluateRule, evaluating, RuleEvaluationError } from "../rules/index.ts";
+import {
+  type DerivedRow,
+  evaluateRule,
+  evaluating,
+  type RecomputedPartition,
+  RuleEvaluationError,
+} from "../rules/index.ts";
 import { isKnownLiteralChecker, isKnownRulesetVersion } from "../rules/version.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
@@ -67,6 +73,7 @@ import {
   rebuildRows,
   tableChecksum,
 } from "./rebuild.ts";
+import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
 import { constsOf, givesContent, rowItems } from "./row-items.ts";
 import {
   type MigrationInput,
@@ -410,7 +417,12 @@ function planOther(
 const UPDATES_ITEM = new Set(["item.merged", "item.refreshed", "item.superseded", "item.resolved"]);
 
 /** Reads, in the caller's transaction, what the plan of a parsed event needs from the state. */
-async function readInputs(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<PlanInputs> {
+async function readInputs(
+  tx: ReadTx,
+  ev: ApplyEvent,
+  p: Parsed,
+  opts: ApplyOptions = {},
+): Promise<PlanInputs> {
   if (p.type === "schema.migration_started") {
     // The definitions of the two versions, and whether the ID is taken.
     const t = p.present["target"] as Obj;
@@ -585,7 +597,7 @@ async function readInputs(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<PlanIn
   if (p.type === "deletion.confirmed") return { deletion: await readDeletion(tx, ev, p) };
   if (p.type === "deletion.cancelled") return { cancellation: await readCancellation(tx, ev, p) };
   if (p.type === "write.derived") {
-    const derived = await readDerived(tx, ev, p);
+    const derived = await readDerived(tx, ev, p, opts.recomputed);
     return derived === undefined ? {} : { derived };
   }
   if (UPDATES_ITEM.has(p.type)) {
@@ -615,6 +627,7 @@ async function readDerived(
   tx: ReadTx,
   ev: ApplyEvent,
   p: Parsed,
+  given?: ReadonlyMap<string, RecomputedPartition>,
 ): Promise<DerivedInput | undefined> {
   const slot = ev.header["slot"] as string;
   const cur = await tx.query<{ body: string | null }>(
@@ -673,22 +686,41 @@ async function readDerived(
     if (key.length !== (table.rule.scope.kind === "tenant" ? 0 : table.rule.scope.key.length)) {
       recomputed = { error: `a key of ${key.length} values` };
     } else {
-      // Only the evaluation (its query and decoding) failing on the data is the recomputation's
-      // error; reading the derived table or its partitions above fails as it does.
-      try {
-        const q = e.partition(key);
-        const rows = await evaluating(async () => {
-          const out: DerivedRow[] = [];
-          for (const r of (await tx.query<Record<string, unknown>>(q.sql, q.params)).rows) {
-            const d = e.decode(r);
-            if (d !== undefined) out.push(d);
-          }
-          return out;
-        });
-        recomputed = { rows };
-      } catch (x) {
-        if (x instanceof RuleEvaluationError) recomputed = { error: x.message };
-        else throw x;
+      // The live write's own recomputation of this partition, on this same state, when it may be
+      // taken (./recomputed.ts); anything else is recomputed here.
+      const taken = takeRecomputed(
+        schema,
+        table,
+        given?.get(partition),
+        key as unknown as JsonValue,
+      );
+      if (taken !== undefined) countTaken();
+      if (taken !== undefined && !recheckRecomputed()) recomputed = { rows: taken.rows };
+      else {
+        // Only the evaluation (its query and decoding) failing on the data is the recomputation's
+        // error; reading the derived table or its partitions above fails as it does.
+        try {
+          const q = e.partition(key);
+          const rows = await evaluating(async () => {
+            const out: DerivedRow[] = [];
+            for (const r of (await tx.query<Record<string, unknown>>(q.sql, q.params)).rows) {
+              const d = e.decode(r);
+              if (d !== undefined) out.push(d);
+            }
+            return out;
+          });
+          recomputed = { rows };
+        } catch (x) {
+          if (x instanceof RuleEvaluationError) recomputed = { error: x.message };
+          else throw x;
+        }
+        if (taken !== undefined && !sameRows(taken.rows, recomputed)) {
+          throw new ApplyError(
+            "inconsistent",
+            ev.seq,
+            `partition ${partition}: the write's recomputation is not apply's`,
+          );
+        }
       }
     }
   }
@@ -1784,13 +1816,36 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
   }
 }
 
+/** What a caller of applyEvents may give besides the events. */
+export interface ApplyOptions {
+  /**
+   * The partitions the caller recomputed for the `write.derived` events among these, by partition
+   * ID, on the state those events are applied on: only a live write's derived step gives them
+   * (06-derived «刷新范围与写入准入»), right after computing its derived writes. Apply takes one
+   * in place of recomputing when its table, rule, rule version and key are the event's and the rule
+   * reads no derived table (./recomputed.ts).
+   */
+  readonly recomputed?: ReadonlyMap<string, RecomputedPartition>;
+}
+
+const sameRows = (
+  given: readonly DerivedRow[],
+  r: { readonly rows: readonly DerivedRow[] } | { readonly error: string },
+) =>
+  "rows" in r &&
+  canonicalize(given as unknown as JsonValue) === canonicalize(r.rows as unknown as JsonValue);
+
 /**
  * Applies events in order, in the caller's transaction. Stops at the first event it cannot apply
  * (throws {@link ApplyError}); the caller's transaction then rolls back.
  */
-export async function applyEvents(tx: Tx, events: Iterable<ApplyEvent>): Promise<void> {
+export async function applyEvents(
+  tx: Tx,
+  events: Iterable<ApplyEvent>,
+  opts: ApplyOptions = {},
+): Promise<void> {
   for (const ev of events) {
-    const inputs = await readInputs(tx, ev, parsed(ev));
+    const inputs = await readInputs(tx, ev, parsed(ev), opts);
     for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c);
   }
 }

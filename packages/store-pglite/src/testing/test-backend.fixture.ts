@@ -4,4 +4,8 @@
 // By path, not by the package's name: test-backend depends on this package, and naming it in this
 // package's devDependencies would make the two a cycle in the workspace.
 
-export { TEST_DURABILITY, testBackend } from "../../../test-backend/src/index.fixture.ts";
+export {
+  TEST_DERIVED_RECHECK,
+  TEST_DURABILITY,
+  testBackend,
+} from "../../../test-backend/src/index.fixture.ts";

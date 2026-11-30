@@ -1085,7 +1085,7 @@ The rule engine refreshes one derived row.
 - After a group becomes empty (`emptied`), if the same group key has rows again, it reuses the original `partition_id`, whether it became empty because of a revoke or a deletion; while the `key` block of the mapping is still there, this derived write no longer carries `key`.
 - `checksum` is used for checking, not for generating; when a contribution in the read set is deleted it is listed in the position list, and afterwards the check is skipped when that derived value is restored as of a given time.
 - A deletion confirmation and a cancelled deletion each have one for every partition that the affected rows fall into, even if the result did not change (§4.4).
-- `apply`: recompute this partition on the current base data by the rule of `rule_version` and write it into the derived table; check `checksum` if there is one; maintain `partitions` and `derived_reads`. The version of the derived row is this operation number.
+- `apply`: recompute this partition on the current base data by the rule of `rule_version` and write it into the derived table; check `checksum` if there is one; maintain `partitions` and `derived_reads`. The version of the derived row is this operation number. A live write may take the derived refresh's recomputation of this partition, made in the same transaction on the same state, instead of recomputing it again; a replay always recomputes.
 
 ### 5.8 Pending items
 

@@ -24,6 +24,7 @@ export {
   evaluateRule,
   evaluating,
   evaluationRefusal,
+  type RecomputedPartition,
   type RuleCall,
   type RuleEvaluation,
   RuleEvaluationError,
