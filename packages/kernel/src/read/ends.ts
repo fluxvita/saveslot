@@ -9,6 +9,9 @@
 // - An end the write head stated (`given`, a start `now`, an end `open`) is withheld when the
 //   item's contribution was taken away; any other end (resolved: `next_change`, `corrected_span`,
 //   or no head interval at all) when the block holding the interval is listed.
+// - A revoke of the whole entity holds no interval of its own: its ends are those of the existence it
+//   revoked, resolved from the cells that gave it. It does not vote; those cells, as they stood just
+//   before the revoke, vote in its place (`changes` only: `prior`).
 // - A row's end at P is withheld only when every field (and existence) with an end at P has it
 //   withheld; a field whose cells do not change at P, or whose end there no item gives (a cell no
 //   contribution gave), does not count. With none counting, P is given.
@@ -23,6 +26,8 @@ export interface CellEnds {
   readonly to_mode?: string | null;
   readonly taken: boolean;
   readonly listed: boolean;
+  /** Whether a block holds the item's interval: false for a revoke of the whole entity. */
+  readonly spanned?: boolean;
 }
 
 /** A cell as the ends are worked out from: its field, its business interval, where its ends came from. */
@@ -128,37 +133,68 @@ export function targetEndWithheld(
   target: string,
   p: string | null,
   start: boolean,
+  prior?: (revoke: EndCell) => readonly EndCell[],
 ): boolean {
   for (const cells of sides) {
-    const revokes = cells.filter((c) => c.field_id === "existence" && c.revoked === true);
-    if (target !== "existence") {
-      const v = vote(
-        cells.filter((c) => c.field_id === target),
-        revokes,
-        p,
-        start,
-      );
-      if (v !== undefined) return v;
-      continue;
-    }
-    // Existence changes where the fields that make it exist start or stop, or a revoke does: as a
-    // row's end (`rowEndWithheld`), withheld only when every one with an end at P has it withheld.
-    const votes: boolean[] = [];
-    for (const f of new Set(cells.map((c) => c.field_id))) {
-      if (f === "existence") continue;
-      const v = vote(
-        cells.filter((c) => c.field_id === f),
-        revokes,
-        p,
-        start,
-      );
-      if (v !== undefined) votes.push(v);
-    }
-    const r = vote(revokes, revokes, p, start);
-    if (r !== undefined) votes.push(r);
-    if (votes.length > 0) return votes.every((x) => x);
+    const v = sideVote(cells, target, p, start, prior);
+    if (v !== undefined) return v;
   }
   return false;
+}
+
+/** Whether a revoke cell holds no interval of its own (a revoke of the whole entity). */
+const unspanned = (c: EndCell): boolean => c.ends?.spanned === false;
+
+/** Whether a revoke cell `c` meets P (its start, its end, or its open end for a null P). */
+const meets = (c: EndCell, p: string | null): boolean =>
+  p === null ? c.vt === null : c.vf === p || c.vt === p;
+
+/**
+ * One side's vote on `target`'s end at P (`targetEndWithheld`); undefined when nothing there gives
+ * it. The walk back through revokes of the whole entity needs no bound: `prior` gives the cells in
+ * effect just before the revoke's operation, so a revoke found there was recorded earlier, and
+ * each step goes to an earlier operation.
+ */
+function sideVote(
+  cells: readonly EndCell[],
+  target: string,
+  p: string | null,
+  start: boolean,
+  prior: ((revoke: EndCell) => readonly EndCell[]) | undefined,
+): boolean | undefined {
+  const all = cells.filter((c) => c.field_id === "existence" && c.revoked === true);
+  const revokes = all.filter((c) => !unspanned(c));
+  if (target !== "existence") {
+    return vote(
+      cells.filter((c) => c.field_id === target),
+      revokes,
+      p,
+      start,
+    );
+  }
+  // Existence changes where the fields that make it exist start or stop, or a revoke does: as a
+  // row's end (`rowEndWithheld`), withheld only when every one with an end at P has it withheld.
+  const votes: boolean[] = [];
+  for (const f of new Set(cells.map((c) => c.field_id))) {
+    if (f === "existence") continue;
+    const v = vote(
+      cells.filter((c) => c.field_id === f),
+      revokes,
+      p,
+      start,
+    );
+    if (v !== undefined) votes.push(v);
+  }
+  const r = vote(revokes, revokes, p, start);
+  if (r !== undefined) votes.push(r);
+  // A revoke of the whole entity meeting P: the existence it revoked votes, as it stood then.
+  if (prior !== undefined)
+    for (const c of all.filter((x) => unspanned(x) && meets(x, p))) {
+      const v = sideVote(prior(c), "existence", p, start, prior);
+      if (v !== undefined) votes.push(v);
+    }
+  if (votes.length > 0) return votes.every((x) => x);
+  return undefined;
 }
 
 /** For each stretch, whether its start and its end are withheld. */

@@ -158,7 +158,8 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
  * up to the cell, as in `cellWithheld`, else the item's `span/<f>/<k>`; `span/existence/<k>` for a
  * revoke), `{"from", "to"}` with `to` absent when open; the modes the write head recorded for its
  * two ends (`ops/<i>/valid`: `given`, `now`, `open`, `next_change`, `corrected_span`; none for an
- * item no head gave an interval: a write-back, a backfill); and two marks:
+ * item no head gave an interval: a write-back, a backfill); `spanned`, whether that block exists
+ * (not for a revoke of the whole entity, whose interval is the existence it revoked); and two marks:
  * - `taken`: the item's contribution a deletion still pending, confirmed after the cell, took away
  *   (its `fields/<f>/<k>` listed; a revoke's interval parameter `ops/<i>/valid` listed);
  * - `listed`: the block giving the interval listed by such a deletion.
@@ -175,6 +176,7 @@ export const cellEnds = (v: string, withholding: boolean): string =>
          'to', gb.body::jsonb -> COALESCE(CASE WHEN gb.body::jsonb ? 'valid' THEN 'valid' END, 'seen_valid') ->> 'to',
          'from_mode', hv.body::jsonb -> 'from' ->> 'mode',
          'to_mode', hv.body::jsonb -> 'to' ->> 'mode',
+         'spanned', gb.seq IS NOT NULL,
          'taken', COALESCE((SELECT max(p.deletion_seq) FROM pending_blocks p
                    WHERE p.seq = CASE WHEN ${v}.src_field = 'existence' THEN ev.op ELSE ${v}.src_event END
                      AND p.path = CASE WHEN ${v}.src_field = 'existence'
