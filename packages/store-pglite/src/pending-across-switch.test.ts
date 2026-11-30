@@ -1,4 +1,4 @@
-// Pending items across a schema switch that rebuilt their table (04-contract «事项里的值、单位、字段名按哪一版»;
+// Pending items across a schema switch that rebuilt their table (04-contract `pending`;
 // 04-contract-types `PendingItem.sv`): an item is read in the version current when it was last
 // open, the list and the detail giving its `sv`. An item closed before the switch keeps that
 // version's units and field names, a dropped field's included. (An item a switch supersedes is

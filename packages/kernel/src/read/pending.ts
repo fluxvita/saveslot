@@ -197,7 +197,7 @@ function namingOf(
 type Place = { slot: VisibleSlot; table: VisibleSlot["tables"][number] | undefined };
 
 /**
- * The version an item's values, units and names are in (04-contract «事项里的值、单位、字段名按哪一版»):
+ * The version an item's values, units and names are in (04-contract-types `ItemBase`):
  * the version current when it was last open. An open item's is the current one; a closed one's,
  * the one in effect before the operation that closed it (`version_op`), a switch that superseded
  * it included. The item is then read in that version's definition: its names, and its table's
