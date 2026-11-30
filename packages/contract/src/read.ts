@@ -513,6 +513,11 @@ export interface ChangesResult extends CommonResult, PageResult {
     intent: VersionIntent;
     target: TargetRef;
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: ChangeInterval }>>;
+    /**
+     * A field's `before` or `after` came from a contribution a deletion removed: that side is not
+     * given; or an end of a stretch's `valid` is left out (`ChangeInterval`).
+     */
+    partially_deleted?: true;
   }>;
 }
 
