@@ -558,6 +558,7 @@ $ saveslot snippet claude-code --lang zh-CN    # 英文是默认，这里按 --l
 | `saveslot schema get <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
 | `saveslot schema draft <文件>` | `schema_draft` | — | `changes[]` 逐项类别与兼容性、影响预览；`outcome: applied` 写新 `sv`，`pending` 写事项 ID 并提示用 `saveslot pending show` 确认 | P4 |
 | `saveslot policy show <slot>` | `policy.get` | — | 哪些改动自动生效、额外的高影响表 / 字段 | P6 |
+| `saveslot policy set <slot>` | `policy.set` | `--allow <类别>`、`--deny <类别>`（都可重复）、`--yes` | 先读当前策略（`policy.get`），按 `--allow` 加进、`--deny` 拿出算出改后的完整集合；`<slot>` 收名字或 `sl_…`，先解析成 `slot_id`、确认屏上显示，再按 ID 发（同 `slot remove`：名字会被别的 slot 再用）。确认屏每个变化的类别一行，写明改后"不经确认就生效"还是"要确认"。改后与当前相同：说"没有变化"、不发请求、退出 0；同一类别既 `--allow` 又 `--deny`，或类别不认识：退出 2；没有终端可问又没给 `--yes`：不执行，退出 8。输出改后的策略版本与 `auto_apply`；`--json` 给 `SlotPolicy` | P6 |
 
 ### 4.4 连接实例与凭证
 
@@ -644,7 +645,6 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 
 | 命令 | 为什么不在第一版 |
 |---|---|
-| `saveslot policy set` | `policy.set` 与 slot 策略的高影响 ③ 后续（[`07-scope-v1.md`](07-scope-v1.md) 3.3） |
 | `saveslot jobs`、抽取作业相关 | 大写入作业与抽取作业后续；`migration_diff` 的处理随 P4b 加进 `saveslot pending resolve` |
 | `saveslot history composition` | 派生值构成后续 |
 | `saveslot delete --evidence`、按行隐私删除 | 删除证据、按行删除后续 |
@@ -832,7 +832,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 |---|---|---|
 | `connections.issue` / `update` / `revoke` | `connect`、`connections …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；吊销是人收回权限的唯一手段 |
 | `slots.remove` | `slot remove` | 移除一个 slot 决定这个租户里有哪些 slot、名额给谁；Agent 建错的空 slot 由用户收拾 |
-| `policy.set`（后续） | — | 策略决定哪些改动不经确认就生效，相当于改确认规则 |
+| `policy.set` | `policy set` | 策略决定哪些改动不经确认就生效，相当于改确认规则 |
 | `reads.list` | `reads` | 审计的对象正是各个连接实例；被审计方不该能读全部审计 |
 | `log.verify`、对拍 | `verify` | 面向运维，读日志全量；对 Agent 没有用处 |
 | `log.end` | `status`（时钟提醒） | 面向运维；最后一次写入的时刻属于数据的活动信息，不给连接实例 |

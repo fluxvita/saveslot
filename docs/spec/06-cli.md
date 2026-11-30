@@ -557,6 +557,7 @@ When a required variable is missing or its value is malformed, the command does 
 | `saveslot schema get <slot>` | `catalog` (`level: schema`) | `-o <file>` | The complete schema document (with `base_version` filled in), which can be edited and submitted as it is | P4 |
 | `saveslot schema draft <file>` | `schema_draft` | — | The kind and compatibility of each entry of `changes[]`, the impact preview; `outcome: applied` writes the new `sv`, `pending` writes the item ID and hints to confirm with `saveslot pending show` | P4 |
 | `saveslot policy show <slot>` | `policy.get` | — | Which changes take effect automatically, the extra high-impact tables / fields | P6 |
+| `saveslot policy set <slot>` | `policy.set` | `--allow <class>`, `--deny <class>` (each repeatable), `--yes` | Reads the current policy first (`policy.get`) and works out the whole set after the change, `--allow` putting classes in and `--deny` taking them out; `<slot>` takes a name or `sl_…`, resolved to its `slot_id`, shown on the confirmation screen and sent by ID (as `slot remove`: a name can be used again by another slot). The confirmation screen has one line per class that changes, saying whether it then "takes effect without confirmation" or "awaits confirmation". The same set as now: says "no change", sends nothing, exits 0; one class both `--allow`ed and `--deny`ed, or a class it does not know: exit 2; no terminal to ask on and no `--yes`: not run, exit 8. Prints the policy version and `auto_apply` after the change; `--json` gives the `SlotPolicy` | P6 |
 
 ### 4.4 Connections and credentials
 
@@ -643,7 +644,6 @@ to continue later: --after-seq 1311; to decrypt: age -d -o export.ndjson saveslo
 
 | Command | Why it is not in the first version |
 |---|---|
-| `saveslot policy set` | `policy.set` and the high-impact ③ of the slot policy come later ([`07-scope-v1.md`](07-scope-v1.md) 3.3) |
 | `saveslot jobs`, anything about extraction jobs | Large write jobs and extraction jobs come later; the handling of `migration_diff` is added to `saveslot pending resolve` with P4b |
 | `saveslot history composition` | The composition of derived values comes later |
 | `saveslot delete --evidence`, privacy deletion by row | Evidence deletion and deletion by row come later |
@@ -831,7 +831,7 @@ The CLI and `saveslot mcp` use only the fixed socket path under the home (`run/s
 |---|---|---|
 | `connections.issue` / `update` / `revoke` | `connect`, `connections …` | An Agent that can issue credentials can give itself any scope, and the scope would lose its meaning; revocation is the only means by which a person takes back permission |
 | `slots.remove` | `slot remove` | Removing a slot decides which slots this tenant has and to whom the quota goes; an empty slot an Agent created by mistake is cleaned up by the user |
-| `policy.set` (later) | — | The policy decides which changes take effect without confirmation, which amounts to changing the confirmation rules |
+| `policy.set` | `policy set` | The policy decides which changes take effect without confirmation, which amounts to changing the confirmation rules |
 | `reads.list` | `reads` | What is audited is exactly the connections; the party being audited should not be able to read the whole audit |
 | `log.verify`, replay comparison | `verify` | For operations; it reads the whole log; of no use to an Agent |
 | `log.end` | `status` (clock warning) | For operations; the moment of the last write counts as activity information about the data, and is not given to a connection |
