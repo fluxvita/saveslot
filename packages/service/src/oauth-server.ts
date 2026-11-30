@@ -127,9 +127,7 @@ export async function resolveClient(
 ): Promise<OAuthClient> {
   if (clientId === CLI_CLIENT_ID) return CLI_CLIENT;
   if (clientId.startsWith(DCR_PREFIX)) {
-    return dynamicClient(clientId, deps.registration, now, (id) =>
-      deps.store.clientGranted(id, now),
-    );
+    return dynamicClient(clientId, deps.registration, (id) => deps.store.clientGranted(id, now));
   }
   const url = clientIdUrl(clientId);
   const cached = await deps.store.cachedClient(clientId);

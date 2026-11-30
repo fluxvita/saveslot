@@ -384,6 +384,29 @@ describe("once the key it was signed with is gone", () => {
   );
 });
 
+describe("a client whose grant has ended", () => {
+  it(
+    "issued more than 90 days ago, its key still held: still a client, and the user can authorize it again",
+    async () => {
+      // A host that registers once per connection and keeps that client: its grant revoked, the
+      // same ID comes back. Only retiring the key that signed it ends it.
+      const id = registerClient(
+        { client_name: "Kept for good", redirect_uris: [REDIRECT] },
+        { keys: keys as DerivedKeys },
+        new Date(Date.parse(NOW) - 200 * 24 * 60 * 60 * 1000).toISOString(),
+      ).client_id;
+      expect((await redeem(id, await consent(query(id), ["saveslot.read"]))).status).toBe(200);
+      await bed.control.write((tx) =>
+        tx.query("UPDATE oauth_grants SET voided_at = $1 WHERE client_id = $2", [NOW, id]),
+      );
+      expect(await bed.deps.store.clientGranted(id, NOW)).toBe(false);
+      expect((await page(query(id))).status).toBe(200);
+      expect((await redeem(id, await consent(query(id), ["saveslot.read"]))).status).toBe(200);
+    },
+    T,
+  );
+});
+
 describe("a user's dynamically registered clients in use are bounded", () => {
   it(
     `past ${DCR_CLIENTS_PER_USER}, a new one is refused; one in use still re-authorizes`,

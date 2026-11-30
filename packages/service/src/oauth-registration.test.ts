@@ -1,13 +1,12 @@
 // Dynamic client registration (05-surfaces §15 «动态客户端注册»): what a registration takes and refuses,
-// the signed client ID it gives, and when that ID is a client — signed here within 90 days, or
-// granted — and when it is not. Fictional clients and keys.
+// the signed client ID it gives, and when that ID is a client — signed with a key still held,
+// however long ago, or granted — and when it is not. Fictional clients and keys.
 
 import { describe, expect, it } from "vitest";
 import { connectionSource } from "./caller-source.ts";
 import type { DerivedKeys } from "./cursor.ts";
 import { ClientError } from "./oauth-client.ts";
 import {
-  DCR_CLIENT_SECONDS,
   dynamicClient,
   RegistrationError,
   registerClient,
@@ -21,7 +20,6 @@ const keys = (current: string, ...ids: string[]): DerivedKeys => ({
   byId: new Map([current, ...ids].map((id) => [id, Buffer.alloc(32, id)])),
 });
 const K1 = { keys: keys("k1") };
-const later = (s: number) => new Date(Date.parse(NOW) + s * 1000).toISOString();
 const never = async () => false;
 const always = async () => true;
 
@@ -186,7 +184,7 @@ describe("a dynamically registered client ID", () => {
   }).client_id;
 
   it("is the client it registered, signed here", async () => {
-    expect(await dynamicClient(id, K1, NOW, never)).toEqual({
+    expect(await dynamicClient(id, K1, never)).toEqual({
       id,
       name: "Example Agent",
       redirectUris: ["https://agent.example/callback", "http://127.0.0.1/cb"],
@@ -195,22 +193,23 @@ describe("a dynamically registered client ID", () => {
     });
   });
 
-  it("is good until 90 days after its issue; after, only while it has a grant in use", async () => {
-    const lastSecond = later(DCR_CLIENT_SECONDS - 1);
-    const past = later(DCR_CLIENT_SECONDS);
-    expect((await dynamicClient(id, K1, lastSecond, never)).id).toBe(id);
-    expect(await problem(dynamicClient(id, K1, past, never))).toBe("client_unknown");
-    expect((await dynamicClient(id, K1, past, always)).id).toBe(id);
+  it("has no age: while its key is held it is a client however long ago it was issued", async () => {
+    const old = registerClient(
+      { client_name: "Old Agent", redirect_uris: ["https://agent.example/callback"] },
+      K1,
+      new Date(Date.parse(NOW) - 400 * 24 * 60 * 60 * 1000).toISOString(),
+    ).client_id;
+    expect((await dynamicClient(old, K1, never)).id).toBe(old);
   });
 
   it("is still good after the key rotates, while the old key is held", async () => {
-    expect((await dynamicClient(id, { keys: keys("k2", "k1") }, NOW, never)).id).toBe(id);
+    expect((await dynamicClient(id, { keys: keys("k2", "k1") }, never)).id).toBe(id);
   });
 
   it("signed by a key no longer held: only while it has a grant in use", async () => {
     const other = { keys: keys("k2") };
-    expect(await problem(dynamicClient(id, other, NOW, never))).toBe("client_unknown");
-    expect((await dynamicClient(id, other, NOW, always)).id).toBe(id);
+    expect(await problem(dynamicClient(id, other, never))).toBe("client_unknown");
+    expect((await dynamicClient(id, other, always)).id).toBe(id);
   });
 
   it("changed in any part is not this server's", async () => {
@@ -219,22 +218,20 @@ describe("a dynamically registered client ID", () => {
     const forged = Buffer.from(
       JSON.stringify({ ...body, r: ["https://attacker.example/cb"] }),
     ).toString("base64url");
-    expect(await problem(dynamicClient(`dcr_${forged}.${sig}`, K1, NOW, never))).toBe(
-      "client_unknown",
-    );
+    expect(await problem(dynamicClient(`dcr_${forged}.${sig}`, K1, never))).toBe("client_unknown");
     const flipped = `${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`;
-    expect(await problem(dynamicClient(`dcr_${payload}.${flipped}`, K1, NOW, never))).toBe(
+    expect(await problem(dynamicClient(`dcr_${payload}.${flipped}`, K1, never))).toBe(
       "client_unknown",
     );
   });
 
   it("is never taken while registration is off, granted or not", async () => {
-    expect(await problem(dynamicClient(id, undefined, NOW, always))).toBe("client_unknown");
+    expect(await problem(dynamicClient(id, undefined, always))).toBe("client_unknown");
   });
 
   it("not of the form is malformed", async () => {
     for (const bad of ["dcr_", "dcr_abc", "dcr_!!.x", `dcr_${"a".repeat(10)}.${"b".repeat(43)}`]) {
-      expect(await problem(dynamicClient(bad, K1, NOW, always))).toBe("client_id_malformed");
+      expect(await problem(dynamicClient(bad, K1, always))).toBe("client_id_malformed");
     }
   });
 
@@ -244,9 +241,9 @@ describe("a dynamically registered client ID", () => {
       asked++;
       return false;
     };
-    await dynamicClient(id, K1, NOW, counting);
+    await dynamicClient(id, K1, counting);
     expect(asked).toBe(0);
-    await problem(dynamicClient(id, { keys: keys("k9") }, NOW, counting));
+    await problem(dynamicClient(id, { keys: keys("k9") }, counting));
     expect(asked).toBe(1);
   });
 

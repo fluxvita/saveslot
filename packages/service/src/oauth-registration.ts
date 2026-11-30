@@ -5,10 +5,12 @@
 //   dcr_<base64url of {"v":1,"k":<key ID>,"t":<issued, epoch seconds>,"r":[<redirect URIs>],"n":<name>?}>.<base64url of HMAC-SHA256>
 //
 // The key is derived from the handle key file for this use only (`CursorKeys.derive`), so rotating
-// that file rotates it. A signed ID is good for 90 days from its issue. A client the user has
-// authorized is known by its grants after that, whatever became of the key: a grant still in use
-// for the exact ID (`OAuthStore.clientGranted`). Anything else is `client_unknown`, and the host
-// registers again.
+// that file rotates it. A signed ID has no age limit: some hosts register once per connection and
+// reuse that client for good, so it is good for as long as the key that signed it is held. A client
+// the user has authorized is also known by its grants, whatever became of the key: a grant still in
+// use for the exact ID (`OAuthStore.clientGranted`). Retiring a key is the one act that ends the IDs
+// it signed and that were never authorized (or whose grants have all ended): they are
+// `client_unknown`, and the host registers again.
 //
 // Nothing the client says of itself is an identity: the authorization page shows where the code
 // goes, and the name only as the client's own claim. No URL in a registration is fetched.
@@ -23,8 +25,6 @@ import { ClientError, CONTROL, isLoopbackLiteral, type OAuthClient } from "./oau
 export const DCR_PREFIX = "dcr_";
 /** The purpose its key is derived for (`CursorKeys.derive`). */
 export const DCR_KEY_PURPOSE = "oauth-registration";
-/** How long a signed client ID is good for. */
-export const DCR_CLIENT_SECONDS = 90 * 24 * 60 * 60;
 /** The largest registration request body taken. */
 export const DCR_BODY_MAX_BYTES = 4 * 1024;
 /** Dynamically registered clients one user may have authorized and in use at once. */
@@ -233,15 +233,14 @@ function carried(clientId: string): Carried | undefined {
 }
 
 /**
- * The client of a dynamically registered client ID at `now`: one this server signed with a key it
- * still holds, within 90 days of its issue; or one with a grant still in use (`granted`). Throws a
+ * The client of a dynamically registered client ID: one this server signed with a key it still
+ * holds, however long ago; or one with a grant still in use (`granted`). Throws a
  * `ClientError`: `client_id_malformed` when it is not of the form, `client_unknown` otherwise —
  * registration being off (`o` undefined) included.
  */
 export async function dynamicClient(
   clientId: string,
   o: RegistrationKeys | undefined,
-  now: string,
   granted: (clientId: string) => Promise<boolean>,
 ): Promise<OAuthClient> {
   const c = carried(clientId);
@@ -249,15 +248,12 @@ export async function dynamicClient(
     throw new ClientError("client_id_malformed", "client: not a registered client ID");
   }
   const unknown = () =>
-    new ClientError("client_unknown", "client: not registered here, or expired");
+    new ClientError("client_unknown", "client: not registered here, or its key is retired");
   if (o === undefined) throw unknown();
   const key = o.keys.byId.get(c.key);
   const given = Buffer.from(c.mac, "base64url");
   const signedHere =
-    key !== undefined &&
-    given.length === 32 &&
-    timingSafeEqual(given, mac(key, c.signed)) &&
-    (c.issued + DCR_CLIENT_SECONDS) * 1000 > Date.parse(now);
+    key !== undefined && given.length === 32 && timingSafeEqual(given, mac(key, c.signed));
   if (!signedHere && !(await granted(clientId))) throw unknown();
   return {
     id: clientId,
