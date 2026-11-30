@@ -2147,8 +2147,10 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
   // restated. Where an end is lost it may (both the kernel and the reference evaluator read the
   // block last given then); the property does not cover that.
   it("with no end lost, the replay's state is the same whatever blocks were last given", () => {
-    // Hits: a deletion restated something, so the blocks last given differ.
-    const hits = new Hits(0.05);
+    // Hits: an item's deps meet the deleted set with no end lost. Random samples seldom reach it
+    // (measured at 600 runs: 0 to 1 of 600 per table, the 1 being the fixed example), so no
+    // minimum is asserted: the fixed cases above guard the threshold.
+    const hits = new Hits(0);
     // Samples where a threshold by the deps would read another block than this one does: how
     // often the random samples reach what the fixed cases above hold (logged, not required).
     let samples = 0;
@@ -2197,7 +2199,10 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
               throw e;
             }
             fc.pre(probe.readLastGiven.size === 0);
-            if (restatedElsewhere) hits.hit();
+            // A hit: an item's deps meet the deleted set and no end of it is lost, the case the
+            // threshold decides (a threshold by the deps would read the block last given there).
+            if (probe.depsDeletedEndsKept.size > 0) hits.hit();
+            void restatedElsewhere;
             // Where a threshold by the deps would read the block last given, and that block
             // differs between the blocks given: what a change of the threshold would show.
             const lastOf = (l: ReturnType<typeof givenByRecords>, k: string) =>
@@ -2227,7 +2232,21 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
         examples: schema === STATE ? [[counterexample(), 1, 0]] : [],
       },
     );
-    console.log(schema.kind, "blocks last given", JSON.stringify({ samples, sensitive }));
+    console.log(
+      schema.kind,
+      "blocks last given",
+      JSON.stringify({
+        samples,
+        sensitive,
+        hits: hits.hits,
+        run: hits.samples,
+        skipped: hits.skipped,
+      }),
+    );
     hits.check();
+    // Samples thrown out by the preconditions (an end lost, fewer than two sources): bounded, so
+    // that a threshold made looser cannot quietly move samples out of the check (measured at 600
+    // runs: 28% to 37%).
+    expect(hits.skipped / (hits.skipped + hits.samples)).toBeLessThan(0.5);
   });
 });
