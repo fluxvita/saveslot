@@ -724,7 +724,9 @@ async function resolvedOf(
 
 /**
  * Where a state entity has a value (05-time «无值区间») right before the event `seq`: the row
- * rebuilt from its events before it, as a write rebuilds it to judge (`loadRow`).
+ * rebuilt from its events before it, as a write rebuilds it to judge (`loadRow`). Only where each
+ * piece has a value is used, which converting the records between versions does not change, so
+ * the version they are read in (the table's here, a replay's included) does not matter.
  */
 async function valuedBeforeSeq(
   tx: ReadTx,
