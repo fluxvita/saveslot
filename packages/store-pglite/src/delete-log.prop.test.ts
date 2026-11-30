@@ -33,6 +33,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  history,
   JudgeError,
   type NewEvent,
   planDeletionOf,
@@ -592,6 +593,114 @@ type Compare = (
   done: readonly { id: string; seq: number }[],
 ) => Promise<void>;
 
+const READ_CTX = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_key_window: 86_400_000,
+    idempotency_window: 86_400_000,
+    now: "2026-11-11T05:00:00.000Z",
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Json = any;
+/** The days a result gives under `keys`, at any depth. */
+const daysUnder = (x: unknown, keys: readonly string[]): Set<string> =>
+  new Set(
+    [...JSON.stringify(x).matchAll(new RegExp(`"(${keys.join("|")})":"([0-9-]+)"`, "g"))].map(
+      (m) => m[2] as string,
+    ),
+  );
+
+/**
+ * The starts the revoke(s) of operation `op` on `entity` state themselves (`given` or `now` in the
+ * head's `ops/<i>/valid`), from blocks still kept: not cleared, and listed by no deletion still
+ * pending. Read off the content table, by identity and the stated date only.
+ */
+const revokeStarts = (store: PgliteTenantStore, op: number, entity: string): Promise<Set<string>> =>
+  store.read(async (tx) => {
+    const r = await tx.query<{ body: string }>(
+      `SELECT v.body FROM events e
+       JOIN content t ON t.seq = e.seq AND t.path LIKE 'ops/%/target'
+       JOIN content v ON v.seq = e.seq AND v.path = replace(t.path, '/target', '/valid')
+       WHERE e.type = 'write.head' AND e.op = $1
+         AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'entity' = $2
+         AND v.body IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = v.seq AND p.path = v.path)`,
+      [op, entity],
+    );
+    const out = new Set<string>();
+    for (const x of r.rows) {
+      const from = (JSON.parse(x.body) as Json).from;
+      if ((from?.mode === "given" || from?.mode === "now") && typeof from.value === "string")
+        out.add(from.value);
+    }
+    return out;
+  });
+
+/**
+ * On a state table, under the deletions pending: every day a `changes` entry gives is one `as_of`
+ * gives at the entry's operation or just before it (the decision on interval ends of deleted
+ * content: both reads give the same days; an end comes from the side after the operation first,
+ * else the side before). `changes` giving a day `as_of` leaves out would be a day of removed
+ * content. Two differences are accepted, each because it is no such day:
+ * - `valid_to_inclusive`: it is `valid_to` less a day, and `valid_to` is checked; `as_of` may give
+ *   that `valid_to` as a start only, without its inclusive form;
+ * - on a revoke's entry (`*` and the fields it empties), its start, where it is the very start
+ *   that revoke states in a block still kept (`revokeStarts`): a revoke kept states it itself,
+ *   and `as_of` leaves it out where the stretch before has neither value nor start given and is
+ *   not listed (the result is then marked `partially_deleted`, which is required here).
+ */
+async function changesDaysInAsOf(store: PgliteTenantStore, seen: { daysChecked: number }) {
+  const ctx = READ_CTX();
+  const ch: Json = await history(store, ctx, {
+    table: "entities",
+    mode: "changes",
+    since: 0,
+  } as never);
+  const asOf = async (op: number): Promise<Json> =>
+    history(store, ctx, {
+      table: "entities",
+      entity: ENTITY,
+      mode: "as_of",
+      as_of: op,
+    } as never).catch(() => ({ rows: [] }));
+  const ENDS = ["valid_from", "valid_to"] as const;
+  for (const e of ch.changes as Json[]) {
+    if (e.target?.entity !== ENTITY) continue;
+    const [at, before] = [await asOf(e.seq), await asOf(e.seq - 1)];
+    const known = new Set([...daysUnder(at.rows, ENDS), ...daysUnder(before.rows, ENDS)]);
+    for (const [name, value] of Object.entries(e.fields as Record<string, Json>)) {
+      for (const p of Array.isArray(value) ? value : []) {
+        for (const end of ENDS) {
+          const day = p.valid?.[end];
+          if (typeof day !== "string") continue;
+          seen.daysChecked++;
+          if (known.has(day)) continue;
+          const revokeStart =
+            e.intent === "revoke" &&
+            end === "valid_from" &&
+            at.partially_deleted === true &&
+            (await revokeStarts(store, e.seq, ENTITY)).has(day);
+          expect({
+            seq: e.seq,
+            field: name,
+            end,
+            day,
+            accepted: revokeStart,
+            entry: e,
+            at,
+            before,
+          }).toMatchObject({ accepted: true });
+        }
+      }
+    }
+  }
+}
+
 /** The three sides and the block model, after the deletions so far. */
 function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
   const isState = schema.kind === "state";
@@ -716,6 +825,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     /** Deletions of an interval's own source (a split write's, or a revoke's). */
     intervalSource: 0,
     revokeInterval: 0,
+    /** Days of `changes` entries checked against `as_of` (state table). */
+    daysChecked: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
@@ -896,6 +1007,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         seen.intervalSource++;
       if (interval.some((o) => o.kind === "revoke")) seen.revokeInterval++;
       await compare(store, entries, model, done);
+      if (isState) await changesDaysInAsOf(store, seen);
     }
     if (done.length > 0) seen.compared++;
   };
@@ -926,7 +1038,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
     // default 60 runs about a third of the deletions, eight a revoke's.
     if (isState && RUNS >= 60)
-      expect({ reached: seen.intervalSource > 0 && seen.revokeInterval > 0, counts }).toEqual({
+      expect({
+        reached: seen.intervalSource > 0 && seen.revokeInterval > 0 && seen.daysChecked > 0,
+        counts,
+      }).toEqual({
         reached: true,
         counts,
       });
