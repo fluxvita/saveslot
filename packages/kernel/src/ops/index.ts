@@ -16,6 +16,7 @@ export * from "./import-finish.ts";
 export * from "./log.ts";
 export * from "./notices.ts";
 export * from "./open-tenant.ts";
+export * from "./policy.ts";
 export * from "./principals.ts";
 export * from "./read.ts";
 export * from "./reconcile-deletions.ts";

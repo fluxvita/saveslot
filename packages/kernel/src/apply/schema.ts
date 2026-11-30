@@ -342,7 +342,8 @@ export function planSchema(
           state: "superseded",
         },
       ];
-    // §5.4
+    // §5.4: the initial policy, a member of the slot-creating operation (v = 1); or a change of
+    // it, a head event (v = 2, `policy.set`), whose version must follow the slot's current one.
     case "slot.policy_set":
       return [
         {
@@ -350,6 +351,7 @@ export function planSchema(
           id: slot as string,
           seq,
           policy_version: block("policy")["policy_version"] as number,
+          change: op === seq,
         },
       ];
     // §5.4: an empty slot removed. Whether it is empty was decided when it was written; apply
