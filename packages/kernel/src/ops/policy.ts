@@ -7,11 +7,10 @@
 // one plus 1; the same set as now appends nothing and gives the policy as it is.
 
 import { AUTO_APPLY_CLASSES, type AutoApplyClass, isId } from "@fluxvita/saveslot-contract-core";
-import { applyEvents, eventsOf } from "../apply/index.ts";
+import { applyEvents, eventsOf, fold } from "../apply/index.ts";
 import { appendOperation, noteEffect, restoresOf } from "../log/index.ts";
 import { policyGetInTx, type SlotPolicy } from "../read/index.ts";
 import { visibleSlots } from "../read/slots.ts";
-import { fold } from "../request/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
