@@ -97,11 +97,13 @@
 - 03-data-model/07-schema-evolution：改动表里 `add_derived_table`、`change_rule` 两行的说明；「从未被写入的表上改结构」里 `base` 改 `derived`；「依赖方」去掉"第一版报 `not_in_this_version`"。
 - 03-data-model/08-schema-migration：「物理做法」里派生表一段，写明在切换的事务里填、不进在线构建。
 - 03-data-model/01-objects：「行身份」派生表一条，补规则变了时沿用 `partition_id` 并重新登记、映射的持有者。
+- 03-data-model/03-deletion：级联表里"分组键值 → `partition_id`"映射那一行，补持有者规则：映射由最近一次登记它的 `key` 块持有，更早的 `key` 块被删不清映射；持有它的那一块被删、且分组因删除变空时才清。删除的权威定义在这里，参考求值器照它实现。
+- 02-architecture：「测试矩阵」里参考求值器的范围，补上派生行的分组键映射与它的持有者规则。
 - 04-contract 与 04-contract-types：`resolve` 确认 `schema_change` 时 `draft_outdated` 的第五种 `reason`（`rule_eval_failed`）；「不收的改动」去掉这几种草稿。
 - 07-scope-v1：3.6 依赖方那一行；第 7 节的"尚未提供"，随代码的 PR 一起改。
 - 11-claims：随上面各处更新索引。
 
-代码（另派）：`compile-change.ts` 放开第 6、7 节列的改动；切换的三条路径上填表、记 `write.derived`；`apply` 的 `planSwitchFrom` 与 `write.derived` 按第 3、4 节；删除清映射按持有者判断。
+代码（另派）：`compile-change.ts` 放开第 6、7 节列的改动；切换的三条路径上填表、记 `write.derived`；`apply` 的 `planSwitchFrom` 与 `write.derived` 按第 3、4 节；删除清映射按持有者判断。参考求值器（`packages/reference`）今天不建模派生分区，要补上"分组键值 → `partition_id`"映射与同一条持有者规则，照 03-deletion 写，不依赖内核的判定代码。
 
 ## 9. 怎么验
 
@@ -109,7 +111,7 @@
 - 每个用例：切换后的派生表与硬写的期望行相同；从空重放与线上相同；`partition_id` 沿用与新分配都覆盖到。
 - 派生依赖链：改上游规则，下游只为结果变了的分区记 `write.derived`。
 - 确认时求值出错报 `draft_outdated`（`rule_eval_failed`），事项保持未决、没有事件。
-- 删除：规则改过之后删掉只落在旧规则分组里的贡献，映射不被清；删掉新规则下的贡献，映射照常清、之后重新登记。删除重放与参考求值器对拍一致。
+- 删除：规则改过之后删掉只落在旧规则分组里的贡献，映射不被清；删掉新规则下的贡献，映射照常清、之后重新登记。删除后映射在不在、落在哪个 `partition_id`，内核与参考求值器对拍一致，从空重放也一致；参考求值器是对照的权威，只和重放对上不算过。
 
 ## 10. 不选的做法
 
