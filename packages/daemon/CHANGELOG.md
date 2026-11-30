@@ -1,5 +1,21 @@
 # @fluxvita/saveslot-daemon
 
+## 0.2.0-rc.1
+
+### Minor Changes
+
+- a56780a: Server mode takes dynamic client registration (RFC 7591) at `POST /oauth/register`, named as `registration_endpoint` in the authorization server metadata, so hosts that publish no client ID metadata document (Cursor and others) can sign in. Registering stores nothing: the client ID carries what was registered, signed with a key derived from the handle key file, and an authorized client is known by its grants afterwards. The authorization page shows where such a client returns to as its identity and its name only as its own claim, with only reading ticked. Turn it off with `SAVESLOT_OAUTH_DCR=off`. `saveslot connect cursor --profile <server>` now gives the address-only entry.
+- 27d9ac0: Server mode: the control database's format is 2, and `server start` and `server init` upgrade a format 1 control database while no other server runs on it (holding the server lock alone), each step logged (`control_upgrading`, `control_upgrade_step`, `control_upgraded`; `control_upgrade_failed` with the step and the SQLSTATE). `tenants` gains an `import_holder` column, written by nothing yet. `server start` records a fingerprint of the settings every process must share (trusted proxies, public URL, allowed origins, the login, the handle key IDs, the cell's PostgreSQL server) in the control database, as hashes only, and logs `config_fingerprint_changed` with the names of the settings that changed. The local accounts' login form keys are derived from the handle key file instead of made at random by each process, so a form one process gave is taken by another and a restart no longer expires it; tokens name their key. `CursorKeys.derive`, `PostgresBackend.clusterIdentity` and the fingerprint functions are added; `LocalIdentity` takes `formKeys`.
+
+### Patch Changes
+
+- Updated dependencies [a56780a]
+- Updated dependencies [27d9ac0]
+  - @fluxvita/saveslot-service@0.2.0-rc.1
+  - @fluxvita/saveslot-server@0.2.0-rc.1
+  - @fluxvita/saveslot-store-postgres@0.2.0-rc.1
+  - @fluxvita/saveslot-store-pglite@0.2.0-rc.1
+
 ## 0.2.0-rc.0
 
 ### Minor Changes
