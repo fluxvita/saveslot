@@ -1169,10 +1169,11 @@ const valuesOf = (key: Readonly<Record<FieldId, NormalizedField>>) =>
 const EXISTING_KEYS = 10;
 
 /**
- * Whether the row or entity exists in the replay with every pending deletion taken out: its
- * contributions read with the blocks pending deletions list, without the events of deletion and
- * cancellation operations; the blocks deletions carried out cleared stay out (03-deletion
- * «撤回与宽限期»: the deleted set without the pending deletions).
+ * Whether the row or entity exists with every pending deletion taken out (03-deletion «撤回与宽限期»):
+ * its contributions read with the blocks pending deletions list, without the events of deletion
+ * and cancellation operations; the blocks deletions carried out cleared stay out. Not the full
+ * replay the spec defines: the judgements are the write-time ones, and a carried-out deletion's
+ * restatements are not read. No deletion is carried out in this version, so the two agree here.
  */
 async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolean> {
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
@@ -1200,10 +1201,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   if ((await rowTable(tx, id)) !== ctx.table) {
-    // Removed whole by deletions still pending: absent now, present with every pending deletion
-    // taken out; then every one touching its contributions, by operation (03-deletion «撤回与宽限期»,
-    // 04-contract-types `not_found` `deletions`). Otherwise the ordinary `not_found`: a pending
-    // deletion touching the row is not why it is gone.
+    // Removed whole by deletions still pending: absent now (by its first creation, `rowTable`, not
+    // yet by existence), present with every pending deletion taken out; then every one touching
+    // its contributions, by operation (03-deletion «撤回与宽限期», 04-contract-types `not_found`
+    // `deletions`). Otherwise the ordinary `not_found`: a pending deletion touching the row is not
+    // why it is gone.
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     const blocked =
       touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
