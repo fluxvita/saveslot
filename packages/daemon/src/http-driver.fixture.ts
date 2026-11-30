@@ -91,6 +91,11 @@ export const httpDriver =
         path: rest["mode"] === "get" ? `/v1/sources/${id}` : "/v1/sources",
       },
       "policy.get": { method: "GET", path: `/v1/slots/${String(rest["slot"])}/policy` },
+      "policy.set": {
+        method: "PUT",
+        path: `/v1/slots/${String(rest["slot"])}/policy`,
+        body: true,
+      },
       write: { method: "POST", path: "/v1/writes", body: true },
       resolve: { method: "POST", path: `/v1/pending/${id}/resolution`, body: true },
       schema_draft: { method: "POST", path: "/v1/drafts", body: true },
@@ -122,7 +127,7 @@ export const httpDriver =
         ? withoutSlot
         : operation === "sources"
           ? withoutMode
-          : operation === "policy.get"
+          : operation === "policy.get" || operation === "policy.set"
             ? withoutSlotName
             : inPath
               ? rest

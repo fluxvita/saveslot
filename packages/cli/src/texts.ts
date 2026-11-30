@@ -71,6 +71,7 @@ export const TEXTS = {
       "  slot create <name> --template <template> | --file <schema.json> [--timezone <zone>]",
       "  slot remove <slot or sl_…> [--yes]   an empty slot: one nothing was ever written to",
       "  policy show <slot>        which schema changes take effect without confirmation",
+      "  policy set <slot>         change them: --allow <class>, --deny <class> (a user session)",
       "  query <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
       "        quote a condition with < or > in it, or the shell takes it as a redirection",
       "  sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",
@@ -314,6 +315,21 @@ export const TEXTS = {
   optionNotHere: s("that option is not one of this command's"),
   slotShowMissing: s("give the slot: saveslot slot show <slot> [table…]"),
   policyShowArgs: s("give one slot: saveslot policy show <slot>"),
+  // policy set (06 §4)
+  policySetArgs: s(
+    "give one slot and what to change: saveslot policy set <name or sl_…> --allow <class> --deny <class>",
+  ),
+  policySetUnknownClass: s(
+    "a class --allow or --deny takes is one of: add_table, add_derived_table, add_optional_field, description, rename_unused, loosen_constraint, duplicate_keys, restructure_unused",
+  ),
+  policySetBoth: s("a class is given to both --allow and --deny"),
+  policySetNoChange: s("no change: the policy already is that"),
+  policySetAsk: s("change the policy of"),
+  policySetAtOnce: s("takes effect without confirmation"),
+  policySetConfirm: s("awaits confirmation"),
+  policySetNoTerminal: s(
+    "not run: stdin is no terminal to ask on. Run this again with --yes to change it without asking",
+  ),
   detail: s("  at"),
   detailValid: s("valid"),
   /** The bound a count passed (04-contract-types §9 ValidationDetail `max`, `min`). */

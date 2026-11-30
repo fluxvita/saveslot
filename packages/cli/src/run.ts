@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type AsOfResult,
+  AUTO_APPLY_CLASSES,
   addProfile,
   type CatalogTables,
   type ChangesResult,
@@ -90,6 +91,7 @@ import { catalogList, catalogTables, schemaTemplates, slotCreated } from "./rend
 import { sourceDetail, sourcesList } from "./render/sources.ts";
 import {
   type Boundary,
+  code,
   id,
   type Line,
   profile,
@@ -152,6 +154,8 @@ const OWN_OPTIONS = {
   force: { type: "boolean" },
   server: { type: "string" },
   device: { type: "boolean" },
+  allow: { type: "string", multiple: true },
+  deny: { type: "string", multiple: true },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -801,6 +805,62 @@ async function slotRemoveCommand(
   return { json: r, lines: slotRemovedLines(r) };
 }
 
+/**
+ * `saveslot policy set <slot> --allow <class> --deny <class>` (06 §4; 04-contract §17 `policy.set`):
+ * the slot found by name or ID among the slots there are, the set after the change worked out from
+ * the policy as it is, the changes shown and confirmed, then sent by the slot's ID (as `slot
+ * remove`: a name can be used again by another slot). No change: said, nothing sent, exit 0.
+ */
+async function policySetCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  const [which, ...extra] = o.args;
+  const allow = ownList(o, "allow");
+  const deny = ownList(o, "deny");
+  if (which === undefined || extra.length > 0 || allow.length + deny.length === 0)
+    throw new UsageError(TEXTS.policySetArgs);
+  const known: readonly string[] = AUTO_APPLY_CLASSES;
+  if ([...allow, ...deny].some((c) => !known.includes(c)))
+    throw new UsageError(TEXTS.policySetUnknownClass);
+  if (allow.some((c) => deny.includes(c))) throw new UsageError(TEXTS.policySetBoth);
+  const c = await client();
+  const all = await allSlots(c);
+  // By ID first; by name only when no ID is it (names are unique among the slots there are).
+  const found = all.find((x) => x.slot_id === which) ?? all.find((x) => x.slot === which);
+  if (found === undefined) throw new Failed(TEXTS.slotNotFound, 4);
+  const current = await c.slots.policy({ slot: found.slot });
+  const now = new Set<string>(current.auto_apply);
+  const next = AUTO_APPLY_CLASSES.filter(
+    (x) => (now.has(x) || allow.includes(x)) && !deny.includes(x),
+  );
+  const changed = AUTO_APPLY_CLASSES.filter((x) => now.has(x) !== next.includes(x));
+  if (changed.length === 0) return { json: current, lines: [t`${words(TEXTS.policySetNoChange)}`] };
+  if (!ownFlag(o, "yes")) {
+    if (io.stdinIsTTY !== true || io.ask === undefined)
+      throw new NotDone(TEXTS.policySetNoTerminal);
+    const boundary = boundaryFor(io.stderrIsTTY, o.tags, env);
+    const prompt = render(
+      [
+        ...changed.map(
+          (x) =>
+            t`  ${code(x, CLASS_SET)}: ${words(next.includes(x) ? TEXTS.policySetAtOnce : TEXTS.policySetConfirm)}`,
+        ),
+        t`${words(TEXTS.policySetAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
+      ],
+      boundary,
+    );
+    const answer = await io.ask(prompt);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await c.slots.setPolicy({ slot: found.slot_id, auto_apply: next });
+  return { json: r, lines: policyShown(r) };
+}
+
+const CLASS_SET: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
+
 const socketOf = (o: Options) => join(o.home, "run", "saveslot.sock");
 
 /**
@@ -1428,6 +1488,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
       return { json: r, lines: policyShown(r) };
     }),
   ],
+  ["policy set", command(["allow", "deny", "yes"], policySetCommand)],
   [
     "slot show",
     command(["tables"], async (o, client) => {

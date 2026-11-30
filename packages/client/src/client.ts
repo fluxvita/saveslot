@@ -43,6 +43,7 @@ import type {
   PendingParams,
   PendingResult,
   PolicyGetParams,
+  PolicySetParams,
   QueryParams,
   QueryResult,
   ReadsListParams,
@@ -169,6 +170,11 @@ export interface Client {
     remove(p: SlotsRemoveParams): Promise<SlotsRemoveResult>;
     /** A slot's policy in effect (04-contract «policy.get»): any credential that sees the slot. */
     policy(p: PolicyGetParams): Promise<SlotPolicy>;
+    /**
+     * Changes a slot's `auto_apply`, the whole set after the change (04-contract §17 `policy.set`):
+     * a user session only. The slot by name or ID.
+     */
+    setPolicy(p: PolicySetParams): Promise<SlotPolicy>;
   };
   /** A list (default), a search (with `q`), or one source by its `id` (05-surfaces §14). */
   sources(p: SourcesParams & { mode: "get"; id: string }): Promise<SourcesGetResult>;
@@ -242,7 +248,7 @@ export function createClient(o: ClientOptions): Client {
       ...(task !== undefined ? { task } : {}),
     });
   };
-  const withBody = (method: "POST" | "PATCH", path: string, p: object) => {
+  const withBody = (method: "POST" | "PATCH" | "PUT", path: string, p: object) => {
     const { rest, task, idempotencyKey } = split(p);
     return send({
       method,
@@ -345,6 +351,8 @@ export function createClient(o: ClientOptions): Client {
       },
       policy: async ({ slot, ...rest }) =>
         get(`/v1/slots/${seg(slot)}/policy`, rest) as Promise<SlotPolicy>,
+      setPolicy: async ({ slot, ...rest }) =>
+        withBody("PUT", `/v1/slots/${seg(slot)}/policy`, rest) as Promise<SlotPolicy>,
     },
     // The route says the mode: one by its ID; a search is a list with `q` (05-surfaces §14).
     sources: (async (p: SourcesParams = {}) => {
