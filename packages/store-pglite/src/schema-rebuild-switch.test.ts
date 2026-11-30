@@ -7,10 +7,14 @@
 // storage. Fictional names.
 
 import { createHash } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ApplyError,
   appendOperation,
   applyEvents,
+  confirmDeletion,
   createOpsContext,
   createTenant,
   eventsOf,
@@ -24,6 +28,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -213,7 +218,7 @@ async function history() {
     valid_from: "2026-11-15",
     set: { note: "tight" },
   });
-  return { run1, run2, u1, entity, b1, b3 };
+  return { run1, run2, u1, entity, b1, b3, r1seq: r1.seq as number };
 }
 
 /** The draft of version 2, submitted and pending: its draft ID and compiled definition. */
@@ -245,6 +250,10 @@ const append = (events: unknown[]) =>
   });
 
 const MIGRATION = `m_${"7".repeat(16)}`;
+
+/** An anchor store of its own, for a deletion to confirm. */
+const anchorStore = () =>
+  openFileAnchorStore(join(mkdtempSync(join(tmpdir(), "saveslot-rebuild-anchor-")), "anchor.json"));
 
 /** JCS of the values these checks hold: objects (keys sorted), strings, null. */
 const jcs = (v: unknown): string =>
@@ -1892,9 +1901,18 @@ describe("a switch rebuilding tables", () => {
   );
 });
 
-/** Version 1's writes (`history`), then the switch to version 2 as the first case makes it. */
-async function switchedTo2() {
+/**
+ * Version 1's writes (`history`), then `more` (more writes in version 1), then the switch to version
+ * 2 as the first case makes it; `distance`, run1's distance in version 2's shape.
+ */
+async function switchedTo2(
+  o: {
+    readonly more?: (h: Awaited<ReturnType<typeof history>>) => Promise<void>;
+    readonly distance?: { readonly value: string; readonly unit: string };
+  } = {},
+) {
   const h = await history();
+  await o.more?.(h);
   const { draft, slot, compiled } = await draft2();
   const runsT = compiled.tables.find((t: Any) => t.id === "t1");
   const budgetT = compiled.tables.find((t: Any) => t.id === "t2");
@@ -1912,7 +1930,7 @@ async function switchedTo2() {
         {
           id: h.run1,
           fields: {
-            [id(runsT, "distance")]: { value: "5123", unit: "m" },
+            [id(runsT, "distance")]: o.distance ?? { value: "5123", unit: "m" },
             [id(runsT, "shoe")]: null,
           },
         },
@@ -2032,6 +2050,195 @@ describe("history across a rebuilding switch: in the current version (05-time «
       expect(tl.entries.map((e: Any) => [e.intent, e.fields, e.dropped_fields])).toEqual([
         ["insert", {}, true],
       ]);
+    },
+    T,
+  );
+
+  it(
+    "timeline: the value an earlier write of the same request gave is the before, in the current version",
+    async () => {
+      let written: Any;
+      const { h } = await switchedTo2({
+        more: async (h1) => {
+          written = await write(s.store, ctx(), {
+            sv: 1,
+            evidence: [{ kind: "user_message", text: `said ${++n}` }],
+            idempotency_key: `k-${n}`,
+            ops: [
+              {
+                table: "runs",
+                intent: "update",
+                row: h1.run1,
+                ver: h1.u1.ops[0].ver,
+                set: { distance: { value: "6", unit: "km" } },
+              },
+              {
+                table: "runs",
+                intent: "update",
+                row: h1.run1,
+                ver: h1.u1.ops[0].ver,
+                set: { distance: { value: "7", unit: "km" } },
+              },
+            ],
+          });
+        },
+        distance: { value: "7000", unit: "m" },
+      });
+      const tl: Any = await readHistory(s.store, ctx(), { table: "runs", row: h.run1 } as never);
+      const ofOp = tl.entries.filter((e: Any) => e.seq === written.seq);
+      expect(ofOp.map((e: Any) => [e.fields.distance.before, e.fields.distance.after])).toEqual([
+        [
+          { value: "6000", unit: "m" },
+          { value: "7000", unit: "m" },
+        ],
+        [
+          { value: "5123", unit: "m" },
+          { value: "6000", unit: "m" },
+        ],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a precision lowered so that before and after read the same: timeline lists it, changes does not",
+    async () => {
+      let written: Any;
+      const { h } = await switchedTo2({
+        more: async (h1) => {
+          written = await w({
+            table: "budget",
+            intent: "update",
+            entity: h1.entity,
+            ver: h1.b3.ops[0].ver,
+            valid_from: "2026-11-01",
+            set: { amount: "90.54" },
+          });
+        },
+      });
+      const tb: Any = await readHistory(s.store, ctx(), {
+        table: "budget",
+        entity: h.entity,
+      } as never);
+      const entry = tb.entries.find((e: Any) => e.seq === written.seq);
+      const amounts = [entry.fields.amount].flat();
+      expect(amounts.map((a: Any) => [a.before, a.after])).toEqual(
+        amounts.map(() => ["90.5", "90.5"]),
+      );
+      const ch: Any = await readHistory(s.store, ctx(), {
+        table: "budget",
+        entity: h.entity,
+        mode: "changes",
+        since: 0,
+      } as never);
+      expect(ch.changes.map((c: Any) => c.seq)).not.toContain(written.seq);
+    },
+    T,
+  );
+
+  it(
+    "changes of one row: a write of a field since dropped alone has no entry there either",
+    async () => {
+      const { h } = await switchedTo2();
+      const ch: Any = await readHistory(s.store, ctx(), {
+        table: "runs",
+        row: h.run1,
+        mode: "changes",
+        since: 0,
+      } as never);
+      expect(ch.changes.map((c: Any) => [c.seq, c.intent])).toEqual([[h.r1seq, "insert"]]);
+    },
+    T,
+  );
+
+  it(
+    "changes: the write a deletion made the row's first creation has the entry, its fields dropped",
+    async () => {
+      const r1 = await w({ table: "notes", intent: "insert", set: { b: "first" } });
+      const id1 = r1.ops[0].target.row as string;
+      const r2 = await w({
+        table: "notes",
+        intent: "update",
+        row: id1,
+        ver: r1.ops[0].ver,
+        set: { b: "second" },
+      });
+      const source = await read(async (tx) => {
+        const r = await tx.query<{ source_id: string }>(
+          `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+           WHERE c.path = 'text' AND c.body LIKE $1`,
+          [`%said ${n - 1}%`],
+        );
+        return r.rows[0]?.source_id as string;
+      });
+      const { binding } = await previewDeletion(s.store, { sources: [source] });
+      await confirmDeletion(s.store, anchorStore(), ctx(), { binding, handle: "dc_moved" });
+      const d = await draftFrom(1, [{ ...NOTES, fields: [TXT("a"), K(1)], drop_fields: ["b"] }]);
+      const t = d.compiled.tables.find((x: Any) => x.name === "notes");
+      const [a, k] = ["a", "k"].map((x) => t.fields.find((f: Any) => f.name === x).id);
+      await migrate(d, 1, `m_${"5".repeat(16)}`, [t.id], {
+        [`tables/${t.id}`]: check([{ id: id1, fields: { [a]: null, [k]: null } }]),
+      });
+      const ch: Any = await readHistory(s.store, ctx(), {
+        table: "notes",
+        row: id1,
+        mode: "changes",
+        since: 0,
+      } as never);
+      expect(ch.changes.map((c: Any) => [c.seq, c.intent, c.fields])).toEqual([
+        [r2.seq, "insert", {}],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "two switches, v1 to v2 to v3: each value converted from its own version to the current one",
+    async () => {
+      const { h } = await switchedTo2();
+      // In version 2 (metres): 6000 m.
+      const u2 = await w(
+        {
+          table: "runs",
+          intent: "update",
+          row: h.run1,
+          set: { distance: { value: "6000", unit: "m" } },
+        },
+        2,
+      );
+      // Version 3: back to kilometres.
+      const runs3 = {
+        ...RUNS,
+        fields: [
+          { ...RUNS.fields[0], unit: "km" },
+          { name: "shoe", type: "text", description: "which shoe" },
+        ],
+      };
+      const { backfill: _, ...ownerAsIs } = OWNER;
+      const budget3 = {
+        ...BUDGET_2,
+        fields: [BUDGET_2.fields[0], BUDGET_2.fields[1], ownerAsIs],
+      };
+      const d = await draftFrom(2, [runs3, budget3]);
+      const t = d.compiled.tables.find((x: Any) => x.name === "runs");
+      const [dist, shoe] = ["distance", "shoe"].map(
+        (x) => t.fields.find((f: Any) => f.name === x).id,
+      );
+      await migrate(d, 2, `m_${"6".repeat(16)}`, [t.id], {
+        [`tables/${t.id}`]: check([
+          { id: h.run1, fields: { [dist]: { value: "6", unit: "km" }, [shoe]: null } },
+        ]),
+      });
+      const tl: Any = await readHistory(s.store, ctx(), { table: "runs", row: h.run1 } as never);
+      expect(tl.sv).toBe(3);
+      const after = (seq: number) =>
+        tl.entries.find((e: Any) => e.seq === seq)?.fields.distance?.after;
+      expect(after(u2.seq)).toEqual({ value: "6", unit: "km" });
+      expect(after(h.r1seq)).toEqual({ value: "5.123", unit: "km" });
+      expect(tl.entries.find((e: Any) => e.seq === u2.seq).fields.distance.before).toEqual({
+        value: "5.123",
+        unit: "km",
+      });
     },
     T,
   );
