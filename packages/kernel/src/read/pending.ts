@@ -44,8 +44,8 @@ import {
   type Span,
   targetOut,
 } from "../pending/index.ts";
-import { fold, get, has, isObj, keysOf } from "../request/index.ts";
-import { changesByName, type SlotVersion, slotVersions, versionAt } from "../schema/index.ts";
+import { fold, get, has, isObj, keysOf, visibleTables } from "../request/index.ts";
+import { changesByName, type SlotVersion, slotVersions } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
@@ -208,6 +208,7 @@ async function itemPlace(
   x: ItemRow,
   place: Place,
   versions: Map<string, SlotVersion[]>,
+  visibility: Visibility,
 ): Promise<{ readonly place: Place; readonly sv: number }> {
   if (x.state === "open") return { place, sv: place.slot.sv };
   let vs = versions.get(place.slot.slot);
@@ -215,15 +216,31 @@ async function itemPlace(
     vs = await slotVersions(tx, place.slot.slot);
     versions.set(place.slot.slot, vs);
   }
-  if (vs.length === 0) return { place, sv: place.slot.sv };
-  const sv = versionAt(vs, (Number(x.version_op) - 1) as never);
-  const then = vs.find((v) => v.sv === sv)?.compiled;
-  if (sv === place.slot.sv || then === undefined) return { place, sv: place.slot.sv };
-  // The tables the caller sees, as that version defines them.
-  const seen = new Set(place.slot.tables.map((t) => t.id as string));
-  const tables = then.tables.filter((t) => seen.has(t.id));
+  const { sv, compiled: then } = closedItemVersion(vs, Number(x.version_op));
+  if (sv === place.slot.sv) return { place, sv };
+  // The tables the caller sees, as that version defines them (as the current ones are chosen).
+  const tables = visibleTables(visibility, place.slot.slot, then.tables) ?? [];
   const table = x.target_table === null ? undefined : tables.find((t) => t.id === x.target_table);
   return { place: { slot: { ...place.slot, sv, compiled: then, tables }, table }, sv };
+}
+
+/**
+ * The version a closed item is in: the one in effect before `versionOp`, the operation that closed
+ * it, and that version's definition. A slot with an item has a version in effect then; none, or a
+ * version without its definition, is the store at odds with itself, not a reason to answer in
+ * another version.
+ */
+export function closedItemVersion(
+  versions: readonly SlotVersion[],
+  versionOp: number,
+): { readonly sv: number; readonly compiled: SlotVersion["compiled"] } {
+  const before = versions.filter((v) => v.switchedSeq <= versionOp - 1);
+  const v = before.at(-1);
+  if (v === undefined)
+    throw new ReadError("internal", "a closed item with no version in effect before it closed", {
+      reason: "inconsistent",
+    });
+  return { sv: v.sv, compiled: v.compiled };
 }
 
 /** An item's reason: every item event gives one (09-event-format §5.8 `item.created`). */
@@ -274,8 +291,8 @@ export async function pendingInTx(
     operation: "pending" as const,
   };
   return detail
-    ? detailOf(tx, get(params, "id"), slots, restore, latest, base)
-    : listOf(tx, params, slots, restore, latest, input.now, base);
+    ? detailOf(tx, get(params, "id"), slots, restore, latest, base, input.visibility)
+    : listOf(tx, params, slots, restore, latest, input.now, base, input.visibility);
 }
 
 type Base = Pick<ReadEntry, "read" | "actor" | "task" | "at" | "operation">;
@@ -288,6 +305,7 @@ async function listOf(
   latest: number,
   now: Instant,
   base: Base,
+  visibility: Visibility,
 ) {
   let only: VisibleSlot | undefined;
   if (has(params, "slot")) {
@@ -350,7 +368,7 @@ async function listOf(
     : undefined;
   const versions = new Map<string, SlotVersion[]>();
   const placed = new Map<string, { place: Place; sv: number }>();
-  for (const p of page) placed.set(p.x.id, await itemPlace(tx, p.x, p.place, versions));
+  for (const p of page) placed.set(p.x.id, await itemPlace(tx, p.x, p.place, versions, visibility));
   const items = page.map(({ x }) => {
     const { place, sv } = placed.get(x.id) as { place: Place; sv: number };
     const n = namingOf(place.table, who, place.slot);
@@ -399,6 +417,7 @@ async function detailOf(
   restore: number,
   latest: number,
   base: Base,
+  visibility: Visibility,
 ) {
   if (typeof id === "string" && JOB_ID.test(id))
     throw new ReadError("not_in_this_version", "jobs are not in this version", {
@@ -424,7 +443,7 @@ async function detailOf(
   const who = await whoOf(tx, [x], [e]);
   for (const [, a] of await actors(tx, closed.principals)) who.set(a.id, a);
   // Read in the version it was last open in (`itemPlace`).
-  const { place: inVersion, sv } = await itemPlace(tx, x, place, new Map());
+  const { place: inVersion, sv } = await itemPlace(tx, x, place, new Map(), visibility);
   const n = namingOf(inVersion.table, who, inVersion.slot);
   const versionOp = Number(x.version_op);
   const open = x.state === "open";

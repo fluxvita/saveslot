@@ -184,16 +184,20 @@ async function switchTo2(...runs: string[]) {
 }
 
 /** A run in km with a note, then two writes on the same version of it: the second a conflict. */
-async function conflict(field: "distance" | "note", v1: unknown, v2: unknown) {
+let calls = 0;
+async function conflict(field: "distance" | "note", v1: unknown, v2: unknown, sv = 1) {
   const r: Any = await write(s.store, ctx(), {
-    sv: 1,
+    sv,
     evidence: [{ kind: "user_message", text: `a run, for ${field}` }],
-    idempotency_key: `k-run-${field}`,
+    idempotency_key: `k-run-${field}-${++calls}`,
     ops: [
       {
         table: "runs",
         intent: "insert",
-        set: { distance: { value: "5", unit: "km" }, note: "easy" },
+        set:
+          sv === 1
+            ? { distance: { value: "5", unit: "km" }, note: "easy" }
+            : { distance: { value: "5000", unit: "m" } },
       },
     ],
   });
@@ -204,9 +208,9 @@ async function conflict(field: "distance" | "note", v1: unknown, v2: unknown) {
     ["b", v2],
   ] as const) {
     await write(s.store, ctx(), {
-      sv: 1,
+      sv,
       evidence: [{ kind: "user_message", text: `${field} is ${JSON.stringify(v)}` }],
-      idempotency_key: `k-${field}-${k}`,
+      idempotency_key: `k-${field}-${k}-${calls}`,
       ops: [{ table: "runs", intent: "update", row: run, ver, set: { [field]: v } }],
     });
   }
@@ -249,6 +253,52 @@ describe("pending items across a switch that rebuilt their table", () => {
         const listed: Any = await pending(s.store, ctx(), { status: "all" } as never);
         expect(listed.items.find((i: Any) => i.id === id)?.sv).toBe(1);
       }
+    },
+    T,
+  );
+
+  it(
+    "opened after the switch: open, or closed after it, both in version 2 and its names",
+    async () => {
+      const before = await conflict(
+        "distance",
+        { value: "6", unit: "km" },
+        { value: "7", unit: "km" },
+      );
+      const decide = async (id: string) => {
+        const open: Any = await pending(s.store, ctx(), { id } as never);
+        await resolve(s.store, ctx(), {
+          id,
+          decision: "keep_effective",
+          item_ver: open.item_ver,
+        } as never);
+      };
+      await decide(before.item.id);
+      await switchTo2(before.run, "6000");
+      const closed = await conflict(
+        "distance",
+        { value: "6100", unit: "m" },
+        { value: "6200", unit: "m" },
+        2,
+      );
+      await decide(closed.item.id);
+      const open = await conflict(
+        "distance",
+        { value: "6300", unit: "m" },
+        { value: "6400", unit: "m" },
+        2,
+      );
+      for (const id of [closed.item.id, open.item.id]) {
+        const d: Any = await pending(s.store, ctx(), { id } as never);
+        expect(d.sv).toBe(2);
+        expect(JSON.stringify(d)).toContain('"unit":"m"');
+        expect(JSON.stringify(d)).not.toContain('"unit":"km"');
+      }
+      const listed: Any = await pending(s.store, ctx(), { status: "all" } as never);
+      expect(listed.items.find((i: Any) => i.id === closed.item.id)?.sv).toBe(2);
+      expect(listed.items.find((i: Any) => i.id === open.item.id)?.sv).toBe(2);
+      const openOnly: Any = await pending(s.store, ctx(), {} as never);
+      expect(openOnly.items.map((i: Any) => [i.id, i.sv])).toEqual([[open.item.id, 2]]);
     },
     T,
   );
