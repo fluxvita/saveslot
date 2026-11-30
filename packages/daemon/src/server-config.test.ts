@@ -110,6 +110,13 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_TENANT_CONNECTIONS", "10001", "not an integer of 1 to 10000"],
     ["SAVESLOT_TENANT_IDLE", "0", "not an integer of 1 to 86400"],
     ["SAVESLOT_TENANT_IDLE", "5m", "not an integer of 1 to 86400"],
+    ["SAVESLOT_SETUP_URL", "saveslot.example.com/setup", "not a URL"],
+    [
+      "SAVESLOT_SETUP_URL",
+      "http://saveslot.example.com/setup",
+      "http:// is taken on a loopback host only; give https://",
+    ],
+    ["SAVESLOT_SETUP_URL", "https://saveslot.example.com/setup#top", "has a fragment"],
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
     ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
   ] as const)("%s = %s: %s", (variable, value, what) => {
@@ -322,6 +329,17 @@ describe("the server mode's configuration", () => {
         what: `the entry ${JSON.stringify(entry)} is not an origin as a browser sends it: https://host[:port] in lower case, no default port, no path or trailing / (http:// on a loopback host only)`,
       },
     ]);
+  });
+
+  it("the setup page: absent by default, an https:// address with a path taken as written", () => {
+    expect(readServerConfig(GOOD)).not.toHaveProperty("setupUrl");
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_SETUP_URL: "https://saveslot.example.com/setup" })
+        .setupUrl,
+    ).toBe("https://saveslot.example.com/setup");
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_SETUP_URL: "http://127.0.0.1:5191/setup" }).setupUrl,
+    ).toBe("http://127.0.0.1:5191/setup");
   });
 
   it("rate limiting at 0 is off, and a burst then means nothing", () => {

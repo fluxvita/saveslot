@@ -71,13 +71,18 @@ export const OAUTH_PATHS = {
   deviceVerify: DEVICE_VERIFY_PATH,
 } as const;
 
-/** RFC 9728 §2: the protected resource's metadata. `resource` is the address the client used. */
-export function protectedResourceMetadata(external: string, resource: string) {
+/**
+ * RFC 9728 §2: the protected resource's metadata. `resource` is the address the client used.
+ * `setup`, when the deployment names one, is the page on connecting to it (`resource_documentation`):
+ * an agent that only has the MCP address finds the steps there.
+ */
+export function protectedResourceMetadata(external: string, resource: string, setup?: string) {
   return {
     resource,
     authorization_servers: [external],
     scopes_supported: [...SCOPES],
     bearer_methods_supported: ["header"],
+    ...(setup !== undefined ? { resource_documentation: setup } : {}),
   };
 }
 
@@ -88,7 +93,7 @@ export function protectedResourceMetadata(external: string, resource: string) {
  */
 export function authorizationServerMetadata(
   external: string,
-  o: { readonly jwtBearer: boolean; readonly registration: boolean },
+  o: { readonly jwtBearer: boolean; readonly registration: boolean; readonly setup?: string },
 ) {
   return {
     issuer: external,
@@ -110,6 +115,7 @@ export function authorizationServerMetadata(
     scopes_supported: [...SCOPES],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
+    ...(o.setup !== undefined ? { service_documentation: o.setup } : {}),
   };
 }
 
@@ -125,6 +131,8 @@ export interface OAuthRoutesContext {
   readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
   /** The verification page's counts of wrong codes; the process's own when not given. */
   readonly deviceTries?: DeviceTries;
+  /** The page on connecting to this deployment (`SAVESLOT_SETUP_URL`), named in both metadata documents. */
+  readonly setupUrl?: string;
   /** The bounds on registrations; the process's own when not given. */
   readonly registrations?: ClientFetchLimits;
 }
@@ -197,17 +205,18 @@ export async function handleOAuth(
   switch (path) {
     case OAUTH_PATHS.protectedResource:
       name = "oauth.protected_resource";
-      status = metadata(protectedResourceMetadata(external, external));
+      status = metadata(protectedResourceMetadata(external, external, ctx.setupUrl));
       break;
     case OAUTH_PATHS.protectedResourceMcp:
       name = "oauth.protected_resource";
-      status = metadata(protectedResourceMetadata(external, `${external}/mcp`));
+      status = metadata(protectedResourceMetadata(external, `${external}/mcp`, ctx.setupUrl));
       break;
     case OAUTH_PATHS.authorizationServer:
       name = "oauth.authorization_server";
       status = metadata(
         authorizationServerMetadata(external, {
           jwtBearer: takesAssertions(ctx.deps.identity),
+          ...(ctx.setupUrl !== undefined ? { setup: ctx.setupUrl } : {}),
           registration: ctx.deps.registration !== undefined,
         }),
       );
