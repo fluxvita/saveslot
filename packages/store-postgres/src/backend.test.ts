@@ -3,7 +3,12 @@
 // epoch row left as made), a read's snapshot, and a connection that goes away before, during and at
 // the commit (02-architecture §7, §8).
 
-import { META_KEYS, SESSION_SETTINGS, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
+import {
+  META_KEYS,
+  PurgePermissionError,
+  SESSION_SETTINGS,
+  STORAGE_FORMAT_VERSION,
+} from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_LOCALE,
@@ -14,8 +19,9 @@ import {
   serverMajor,
   WRITE_LOCK,
 } from "./backend.ts";
-import { Connection } from "./connection.ts";
+import { Connection, type PostgresCell } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
+import { skipWarning } from "./residue-check.ts";
 import { CELL, cellOf, testCell, testPostgres } from "./testing/test-postgres.fixture.ts";
 
 const T = 60_000;
@@ -766,10 +772,9 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
-      "purgeResidue and snapshot are not in this version, as on PGlite",
+      "snapshot is not in this version, as on PGlite",
       async () => {
         await withStore(pg.name(), async (s) => {
-          await expect(s.purgeResidue()).rejects.toThrow("not implemented");
           await expect(s.snapshot()).rejects.toThrow("not implemented");
         });
       },
@@ -780,6 +785,463 @@ describe.skipIf(cell === undefined)("against a server", () => {
   // A write takes the tenant's lock first and reads after it. Its transaction is READ COMMITTED
   // whatever the database's default, so each statement after the wait sees what was committed
   // during it; at REPEATABLE READ the snapshot would be the lock statement's, from before the wait.
+  // The in-place residue clean-up (02-architecture §7 «残留清理的做法», «残留清理在 PostgreSQL 上需要的权限»).
+  // That it leaves no deleted text on disk is experiment 7's: these tests cannot read the server's
+  // files. Here: what it returns, what it waits for, what it refuses.
+  describe("purgeResidue", () => {
+    // A CHECKPOINT and VACUUM FULL wait on the whole instance's work: with the other test files
+    // writing to it at once, they take far longer than alone.
+    const TP = 240_000;
+    /** Done, or not done for one of the two reasons: the server's other work decides which. */
+    const OUTCOMES = [
+      { ok: true },
+      { ok: false, why: "dead_not_removable" },
+      { ok: false, why: "snapshot_timeout" },
+    ];
+    const quick = new PostgresBackend({ cells: { [CELL]: pg.cell }, purgeSnapshotWaitMs: 300 });
+    /** The store's database with a table `notes`, rows written and deleted. */
+    async function withNotes<T>(
+      b: PostgresBackend,
+      f: (s: PostgresTenantStore, db: string) => Promise<T>,
+    ): Promise<T> {
+      const db = pg.name();
+      const s = await b.open(pg.ref(db), { create: true });
+      try {
+        await s.write(async (tx) => {
+          await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+          await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+        });
+        await s.write((tx) => tx.exec("DELETE FROM notes"));
+        return await f(s, db);
+      } finally {
+        await s.close();
+      }
+    }
+    /** What the role and the instance allow, read apart from the store. */
+    async function expectedMode(db: string) {
+      const r = await pg.sql(
+        db,
+        `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS su,
+           current_setting('wal_recycle') = 'off' AS off`,
+      );
+      return r.rows[0] as { su: boolean; off: boolean };
+    }
+
+    it(
+      "every step runs; residueMode as the role's grants and the instance's wal_recycle say",
+      async () => {
+        await withNotes(quick, async (s, db) => {
+          const { su, off } = await expectedMode(db);
+          if (su) {
+            expect(s.residueMode).toEqual(
+              off ? "in_place" : { rebuild: true, missing: ["wal_recycle"] },
+            );
+            // Every step ran: no statement threw. Alone on the server it is done ({ ok: true });
+            // sessions of no database (the run's other files) may keep it from being so. With
+            // wal_recycle on, read at the clean-up, nothing runs: purge_permission.
+            const r = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            if (off) expect(OUTCOMES).toContainEqual(r);
+            else expect(r instanceof PurgePermissionError ? r.step : r).toBe("wal_recycle");
+          } else {
+            expect(s.residueMode).not.toBe("in_place");
+          }
+        });
+      },
+      TP,
+    );
+
+    it(
+      "a name that is not one of this database's tables: refused",
+      async () => {
+        await withNotes(backend, async (s) => {
+          await expect(s.purgeResidue(["notes", "pg_class"])).rejects.toThrow(
+            /not tables of this database: pg_class/,
+          );
+        });
+      },
+      TP,
+    );
+
+    it(
+      "another session of this database holding a snapshot past the wait: not done (snapshot_timeout)",
+      async () => {
+        await withNotes(quick, async (s, db) => {
+          const other = await Connection.connect(pg.cell, db);
+          try {
+            await other.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
+            // A snapshot, and no lock on the table the clean-up rewrites (which it would wait for).
+            await other.run("SELECT count(*) FROM pg_class");
+            if (!(await expectedMode(db)).off) return;
+            expect(await s.purgeResidue(["notes"])).toEqual({
+              ok: false,
+              why: "snapshot_timeout",
+            });
+            await other.run("COMMIT");
+            if ((await expectedMode(db)).su) {
+              expect(await s.purgeResidue(["notes"])).not.toEqual({
+                ok: false,
+                why: "snapshot_timeout",
+              });
+            }
+          } finally {
+            await other.end();
+          }
+        });
+      },
+      TP,
+    );
+
+    it(
+      "a role without the grants: residueMode names them, and a step it may not run is purge_permission",
+      async (ctx) => {
+        const role = `sst_purge_${process.pid}_${Date.now() % 100000}`;
+        try {
+          await pg.admin(`CREATE ROLE ${role} LOGIN CREATEDB`);
+        } catch {
+          ctx.skip();
+        }
+        const db = pg.name();
+        try {
+          const as = new PostgresBackend({ cells: { [CELL]: { ...pg.cell, user: role } } });
+          let opened: PostgresTenantStore | undefined;
+          try {
+            opened = await as.open(pg.ref(db), { create: true });
+          } catch {
+            ctx.skip();
+          }
+          const s = opened as PostgresTenantStore;
+          try {
+            const mode = s.residueMode;
+            expect(mode).not.toBe("in_place");
+            const missing = mode === "in_place" ? [] : mode.missing;
+            expect(missing).toEqual(
+              expect.arrayContaining(["pg_maintain", "pg_checkpoint", "pg_switch_wal"]),
+            );
+            await s.write((tx) => tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)"));
+            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            expect(e instanceof PurgePermissionError ? e.code : e).toBe("purge_permission");
+          } finally {
+            await s.close();
+          }
+        } finally {
+          await pg.admin(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => {});
+          await pg.admin(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
+        }
+      },
+      TP,
+    );
+  });
+
+  // The clean-up as a role that is neither a superuser nor the owner of the database or its tables,
+  // as a deployment's role may be: the tables are made by the test's own role, and the role under
+  // test is given what a store needs to read and write them (not MAINTAIN, which `GRANT ALL` would
+  // give). A role owning the database may VACUUM its tables and pg_statistic without pg_maintain,
+  // so a test run as the owner cannot see a VACUUM that PostgreSQL skips for want of a grant.
+  describe("purgeResidue as a role owning nothing", () => {
+    const TP = 240_000;
+    const OUTCOMES = [
+      { ok: true },
+      { ok: false, why: "dead_not_removable" },
+      { ok: false, why: "snapshot_timeout" },
+    ];
+    interface Grants {
+      readonly maintain: boolean;
+      readonly checkpoint: boolean;
+      readonly switchWal: boolean;
+      /** The role does not inherit its roles' privileges (they are not in effect without SET ROLE). */
+      readonly noinherit?: boolean;
+      /** The role owns the store's database (not its tables). */
+      readonly ownsDatabase?: boolean;
+      /** The role owns the table `notes` (not the database, nor the store's other tables). */
+      readonly ownsNotes?: boolean;
+      /** The role's default `client_min_messages`. */
+      readonly minMessages?: string;
+    }
+    /** A store made by the test's role, opened as a new role with `g`. Skipped where roles cannot be made. */
+    async function asRole(
+      skip: () => void,
+      g: Grants,
+      f: (s: PostgresTenantStore, db: string, as: PostgresCell) => Promise<void>,
+    ): Promise<void> {
+      const role = `sst_purge_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+      const db = pg.name();
+      try {
+        await pg.admin(`CREATE ROLE ${role} LOGIN${g.noinherit === true ? " NOINHERIT" : ""}`);
+      } catch {
+        skip();
+        return;
+      }
+      try {
+        const made = await backend.open(pg.ref(db), { create: true });
+        try {
+          await made.write(async (tx) => {
+            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+            await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+          });
+          await made.write((tx) => tx.exec("DELETE FROM notes"));
+        } finally {
+          await made.close();
+        }
+        await pg.admin(`GRANT CONNECT ON DATABASE ${db} TO ${role}`);
+        await pg.sql(
+          db,
+          `GRANT USAGE ON SCHEMA public TO ${role};
+           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role};
+           GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${role}`,
+        );
+        if (g.ownsDatabase === true) await pg.admin(`ALTER DATABASE ${db} OWNER TO ${role}`);
+        if (g.ownsNotes === true) await pg.sql(db, `ALTER TABLE notes OWNER TO ${role}`);
+        if (g.minMessages !== undefined)
+          await pg.admin(`ALTER ROLE ${role} SET client_min_messages = ${g.minMessages}`);
+        if (g.maintain) await pg.admin(`GRANT pg_maintain TO ${role}`);
+        if (g.checkpoint) await pg.admin(`GRANT pg_checkpoint TO ${role}`);
+        // A function's grant is kept in the database it is made in: the store's.
+        if (g.switchWal) await pg.sql(db, `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${role}`);
+        const as = { ...pg.cell, user: role };
+        const s = await new PostgresBackend({ cells: { [CELL]: as } }).open(pg.ref(db), {});
+        try {
+          await f(s, db, as);
+        } finally {
+          await s.close();
+        }
+      } finally {
+        await pg.admin(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => {});
+        await pg.admin(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
+      }
+    }
+    /** `wal_recycle` of the instance, which no grant changes. */
+    const walMissing = async (db: string) =>
+      (await pg.sql(db, "SELECT current_setting('wal_recycle') = 'off' AS off")).rows[0]?.[
+        "off"
+      ] === true
+        ? []
+        : ["wal_recycle"];
+    const modeOf = (missing: readonly string[]) =>
+      missing.length === 0 ? "in_place" : { rebuild: true, missing };
+    const stepOf = (e: unknown) =>
+      e instanceof PurgePermissionError ? [e.code, e.step] : [String(e)];
+
+    it(
+      "all three grants: residueMode in place, and no statement of the clean-up is skipped",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: true },
+          async (s, db, as) => {
+            const wal = await walMissing(db);
+            expect(s.residueMode).toEqual(modeOf(wal));
+            if (wal.length > 0) {
+              // wal_recycle on: read at the clean-up, nothing runs.
+              const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+              expect(stepOf(e)).toEqual(["purge_permission", "wal_recycle"]);
+              return;
+            }
+            // Done: other sessions may keep it from being so for a moment (not done is no
+            // failure, it is tried again); a few tries apart, it is done.
+            let r = await s.purgeResidue(["notes"]);
+            for (let i = 0; i < 10 && !r.ok; i++) {
+              expect(OUTCOMES).toContainEqual(r);
+              await new Promise((f) => setTimeout(f, 1000));
+              r = await s.purgeResidue(["notes"]);
+            }
+            expect(r).toEqual({ ok: true });
+            // Each statement as the role, its notices kept: none says it skipped a relation.
+            const c = await Connection.connect(as, db);
+            try {
+              const said: string[] = [];
+              for (const q of [
+                'VACUUM FULL public."notes"',
+                "ANALYZE",
+                "VACUUM FULL pg_statistic",
+                "CHECKPOINT",
+                "VACUUM (VERBOSE) pg_statistic",
+              ])
+                said.push(...(await c.runWithNotices(q)).notices);
+              await c.run("SELECT pg_switch_wal()", []);
+              expect(said.filter((n) => /skipping|permission denied/.test(n))).toEqual([]);
+            } finally {
+              await c.end();
+            }
+          },
+        );
+      },
+      TP,
+    );
+
+    const WITHOUT: readonly (readonly [string, Grants, string])[] = [
+      ["pg_maintain", { maintain: false, checkpoint: true, switchWal: true }, "rewrite"],
+      ["pg_checkpoint", { maintain: true, checkpoint: false, switchWal: true }, "checkpoint"],
+      ["pg_switch_wal", { maintain: true, checkpoint: true, switchWal: false }, "switch_wal"],
+    ];
+    for (const [missing, grants, step] of WITHOUT) {
+      it(
+        `without ${missing}: residueMode names it, and the clean-up stops there with purge_permission`,
+        async (ctx) => {
+          await asRole(
+            () => ctx.skip(),
+            grants,
+            async (s, db) => {
+              const wal = await walMissing(db);
+              expect(s.residueMode).toEqual(modeOf([missing, ...wal]));
+              // wal_recycle on: the clean-up refuses before its first step.
+              const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+              expect(stepOf(e)).toEqual([
+                "purge_permission",
+                wal.length > 0 ? "wal_recycle" : step,
+              ]);
+            },
+          );
+        },
+        TP,
+      );
+    }
+
+    it(
+      "a NOINHERIT role granted pg_maintain and pg_checkpoint: not in effect, residueMode names both, purge_permission",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: true, noinherit: true },
+          async (s, db) => {
+            const wal = await walMissing(db);
+            expect(s.residueMode).toEqual(modeOf(["pg_maintain", "pg_checkpoint", ...wal]));
+            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            expect(stepOf(e)).toEqual([
+              "purge_permission",
+              wal.length > 0 ? "wal_recycle" : "rewrite",
+            ]);
+          },
+        );
+      },
+      TP,
+    );
+
+    it(
+      "the database's owner without pg_maintain, its warnings set not to reach the client: still purge_permission, at ANALYZE",
+      async (ctx) => {
+        // The owner of the database may VACUUM FULL its tables and pg_statistic, but not ANALYZE
+        // the shared catalogs: without the session's own client_min_messages, those warnings would
+        // not come and the clean-up would end done.
+        await asRole(
+          () => ctx.skip(),
+          {
+            maintain: false,
+            checkpoint: true,
+            switchWal: true,
+            ownsDatabase: true,
+            minMessages: "error",
+          },
+          async (s, db) => {
+            const wal = await walMissing(db);
+            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            expect(stepOf(e)).toEqual([
+              "purge_permission",
+              wal.length > 0 ? "wal_recycle" : "analyze",
+            ]);
+          },
+        );
+      },
+      TP,
+    );
+
+    it(
+      "the owner of the table, not of the database, without pg_maintain: the rewrite runs, ANALYZE is purge_permission",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: false, checkpoint: true, switchWal: true, ownsNotes: true },
+          async (s, db) => {
+            const wal = await walMissing(db);
+            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+            expect(stepOf(e)).toEqual([
+              "purge_permission",
+              wal.length > 0 ? "wal_recycle" : "analyze",
+            ]);
+          },
+        );
+      },
+      TP,
+    );
+
+    it(
+      "without pg_maintain, ANALYZE and VACUUM FULL pg_statistic each warn of a relation skipped",
+      async (ctx) => {
+        // Through purgeResidue the rewrite of pg_statistic is never reached skipped: a role that
+        // may ANALYZE every table of the database (pg_maintain, or not at all for its owner: the
+        // shared catalogs) may rewrite pg_statistic too. Its warning is checked here on its own.
+        await asRole(
+          () => ctx.skip(),
+          { maintain: false, checkpoint: true, switchWal: true },
+          async (_s, db, as) => {
+            const c = await Connection.connect(as, db);
+            try {
+              await c.run("SET client_min_messages = warning", []);
+              for (const q of ["ANALYZE", "VACUUM FULL pg_statistic"])
+                expect(skipWarning((await c.runWithNotices(q)).notices)).toMatch(
+                  /^permission denied to (analyze|vacuum) "/,
+                );
+            } finally {
+              await c.end();
+            }
+          },
+        );
+      },
+      TP,
+    );
+
+    it(
+      "wal_recycle turned on by a reload after the store opened: the clean-up reads it, purge_permission",
+      async (ctx) => {
+        // The instance's setting, through ALTER SYSTEM and a reload; where it is given on the
+        // server's command line (which ALTER SYSTEM does not override), skipped.
+        const read = async () =>
+          (await pg.admin("SELECT current_setting('wal_recycle') AS v")).rows[0]?.["v"];
+        if ((await read()) !== "off") ctx.skip();
+        // Whether the instance's `off` comes from ALTER SYSTEM: then it is set back, not reset.
+        const byAlterSystem =
+          (
+            await pg.admin(
+              `SELECT count(*)::int AS n FROM pg_file_settings
+               WHERE name = 'wal_recycle' AND sourcefile LIKE '%postgresql.auto.conf'`,
+            )
+          ).rows[0]?.["n"] !== 0;
+        const db = pg.name();
+        const s = await backend.open(pg.ref(db), { create: true });
+        try {
+          await s.write((tx) => tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)"));
+          try {
+            await pg.admin("ALTER SYSTEM SET wal_recycle = on");
+            await pg.admin("SELECT pg_reload_conf()");
+          } catch {
+            ctx.skip();
+          }
+          let on = false;
+          for (let i = 0; i < 50 && !on; i++) {
+            on = (await read()) === "on";
+            if (!on) await new Promise((f) => setTimeout(f, 100));
+          }
+          if (!on) ctx.skip();
+          const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+          expect(stepOf(e)).toEqual(["purge_permission", "wal_recycle"]);
+        } finally {
+          await pg
+            .admin(
+              byAlterSystem
+                ? "ALTER SYSTEM SET wal_recycle = off"
+                : "ALTER SYSTEM RESET wal_recycle",
+            )
+            .catch(() => {});
+          await pg.admin("SELECT pg_reload_conf()").catch(() => {});
+          // Back as it was before the next test: a reload takes effect a moment later.
+          for (let i = 0; i < 50 && (await read()) !== "off"; i++)
+            await new Promise((f) => setTimeout(f, 100));
+          await s.close();
+        }
+      },
+      TP,
+    );
+  });
+
   describe("a write that waited for the lock, on a database whose default isolation is repeatable read", () => {
     /**
      * A store over a tenant with a table `t`, opened after the database's default isolation was

@@ -5,6 +5,8 @@ export {
   PostgresBackend,
   type PostgresBackendOptions,
   PostgresTenantStore,
+  type ResidueGrant,
+  type ResidueMode,
   SERVER_MAJOR,
   WRITE_LOCK,
 } from "./backend.ts";
