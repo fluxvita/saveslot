@@ -197,6 +197,12 @@ export class Connection {
    * itself only as a deprecated behaviour). One still waiting when the connection ends is not sent:
    * it throws `Gone`.
    */
+  run(sql: string, params?: readonly SqlValue[]): Promise<Result> {
+    const r = this.#tail.then(() => this.#runNow(sql, params));
+    this.#tail = r.catch(() => {});
+    return r;
+  }
+
   /**
    * Runs `sql` as `run` does, without parameters, and gives the notices the server sent while it
    * ran (`VACUUM (VERBOSE)` reports by notices).
@@ -215,12 +221,6 @@ export class Connection {
     });
     this.#tail = r.catch(() => {});
     return { result: await r, notices };
-  }
-
-  run(sql: string, params?: readonly SqlValue[]): Promise<Result> {
-    const r = this.#tail.then(() => this.#runNow(sql, params));
-    this.#tail = r.catch(() => {});
-    return r;
   }
 
   async #runNow(sql: string, params: readonly SqlValue[] | undefined): Promise<Result> {
