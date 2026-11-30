@@ -931,6 +931,7 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
   回掉（回退与回到合并基）在写入时与删除重放时怎么算，权威定义是 `03-data-model/03-deletion.md`「回掉的权威定义」里的伪代码：参考求值器照它实现；回掉的各种场景都转成它的固定用例与对拍用例。
   [`../process/walkthroughs/walkthrough-deletion.md`](../process/walkthroughs/walkthrough-deletion.md) 与 [`../process/walkthroughs/walkthrough-state-concurrency.md`](../process/walkthroughs/walkthrough-state-concurrency.md) 里的每个例子都写成一条"与参考一致"的用例。
   参考求值器要覆盖来源键：定位结果与基线位置照记录，同值按删除后仍在的同步贡献重算，没进事件的 op 不重放。一组完整的场景（同步 → 用户纠正 → 来源变化成为候选 → 采纳、保持或回到冲突前 → `undo` → 撤销与撤回 → 隐私删除其中一条源数据 → 撤回删除；补键之后的第一次同步；转移键之后删除原行的同步源数据）手推后转成固定用例；[`../process/walkthroughs/walkthrough-nutrition.md`](../process/walkthroughs/walkthrough-nutrition.md) 里的例子同样写成用例。参考求值器不需要知道前提：前提不参与取值。
+  参考求值器要覆盖派生行的分组键映射："分组键值 → `partition_id`"的映射由最近一次登记它的派生写入持有，删除时照 `03-data-model/03-deletion.md` 级联表里映射那一行判断清不清、之后落在哪个 `partition_id`（含 schema 切换里规则改过之后，只删旧规则分组里的贡献、删新规则下的贡献两种情形）。内核与参考求值器在这一点上对拍，从空重放也要一致；参考求值器是对照的权威，只和重放对上不算过。
 - 契约测试对 HTTP、MCP（以及将来的 SDK）跑同一组用例；渲染器测试检查标记一定出现在文本里（含 `premise_changed`；原因是 `retroactive`、`plan_changed` 时带区间）。
 - **限定范围的凭证**：HTTP 与 MCP 各用一个限定到 slot 的凭证把各操作跑一遍，断言范围外的 slot、表、字段的名字不出现在任何结果、报错、候选与提示里；按名字引用范围外的表与引用不存在的表报同一个错误，按 ID 引用范围外的目标报 `not_found`。
 - **导出加密的互通测试**（`cli`）：`saveslot export --encrypt` 加密的文件，用 `age` 命令行解开，与明文导出逐字节相同；反方向 `saveslot import` 解开 `age` 命令行加密的文件。口令经 age 的非交互口令插件（`age-plugin-batchpass`）提供，CI 里没有终端也能跑。
