@@ -732,7 +732,8 @@ describe("with the external login configured: disable and enable an account by i
         ]) {
           const r = await run(argv);
           expect(r.code).toBe(4);
-          expect(r.err).toContain("there is no account");
+          expect(r.err).toContain("there is no account acct_");
+          expect(r.err).toContain("(it has not signed in here yet, or the issuer is another)");
         }
         expect((await slots(s, session)).status).toBe(200);
       } finally {

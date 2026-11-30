@@ -270,7 +270,7 @@ export const TEXTS = {
     externalEnabled: (issuer: string, subject: string) =>
       `Enabled the account ${subject} of ${issuer}: its credentials authenticate again as they were`,
     externalUnknown: (issuer: string, subject: string) =>
-      `error: there is no account ${subject} of ${issuer} (it has not signed in here yet). Nothing was done`,
+      `error: there is no account ${subject} of ${issuer} (it has not signed in here yet, or the issuer is another). Nothing was done`,
     noPasswordSource:
       "error: there is no terminal to ask the password on; give --password-file <path>. Nothing was done",
     passwordFileRefused: (
