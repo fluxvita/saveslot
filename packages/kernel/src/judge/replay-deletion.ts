@@ -454,7 +454,14 @@ export function replayDeletion(
    * was a candidate when written was read from the block last given (`contributionKey`). Where
    * none is, the state does not depend on `latest`.
    */
-  probe?: { readonly readLastGiven: Set<string> },
+  probe?: {
+    readonly readLastGiven: Set<string>;
+    /**
+     * The (event, target) whose write-time block has a deleted contribution in its `deps` while
+     * no end of it is lost: where reading by the deps instead would read the block last given.
+     */
+    readonly depsDeletedEndsKept?: Set<string>;
+  },
 ): {
   readonly state: RowState;
   readonly records: readonly OpRecord[];
@@ -494,11 +501,13 @@ export function replayDeletion(
   // point is gone) — takes the write's status on the target: an extension of a candidate still
   // belongs to its item (03-deletion «回掉的权威定义» step 2).
   // An item's interval is read from its write-time block while every end of it is still given in
-  // this replay: by the write itself (its start, its given end), or by another item of the replay
-  // that may give it (its target, existence, a required field). Only an end lost that way makes it
-  // read from the last block that gave it an interval, as the reference evaluator approximates it
-  // (by ends). Whether the deps of a block are deleted is not the test: the last block given may
-  // be an earlier deletion's, and the state would follow the order of deletions. The decision
+  // this replay: by the write itself, or by another item of the replay that may give it (its
+  // target, existence, a required field). Only an end lost that way makes it read from the last
+  // block that gave it an interval: the reference evaluator's threshold (approximated by ends).
+  // Which ends count as the write's own is not yet the same on both sides: here the ends its given
+  // interval resolves to; the reference evaluator takes its items' starts and explicit ends in the
+  // replay. Whether the deps of a block are deleted is not the test: the last block given may be
+  // an earlier deletion's, and the state would follow the order of deletions. The decision
   // protection-unit-after-execution, item 6, is about indices only: the interval last given is for
   // numbering, not for the status.
   const endsOf = (v: IntervalSet): BizPoint[] =>
@@ -523,6 +532,8 @@ export function replayDeletion(
       .map((x) => {
         const endLost = lost(x.valid);
         if (endLost) probe?.readLastGiven.add(contributionKey(event, target));
+        else if (x.deps.some((d) => deleted.has(contributionKey(d.event, d.target))))
+          probe?.depsDeletedEndsKept?.add(contributionKey(event, target));
         if (!endLost) return x;
         // The last block that gave it an interval: a restatement as dropped gives none.
         const last = given.find((b) => b.k === x.k);

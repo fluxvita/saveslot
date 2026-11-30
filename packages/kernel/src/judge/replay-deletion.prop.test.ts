@@ -2149,6 +2149,10 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
   it("with no end lost, the replay's state is the same whatever blocks were last given", () => {
     // Hits: a deletion restated something, so the blocks last given differ.
     const hits = new Hits(0.05);
+    // Samples where a threshold by the deps would read another block than this one does: how
+    // often the random samples reach what the fixed cases above hold (logged, not required).
+    let samples = 0;
+    let sensitive = 0;
     fc.assert(
       fc.property(
         scenario(isState).map((x) => ({ ops: x.ops, decisions: x.decisions })),
@@ -2168,20 +2172,25 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
             const other = deletedContributions(kept, new Set([b]), isState);
             // The blocks last given: as written; after this deletion's own replay (a cancellation
             // of another deletion confirmed after it leaves those); after another deletion's.
-            const probe = { readLastGiven: new Set<string>() };
+            const probe = {
+              readLastGiven: new Set<string>(),
+              depsDeletedEndsKept: new Set<string>(),
+            };
             const none = new Set<string>();
             const replay = (latest?: ReturnType<typeof givenByRecords>) =>
               replayDeletion(table, records, first, [], latest, none, none, undefined, probe);
             let plain: ReturnType<typeof replayDeletion>;
             let shifted: ReturnType<typeof replayDeletion>[];
             let restatedElsewhere: boolean;
+            let latests: ReturnType<typeof givenByRecords>[] = [];
             try {
               plain = replay();
               const byOther = replayDeletion(table, records, other);
-              shifted = [
-                replay(overlay(givenByRecords(records), plain.restated, first, records)),
-                replay(overlay(givenByRecords(records), byOther.restated, other, records)),
+              latests = [
+                overlay(givenByRecords(records), plain.restated, first, records),
+                overlay(givenByRecords(records), byOther.restated, other, records),
               ];
+              shifted = latests.map((l) => replay(l));
               restatedElsewhere = plain.restated.length > 0 || byOther.restated.length > 0;
             } catch (e) {
               if (refusedShape(e)) return;
@@ -2189,6 +2198,17 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
             }
             fc.pre(probe.readLastGiven.size === 0);
             if (restatedElsewhere) hits.hit();
+            // Where a threshold by the deps would read the block last given, and that block
+            // differs between the blocks given: what a change of the threshold would show.
+            const lastOf = (l: ReturnType<typeof givenByRecords>, k: string) =>
+              JSON.stringify(l.get(k) ?? []);
+            if (
+              [...probe.depsDeletedEndsKept].some((k) =>
+                latests.some((l) => lastOf(l, k) !== lastOf(givenByRecords(records), k)),
+              )
+            )
+              sensitive++;
+            samples++;
             const names = [
               ...new Set([plain, ...shifted].flatMap((r) => Object.keys(view(r.state).fields))),
             ];
@@ -2207,6 +2227,7 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
         examples: schema === STATE ? [[counterexample(), 1, 0]] : [],
       },
     );
+    console.log(schema.kind, "blocks last given", JSON.stringify({ samples, sensitive }));
     hits.check();
   });
 });
