@@ -376,4 +376,72 @@ describe("changes: the existence entry, a revocation, an insert and an open end 
     },
     T,
   );
+  it(
+    "a cut inside one removed write: the remainder the operation reopened is no change",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED 4000 for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      const c = await w("3000 for 11-05 to 11-15", {
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-15",
+        set: { amount: "3000" },
+        acknowledge: ["overwrite"],
+      });
+      await deleteSources("DELETED 4000 for 11-10 to 11-20");
+      const r = await changesSince(0);
+      // Over [11-15, 11-20) the removed write gives the value before 3000 and after it (the cell
+      // 3000 cut, reopened): one block on both sides, so nothing changed there.
+      const entry = (r.changes as Any[]).find((e) => e.seq === c.seq);
+      expect(entry.fields.amount).toEqual([
+        { before: "5000", after: "3000", valid: { valid_from: "2026-11-05" } },
+        { after: "3000", valid: { valid_to: "2026-11-15", valid_to_inclusive: "2026-11-14" } },
+      ]);
+      expect(entry.partially_deleted).toBe(true);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "one removed write replacing another over the same stretch is still a change",
+    async () => {
+      const { entity, ver } = await base();
+      const b = await w("DELETED 4000 for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "SECRET-4000" },
+      });
+      const c = await w("DELETED 3500 for 11-10 to 11-20", {
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "SECRET-3500" },
+        acknowledge: ["overwrite"],
+      });
+      expect(c.ops[0].fields.amount[0].result).toBe("applied");
+      await deleteSources("DELETED 4000 for 11-10 to 11-20", "DELETED 3500 for 11-10 to 11-20");
+      const r = await changesSince(0);
+      // Before the second write, the first gives the value; after it, the second: two blocks, two
+      // withheld values, a change with neither value nor end given.
+      const entry = (r.changes as Any[]).find((e) => e.seq === c.seq);
+      expect(entry?.fields.amount).toEqual([{ valid: {} }]);
+      expect(entry.partially_deleted).toBe(true);
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
 });
