@@ -2949,6 +2949,32 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
   );
 
   it(
+    "a tenant already open when a seal no import accounts for lands, its refusal caught and answered by the use itself (as MCP answers a tool call): the next use lifts it",
+    async () => {
+      const b = await processOf();
+      const { tenant } = await newTenant();
+      expect((await tailOf(b.pool, tenant))?.seq).toBe(1);
+      const entry = await entryOf(tenant);
+      const target = await backend.open((entry as NonNullable<typeof entry>).ref, {});
+      expect(await target.seal?.(newImportId())).toBe("sealed");
+      await target.close();
+      // The caller turns the refusal into its own answer inside the use: nothing is thrown out of it.
+      const caught = await b.pool.use(tenant, (t) =>
+        t.store
+          .write(async () => {})
+          .then(
+            () => "written",
+            (e: unknown) => String((e as { code?: unknown }).code),
+          ),
+      );
+      expect(caught).toBe("tenant_sealed");
+      await writeThrough(b.pool, tenant, 19);
+      expect(await writable(tenant)).toBe(true);
+    },
+    T,
+  );
+
+  it(
     "④ refuses a log that holds more than the genesis event: nothing sealed",
     async () => {
       const entry = await entryOf(sourceTenant);

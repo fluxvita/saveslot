@@ -97,6 +97,7 @@ import {
   readTail,
   type StorageBackend,
   type TenantStore,
+  type Tx,
 } from "@fluxvita/saveslot-kernel";
 import { storageRefusal } from "./contract-error.ts";
 import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
@@ -242,9 +243,10 @@ interface Slot {
   /** The storage lent while open, and the reference it was opened by. */
   lent?: { readonly store: TenantStore; readonly ref: TenantEntry["ref"] } | undefined;
   /**
-   * A write on the storage lent was refused as sealed (`tenant_sealed`) while the directory named no
-   * import holding the tenant: the next use opens it again, and the opening lifts a seal no import
-   * accounts for (02-architecture §8 «跨进程的占有»). The server mode only (`holders`).
+   * A write on the storage lent was refused as sealed (`tenant_sealed`), seen where the storage
+   * writes (`watchingSeal`), whatever the use made of the refusal: the next use whose row names no
+   * import holding the tenant opens it again, and the opening lifts a seal no import accounts for
+   * (02-architecture §8 «跨进程的占有»). The server mode only (`holders`).
    */
   sealedSeen?: boolean | undefined;
   /** It holds one of the `maxOpen` places: from before it is opened until its connection is gone. */
@@ -484,23 +486,7 @@ export class TenantPool {
           },
         );
       }
-      const t = await slot.opening;
-      try {
-        return await fn(t);
-      } catch (e) {
-        // Sealed with no import holding the tenant (its row read for this use says so): what a
-        // hold lost between its confirmation and its seal leaves. Opened again by the next use,
-        // which lifts it; while an import holds the tenant, the next use is refused before that.
-        if (
-          this.options.holders !== undefined &&
-          entry?.importHolder === undefined &&
-          slot.lent?.store === t.store &&
-          storageRefusal(e) === "tenant_sealed"
-        ) {
-          slot.sealedSeen = true;
-        }
-        throw e;
-      }
+      return await fn(await slot.opening);
     } finally {
       slot.uses--;
       if (slot.uses === 0) {
@@ -555,7 +541,10 @@ export class TenantPool {
     if (slot.lent.store.usable === false) return "connection";
     // A tenant gone from the directory is not opened again here: what refuses it is not the pool.
     if (entry !== undefined && !sameRef(entry.ref, slot.lent.ref)) return "database";
-    if (slot.sealedSeen === true) return "sealed";
+    // Sealed with no import holding the tenant (the row read for this use says so): what a hold
+    // lost between its confirmation and its seal leaves. While an import holds it, the use was
+    // refused before it got here.
+    if (slot.sealedSeen === true && entry?.importHolder === undefined) return "sealed";
     return undefined;
   }
 
@@ -1010,7 +999,16 @@ export class TenantPool {
         throw new TenantPoolError(what, `the tenant does not serve: ${what}`);
       }
       // `openTenant` steps 4 and 5 come here with the deletion flows, as in the local mode.
-      return { tenant, owner: entry.owner, store, anchor: control.anchors, ref: entry.ref };
+      const slot = this.#slot(tenant);
+      // One storage object for as long as the tenant is open: what the kernel keeps by storage
+      // (the read buffer, the restore count) stays with it.
+      const lent =
+        holders === undefined
+          ? store
+          : watchingSeal(store, () => {
+              slot.sealedSeen = true;
+            });
+      return { tenant, owner: entry.owner, store: lent, anchor: control.anchors, ref: entry.ref };
     } catch (e) {
       await store.close().catch(() => {});
       throw e;
@@ -1056,6 +1054,30 @@ export class TenantPool {
     }
     return decision;
   }
+}
+
+/**
+ * `store` with a write refused as sealed told to `seen` before the refusal goes on, at the storage
+ * itself (as it flips `usable`): a use that catches the refusal and answers it its own way (an MCP
+ * tool call's result) cannot keep the open tenant from being opened again.
+ */
+function watchingSeal(store: TenantStore, seen: () => void): TenantStore {
+  return new Proxy(store, {
+    get(t, k) {
+      if (k === "write") {
+        return async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => {
+          try {
+            return await t.write(fn);
+          } catch (e) {
+            if (storageRefusal(e) === "tenant_sealed") seen();
+            throw e;
+          }
+        };
+      }
+      const v = Reflect.get(t, k, t);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
 }
 
 /** Whether the storage holds a seal (`meta`'s `sealed`, written by ④ of an import). */

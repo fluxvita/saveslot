@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { SCOPES } from "./auth.ts";
 import type { TenantEntry, UserId } from "./control-plane.ts";
+import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import {
   disableLocalUser,
   enableLocalUser,
@@ -390,6 +391,76 @@ describe("authenticateServer", () => {
           identity: { userState: async () => "unknown" },
         }),
       ).toEqual({ code: "unauthenticated", reason: "invalid" });
+    },
+    T,
+  );
+});
+
+describe("authenticateServer: a tenant an import's holder left", () => {
+  it(
+    "the row read before the import was finished is not given on: the request finishes it once",
+    async () => {
+      // A holder's mark on the row, its lock free: an import whose process ended. The holders here
+      // stand in for the control database's: every lock is free, a hold clears the mark.
+      await control.write((tx) =>
+        tx.query("UPDATE tenants SET import_holder = 'im_LEFTBEHIND0000000' WHERE id = $1", [
+          tenant.id,
+        ]),
+      );
+      let takes = 0;
+      const holders: ImportHolders = {
+        held: async () => false,
+        take: async () => {
+          takes++;
+          return {
+            clear: async (importId: string) => {
+              await control.write((tx) =>
+                tx.query(
+                  "UPDATE tenants SET import_holder = NULL WHERE id = $1 AND import_holder = $2",
+                  [tenant.id, importId],
+                ),
+              );
+            },
+            release: async () => {},
+          } as unknown as ImportHold;
+        },
+      };
+      const finishing = new TenantPool({
+        control: cp,
+        backend,
+        idleMs: 60_000,
+        now: () => NOW,
+        discardStaging: async () => {},
+        discardScratch: async () => {},
+        holders,
+      });
+      const { token } = await connection();
+      // The suite's pool closes the tenant meanwhile: the store opens once at a time.
+      try {
+        await pool.exclusive(tenant.id, async () => {
+          const caller = await authenticateServer({
+            control: cp,
+            pool: finishing,
+            authorization: `Bearer ${token}`,
+            now: NOW,
+            identity,
+          });
+          if (!("principal" in caller)) throw new Error(`refused: ${caller.reason}`);
+          expect(takes).toBe(1);
+          // The operation's use, as the request's caller makes it: with the row authentication gave.
+          await finishing.use(
+            tenant.id,
+            async () => {},
+            caller.entry ? { entry: caller.entry } : {},
+          );
+          caller.release();
+          expect(takes).toBe(1);
+          expect((await cp.tenant(tenant.id))?.importHolder).toBeUndefined();
+          await finishing.closeAll();
+        });
+      } finally {
+        await finishing.closeAll();
+      }
     },
     T,
   );
