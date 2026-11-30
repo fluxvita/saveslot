@@ -31,7 +31,7 @@ import { stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellEnds, cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
+import { cellEnds, cellGiver, cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
 import { type CellEnds, targetEndWithheld } from "./ends.ts";
 import {
@@ -75,18 +75,22 @@ type Cell = RowCell & {
   src_event: unknown;
   /** Where its ends came from (`cellEnds`): null when nothing is withheld, or not a state table. */
   ends: CellEnds | null;
+  /** The block that gave its value (`cellGiver`): null when nothing is withheld. */
+  giver: string | null;
 };
 
 /**
- * A withheld cell's value (./versions.ts `readableCell`), as `delta` compares it: a placeholder of
- * its own, unlike any value and any other withheld cell's, so that a change to or from it is still
- * one. Never given: the side it is on is left out.
+ * A withheld cell's value (./versions.ts `readableCell`), as `delta` compares it: a placeholder
+ * named by the block that gave it (`cellGiver`), unlike any value and any withheld value another
+ * block gave, so that a change to or from it is still one. Two cells one block gave hold the same
+ * value: a cut inside it, on either side of an operation, is no change. Never given: the side it
+ * is on is left out.
  */
 const PLACEHOLDER = "\u0000withheld/";
 function withheldAsPlaceholder(c: Cell): Cell {
   if (c.withheld !== true) return c;
   const out: Record<string, unknown> = { ...readableCell(c) };
-  out[`c_${c.field_id}_0`] = `${PLACEHOLDER}${String(c.rec_from)}/${c.vf ?? ""}`;
+  out[`c_${c.field_id}_0`] = `${PLACEHOLDER}${String(c.giver)}`;
   return out as Cell;
 }
 const isPlaceholder = (v: FieldValue | undefined): boolean =>
@@ -287,7 +291,7 @@ export async function changesInTx(
     if (touched.rows.length > 0) {
       const r = await tx.query<Cell>(
         `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event, revoked, no_value,
-           ${cellWithheld("v", withholding)} AS withheld,
+           ${cellWithheld("v", withholding)} AS withheld, ${cellGiver("v", withholding)} AS giver,
            ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
          FROM ${versions} v
          WHERE row_id = ANY($3) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $1)`,
