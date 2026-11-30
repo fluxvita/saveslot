@@ -61,6 +61,13 @@ const SPARE = {
   tables: [{ ...LEDGER.tables[0], name: "jottings", description: "one row per note" }],
 };
 
+/** A slot whose policy policy.set changes: no other case reads it. */
+const RULES = {
+  ...LEDGER,
+  slot: "rules",
+  tables: [{ ...LEDGER.tables[0], name: "rulings", description: "one row per ruling" }],
+};
+
 /**
  * The contract cases, in order, on a fresh tenant: `session` is the user session's token; the
  * suite issues the connections it needs.
@@ -822,21 +829,14 @@ export function contractSuite(
     // Every connection holds saveslot.read (connections.issue refuses one without it).
   });
 
-  it("no credential, or one that is no token: unauthenticated", async () => {
-    const driver = call;
-    expect(await driver("", "catalog", {})).toEqual({
-      error: expect.objectContaining({ code: "unauthenticated", reason: "missing" }),
-    });
-    expect(await driver("not-a-token", "catalog", {})).toEqual({
-      error: expect.objectContaining({ code: "unauthenticated", reason: "invalid" }),
-    });
-  });
-
   it("policy.set: the user session changes auto_apply; a connection, another policy key or an idempotency key refused", async () => {
     const { session } = get();
     const driver = call;
-    const before = result(await driver(session, "policy.get", { slot: "ledger" }));
-    expect(await driver(writer, "policy.set", { slot: "ledger", auto_apply: [] })).toEqual({
+    // A slot of its own, removed at the end: the other cases see every slot's policy as created.
+    const created = result(await driver(session, "schema_draft", { document: RULES }));
+    const before = result(await driver(session, "policy.get", { slot: "rules" }));
+    expect(before["policy_version"]).toBe(1);
+    expect(await driver(writer, "policy.set", { slot: "rules", auto_apply: [] })).toEqual({
       error: expect.objectContaining({
         code: "insufficient_scope",
         required_scope: "user_session",
@@ -844,7 +844,7 @@ export function contractSuite(
     });
     expect(
       await driver(session, "policy.set", {
-        slot: "ledger",
+        slot: "rules",
         auto_apply: [],
         rank: { user_stated: 3, agent_inferred: 2, miss: 1 },
       }),
@@ -853,27 +853,38 @@ export function contractSuite(
       await driver(
         session,
         "policy.set",
-        { slot: "ledger", auto_apply: [] },
+        { slot: "rules", auto_apply: [] },
         { idempotencyKey: "change-policy-1" },
       ),
     ).toEqual({
       error: expect.objectContaining({ code: "invalid_argument", param: "idempotency_key" }),
     });
     const changed = result(
-      await driver(session, "policy.set", { slot: "ledger", auto_apply: ["add_table"] }),
+      await driver(session, "policy.set", { slot: "rules", auto_apply: ["add_table"] }),
     );
     expect(changed).toMatchObject({
-      slot: "ledger",
+      slot: "rules",
       policy_version: (before["policy_version"] as number) + 1,
       auto_apply: ["add_table"],
     });
-    expect(result(await driver(session, "policy.get", { slot: "ledger" }))).toMatchObject({
+    expect(result(await driver(session, "policy.get", { slot: "rules" }))).toMatchObject({
       policy_version: changed["policy_version"],
       auto_apply: ["add_table"],
     });
-    // Back as it was.
-    result(
-      await driver(session, "policy.set", { slot: "ledger", auto_apply: before["auto_apply"] }),
-    );
+    // The same set as now: the policy as it is, its version unchanged.
+    expect(
+      result(await driver(session, "policy.set", { slot: "rules", auto_apply: ["add_table"] })),
+    ).toMatchObject({ policy_version: changed["policy_version"], auto_apply: ["add_table"] });
+    result(await driver(session, "slots.remove", { slot_id: created["slot_id"] }));
+  });
+
+  it("no credential, or one that is no token: unauthenticated", async () => {
+    const driver = call;
+    expect(await driver("", "catalog", {})).toEqual({
+      error: expect.objectContaining({ code: "unauthenticated", reason: "missing" }),
+    });
+    expect(await driver("not-a-token", "catalog", {})).toEqual({
+      error: expect.objectContaining({ code: "unauthenticated", reason: "invalid" }),
+    });
   });
 }

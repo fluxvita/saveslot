@@ -360,6 +360,22 @@ describe("administration", () => {
     });
   });
 
+  it("slots.setPolicy: PUT on the slot's policy route, the slot in the path, no idempotency key", async () => {
+    const SL = `sl_${"4".repeat(16)}`;
+    expect(
+      req(await sent(() => client.slots.setPolicy({ slot: SL, auto_apply: ["add_table"] }))),
+    ).toEqual({
+      method: "PUT",
+      url: `/v1/slots/${SL}/policy`,
+      task: undefined,
+      key: undefined,
+      body: { auto_apply: ["add_table"] },
+    });
+    expect(
+      req(await sent(() => client.slots.setPolicy({ slot: "home", auto_apply: [] }))),
+    ).toMatchObject({ method: "PUT", url: "/v1/slots/home/policy", body: { auto_apply: [] } });
+  });
+
   it("percent-encodes what goes in a path, in every call that puts something there", async () => {
     const x = "a/b?c#d %e·";
     const e = encodeURIComponent(x);

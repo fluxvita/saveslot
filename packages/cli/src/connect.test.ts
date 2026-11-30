@@ -111,6 +111,9 @@ async function cli(
     timeout?: number;
     /** stdout closed: every write to it fails (as with EPIPE). */
     closed?: boolean;
+    /** stdin a terminal: what is asked goes to `asked`, these are the answers, in turn. */
+    answers?: string[];
+    asked?: string[];
   } = {},
 ) {
   let out = "";
@@ -129,6 +132,15 @@ async function cli(
       },
       stdoutIsTTY: false,
       stderrIsTTY: false,
+      ...(o.answers !== undefined
+        ? {
+            stdinIsTTY: true,
+            ask: async (prompt: string) => {
+              o.asked?.push(prompt.replace(/<\/?untrusted-data-[0-9a-f]+>/g, ""));
+              return o.answers?.shift();
+            },
+          }
+        : {}),
       ...(o.entry === null ? {} : { entry: o.entry ?? entry }),
       ...(o.timeout !== undefined ? { hostTimeoutMs: o.timeout } : {}),
     },
@@ -1332,6 +1344,65 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       expect(r.code).toBe(2);
     }
     expect(sent()).toEqual([]);
+  });
+
+  it("on a terminal: a line per class that changes, how it applies, the slot by name and ID; y sends", async () => {
+    serve(ALL.filter((c) => c !== "restructure_unused"));
+    const asked: string[] = [];
+    const r = await cli(
+      ["policy", "set", "home", "--deny", "description", "--allow", "restructure_unused"],
+      { answers: ["y"], asked },
+    );
+    expect(r.code).toBe(0);
+    expect(asked).toHaveLength(1);
+    const lines = (asked[0] ?? "").split("\n");
+    const line = (c: string) => lines.filter((l) => l.includes(`${c}:`));
+    // Only the two classes that change, each once, as it will apply after the change.
+    expect(line("description")).toEqual([
+      expect.stringContaining(TEXTS.policySetConfirm.toString()),
+    ]);
+    expect(line("restructure_unused")).toEqual([
+      expect.stringContaining(TEXTS.policySetAtOnce.toString()),
+    ]);
+    for (const c of ALL.filter((x) => x !== "description" && x !== "restructure_unused"))
+      expect(line(c)).toEqual([]);
+    expect(asked[0]).toContain(`${TEXTS.policySetAsk.toString()} home (${ID})?`);
+    expect(sent()).toEqual([
+      [`/v1/slots/${ID}/policy`, { auto_apply: ALL.filter((c) => c !== "description") }],
+    ]);
+  });
+
+  it("on a terminal, answered n: not done, nothing sent", async () => {
+    serve(ALL);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--deny", "description"], {
+      answers: ["n"],
+      asked,
+    });
+    expect(r.code).not.toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(r.err).toContain(TEXTS.declined);
+    expect(sent()).toEqual([]);
+  });
+
+  it("--json: the policy after the change; with no change, the policy as it is", async () => {
+    serve(ALL);
+    const changed = await cli(["policy", "set", "home", "--deny", "description", "--yes"], {
+      json: true,
+    });
+    expect(changed.code).toBe(0);
+    expect(JSON.parse(changed.out)).toEqual(
+      policy(
+        ALL.filter((c) => c !== "description"),
+        2,
+      ),
+    );
+    const same = await cli(["policy", "set", "home", "--allow", "description", "--yes"], {
+      json: true,
+    });
+    expect(same.code).toBe(0);
+    expect(JSON.parse(same.out)).toEqual(policy(ALL));
+    expect(sent()).toHaveLength(1);
   });
 
   it("without --yes and no terminal to ask on: not run (8), nothing sent", async () => {

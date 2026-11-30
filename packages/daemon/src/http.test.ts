@@ -302,6 +302,49 @@ describe("HTTP's own", () => {
     ).toBe(200);
   });
 
+  it("PUT /v1/slots/{slot}/policy: the slot in the path only, auto_apply a list of distinct known classes", async () => {
+    const put = (body: unknown) =>
+      http({
+        method: "PUT",
+        path: "/v1/slots/ledger/policy",
+        token: session,
+        body: JSON.stringify(body),
+      });
+    const policyNow = async () =>
+      JSON.parse(
+        (await http({ method: "GET", path: "/v1/slots/ledger/policy", token: session })).body,
+      ) as { policy_version: number; auto_apply: string[] };
+    const before = await policyNow();
+    // The slot is the path's: one in the body too is refused, even the same one.
+    const twice = await put({ slot: "ledger", auto_apply: before.auto_apply });
+    expect([twice.status, err(twice)["code"], err(twice)["param"]]).toEqual([
+      400,
+      "invalid_argument",
+      "slot",
+    ]);
+    for (const body of [
+      {},
+      { auto_apply: "add_table" },
+      { auto_apply: ["add_column"] },
+      { auto_apply: ["add_table", "add_table"] },
+    ]) {
+      const r = await put(body);
+      expect([r.status, err(r)["code"], err(r)["param"]], JSON.stringify(body)).toEqual([
+        400,
+        "invalid_argument",
+        "auto_apply",
+      ]);
+    }
+    // The same set as now, in another order: no change, the version as it was.
+    const same = await put({ auto_apply: [...before.auto_apply].reverse() });
+    expect(same.status).toBe(200);
+    expect(JSON.parse(same.body)).toMatchObject({
+      policy_version: before.policy_version,
+      auto_apply: before.auto_apply,
+    });
+    expect(await policyNow()).toEqual(before);
+  });
+
   it("a table with its slot on the one-part route: refused, with the two-part route", async () => {
     const r = await http({ method: "GET", path: "/v1/tables/ledger.expenses", token: session });
     expect([r.status, err(r)]).toEqual([
