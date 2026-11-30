@@ -198,15 +198,15 @@ describe("metadata", () => {
     expect(protectedResourceMetadata(EXT, `${EXT}/mcp`, setup)).toMatchObject({
       resource_documentation: setup,
     });
-    expect(authorizationServerMetadata(EXT, { jwtBearer: false, setup })).toMatchObject({
-      service_documentation: setup,
-    });
+    expect(
+      authorizationServerMetadata(EXT, { jwtBearer: false, registration: true, setup }),
+    ).toMatchObject({ service_documentation: setup });
     expect(protectedResourceMetadata(EXT, `${EXT}/mcp`)).not.toHaveProperty(
       "resource_documentation",
     );
-    expect(authorizationServerMetadata(EXT, { jwtBearer: false })).not.toHaveProperty(
-      "service_documentation",
-    );
+    expect(
+      authorizationServerMetadata(EXT, { jwtBearer: false, registration: true }),
+    ).not.toHaveProperty("service_documentation");
   });
 
   it("only GET and HEAD", async () => {
