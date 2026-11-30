@@ -1235,6 +1235,32 @@ describe("a renamed warning (05 §4.3)", () => {
     expect(text).toContain("ledger.outlay was renamed to ledger.expenses");
     expect(text).toContain("expenses: memo was renamed to note");
     expect(text).not.toContain("a field was renamed");
+    // A fact, no instruction beside the names (05 §4.3).
+    expect(text).not.toContain("use the name it has now");
+  });
+
+  it("gives two renames of one former name, to different names, a note each", () => {
+    // Restricted SQL on one table: the table and one of its fields once both called `outlay`.
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [
+        { code: "renamed", from: "outlay", to: "expenses" },
+        { code: "renamed", from: "outlay", to: "spent" },
+      ],
+    } as R);
+    expect(text).toContain("outlay was renamed to expenses");
+    expect(text).toContain("outlay was renamed to spent");
+  });
+
+  it("without both names, says the code's sentence and no empty name", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [{ code: "renamed", from: "outlay" }],
+    } as R);
+    expect(text).toContain("Note (renamed): a former name was used");
+    expect(text).not.toContain("was renamed to");
   });
 
   it("gives a name that is not one inside the boundary", () => {
