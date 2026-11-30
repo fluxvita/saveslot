@@ -663,15 +663,34 @@ describe("with the external login configured: disable and enable an account by i
       backend: d.backend,
     });
     const run = (argv: string[]) => d.run(argv, { env: ext });
-    return { d, s, session, run };
+    return { d, s, session, run, platform, user: made.user };
   }
 
   it(
     "disabled: its credentials refused as account_disabled; again: no change; enabled: as they were",
     async () => {
-      const { s, session, run } = await signedIn("acct_alex");
+      const { s, session, run, platform, user } = await signedIn("acct_alex");
       try {
         expect((await slots(s, session)).status).toBe(200);
+        const issued = await send(s, {
+          method: "POST",
+          path: "/v1/connections",
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          body: JSON.stringify({ name: "notes host" }),
+        });
+        expect(issued.status).toBe(200);
+        const connection = String(JSON.parse(issued.body)["token"]);
+        expect((await slots(s, connection)).status).toBe(200);
+        // A refresh of the account's user session: what the token endpoint asks for.
+        const refresh = () => {
+          const now = new Date().toISOString();
+          return platform.issueUserSession(user, {
+            from: { refresh: { grantedAt: now } },
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            now,
+          });
+        };
+        expect(typeof (await refresh())).toBe("string");
         const off = await run(["user", "disable", "--subject", "acct_alex"]);
         expect(off.code).toBe(0);
         expect(off.out).toContain(`Disabled the account acct_alex of ${TEST_ISSUER}`);
@@ -680,12 +699,21 @@ describe("with the external login configured: disable and enable an account by i
         const refused = await slots(s, session);
         expect(refused.status).toBe(401);
         expect(refused.body).toContain("account_disabled");
+        const connectionRefused = await slots(s, connection);
+        expect(connectionRefused.status).toBe(401);
+        expect(connectionRefused.body).toContain("account_disabled");
+        await expect(refresh()).rejects.toMatchObject({
+          name: UserSessionError.name,
+          code: "account_inactive",
+        });
         // The issuer given as configured: the same account.
         const on = await run(["user", "enable", "--subject", "acct_alex", "--issuer", TEST_ISSUER]);
         expect(on.code).toBe(0);
         expect(on.out).toContain("authenticate again");
         expect((await run(["user", "enable", "--subject", "acct_alex"])).code).toBe(0);
         expect((await slots(s, session)).status).toBe(200);
+        expect((await slots(s, connection)).status).toBe(200);
+        expect(typeof (await refresh())).toBe("string");
       } finally {
         await s.close();
       }
