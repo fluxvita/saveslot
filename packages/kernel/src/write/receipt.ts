@@ -68,9 +68,11 @@ function valueIn(v: FieldValue): ValueOut {
   return valueOut(JSON.parse(canonicalize(v as never)) as FieldValue);
 }
 
+import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
+import { namedAsWritten } from "./named-as-written.ts";
 import { tableShape } from "./plan.ts";
 import { eventsAt, rowEvents } from "./reads.ts";
 import { decodeRecords, type StoredEvent } from "./record.ts";
@@ -815,8 +817,14 @@ export async function readReceipt(
       : head?.["request"]
   ) as { sv: number; op_count: number } | undefined;
   if (head === undefined || request === undefined) return undefined;
+  // A replay is the receipt as it was (04-contract §14 «重放返回什么»): read in the definition in
+  // effect at its operation, named by its request's version, as the first one was, though a switch
+  // since rebuilt a table (05-time «返回契约»).
+  const compiled = o.replayed
+    ? await asAtOperation(tx, o.compiled.slot, op, request.sv, o.compiled)
+    : o.compiled;
   const tableOf = (id: string) =>
-    o.compiled.tables.find((t) => t.id === id && t.kind === "base") as CompiledBaseTable;
+    compiled.tables.find((t) => t.id === id && t.kind === "base") as CompiledBaseTable;
   const itemEvents = events.filter(
     (e) => e.header.type === "item.created" || e.header.type === "item.merged",
   );
@@ -925,11 +933,11 @@ export async function readReceipt(
     /** How the receipt writes field names, intervals and actors (as the pending details do). */
     const naming: Naming<Actor> = {
       table: (id) => {
-        const t = o.compiled.tables.find((x) => x.id === id);
+        const t = compiled.tables.find((x) => x.id === id);
         return t === undefined ? undefined : qualifiedTable(o.slotName, t as CompiledBaseTable);
       },
       fieldOf: (tid, fid) =>
-        (o.compiled.tables.find((x) => x.id === tid) as CompiledBaseTable | undefined)?.fields.find(
+        (compiled.tables.find((x) => x.id === tid) as CompiledBaseTable | undefined)?.fields.find(
           (f) => f.id === fid,
         )?.name ?? fid,
       field: name,
@@ -1372,4 +1380,24 @@ export async function externalKeyOf(
       valueIn(values[k] ?? null),
     ]),
   );
+}
+
+/**
+ * The definition a write's first receipt was read in: the one in effect at operation `op`, named by
+ * version `sv` (./named-as-written.ts); `fallback` when the slot's versions do not have them.
+ */
+async function asAtOperation(
+  tx: ReadTx,
+  slot: unknown,
+  op: OpNumber,
+  sv: number,
+  fallback: CompiledSchema,
+): Promise<CompiledSchema> {
+  if (typeof slot !== "string") return fallback;
+  const versions = await slotVersions(tx, slot);
+  if (versions.length === 0) return fallback;
+  const atOp = versions.find((v) => v.sv === versionAt(versions, op as never))?.compiled;
+  if (atOp === undefined) return fallback;
+  const then = versions.find((v) => v.sv === sv)?.compiled ?? atOp;
+  return namedAsWritten(atOp, { ...then, name: atOp.name });
 }
