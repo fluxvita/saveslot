@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write # the tags
-      id-token: write # provenance
+      id-token: write # npm trusted publishing (OIDC), and provenance
     outputs:
       published: ${{ steps.publish.outcome == 'success' }}
       sha: ${{ steps.sha.outputs.sha }}
@@ -64,32 +64,31 @@ jobs:
         with:
           node-version: 24.22.3
           cache: pnpm
-          registry-url: https://registry.npmjs.org
       - if: steps.due.outputs.publish == 'true'
         run: |
           pnpm install --frozen-lockfile
           pnpm build
           pnpm smoke:install
+      # npm trusted publishing: `changeset publish` runs `pnpm publish` for each package, and pnpm
+      # trades the job's OIDC token for a short-lived npm token of that package (pnpm 12.12.1 or
+      # later). No npm token is stored or configured: `setup-node` has no `registry-url`, which would
+      # write one in `.npmrc`. Provenance comes with it, the repository being public.
       - id: publish
         if: steps.due.outputs.publish == 'true'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: "true"
         run: pnpm changeset publish
       - if: steps.due.outputs.publish == 'true'
         run: |
           git tag "v$(node -p 'require("./packages/saveslot/package.json").version')"
           git push origin --tags
       # `next` follows a release: `changeset publish` moves `latest` only, so `next` would stay on
-      # the last prerelease and `@next` would be older than `@latest` (RELEASING.md).
+      # the last prerelease and `@next` would be older than `@latest` (RELEASING.md). `pnpm dist-tag`
+      # authenticates through OIDC as the publish does (pnpm 12.12.1 or later).
       - if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           version="$(node -p 'require("./packages/saveslot/package.json").version')"
           for f in packages/*/package.json; do
             name="$(node -p 'const p = require("./" + process.argv[1]); p.private ? "" : p.name' "$f")"
-            if [ -n "$name" ]; then npm dist-tag add "${name}@${version}" next; fi
+            if [ -n "$name" ]; then pnpm dist-tag add "${name}@${version}" next; fi
           done
       # The GitHub Release of the tag, its notes gathered from the published packages' changelogs:
       # each entry once, without the lines that only bump a dependency.
