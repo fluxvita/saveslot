@@ -831,4 +831,49 @@ export function contractSuite(
       error: expect.objectContaining({ code: "unauthenticated", reason: "invalid" }),
     });
   });
+
+  it("policy.set: the user session changes auto_apply; a connection, another policy key or an idempotency key refused", async () => {
+    const { session } = get();
+    const driver = call;
+    const before = result(await driver(session, "policy.get", { slot: "ledger" }));
+    expect(await driver(writer, "policy.set", { slot: "ledger", auto_apply: [] })).toEqual({
+      error: expect.objectContaining({
+        code: "insufficient_scope",
+        required_scope: "user_session",
+      }),
+    });
+    expect(
+      await driver(session, "policy.set", {
+        slot: "ledger",
+        auto_apply: [],
+        rank: { user_stated: 3, agent_inferred: 2, miss: 1 },
+      }),
+    ).toEqual({ error: expect.objectContaining({ code: "not_in_this_version", param: "rank" }) });
+    expect(
+      await driver(
+        session,
+        "policy.set",
+        { slot: "ledger", auto_apply: [] },
+        { idempotencyKey: "change-policy-1" },
+      ),
+    ).toEqual({
+      error: expect.objectContaining({ code: "invalid_argument", param: "idempotency_key" }),
+    });
+    const changed = result(
+      await driver(session, "policy.set", { slot: "ledger", auto_apply: ["add_table"] }),
+    );
+    expect(changed).toMatchObject({
+      slot: "ledger",
+      policy_version: (before["policy_version"] as number) + 1,
+      auto_apply: ["add_table"],
+    });
+    expect(result(await driver(session, "policy.get", { slot: "ledger" }))).toMatchObject({
+      policy_version: changed["policy_version"],
+      auto_apply: ["add_table"],
+    });
+    // Back as it was.
+    result(
+      await driver(session, "policy.set", { slot: "ledger", auto_apply: before["auto_apply"] }),
+    );
+  });
 }
