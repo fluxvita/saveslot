@@ -307,6 +307,8 @@ async function crossesRebuild(
     const t = v.compiled.tables.find((x) => x.id === table);
     const phys = t?.kind === "base" ? t.physical.table : undefined;
     if (prev !== undefined && phys !== undefined && phys !== prev) {
+      // By `row_id` alone, not by table: a row or entity ID is unique across tables, so the
+      // sources of `id` are this table's.
       const r = await tx.query<{ n: unknown }>(
         "SELECT 1 AS n FROM base_sources WHERE row_id = $1 AND event_seq < $2 LIMIT 1",
         [id, v.switchedSeq],
