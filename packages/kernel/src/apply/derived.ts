@@ -2,7 +2,11 @@
 // «派生的来源追踪»), and the physical table of a derived table (02-architecture §8).
 //
 // A derived write is applied by recomputing its partition from the current base data with the rule
-// of `rule_version`, never by copying values from the event:
+// of `rule_version`, never by copying values from the event. A live write has just recomputed the
+// partition on this same state to write the event (derive's refresh); apply takes that result when
+// it is of the event's table, rule version and key (applyEvents's `recomputed`), and recomputes
+// otherwise, and always in a replay. Tests recompute it all the same and stop when the two differ
+// (setRecheckRecomputed). Then:
 //
 // - the partition's key is the event's `key` block when the write registers the partition, else
 //   the key the partition was registered with;

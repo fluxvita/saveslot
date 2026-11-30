@@ -49,6 +49,7 @@ import {
   derivedRowsQuery,
   evaluateRule,
   evaluating,
+  type RecomputedPartition,
   rowChecksum,
   type StoredDerivedRow,
 } from "../rules/index.ts";
@@ -100,6 +101,11 @@ export interface DerivedWritesInput {
   readonly newPartitionId: () => PartitionId;
   /** The `seq` of the last event before these derived writes (09 `write.derived` `read_pos`). */
   readonly readPos: Seq;
+  /**
+   * When given, filled with each returned write's partition as recomputed here, by partition ID:
+   * apply of those `write.derived` events, on the same state, can take it instead of recomputing.
+   */
+  readonly recomputed?: Map<PartitionId, RecomputedPartition>;
 }
 
 const keyText = (values: readonly FieldValue[]) => canonicalize(values as unknown as JcsValue);
@@ -307,6 +313,19 @@ async function refreshTable(
         // Only the fields whose value differs: a field that was null stays null.
         .filter((x) => !sameValue(x.before, x.after)),
     });
+  }
+  if (input.recomputed !== undefined) {
+    for (const w of writes) {
+      const key = keyText(w.groupKey);
+      const c = computed.get(key);
+      input.recomputed.set(w.target.partition, {
+        table: t.id,
+        rule: t.rule.id,
+        ruleVersion: t.rule.version,
+        key,
+        rows: w.target.emptied || c === undefined ? [] : [{ key: c.key, values: c.values }],
+      });
+    }
   }
   // Within a rule, by partition ID (09 §4.2 step 6).
   return writes.sort((a, b) =>

@@ -73,6 +73,20 @@ export interface DerivedRow {
   readonly key: readonly FieldValue[];
 }
 
+/**
+ * A partition a live write recomputed before appending its `write.derived` (derive's refresh), for
+ * apply of that event to take instead of recomputing it again on the same state: the derived
+ * table, the rule and its version it was computed with, the group key as JCS, and its rows (none
+ * when emptied, else one).
+ */
+export interface RecomputedPartition {
+  readonly table: string;
+  readonly rule: string;
+  readonly ruleVersion: number;
+  readonly key: string;
+  readonly rows: readonly DerivedRow[];
+}
+
 export interface RuleEvaluation {
   readonly table: TableId;
   /** Every partition of the rule on the current base data. */
