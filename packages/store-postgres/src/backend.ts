@@ -655,12 +655,16 @@ export type ResidueMode =
   | "in_place"
   | { readonly rebuild: true; readonly missing: readonly ResidueGrant[] };
 
-/** The role's grants and the instance's `wal_recycle`, as `ResidueMode`. A superuser has every grant. */
+/**
+ * The role's grants and the instance's `wal_recycle`, as `ResidueMode`. A superuser has every grant.
+ * A role's grant counts only where its privileges are in effect without `SET ROLE` (`usage`): not
+ * for a NOINHERIT role, nor one granted `WITH INHERIT FALSE`.
+ */
 async function residueModeOf(conn: Connection): Promise<ResidueMode> {
   const member = (role: string) =>
     `(SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
        OR (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}')
-           AND pg_has_role(current_user, '${role}', 'member'))`;
+           AND pg_has_role(current_user, '${role}', 'usage'))`;
   const r = (
     await conn.run(
       `SELECT ${member("pg_maintain")} AS pg_maintain, ${member("pg_checkpoint")} AS pg_checkpoint,
@@ -774,11 +778,11 @@ export class PostgresTenantStore implements TenantStore {
     for (const t of names)
       await this.#purgeStep("rewrite", `VACUUM FULL public."${t.replaceAll('"', '""')}"`);
     await this.#purgeStep("analyze", "ANALYZE");
-    const until = Date.now() + this.#purgeSnapshotWaitMs;
+    const until = performance.now() + this.#purgeSnapshotWaitMs;
     for (;;) {
       const r = await this.#purgeStep("wait_snapshots", SNAPSHOT_HELD_SQL, []);
       if (r.result.rows[0]?.["held"] !== true) break;
-      if (Date.now() >= until) return { ok: false, why: "snapshot_timeout" };
+      if (performance.now() >= until) return { ok: false, why: "snapshot_timeout" };
       await new Promise((f) => setTimeout(f, SNAPSHOT_POLL_MS));
     }
     await this.#purgeStep("rewrite_statistics", "VACUUM FULL pg_statistic");
@@ -805,7 +809,12 @@ export class PostgresTenantStore implements TenantStore {
       try {
         if (params !== undefined) return { result: await this.#conn.run(sql, params), notices: [] };
         const r = await this.#conn.runWithNotices(sql);
-        const skipped = r.notices.find((n) => /^skipping "/.test(n));
+        // A relation the role may not vacuum or analyze is skipped with a warning, not refused:
+        // `permission denied to vacuum "…", skipping it` (and `analyze`) on PostgreSQL 18, and
+        // `skipping "…"` before it.
+        const skipped = r.notices.find((n) =>
+          /^(?:permission denied to (?:vacuum|analyze) "|skipping ")/.test(n),
+        );
         if (skipped !== undefined) {
           throw new PurgePermissionError(
             `the role may not run the residue clean-up's ${step}: ${skipped}`,
