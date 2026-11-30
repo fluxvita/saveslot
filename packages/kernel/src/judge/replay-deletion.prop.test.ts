@@ -2031,3 +2031,203 @@ describe("the item layer's coverage", () => {
     );
   });
 });
+
+/** The take_candidate counterexample below (seed -192474642 of the reverts property), as built. */
+function counterexample(): { ops: Op[]; decisions: Decision[] } {
+  const span = (from: string, to: string | null) => ({
+    from: { mode: "given", value: from },
+    to: to === null ? { mode: "open" } : { mode: "given", value: to },
+  });
+  const write = (
+    op: number,
+    seen: number,
+    valid: unknown,
+    value: string,
+    source: string,
+    o: { explicit?: boolean; ack?: boolean } = {},
+  ) => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    valid,
+    fields: {
+      f2: {
+        value,
+        sources: [source],
+        ...(o.explicit !== undefined ? { explicit: o.explicit } : {}),
+      },
+    },
+    ...(o.ack !== false ? { acknowledge: ["overwrite"] } : {}),
+  });
+  const ops = [
+    write(10, 0, span("2026-10-01", null), "1", "S1"),
+    write(20, 10, span("2026-10-01", "2026-11-01"), "1", "S1", { explicit: false }),
+    {
+      kind: "revoke",
+      op: 30,
+      event: 31,
+      seen: 20,
+      valid: span("2026-11-01", "2026-11-03"),
+      validSources: ["S1"],
+    },
+    write(40, 30, span("2026-11-05", "2026-11-07"), "2", "S1", { explicit: false, ack: false }),
+    write(50, 40, span("2026-10-01", "2026-11-03"), "1", "S2", { explicit: false }),
+    write(60, 20, span("2026-11-01", null), "1", "S4", { explicit: true }),
+    write(70, 60, span("2026-11-01", null), "1", "S3", { explicit: false }),
+    write(80, 70, span("2026-11-01", "2026-11-03"), "1", "S2", { explicit: false }),
+    {
+      kind: "revoke",
+      op: 90,
+      event: 91,
+      seen: 80,
+      valid: span("2026-11-01", "2026-11-03"),
+      validSources: ["S1"],
+    },
+  ] as Op[];
+  const decisions: Decision[] = [{ after: 35456585, pick: 0, kind: "take", flag: 0, focus: false }];
+  return { ops, decisions };
+}
+
+describe("a take_candidate's landing does not depend on which deletion's blocks are latest (a property counterexample)", () => {
+  // State table, seed -192474642 of the reverts property. #61 writes f2 = 1 from 11-01 on (S4), a
+  // candidate against #41 (2 on [11-05, 11-07)) and the revoke #31; #64 takes it. Deleting S2 (#51,
+  // #81) alone, #64 lands on [11-05, 11-07). Deleting S2, then S1, then cancelling the deletion of
+  // S1 must leave the same (03-deletion «推论», 撤回还原, 顺序无关); the replay of that cancellation
+  // reads #61's interval from the block the deletion of S2 restated, and #64 landed on
+  // [11-03, 11-07) instead.
+
+  it("the deletion of S2 alone, and both with the second cancelled, leave what the reference evaluator gives", () => {
+    const { ops, decisions } = counterexample();
+    compare(STATE, true, ops, decisions, ["S2", "S1"]);
+  });
+
+  it("S2 and S1 deleted, the deletion of S1 cancelled: the state of S2 deleted alone", () => {
+    const { ops, decisions } = counterexample();
+    const { table, steps } = judged(STATE, ops, decisions);
+    const kept = steps.map((x) => x.op);
+    const records = steps.map((x) => x.judgement.record);
+    const s2 = deletedContributions(kept, new Set(["S2"]), true);
+    const s1 = deletedContributions(kept, new Set(["S1"]), true);
+    const gone = deletedContributions(kept, new Set(["S2", "S1"]), true);
+    const alone = replayDeletion(table, records, s2);
+    const afterS2 = overlay(givenByRecords(records), alone.restated, s2, records);
+    const then = replayDeletion(table, records, gone, [], afterS2);
+    const given = itemsByRecords(new RowState(table, records));
+    const one = deletionResult(table, records, s2, new Set(), given, () => []);
+    const two = deletionResult(table, records, gone, s2, advance(given, one.items), () => []);
+    const fromS1 = new Set(
+      then.restated
+        .filter((r) => r.status !== "dropped")
+        .map((r) => `${r.item.event}/${r.item.target}/${r.item.k}`),
+    );
+    const cancelled = cancellationResult(
+      table,
+      records,
+      s2,
+      s1,
+      advance(advance(given, one.items), two.items),
+      afterS2,
+      fromS1,
+      () => [],
+      NO_GRACE,
+    );
+    expect(itemKeys(cancelled.replay.state.items, () => false)).toEqual(
+      itemKeys(alone.state.items, () => false),
+    );
+    expect(view(cancelled.replay.state)).toEqual(view(alone.state));
+  });
+});
+
+describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
+  // An item's interval is read from its write-time block while its ends are still given in the
+  // replay; only an end lost makes it read from the block last given (03-deletion «回掉的权威定义»:
+  // the interval last given is for numbering). So where no end is lost, the state of a replay does
+  // not depend on which blocks were last given: here those an earlier deletion of another source
+  // restated. Where an end is lost it may (both the kernel and the reference evaluator read the
+  // block last given then); the property does not cover that.
+  it("with no end lost, the replay's state is the same whatever blocks were last given", () => {
+    // Hits: a deletion restated something, so the blocks last given differ.
+    const hits = new Hits(0.05);
+    // Samples where a threshold by the deps would read another block than this one does: how
+    // often the random samples reach what the fixed cases above hold (logged, not required).
+    let samples = 0;
+    let sensitive = 0;
+    fc.assert(
+      fc.property(
+        scenario(isState).map((x) => ({ ops: x.ops, decisions: x.decisions })),
+        fc.nat(),
+        fc.nat(),
+        hits.track(
+          ({ ops, decisions }: { ops: Op[]; decisions: Decision[] }, p: number, q: number) => {
+            const { table, steps } = judged(schema, ops, decisions);
+            const kept = steps.map((x) => x.op);
+            const cited = [...new Set(kept.flatMap(sourcesOf))].sort();
+            fc.pre(cited.length >= 2);
+            const a = cited[p % cited.length] as string;
+            const b = cited[q % cited.length] as string;
+            fc.pre(a !== b);
+            const records = steps.map((x) => x.judgement.record);
+            const first = deletedContributions(kept, new Set([a]), isState);
+            const other = deletedContributions(kept, new Set([b]), isState);
+            // The blocks last given: as written; after this deletion's own replay (a cancellation
+            // of another deletion confirmed after it leaves those); after another deletion's.
+            const probe = {
+              readLastGiven: new Set<string>(),
+              depsDeletedEndsKept: new Set<string>(),
+            };
+            const none = new Set<string>();
+            const replay = (latest?: ReturnType<typeof givenByRecords>) =>
+              replayDeletion(table, records, first, [], latest, none, none, undefined, probe);
+            let plain: ReturnType<typeof replayDeletion>;
+            let shifted: ReturnType<typeof replayDeletion>[];
+            let restatedElsewhere: boolean;
+            let latests: ReturnType<typeof givenByRecords>[] = [];
+            try {
+              plain = replay();
+              const byOther = replayDeletion(table, records, other);
+              latests = [
+                overlay(givenByRecords(records), plain.restated, first, records),
+                overlay(givenByRecords(records), byOther.restated, other, records),
+              ];
+              shifted = latests.map((l) => replay(l));
+              restatedElsewhere = plain.restated.length > 0 || byOther.restated.length > 0;
+            } catch (e) {
+              if (refusedShape(e)) return;
+              throw e;
+            }
+            fc.pre(probe.readLastGiven.size === 0);
+            if (restatedElsewhere) hits.hit();
+            // Where a threshold by the deps would read the block last given, and that block
+            // differs between the blocks given: what a change of the threshold would show.
+            const lastOf = (l: ReturnType<typeof givenByRecords>, k: string) =>
+              JSON.stringify(l.get(k) ?? []);
+            if (
+              [...probe.depsDeletedEndsKept].some((k) =>
+                latests.some((l) => lastOf(l, k) !== lastOf(givenByRecords(records), k)),
+              )
+            )
+              sensitive++;
+            samples++;
+            const names = [
+              ...new Set([plain, ...shifted].flatMap((r) => Object.keys(view(r.state).fields))),
+            ];
+            const of = (r: ReturnType<typeof replayDeletion>) => ({
+              items: itemKeys(r.state.items, () => false),
+              fields: timelines(view(r.state).fields as never, names),
+            });
+            for (const r of shifted) expect(of(r)).toEqual(of(plain));
+          },
+        ),
+      ),
+      {
+        ...REPLAY,
+        // The counterexample, on the state table: random samples seldom reach its shape (an end
+        // resting on a deleted write, not lost, under a take_candidate); S2 deleted, S1 the other.
+        examples: schema === STATE ? [[counterexample(), 1, 0]] : [],
+      },
+    );
+    console.log(schema.kind, "blocks last given", JSON.stringify({ samples, sensitive }));
+    hits.check();
+  });
+});
