@@ -25,11 +25,17 @@
 // each directory is given a database of its own. No test file knows; what a test asks of PGlite
 // itself (its lock, its owner file, its worker, its durability) it does not get, and such tests are
 // left out of a run on PostgreSQL by name, each with its reason (scripts/test-postgres.ts).
+//
+// Loading this file turns on the kernel's recheck of derived partitions (setRecheckRecomputed):
+// apply of a live write's `write.derived` recomputes the partition the write's derived step gave it
+// and stops as inconsistent when the two differ, so every test writing through the pipeline in this
+// process checks the one against the other. SAVESLOT_TEST_DERIVED_RECHECK=off turns it off, to time
+// the product's path.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import type { TenantRef } from "@fluxvita/saveslot-kernel";
+import { setRecheckRecomputed, type TenantRef } from "@fluxvita/saveslot-kernel";
 import {
   type Durability,
   PgliteBackend,
@@ -77,6 +83,18 @@ function analyzeFromEnv(): "stale" | "always" {
 
 /** When the stores tests open on PGlite gather statistics. */
 export const TEST_ANALYZE = analyzeFromEnv();
+
+/** Whether apply rechecks the derived partitions a live write gives it: "on" (default) or "off". */
+function derivedRecheckFromEnv(): boolean {
+  const v = process.env["SAVESLOT_TEST_DERIVED_RECHECK"];
+  if (v === undefined || v === "" || v === "on") return true;
+  if (v === "off") return false;
+  throw new Error(`SAVESLOT_TEST_DERIVED_RECHECK must be "on" or "off", not "${v}"`);
+}
+
+/** Whether apply rechecks a live write's derived partitions in this process. */
+export const TEST_DERIVED_RECHECK = derivedRecheckFromEnv();
+setRecheckRecomputed(TEST_DERIVED_RECHECK);
 
 export type TestBackendKind = "pglite" | "postgres";
 
