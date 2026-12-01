@@ -107,17 +107,18 @@ describe("the 401 on HTTP and on /mcp in the server mode", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  // /mcp names the metadata under its own path, whose `resource` is the MCP endpoint's address.
   it.each([
-    ["/v1/log/end", "GET"],
-    ["/mcp", "POST"],
-  ])("%s: the metadata's URL, missing or not good", async (path, method) => {
+    ["/v1/log/end", "GET", META],
+    ["/mcp", "POST", `${META}/mcp`],
+  ])("%s: the metadata's URL, missing or not good", async (path, method, metadata) => {
     expect(await call(path, method)).toEqual({
       status: 401,
-      challenge: `Bearer resource_metadata="${META}"`,
+      challenge: `Bearer resource_metadata="${metadata}"`,
     });
     expect(await call(path, method, "old")).toEqual({
       status: 401,
-      challenge: `Bearer error="invalid_token", resource_metadata="${META}"`,
+      challenge: `Bearer error="invalid_token", resource_metadata="${metadata}"`,
     });
   });
 });

@@ -1050,10 +1050,14 @@ describe("runServer: remote MCP, end to end", () => {
       expect(first.status).toBe(401);
       const challenge = first.headers.get("www-authenticate") as string;
       const prmUrl = /resource_metadata="([^"]+)"/.exec(challenge)?.[1] as string;
-      expect(prmUrl).toBe(`${PUBLIC}/.well-known/oauth-protected-resource`);
+      // The MCP endpoint's own metadata: its `resource` is the address the host was given, path
+      // and all, as a host that compares them checks (RFC 9728 §3.3).
+      expect(prmUrl).toBe(`${PUBLIC}/.well-known/oauth-protected-resource/mcp`);
       const prm = (await (await fetch(local(prmUrl))).json()) as {
+        resource: string;
         authorization_servers: string[];
       };
+      expect(prm.resource).toBe(`${PUBLIC}/mcp`);
       const issuer = prm.authorization_servers[0] as string;
       const asm = (await (
         await fetch(local(`${issuer}/.well-known/oauth-authorization-server`))
@@ -1066,7 +1070,7 @@ describe("runServer: remote MCP, end to end", () => {
         code_challenge: CHALLENGE,
         code_challenge_method: "S256",
         scope: "saveslot.read saveslot.write saveslot.schema",
-        resource: `${PUBLIC}/mcp`,
+        resource: prm.resource,
         state: "st-e2e",
       }).toString();
       const pageUrl = `${local(asm.authorization_endpoint)}?${q}`;
@@ -1219,7 +1223,7 @@ describe("runServer: remote MCP, end to end", () => {
       expect(challenge).toMatch(/^Bearer /);
       expect(challenge).toContain('error="invalid_token"');
       expect(challenge).toContain(
-        `resource_metadata="${PUBLIC}/.well-known/oauth-protected-resource"`,
+        `resource_metadata="${PUBLIC}/.well-known/oauth-protected-resource/mcp"`,
       );
     },
     T,
