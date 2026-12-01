@@ -17,6 +17,7 @@ import {
   CursorKeys,
   type DiscardDatabase,
   databaseOf,
+  HOLD_KEEPALIVE,
   initControlPlane,
   initExternalLogin,
   initLocalAccounts,
@@ -2664,6 +2665,51 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server lock, shared
       }
       // Past the lock, the flow is reached: the tenant is not in the directory.
       expect((await restore()).code).toBe(4);
+    },
+    T,
+  );
+
+  it(
+    "the lock's connection keeps alive over TCP once it has the lock",
+    async () => {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      // Each statement written on the control database's connection, in order.
+      const sql: string[] = [];
+      const recording: ControlDatabase = {
+        ...c.db,
+        write: (fn) =>
+          c.db.write((tx) =>
+            fn(
+              new Proxy(tx, {
+                get(t, k) {
+                  if (k === "query") {
+                    return (text: string, params?: unknown[]) => {
+                      sql.push(text);
+                      return t.query(text, params as never);
+                    };
+                  }
+                  const v = Reflect.get(t, k, t);
+                  return typeof v === "function" ? v.bind(t) : v;
+                },
+              }),
+            ),
+          ),
+      };
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => recording,
+        backend: tenants().backend,
+      });
+      try {
+        const lock = sql.findIndex((q) => q.includes("pg_try_advisory_lock"));
+        expect(lock).toBeGreaterThanOrEqual(0);
+        expect(sql.slice(lock + 1, lock + 1 + HOLD_KEEPALIVE.length)).toEqual([...HOLD_KEEPALIVE]);
+      } finally {
+        await s.close();
+      }
     },
     T,
   );

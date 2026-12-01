@@ -70,6 +70,7 @@ import {
   type DiscardDatabase,
   type FingerprintDifference,
   fingerprintOf,
+  HOLD_KEEPALIVE,
   importServerRequest,
   LOGIN_FORM_PURPOSE,
   type OAuthDeps,
@@ -379,6 +380,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         "the server lock is held alone: a restore, an upgrade, or another server starting",
       );
     }
+    // The lock lives on this connection: a host that crashes or loses the network is found gone,
+    // and its shared hold released, within about a minute rather than the default two hours, so
+    // that a restore is not held back that long (02-architecture §9). Best effort, each its own.
+    for (const sql of HOLD_KEEPALIVE) await db.write((tx) => tx.query(sql)).catch(() => {});
     // Each step of an upgrade in the server's log (06-cli §4.1 `server start`); only alone.
     if (alone)
       await upgradeControlPlane(db, (e: ControlUpgradeEvent) => {
