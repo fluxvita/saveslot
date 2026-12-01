@@ -46,6 +46,7 @@ import {
   tokenHash,
 } from "@fluxvita/saveslot-service";
 import { HANDHELD_IMAGE } from "./handheld.ts";
+import { type KnownApps, knownApp } from "./known-apps.ts";
 import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
 
 /** The authorization page's path. */
@@ -62,6 +63,8 @@ export interface ConsentContext {
   /** The source address of a request (behind trusted proxies). */
   readonly remote: (req: IncomingMessage) => string;
   readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /** The apps the deployment knows (`SAVESLOT_KNOWN_APPS`); none when not given. */
+  readonly knownApps?: KnownApps;
 }
 
 /** The cookies of a request, by name; the first of a name wins. */
@@ -180,6 +183,8 @@ h1{margin:0 36px 0 0;font-size:26px;font-weight:600;line-height:1.25;letter-spac
 p{margin:0}
 .sub{font-size:15px;color:#5b5d65;overflow-wrap:anywhere}
 .sub strong{color:#161a2b;font-weight:600}
+.app{display:flex;align-items:center;gap:12px}
+.app img{flex:none;width:32px;height:32px;border-radius:8px}
 .fine{font-size:13px;line-height:1.55;color:#6b6b72;overflow-wrap:anywhere}
 .note{padding:12px 16px;border-radius:10px;background:#f6f4f0;font-size:14px}
 .note.bad{background:#fbe0dd}
@@ -423,8 +428,15 @@ async function consentPage(
   const r = s.request;
   const action = `${OAUTH_AUTHORIZE}?${escapeHtml(s.query)}`;
   const parts: string[] = [`<h1>${escapeHtml(t.title)}</h1>`];
+  const known = knownApp(ctx.knownApps, r.client, r.redirectUri);
   if (r.client.builtIn) {
     parts.push(`<p class="sub">${escapeHtml(t.cliAsks)}</p>`);
+  } else if (known !== undefined) {
+    // An app on the deployment's list, by a host the page vouches for (05 §15 «认得出的应用»): its
+    // name and icon from the list, not what the client says about itself.
+    parts.push(
+      `<p class="sub app"><img src="${escapeHtml(known.icon)}" alt="" width="32" height="32"><span>${t.knownAsks(`<strong>${escapeHtml(known.name)}</strong>`)}</span></p>`,
+    );
   } else if (r.client.dynamic) {
     parts.push(`<p class="sub">${dynamicAsks(t, r.client.name, r.redirectUri)}</p>`);
     parts.push(`<p class="note">${escapeHtml(t.dynamicNote)}</p>`);
@@ -566,7 +578,15 @@ export async function handleAuthorize(
       query,
       userName: who.name,
       session: who.session,
-      ...(r.client.builtIn ? {} : { name: await freeName(ctx, tenant.id, r.client.name) }),
+      ...(r.client.builtIn
+        ? {}
+        : {
+            name: await freeName(
+              ctx,
+              tenant.id,
+              knownApp(ctx.knownApps, r.client, r.redirectUri)?.name ?? r.client.name,
+            ),
+          }),
     });
   }
 
@@ -590,7 +610,15 @@ export async function handleAuthorize(
       query,
       userName: who.name,
       session: who.session,
-      ...(r.client.builtIn ? {} : { name: await freeName(ctx, tenant.id, r.client.name) }),
+      ...(r.client.builtIn
+        ? {}
+        : {
+            name: await freeName(
+              ctx,
+              tenant.id,
+              knownApp(ctx.knownApps, r.client, r.redirectUri)?.name ?? r.client.name,
+            ),
+          }),
       problem: t.errors.formAgain,
       status: 400,
     });
