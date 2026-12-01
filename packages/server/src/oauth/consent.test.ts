@@ -435,6 +435,8 @@ describe("the answer", () => {
       const r = await post(q, "s-user", allow(a.token));
       const html = await r.clone().text();
       expect(html).not.toContain("<c>");
+      expect(html).toContain('<span class="screen" aria-hidden="true">OK</span>');
+      expect(html).toContain('<span class="host">client.example</span>');
       const to = await wayBack(r);
       expect(`${to.origin}${to.pathname}`).toBe(REDIRECT);
       expect(to.searchParams.get("state")).toBe(state);
@@ -583,6 +585,11 @@ describe("the answer", () => {
       const q = query();
       const a = await shown(await get(q, "s-user"));
       const r = await post(q, "s-user", `form_token=${encodeURIComponent(a.token)}&decision=deny`);
+      const html = await r.clone().text();
+      expect(html).not.toContain('class="screen"');
+      expect(html).toContain('class="handoff denied"');
+      expect(html).toContain("Access denied");
+      expect(html).toContain('<span class="host">client.example</span>');
       const to = await wayBack(r);
       expect(Object.fromEntries(to.searchParams)).toEqual({
         error: "access_denied",

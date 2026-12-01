@@ -43,6 +43,7 @@ export interface OAuthTexts {
   readonly allowingCli: string;
   /** The page that, once the form is answered, takes the browser back to the app; and its link. */
   readonly handOff: string;
+  readonly handOffDenied: string;
   readonly handOffLink: string;
   readonly deny: string;
   readonly errorTitle: string;
@@ -113,6 +114,7 @@ const EN: OAuthTexts = {
   allowing: "Authorizing…",
   allowingCli: "Signing in…",
   handOff: "Returning to the app…",
+  handOffDenied: "Access denied",
   handOffLink: "Continue",
   deny: "Deny",
   errorTitle: "This request can't be used",
@@ -184,6 +186,7 @@ const ZH: OAuthTexts = {
   allowing: "正在授权…",
   allowingCli: "正在登录…",
   handOff: "正在回到应用…",
+  handOffDenied: "已拒绝授权",
   handOffLink: "继续",
   deny: "拒绝",
   errorTitle: "这个请求无法使用",
