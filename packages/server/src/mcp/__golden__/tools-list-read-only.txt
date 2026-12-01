@@ -47,6 +47,7 @@
     "annotations": {
       "title": "Browse slots and tables",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
@@ -187,6 +188,7 @@
     "annotations": {
       "title": "Read records",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
@@ -236,6 +238,7 @@
     "annotations": {
       "title": "Run a read-only SQL query",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
@@ -367,6 +370,7 @@
     "annotations": {
       "title": "See history and past values",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
@@ -435,6 +439,7 @@
     "annotations": {
       "title": "Read source data",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
@@ -492,6 +497,7 @@
     "annotations": {
       "title": "List pending items",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   }
