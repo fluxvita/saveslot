@@ -433,6 +433,11 @@ export interface TimelineEntry {
   valid?: Interval;
   fields: Record<FieldName | "*", TimelineField | TimelineField[]>;
   /**
+   * The write also wrote fields the current version no longer has: not in `fields`, no name and no
+   * value; `history` `as_of` at this entry's `seq` reads them.
+   */
+  dropped_fields?: true;
+  /**
    * Premises declared by this write, one for one with its request; `state` is the current one, or
    * `ended` (`EndedOpPremiseResult`) for one superseded or cleared since. A target the reader cannot
    * see gives `HiddenOpPremiseResult`. Both only here, never in a receipt.
@@ -489,6 +494,11 @@ export interface ChangesResult extends CommonResult, PageResult {
   target: TargetRef;
   /** The slot's time zone (as in `catalog`): the instants of the result are shown in it. */
   timezone: string;
+  /**
+   * The current version: every value, unit and field name of `changes` is in its shape, a value
+   * from before a switch as the rebuilt table converted it.
+   */
+  sv: Sv;
   /** As resolved: the operations after `since` up to `until`. */
   since: Seq;
   until: Seq;
