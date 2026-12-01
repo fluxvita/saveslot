@@ -1167,6 +1167,72 @@ describe("a table compiled as never written, written between the confirmation an
   );
 });
 
+describe("the same idempotency key with other content: the checks of step 1 first (04-write-and-read «判定顺序»)", () => {
+  const first = {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "an easy run" }],
+    idempotency_key: "k-reuse",
+    ops: [{ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } }],
+  };
+  const outcome = (p: Promise<unknown>) =>
+    p.then(
+      (r: Any) => ({ replayed: r.replayed }),
+      (e: Any) => ({ code: e.code, reason: e.detail?.reason }),
+    );
+  const again = async (params: unknown) => {
+    await write(s.store, ctx(), first as never);
+    return outcome(write(s.store, ctx(), params as never));
+  };
+  it(
+    "an unknown table: unknown_table, not idempotency_key_reuse",
+    async () => {
+      expect(
+        await again({ ...first, ops: [{ table: "nope", intent: "insert", set: {} }] }),
+      ).toEqual({ code: "unknown_table", reason: undefined });
+    },
+    T,
+  );
+  it(
+    "a value in a unit of another dimension: validation_failed",
+    async () => {
+      expect(
+        await again({
+          ...first,
+          ops: [{ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "kg" } } }],
+        }),
+      ).toEqual({ code: "validation_failed", reason: "write" });
+    },
+    T,
+  );
+  it(
+    "an sv the slot does not have: malformed",
+    async () => {
+      expect(await again({ ...first, sv: 9 })).toEqual({
+        code: "invalid_argument",
+        reason: "malformed",
+      });
+    },
+    T,
+  );
+  it(
+    "the same content: replayed; other valid content: idempotency_key_reuse",
+    async () => {
+      expect(await again(first)).toEqual({ replayed: true });
+      expect(
+        await outcome(
+          write(s.store, ctx(), {
+            ...first,
+            ops: [
+              { table: "runs", intent: "insert", set: { distance: { value: "6", unit: "km" } } },
+            ],
+          } as never),
+        ),
+      ).toEqual({ code: "invalid_argument", reason: "idempotency_key_reuse" });
+    },
+    T,
+  );
+});
+
 describe("a request sent again across a switch that dropped its field: its first receipt", () => {
   /** A write of a run with a note, as sent: with `key` as its idempotency key, or none. */
   const sent = (key?: string, more: Record<string, unknown> = {}) => ({

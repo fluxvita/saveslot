@@ -3258,8 +3258,19 @@ async function replayBeforeResolving(
         }
       : { content },
   );
-  const found = await findWriteRequest(tx, rk, input.now, input.windows);
+  // Only the same request answers here. The same explicit key with other content
+  // (`idempotency_key_reuse`), and a hit whose content a pending deletion holds (its fingerprint is
+  // not compared), are left to the lookup after normalizing, so that the checks of step 1 come first
+  // (04-write-and-read «判定顺序»).
+  let found: Awaited<ReturnType<typeof findWriteRequest>>;
+  try {
+    found = await findWriteRequest(tx, rk, input.now, input.windows);
+  } catch (e) {
+    if (e instanceof WriteError && e.detail.reason === "idempotency_key_reuse") return undefined;
+    throw e;
+  }
   if (found === undefined) return undefined;
+  if (found.deletion !== undefined && explicit !== undefined) return undefined;
   // The original write: its slot, the version it was sent at, the tables it wrote.
   const head = await tx.query<{ slot: string | null; path: string; body: string | null }>(
     `SELECT e.slot, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
