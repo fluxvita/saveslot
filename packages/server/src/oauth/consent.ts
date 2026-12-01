@@ -149,7 +149,10 @@ const MARK =
 
 /** The tab's icon: the mark, written in the page as a `data:` URI (`img-src data:`), so nothing is loaded. */
 const ICON = `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(
-  MARK.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace(' aria-hidden="true"', ""),
+  MARK.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ').replace(
+    ' aria-hidden="true"',
+    "",
+  ),
 )}">`;
 
 /**
