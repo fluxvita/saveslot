@@ -342,6 +342,9 @@ async function readResolution(
       );
     }
   }
+  // The current definition and names: a resolve names no version (04-contract-types
+  // `ResolveParams` has no `sv`), so the write it triggers is in the version current then, the one
+  // in effect at its operation; a replay reads in that one too (`readReceipt`), and the two agree.
   const read = await readReceipt(tx, op, {
     compiled: o.slot.compiled,
     slotName: o.slot.name,

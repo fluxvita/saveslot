@@ -68,9 +68,11 @@ function valueIn(v: FieldValue): ValueOut {
   return valueOut(JSON.parse(canonicalize(v as never)) as FieldValue);
 }
 
+import { slotVersions } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
+import { namedAsWritten } from "./named-as-written.ts";
 import { tableShape } from "./plan.ts";
 import { eventsAt, rowEvents } from "./reads.ts";
 import { decodeRecords, type StoredEvent } from "./record.ts";
@@ -722,7 +724,9 @@ async function resolvedOf(
 
 /**
  * Where a state entity has a value (05-time «无值区间») right before the event `seq`: the row
- * rebuilt from its events before it, as a write rebuilds it to judge (`loadRow`).
+ * rebuilt from its events before it, as a write rebuilds it to judge (`loadRow`). Only where each
+ * piece has a value is used, which converting the records between versions does not change, so
+ * the version they are read in (the table's here, a replay's included) does not matter.
  */
 async function valuedBeforeSeq(
   tx: ReadTx,
@@ -815,8 +819,14 @@ export async function readReceipt(
       : head?.["request"]
   ) as { sv: number; op_count: number } | undefined;
   if (head === undefined || request === undefined) return undefined;
+  // A replay is the receipt as it was (04-contract §14 «重放返回什么»): read in the definition in
+  // effect at its operation, named by its request's version, as the first one was, though a switch
+  // since rebuilt a table (05-time «返回契约»).
+  const compiled = o.replayed
+    ? await asAtOperation(tx, o.compiled.slot, op, request.sv)
+    : o.compiled;
   const tableOf = (id: string) =>
-    o.compiled.tables.find((t) => t.id === id && t.kind === "base") as CompiledBaseTable;
+    compiled.tables.find((t) => t.id === id && t.kind === "base") as CompiledBaseTable;
   const itemEvents = events.filter(
     (e) => e.header.type === "item.created" || e.header.type === "item.merged",
   );
@@ -925,11 +935,11 @@ export async function readReceipt(
     /** How the receipt writes field names, intervals and actors (as the pending details do). */
     const naming: Naming<Actor> = {
       table: (id) => {
-        const t = o.compiled.tables.find((x) => x.id === id);
+        const t = compiled.tables.find((x) => x.id === id);
         return t === undefined ? undefined : qualifiedTable(o.slotName, t as CompiledBaseTable);
       },
       fieldOf: (tid, fid) =>
-        (o.compiled.tables.find((x) => x.id === tid) as CompiledBaseTable | undefined)?.fields.find(
+        (compiled.tables.find((x) => x.id === tid) as CompiledBaseTable | undefined)?.fields.find(
           (f) => f.id === fid,
         )?.name ?? fid,
       field: name,
@@ -1372,4 +1382,28 @@ export async function externalKeyOf(
       valueIn(values[k] ?? null),
     ]),
   );
+}
+
+/**
+ * The definition a write's first receipt was read in: the one in effect at operation `op`, named by
+ * version `sv` (./named-as-written.ts). A slot with a write has a version in effect at it, and the
+ * request's version is one of the slot's; a miss is the store at odds with itself, not a reason to
+ * read the replay in another definition.
+ */
+async function asAtOperation(
+  tx: ReadTx,
+  slot: string,
+  op: OpNumber,
+  sv: number,
+): Promise<CompiledSchema> {
+  const versions = await slotVersions(tx, slot);
+  // The last version switched to at or before the operation (`versionAt`, without its throw).
+  const atOp = versions.filter((v) => v.switchedSeq <= op).at(-1)?.compiled;
+  const then = versions.find((v) => v.sv === sv)?.compiled;
+  if (atOp === undefined || then === undefined)
+    throw new WriteError(
+      "internal",
+      `operation ${op}: no version of its slot in effect then, or no version ${sv}`,
+    );
+  return namedAsWritten(atOp, then);
 }
