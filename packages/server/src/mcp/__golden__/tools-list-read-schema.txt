@@ -1,6 +1,7 @@
 [
   {
     "name": "saveslot_catalog",
+    "title": "Browse slots and tables",
     "description": "See which slots, tables and fields this user's saveslot has. Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since. Start with the default `list` for the overview, then `level: \"table\"` for the fields, units, relations and data overview of a few tables. Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases. It does not return the data itself. To read the data, use saveslot_query.",
     "inputSchema": {
       "type": "object",
@@ -44,12 +45,14 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Browse slots and tables",
       "readOnlyHint": true,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_query",
+    "title": "Read records",
     "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). For aggregates and joins, use saveslot_sql. To see how a row came to be as it is, use saveslot_history.",
     "inputSchema": {
       "type": "object",
@@ -182,12 +185,14 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read records",
       "readOnlyHint": true,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_sql",
+    "title": "Run a read-only SQL query",
     "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`. To change a row, read it first with saveslot_query. To look back at what was recorded when, use saveslot_history.",
     "inputSchema": {
       "type": "object",
@@ -229,12 +234,14 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Run a read-only SQL query",
       "readOnlyHint": true,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_history",
+    "title": "See history and past values",
     "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. For the current values only, use saveslot_query.",
     "inputSchema": {
       "type": "object",
@@ -461,12 +468,14 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "See history and past values",
       "readOnlyHint": true,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_sources",
+    "title": "Read source data",
     "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
     "inputSchema": {
       "type": "object",
@@ -527,12 +536,14 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read source data",
       "readOnlyHint": true,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_pending",
+    "title": "List pending items",
     "description": "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version. Use it when a receipt or a read names a pending item, or the user asks what is waiting for them. Schema changes awaiting confirmation are pending items too.",
     "inputSchema": {
       "type": "object",
@@ -582,12 +593,14 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List pending items",
       "readOnlyHint": true,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_resolve",
+    "title": "Resolve a pending item",
     "description": "Resolve one pending item (a conflict, or a change awaiting confirmation). Schema changes awaiting confirmation are resolved here too. The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts. Before a resolution with a large effect (confirming a change), tell the user the detail and ask them; resolve it only after they say yes to that. What they said before the item appeared is not agreement to it. Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`.",
     "inputSchema": {
       "type": "object",
@@ -689,6 +702,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Resolve a pending item",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -697,6 +711,7 @@
   },
   {
     "name": "saveslot_schema_draft",
+    "title": "Create or change a slot's schema",
     "description": "Create a new slot from a schema document (its tables, their fields and units), or change an existing slot's. Show the user the draft (each table, its fields and units) and submit it only after they agree to it: a new slot takes effect as soon as it compiles, and nothing asks them to confirm it afterwards. Use it when the user wants to start recording a kind of thing that none of their tables fits; look with saveslot_catalog first, and when a slot for it exists already, use that slot instead of creating another. To change a slot, submit the document saveslot_catalog gives with level \"schema\", changed, its IDs and base_version kept. Changes the slot's policy makes automatic (a new table, a description, aliases, looser constraints) take effect at once; the others (a rename, a dropped table) wait for the user's confirmation as a schema_change item: once they agree, saveslot_resolve confirms it (or rejects it). Only a connection that can see every slot can create one, and changing a slot needs every table of it in range. Fields with a unit take a code from the unit vocabulary, such as km, min or CNY; a count per minute, such as a heart rate, is /min. Returns a new slot's tables as compiled and its schema version, sv 1; for a change, each change and whether it took effect or waits.",
     "inputSchema": {
       "type": "object",
@@ -720,6 +735,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create or change a slot's schema",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,

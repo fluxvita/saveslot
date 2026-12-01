@@ -14,6 +14,13 @@
 import { FIELD_TYPES } from "@fluxvita/saveslot-contract";
 import type { ToolName } from "./names.ts";
 
+/** A tool's texts: the name a host shows a person (05 §8), its description, its parameters'. */
+interface ToolTexts {
+  readonly title: string;
+  readonly description: Text;
+  readonly params: Readonly<Record<string, Text>>;
+}
+
 /** A later phase of 07-scope-v1, in which what a `later` piece speaks of is open. */
 export type Phase = "P2" | "P3" | "P4";
 
@@ -108,6 +115,7 @@ export const COMMON = {
 } as const satisfies Record<string, Text>;
 
 export const CATALOG = {
+  title: "Browse slots and tables",
   description: [
     "See which slots, tables and fields this user's saveslot has.",
     "Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since.",
@@ -126,9 +134,10 @@ export const CATALOG = {
     ],
     limit: ["Only with `list`: how many tables to return. Default 50, at most 200."],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 export const QUERY = {
+  title: "Read records",
   description: [
     "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on.",
     "Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row.",
@@ -175,9 +184,10 @@ export const QUERY = {
       "`true` also returns revoked rows (marked as revoked). Default: they are not returned.",
     ],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 export const SQL = {
+  title: "Run a read-only SQL query",
   description: [
     "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name.",
     'NOW() is not taken: for "today" write saveslot_today() (saveslot_now() for the moment), which go by `at`.',
@@ -202,9 +212,10 @@ export const SQL = {
       'The evaluation instant: "today", and which stretch a state table read without a time condition gives, go by it. Without it, now. Usually not given.',
     ],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 export const HISTORY = {
+  title: "See history and past values",
   description: [
     "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`).",
     "Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo.",
@@ -243,9 +254,10 @@ export const HISTORY = {
       "Only with `changes`: where to stop looking, included: an operation number or a moment. Default: the latest.",
     ],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 export const SOURCES = {
+  title: "Read source data",
   description: [
     "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
     {
@@ -269,9 +281,10 @@ export const SOURCES = {
     ],
     id: ["Required with `get`: a source ID (`s_…`)."],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 export const PENDING = {
+  title: "List pending items",
   description: [
     "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version.",
     "Use it when a receipt or a read names a pending item, or the user asks what is waiting for them.",
@@ -292,9 +305,10 @@ export const PENDING = {
     ],
     status: ["`open` (default, not resolved yet), `resolved`, `superseded` or `all`."],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 export const WRITE = {
+  title: "Record or correct data",
   description: [
     "Write one or more records to base tables (one slot, one transaction).",
     'Use it when the user tells you a new fact that belongs to a table ("I ran 5 km today"), when something has changed, or when the user says something was recorded wrongly; not when the user is asking, supposing or chatting.',
@@ -348,7 +362,7 @@ export const WRITE = {
       "`premises`: `[{table, row or entity or entity_key, fields, ver}]`, the records this op's values were decided from.",
     ],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 /**
  * What each field of a write op is (05 §9, the `ops[]` rows): what this version takes. The fields
@@ -395,6 +409,7 @@ export const WRITE_OP_FIELDS = {
 } as const satisfies Record<string, Text>;
 
 export const RESOLVE = {
+  title: "Resolve a pending item",
   description: [
     "Resolve one pending item (a conflict, or a change awaiting confirmation).",
     { text: "Flagged records are resolved here too.", later: "P2" },
@@ -431,10 +446,11 @@ export const RESOLVE = {
       'The evidence for this resolution (such as the user saying "the later one is right"): an array; the user\'s words as `{kind: "user_message", text}`, the words themselves.',
     ],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 /** `idempotency_key` of the write tools (05 §9.1). */
 export const SCHEMA_DRAFT = {
+  title: "Create or change a slot's schema",
   description: [
     "Create a new slot from a schema document (its tables, their fields and units), or change an existing slot's.",
     "Show the user the draft (each table, its fields and units) and submit it only after they agree to it: a new slot takes effect as soon as it compiles, and nothing asks them to confirm it afterwards.",
@@ -458,7 +474,7 @@ export const SCHEMA_DRAFT = {
       "Names and descriptions are what every agent of this user will read: do not put the user's private words in them.",
     ],
   },
-} as const satisfies { description: Text; params: Record<string, Text> };
+} as const satisfies ToolTexts;
 
 /** `idempotency_key` of saveslot_schema_draft: what a repeat of a slot's creation gives. */
 export const DRAFT_IDEMPOTENCY_KEY: Text = [

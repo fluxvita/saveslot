@@ -526,6 +526,20 @@ The text is rendered from the `code`, the `reason` and the accompanying fields o
 
 ## 8. Annotations
 
+Each tool has a `title`: the name a host shows a person, saying in plain words what the tool does rather than giving its identifier. In `tools/list` it is both at the tool's top level and in `annotations.title`: MCP's display order is `title`, then `annotations.title`, then `name`, and some hosts read only the annotations. Like the tool descriptions it is static text for the host, in English in the first version (section 9, "Language"):
+
+| Tool | `title` (the Chinese is the authoritative content) | English |
+|---|---|---|
+| `saveslot_catalog` | 查看有哪些 slot 和表 | Browse slots and tables |
+| `saveslot_query` | 读记录 | Read records |
+| `saveslot_sql` | 用只读 SQL 查询 | Run a read-only SQL query |
+| `saveslot_history` | 看来历和过去的值 | See history and past values |
+| `saveslot_sources` | 读来源数据 | Read source data |
+| `saveslot_pending` | 列出待处理事项 | List pending items |
+| `saveslot_write` | 记录或更正数据 | Record or correct data |
+| `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
+| `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
+
 | Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
 | The 6 read tools | true (writes only audit records, changes no data) | n/a | n/a | false |

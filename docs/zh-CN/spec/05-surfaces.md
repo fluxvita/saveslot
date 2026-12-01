@@ -526,6 +526,20 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 ## 8. 注解
 
+每个工具带一个 `title`：宿主展示给人看的名字，用平常的话说这个工具做什么，不用标识符。`tools/list` 里它既在工具顶层，也在 `annotations.title`：MCP 规定的展示顺序是 `title`、`annotations.title`、`name`，有的宿主只读注解。它和工具描述一样是给宿主的静态文本，第一版用英文（第 9 节「语言」）：
+
+| 工具 | `title`（中文为内容的权威版本） | 英文 |
+|---|---|---|
+| `saveslot_catalog` | 查看有哪些 slot 和表 | Browse slots and tables |
+| `saveslot_query` | 读记录 | Read records |
+| `saveslot_sql` | 用只读 SQL 查询 | Run a read-only SQL query |
+| `saveslot_history` | 看来历和过去的值 | See history and past values |
+| `saveslot_sources` | 读来源数据 | Read source data |
+| `saveslot_pending` | 列出待处理事项 | List pending items |
+| `saveslot_write` | 记录或更正数据 | Record or correct data |
+| `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
+| `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
+
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
 | 6 个读工具 | true（只写审计记录，不改数据） | — | — | false |

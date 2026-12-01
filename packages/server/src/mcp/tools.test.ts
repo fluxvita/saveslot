@@ -193,6 +193,29 @@ group("static text", () => {
       expect(describe(tool, listed).description.length).toBeLessThanOrEqual(4096);
     }
   });
+
+  it("each tool has a title of its own, at the top level and in the annotations (05 §8)", () => {
+    const listed = new Set(TOOLS.map((t) => t.name));
+    const titles = TOOLS.map((tool) => {
+      const d = describe(tool, listed);
+      expect(d.title).toMatch(/^[A-Z][^\n]{2,59}$/);
+      expect(d.title).not.toContain("saveslot_");
+      expect(d.annotations.title).toBe(d.title);
+      return d.title;
+    });
+    expect(new Set(titles).size).toBe(TOOLS.length);
+  });
+
+  it("the titles are the ones 05 §8 lists, in the English column", () => {
+    const spec = readFileSync(
+      new URL("../../../../docs/zh-CN/spec/05-surfaces.md", import.meta.url),
+      "utf8",
+    );
+    for (const tool of TOOLS) {
+      const row = new RegExp(`^\\| \`${tool.name}\` \\| [^|]+ \\| ([^|]+) \\|$`, "m").exec(spec);
+      expect(row?.[1], tool.name).toBe(tool.title);
+    }
+  });
 });
 
 group("scope", () => {
