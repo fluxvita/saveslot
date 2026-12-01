@@ -377,12 +377,14 @@ describe("connect --profile", () => {
 
   it("--json: host, server, url and the command; applied with --apply; none for cursor", async () => {
     const add = ["claude", "mcp", "add", "saveslot", "--scope", "user", "--transport", "http"];
+    const login = ["claude", "mcp", "login", "saveslot"];
     const shown = await cli(["connect", "claude-code", "--profile", "lab"], { json: true });
     expect(JSON.parse(shown.out)).toEqual({
       host: "claude-code",
       server: origin,
       url: `${origin}/mcp`,
       command: [...add, `${origin}/mcp`],
+      login_command: login,
     });
     const applied = await cli(["connect", "claude-code", "--profile", "lab", "--apply"], {
       json: true,
@@ -392,6 +394,7 @@ describe("connect --profile", () => {
       server: origin,
       url: `${origin}/mcp`,
       command: [...add, `${origin}/mcp`],
+      login_command: login,
       applied: true,
     });
     const cursor = await cli(["connect", "cursor", "--profile", "lab"], { json: true });

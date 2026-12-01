@@ -21,6 +21,8 @@ export const gap = (n: number): Static => s(" ".repeat(Math.max(0, Math.trunc(n)
 const HOST_NAMES: ReadonlyMap<string, string> = new Map([
   ["claude-code", "Claude Code"],
   ["codex", "Codex"],
+  ["antigravity", "Antigravity"],
+  ["opencode", "OpenCode"],
   ["cursor", "Cursor"],
   ["claude-desktop", "Claude Desktop"],
   ["vscode", "VS Code"],
@@ -87,10 +89,10 @@ export const TEXTS = {
       "                            the whole log as NDJSON; --encrypt: an age file under a passphrase",
       "  import <file>… [--passphrase-file p] [--yes]",
       "                            an export, loaded into an empty saveslot",
-      "  setup [--template t]… [--host claude-code|codex]… [--scope …] [--timezone z] [--yes]",
+      "  setup [--template t]… [--host claude-code|codex|antigravity]… [--scope …] [--timezone z] [--yes]",
       "                            first use: init, start, a slot, and the hosts found",
       "  connect <host> --name <name> [--scope +schema | -write | read,write…] [--slots <slot>,…] [--apply]",
-      "        hosts: claude-code, codex, cursor, claude-desktop, vscode, generic, http",
+      "        hosts: claude-code, codex, antigravity, opencode, cursor, claude-desktop, vscode, generic, http",
       "  connections list          the connection instances, revoked ones too",
       "  connections revoke <name or ci_…> [--yes]",
       "  connections rename <name or ci_…> <new name>",
@@ -495,6 +497,9 @@ export const TEXTS = {
   remoteSignsIn: s(
     "No token here: the host signs in itself. It opens the server's authorization page, where you name this connection and choose its scopes; it sees every slot.",
   ),
+  remoteLoginStep: s("Then open SaveSlot's authorization page in your browser:"),
+  remoteLoginOpening: s("opening SaveSlot in your browser to authorize — press Authorize there"),
+  remoteLoginFollowUp: s("To authorize in your browser, run:"),
   cursorServerFallback: (profile: string) =>
     s(
       `If this server turned dynamic client registration off, Cursor cannot sign in: issue it a static token instead, saveslot connect http --profile ${profile} --name <name>, and add it to the entry as the header Authorization: Bearer <token>.`,

@@ -498,3 +498,63 @@ describe("setup --profile: refused before anything is done", () => {
     expect([code, err]).toEqual([2, `${TEXTS.usageError(TEXTS.deviceIsForServer)}\n`]);
   });
 });
+
+describe("setup --profile: auto-login and antigravity", () => {
+  it("interactive setup runs the host's login command right after adding claude-code", async () => {
+    await signIn();
+    writeFileSync(
+      join(hosts, "claude"),
+      `#!/bin/sh
+case "$1" in --version) echo "claude 9"; exit 0 ;; esac
+if [ "$2" = get ]; then [ -f "${state}/claude.entry" ] && { /bin/cat "${state}/claude.entry"; exit 0; }; exit 1; fi
+if [ "$2" = add ]; then printf '%s\\0' "$@" > "${state}/claude.args"; echo "saveslot: $(eval echo \\$$#) (HTTP)" > "${state}/claude.entry"; exit 0; fi
+if [ "$2" = login ]; then printf '%s\\0' "$@" > "${state}/claude.login"; exit 0; fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+    const r = await setup(["--host", "claude-code"], { answers: [""] });
+    expect(r.code).toBe(0);
+    expect(args("claude")).toEqual([
+      "mcp",
+      "add",
+      "saveslot",
+      "--scope",
+      "user",
+      "--transport",
+      "http",
+      `${origin}/mcp`,
+    ]);
+    expect(readFileSync(join(state, "claude.login"), "utf8").split("\0").slice(0, -1)).toEqual([
+      "mcp",
+      "login",
+      "saveslot",
+    ]);
+    expect(r.err).toContain(TEXTS.remoteLoginOpening);
+  });
+
+  it("antigravity uses agy mcp list lookup and agy mcp add", async () => {
+    await signIn();
+    writeFileSync(
+      join(hosts, "agy"),
+      `#!/bin/sh
+case "$1" in --version) echo "antigravity 2.6"; exit 0 ;; esac
+if [ "$2" = list ]; then
+  echo "NAME TYPE STATUS COMMAND/URL"
+  [ -f "${state}/agy.entry" ] && /bin/cat "${state}/agy.entry"
+  exit 0
+fi
+if [ "$2" = add ]; then
+  printf '%s\\0' "$@" > "${state}/agy.args"
+  echo "saveslot http enabled $4" > "${state}/agy.entry"
+  exit 0
+fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+    const r = await setup(["--yes", "--host", "antigravity"]);
+    expect(r.code).toBe(0);
+    expect(args("agy")).toEqual(["mcp", "add", "saveslot", `${origin}/mcp`]);
+  });
+});

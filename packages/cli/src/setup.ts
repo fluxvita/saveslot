@@ -32,10 +32,12 @@ import {
   hostEntry,
   hostVersion,
   issueAndAdd,
+  LOGIN_TIMEOUT_MS,
   mcpUrl,
   onPath,
   parseScopes,
   remoteAddCommand,
+  remoteLoginCommand,
   removeCommand,
   revokeQuietly,
   runHostCommand,
@@ -533,7 +535,7 @@ async function steps(
       continue;
     }
     const base = baseName(i.hostname, host);
-    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
     halt();
     if (there.kind === "unknown") {
       byHost.set(host, {
@@ -726,7 +728,7 @@ async function serverSteps(
       byHost.set(host, { host, state: "not_found", why: [[words(TEXTS.hostNotFound)]] });
       continue;
     }
-    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
     halt();
     if (there.kind === "unknown") {
       byHost.set(host, {
@@ -810,7 +812,7 @@ async function addRemote(
     i.sayErr([t`${words(display as Static)}: ${words(appliedWhy(ran))}`]);
     return { host, state: "failed", reason: appliedReason(ran), why: [[words(appliedWhy(ran))]] };
   }
-  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
   if (after.kind !== "yes") {
     return {
       host,
@@ -819,10 +821,28 @@ async function addRemote(
       why: [[words(TEXTS.entryNotSeen)], t`  ${shellLine(removeCommand(host) as string[])}`],
     };
   }
+  const login = remoteLoginCommand(host);
+  const why: Line[] = entryHolds(after.out, url) ? [] : [[words(TEXTS.addressNotSeenAfter)]];
+  if (login !== undefined) {
+    const loginRun = [exe, ...login.slice(1)];
+    if (i.stdinTerminal && i.stderrTerminal) {
+      if (!i.json) i.sayErr([t`${words(display as Static)}: ${words(TEXTS.remoteLoginOpening)}`]);
+      const loggedIn = await runHostCommand(
+        loginRun,
+        i.env,
+        i.hostTimeoutMs ?? LOGIN_TIMEOUT_MS,
+        () => {},
+        stop,
+      );
+      if (loggedIn.kind !== "done") {
+        why.push([words(TEXTS.remoteLoginFollowUp)], t`  ${shellLine(loginRun)}`);
+      }
+    }
+  }
   return {
     host,
     state: "done",
-    ...(entryHolds(after.out, url) ? {} : { why: [[words(TEXTS.addressNotSeenAfter)]] }),
+    ...(why.length > 0 ? { why } : {}),
   };
 }
 
@@ -1044,7 +1064,7 @@ async function addHost(
   }
   // Looked up again: no entry before, the command done, an entry now: added. Its output is never
   // shown; the path in it only adds a line when it is not seen (hosts write it their own ways).
-  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
   if (after.kind !== "yes" && stop.aborted) {
     // Asked to stop while it looked: the command did succeed, so the instance is kept (the host
     // may be using it); only the entry was not checked.

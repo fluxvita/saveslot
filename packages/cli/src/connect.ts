@@ -29,6 +29,8 @@ import { Failed, UsageError } from "./usage.ts";
 export const HOSTS = [
   "claude-code",
   "codex",
+  "antigravity",
+  "opencode",
   "cursor",
   "claude-desktop",
   "vscode",
@@ -38,7 +40,13 @@ export const HOSTS = [
 export type Host = (typeof HOSTS)[number];
 
 /** The hosts `setup` looks for (06 §3.3). */
-export const SETUP_HOSTS = ["claude-code", "codex", "cursor", "claude-desktop"] as const;
+export const SETUP_HOSTS = [
+  "claude-code",
+  "codex",
+  "antigravity",
+  "cursor",
+  "claude-desktop",
+] as const;
 export type SetupHost = (typeof SETUP_HOSTS)[number];
 
 /**
@@ -53,12 +61,15 @@ export const HOST_INFO: Readonly<
     {
       readonly exe?: string;
       readonly remove?: readonly string[];
+      /** How to look up whether `saveslot` is configured: `mcp get saveslot` (default) or `mcp list`. */
+      readonly lookup?: "get" | "list";
       readonly dirs?: (home: string, platform: NodeJS.Platform) => string[];
     }
   >
 > = {
   "claude-code": { exe: "claude", remove: ["mcp", "remove", "saveslot", "--scope", "user"] },
   codex: { exe: "codex", remove: ["mcp", "remove", "saveslot"] },
+  antigravity: { exe: "agy", remove: ["mcp", "remove", "saveslot"], lookup: "list" },
   cursor: { dirs: (home) => [join(home, ".cursor")] },
   "claude-desktop": {
     dirs: (home, platform) =>
@@ -73,9 +84,10 @@ export const HOST_INFO: Readonly<
  * (`code --add-mcp`) and is not among them (06 §3.2): it replaces an entry of the same name without
  * a word, writes the token into a file other users can read, and has no command to look an entry up.
  */
-export const APPLIES: ReadonlySet<Host> = new Set<Host>(
-  SETUP_HOSTS.filter((h) => HOST_INFO[h].exe !== undefined),
-);
+export const APPLIES: ReadonlySet<Host> = new Set<Host>([
+  ...SETUP_HOSTS.filter((h) => HOST_INFO[h].exe !== undefined),
+  "opencode",
+]);
 
 /** The host's command to remove saveslot's entry, as its arguments; undefined for an app. */
 export function removeCommand(host: SetupHost): string[] | undefined {
@@ -204,6 +216,20 @@ export function addCommand(host: Host, token: string, entry: string): string[] |
       entry,
       "mcp",
     ];
+  if (host === "antigravity")
+    return [
+      HOST_INFO[host].exe as string,
+      "mcp",
+      "add",
+      "--env",
+      env,
+      "saveslot",
+      "--",
+      entry,
+      "mcp",
+    ];
+  if (host === "opencode")
+    return ["opencode", "mcp", "add", "--global", "--env", env, "saveslot", "--", entry, "mcp"];
   if (host === "vscode")
     return vscodeAdd({ command: entry, args: ["mcp"], env: { SAVESLOT_TOKEN: token } });
   return undefined;
@@ -345,11 +371,12 @@ export function runHostCommand(
 /** A server's remote MCP endpoint: the one external address, `/mcp` (05-surfaces §15). */
 export const mcpUrl = (server: string): string => `${server}/mcp`;
 
+/** How long a host's interactive OAuth login command may wait for the browser callback. */
+export const LOGIN_TIMEOUT_MS = 5 * 60_000;
+
 /**
  * The host's command to add a server's remote MCP (06 §3.2 «服务器模式»), with no token in it:
- * the host signs in itself with OAuth. Hosts without a command: undefined. Not tried against the
- * hosts yet; claude-code's is as 06 §3.2 writes it. VS Code's writes `{"type": "http", "url": …}`
- * (1.147.0, checked); whether it then signs in by itself is not.
+ * the host signs in itself with OAuth. Hosts without a command: undefined.
  */
 export function remoteAddCommand(host: Host, url: string): string[] | undefined {
   if (host === "claude-code") {
@@ -367,7 +394,20 @@ export function remoteAddCommand(host: Host, url: string): string[] | undefined 
   }
   if (host === "codex")
     return [HOST_INFO[host].exe as string, "mcp", "add", "saveslot", "--url", url];
+  if (host === "antigravity") return [HOST_INFO[host].exe as string, "mcp", "add", "saveslot", url];
+  if (host === "opencode") return ["opencode", "mcp", "add", "saveslot", "--url", url, "--global"];
   if (host === "vscode") return vscodeAdd({ type: "http", url });
+  return undefined;
+}
+
+/**
+ * The host's own CLI command that opens SaveSlot's OAuth authorization page in the browser right
+ * after the remote server is added; undefined when the host has no standalone login subcommand.
+ */
+export function remoteLoginCommand(host: Host): string[] | undefined {
+  if (host === "claude-code") return [HOST_INFO[host].exe as string, "mcp", "login", "saveslot"];
+  if (host === "codex") return [HOST_INFO[host].exe as string, "mcp", "login", "saveslot"];
+  if (host === "opencode") return ["opencode", "mcp", "auth", "saveslot"];
   return undefined;
 }
 
@@ -522,7 +562,18 @@ export async function hostEntry(
   env: Readonly<Record<string, string | undefined>>,
   timeoutMs = PROBE_TIMEOUT_MS,
   stop?: AbortSignal,
+  lookup: "get" | "list" = "get",
 ): Promise<{ readonly kind: "yes"; readonly out: string } | { readonly kind: "no" | "unknown" }> {
+  if (lookup === "list") {
+    const r = await hostOutput([exe, "mcp", "list"], env, timeoutMs, stop);
+    if (r.applied.kind !== "done")
+      return r.applied.kind === "exit" ? { kind: "no" } : { kind: "unknown" };
+    const combined = `${r.out}\n${r.err}`;
+    const matched = combined
+      .split("\n")
+      .filter((l) => /(?:^|[\s|│])saveslot(?:[\s|│:]|$)/.test(l.replace(ESCAPES, "")));
+    return matched.length > 0 ? { kind: "yes", out: matched.join("\n") } : { kind: "no" };
+  }
   const r = await hostOutput([exe, "mcp", "get", "saveslot"], env, timeoutMs, stop);
   // Both streams: a host may print its entry on either.
   if (r.applied.kind === "done") return { kind: "yes", out: `${r.out}\n${r.err}` };

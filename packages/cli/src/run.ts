@@ -49,11 +49,13 @@ import {
   type Host,
   issueAndAdd,
   issueChecked,
+  LOGIN_TIMEOUT_MS,
   mcpUrl,
   onPath,
   parseScopes,
   parseSlots,
   remoteAddCommand,
+  remoteLoginCommand,
   revokeQuietly,
   runHostCommand,
   writes,
@@ -525,20 +527,48 @@ async function remoteConnect(
   }
   const url = mcpUrl(server);
   const command = remoteAddCommand(host, url);
+  const loginCommand = remoteLoginCommand(host);
   const exe =
     apply && command !== undefined ? await onPath(command[0] as string, env["PATH"]) : undefined;
   if (apply && exe === undefined) throw new Failed(TEXTS.applyNotFound, 1);
-  const json = { host, server, url, ...(command !== undefined ? { command } : {}) };
+  const json = {
+    host,
+    server,
+    url,
+    ...(command !== undefined ? { command } : {}),
+    ...(loginCommand !== undefined ? { login_command: loginCommand } : {}),
+  };
   if (!apply) return { json, lines: [...remoteSetup(host, url, profile), ...connectFinish(host)] };
   // As it ran: the host's executable by the absolute path found on PATH.
   const ran = [exe as string, ...(command as string[]).slice(1)];
   const applied = await runHostCommand(ran, env, io.hostTimeoutMs, () => {});
   const ok = applied.kind === "done";
+  const loginRan =
+    ok && loginCommand !== undefined ? [exe as string, ...loginCommand.slice(1)] : undefined;
+  let authorized: boolean | undefined;
+  if (loginRan !== undefined && io.stdinIsTTY === true && io.stderrIsTTY === true) {
+    const loggedIn = await runHostCommand(
+      loginRan,
+      env,
+      io.hostTimeoutMs ?? LOGIN_TIMEOUT_MS,
+      () => {},
+    );
+    authorized = loggedIn.kind === "done";
+  }
+  const followUp: Line[] =
+    loginRan !== undefined && authorized !== true
+      ? [[words(TEXTS.remoteLoginFollowUp)], t`  ${shellLine(loginRan)}`]
+      : [];
   return {
-    json: { ...json, applied: ok },
+    json: {
+      ...json,
+      applied: ok,
+      ...(authorized !== undefined ? { authorized } : {}),
+    },
     lines: [
       [words(ok ? TEXTS.appliedTo(host) : TEXTS.applyFailedOut)],
       t`  ${shellLine(ran)}`,
+      ...followUp,
       ...(ok ? connectFinish(host) : []),
     ],
     exit: ok ? 0 : 1,

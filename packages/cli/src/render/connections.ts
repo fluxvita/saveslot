@@ -8,6 +8,7 @@ import {
   type Host,
   pastedConfig,
   remoteAddCommand,
+  remoteLoginCommand,
   remotePasted,
   SNIPPET_HOSTS,
 } from "../connect.ts";
@@ -111,6 +112,7 @@ const vscodeNotes = (token: boolean): Line[] => [
  */
 export function remoteSetup(host: Host, url: string, profile: string): Line[] {
   const command = remoteAddCommand(host, url);
+  const login = remoteLoginCommand(host);
   const lines: Line[] = [
     [words(TEXTS.remoteSignsIn)],
     ...(host === "cursor" ? [[words(TEXTS.cursorServerFallback(profile))]] : []),
@@ -120,6 +122,7 @@ export function remoteSetup(host: Host, url: string, profile: string): Line[] {
       ...lines,
       [words(TEXTS.pasteCommand)],
       t`  ${shellLine(command)}`,
+      ...(login !== undefined ? [[words(TEXTS.remoteLoginStep)], t`  ${shellLine(login)}`] : []),
       ...(host === "vscode" ? vscodeNotes(false) : []),
     ];
   const pasted = remotePasted(host, url);
