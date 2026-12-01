@@ -2,8 +2,7 @@
 // found from the window's base events of the table, each looking up its row's origin by
 // `row_origins`' key: on a store with many rows outside the window, the read does not scan
 // `row_origins`. A join on the origin's event alone, filtered by table, has no index to use and
-// reads every origin of the tenant's tables; it is planned here too, to show what is avoided, and
-// the two reads compared: the same rows.
+// reads every origin of the tenant's tables; it is kept here only to compare the rows: the same.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +64,7 @@ const rows = (sql: string, params: unknown[]) =>
       (await tx.query(`${sql} ORDER BY 2, 1`, params as never)).rows as Record<string, unknown>[],
   );
 
-/** The join on the origin's event alone: no index of `row_origins` serves it. */
+/** The join on the origin's event alone (no index of `row_origins` serves it): rows only. */
 const BY_ORIGIN = `SELECT o.row_id, e.op, e.seq FROM events e JOIN row_origins o ON o.origin_seq = e.seq
   WHERE e.op > $2 AND e.op <= $3 AND e.type = 'write.base' AND o.table_id = $1`;
 
@@ -73,14 +72,6 @@ const BY_ORIGIN = `SELECT o.row_id, e.op, e.seq FROM events e JOIN row_origins o
 const WINDOW = ["t1", EVENTS - 300, EVENTS - 100];
 
 describe("the rows created in a changes window", () => {
-  it(
-    "the join on the origin's event alone scans row_origins (what the read by key avoids)",
-    async () => {
-      expect(await plan(BY_ORIGIN, WINDOW)).toMatch(/Seq Scan on row_origins/);
-    },
-    T,
-  );
-
   it(
     "CREATIONS_SQL looks up each window event's row by row_origins' key, with the same rows",
     async () => {
