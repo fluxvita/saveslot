@@ -258,6 +258,39 @@ describe("pending items across a switch that rebuilt their table", () => {
   );
 
   it(
+    "opened before the switch and resolved after it: in version 2, as it showed just before",
+    async () => {
+      const d = await conflict("distance", { value: "6", unit: "km" }, { value: "7", unit: "km" });
+      await switchTo2(d.run, "6000");
+      const open: Any = await pending(s.store, ctx(), { id: d.item.id } as never);
+      expect(open.status).toBe("open");
+      expect(open.sv).toBe(2);
+      expect(JSON.stringify(open.effective)).toContain('"unit":"m"');
+      const openList: Any = await pending(s.store, ctx(), {} as never);
+      const openListed = openList.items.find((i: Any) => i.id === d.item.id);
+      expect(openListed?.sv).toBe(2);
+      await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "keep_effective",
+        item_ver: open.item_ver,
+      } as never);
+      const closed: Any = await pending(s.store, ctx(), { id: d.item.id } as never);
+      expect(closed.status).toBe("resolved");
+      // It was last open in version 2: the values, units and names it showed just before.
+      expect(closed.sv).toBe(2);
+      expect(closed.effective).toEqual(open.effective);
+      expect(closed.candidates).toEqual(open.candidates);
+      expect(closed.previous).toEqual(open.previous);
+      expect(closed.target).toEqual(open.target);
+      const listed: Any = await pending(s.store, ctx(), { status: "all" } as never);
+      const item = listed.items.find((i: Any) => i.id === d.item.id);
+      expect(item?.sv).toBe(2);
+      expect(item?.target).toEqual(openListed.target);
+    },
+    T,
+  );
+
+  it(
     "opened after the switch: open, or closed after it, both in version 2 and its names",
     async () => {
       const before = await conflict(

@@ -44,7 +44,15 @@ import {
   type Span,
   targetOut,
 } from "../pending/index.ts";
-import { fold, get, has, isObj, keysOf, visibleTables } from "../request/index.ts";
+import {
+  FieldVisibilityNotImplemented,
+  fold,
+  get,
+  has,
+  isObj,
+  keysOf,
+  visibleTables,
+} from "../request/index.ts";
 import { changesByName, type SlotVersion, slotVersions } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
@@ -156,6 +164,19 @@ export interface ItemInterval {
 /** How the details write names, intervals, actors and values. */
 type N = Naming<Actor, ValueOut, ItemInterval>;
 
+/**
+ * A field's name in the item's version. The item is read in its own version's definition, so every
+ * field it names is there; a miss is the store at odds with itself, not a reason to give the ID.
+ */
+function nameOf(table: VisibleSlot["tables"][number] | undefined, id: string): string {
+  const name = table?.kind === "base" ? table.fields.find((f) => f.id === id)?.name : undefined;
+  if (name === undefined)
+    throw new ReadError("internal", "a field of an item not in the item's version", {
+      reason: "inconsistent",
+    });
+  return name;
+}
+
 function namingOf(
   table: VisibleSlot["tables"][number] | undefined,
   who: ReadonlyMap<string, Actor>,
@@ -175,15 +196,14 @@ function namingOf(
             const t = slot.tables.find((x) => x.id === id);
             return t === undefined ? undefined : `${slot.name}.${t.name}`;
           },
-          fieldOf: (tid: string, fid: string) => {
-            const t = slot.tables.find((x) => x.id === tid);
-            return (
-              (t?.kind === "base" ? t.fields.find((f) => f.id === fid)?.name : undefined) ?? fid
-            );
-          },
+          fieldOf: (tid: string, fid: string) =>
+            nameOf(
+              slot.tables.find((x) => x.id === tid),
+              fid,
+            ),
         }
       : {}),
-    field: (id) => table?.fields.find((f) => f.id === id)?.name ?? id,
+    field: (id) => nameOf(table, id),
     interval: (s: Span): ItemInterval => ({
       valid_from: s.from,
       valid_to: s.to,
@@ -197,9 +217,44 @@ function namingOf(
 type Place = { slot: VisibleSlot; table: VisibleSlot["tables"][number] | undefined };
 
 /**
+ * The operations of the `item.resolved` events of the resolved items among `ids`, by item: the
+ * operation that closed each. A resolution does not move an item's `version_op` (the operation of
+ * its latest content change), so it is read from the log.
+ */
+async function resolvedOps(
+  tx: ReadTx,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, number>> {
+  if (ids.length === 0) return new Map();
+  const r = await tx.query<{ item: string; op: unknown }>(
+    `SELECT c.body::jsonb ->> 'item' AS item, max(e.op) AS op FROM events e
+     JOIN content c ON c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL
+     WHERE e.type = 'item.resolved' AND (c.body::jsonb ->> 'item') = ANY($1)
+     GROUP BY 1`,
+    [[...ids]] as never,
+  );
+  return new Map(r.rows.map((x) => [x.item, Number(x.op)]));
+}
+
+/**
+ * The operation that closed a closed item: a resolved one's `item.resolved`; a superseded one's
+ * `version_op`, which `item.superseded` sets. A resolved item with no resolution in the log is the
+ * store at odds with itself.
+ */
+function closingOp(x: ItemRow, resolved: ReadonlyMap<string, number>): number {
+  if (x.state !== "resolved") return Number(x.version_op);
+  const op = resolved.get(x.id);
+  if (op === undefined)
+    throw new ReadError("internal", "a resolved item without its resolution", {
+      reason: "inconsistent",
+    });
+  return op;
+}
+
+/**
  * The version an item's values, units and names are in (04-contract-types `ItemBase`):
  * the version current when it was last open. An open item's is the current one; a closed one's,
- * the one in effect before the operation that closed it (`version_op`), a switch that superseded
+ * the one in effect before the operation that closed it (`closingOp`), a switch that superseded
  * it included. The item is then read in that version's definition: its names, and its table's
  * physical table, a retired one after a switch that rebuilt it.
  */
@@ -209,6 +264,7 @@ async function itemPlace(
   place: Place,
   versions: Map<string, SlotVersion[]>,
   visibility: Visibility,
+  resolved: ReadonlyMap<string, number>,
 ): Promise<{ readonly place: Place; readonly sv: number }> {
   if (x.state === "open") return { place, sv: place.slot.sv };
   let vs = versions.get(place.slot.slot);
@@ -216,25 +272,32 @@ async function itemPlace(
     vs = await slotVersions(tx, place.slot.slot);
     versions.set(place.slot.slot, vs);
   }
-  const { sv, compiled: then } = closedItemVersion(vs, Number(x.version_op));
+  const { sv, compiled: then } = closedItemVersion(vs, closingOp(x, resolved));
   if (sv === place.slot.sv) return { place, sv };
-  // The tables the caller sees, as that version defines them (as the current ones are chosen).
-  const tables = visibleTables(visibility, place.slot.slot, then.tables) ?? [];
+  // The tables the caller sees, as that version defines them (as the current ones are chosen, and
+  // a visibility by field, not implemented, refused as `visibleSlots` refuses it).
+  let tables: VisibleSlot["tables"];
+  try {
+    tables = visibleTables(visibility, place.slot.slot, then.tables) ?? [];
+  } catch (e) {
+    if (e instanceof FieldVisibilityNotImplemented) throw new ReadError("internal", e.message);
+    throw e;
+  }
   const table = x.target_table === null ? undefined : tables.find((t) => t.id === x.target_table);
   return { place: { slot: { ...place.slot, sv, compiled: then, tables }, table }, sv };
 }
 
 /**
- * The version a closed item is in: the one in effect before `versionOp`, the operation that closed
+ * The version a closed item is in: the one in effect before `closedAt`, the operation that closed
  * it, and that version's definition. A slot with an item has a version in effect then; none, or a
  * version without its definition, is the store at odds with itself, not a reason to answer in
  * another version.
  */
 export function closedItemVersion(
   versions: readonly SlotVersion[],
-  versionOp: number,
+  closedAt: number,
 ): { readonly sv: number; readonly compiled: SlotVersion["compiled"] } {
-  const before = versions.filter((v) => v.switchedSeq <= versionOp - 1);
+  const before = versions.filter((v) => v.switchedSeq <= closedAt - 1);
   const v = before.at(-1);
   if (v === undefined)
     throw new ReadError("internal", "a closed item with no version in effect before it closed", {
@@ -367,8 +430,13 @@ async function listOf(
     ? await readPendingTargets(tx)
     : undefined;
   const versions = new Map<string, SlotVersion[]>();
+  const resolved = await resolvedOps(
+    tx,
+    page.flatMap((p) => (p.x.state === "resolved" ? [p.x.id] : [])),
+  );
   const placed = new Map<string, { place: Place; sv: number }>();
-  for (const p of page) placed.set(p.x.id, await itemPlace(tx, p.x, p.place, versions, visibility));
+  for (const p of page)
+    placed.set(p.x.id, await itemPlace(tx, p.x, p.place, versions, visibility, resolved));
   const items = page.map(({ x }) => {
     const { place, sv } = placed.get(x.id) as { place: Place; sv: number };
     const n = namingOf(place.table, who, place.slot);
@@ -443,7 +511,8 @@ async function detailOf(
   const who = await whoOf(tx, [x], [e]);
   for (const [, a] of await actors(tx, closed.principals)) who.set(a.id, a);
   // Read in the version it was last open in (`itemPlace`).
-  const { place: inVersion, sv } = await itemPlace(tx, x, place, new Map(), visibility);
+  const resolved = await resolvedOps(tx, x.state === "resolved" ? [x.id] : []);
+  const { place: inVersion, sv } = await itemPlace(tx, x, place, new Map(), visibility, resolved);
   const n = namingOf(inVersion.table, who, inVersion.slot);
   const versionOp = Number(x.version_op);
   const open = x.state === "open";

@@ -132,7 +132,8 @@ export interface ItemBase {
   item_ver: ItemVer;
   /**
    * The schema version the item's values, units and field names are in: the current one when it
-   * was last open (open: the current version; closed: the one before the operation that closed it).
+   * was last open (open: the current version; closed: the one in effect before the operation that
+   * closed it, its resolution or what superseded it).
    */
   sv: Sv;
   status: ItemStatus;
