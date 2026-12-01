@@ -337,12 +337,10 @@ async function consentPage(
   parts.push(`<input type="hidden" name="form_token" value="${escapeHtml(form)}">`);
   if (!r.client.builtIn) {
     const offered = r.scopes ?? DEFAULT_SCOPES;
-    // Shown first, ticked are the default scopes the client asked for (05 §15: read and write);
-    // making schemas and deleting are offered when asked for, never ticked for the user, and
-    // marked as the ones to think twice about.
-    // A dynamically registered client: reading only, its name being no identity (05 §15).
-    const defaults: readonly Scope[] = r.client.dynamic ? ["saveslot.read"] : DEFAULT_SCOPES;
-    const ticked = s.ticked ?? offered.filter((x) => defaults.includes(x));
+    // Every scope the client asked for is ticked, whatever kind of client it is (05 §15 «授权页的
+    // 默认值»): the user unticks what they will not give. Making schemas and deleting stay marked
+    // as the ones to think twice about.
+    const ticked = s.ticked ?? offered;
     parts.push(`<fieldset><legend>${escapeHtml(t.scopesLabel)}</legend>`);
     for (const scope of SCOPES.filter((x) => offered.includes(x))) {
       if (scope === "saveslot.read") {

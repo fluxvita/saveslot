@@ -309,7 +309,7 @@ What follows is about privacy deletion. It has one definition, and every result 
 
 Back to the lunch row. It has two sources: `s_1` (the original sentence; write #21 gave the date, category and amount 45) and `s_2` (the correcting sentence; write #25 changed the amount to 54). The three cases below are independent of each other, and all start from the state at the end of step 3.
 
-Here we assume the user has given A the permission to delete. The permission to delete is not given by default; it must be ticked explicitly when the credential is issued (chapter 11).
+Here we assume the user has given A the permission to delete. When a credential is issued on the command line, the permission to delete is not given by default and must be asked for explicitly; when an app connects through the authorization page, the item appears only if the app asks for deleting, and it is then ticked in advance (chapter 11).
 
 ### Case 1: delete the correcting sentence (`s_2`)
 
