@@ -1683,6 +1683,8 @@ type SchemaChangeCode =
 
 interface SchemaImpact {
   rows_affected: number;
+  /** How many rows each newly added derived table or derived table with a changed rule gets filled with at the switch. Computed only in the schema_draft receipt (on the data as of submission; for a draft awaiting confirmation, confirming fills again on the data then, so the count may differ);
+   *  in the details of a schema_change item it is an empty list, which does not mean there is no change to derived values (contract "schema_draft"). */
   derived_changed: Array<{ table: TableName; rows: number }>;
   /** Callers that most recently read or wrote a renamed / dropped field under its old name (inferred from the read and write records). */
   consumers?: Array<{ actor: Actor; field: string; last_used: Instant; used_for: "read" | "write" }>;  // 0.2.0 does not compute consumers when changing an existing slot and does not give it (a new slot gives an empty list: nobody has used a slot that was just created)
