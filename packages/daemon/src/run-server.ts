@@ -96,7 +96,12 @@ import { identityRequest, readForm, sendIdentityResponse } from "./identity-http
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
-import { releaseServerLock, takeServerLock } from "./server-lock.ts";
+import {
+  awaitSharedServerLock,
+  releaseSharedServerLock,
+  shareServerLock,
+  takeServerLock,
+} from "./server-lock.ts";
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
@@ -180,6 +185,17 @@ export class ServerAlreadyRunning extends Error {
   override readonly name = "ServerAlreadyRunning";
 }
 
+/**
+ * The control database is of an older format while other processes run on it (the server lock had
+ * only shared): it is upgraded only by a process that holds the lock alone, every other stopped.
+ */
+export class ControlUpgradeNeedsAlone extends Error {
+  override readonly name = "ControlUpgradeNeedsAlone";
+  constructor() {
+    super("the control database is of an older format, and other servers run on it");
+  }
+}
+
 export interface RunServerOptions {
   readonly config: ServerConfig;
   /** This saveslot's version, for `/health`. */
@@ -218,6 +234,8 @@ export interface RunServerOptions {
     readonly formatUpgrade?: PostgresBackendOptions["formatUpgrade"];
     /** How long a use waits for a place among the open tenants (OPEN_WAIT_MS otherwise). */
     readonly openWaitMs?: number;
+    /** How long a start waits for the server lock shared (SHARED_WAIT_MS otherwise). */
+    readonly sharedWaitMs?: number;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -349,28 +367,38 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   });
   let pool: TenantPool | undefined;
   try {
-    // One server a control database (02-architecture §9): held until it closes.
-    if (!(await takeServerLock(db))) {
-      throw new ServerAlreadyRunning("another server is running on this control database");
+    // "The server is running" (02-architecture §9): tried alone first. Had alone, no other process
+    // runs: the control database is upgraded and the settings recorded here, then the lock goes
+    // down to shared. Not had, another holds it: shared, it is waited for (a restore, an upgrade
+    // or another process's start holding it alone is waited out), and nothing is upgraded or
+    // recorded. Held shared until it closes.
+    const alone = await takeServerLock(db);
+    const waitMs = o.testing?.sharedWaitMs;
+    if (!alone && !(await awaitSharedServerLock(db, waitMs !== undefined ? { ms: waitMs } : {}))) {
+      throw new ServerAlreadyRunning(
+        "the server lock is held alone: a restore, an upgrade, or another server starting",
+      );
     }
-    // The lock is held alone: no other server runs, so the control database is upgraded here
-    // (06-cli §4.1 `server start`), each step in the server's log.
-    await upgradeControlPlane(db, (e: ControlUpgradeEvent) => {
-      const { event, ...fields } = e;
-      warn(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])));
-    }).catch((e: unknown) => {
-      const x = e as { code?: unknown; step?: string; sqlState?: string };
-      if (x.code === "control_upgrade_failed") {
-        warn("control_upgrade_failed", {
-          step: x.step ?? "",
-          ...(x.sqlState !== undefined ? { sql_state: x.sqlState } : {}),
-        });
-        throw new ControlUpgradeFailed(x.step ?? "", x.sqlState);
-      }
-      throw e;
-    });
+    // Each step of an upgrade in the server's log (06-cli §4.1 `server start`); only alone.
+    if (alone)
+      await upgradeControlPlane(db, (e: ControlUpgradeEvent) => {
+        const { event, ...fields } = e;
+        warn(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])));
+      }).catch((e: unknown) => {
+        const x = e as { code?: unknown; step?: string; sqlState?: string };
+        if (x.code === "control_upgrade_failed") {
+          warn("control_upgrade_failed", {
+            step: x.step ?? "",
+            ...(x.sqlState !== undefined ? { sql_state: x.sqlState } : {}),
+          });
+          throw new ControlUpgradeFailed(x.step ?? "", x.sqlState);
+        }
+        throw e;
+      });
     const control = await openControlPlane(db).catch((e: unknown) => {
       const code = (e as { code?: unknown }).code;
+      // Older, and other processes run: it is upgraded only with every process stopped.
+      if (code === "control_format_old") throw new ControlUpgradeNeedsAlone();
       if (code === "control_not_initialized")
         throw new ServerStartRefused("control", "not_initialized");
       if (code === "control_format_mismatch") throw new ServerStartRefused("control", "format");
@@ -417,7 +445,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       handleKeyIds: cursors.keyIds(),
       cell,
     });
-    const checked = await checkConfigFingerprint(db, fingerprint, { exclusive: true }).catch(
+    // Alone, a change is recorded (every other process was stopped for it); shared, it is refused.
+    const checked = await checkConfigFingerprint(db, fingerprint, { exclusive: alone }).catch(
       (e: unknown) => {
         if (e instanceof ConfigFingerprintMismatch) throw new ServerConfigRefused(e.differences);
         throw e;
@@ -428,6 +457,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         items: checked.differences.map((d) => d.item).join(","),
       });
     }
+    // Upgraded and recorded: down to shared, so that other processes start beside this one.
+    if (alone) await shareServerLock(db);
     // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
     // connection of the control database of each import's own, its lock released with it.
     const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
@@ -761,7 +792,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // Call records dropped and not yet told: told now, not at a minute's end the process misses.
       callRecords?.flushDropped();
       // A lost connection took the lock with it: there is nothing to release, and none to close.
-      if (!lost) await releaseServerLock(db);
+      if (!lost) await releaseSharedServerLock(db);
       await db.close().catch((e: unknown) => {
         if (!lost) throw e;
       });

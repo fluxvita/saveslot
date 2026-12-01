@@ -1,24 +1,83 @@
 // "The server is running" (docs/zh-CN/spec/06-cli.md §4.1 `saveslot server start`, `server restore`;
-// 02-architecture §9: one process a deployment): a session-level advisory lock on the control
-// database. `server start` takes it when it starts and holds it on its connection while it runs;
-// another `server start` on the same control database cannot get it and does not start, and
-// `server restore` tries it and does nothing while a server holds it. The lock goes with the
-// connection: a process that dies releases it.
+// 02-architecture §9): a session-level advisory lock on the control database, held in one of two
+// modes. Any number of `server start` processes hold it shared while they run; `server restore`
+// and an upgrade of the control database hold it alone, and only when no process runs. A starting
+// process first tries it alone: had, no other process runs, and it upgrades the control database
+// and records the settings' fingerprint before it goes down to shared, without a gap (shared taken,
+// then alone released, both on its own session). Not had, it waits for it shared, at most
+// SHARED_WAIT_MS. The lock goes with the connection: a process that dies releases it.
 
 import type { ControlDatabase } from "@fluxvita/saveslot-store-postgres";
 
 /** The lock's key, fixed: "SaveSrv1". */
 export const SERVER_LOCK = 0x5361_7665_5372_7631n;
 
-/** Takes the lock on `db`'s connection if no other session holds it; whether it did. */
+/** How long a starting process waits for the lock shared, while another holds it alone. */
+export const SHARED_WAIT_MS = 30_000;
+
+/** The polling interval while waiting for it shared: at least this, plus as much again at random. */
+const SHARED_POLL_MS = 100;
+
+const key = SERVER_LOCK.toString();
+
+/** Takes the lock alone on `db`'s connection if no other session holds it in either mode; whether it did. */
 export async function takeServerLock(db: ControlDatabase): Promise<boolean> {
   const r = await db.write((tx) =>
-    tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [SERVER_LOCK.toString()]),
+    tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [key]),
   );
   return r.rows[0]?.got === true;
 }
 
-/** Releases the lock taken on `db`'s connection. */
+/** Releases the lock held alone on `db`'s connection. */
 export async function releaseServerLock(db: ControlDatabase): Promise<void> {
-  await db.write((tx) => tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]));
+  await db.write((tx) => tx.query("SELECT pg_advisory_unlock($1)", [key]));
+}
+
+/**
+ * Goes from holding the lock alone to holding it shared, on `db`'s connection, with no moment
+ * holding neither: shared taken first (the session's own hold alone does not stand in its way),
+ * then alone released. Another session trying it alone meanwhile never gets it.
+ */
+export async function shareServerLock(db: ControlDatabase): Promise<void> {
+  await db.write(async (tx) => {
+    await tx.query("SELECT pg_advisory_lock_shared($1)", [key]);
+    await tx.query("SELECT pg_advisory_unlock($1)", [key]);
+  });
+}
+
+/**
+ * Waits for the lock shared on `db`'s connection, trying again every SHARED_POLL_MS or so, for at
+ * most `ms`: whether it got it. Waiting takes no other connection, and `signal` aborted ends it at
+ * once (false). A session holding it alone (a restore, an upgrade, another process starting) is
+ * what is waited out.
+ */
+export async function awaitSharedServerLock(
+  db: ControlDatabase,
+  o: { readonly ms?: number; readonly signal?: AbortSignal } = {},
+): Promise<boolean> {
+  const until = performance.now() + (o.ms ?? SHARED_WAIT_MS);
+  for (;;) {
+    if (o.signal?.aborted === true) return false;
+    const r = await db.write((tx) =>
+      tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock_shared($1) AS got", [key]),
+    );
+    if (r.rows[0]?.got === true) return true;
+    const left = until - performance.now();
+    if (left <= 0) return false;
+    const pause = Math.min(left, SHARED_POLL_MS * (1 + Math.random()));
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(done, pause);
+      function done() {
+        clearTimeout(t);
+        o.signal?.removeEventListener("abort", done);
+        resolve();
+      }
+      o.signal?.addEventListener("abort", done, { once: true });
+    });
+  }
+}
+
+/** Releases the lock held shared on `db`'s connection. */
+export async function releaseSharedServerLock(db: ControlDatabase): Promise<void> {
+  await db.write((tx) => tx.query("SELECT pg_advisory_unlock_shared($1)", [key]));
 }

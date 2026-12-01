@@ -43,6 +43,7 @@ import {
   CellUnreachable,
   ControlUnreachable,
   ControlUpgradeFailed,
+  ControlUpgradeNeedsAlone,
   type RunningServer,
   runServer,
   ServerAlreadyRunning,
@@ -419,6 +420,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     if (e instanceof ServerAlreadyRunning) {
       io.err(TEXTS.server.alreadyRunning);
       return 7;
+    }
+    if (e instanceof ControlUpgradeNeedsAlone) {
+      io.err(TEXTS.server.controlUpgradeNeedsAlone);
+      return 5;
     }
     if (e instanceof CellUnreachable) {
       io.err(TEXTS.server.cellUnreachable);

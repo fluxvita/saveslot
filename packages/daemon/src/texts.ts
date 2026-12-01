@@ -351,7 +351,7 @@ export const TEXTS = {
     identityRefused: (what: string) => `error: the external login's settings: ${what}`,
     knownAppsRefused: (what: string) => `error: SAVESLOT_KNOWN_APPS: ${what}`,
     alreadyRunning:
-      "error: another saveslot server is running on this control database; one server a deployment",
+      "error: the server lock on this control database is held alone (a restore, an upgrade of the control database, or another server starting) and was not released within 30 seconds; try again once it is done",
     configProblem: (p: ServerConfigProblem) =>
       p.kind === "missing"
         ? `error: ${p.variable} is not set`

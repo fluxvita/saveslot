@@ -52,18 +52,26 @@ import { SAMPLE_SLOT } from "./format-sample.fixture.ts";
 import {
   CellIdentityRefused,
   CellUnreachable,
+  ControlUpgradeNeedsAlone,
   cellBackend,
   cellDiscarder,
   cellIdentityOf,
   type RunningServer,
   type RunServerOptions,
   ServerAlreadyRunning,
+  ServerConfigRefused,
   ServerStartRefused,
   runServer as startServer,
 } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
 import { IdentityTablesRefused } from "./server-identity.ts";
-import { SERVER_LOCK } from "./server-lock.ts";
+import {
+  awaitSharedServerLock,
+  releaseSharedServerLock,
+  SERVER_LOCK,
+  shareServerLock,
+  takeServerLock,
+} from "./server-lock.ts";
 import { serverRestore } from "./server-restore-command.ts";
 import { testRoot } from "./test-root.fixture.ts";
 
@@ -2578,7 +2586,7 @@ describe("runServer: at most SAVESLOT_TENANT_CONNECTIONS tenants open", () => {
 });
 
 // PGlite has one connection to a database: another holder of the lock exists on PostgreSQL only.
-describe.skipIf(TEST_BACKEND !== "postgres")("runServer: one server a control database", () => {
+describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server lock, shared and alone", () => {
   const tryLock = (c: Awaited<ReturnType<typeof secondConnection>>) =>
     c.write(async (tx) => {
       const r = await tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
@@ -2590,7 +2598,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: one server a control da
     c.write((tx) => tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]));
 
   it(
-    "while another holds the lock it does not start; once released, it does",
+    "while another session holds the lock alone it does not start within its wait; once released, it does",
     async () => {
       const c = await controlDb();
       const cfg = config();
@@ -2604,6 +2612,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: one server a control da
             version: "0.0.0-test",
             openControl: async () => c.db,
             backend: tenants().backend,
+            testing: { sharedWaitMs: 300 },
           });
         await expect(start()).rejects.toBeInstanceOf(ServerAlreadyRunning);
         await unlock(other);
@@ -2678,6 +2687,204 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: one server a control da
         await unlock(other);
       } finally {
         await other.close();
+      }
+    },
+    T,
+  );
+});
+
+describe.skipIf(TEST_BACKEND !== "postgres")(
+  "runServer: two servers on one control database",
+  () => {
+    const processOn = (
+      c: Awaited<ReturnType<typeof controlDb>>,
+      cfg: ServerConfig,
+      o: { warn?: (event: string) => void; sharedWaitMs?: number } = {},
+    ) =>
+      runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: () => secondConnection(c.dir),
+        backend: tenants().backend,
+        ...(o.warn !== undefined ? { warn: (event: string) => o.warn?.(event) } : {}),
+        ...(o.sharedWaitMs !== undefined ? { testing: { sharedWaitMs: o.sharedWaitMs } } : {}),
+      });
+    const restoreOn = async (c: Awaited<ReturnType<typeof controlDb>>, cfg: ServerConfig) =>
+      serverRestore(
+        cfg,
+        { tenant: "tn_99999999999999999999999999" },
+        {
+          env: {},
+          out: () => {},
+          err: () => {},
+          openControl: () => secondConnection(c.dir),
+          backend: tenants().backend,
+        },
+      );
+
+    it(
+      "both run and serve; a restore is refused while either runs, and gets past the lock once both have closed",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const a = await processOn(c, cfg);
+        const b = await processOn(c, cfg);
+        try {
+          for (const s of [a, b]) {
+            expect((await send(s, { path: "/ready" })).status).toBe(200);
+          }
+          expect(await restoreOn(c, cfg)).toBe(7);
+          await a.close();
+          // B still runs: still refused.
+          expect(await restoreOn(c, cfg)).toBe(7);
+          expect((await send(b, { path: "/ready" })).status).toBe(200);
+        } finally {
+          await a.close().catch(() => {});
+          await b.close();
+        }
+        // Past the lock, the flow is reached: the tenant is not in the directory.
+        expect(await restoreOn(c, cfg)).toBe(4);
+      },
+      T,
+    );
+
+    it(
+      "started at the same time, both start",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const [a, b] = await Promise.all([processOn(c, cfg), processOn(c, cfg)]);
+        try {
+          for (const s of [a, b]) {
+            expect((await send(s, { path: "/ready" })).status).toBe(200);
+          }
+        } finally {
+          await a.close();
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a second server whose shared settings differ does not start; the first serves on",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const a = await processOn(c, cfg);
+        try {
+          await expect(
+            processOn(c, { ...cfg, publicUrl: "https://elsewhere.example" }),
+          ).rejects.toBeInstanceOf(ServerConfigRefused);
+          expect((await send(a, { path: "/ready" })).status).toBe(200);
+        } finally {
+          await a.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a second server finding the control database of an older format does not upgrade it: it does not start",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const a = await processOn(c, cfg);
+        const readFormat = async () =>
+          (
+            await c.store.read((tx) =>
+              tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
+            )
+          ).rows[0]?.value;
+        const setFormat = (f: number) =>
+          c.store.write((tx) =>
+            tx.query("UPDATE control_meta SET value = $1 WHERE key = 'format'", [String(f)]),
+          );
+        const was = Number(await readFormat());
+        try {
+          await setFormat(was - 1);
+          await expect(processOn(c, cfg)).rejects.toBeInstanceOf(ControlUpgradeNeedsAlone);
+          // Left as it was found: no step was run.
+          expect(await readFormat()).toBe(String(was - 1));
+        } finally {
+          await setFormat(was);
+          await a.close();
+        }
+      },
+      T,
+    );
+  },
+);
+
+describe.skipIf(TEST_BACKEND !== "postgres")("the server lock, from alone to shared", () => {
+  const tryAlone = (c: Awaited<ReturnType<typeof secondConnection>>) =>
+    c.write(async (tx) => {
+      const r = await tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+        SERVER_LOCK.toString(),
+      ]);
+      const got = r.rows[0]?.got === true;
+      if (got) await tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]);
+      return got;
+    });
+
+  it(
+    "going down to shared leaves no moment another session gets it alone",
+    async () => {
+      const c = await controlDb();
+      const holder = await secondConnection(c.dir);
+      const other = await secondConnection(c.dir);
+      try {
+        expect(await takeServerLock(holder)).toBe(true);
+        expect(await tryAlone(other)).toBe(false);
+        // Each statement of the change looked at from the other session as it is made.
+        const seen: boolean[] = [];
+        const watched = {
+          ...holder,
+          write: <R>(fn: (tx: never) => Promise<R>) =>
+            holder.write(async (tx) =>
+              fn({
+                query: async (sql: string, params?: unknown[]) => {
+                  const r = await tx.query(sql, params as never);
+                  seen.push(await tryAlone(other));
+                  return r;
+                },
+              } as never),
+            ),
+        } as unknown as typeof holder;
+        await shareServerLock(watched);
+        expect(seen).toEqual([false, false]);
+        expect(await tryAlone(other)).toBe(false);
+        await releaseSharedServerLock(holder);
+        expect(await tryAlone(other)).toBe(true);
+      } finally {
+        await holder.close();
+        await other.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a wait for it shared ends at once when it is aborted",
+    async () => {
+      const c = await controlDb();
+      const holder = await secondConnection(c.dir);
+      const waiter = await secondConnection(c.dir);
+      try {
+        expect(await takeServerLock(holder)).toBe(true);
+        const abort = new AbortController();
+        const started = performance.now();
+        const waiting = awaitSharedServerLock(waiter, { ms: 60_000, signal: abort.signal });
+        setTimeout(() => abort.abort(), 50);
+        expect(await waiting).toBe(false);
+        expect(performance.now() - started).toBeLessThan(2_000);
+      } finally {
+        await holder.close();
+        await waiter.close();
       }
     },
     T,
