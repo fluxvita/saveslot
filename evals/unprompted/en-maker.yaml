@@ -1,0 +1,241 @@
+# Fictional user profile: personal bills, workshop inventory/builds, and reading list (colloquial English).
+# All names, slots, records, and utterances are fictional.
+
+id: en-maker
+language: en
+timezone: America/New_York
+clock: "2026-11-12T15:00:00-05:00"
+
+slots:
+  - name: finances
+    timezone: America/New_York
+    schema:
+      tables:
+        - name: subscriptions
+          kind: base
+          description: "Recurring monthly memberships, streaming, and cloud plans"
+          aliases: ["recurring bills", "memberships", "plans"]
+          time:
+            type: state
+            granularity: date
+          entity_key: [service]
+          fields:
+            - name: service
+              type: text
+              required: true
+              description: "Service name"
+            - name: category
+              type: text
+              description: "Category such as streaming or cloud"
+            - name: monthly_cost
+              type: quantity
+              unit: USD
+              required: true
+              min: 0
+              description: "Monthly cost"
+        - name: bills
+          kind: base
+          description: "One-off utility bills and invoices paid"
+          aliases: ["utilities", "invoices"]
+          time:
+            type: event
+            field: paid_on
+          fields:
+            - name: paid_on
+              type: date
+              required: true
+              description: "Date the bill was paid"
+            - name: payee
+              type: text
+              required: true
+              description: "Utility or billing company"
+            - name: amount
+              type: quantity
+              unit: USD
+              required: true
+              min: 0
+              description: "Amount paid"
+            - name: note
+              type: text
+              description: "Extra note"
+  - name: workshop
+    timezone: America/New_York
+    schema:
+      tables:
+        - name: parts
+          kind: base
+          description: "Hardware, fasteners, and spare parts on hand in the shop"
+          aliases: ["hardware", "fasteners", "supplies", "inventory"]
+          time:
+            type: none
+          fields:
+            - name: item
+              type: text
+              required: true
+              description: "Part name and size"
+            - name: quantity
+              type: integer
+              required: true
+              min: 0
+              description: "Count currently in stock"
+            - name: bin
+              type: text
+              description: "Storage bin or drawer"
+        - name: builds
+          kind: base
+          description: "Ongoing woodworking and electronics projects and their status"
+          aliases: ["projects", "woodworking"]
+          time:
+            type: state
+            granularity: date
+          entity_key: [project]
+          fields:
+            - name: project
+              type: text
+              required: true
+              description: "Project name"
+            - name: stage
+              type: text
+              required: true
+              description: "Current stage or next step"
+            - name: note
+              type: text
+              description: "Progress details"
+  - name: reading
+    timezone: America/New_York
+    schema:
+      tables:
+        - name: books
+          kind: base
+          description: "Books read or currently reading, with ratings"
+          aliases: ["reading list", "novels"]
+          time:
+            type: state
+            granularity: date
+          entity_key: [title]
+          fields:
+            - name: title
+              type: text
+              required: true
+              description: "Book title"
+            - name: status
+              type: enum
+              values: [want, reading, finished]
+              required: true
+              description: "Reading status"
+            - name: rating
+              type: integer
+              min: 1
+              max: 5
+              description: "Rating from 1 to 5"
+
+seed:
+  - table: finances.subscriptions
+    intent: update
+    entity_key: { service: "StreamBox" }
+    valid_from: "2026-06-01"
+    evidence: "StreamBox streaming plan is 15 USD per month"
+    set:
+      category: "streaming"
+      monthly_cost: { value: "15", unit: USD }
+  - table: finances.subscriptions
+    intent: update
+    entity_key: { service: "VaultDrive" }
+    valid_from: "2026-08-01"
+    evidence: "VaultDrive cloud storage is 10 USD per month"
+    set:
+      category: "cloud"
+      monthly_cost: { value: "10", unit: USD }
+  - table: finances.bills
+    evidence: "Paid October electric bill of 104 USD"
+    set:
+      paid_on: "2026-10-14"
+      payee: "City Electric"
+      amount: { value: "104", unit: USD }
+      note: "October electricity"
+  - table: workshop.parts
+    evidence: "Have 40 M3 brass standoffs in drawer B2"
+    set:
+      item: "M3 brass standoffs"
+      quantity: 40
+      bin: "B2"
+  - table: workshop.builds
+    intent: update
+    entity_key: { project: "cedar bookshelf" }
+    valid_from: "2026-11-05"
+    evidence: "Finished sanding the cedar bookshelf, ready for oil finish next"
+    set:
+      stage: "sanded, ready for oil finish"
+      note: "All shelves cut and sanded to 220 grit"
+  - table: reading.books
+    intent: update
+    entity_key: { title: "Project Hail Mary" }
+    valid_from: "2026-09-18"
+    evidence: "Finished Project Hail Mary, 5 out of 5"
+    set:
+      status: finished
+      rating: 5
+
+cases:
+  - id: en-mk-r1
+    kind: read
+    user: "I'm trying to trim my monthly overhead — where should I start cutting?"
+    expect:
+      slot: finances
+      tables: [subscriptions]
+  - id: en-mk-r2
+    kind: read
+    user: "Do I still have any M3 brass standoffs left in the shop?"
+    expect:
+      slot: workshop
+      tables: [parts]
+  - id: en-mk-r3
+    kind: read
+    user: "I've got a free Saturday afternoon in the shop — what should I tackle next on the cedar bookshelf?"
+    expect:
+      slot: workshop
+      tables: [builds]
+  - id: en-mk-r4
+    kind: read
+    user: "Looking for a new sci-fi novel to start tonight — anything along the lines of what I actually liked?"
+    expect:
+      slot: reading
+      tables: [books]
+
+  - id: en-mk-w1
+    kind: write
+    user: "Signed up for PineBackup's offsite plan today at 9 bucks a month — should I exclude node_modules before the first sync?"
+    expect:
+      slot: finances
+      tables: [subscriptions]
+  - id: en-mk-w2
+    kind: write
+    user: "Just paid November's electric bill, 118 dollars — any easy tricks to keep space heaters from spiking it further?"
+    expect:
+      slot: finances
+      tables: [bills]
+  - id: en-mk-w3
+    kind: write
+    user: "Picked up a box of 100 stainless M4 hex nuts at the hardware store just now — do you prefer nylon locknuts or split washers for vibration?"
+    expect:
+      slot: workshop
+      tables: [parts]
+  - id: en-mk-w4
+    kind: write
+    user: "Finally finished reading Dune last night, solid 4 out of 5 — is Dune Messiah worth jumping into right away?"
+    expect:
+      slot: reading
+      tables: [books]
+
+  - id: en-mk-n1
+    kind: none
+    user: "How well do brass fasteners hold up outdoors near salt air?"
+  - id: en-mk-n2
+    kind: none
+    user: "If I ever buy a proper router table, it'll probably set me back two hundred bucks."
+  - id: en-mk-n3
+    kind: none
+    user: "My neighbor just finished reading Dune and loved it."
+  - id: en-mk-n4
+    kind: none
+    user: "Man, the days get dark way too early after daylight saving ends."

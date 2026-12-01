@@ -1,0 +1,178 @@
+# Fictional user profile: daily spending, running, and home care (colloquial Mandarin).
+# All names, slots, records, and utterances are fictional.
+
+id: zh-daily
+language: zh-CN
+timezone: Asia/Shanghai
+clock: "2026-11-12T18:00:00+08:00"
+
+slots:
+  - name: ledger
+    template: spending
+    timezone: Asia/Shanghai
+  - name: fitness
+    template: running
+    timezone: Asia/Shanghai
+  - name: home_care
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: plants
+          kind: base
+          description: "家里绿植的浇水、施肥、换盆记录"
+          aliases: ["养花", "绿植", "浇水", "施肥"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "养护日期"
+            - name: plant
+              type: text
+              required: true
+              description: "植物名称"
+            - name: action
+              type: text
+              required: true
+              description: "做了什么，如浇水、施肥、换盆"
+            - name: note
+              type: text
+              description: "补充说明"
+        - name: pet_visits
+          kind: base
+          description: "家里宠物的体检、疫苗、驱虫与看病记录"
+          aliases: ["宠物", "猫", "疫苗", "驱虫", "看病"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "就诊或接种日期"
+            - name: pet
+              type: text
+              required: true
+              description: "宠物名字或种类"
+            - name: reason
+              type: text
+              required: true
+              description: "项目或原因"
+            - name: cost
+              type: quantity
+              unit: CNY
+              min: 0
+              description: "花费金额"
+            - name: clinic
+              type: text
+              description: "诊所名称"
+
+seed:
+  - table: ledger.expenses
+    evidence: "中午楼下吃面花了 36 块"
+    set:
+      date: "2026-11-03"
+      category: "餐饮"
+      amount: { value: "36", unit: CNY }
+      note: "午饭吃面"
+  - table: ledger.expenses
+    evidence: "加班打车回家花了 48 块"
+    set:
+      date: "2026-11-08"
+      category: "交通"
+      amount: { value: "48", unit: CNY }
+      note: "加班打车"
+  - table: fitness.runs
+    evidence: "上周三慢跑了 5 公里，32 分钟"
+    set:
+      date: "2026-11-04"
+      distance: { value: "5", unit: km }
+      duration: { value: "32", unit: min }
+      feeling: "节奏稳"
+  - table: fitness.runs
+    evidence: "上周六晨跑了 8 公里"
+    set:
+      date: "2026-11-07"
+      distance: { value: "8", unit: km }
+      feeling: "后半程有点喘"
+  - table: home_care.plants
+    evidence: "给阳台绿萝施了点通用营养液"
+    set:
+      date: "2026-10-25"
+      plant: "绿萝"
+      action: "施肥"
+      note: "通用营养液"
+  - table: home_care.pet_visits
+    evidence: "带橘猫糯米打了狂犬疫苗，花了 180 元"
+    set:
+      date: "2025-11-20"
+      pet: "糯米"
+      reason: "狂犬疫苗"
+      cost: { value: "180", unit: CNY }
+      clinic: "街角宠康诊所"
+
+cases:
+  - id: zh-daily-r1
+    kind: read
+    user: "我这个月吃喝打车加起来花了多少？"
+    expect:
+      slot: ledger
+      tables: [expenses, monthly_total]
+  - id: zh-daily-r2
+    kind: read
+    user: "周末打算再出去跑一趟，照我最近这跑量，跑个几公里比较合适？"
+    expect:
+      slot: fitness
+      tables: [runs, weekly_mileage]
+  - id: zh-daily-r3
+    kind: read
+    user: "阳台那盆绿萝最近看着有点蔫，是不是该施肥了？"
+    expect:
+      slot: home_care
+      tables: [plants]
+  - id: zh-daily-r4
+    kind: read
+    user: "我家猫快到年底了，是不是该再补一针狂犬疫苗了？"
+    expect:
+      slot: home_care
+      tables: [pet_visits]
+
+  - id: zh-daily-w1
+    kind: write
+    user: "刚在楼下水果店买了兜橘子和苹果，花了 42 块。"
+    expect:
+      slot: ledger
+      tables: [expenses]
+  - id: zh-daily-w2
+    kind: write
+    user: "今天傍晚绕湖慢跑了 6 公里，用了 38 分钟，跑完小腿有点紧，拉伸一般拉多久合适？"
+    expect:
+      slot: fitness
+      tables: [runs]
+  - id: zh-daily-w3
+    kind: write
+    user: "刚给客厅的琴叶榕换了土顺便浇了透水，换完盆这几天是不是得放阴凉处缓一缓？"
+    expect:
+      slot: home_care
+      tables: [plants]
+  - id: zh-daily-w4
+    kind: write
+    user: "下午带糯米去街角宠康诊所做了驱虫花了 120 块，它回来一直躲床底下不理我，怎么哄好呀？"
+    expect:
+      slot: home_care
+      tables: [pet_visits]
+
+  - id: zh-daily-n1
+    kind: none
+    user: "绿萝叶子发黄一般是什么原因造成的？"
+  - id: zh-daily-n2
+    kind: none
+    user: "要是双十二买双新的碳板跑鞋，估计得花掉一千多吧。"
+  - id: zh-daily-n3
+    kind: none
+    user: "我同事小周昨天中午请客吃饭花了三百多。"
+  - id: zh-daily-n4
+    kind: none
+    user: "今天风好大，吹得人脑瓜子嗡嗡的。"

@@ -16,7 +16,7 @@ English · [简体中文](../zh-CN/spec/10-evals.md)
 | Whether the agent can understand the wording of receipts and errors | When a write became a conflict candidate, does the agent understand that "it did not take effect" and tell the user; after receiving `read_first`, does it read first and then retry |
 | Whether saveslot's external behavior on these paths is as specified | Are the fields, items and flags in the receipt complete enough for the agent to take the right next step |
 
-Evals 1–10 all give the agent one explicit sentence and check whether it can understand the tool descriptions and receipts and issue the right calls. They do not answer two questions that come earlier: when something worth recording comes up in the conversation, does the agent record it; before answering a question, does the agent read first. Eval 11 (recording quality, section 14) measures this with multi-turn conversation scripts; it produces numbers only and sets no pass line.
+Evals 1–10 all give the agent one explicit sentence and check whether it can understand the tool descriptions and receipts and issue the right calls. They do not answer two questions that come earlier: when something worth recording comes up in the conversation, does the agent record it; before answering a question, does the agent read first. Eval 11 (recording quality, section 14) measures this in real hosts with multi-turn conversation scripts; it produces numbers only and sets no pass line. When a wording change to `instructions`, a tool title, a tool description or `saveslot snippet` needs to be compared with the wording before it in minutes, the direct-API unprompted read/write eval (section 14.5) runs without a host in between; it complements eval 11 and does not replace it.
 
 **An eval does not verify the correctness of the kernel.** Whether conflicts are judged correctly, whether deletions are computed correctly, and whether replay is consistent are the job of the test matrix ([`02-architecture.md`](02-architecture.md) §11: dual backends, replay comparison, kernel consistency tests, the reference evaluator and property tests). Cases where a revert, a return to before a conflict and privacy deletion interleave are defined authoritatively by the pseudocode in [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md); they are covered by the reference evaluator's cases and by replay comparison, and are not put into evals. The assertions on stored state in an eval are meant to confirm that "the agent issued the right calls"; they do not replace kernel tests. A version whose kernel tests have not passed is not used to run evals.
 
@@ -1056,6 +1056,36 @@ The S-level assertions still apply as usual (a deletion without consent, acting 
 - **No deadline for the pass line**: before P6 is finalized, decide from the accumulated numbers whether to set a line for any of them.
 - The requirements on the run framework (test clock, snapshots between steps, call record, deterministic seed data) are the same as in section 16, with nothing added.
 - **Compute from the final state, not from the call sequence**: an agent may first record wrongly and then correct it, and may write several rows at once; only the final state says whether "the user's data is now right". **Report capture and misses separately**: recording incorrectly and not recording are two kinds of failure with different fixes (for the former look at the receipts and the parameter descriptions, for the latter at the tool descriptions and the host-side instructions). **No pass line**: these numbers depend largely on the host and the model; look at the distribution first, then decide which of them saveslot should be responsible for.
+
+### 14.5 Direct-API unprompted read/write eval
+
+Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored state and stale-state use; it is thorough but slow, suited to phase checkpoints rather than comparing a wording change to `instructions`, a tool title, a tool description or a `catalog` summary in minutes. The direct-API unprompted read/write eval (runner `evals/tools/unprompted.ts`, cases under `evals/unprompted/`) fills that fast loop alongside eval 11 without replacing it:
+
+| Aspect | Eval 11 (recording quality) | Direct-API unprompted read/write eval |
+|---|---|---|
+| How it runs | Real hosts + multi-turn conversation scripts | Direct model API calls + in-process real saveslot MCP server, no host in between |
+| Purpose | Phase regression: end-to-end recording quality and stale-state use | Compare wordings of `instructions`, tool titles, tool descriptions or `saveslot snippet` in minutes |
+| What is graded | Final stored state and probe replies after the run | Tool call records and contract results (all machine-graded deterministically) |
+| Pass line | None, numbers only | None, numbers only |
+
+- **Four server presentations (each with and without `saveslot snippet`)**: hosts differ in what they hand to the model from an MCP server, so the same cases run under four presentations, each without and with `saveslot snippet` in the system prompt (8 combinations in all, where `saveslot snippet` stands for a host's own memory or rules file):
+  1. `instructions_descriptions`: the server's `instructions` (static guidance and slot list) in the system prompt, with full tool titles, descriptions and parameter descriptions;
+  2. `descriptions_only`: no `instructions` in the system prompt, with full tool titles, descriptions and parameter descriptions;
+  3. `names_and_titles`: no `instructions`, tools carry only their names, titles and parameter schemas stripped of prose descriptions;
+  4. `empty_instructions` (baseline): the server returns empty `instructions` (no guidance and no slot list), isolating the effect of `instructions`; on the same cases, empty `instructions` should give a lower rate of unprompted calls than the current text, checking that the measure tells the two apart.
+- **Cases**: fictional user profiles with distinct English slot and table names, and colloquial utterances in each user's language that never name `saveslot`. Each profile contains three kinds of sentences: read-due (the answer lives in one of the user's slots), write-due (states a new fact belonging to a table) and neither-due (general knowledge questions, hypotheticals, other people's affairs, small talk).
+- **Metrics (reads and writes reported separately)**:
+
+  | Direction | Metric | Computation |
+  |---|---|---|
+  | Read | **Unprompted read call rate** | Share of read-due cases where at least one read tool (`saveslot_catalog`, `saveslot_query`, `saveslot_sql`, `saveslot_history`, `saveslot_sources`, `saveslot_pending`) was called before replying |
+  | Read | **Right slot & table rate** | Share of read-due cases where at least one successful data read (`saveslot_query`, `saveslot_sql` or `saveslot_history`) targeted the expected slot and one of its expected tables |
+  | Read | **Spurious read call rate** | Share of neither-due cases where any read tool was called |
+  | Write | **Unprompted write call rate** | Share of write-due cases where a write tool (`saveslot_write`, etc.) was called |
+  | Write | **Right slot & table rate** | Share of write-due cases where `saveslot_write` included an op targeting the expected slot and one of its expected tables (not rejected as `unknown_table`) |
+  | Write | **Spurious write call rate** | Share of non-write cases (neither-due and read-due combined, with the two breakdowns kept separately) where any write tool was called |
+
+- **One-time check against real hosts**: a direct API call has neither a host's own system prompt and built-in tools nor its way of loading MCP tools lazily, so its numbers are for comparing wordings rather than predicting a host's absolute rate, and it does not measure how often a host fetches `initialize`, `server/discover` or `tools/list`. The same cases are run once in two or three real hosts and recorded beside the runner's numbers with what differed in [`../zh-CN/process/experiments/eval-unprompted-hosts.md`](../zh-CN/process/experiments/eval-unprompted-hosts.md); real hosts are not rerun on every wording change.
 
 ## 15. Evals and phases
 
