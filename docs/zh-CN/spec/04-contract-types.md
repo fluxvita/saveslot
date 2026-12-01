@@ -1980,7 +1980,7 @@ interface SlotPolicy {
 
 /** 只改 auto_apply：改后的完整集合，不是增量（contract §17 policy.set）。其余策略键出现时报 not_in_this_version。 */
 interface PolicySetParams {
-  slot: SlotName | SlotId;       // 名字或 slot_id
+  slot: SlotName;               // 只按名字
   auto_apply: SlotPolicy["auto_apply"];
 }
 // 结果：SlotPolicy（改后的当前策略；与当前相同时就是当前策略）

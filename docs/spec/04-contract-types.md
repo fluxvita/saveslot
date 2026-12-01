@@ -1976,7 +1976,7 @@ interface SlotPolicy {
 
 /** Changes auto_apply only: the whole set after the change, not a delta (contract §17 policy.set). Another policy key reports not_in_this_version. */
 interface PolicySetParams {
-  slot: SlotName | SlotId;       // a name or a slot_id
+  slot: SlotName;               // by name only
   auto_apply: SlotPolicy["auto_apply"];
 }
 // Result: SlotPolicy (the current policy after the change; the current one when the set is the same)

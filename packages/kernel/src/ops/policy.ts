@@ -6,7 +6,7 @@
 // `slot.policy_set` at v = 2 (09 §5.4) carrying the whole new policy, its version the current
 // one plus 1; the same set as now appends nothing and gives the policy as it is.
 
-import { AUTO_APPLY_CLASSES, type AutoApplyClass, isId } from "@fluxvita/saveslot-contract-core";
+import { AUTO_APPLY_CLASSES, type AutoApplyClass } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf, fold } from "../apply/index.ts";
 import { appendOperation, noteEffect, restoresOf } from "../log/index.ts";
 import { policyGetInTx, type SlotPolicy } from "../read/index.ts";
@@ -21,7 +21,7 @@ import { begin } from "./management.ts";
 /** The policy's keys this version does not let change (decision record §2). */
 const NOT_CHANGED = ["effective_value_rule", "rank", "high_impact", "user_session_only"];
 
-/** `policy.set`: `{ slot, auto_apply }`, `slot` a name or a slot ID. The policy in effect after it. */
+/** `policy.set`: `{ slot, auto_apply }`, `slot` a slot name. The policy in effect after it. */
 export async function policySet(
   store: TenantStore,
   ctx: OpsContext,
@@ -102,8 +102,9 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x) => b.includes(x));
 
 /**
- * The slot given by name or by ID, among the slots the caller sees: `not_found` (`slot`) otherwise,
- * the same for a name and an ID (04-contract §17). Names compare as the catalog compares them.
+ * The slot given by name, among the slots the caller sees: `not_found` (`slot`) otherwise, as
+ * `policy.get` resolves it (04-contract §17). By name only: a name may have the form of a slot ID,
+ * so one string is never taken as either. Names compare as the catalog compares them.
  */
 async function slotOf(
   tx: ReadTx,
@@ -111,15 +112,14 @@ async function slotOf(
   v: unknown,
 ): Promise<{ readonly id: string; readonly name: string }> {
   if (typeof v !== "string" || v === "")
-    throw new OpsError("invalid_argument", "slot is a slot name or ID", {
+    throw new OpsError("invalid_argument", "slot is a slot name", {
       reason: "malformed",
       param: "slot",
     });
   const slots = await visibleSlots(tx, ctx.visibility);
-  const s = isId("slot", v)
-    ? slots.find((x) => x.slot === v)
-    : slots.find((x) => fold(x.name) === fold(v));
-  if (s === undefined) throw new OpsError("not_found", "no such slot", { reason: "slot" });
+  const s = slots.find((x) => fold(x.name) === fold(v));
+  if (s === undefined)
+    throw new OpsError("not_found", "no such slot", { reason: "slot", param: "slot" });
   return { id: s.slot, name: s.name };
 }
 

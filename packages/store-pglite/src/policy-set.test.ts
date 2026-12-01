@@ -140,7 +140,7 @@ describe("policy.set", () => {
       expect(await draftPolicyVersion()).toBe(2);
       // The item opened then stays pending, its policy version as recorded (not judged again).
       const item = pending.item.id as string;
-      expect(await set({ slot: slotId, auto_apply: ALL })).toMatchObject({ policy_version: 3 });
+      expect(await set({ slot: "ledger", auto_apply: ALL })).toMatchObject({ policy_version: 3 });
       expect(await rows("SELECT state FROM pending_items WHERE id = $1", [item])).toEqual([
         { state: "open" },
       ]);
@@ -239,11 +239,74 @@ describe("policy.set", () => {
       expect(await thrown(() => set({ slot: "nowhere", auto_apply: [] }))).toMatchObject({
         code: "not_found",
         reason: "slot",
+        param: "slot",
       });
-      expect(
-        await thrown(() => set({ slot: `sl_${"9".repeat(16)}`, auto_apply: [] })),
-      ).toMatchObject({ code: "not_found", reason: "slot" });
+      // A slot is named, never given by its ID: the slot's own ID names no slot.
+      expect(await thrown(() => set({ slot: slotId, auto_apply: [] }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+        param: "slot",
+      });
       expect(await tail()).toBe(before);
+    },
+    T,
+  );
+
+  it(
+    "a slot named like a slot ID is found by its name, by policy.get and policy.set alike; another slot's ID names no slot but the one named so",
+    async () => {
+      const named = async (slot: string, table: string) => {
+        const d = (await schemaDraft(s.store, ctx(`create ${slot}`), {
+          document: {
+            slot,
+            base_version: null,
+            timezone: "Asia/Shanghai",
+            tables: [{ ...NOTES, name: table }],
+          },
+        })) as Any;
+        expect(d.outcome).toBe("applied");
+        return d.slot_id as string;
+      };
+      const version = async (slot: string) =>
+        ((await policyGet(s.store, ctx(), { slot })) as Any).policy_version;
+
+      // Named in the form of a slot ID, no slot's ID: get and set reach that slot.
+      const idShaped = `sl_${"0".repeat(16)}`;
+      const first = await named(idShaped, "jottings");
+      expect(first).not.toBe(idShaped);
+      expect(await set({ slot: idShaped, auto_apply: [] })).toMatchObject({
+        slot: idShaped,
+        policy_version: 2,
+        auto_apply: [],
+      });
+      expect(await policyGet(s.store, ctx(), { slot: idShaped })).toMatchObject({
+        policy_version: 2,
+        auto_apply: [],
+      });
+
+      // Named what the ledger's ID is: the string is that slot's name for get and set alike, and the
+      // ledger is not changed.
+      const second = await named(slotId, "scribbles");
+      expect(second).not.toBe(slotId);
+      expect(await version(slotId)).toBe(1);
+      expect(await set({ slot: slotId, auto_apply: ["add_table"] })).toMatchObject({
+        slot: slotId,
+        policy_version: 2,
+        auto_apply: ["add_table"],
+      });
+      expect(await policyGet(s.store, ctx(), { slot: slotId })).toMatchObject({
+        policy_version: 2,
+        auto_apply: ["add_table"],
+      });
+      expect(await policyGet(s.store, ctx(), { slot: "ledger" })).toMatchObject({
+        policy_version: 1,
+        auto_apply: ALL,
+      });
+      // The policy event of the second set is on the slot named so.
+      const last = await rows(
+        "SELECT slot FROM events WHERE type = 'slot.policy_set' ORDER BY seq DESC LIMIT 1",
+      );
+      expect(last).toEqual([{ slot: second }]);
     },
     T,
   );
@@ -258,18 +321,15 @@ describe("policy.set", () => {
       const before = await tail();
       expect(
         await thrown(() => policySet(s.store, scoped, { slot: "ledger", auto_apply: [] })),
-      ).toMatchObject({ code: "not_found", reason: "slot" });
-      expect(
-        await thrown(() => policySet(s.store, scoped, { slot: slotId, auto_apply: [] })),
-      ).toMatchObject({ code: "not_found", reason: "slot" });
+      ).toMatchObject({ code: "not_found", reason: "slot", param: "slot" });
       expect(await tail()).toBe(before);
       await removeSlot(s.store, ctx(), { slot_id: slotId } as never);
       const removed = await tail();
-      for (const slot of ["ledger", slotId])
-        expect(await thrown(() => set({ slot, auto_apply: [] }))).toMatchObject({
-          code: "not_found",
-          reason: "slot",
-        });
+      expect(await thrown(() => set({ slot: "ledger", auto_apply: [] }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+        param: "slot",
+      });
       expect(await tail()).toBe(removed);
     },
     T,
