@@ -394,6 +394,108 @@ const CARRIED_DROPPED = {
   pick: 6,
 } as unknown as { ops: Op[]; decisions: Decision[]; pick: number };
 
+/**
+ * State table (seed -336036144): #81, merged into #41's conflict when written, is taken out of it
+ * by an earlier deletion still pending (applied with it); this deletion brings #81 back to pending
+ * as awaiting, another kind than its original item's. The conflict's other members are applied
+ * after: it is superseded, and #81 gets a new awaiting item succeeding it one to one
+ * (03-deletion «删除结果的定义», «推论»).
+ */
+const RETURNS_AS_ANOTHER_KIND = {
+  ops: [
+    {
+      kind: "write",
+      op: 10,
+      event: 11,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "9", sources: ["S2"] } },
+    },
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f3: { value: "1", sources: ["S6"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 30,
+      event: 31,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S6"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 40,
+      event: 41,
+      seen: 30,
+      valid: { from: { mode: "given", value: "2026-11-07" }, to: { mode: "next_change" } },
+      fields: { f2: { value: "1", sources: ["S6"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 50,
+      event: 51,
+      seen: 40,
+      valid: {
+        from: { mode: "given", value: "2026-11-01" },
+        to: { mode: "given", value: "2026-11-09" },
+      },
+      fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 60,
+      event: 61,
+      seen: 20,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+      fields: { f2: { value: "9", sources: ["S5"], explicit: true } },
+    },
+    {
+      kind: "undo",
+      op: 70,
+      event: 71,
+      target: 60,
+      includeLater: false,
+      seen: 60,
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 80,
+      event: 81,
+      seen: 40,
+      valid: {
+        from: { mode: "given", value: "2026-11-07" },
+        to: { mode: "given", value: "2026-11-09" },
+      },
+      fields: { f2: { value: "9", sources: ["S2"], explicit: false } },
+    },
+    {
+      kind: "write",
+      op: 90,
+      event: 91,
+      seen: 80,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+    },
+  ],
+  decisions: [
+    { after: 1562162141, pick: 27, kind: "previous", flag: 2, focus: false },
+    { after: 3, pick: 2008996644, kind: "confirm", flag: 6, focus: false },
+    { after: 721097253, pick: 281118603, kind: "take", flag: 0, focus: false },
+    { after: 26, pick: 582305424, kind: "keep", flag: 1, focus: false },
+  ],
+  pick: 1162701414,
+} as unknown as { ops: Op[]; decisions: Decision[]; pick: number };
+
 const CTX_DELETE = {
   now: "2026-11-10T06:00:00.000Z",
   today: "2026-11-10",
@@ -747,18 +849,27 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     if (!made.listed) {
       expect(readable(view(made.replay.replay.state))).toEqual(readable(view(made.replay.before)));
     }
-    // Each open item on the row before, with its members, read from the log's blocks: a conflict
-    // item's candidates' (event, target), an awaiting item's proposal (its origin's items
-    // awaiting before). Not from the item layer under test. `ever`: those it ever had, the
-    // candidates a refresh dropped and the origin's items in any state included.
+    // Each item on the row before that is open, or that an earlier deletion superseded, with its
+    // members, read from the log's blocks: a conflict item's candidates' (event, target), an
+    // awaiting item's proposal (its origin's items awaiting before). Not from the item layer under
+    // test. `ever`: those it ever had, the candidates a refresh dropped and the origin's items in
+    // any state included. An item a deletion superseded has no members.
     const rowId = isState ? ENTITY : ROW;
     const membersBefore = await store.read(async (tx) => {
-      const items = await tx.query<{ id: string; type: string }>(
-        "SELECT id, type FROM pending_items WHERE state = 'open' AND target_row = $1",
+      const items = await tx.query<{ id: string; type: string; state: string }>(
+        `SELECT i.id, i.type, i.state FROM pending_items i
+         WHERE i.target_row = $1 AND (i.state = 'open' OR (i.state = 'superseded' AND EXISTS (
+           SELECT 1 FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+           WHERE e.type = 'item.superseded' AND c.body LIKE '%"reason":"deleted"%'
+             AND c.body LIKE '%"item":"' || i.id || '"%')))`,
         [rowId],
       );
-      const out = new Map<string, { type: string; members: string[]; ever: string[] }>();
+      const out = new Map<
+        string,
+        { type: string; open: boolean; members: string[]; ever: string[] }
+      >();
       for (const it of items.rows) {
+        const open = it.state === "open";
         if (it.type === "conflict") {
           const all = await tx.query<{ body: string }>(
             `SELECT c.body FROM content c
@@ -782,7 +893,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           });
           out.set(it.id, {
             type: it.type,
-            members: [...new Set(members)].sort(),
+            open,
+            members: open ? [...new Set(members)].sort() : [],
             ever: [...new Set([...members, ...ever])].sort(),
           });
         } else if (it.type === "awaiting_confirmation") {
@@ -799,7 +911,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
             .map((x) => `${x.event}/${x.target}`);
           out.set(it.id, {
             type: it.type,
-            members: [...new Set(members)].sort(),
+            open,
+            members: open ? [...new Set(members)].sort() : [],
             ever: [...new Set(mine.map((x) => `${x.event}/${x.target}`))].sort(),
           });
         }
@@ -856,12 +969,30 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       let opens = 0;
       for (const [id, it] of membersBefore) {
         const kind = it.type === "conflict" ? "candidate" : "awaiting";
+        // A new item succeeds an original item one to one (03-deletion «删除结果的定义» deviation
+        // two, «推论»): for its members pending of the other kind after (a conflict this deletion
+        // supersedes turned to awaiting), and for those an earlier deletion took out of it that
+        // come back pending of the other kind, unless an earlier deletion opened them an item of
+        // that kind already (they stay there).
+        const other = it.type === "conflict" ? "awaiting" : "candidate";
+        const otherType = it.type === "conflict" ? "awaiting_confirmation" : "conflict";
+        const succeededBy = (m: string) =>
+          [...membersBefore.values()].some(
+            (x) => x.open && x.type === otherType && x.members.includes(m),
+          );
+        const returning = it.ever.filter(
+          (m) => !it.members.includes(m) && pendingAs(m, other) && !succeededBy(m),
+        );
+        const turned = it.members.some((m) => pendingAs(m, other));
+        if (turned || returning.length > 0) opens++;
+        // Superseded by an earlier deletion: what it is succeeded by is all there is to check
+        // (one coming back of its own kind restores it, refused in this version: items_restored).
+        if (!it.open) continue;
         const stays = it.members.filter((m) => pendingAs(m, kind));
         // A member an earlier deletion took out of the item, pending of its kind again: it goes
         // back into the item (03-deletion «因先前的删除才生效、本次将回到未决的写入»), which stays open
         // and is refreshed. Refused in this version (`items_restored`): not reached here.
         const back = it.ever.filter((m) => !it.members.includes(m) && pendingAs(m, kind));
-        if (it.type === "conflict" && it.members.some((m) => pendingAs(m, "awaiting"))) opens++;
         const stillOpen = stays.length > 0 || back.length > 0;
         expect([id, stored.state.get(id)]).toEqual([id, stillOpen ? "open" : "superseded"]);
         if ((stays.length > 0 && stays.length < it.members.length) || back.length > 0) {
@@ -1280,6 +1411,14 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         13,
       );
       expect(notYet["items_restored"]).toBe(before + 1);
+    }
+    // Built in (state table): a write an earlier deletion took out of its conflict comes back as
+    // awaiting; the conflict, superseded, is succeeded by a new awaiting item.
+    if (isState) {
+      const at = seen.opened;
+      const x = RETURNS_AS_ANOTHER_KIND;
+      await checkSample(x.ops, x.decisions, x.pick);
+      expect(seen.opened).toBe(at + 1);
     }
   });
 });
