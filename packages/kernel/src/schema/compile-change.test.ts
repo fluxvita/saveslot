@@ -1169,7 +1169,7 @@ describe("on a table never written: its time type, granularity and entity key (0
     });
   });
 
-  it("a field of the entity key on a table written: its unit or precision not changed, the converted keys might collide", () => {
+  it("a field of the entity key on a table written: its unit or precision not changed, nor a constraint tightened", () => {
     const plan: Doc = {
       slot: "ledger",
       base_version: null,
@@ -1181,7 +1181,14 @@ describe("on a table never written: its time type, granularity and entity key (0
           description: "a parcel by its weight class over time",
           time: { type: "state", granularity: "date" },
           fields: [
-            { name: "weight", type: "quantity", unit: "kg", required: true, description: "class" },
+            {
+              name: "weight",
+              type: "quantity",
+              unit: "kg",
+              min: 0,
+              required: true,
+              description: "class",
+            },
             {
               name: "grade",
               type: "decimal",
@@ -1191,8 +1198,9 @@ describe("on a table never written: its time type, granularity and entity key (0
               description: "grade",
             },
             { name: "length", type: "quantity", unit: "m", description: "not in the key" },
+            { name: "size", type: "enum", values: ["s", "m"], required: true, description: "size" },
           ],
-          entity_key: ["weight", "grade"],
+          entity_key: ["weight", "grade", "size"],
         },
       ],
     };
@@ -1218,7 +1226,22 @@ describe("on a table never written: its time type, granularity and entity key (0
     expect(err(written(changed((t) => (t.fields[1].rounding = "half_up"))))).toEqual(
       refused("change_precision", "tables/0/fields/1/rounding"),
     );
-    // A larger scale changes no value; a field not in the key converts as usual.
+    // A constraint tightened: a `backfill` could turn one key into another.
+    const noSmall = changed((t) => {
+      t.fields[3].values = ["m"];
+      t.fields[3].backfill = { const: "m" };
+    });
+    expect(err(written(noSmall))).toEqual(
+      refused("tighten_constraint", "tables/0/fields/3/values"),
+    );
+    expect(err(written(changed((t) => (t.fields[0].min = 1))))).toEqual(
+      refused("tighten_constraint", "tables/0/fields/0/min"),
+    );
+    // Loosened, or a larger scale: no value changes; a field not in the key converts as usual.
+    expect(codes(written(changed((t) => (t.fields[3].values = ["s", "m", "l"]))))).toEqual([
+      "loosen_constraint",
+    ]);
+    expect(codes(written(changed((t) => delete t.fields[0].min)))).toEqual(["loosen_constraint"]);
     expect(codes(written(changed((t) => (t.fields[1].scale = 3))))).toEqual(["loosen_constraint"]);
     expect(codes(written(changed((t) => (t.fields[2].unit = "cm"))))).toEqual(["change_unit"]);
     // On a table never written there is no key to collide.

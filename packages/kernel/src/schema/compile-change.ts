@@ -1120,6 +1120,8 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         }
         let loosened = false;
         let tightened = false;
+        /** Where the draft first tightens a constraint: a bound or the enum's values. */
+        let tightenedAt = "";
         let requiredNow = false;
         /** `change_precision`: `lost` when the scale goes down (digits dropped), else `kept`. */
         let precision: "lost" | "kept" | undefined;
@@ -1169,7 +1171,10 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
               (was !== undefined &&
                 (k === "min" ? compareDecimal(now, was) < 0 : compareDecimal(now, was) > 0));
             if (looser) loosened = true;
-            else tightened = true;
+            else if (!tightened) {
+              tightened = true;
+              tightenedAt = `${f.path}/${k}`;
+            }
           }
         }
         if (f.type === "enum") {
@@ -1179,7 +1184,10 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           // so it is the same kind of change (automatic, old writes accepted, no rebuild).
           if (!same(now, before)) {
             patch["values"] = [...now];
-            if (!before.every((v) => now.includes(v))) tightened = true;
+            if (!before.every((v) => now.includes(v))) {
+              tightened = true;
+              tightenedAt = `${f.path}/values`;
+            }
             if (now.some((v) => !before.includes(v)) || !tightened) loosened = true;
           }
         }
@@ -1200,6 +1208,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           patch,
           loosened,
           tightened,
+          tightenedAt,
           requiredNow,
           precision,
           precisionAt,
@@ -1259,6 +1268,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         patch,
         loosened,
         tightened,
+        tightenedAt,
         requiredNow,
         precision,
         precisionAt,
@@ -1308,8 +1318,9 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       // Deterministic changes (07 «改动分类与迁移手段»): automatic only on a table never written and unused,
       // which this version does not compute, so they wait for confirmation.
       const neverWritten = input.neverWritten(c.id as TableId);
-      // A field of the entity key on a table written: its unit or precision is not changed, the
-      // converted values might collide, and a key is unique over all time (07 «改动分类与迁移手段»;
+      // A field of the entity key on a table written: its unit or precision is not changed, nor a
+      // constraint tightened (a `backfill` may rewrite one key into another there): the converted
+      // values might collide, and a key is unique over all time (07 «改动分类与迁移手段»;
       // 05-time «按 `entity_key` 写入»).
       if (!neverWritten && (c.entity_key ?? []).some((k) => k === cf.id)) {
         if (unitChanged)
@@ -1325,6 +1336,13 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
             reason: "table_written",
             what: "change_precision",
             param: precisionAt,
+          });
+        if (tightened)
+          return fail({
+            code: "not_in_this_version",
+            reason: "table_written",
+            what: "tighten_constraint",
+            param: tightenedAt,
           });
       }
       if (neverWritten && unitChanged) {
