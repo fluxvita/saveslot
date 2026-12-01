@@ -1,5 +1,11 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.2.0-rc.2
+
+### Patch Changes
+
+- @fluxvita/saveslot-kernel@0.2.0-rc.2
+
 ## 0.2.0-rc.1
 
 ### Minor Changes

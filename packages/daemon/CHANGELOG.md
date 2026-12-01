@@ -1,5 +1,21 @@
 # @fluxvita/saveslot-daemon
 
+## 0.2.0-rc.2
+
+### Minor Changes
+
+- 581d07e: Server mode: a new optional setting, `SAVESLOT_SETUP_URL`, names the page that shows how to connect an agent to the deployment. When it is set, the OAuth metadata gives it as `resource_documentation` and `service_documentation`, so an agent that only has the MCP address can find the steps.
+
+### Patch Changes
+
+- Updated dependencies [11985ef]
+- Updated dependencies [68dfce0]
+- Updated dependencies [581d07e]
+  - @fluxvita/saveslot-server@0.2.0-rc.2
+  - @fluxvita/saveslot-service@0.2.0-rc.2
+  - @fluxvita/saveslot-store-pglite@0.2.0-rc.2
+  - @fluxvita/saveslot-store-postgres@0.2.0-rc.2
+
 ## 0.2.0-rc.1
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @fluxvita/saveslot-cli
 
+## 0.2.0-rc.2
+
+### Patch Changes
+
+- @fluxvita/saveslot-client@0.2.0-rc.2
+
 ## 0.2.0-rc.1
 
 ### Minor Changes

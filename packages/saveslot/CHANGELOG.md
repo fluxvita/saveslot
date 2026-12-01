@@ -1,5 +1,13 @@
 # @fluxvita/saveslot
 
+## 0.2.0-rc.2
+
+### Patch Changes
+
+- Updated dependencies [581d07e]
+  - @fluxvita/saveslot-daemon@0.2.0-rc.2
+  - @fluxvita/saveslot-cli@0.2.0-rc.2
+
 ## 0.2.0-rc.1
 
 ### Minor Changes

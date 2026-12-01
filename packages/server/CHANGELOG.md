@@ -1,5 +1,18 @@
 # @fluxvita/saveslot-server
 
+## 0.2.0-rc.2
+
+### Minor Changes
+
+- 68dfce0: The authorization page ticks every permission the app asked for, for dynamically registered apps too: an app that asks for reading and writing can do both after one click on "Authorize". Untick what you will not give. Making slots and deleting are still marked as the ones to think twice about.
+- 581d07e: Server mode: a new optional setting, `SAVESLOT_SETUP_URL`, names the page that shows how to connect an agent to the deployment. When it is set, the OAuth metadata gives it as `resource_documentation` and `service_documentation`, so an agent that only has the MCP address can find the steps.
+
+### Patch Changes
+
+- 11985ef: The authorization page and the device code's verification page answer once per click: the first click marks the form sent and shows that the answer is in progress, and a second click while it is on its way sends nothing. After 10 seconds the mark is dropped, so a page left in place by a callback to an app (its own scheme) can be answered again. A form that expired or was already sent shows the page again with a new form and its defaults, instead of an error page that only sends the user back to the app. The browser no longer fills back what was ticked before, so the page always opens with its defaults.
+- @fluxvita/saveslot-contract@0.2.0-rc.2
+  - @fluxvita/saveslot-service@0.2.0-rc.2
+
 ## 0.2.0-rc.1
 
 ### Minor Changes
