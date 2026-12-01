@@ -287,4 +287,4 @@ Report a suspected security problem privately, as [`SECURITY.md`](../SECURITY.md
 
 ## Submit the change
 
-[`CONTRIBUTING.md`](../CONTRIBUTING.md) is the single place for the workflow: branch or fork, pull request title and template, the conditions for merging, the sign-off a person makes on every commit, AI-assisted contributions, and what must never be committed. Before you open the pull request, run `pnpm check`, and `pnpm dco` once your commits exist.
+[`CONTRIBUTING.md`](../CONTRIBUTING.md) is the single place for the workflow: branch or fork, pull request title and template, the conditions for merging, the sign-off a person makes on every commit, AI-assisted contributions, and what must never be committed. Before you push, run at least `pnpm check:static` and the tests of the packages you changed (the whole `pnpm check` is welcome, not required: CI runs it on the pull request), and `pnpm dco` once your commits exist.
