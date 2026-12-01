@@ -1,0 +1,168 @@
+# The check of `saveslot service install` and `uninstall` on a real systemd user service (06-cli.md
+# §3 «上手流程» item 3, §4.1; 02-architecture.md §7): what launchd or systemd itself does with the
+# job, which the unit tests of packages/daemon/src/autostart.ts cannot see (they never run
+# systemctl). By hand, and on a pull request that changes the job's file or how it runs the
+# service.
+#
+# Steps, with a test home on the runner (the runner's user has no other saveslot service):
+#   1. after `install`, the service is running;
+#   3. after `saveslot stop`, it is not started again;
+#   4. the service killed after it began serving: it is started again;
+#   5. the data directory missing, then the service killed: it is not started again and again;
+#   6. after `uninstall`, neither the unit nor the service is there.
+# Step 2 (log out and in) needs a login session, which a runner has not: it is checked on a real
+# machine. The job log is the raw output; a step whose result differs fails the job at the end,
+# after every step has run.
+#
+# A runner's user has no login session, so its systemd user manager is started by lingering
+# (`loginctl enable-linger`), and `systemctl --user` reaches it through XDG_RUNTIME_DIR.
+
+name: service
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packages/daemon/src/autostart.ts
+      - packages/daemon/src/main.ts
+      - .github/workflows/service.yml
+
+permissions:
+  contents: read
+
+jobs:
+  systemd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: systemd user manager
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 30); do
+            [ -S "/run/user/$(id -u)/bus" ] && break
+            sleep 1
+          done
+          XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user is-system-running --wait || true
+      - name: steps 1, 3, 4, 5, 6
+        shell: bash
+        run: |
+          set -u
+          H="$RUNNER_TEMP/ss-home"
+          BIN="$PWD/packages/saveslot/dist/bin.js"
+          UNIT=saveslot.service
+          FAILED=()
+          saveslot() { node "$BIN" "$@"; }
+          run() { echo "\$ $*"; "$@"; echo "[exit $?]"; }
+          show() { systemctl --user show "$UNIT" -p ActiveState -p SubState -p MainPID -p NRestarts -p ExecMainStatus; }
+          prop() { systemctl --user show "$UNIT" -p "$1" --value; }
+          expect() { if [ "$2" = "$3" ]; then echo "ok: $1 ($2)"; else echo "MISMATCH: $1: got '$2', want '$3'"; FAILED+=("$1"); fi; }
+          ready() {
+            for _ in $(seq 30); do
+              saveslot status --home "$H" > /dev/null 2>&1 && return 0
+              sleep 1
+            done
+            return 1
+          }
+          procs() { pgrep -fa "dist/bin.js --home $H" || echo "(none)"; }
+
+          echo "## environment"
+          . /etc/os-release && echo "$PRETTY_NAME"
+          uname -srm
+          systemctl --version | head -n 1
+          echo "node $(node --version)"
+          echo "saveslot $(git rev-parse --short HEAD)"
+
+          echo; echo "## setup"
+          run saveslot init --home "$H"
+
+          echo; echo "## step 1: install"
+          run saveslot service install --home "$H"
+          ready
+          run saveslot status --home "$H"
+          run cat "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT"
+          run systemctl --user status "$UNIT" --no-pager
+          show
+          procs
+          expect "step 1: ActiveState" "$(prop ActiveState)" active
+          expect "step 1: status ready" "$(saveslot status --home "$H" > /dev/null 2>&1; echo $?)" 0
+          expect "step 1: enabled" "$(systemctl --user is-enabled "$UNIT")" enabled
+
+          echo; echo "## step 3: saveslot stop"
+          RESTARTS=$(prop NRestarts)
+          run saveslot stop --home "$H"
+          echo "(waiting 30 s)"; sleep 30
+          run saveslot status --home "$H"
+          run systemctl --user status "$UNIT" --no-pager
+          show
+          procs
+          expect "step 3: ActiveState" "$(prop ActiveState)" inactive
+          expect "step 3: exit status" "$(prop ExecMainStatus)" 0
+          expect "step 3: NRestarts" "$(prop NRestarts)" "$RESTARTS"
+          expect "step 3: status not running" "$(saveslot status --home "$H" > /dev/null 2>&1; echo $?)" 7
+
+          echo; echo "## step 4: kill the running service (started again with systemctl start first)"
+          run systemctl --user start "$UNIT"
+          ready
+          run saveslot status --home "$H"
+          show
+          PID=$(prop MainPID)
+          RESTARTS=$(prop NRestarts)
+          run kill -9 "$PID"
+          echo "(waiting 20 s; RestartSec=5)"; sleep 20
+          ready
+          run saveslot status --home "$H"
+          run systemctl --user status "$UNIT" --no-pager
+          show
+          procs
+          expect "step 4: ActiveState" "$(prop ActiveState)" active
+          expect "step 4: NRestarts" "$(prop NRestarts)" "$((RESTARTS + 1))"
+          expect "step 4: status ready" "$(saveslot status --home "$H" > /dev/null 2>&1; echo $?)" 0
+          [ "$(prop MainPID)" != "$PID" ] && echo "ok: step 4: new pid" || { echo "MISMATCH: step 4: same pid $PID"; FAILED+=("step 4: pid"); }
+
+          echo; echo "## step 5: data directory missing, then the service killed"
+          run mv "$H/data" "$H/data.moved"
+          PID=$(prop MainPID)
+          RESTARTS=$(prop NRestarts)
+          run kill -9 "$PID"
+          echo "(waiting 60 s)"; sleep 60
+          show
+          procs
+          run tail -n 20 "$H/run/saveslot.log"
+          AFTER=$(prop NRestarts)
+          expect "step 5: one start after the kill" "$AFTER" "$((RESTARTS + 1))"
+          echo "(another 60 s: NRestarts should not grow)"; sleep 60
+          show
+          procs
+          run journalctl --user -u "$UNIT" --no-pager -n 30
+          expect "step 5: NRestarts" "$(prop NRestarts)" "$AFTER"
+          run saveslot status --home "$H"
+          run mv "$H/data.moved" "$H/data"
+
+          echo; echo "## step 6: uninstall"
+          run saveslot service uninstall --home "$H"
+          echo "(right after uninstall returned)"
+          run systemctl --user status "$UNIT" --no-pager
+          procs
+          expect "step 6: unit file removed" "$([ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT" ] && echo there || echo gone)" gone
+          expect "step 6: LoadState" "$(prop LoadState)" not-found
+          expect "step 6: no process" "$(pgrep -f "dist/bin.js --home $H" > /dev/null && echo running || echo none)" none
+          echo "(3 s later)"; sleep 3
+          procs
+
+          echo
+          if [ "${#FAILED[@]}" -gt 0 ]; then
+            printf 'Mismatched: %s\n' "${FAILED[@]}"
+            exit 1
+          fi
+          echo "Every step matched."
