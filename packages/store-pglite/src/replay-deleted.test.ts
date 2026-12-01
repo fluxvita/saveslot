@@ -152,6 +152,39 @@ describe("a request sent again whose original write is pending deletion", () => 
   );
 
   it(
+    "by an explicit idempotency key, the same content: original_deleted, nothing written",
+    async () => {
+      const request = lunch("DELETED-WORDS lunch was SECRET-45", "SECRET-45", {
+        idempotency_key: "k-2",
+      });
+      const first = await send(request);
+      const del = await deleteSource("DELETED-WORDS");
+      const at = await tail();
+      expect(await send(request)).toEqual(deletedReceipt(first.seq, del.deletion.id));
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "by an explicit idempotency key, content that step 1 refuses: refused as such, not a replay",
+    async () => {
+      await send(
+        lunch("DELETED-WORDS lunch was SECRET-45", "SECRET-45", { idempotency_key: "k-3" }),
+      );
+      await deleteSource("DELETED-WORDS");
+      const at = await tail();
+      const r: Any = await send({
+        ...lunch("something else", "12", { idempotency_key: "k-3" }),
+        ops: [{ intent: "insert", table: "nope", set: { amount: "12" } }],
+      }).catch((e: Any) => ({ code: e.code }));
+      expect(r).toEqual({ code: "unknown_table" });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
     "a write whose sources are not the deleted ones replays as ever",
     async () => {
       const kept = lunch("kept words", "30");
