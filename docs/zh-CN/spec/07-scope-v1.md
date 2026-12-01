@@ -290,10 +290,10 @@ P4b 是第一版之后的第一个增量。是否紧接着做，在 P4 结束、
 | schema | 新建 slot；改已有 slot 时只动数据目录的变更（改名、改说明与别名、放宽约束、新增基础表、删表等）；从未被写入的表上的结构改动（改成派生表除外）；移除空 slot |
 | 日志 | 事件头链与校验和的校验（`saveslot verify`）；导出与导出的口令加密；导入到空租户 |
 | 接入面 | MCP 的九个工具（`saveslot_catalog`、`saveslot_query`、`saveslot_sql`、`saveslot_history`、`saveslot_sources`、`saveslot_pending`、`saveslot_write`、`saveslot_resolve`、`saveslot_schema_draft`）、HTTP、CLI。MCP 这一版还不收：op 自己的 `evidence`、`evidence_by_field`、`as`、`source_ref` 证据段、已标记事项的两种处理（`keep`、`revoke`）与 `detail: "detailed"`；这些 HTTP 与 CLI 收 |
-| 服务器模式 | 账户与登录、OAuth 授权、远程 MCP、导入、`saveslot server` 的运维命令 |
-| 部署与运维 | 服务器模式：一个进程同时打开的租户上限与空闲关闭（`SAVESLOT_TENANT_CONNECTIONS`、`SAVESLOT_TENANT_IDLE`）、就绪探针 `/ready` 与三步停机、调用记录（`SAVESLOT_CALL_RECORDS`）。两种模式：打开时原地升级存储格式（目前还没有升级的步骤），本机模式在升级之前先备份。`query` 在多数情形下只读出要返回的那一页（分页下推到存储） |
+| 服务器模式 | 账户与登录、OAuth 授权（含动态客户端注册，`SAVESLOT_OAUTH_DCR`）、远程 MCP、导入、`saveslot server` 的运维命令 |
+| 部署与运维 | 服务器模式：一个进程同时打开的租户上限与空闲关闭（`SAVESLOT_TENANT_CONNECTIONS`、`SAVESLOT_TENANT_IDLE`）、就绪探针 `/ready` 与三步停机、调用记录（`SAVESLOT_CALL_RECORDS`）、控制面库格式 2（启动时升级）与各进程必须一致的设置的指纹。两种模式：打开时原地升级租户的存储格式（目前还没有升级的步骤），本机模式在升级之前先备份。`query` 在多数情形下只读出要返回的那一页（分页下推到存储） |
 
-与 0.1.0 相比，0.2.0 新增的是上表「部署与运维」一行，能力的边界没有变；从 0.1.0 升级时要知道的，见讲解 [`../guide/13-self-hosting.md`](../guide/13-self-hosting.md) 第 7 节。
+与 0.1.0 相比，0.2.0 新增的是上表「部署与运维」一行与「服务器模式」一行里的动态客户端注册，能力的边界没有变；从 0.1.0 升级时要知道的，见讲解 [`../guide/13-self-hosting.md`](../guide/13-self-hosting.md) 第 7 节。
 
 **0.2.0 尚未提供、随后的版本提供的**
 
