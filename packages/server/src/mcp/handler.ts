@@ -367,7 +367,11 @@ export function handleMcp(
     try {
       const resolved = await ctx.callers.resolve(header(req, "authorization"));
       if (!("principal" in resolved)) {
-        finish(sendUnauthenticated(req, res, resolved, ctx.resourceMetadata));
+        // The MCP endpoint's resource is `<public URL>/mcp`: its metadata is the one under the
+        // endpoint's path (RFC 9728 §3.1), whose `resource` is the address the client was given.
+        const metadata =
+          ctx.resourceMetadata === undefined ? undefined : `${ctx.resourceMetadata}/mcp`;
+        finish(sendUnauthenticated(req, res, resolved, metadata));
         return;
       }
       // Its tenant held until this response ends (02-architecture §7 «连接»).
