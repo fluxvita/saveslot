@@ -55,6 +55,7 @@ export interface ApiContext {
   /**
    * The protected resource metadata's URL (`<public URL>/.well-known/oauth-protected-resource`),
    * given in each 401's challenge (05-surfaces §14, RFC 9728): the server mode's; none locally.
+   * The MCP endpoint's 401 names the same URL with `/mcp` appended, the metadata of `/mcp`.
    */
   readonly resourceMetadata?: string;
   /** The per-tenant request limit (02-architecture §5 «限流与配额»); absent: none. */
