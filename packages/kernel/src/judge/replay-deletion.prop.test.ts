@@ -798,15 +798,17 @@ function graceWrite(
           (g.to === null || (s.to !== null && s.to <= g.to)),
       ),
     );
-    return x === undefined ? "none" : JSON.stringify(x.value);
+    // A stretch with no value (`null`) is the field having none, as where nothing gives it: the
+    // value did not change between the two (09-references «冲突判据» ②, by the effective value).
+    return x === undefined || x.value === null ? "none" : JSON.stringify(x.value);
   };
   for (const f of fields) {
     const c = (isState ? cuts : [{ from: null, to: null }]).filter(
       // On a state table a gap is a token of its own: where the entity gained or lost a value is
-      // where it changed. Only an event or timeless table's row exists over the whole time.
-      (s) =>
-        tokenAt(before, f, s) !== tokenAt(after, f, s) ||
-        (!isState && before.exists !== after.exists),
+      // where it changed. An event or timeless table's row coming or going changes its existence
+      // unit, not a field's: a field unit changed only where its own value did (09-references
+      // «冲突判据», L's interval).
+      (s) => tokenAt(before, f, s) !== tokenAt(after, f, s),
     );
     if (c.length > 0) changed.set(f as FieldId, canonical(c as never));
   }
@@ -1677,6 +1679,77 @@ describe("a write in a deletion's grace period, the deletion giving the entity a
       { after: 954842038, pick: 0, kind: "take", flag: 0, focus: false },
     ];
     compare(STATE, true, ops, decisions, 23);
+  });
+});
+
+describe("a write in a deletion's grace period, the deletion bringing back a revoked row with no value (a property counterexample)", () => {
+  // Event table, seed 1818648954 of the reverts property. #10 and #30 give f2 from S3, #20 from
+  // S1; #40 undoes #20; the row is then revoked and the revoke confirmed. Deleting S3 leaves #20
+  // undone and the revoke a candidate: the row is back, f2 with no value, as it had none before.
+  // The deletion changed the row's existence, not f2's value, so a write of f2 in its grace period
+  // does not meet it on f2 and takes effect, as the reference evaluator gives it (09-references
+  // «冲突判据», L's interval).
+  it("the write's judgement as the reference evaluator gives it", () => {
+    const ops = [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        fields: { f2: { value: "1", sources: ["S3"] } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 10,
+        fields: { f2: { value: "2", sources: ["S1"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        fields: { f2: { value: "9", sources: ["S3"], explicit: false } },
+      },
+      {
+        kind: "undo",
+        op: 40,
+        event: 41,
+        target: 20,
+        includeLater: false,
+        seen: 30,
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 50,
+        event: 51,
+        seen: 40,
+        fields: { f2: { value: "9", sources: ["S1"], explicit: false } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 60,
+        event: 61,
+        seen: 50,
+        fields: { f2: { value: "1", sources: ["S5"], explicit: false } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 70,
+        event: 71,
+        seen: 30,
+        fields: { f2: { value: "9", sources: ["S1"], explicit: false } },
+      },
+    ] as Op[];
+    const decisions: Decision[] = [
+      { after: 1177490240, pick: 0, kind: "revoke", flag: 3, focus: false },
+      { after: 1093855577, pick: 0, kind: "confirm", flag: 0, focus: false },
+    ];
+    compare(EVENT, false, ops, decisions, 438855282);
   });
 });
 
