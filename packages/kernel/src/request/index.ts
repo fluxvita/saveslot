@@ -29,6 +29,7 @@ export {
   requestContent,
   resolveWriteSlot,
   type SlotTables,
+  tag,
 } from "./normalize.ts";
 export { decimalText, isJsonNumber, JsonNumber, jsonNumber, keepNumberText } from "./number.ts";
 export { get, has, isDenseArray, isObj, keysOf, type Obj } from "./own.ts";

@@ -1215,6 +1215,20 @@ describe("the same idempotency key with other content: the checks of step 1 firs
     T,
   );
   it(
+    "the same content with a malformed task (empty, not a string): malformed, not a replay",
+    async () => {
+      expect(await again({ ...first, task: "" })).toEqual({
+        code: "invalid_argument",
+        reason: "malformed",
+      });
+      expect(await outcome(write(s.store, ctx(), { ...first, task: 5 } as never))).toEqual({
+        code: "invalid_argument",
+        reason: "malformed",
+      });
+    },
+    T,
+  );
+  it(
     "the same content: replayed; other valid content: idempotency_key_reuse",
     async () => {
       expect(await again(first)).toEqual({ replayed: true });
@@ -1254,6 +1268,49 @@ describe("a request sent again across a switch that dropped its field: its first
     return rest;
   };
 
+  it(
+    "at an earlier sv after a switch that rebuilt its table: replayed as it was, its ver included",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "1", unit: "km" } } });
+      await confirmed([RUNS_M, BUDGET]);
+      const request = {
+        ...sent(),
+        ops: [{ ...sent().ops[0], set: { distance: { value: "5", unit: "km" } } }],
+      };
+      const first: Any = await write(s.store, ctx(), request as never);
+      expect(first.ops[0].ver).toBeDefined();
+      const again: Any = await write(s.store, ctx(), request as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+    },
+    T,
+  );
+  it(
+    "its table dropped by a switch since: not replayed, refused as the current definition has it",
+    async () => {
+      await write(s.store, ctx(), sent("k-dropped") as never);
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [BUDGET],
+          drop_tables: ["runs"],
+        },
+      });
+      await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: d.item.item_ver,
+      } as never);
+      const r: Any = await write(s.store, ctx(), sent("k-dropped") as never).catch((e: Any) => ({
+        code: e.code,
+        param: e.detail?.param,
+      }));
+      expect(r.replayed).toBeUndefined();
+      expect(r).toEqual({ code: "schema_incompatible", param: "ops/0/table" });
+    },
+    T,
+  );
   it(
     "with an idempotency key: replayed as it was, the dropped field named",
     async () => {

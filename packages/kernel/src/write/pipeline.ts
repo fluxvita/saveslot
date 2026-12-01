@@ -49,7 +49,7 @@ import {
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, internalDetailOf } from "../apply/index.ts";
-import { slotVersions } from "../apply/shapes.ts";
+import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { lastRead, type ReadBuffer } from "../audit/index.ts";
 import { sameValue } from "../delta/index.ts";
 import {
@@ -101,6 +101,7 @@ import {
   type RequestError,
   requestContent,
   resolveWriteSlot,
+  tag,
   type Visibility,
   visibleTables,
   type WriteValidationDetail,
@@ -3239,8 +3240,13 @@ async function replayBeforeResolving(
   const explicit = typeof given === "string" ? given : undefined;
   if (explicit === undefined && ops.some((o) => isObj(o) && get(o, "premises") !== undefined))
     return undefined;
-  const rawTask = get(raw, "task");
-  const task = typeof rawTask === "string" ? rawTask : input.task;
+  // The task as normalizing checks it (step 1): a malformed one is left to be refused there.
+  let task: string | null | undefined;
+  try {
+    task = tag(raw, "task") ?? input.task;
+  } catch {
+    return undefined;
+  }
   let content: string;
   try {
     content = requestContent(raw);
@@ -3286,11 +3292,22 @@ async function replayBeforeResolving(
   if (!tables.every((t) => seen.tables.some((x) => x.id === t))) return undefined;
   if (found.deletion !== undefined) return deletedReceipt(tx, found.op, found.deletion);
   const request = head.rows.find((x) => x.path === "request")?.body;
+  // As the first receipt was read: the definition in effect at the original write, named as the
+  // request's version has it (`namedAsWritten`, as `receiptNames` on the path after normalizing).
   const sv = request == null ? seen.sv : (JSON.parse(request) as { sv: number }).sv;
-  const then = (await slotVersions(tx, seen.slot)).find((v) => v.sv === sv)?.compiled;
+  const versions = await slotVersions(tx, seen.slot);
+  const at = await tx.query<{ seq: unknown }>("SELECT min(seq) AS seq FROM events WHERE op = $1", [
+    found.op,
+  ]);
+  const inEffect =
+    versions.find((v) => v.sv === versionAt(versions, Number(at.rows[0]?.seq) as Seq))?.compiled ??
+    seen.compiled;
+  const named = versions.find((v) => v.sv === sv)?.compiled;
+  const then =
+    named === undefined ? inEffect : namedAsWritten(inEffect, { ...named, name: seen.name });
   const restores = await restoreHistory(tx);
   return readReceipt(tx, found.op, {
-    compiled: then ?? seen.compiled,
+    compiled: then,
     slotName: seen.name,
     restoreCount: restoreAt(restores, found.op).restoreCount,
     replayed: true,
