@@ -693,6 +693,7 @@ interface CompositionParams extends CommonParams, Target {   // @later
 
 interface TimelineResult extends CommonResult, PageResult {
   mode: "timeline";
+  /** sv：当前版本。entries 里全部值、单位、字段名都是这一版的形状（affected 除外）：切换之前的值取新版表里换算好的那一份。 */
   target: TargetRef; sv: Sv;
   timezone: string;              // slot 的时区（同 catalog 的 timezone）：结果里的时刻按它显示
   /** 当前版本。只有它能用于写入；返回它算一次逐行读。 */
@@ -713,6 +714,8 @@ interface TimelineEntry {
   valid?: Interval;              // 状态类表：这次写入涉及的最大区间；逐字段的在 fields 里
   /** 状态类表上一个字段在这次写入里可以有几项（各段的值或结果不同），此时值是按区间排好的数组。 */
   fields: Record<FieldName | "*", TimelineField | TimelineField[]>;
+  /** 这次写入还写过如今已被删掉的字段：那些字段不在当前版本里，不出现在 fields 里，不给名字也不给值；要看用 history 的 as_of 取这一条的 seq。 */
+  dropped_fields?: true;
   /** 这次写入声明的前提，形状同写入回执（5.1），与请求一一对应；state 是现在的状态。重申与清除各是一条（fields 可能为空）；清除时是空数组。
    *  同一请求里对同一行的几个 op 各是一条，同一操作号之内按 op 下标从大到小（与整张表新的在前一致）。
    *  已不再作数的声明（被同一目标上更晚的声明取代，或被清除）给 state: "ended"，不带 reason、since：它现在不参与任何标记。
@@ -727,7 +730,8 @@ interface TimelineEntry {
     state: "current" | "changed" | "ended";
     since?: Seq;                   // 只在 state 为 changed 时有
   }>;
-  affected?: { derived: DerivedChange[]; reads: number };
+  /** 派生值照那次写入时的派生表定义给出（派生表不存历史）。之后有切换改过那张派生表（规则版本变了或被重建）时带 sv：这几个派生值是那一版的。 */
+  affected?: { derived: DerivedChange[]; reads: number; sv?: Sv };
 }
 
 interface TimelineField {
@@ -767,6 +771,8 @@ interface ChangedField { before?: Value; after?: Value }
 interface ChangesResult extends CommonResult, PageResult {
   mode: "changes";
   target: TargetRef;             // 表，或所看的行 / 实体
+  /** 当前版本。changes 里全部值、单位、字段名都是这一版的形状：切换之前的值取新版表里换算好的那一份，换算本身不是变化。 */
+  sv: Sv;
   timezone: string;              // slot 的时区（同 catalog 的 timezone）：结果里的时刻按它显示
   since: Seq; until: Seq;        // 解析出的操作号：之后（不含）至此（含）
   /** 新的在前。一条是一次操作对一行 / 实体的改动。 */
@@ -774,7 +780,7 @@ interface ChangesResult extends CommonResult, PageResult {
     seq: Seq; recorded_at: Instant; actor: Actor;
     intent: VersionIntent;       // 含 deletion、deletion_cancelled：由删除确认或撤回产生的版本
     target: TargetRef;
-    /** 只列值实际变了的字段。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给。 */
+    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体开始存在的操作总有条目，fields 可以为空（只在后来被删的字段上写过值），为空的只会是新增。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给。 */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
     /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）。 */
     partially_deleted?: true;
@@ -1005,6 +1011,7 @@ type ItemStatus = "open" | "resolved" | "superseded";
 interface PendingListResult extends CommonResult, PageResult {
   items: Array<{
     id: ItemId; type: ItemType; status: ItemStatus; slot: SlotName;
+    sv: Sv;                      // 同 ItemBase.sv：事项最后一次处于未决时的当前版本
     target?: ItemTarget;
     reason: ItemReason;
     opened_at: Instant; opened_by: Actor;
@@ -1020,6 +1027,9 @@ type ItemDetail = AwaitingDetail | FlaggedDetail | ConflictDetail | SchemaChange
 interface ItemBase {
   id: ItemId;
   item_ver: ItemVer;             // 查看详情算读到了它
+  /** 事项里的值、单位、字段名所属的 schema 版本：事项最后一次处于未决时的当前版本。未决的就是当前版本；
+   *  已关掉的是关掉它的那次操作之前的版本（被切换取代的是切换之前那一版，已删的字段照那一版的名字）。列表与详情都给。 */
+  sv: Sv;
   status: ItemStatus;
   slot: SlotName;
   reason: ItemReason;
@@ -1190,7 +1200,7 @@ interface DeletionState {
 ```
 ```json
 {
-  "id": "pi_7C2E…", "item_ver": "iv_4f81…", "type": "conflict", "status": "open", "slot": "ledger", "reason": "stale_write",
+  "id": "pi_7C2E…", "item_ver": "iv_4f81…", "sv": 1, "type": "conflict", "status": "open", "slot": "ledger", "reason": "stale_write",
   "opened_at": "2026-11-10T15:02:11+08:00",
   "opened_by": { "kind": "connection", "id": "ci_01A…", "name": "MacBook · Claude Code" },
   "decisions": ["keep_effective", "take_candidate", "take_previous"],
@@ -1277,6 +1287,8 @@ interface PremiseRef {
 interface WriteResult extends CommonResult {
   /** saved：全部字段已生效（生成了 flagged 事项时也是）。pending：有字段成了候选或进了待确认。按来源键被跳过的 op 不影响它。 */
   status: "saved" | "pending" | "job" /* @later */;
+  /** 回执里的表名、字段名按请求的 sv 那一版给，与这个 sv 一致（同 03-data-model/07 写入解析名字的规则）。
+   *  重放（replayed）时同样按这一版，不换算成重放时的当前版本：两次都给出的部分与首次回执逐字节相同。 */
   sv: Sv;
   /** 这次写入的写入号。请求里全部 op 都是按来源键的 unchanged / skipped 时不产生事件，不给。 */
   seq?: Seq;
