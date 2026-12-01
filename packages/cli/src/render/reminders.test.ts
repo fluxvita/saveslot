@@ -138,7 +138,33 @@ describe("warnings and notices (06 §6.1)", () => {
     expect(text(NOTICES.migration_progress)).toContain(
       `40 of 100 done: saveslot pending show ${ID("pi")}`,
     );
-    expect(text(NOTICES.deletion_overdue)).toContain(": saveslot status");
+    const { item: _, ...noItem } = NOTICES.migration_progress as Notice & { item?: string };
+    expect(text(noItem as Notice)).toContain("40 of 100 done: saveslot pending list --slot health");
+    expect(text(NOTICES.deletion_overdue)).toBe(
+      `${TEXTS.notice}: a deletion in health (${ID("pi")}) is past its time and not carried out yet: saveslot pending show ${ID("pi")}`,
+    );
+  });
+
+  it("one of something is said in the singular, more in the plural", () => {
+    const text = (w: Warning) => render(warningsAndNotices({ warnings: [w] }), plain);
+    const one = (w: Warning, x: object) => text({ ...w, ...x } as Warning);
+    expect(one(WARNINGS.rounded, { scale: 1 })).toContain("rounded to 1 decimal place:");
+    expect(text(WARNINGS.rounded)).toContain("rounded to 2 decimal places:");
+    expect(one(WARNINGS.evidence_unreferenced, { evidence: [1] })).toContain(
+      "evidence segment 1 is cited by no op: stored as source data, but no value comes from it",
+    );
+    expect(text(WARNINGS.evidence_unreferenced)).toContain(
+      "evidence segments 1, 2 are cited by no op",
+    );
+    expect(one(WARNINGS.external_key_skipped, { ops: [3] })).toContain(
+      "op 3 was skipped; it says why above",
+    );
+    expect(text(WARNINGS.external_key_skipped)).toContain("ops 1, 3 were skipped; each says why");
+    expect(text(WARNINGS.external_key_resync)).toContain("1 row loses its source key");
+    expect(one(WARNINGS.external_key_resync, { rows_total: 12 })).toContain(
+      "12 rows lose their source key",
+    );
+    expect(text(WARNINGS.evidence_not_stored)).toContain("segment 0; op 1's own segments 0, 1");
   });
 
   it("a warning says what it carries", () => {

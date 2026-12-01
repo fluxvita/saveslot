@@ -29,6 +29,9 @@ const slotOf = (x: unknown): Part => name(String(x ?? ""));
 /** `op 2: `, when the warning is about one op. */
 const opPrefix = (w: R): Part[] =>
   int(w["op"]) !== undefined ? t`op ${num(int(w["op"]) as number)}: ` : [];
+/** `one` or `many` by how many there are: `1 row`, `2 rows`. */
+const plural = (x: unknown, one: Part[], many: Part[]): Part[] =>
+  (Array.isArray(x) ? x.length : int(x)) === 1 ? one : many;
 /** Indexes (ops, evidence segments): `1, 2, 3`. */
 const indexes = (x: unknown): Part[] =>
   join(
@@ -65,7 +68,7 @@ const WARNINGS = {
   unit_converted: (w) =>
     t`${opPrefix(w)}${fieldOf(w["field"])} converted to the field's unit: ${fieldValue(w["from"])} → ${fieldValue(w["to"])}`,
   rounded: (w) =>
-    t`${opPrefix(w)}${fieldOf(w["field"])} rounded to ${count(w["scale"])} decimal places: ${untrusted(String(w["from"] ?? ""))} → ${untrusted(String(w["to"] ?? ""))}`,
+    t`${opPrefix(w)}${fieldOf(w["field"])} rounded to ${count(w["scale"])} decimal ${plural(w["scale"], t`place`, t`places`)}: ${untrusted(String(w["from"] ?? ""))} → ${untrusted(String(w["to"] ?? ""))}`,
   timezone_assumed: (w) => {
     const where =
       w["field"] !== undefined
@@ -90,7 +93,7 @@ const WARNINGS = {
       t`, `,
     )} take them all as their source`,
   evidence_unreferenced: (w) =>
-    t`evidence segments ${indexes(w["evidence"])} are cited by no op: stored as source data, but no value comes from them`,
+    t`evidence ${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])} ${plural(w["evidence"], t`is`, t`are`)} cited by no op: stored as source data, but no value comes from ${plural(w["evidence"], t`it`, t`them`)}`,
   overwrote_corroborated: (w) =>
     t`${opPrefix(w)}${fieldOf(w["field"])} (${periodOf(w["valid"])}) was overwritten, though other source data backed it: ${named(arr(w["sources"]), (s) => [idOf(s)])}`,
   pending_deletion_on_target: (w) =>
@@ -103,15 +106,22 @@ const WARNINGS = {
     t`${opPrefix(w)}premise ${count(w["premise"])} had changed since it was read (${op(w["since"])}); the row is marked "premise changed"`,
   evidence_not_stored: (w) => {
     const parts: Part[][] = [];
-    if (arr(w["evidence"]).length > 0) parts.push(t`segments ${indexes(w["evidence"])}`);
+    if (arr(w["evidence"]).length > 0) {
+      parts.push(t`${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])}`);
+    }
     for (const e of arr(w["op_evidence"]).map(obj)) {
-      parts.push(t`op ${count(e["op"])}'s own segments ${indexes(e["evidence"])}`);
+      parts.push(
+        t`op ${count(e["op"])}'s own ${plural(e["evidence"], t`segment`, t`segments`)} ${indexes(e["evidence"])}`,
+      );
     }
     return t`evidence not stored, as nothing it backs was recorded${parts.length > 0 ? t`: ${join(parts, t`; `)}` : []}`;
   },
-  external_key_skipped: (w) => t`ops ${indexes(w["ops"])} were skipped; each says why above`,
+  external_key_skipped: (w) =>
+    arr(w["ops"]).length === 1
+      ? t`op ${indexes(w["ops"])} was skipped; it says why above`
+      : t`ops ${indexes(w["ops"])} were skipped; each says why above`,
   external_key_resync: (w) =>
-    t`${count(w["rows_total"])} rows lose their source key, so a connector syncing the same record again adds another row: ${named(arr(w["rows"]), targetOf)}`,
+    t`${count(w["rows_total"])} ${plural(w["rows_total"], t`row loses its`, t`rows lose their`)} source key, so a connector syncing the same record again adds another row: ${named(arr(w["rows"]), targetOf)}`,
   single_field_external_key: (w) =>
     t`${table(String(w["table"] ?? ""))}: the source key has one field, so IDs from several source systems may collide`,
   group_key_free_text: (w) =>
@@ -129,9 +139,9 @@ const NOTICES = {
     return t`the schema of ${slotOf(n["slot"])} was updated from v${count(n["from"])} to v${count(n["to"])}${what}: saveslot slot show ${slotOf(n["slot"])}`;
   },
   migration_progress: (n) =>
-    t`${slotOf(n["slot"])} is moving to schema v${count(n["target_sv"])}: ${count(n["done"])} of ${count(n["total"])} done${n["item"] !== undefined ? t`: saveslot pending show ${idOf(n["item"])}` : []}`,
+    t`${slotOf(n["slot"])} is moving to schema v${count(n["target_sv"])}: ${count(n["done"])} of ${count(n["total"])} done: ${n["item"] !== undefined ? t`saveslot pending show ${idOf(n["item"])}` : t`saveslot pending list --slot ${slotOf(n["slot"])}`}`,
   deletion_overdue: (n) =>
-    t`a deletion in ${slotOf(n["slot"])} (${idOf(n["item"])}) is past its time and not carried out yet: saveslot status`,
+    t`a deletion in ${slotOf(n["slot"])} (${idOf(n["item"])}) is past its time and not carried out yet: saveslot pending show ${idOf(n["item"])}`,
 } satisfies Record<Notice["code"], (n: R) => Part[]>;
 
 /**
