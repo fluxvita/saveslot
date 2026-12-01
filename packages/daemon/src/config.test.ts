@@ -327,12 +327,19 @@ describe("the configuration of a home", () => {
   });
 
   it("config's help and the refusal of a key not in use name every key config set takes", () => {
-    const settable = [...KEYS].filter(([, spec]) => spec.used).map(([key]) => key);
-    expect(settable.length).toBeGreaterThanOrEqual(3);
-    for (const key of settable) {
-      expect(TEXTS.commandHelp.config).toContain(key);
-      expect(TEXTS.configSetUnsupported("http.loopback")).toContain(key);
-    }
+    const settable = [...KEYS]
+      .filter(([, spec]) => spec.used)
+      .map(([key]) => key)
+      .join(", ");
+    expect(settable).toBe(
+      "read_log.flush_seconds, mcp.autostart, upgrade.backup, service.low_memory",
+    );
+    expect(TEXTS.commandHelp.config.split("\n")[1]).toBe(
+      `  every setting in effect and where it comes from; set one of ${settable}`,
+    );
+    expect(TEXTS.configSetUnsupported("http.loopback")).toBe(
+      `  http.loopback: not supported in this version, so it cannot be set; the keys config set takes: ${settable}`,
+    );
   });
 
   it("config set on a refused file: 5, the file left as it was", async () => {
