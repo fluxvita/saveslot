@@ -22,9 +22,9 @@ export interface OAuthTexts {
   /** `client` and `host` are escaped by the caller. */
   readonly asksAccess: (client: string, host: string) => string;
   readonly redirectsTo: (host: string) => string;
-  /** A dynamically registered client: who it says it is, `name` escaped by the caller. */
   /** An app on the deployment's list (known-apps.ts); `app` is HTML. */
   readonly knownAsks: (app: string) => string;
+  /** A dynamically registered client: who it says it is, `name` escaped by the caller. */
   readonly calledItself: (name: string) => string;
   readonly unnamed: string;
   /** Where its code goes, as its identity: `who` from the two above, the rest escaped. */

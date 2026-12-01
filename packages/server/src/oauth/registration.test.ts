@@ -447,6 +447,34 @@ describe("the authorization page for a dynamically registered client", () => {
   );
 
   it(
+    "a client registered with a listed and an unlisted redirect: authorizing with the unlisted one shows the unknown-app page",
+    async () => {
+      known = parseKnownApps(
+        JSON.stringify([{ name: "Listed Agent", icon: LISTED_ICON, hosts: ["agent.example"] }]),
+      );
+      try {
+        const unlisted = "https://unlisted.example/cb";
+        const id = await registered({
+          client_name: "Listed Agent",
+          redirect_uris: [REDIRECT, unlisted],
+        });
+        const html = await (await page(query(id, unlisted))).text();
+        expect(html).toContain("calling itself");
+        expect(html).toContain("unlisted.example");
+        expect(html).toContain("saveslot hasn&#39;t checked its name");
+        expect(html).not.toContain(LISTED_ICON);
+        // Authorizing the same client with its listed redirect still shows the listed app.
+        const listedHtml = await (await page(query(id, REDIRECT))).text();
+        expect(listedHtml).toContain(LISTED_ICON);
+        expect(listedHtml).not.toContain("calling itself");
+      } finally {
+        known = undefined;
+      }
+    },
+    T,
+  );
+
+  it(
     "a redirect URI it did not register: a page, never a redirect",
     async () => {
       const id = await registered({ redirect_uris: [REDIRECT] });
