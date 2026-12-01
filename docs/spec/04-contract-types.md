@@ -1284,8 +1284,9 @@ interface PremiseRef {
 interface WriteResult extends CommonResult {
   /** saved: all fields have taken effect (also when flagged items were generated). pending: some field became a candidate or went to awaiting confirmation. A skipped op by external key does not affect it. */
   status: "saved" | "pending" | "job" /* @later */;
-  /** The receipt's table names and field names are given by the version of the request's sv, consistent with this sv (as in the rule of 03-data-model/07 for how a write resolves names).
-   *  A replay (replayed) follows the same version, not converted to the version current at the replay: the parts both receipts give are the same byte for byte as the first receipt. */
+  /** The receipt's table names and field names are given by the version of the request's sv, consistent with this sv (as in the rule of 03-data-model/07 for how a write resolves names);
+   *  values are given in the version in effect at the write (as recorded: a quantity carries its unit, a decimal its digits), and the first receipt's unit_converted and rounded say how they were converted and rounded.
+   *  A replay (replayed) does the same, not converted to the version current at the replay: the parts both receipts give are the same byte for byte as the first receipt. */
   sv: Sv;
   /** The write number of this write. Not given when all ops in the request are by external key and unchanged / skipped, since no event is produced. */
   seq?: Seq;
