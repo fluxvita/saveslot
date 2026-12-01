@@ -30,7 +30,6 @@ export const DCR_BODY_MAX_BYTES = 4 * 1024;
 /** Dynamically registered clients one user may have authorized and in use at once. */
 export const DCR_CLIENTS_PER_USER = 50;
 
-const REDIRECT_URIS_MAX = 5;
 const REDIRECT_URI_MAX = 255;
 const NAME_MAX = 64;
 const GRANT_TYPES = ["authorization_code", "refresh_token"] as const;
@@ -81,26 +80,42 @@ export class RegistrationError extends Error {
 const metadata = (what: string) => new RegistrationError("invalid_client_metadata", what);
 
 /**
- * Whether a redirect URI may be registered: HTTPS to a host name (not an IP literal); plain HTTP
- * to a loopback IP literal or `localhost`; or an app's own scheme that a browser does not handle
- * itself. No user information, no fragment, at most 255 characters.
+ * Why a redirect URI may not be registered, or `undefined` when it may: HTTPS to a host name (not an
+ * IP literal); plain HTTP to a loopback IP literal or `localhost`; or an app's own scheme that a
+ * browser does not handle itself. No user information, no fragment, at most 255 characters.
  */
-export function registrableRedirect(uri: unknown): boolean {
-  if (typeof uri !== "string" || uri.length === 0 || uri.length > REDIRECT_URI_MAX) return false;
-  if (CONTROL.test(uri) || BIDI.test(uri) || uri.includes("#")) return false;
+export function redirectRefusal(uri: unknown): string | undefined {
+  if (typeof uri !== "string") return "it is not a string";
+  if (uri.length === 0 || uri.length > REDIRECT_URI_MAX) {
+    return `it is ${uri.length} characters; 1 to ${REDIRECT_URI_MAX} are taken`;
+  }
+  if (CONTROL.test(uri) || BIDI.test(uri)) return "it has control or bidirectional characters";
+  if (uri.includes("#")) return "it has a fragment";
   let u: URL;
   try {
     u = new URL(uri);
   } catch {
-    return false;
+    return "it is not a URL";
   }
-  if (u.username !== "" || u.password !== "") return false;
+  if (u.username !== "" || u.password !== "") return "it has user information";
   if (u.protocol === "https:") {
-    return u.hostname !== "" && !u.hostname.startsWith("[") && isIP(u.hostname) === 0;
+    if (u.hostname === "") return "https without a host";
+    if (u.hostname.startsWith("[") || isIP(u.hostname) !== 0) return "https to an IP literal";
+    return undefined;
   }
-  if (u.protocol === "http:") return isLoopbackLiteral(u.hostname) || u.hostname === "localhost";
-  return !NEVER.has(u.protocol) && /^[a-z][a-z0-9+.-]*:$/.test(u.protocol);
+  if (u.protocol === "http:") {
+    return isLoopbackLiteral(u.hostname) || u.hostname === "localhost"
+      ? undefined
+      : "http to a host that is not loopback";
+  }
+  if (NEVER.has(u.protocol) || !/^[a-z][a-z0-9+.-]*:$/.test(u.protocol)) {
+    return `the scheme ${JSON.stringify(u.protocol.slice(0, -1).slice(0, 16))} is not taken`;
+  }
+  return undefined;
 }
+
+/** Whether a redirect URI may be registered (`redirectRefusal` gives why not). */
+export const registrableRedirect = (uri: unknown): boolean => redirectRefusal(uri) === undefined;
 
 /** A client's name as registered: trimmed, one line; empty when none was given. */
 function registrableName(raw: unknown): string {
@@ -138,11 +153,19 @@ export function registerClient(
 ): RegistrationResponse {
   if (!isObject(body)) throw metadata("the body is not a JSON object");
   const uris = body["redirect_uris"];
-  if (!Array.isArray(uris) || uris.length === 0 || uris.length > REDIRECT_URIS_MAX) {
-    throw new RegistrationError("invalid_redirect_uri", "give 1 to 5 redirect_uris");
+  // No count limit: the client ID's length is the one that matters (below), and the body's 4 KiB and
+  // each URI's 255 characters bound the work before it is reached.
+  if (!Array.isArray(uris) || uris.length === 0) {
+    throw new RegistrationError("invalid_redirect_uri", "give at least one redirect URI");
   }
-  if (!uris.every(registrableRedirect)) {
-    throw new RegistrationError("invalid_redirect_uri", "a redirect URI is not one taken");
+  for (const [i, uri] of uris.entries()) {
+    const why = redirectRefusal(uri);
+    if (why !== undefined) {
+      throw new RegistrationError(
+        "invalid_redirect_uri",
+        `redirect_uris[${i}] is not taken: ${why}`,
+      );
+    }
   }
   const name = registrableName(body["client_name"]);
   const method = body["token_endpoint_auth_method"];
@@ -192,7 +215,10 @@ export function registerClient(
   if (key === undefined) throw new Error("unreachable: no current registration key");
   const clientId = `${signed}.${mac(key, signed).toString("base64url")}`;
   if (clientId.length > DCR_CLIENT_ID_MAX) {
-    throw metadata("the redirect URIs and name make a client ID too long");
+    throw new RegistrationError(
+      "invalid_redirect_uri",
+      `the redirect URIs and name make a client ID of ${clientId.length} characters; at most ${DCR_CLIENT_ID_MAX}`,
+    );
   }
   return {
     client_id: clientId,
@@ -230,7 +256,7 @@ function carried(clientId: string): Carried | undefined {
   const t = v["t"];
   const r = v["r"];
   if (typeof t !== "number" || !Number.isSafeInteger(t)) return undefined;
-  if (!Array.isArray(r) || r.length === 0 || r.length > REDIRECT_URIS_MAX) return undefined;
+  if (!Array.isArray(r) || r.length === 0) return undefined;
   if (!r.every(registrableRedirect)) return undefined;
   let name: string;
   try {

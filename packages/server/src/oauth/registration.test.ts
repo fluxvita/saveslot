@@ -82,6 +82,9 @@ function registrationLimits(): ClientFetchLimits {
   return held.limits;
 }
 
+/** What the routes logged as warnings, in order. */
+const warned: Array<Record<string, string>> = [];
+
 beforeAll(async () => {
   bed = await oauthTestBed({
     backend: testBackend(),
@@ -105,7 +108,7 @@ beforeAll(async () => {
       remote: () => remote,
       now: () => NOW,
       log: () => {},
-      warn: () => {},
+      warn: (event, fields) => warned.push({ event, ...fields }),
       registrations: registrationLimits(),
     }).then((handled) => {
       if (!handled) {
@@ -245,6 +248,31 @@ describe("the registration endpoint", () => {
       const r = await send();
       expect(r.status).toBe(status);
       if (code !== undefined) expect(((await r.json()) as { error: string }).error).toBe(code);
+    },
+    T,
+  );
+
+  it(
+    "a refused registration is logged with its reason and name, and without its redirect URIs",
+    async () => {
+      warned.length = 0;
+      const r = await register({
+        client_name: "Example Agent",
+        redirect_uris: ["https://agent.example/cb?token=x", "http://agent.example/cb?token=y"],
+      });
+      expect(r.status).toBe(400);
+      expect(warned).toEqual([
+        {
+          event: "oauth.register_refused",
+          code: "invalid_redirect_uri",
+          reason: "redirect_uris[1] is not taken: http to a host that is not loopback",
+          client_name: "Example Agent",
+        },
+      ]);
+      expect(JSON.stringify(warned)).not.toContain("token=");
+      warned.length = 0;
+      expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(201);
+      expect(warned).toEqual([]);
     },
     T,
   );
