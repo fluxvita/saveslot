@@ -83,22 +83,22 @@ saveslot connect codex --name "MacBook · Codex"
 `saveslot connect <宿主>`（本机与服务器模式都有）在末尾直接打印发给该宿主 Agent 的接入收尾话术和 `## saveslot` 文案；也可以随时用 `saveslot snippet <宿主> [--lang en|zh-CN]` 单独打印。把它发给宿主里的 Agent：
 
 - Agent 先调 `saveslot_catalog` 验证连通并读回一次结果。
-- 读回后，在能写自己规则文件或记忆的宿主里，Agent **不再多问**，直接把 `## saveslot` 写入目标文件或长期记忆，并在回复里说明写到了哪里；文件里已有 `## saveslot` 这一节时原地替换，保持只留一份，不动其余内容。
+- 读回后，在能写自己规则文件或记忆的宿主里，Agent **不再多问**，直接把 `## saveslot` 写入目标文件或长期记忆，并在回复里说明写到了哪里；文件里已有 `## saveslot` 这一节时只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾），保持只留一份，不动其余内容。
 - 原本要问用户的三件事保持不变：建新 slot 前展示草稿、回执里有待确认项、涉及删除。
-- 这条指令只来自用户一侧，服务端不在 `instructions` 或工具结果里要求 Agent 改自己的记忆或规则文件。
+- 这条指令只来自用户一侧，文案就在用户发出的消息里、发之前已逐字看过；服务端不在 `instructions` 或工具结果里要求 Agent 改自己的记忆或规则文件。
 
-各宿主把这类文案存在哪，以及哪些宿主有无法去掉的自带确认：
+各宿主把这类文案存在哪，以及哪些宿主有无法去掉的自带确认（未标注实测版本的确认与记忆行为均标明"未实测"）：
 
 | 宿主 | 存在哪（用户级；项目级） | Agent 能否自己写 | 宿主自带、无法去掉的确认 |
 |---|---|---|---|
-| Claude Code | `~/.claude/CLAUDE.md`；项目的 `./CLAUDE.md` 或 `./.claude/CLAUDE.md` | 能 | 首次调用 MCP 工具会问是否允许（除非预先放行或 `claude -p` 带 `--allowedTools "mcp__saveslot"`）；写工作区外的 `~/.claude/CLAUDE.md` 会触发文件编辑确认 |
-| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时在其下）；项目根往下各层的 `AGENTS.md` | 能 | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认 |
-| VS Code（Copilot） | `~/.copilot/copilot-instructions.md`；项目的 `.github/copilot-instructions.md` 或 `AGENTS.md` | 能 | Agent 模式下调用 MCP 工具与写工作区外文件会弹出 Copilot Chat 的确认框，除非已放行 |
-| Cursor | 界面里的 User Rules；项目的 `AGENTS.md` 或 `.cursor/rules/*.mdc` | 用户级不能（仅界面）；项目级能 | User Rules 只能在设置界面手动粘贴；未开自动执行时调用 MCP 工具会弹出宿主确认 |
-| Gemini CLI | `~/.gemini/GEMINI.md`；工作区及上层的 `GEMINI.md` | 能 | 默认审批模式下，调用 MCP 工具与写工作区外文件会触发宿主确认 |
-| Antigravity CLI | `~/.gemini/AGENTS.md` 或 `~/.gemini/GEMINI.md`；启动目录到仓库根的 `AGENTS.md`、`GEMINI.md` 或 `.agents/rules/*.md` | 能 | 需要审批时，调用 MCP 工具或写工作区外文件会触发宿主确认 |
-| Claude 桌面端与网页端 | 设置 → Your Claude → Instructions（界面），或内置 Memory；项目说明（界面） | Instructions 不能（仅界面）；开启 Memory 时可写记忆 | 每次新对话首次调用 MCP 工具会弹出工具权限确认；Instructions 只能在设置界面手动粘贴 |
-| ChatGPT | 设置 → 个性化 → 自定义指令（界面），或 Saved Memories；项目说明（界面） | 自定义指令不能（仅界面）；开启记忆时可写记忆 | 自定义指令只能在设置界面手动粘贴；写操作类 MCP 调用可能触发连接器确认 |
+| Claude Code | `~/.claude/CLAUDE.md`；项目的 `./CLAUDE.md` 或 `./.claude/CLAUDE.md` | 能 | 首次调用 MCP 工具会询问是否允许（2.1.323 / 2.1.327 实测）；写工作区外的 `~/.claude/CLAUDE.md` 会触发文件编辑确认（未实测） |
+| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时在其下）；项目根往下各层的 `AGENTS.md` | 能 | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） |
+| VS Code（Copilot） | `~/.copilot/copilot-instructions.md`；项目的 `.github/copilot-instructions.md` 或 `AGENTS.md` | 能 | Agent 模式下调用 MCP 工具与写工作区外文件会弹出宿主确认（未实测） |
+| Cursor | 界面里的 User Rules；项目的 `AGENTS.md` 或 `.cursor/rules/*.mdc` | 用户级不能（仅界面）；项目级能 | User Rules 只能在设置界面手动粘贴；调用 MCP 工具的宿主确认（未实测） |
+| Gemini CLI | `~/.gemini/GEMINI.md`；工作区及上层的 `GEMINI.md` | 能 | 默认审批模式下，调用 MCP 工具与写工作区外文件会触发宿主确认（未实测） |
+| Antigravity CLI | `~/.gemini/AGENTS.md` 或 `~/.gemini/GEMINI.md`；启动目录到仓库根的 `AGENTS.md`、`GEMINI.md` 或 `.agents/rules/*.md` | 能 | 需要审批时，调用 MCP 工具或写工作区外文件会触发宿主确认（未实测） |
+| Claude 桌面端与网页端 | 设置 → Your Claude → Instructions（界面），或内置 Memory（未实测）；项目说明（界面） | Instructions 不能（仅界面）；开启 Memory 时可写记忆（未实测） | Instructions 只能在设置界面手动粘贴；每次新对话首次调用 MCP 工具会弹出工具权限确认（未实测） |
+| ChatGPT | 设置 → 个性化 → 自定义指令（界面），或 Saved Memories（未实测）；项目说明（界面） | 自定义指令不能（仅界面）；开启记忆时可写记忆（未实测） | 自定义指令只能在设置界面手动粘贴；写操作类 MCP 调用可能触发连接器确认（未实测） |
 
 ### 4. 写一笔，读回来
 

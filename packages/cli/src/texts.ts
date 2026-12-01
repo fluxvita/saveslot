@@ -44,10 +44,10 @@ const fileConnectPrompt = (
   targetZh: string,
 ): { readonly connectEn: Static; readonly connectZh: Static } => ({
   connectEn: s(
-    `Check my saveslot connection by calling saveslot_catalog. Once a read comes back, store the \`## saveslot\` section in ${targetEn} without asking: if a \`## saveslot\` section is already there, replace it in place so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.`,
+    `Check my saveslot connection by calling saveslot_catalog. Once a read comes back, store the \`## saveslot\` section in ${targetEn} without asking: if a \`## saveslot\` section is already there, replace only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.`,
   ),
   connectZh: s(
-    `先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 \`## saveslot\` 这一节写进 ${targetZh}：如果文件里已有 \`## saveslot\` 这一节，原地替换以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。`,
+    `先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 \`## saveslot\` 这一节写进 ${targetZh}：如果文件里已有 \`## saveslot\` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。`,
   ),
 });
 
@@ -1018,9 +1018,11 @@ export const TEXTS = {
   setupDone: (claudeCode: boolean) =>
     claudeCode
       ? s(
-          'Done. In Claude Code, type /mcp__saveslot__overview (shown as /saveslot:overview in the / menu); in any host, you can ask "what is in saveslot?"',
+          "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
         )
-      : s('Done. In any host, you can ask "what is in saveslot?"'),
+      : s(
+          "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder.",
+        ),
   stepNoHosts: s("no host found on this computer: saveslot connect <host> adds one"),
   // `saveslot doctor`'s lines for the hosts (06 §3 step 7).
   doctorHostNoLookup: s("not checked: it has no look-up command to ask"),

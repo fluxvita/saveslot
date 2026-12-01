@@ -317,6 +317,7 @@ describe("snippet: no service asked", () => {
     expect(out).toContain("saveslot_write");
     expect(out).toContain("show me the draft first");
     expect(out).toContain("without asking");
+    expect(out).toContain("up to the next heading of the same or higher level");
     expect(out).toContain("only one copy remains");
     expect(out).not.toContain("spending");
     expect(out).not.toContain("workouts");
@@ -325,6 +326,7 @@ describe("snippet: no service asked", () => {
     expect(zh.out).toContain("我自己的事情（数字、计划、习惯、进展、以前发生过的事）");
     expect(zh.out).toContain("saveslot_catalog");
     expect(zh.out).toContain("不要再问我");
+    expect(zh.out).toContain("到下一个同级或更高级标题之前");
     expect(zh.out).toContain("保持只留一份");
     expect(zh.out).not.toContain("支出");
     expect(zh.out).not.toContain("运动");
