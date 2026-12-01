@@ -38,6 +38,7 @@ import {
   PostgresStoreError,
 } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
 import { TEST_KEY } from "../../service/src/external-assertion.fixture.ts";
 import { cellFromEnv } from "../../store-postgres/src/testing/server.fixture.ts";
 import { testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
@@ -1108,8 +1109,7 @@ describe("runServer: remote MCP, end to end", () => {
           ["scope", "saveslot.schema"],
         ]).toString(),
       });
-      expect(answer.status).toBe(302);
-      const back = new URL(answer.headers.get("location") as string);
+      const back = await wayBack(answer);
       expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
       expect(back.searchParams.get("state")).toBe("st-e2e");
       expect(back.searchParams.get("iss")).toBe(PUBLIC);
@@ -1313,7 +1313,7 @@ describe("runServer: an OAuth connection revoked through /v1", () => {
         ["scope", "saveslot.read"],
       ]).toString(),
     });
-    const code = new URL(answer.headers.get("location") as string).searchParams.get("code");
+    const code = (await wayBack(answer)).searchParams.get("code");
     const t = await fetch(`${base}/oauth/token`, {
       method: "POST",
       headers: FORM,
