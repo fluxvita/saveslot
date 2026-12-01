@@ -1167,6 +1167,68 @@ describe("a table compiled as never written, written between the confirmation an
   );
 });
 
+describe("a key field of external_key on a table written, its constraint tightened", () => {
+  const MEALS = (values: string[], backfill?: string) => ({
+    name: "meals",
+    kind: "base",
+    description: "a meal",
+    time: { type: "none" },
+    fields: [
+      {
+        name: "origin",
+        type: "enum",
+        values,
+        description: "the source",
+        ...(backfill !== undefined ? { backfill: { const: backfill } } : {}),
+      },
+      { name: "external_id", type: "text", description: "its ID there" },
+      { name: "energy", type: "integer", description: "kcal" },
+    ],
+    external_key: ["origin", "external_id"],
+  });
+  it(
+    "an enum value removed, backfilled into another in use: refused when compiled, not two rows on one key",
+    async () => {
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "food",
+          base_version: null,
+          timezone: "UTC",
+          tables: [MEALS(["a", "b"])],
+        },
+      });
+      for (const [o, e] of [
+        ["a", 100],
+        ["b", 200],
+      ] as const)
+        await write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: `meal ${o}` }],
+          ops: [
+            {
+              table: "meals",
+              intent: "update",
+              external_key: { origin: o, external_id: "x1" },
+              set: { energy: e },
+            },
+          ],
+        } as never);
+      const r: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "food", base_version: 1, timezone: "UTC", tables: [MEALS(["a"], "a")] },
+      }).catch((e: Any) => ({ code: e.code, detail: e.detail }));
+      expect(r).toMatchObject({
+        code: "not_in_this_version",
+        detail: { reason: "table_written", param: "tables/0/fields/0/values" },
+      });
+      expect(await one("SELECT key_values FROM external_keys ORDER BY key_values")).toEqual([
+        { key_values: '["a","x1"]' },
+        { key_values: '["b","x1"]' },
+      ]);
+    },
+    T,
+  );
+});
+
 describe("the same idempotency key with other content: the checks of step 1 first (04-write-and-read «判定顺序»)", () => {
   const first = {
     sv: 1,

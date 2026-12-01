@@ -65,7 +65,7 @@
 | | 同量纲改单位 | `change_unit` | 确定性转换（saveslot 自动换算） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收（值自带单位） | 做 |
 | | 换量纲 | `change_dimension` | 确定性转换：须给 `migrate`（从未被写入的表上不必给） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 拒 | 表从未被写入时做；写入过的表上后续（报 `not_in_this_version`，见 [07-scope-v1](../07-scope-v1.md)） |
 | | 改类型 | `change_type` | 确定性转换：须给 `migrate`（整数改小数、枚举改文本不用给；从未被写入的表上不必给） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 拒 | 表从未被写入时做；写入过的表上后续（报 `not_in_this_version`，见 [07-scope-v1](../07-scope-v1.md)） |
-| | 来源键的键字段改类型、收紧约束 | `change_type`、`tighten_constraint` | 同上两行 | 同上两行 | 同上两行 | 表从未被写入时做（改后的类型仍须是来源键允许的类型）；否则不支持：转换后的值可能相撞 |
+| | 来源键的键字段改类型、收紧约束 | `change_type`、`tighten_constraint` | 同上两行 | 同上两行 | 同上两行 | 表从未被写入时做（改后的类型仍须是来源键允许的类型）；否则不支持：转换或 `backfill` 之后的值可能相撞 |
 | | `entity_key` 的键字段改单位、改精度、收紧约束 | `change_unit`、`change_precision`、`tighten_constraint` | 同「收紧约束」「减小 `scale`、改 `rounding`」「同量纲改单位」三行 | 同那三行 | 同那三行 | 表从未被写入时做；否则不支持：转换或 `backfill` 之后的键值可能相撞，而键唯一是全时间唯一（见「时间 · 按 `entity_key` 写入」）。放宽约束、加大 `scale` 照常 |
 | | 与 `ref` 互转；改 `ref` 的目标 | `change_ref` | 只改元数据（表里没有值） | 没人在用时自动（`restructure_unused`），否则要确认 | 拒 | 这个字段所在的表从未被写入时做，否则不支持（删了重建） |
 | | 重新抽取（`reextract`，含新字段补抽） | `reextract` | 重新抽取 | 要确认 | — | 不支持 |

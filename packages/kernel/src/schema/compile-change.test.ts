@@ -1251,6 +1251,59 @@ describe("on a table never written: its time type, granularity and entity key (0
     ]);
   });
 
+  it("a key field of external_key on a table written: a constraint not tightened", () => {
+    const plan: Doc = {
+      slot: "ledger",
+      base_version: null,
+      timezone: "Asia/Shanghai",
+      tables: [
+        {
+          name: "meals",
+          kind: "base",
+          description: "a meal",
+          time: { type: "none" },
+          fields: [
+            { name: "origin", type: "enum", values: ["a", "b"], description: "the source" },
+            { name: "external_id", type: "integer", min: 0, description: "its ID there" },
+            { name: "energy", type: "integer", min: 0, description: "kcal" },
+          ],
+          external_key: ["origin", "external_id"],
+        },
+      ],
+    };
+    const start = compile(plan);
+    if (!start.ok) throw new Error(JSON.stringify(start.error));
+    const changed = (f: (t: Doc) => void) => {
+      const x = filled(plan, start.compiled);
+      f(x.tables[0]);
+      return x;
+    };
+    const written = (d: Doc) => run(d, { current: start.compiled });
+    const refused = (param: string) => ({
+      code: "not_in_this_version",
+      reason: "table_written",
+      what: "tighten_constraint",
+      param,
+    });
+    const noB = changed((t) => {
+      t.fields[0].values = ["a"];
+      t.fields[0].backfill = { const: "a" };
+    });
+    expect(err(written(noB))).toEqual(refused("tables/0/fields/0/values"));
+    expect(err(written(changed((t) => (t.fields[1].min = 5))))).toEqual(
+      refused("tables/0/fields/1/min"),
+    );
+    // Loosened, or a field not in the key: as before.
+    expect(codes(written(changed((t) => (t.fields[0].values = ["a", "b", "c"]))))).toEqual([
+      "loosen_constraint",
+    ]);
+    expect(codes(written(changed((t) => (t.fields[2].min = 5))))).toEqual(["tighten_constraint"]);
+    // On a table never written there is no key to collide.
+    expect(ok(run(noB, { current: start.compiled, neverWritten: () => true })).changes).toEqual([
+      expect.objectContaining({ change: "tighten_constraint", as_never_written: true }),
+    ]);
+  });
+
   it("the decision's example: an event table made a state table, its time field dropped", () => {
     const plan: Doc = {
       slot: "ledger",
