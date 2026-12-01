@@ -646,7 +646,12 @@ async function configSet(home: string, args: readonly string[], io: CommandIO): 
   const v = setValue(key as ConfigKey, written);
   if (!v.ok) {
     io.err(TEXTS.configSetRefused);
-    io.err(TEXTS.configProblem(v.problem));
+    // A key this version does not use: nothing to set, rather than the file check's "remove it".
+    io.err(
+      v.problem.kind === "unsupported_key"
+        ? TEXTS.configSetUnsupported(v.problem.key)
+        : TEXTS.configProblem(v.problem),
+    );
     return 2;
   }
   const config = await checkedConfig(home, io);

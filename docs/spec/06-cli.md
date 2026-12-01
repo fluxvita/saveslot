@@ -458,6 +458,8 @@ This table changes with the hosts' documentation and is maintained together with
 
 Global options: `--home <dir>` (the home, default `~/.saveslot`: the configuration, the credentials, the local service's runtime directory and its socket are all under it), `--profile <name>`, `--json` (outputs the structured result of the contract, see section 6), `--yes` (non-interactive confirmation, see section 5), `--limit` / `--cursor` (paging, same as the contract). `saveslot --version` (used alone) prints this saveslot's version and exits 0: it is the same version the service reports on `/health`, that `saveslot start` compares, and that `saveslot status` writes as "this saveslot"; it does not connect to the service. `saveslot --help` prints the usage. The "Appears in" column corresponds to the implementation steps in section 7.
 
+`saveslot <command> --help` prints only that command's usage lines and the global options: a command of two words goes by its first word, so `saveslot pending show --help` lists the lines of `pending`; `setup --help` describes each of its own options (3.3); the service commands each have their own (4.1, 4.2). A word that is not a command, given with `--help`, prints every command.
+
 ### 4.1 The service (local only; it manages the process and is not a contract operation)
 
 | Command | Purpose | Key parameters | Output highlights | Appears in |
