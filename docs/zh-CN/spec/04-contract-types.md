@@ -1687,6 +1687,8 @@ type SchemaChangeCode =
 
 interface SchemaImpact {
   rows_affected: number;
+  /** 新增或改了规则的派生表，各在切换时填进多少行。只在 schema_draft 的回执里算（提交那一刻的数据；进待确认的，确认时按当时的数据重填，行数可能不同）；
+   *  schema_change 事项详情里是空列表，不表示没有派生值变化（contract「schema_draft」）。 */
   derived_changed: Array<{ table: TableName; rows: number }>;
   /** 最近按旧名字读写过被改名 / 被删字段的调用方（从读写记录推断）。 */
   consumers?: Array<{ actor: Actor; field: string; last_used: Instant; used_for: "read" | "write" }>;  // 0.2.0 改已有 slot 时不计算使用方，不给（新建 slot 给空列表：没有谁用过一个刚建的 slot）

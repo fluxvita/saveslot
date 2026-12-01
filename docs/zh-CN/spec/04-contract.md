@@ -539,6 +539,7 @@
 
 - 参数是 schema 文档（data-model「schema 文档格式」）；新建 slot 时 `base_version: null`。新提交的草稿取代该 slot 尚未确认的旧草稿（旧草稿的 `schema_change` 事项标已被取代，原因 `draft_replaced`）。
 - **一次调用同时返回编译结果与影响预览**：回填了 ID 与推断结果的文档、逐项改动（改动码 `change`、类别、对旧版写入是否兼容、是否破坏性、是否可自动生效）、影响（受影响行数、派生值变化、按旧名字使用它的调用方、`migrate` / `backfill` 的试跑结果）。**0.2.0 不计算使用方，一律按在用处理（进待确认）**：改已有 slot 的回执不给 `consumers`（给空列表就成了"没有使用方"的结论），"没人在用"也一律按在用处理。所以改名（`rename_unused`）一律要确认，`restructure_unused` 这一类也不会自动生效，这些改动都进待确认。
+- **派生值变化（`impact.derived_changed`）只在这次调用的回执里给**：草稿新增派生表、或改了派生规则（规则版本变了）的，逐张给出这张表在切换时填进多少行。编译时本来就要在当前数据上试跑新加的、改了的规则（求值出错报 `validation_failed`，data-model「派生表」），行数就取这次试跑：当场生效的，就是切换时填进的行数；进待确认的，是提交那一刻的数，确认时按确认那一刻的数据重新填，行数可能不同。之后读这个 `schema_change` 事项的详情不重算，详情里的 `derived_changed` 是空列表，不表示没有派生值变化；要看行数，看提交时的回执。没有这类派生表的草稿给空列表。
 - 草稿与当前版本相比没有任何改动，报 `invalid_argument`（`no_change`，`param` 为 `document`），不产生任何事件、不占版本号。只相对于当前版本判：与待确认的那份内容完全相同的草稿（不在幂等窗口内，或换了 `task`）照常取代它、拿新的版本号。
 - 改已有 slot 时的报错次序：slot 找不到或不在范围 → `base_version` 的写法 → 草稿过时（`draft_outdated`，`base_version`）→ 迁移进行中（`draft_outdated`，`migrating`，带 `current_sv` 与 `migration`）→ 其余。
 
