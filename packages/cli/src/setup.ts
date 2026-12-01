@@ -335,6 +335,11 @@ export async function setup(given: SetupInput): Promise<SetupOutput> {
     lock = await i.services.lock(i.home);
   } catch (e) {
     const x = e as NodeJS.ErrnoException;
+    // No lock can be taken on this platform (musl): the store says which and what is needed.
+    if (x.code === "platform_unsupported") {
+      i.passOn.err(`error: ${x.message}.`);
+      return { json: homeFailed(i), lines: [], errLines: [], exit: 5 };
+    }
     if (x.code === undefined || !["EEXIST", "ENOTDIR", "EACCES", "EPERM"].includes(x.code)) throw e;
     return {
       json: homeFailed(i),

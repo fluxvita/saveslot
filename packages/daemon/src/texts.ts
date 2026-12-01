@@ -102,6 +102,8 @@ export const TEXTS = {
   /** An upgrade that failed (02-architecture §8): what is left, and what to do. */
   startUpgradeFailed: (step: string | undefined) =>
     `error: the saveslot service did not start (upgrade_failed): upgrading the store's storage format failed${step !== undefined ? ` at step ${step}` : ""}. That step was undone; the steps before it stay done. The service log (run/saveslot.log under the home) gives the database's error code (53100: the disk is full). Deal with that (free disk space), then start again: the upgrade goes on from that step.`,
+  /** `why` names the platform and what is needed (the store's message). */
+  platformUnsupported: (why: string) => `error: ${why}.`,
   startHomeUnusable: (code: string) =>
     `error: the saveslot service was not started: the home cannot be used (${code}). Check that it is a directory you can read and write, with run/ a directory in it.`,
   startTimedOut: (pid: number) =>
