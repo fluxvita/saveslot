@@ -57,6 +57,7 @@ import {
   readIdentity,
   ServerIdentityRefused,
 } from "./server-identity.ts";
+import { KnownAppsRefused } from "./server-known-apps.ts";
 import { releaseServerLock, takeServerLock } from "./server-lock.ts";
 import { restoreTarget, type ServerRestoreIO, serverRestore } from "./server-restore-command.ts";
 import {
@@ -441,6 +442,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     }
     if (e instanceof ServerIdentityRefused) {
       io.err(TEXTS.server.identityRefused(e.message));
+      return 5;
+    }
+    if (e instanceof KnownAppsRefused) {
+      io.err(TEXTS.server.knownAppsRefused(e.message));
       return 5;
     }
     if (e instanceof HandleKeyFileError) {

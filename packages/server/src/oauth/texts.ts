@@ -22,6 +22,8 @@ export interface OAuthTexts {
   /** `client` and `host` are escaped by the caller. */
   readonly asksAccess: (client: string, host: string) => string;
   readonly redirectsTo: (host: string) => string;
+  /** An app on the deployment's list (known-apps.ts); `app` is HTML. */
+  readonly knownAsks: (app: string) => string;
   /** A dynamically registered client: who it says it is, `name` escaped by the caller. */
   readonly calledItself: (name: string) => string;
   readonly unnamed: string;
@@ -90,6 +92,7 @@ const EN: OAuthTexts = {
   switchAccount: "Not you? Sign in with another account.",
   asksAccess: (client, host) => `${client} (${host}) wants access to your saveslot.`,
   redirectsTo: (host) => `You will return to ${host}.`,
+  knownAsks: (app) => `${app} wants access to your saveslot.`,
   calledItself: (name) => `An app calling itself “${name}”`,
   unnamed: "An unnamed app",
   dynamicWeb: (who, host) => `${who} wants access to your saveslot. It returns to ${host}.`,
@@ -163,6 +166,7 @@ const ZH: OAuthTexts = {
   switchAccount: "不是你？换一个账户登录。",
   asksAccess: (client, host) => `${client}（${host}）请求访问你的 saveslot。`,
   redirectsTo: (host) => `完成后回到 ${host}。`,
+  knownAsks: (app) => `${app} 请求访问你的 saveslot。`,
   calledItself: (name) => `一个自称“${name}”的应用`,
   unnamed: "一个未命名的应用",
   dynamicWeb: (who, host) => `${who}请求访问你的 saveslot，授权后回到 ${host}。`,

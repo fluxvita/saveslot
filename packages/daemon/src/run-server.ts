@@ -94,6 +94,7 @@ import {
 import { identityRequest, readForm, sendIdentityResponse } from "./identity-http.ts";
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
+import { readKnownApps } from "./server-known-apps.ts";
 import { releaseServerLock, takeServerLock } from "./server-lock.ts";
 
 /** How often the authorization server's expired rows are swept. */
@@ -303,6 +304,7 @@ export interface RunningServer {
 
 /**
  * Starts the server mode. Throws `ServerIdentityRefused` for the external login's settings,
+ * `KnownAppsRefused` for the list of known apps,
  * `ControlUnreachable`, `ServerAlreadyRunning`, `ServerStartRefused` or `IdentityTablesRefused` for
  * tables it cannot use, `HandleKeyFileError` for the key file; nothing is left open.
  */
@@ -319,6 +321,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       : undefined;
   // The external login's settings read before anything is opened.
   const external = await readIdentity(config);
+  const knownApps = await readKnownApps(config);
   let db: ControlDatabase;
   try {
     db = await (o.openControl ?? ((at) => openControlDatabase(at.cell, at.database)))(
@@ -634,6 +637,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           log,
           warn,
           ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
+          ...(knownApps !== undefined ? { knownApps } : {}),
         };
         if (await handleOAuth(req, res, oauthCtx)) return;
         if (path.startsWith("/v1/") || path === "/mcp") {

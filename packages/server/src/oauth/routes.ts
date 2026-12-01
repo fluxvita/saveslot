@@ -50,6 +50,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
+import type { KnownApps } from "./known-apps.ts";
 import { originGuard } from "./origin.ts";
 
 /** The device code's grant type (RFC 8628 §3.4). */
@@ -135,6 +136,8 @@ export interface OAuthRoutesContext {
   readonly setupUrl?: string;
   /** The bounds on registrations; the process's own when not given. */
   readonly registrations?: ClientFetchLimits;
+  /** The apps the deployment knows (`SAVESLOT_KNOWN_APPS`), shown on the authorization page. */
+  readonly knownApps?: KnownApps;
 }
 
 /** The process's own bounds on registrations: the numbers of client document fetches. */

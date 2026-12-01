@@ -347,6 +347,7 @@ export const TEXTS = {
       `The saveslot server listens on ${host.includes(":") ? `[${host}]` : host}:${port}`,
     stoppedCleanly: "The saveslot server has stopped",
     identityRefused: (what: string) => `error: the external login's settings: ${what}`,
+    knownAppsRefused: (what: string) => `error: SAVESLOT_KNOWN_APPS: ${what}`,
     alreadyRunning:
       "error: another saveslot server is running on this control database; one server a deployment",
     configProblem: (p: ServerConfigProblem) =>

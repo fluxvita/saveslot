@@ -118,6 +118,7 @@ describe("the server mode's configuration", () => {
     ],
     ["SAVESLOT_SETUP_URL", "https://saveslot.example.com/setup#top", "has a fragment"],
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
+    ["SAVESLOT_KNOWN_APPS", "apps.json", "not an absolute path"],
     ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
   ] as const)("%s = %s: %s", (variable, value, what) => {
     expect(problems({ ...GOOD, [variable]: value })).toEqual([
@@ -340,6 +341,14 @@ describe("the server mode's configuration", () => {
     expect(
       readServerConfig({ ...GOOD, SAVESLOT_SETUP_URL: "http://127.0.0.1:5191/setup" }).setupUrl,
     ).toBe("http://127.0.0.1:5191/setup");
+  });
+
+  it("the known apps: absent by default, an absolute path taken as written", () => {
+    expect(readServerConfig(GOOD)).not.toHaveProperty("knownAppsFile");
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_KNOWN_APPS: "/etc/saveslot/known-apps.json" })
+        .knownAppsFile,
+    ).toBe("/etc/saveslot/known-apps.json");
   });
 
   it("rate limiting at 0 is off, and a burst then means nothing", () => {

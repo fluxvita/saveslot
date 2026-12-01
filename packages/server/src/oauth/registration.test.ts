@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { wayBack } from "./hand-off.fixture.ts";
+import { type KnownApps, parseKnownApps } from "./known-apps.ts";
 import { handleOAuth } from "./routes.ts";
 
 const T = 120_000;
@@ -75,6 +76,9 @@ let names = 0;
 let remote = "192.0.2.10";
 /** Bounds on the authorization page's client lookups, when a test sets its own. */
 let lookups: ClientFetchLimits | undefined;
+/** The deployment's known apps, when a test sets them. */
+let known: KnownApps | undefined;
+const LISTED_ICON = "data:image/svg+xml;base64,PHN2Zy8+";
 
 /** The registration endpoint's bounds, one count for as long as `bounds` stays the same. */
 let held: { bounds: ClientFetchBounds; limits: ClientFetchLimits } | undefined;
@@ -111,6 +115,7 @@ beforeAll(async () => {
       log: () => {},
       warn: (event, fields) => warned.push({ event, ...fields }),
       registrations: registrationLimits(),
+      ...(known === undefined ? {} : { knownApps: known }),
     }).then((handled) => {
       if (!handled) {
         res.writeHead(404);
@@ -400,6 +405,71 @@ describe("the authorization page for a dynamically registered client", () => {
         "这台设备上用 <strong>cursor:</strong> 打开的一个未命名的应用请求访问你的 saveslot。",
       );
       expect(zh).toContain("这个应用是自己登记的，saveslot 没有核实它的名称。");
+    },
+    T,
+  );
+
+  it(
+    "an app the deployment knows by its https redirect's host: the list's name and icon, no claim or note",
+    async () => {
+      known = parseKnownApps(
+        JSON.stringify([{ name: "Listed Agent", icon: LISTED_ICON, hosts: ["agent.example"] }]),
+      );
+      try {
+        const id = await registered({ client_name: "Other <Name>", redirect_uris: [REDIRECT] });
+        const html = await (await page(query(id))).text();
+        expect(html).toContain(
+          `<p class="sub app"><img src="${LISTED_ICON}" alt="" width="32" height="32"><span><strong>Listed Agent</strong> wants access to your saveslot.</span></p>`,
+        );
+        expect(html).not.toContain("calling itself");
+        expect(html).not.toContain("Other &lt;Name&gt;");
+        expect(html).not.toContain("saveslot hasn&#39;t checked its name");
+        expect(html).toMatch(/name="name"[^>]*value="Listed Agent( \d+)?"/);
+        const zh = await (await page(query(id), "zh-CN")).text();
+        expect(zh).toContain("<strong>Listed Agent</strong> 请求访问你的 saveslot。");
+        // Loopback and an app's scheme are never known, whatever is listed.
+        const loop = "http://127.0.0.1:8787/callback";
+        const app = "agent.example://oauth/callback";
+        const other = await registered({ client_name: "Listed Agent", redirect_uris: [loop, app] });
+        expect(await (await page(query(other, loop))).text()).toContain(
+          "An app calling itself “Listed Agent”, on this computer, wants access to your saveslot.",
+        );
+        expect(await (await page(query(other, app))).text()).not.toContain(LISTED_ICON);
+        // A host not on the list: the page as before.
+        const unlisted = "https://unlisted.example/cb";
+        const third = await registered({ client_name: "Listed Agent", redirect_uris: [unlisted] });
+        expect(await (await page(query(third, unlisted))).text()).toContain("calling itself");
+      } finally {
+        known = undefined;
+      }
+    },
+    T,
+  );
+
+  it(
+    "a client registered with a listed and an unlisted redirect: authorizing with the unlisted one shows the unknown-app page",
+    async () => {
+      known = parseKnownApps(
+        JSON.stringify([{ name: "Listed Agent", icon: LISTED_ICON, hosts: ["agent.example"] }]),
+      );
+      try {
+        const unlisted = "https://unlisted.example/cb";
+        const id = await registered({
+          client_name: "Listed Agent",
+          redirect_uris: [REDIRECT, unlisted],
+        });
+        const html = await (await page(query(id, unlisted))).text();
+        expect(html).toContain("calling itself");
+        expect(html).toContain("unlisted.example");
+        expect(html).toContain("saveslot hasn&#39;t checked its name");
+        expect(html).not.toContain(LISTED_ICON);
+        // Authorizing the same client with its listed redirect still shows the listed app.
+        const listedHtml = await (await page(query(id, REDIRECT))).text();
+        expect(listedHtml).toContain(LISTED_ICON);
+        expect(listedHtml).not.toContain("calling itself");
+      } finally {
+        known = undefined;
+      }
     },
     T,
   );

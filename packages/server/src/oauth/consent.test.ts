@@ -25,6 +25,7 @@ import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 
 import { PAGE_SCRIPT, redirectSource } from "./consent.ts";
 import { wayBack } from "./hand-off.fixture.ts";
+import { type KnownApps, parseKnownApps } from "./known-apps.ts";
 import { handleOAuth } from "./routes.ts";
 
 const T = 120_000;
@@ -84,6 +85,8 @@ let base: string;
 let clientName = "Example <Agent>";
 /** The redirect URIs the client document lists. */
 let redirects = [REDIRECT];
+/** The deployment's known apps, when a test sets them. */
+let known: KnownApps | undefined;
 let names = 0;
 /** A connection name not used before in this file's tenant. */
 const freshName = (what: string) => `${what} ${names++}`;
@@ -113,6 +116,7 @@ beforeAll(async () => {
       now: () => NOW,
       log: () => {},
       warn: () => {},
+      ...(known === undefined ? {} : { knownApps: known }),
     }).then((handled) => {
       if (!handled) {
         res.writeHead(404);
@@ -132,6 +136,7 @@ beforeEach(async () => {
   loginsBegun = [];
   clientName = "Example <Agent>";
   redirects = [REDIRECT];
+  known = undefined;
   await bed.control.write((tx) => tx.exec("DELETE FROM oauth_clients"));
 });
 
@@ -301,6 +306,23 @@ describe("signed in", () => {
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(html).toContain('name="scope" value="saveslot.write" checked');
       expect(html).not.toContain("saveslot.delete");
+    },
+    T,
+  );
+
+  it(
+    "a client document whose host the deployment knows: the list's name and icon, prefilled as the name",
+    async () => {
+      const icon = "data:image/png;base64,iVBORw0KGgo=";
+      known = parseKnownApps(
+        JSON.stringify([{ name: "Listed Client", icon, hosts: ["client.example"] }]),
+      );
+      const { html, name } = await shown(await get(query(), "s-user"));
+      expect(html).toContain(
+        `<p class="sub app"><img src="${icon}" alt="" width="32" height="32"><span><strong>Listed Client</strong> wants access to your saveslot.</span></p>`,
+      );
+      expect(html).not.toContain("Example &lt;Agent&gt;");
+      expect(entities(name as string)).toMatch(/^Listed Client( \d+)?$/);
     },
     T,
   );
