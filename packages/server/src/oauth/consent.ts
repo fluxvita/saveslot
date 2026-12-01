@@ -153,6 +153,14 @@ const CROSS_ICON =
 const ARROW_ICON =
   '<svg class="arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M9 4.5L12.5 8 9 11.5"/></svg>';
 
+/** The tab's icon: the mark, written in the page as a `data:` URI (`img-src data:`), so nothing is loaded. */
+const ICON = `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(
+  MARK.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ').replace(
+    ' aria-hidden="true"',
+    "",
+  ),
+)}">`;
+
 /**
  * The pages' look: a white card on a softly lit ground, the handheld at its corner, amber for the
  * one main button. Everything is in the page itself: it loads no font, style or image.
@@ -236,7 +244,7 @@ export function page(
   head = "",
 ): string {
   return `<!doctype html>
-<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escapeHtml(title)}</title>
+<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${ICON}${head}<title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
 </head><body><header>${MARK}saveslot</header>
 <main><div class="card"><img class="handheld" src="${HANDHELD_IMAGE}" alt="">${screen === "" ? "" : `<span class="screen" aria-hidden="true">${escapeHtml(screen)}</span>`}
