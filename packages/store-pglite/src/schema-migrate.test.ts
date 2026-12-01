@@ -1251,4 +1251,40 @@ describe("a request sent again across a switch that dropped its field: its first
     },
     T,
   );
+  it(
+    "from a connection that sees the slot but not the table written: refused as before",
+    async () => {
+      await write(s.store, ctx(), sent("k-table") as never);
+      await dropNote();
+      const [v] = await one<{ slot_id: string }>("SELECT slot_id FROM schema_versions LIMIT 1");
+      const slot = (v as { slot_id: string }).slot_id;
+      const budgetOnly = createOpsContext({
+        tenant: TENANT,
+        actor: USER,
+        trigger: null,
+        task: "w",
+        visibility: { kind: "scoped", slots: [{ slot, tables: [{ table: "t2" }] }] } as never,
+        idempotency_window: 600_000,
+        idempotency_key_window: 86_400_000,
+        now: now(),
+        confirmation: null,
+      });
+      const r: Any = await write(s.store, budgetOnly, sent("k-table") as never).catch((e: Any) => ({
+        code: e.code,
+      }));
+      expect(r.replayed).toBeUndefined();
+      expect(r.code).toBe("unknown_table");
+    },
+    T,
+  );
+  it(
+    "with a task named in the request: its key takes that task, replayed as it was",
+    async () => {
+      const first: Any = await write(s.store, ctx(), { ...sent(), task: "plan" } as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), { ...sent(), task: "plan" } as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+    },
+    T,
+  );
 });
