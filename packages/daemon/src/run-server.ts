@@ -65,6 +65,7 @@ import {
   CursorKeys,
   checkAudience,
   checkConfigFingerprint,
+  controlImportHolders,
   DCR_KEY_PURPOSE,
   type DiscardDatabase,
   type FingerprintDifference,
@@ -427,7 +428,23 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         items: checked.differences.map((d) => d.item).join(","),
       });
     }
+    // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
+    // connection of the control database of each import's own, its lock released with it.
+    const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
+    const holders = controlImportHolders({
+      db,
+      open: () => openControl(config.control),
+      // Once a process: its holder connections fall back to the server's own keepalive.
+      onKeepaliveRefused: (sqlState) =>
+        warn("keepalive_refused", {
+          connection: "import_holder",
+          ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
+        }),
+    });
     pool = new TenantPool({
+      holders,
+      // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
+      onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
       control,
       backend,
       idleMs: o.idleMs ?? config.tenants.idleSeconds * 1000,
@@ -516,6 +533,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             signal: abort.signal,
             ...(o.importBodyIdleMs !== undefined ? { bodyIdleMs: o.importBodyIdleMs } : {}),
             onDiscardFailure: (tenant) => warn("tenant_staging_left", { tenant }),
+            holders,
           });
         } finally {
           imports.delete(abort);

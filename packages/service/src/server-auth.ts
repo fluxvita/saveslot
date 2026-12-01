@@ -115,7 +115,10 @@ export async function authenticateServer(o: {
         principal,
         release,
         source,
-        ...(tenant !== undefined ? { entry: tenant } : {}),
+        // The row as read before the use: given on only when it named no import's holder. One
+        // that did was finished in that use (its mark cleared), and the operation's use reads the
+        // row afresh rather than finish it a second time.
+        ...(tenant !== undefined && tenant.importHolder === undefined ? { entry: tenant } : {}),
       }
     : (principal as AuthFailure);
 }

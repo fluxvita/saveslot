@@ -42,6 +42,7 @@
 
 import type { ImportResult } from "@fluxvita/saveslot-contract";
 import {
+  type AnchorStore,
   type appendImportEvent,
   importIntoStaging,
   newImportId,
@@ -53,9 +54,11 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import type { ServerControl, TenantId, UserId } from "./control-plane.ts";
+import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { appendImportEventCounted } from "./import-result.ts";
+import { ControlPlaneError, setStagingIn, swapInStagingIn } from "./server-control-plane.ts";
 import { databaseOf } from "./server-tenant.ts";
-import { type TenantPool, takeUpImport } from "./tenant-pool.ts";
+import { type TenantPool, TenantPoolError, takeUpImport } from "./tenant-pool.ts";
 
 /**
  * Drops a database of the tenant's cell, the daemon's (the PostgreSQL backend's `discardDatabase`).
@@ -181,12 +184,25 @@ export async function importServerTenant(o: {
    * success); the promise never rejects. For tests and a host that wants to wait for them.
    */
   readonly onFailureDrops?: (dropped: Promise<void>) => void;
+  /**
+   * The import holders across processes (./import-holders.ts): the import takes the tenant's
+   * holder lock and writes its mark before its first step, clears the mark and releases the lock
+   * when it ends. Another session holding the lock: `busy`, as another import in this process.
+   * Absent: this process's exclusive only.
+   */
+  readonly holders?: ImportHolders;
 }): Promise<ServerImportResult> {
   // The databases to drop after the answer, outside the exclusive (see the top of this file).
   const after: string[] = [];
   let held: Awaited<ReturnType<typeof importHeld>>;
   try {
-    held = await o.pool.exclusive(o.tenant, () => importHeld(o, after), { refuse: "importing" });
+    held = await o.pool.exclusive(
+      o.tenant,
+      () => holding(o, (id, hold) => importHeld(o, after, id, hold)),
+      {
+        refuse: "importing",
+      },
+    );
   } catch (e) {
     const dropped = dropAllQuietly(o, after);
     try {
@@ -238,11 +254,106 @@ async function dropQuietly(
   }
 }
 
+/**
+ * Runs the import holding the tenant across processes, when there are holders: the lock taken
+ * first, then the mark written; at the end the mark cleared, if still this import's, then the lock
+ * released (02-architecture §8 «格式版本、导出、导入与恢复»). The mark is cleared only when the
+ * import left nothing to finish: it succeeded, or it failed with no anchor marker there (the tenant
+ * as it was). Otherwise (④'s marker or a seal left, or the anchor not read) the mark stays and the
+ * lock is released: the tenant is one whose holder ended, and the next use of it, in any process,
+ * finishes it. A mark found there, the lock free, is such an import: the import's own re-entry
+ * (`takeUpImport` below) finishes it, the seal lifted with it, before this one goes on.
+ */
+async function holding<T>(
+  o: Parameters<typeof importServerTenant>[0],
+  run: (importId: ReturnType<typeof newImportId>, hold: ImportHold | undefined) => Promise<T>,
+): Promise<T> {
+  const importId = newImportId();
+  if (o.holders === undefined) return await run(importId, undefined);
+  const hold = await o.holders.take(o.tenant);
+  if (hold === undefined) {
+    throw new TenantPoolError("busy", "another process imports into the tenant", {
+      holder: "importing",
+    });
+  }
+  let succeeded = false;
+  try {
+    await hold.mark(importId);
+    const r = await run(importId, hold);
+    succeeded = true;
+    return r;
+  } finally {
+    const clean =
+      succeeded ||
+      (await o.control.anchors.read(o.tenant).then(
+        (a) => a.importInProgress === undefined,
+        () => false,
+      ));
+    if (clean) await hold.clear(importId).catch(() => {});
+    await hold.release();
+  }
+}
+
+/**
+ * `anchors` with the import's markers written through `hold` (④'s, an abort's, ⑥'s end: each in
+ * one transaction with the hold's confirmation); reads as they are.
+ */
+function fencedMarker(anchors: AnchorStore, hold: ImportHold): AnchorStore {
+  const fenced = hold.anchors;
+  const writes = new Set<string | symbol>(["beginImport", "abortImport", "endImport"]);
+  return new Proxy(anchors, {
+    get(t, k) {
+      if (writes.has(k)) {
+        const f = Reflect.get(fenced, k, fenced) as (...a: unknown[]) => unknown;
+        return f.bind(fenced);
+      }
+      const v = Reflect.get(t, k, t);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
+/** ⑤ in the hold's confirmed transaction, of the import's own staging database only. */
+async function swapHeld(hold: ImportHold, tenant: TenantId, staging: string): Promise<void> {
+  try {
+    await hold.confirmed((tx) => swapInStagingIn(tx, tenant, staging));
+  } catch (e) {
+    if (e instanceof ControlPlaneError && e.code === "staging_replaced") {
+      throw new ImportHoldLost("another staging database is recorded for the tenant", { cause: e });
+    }
+    throw e;
+  }
+}
+
+/** `store` with its `seal` asked only once `hold` is confirmed; every other member its own. */
+function confirmingSeal(store: TenantStore, hold: ImportHold): TenantStore {
+  const seal = store.seal;
+  if (seal === undefined) return store;
+  return new Proxy(store, {
+    get(t, k) {
+      if (k === "seal") {
+        return async (importId: string) => {
+          await hold.confirm();
+          return await seal.call(t, importId);
+        };
+      }
+      const v = Reflect.get(t, k, t);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
 async function importHeld(
   o: Parameters<typeof importServerTenant>[0],
   after: string[],
+  importId: ReturnType<typeof newImportId>,
+  hold: ImportHold | undefined,
 ): Promise<{ readonly result: Omit<ServerImportResult, "dropped">; readonly replaced: string }> {
   const entry = await o.control.tenant(o.tenant);
+  // What is read from the directory is acted on (a staging database dropped) only once the hold is
+  // confirmed after the read: a lock lost does not come back, so the row was read while this
+  // import held the tenant, and names no staging database of an import after it.
+  await hold?.confirm();
   if (entry === undefined || entry.state !== "active") {
     throw new OpsError("internal", "importServerTenant: the tenant is not an active one");
   }
@@ -259,7 +370,6 @@ async function importHeld(
 
   const notEmpty = () =>
     new OpsError("invalid_argument", "the tenant is not empty", { reason: "tenant_not_empty" });
-  const importId = newImportId();
   const staging = stagingDatabaseOf(o.tenant, importId);
   const opened: TenantStore[] = [];
   const open = async (r: TenantRef, create: boolean) => {
@@ -275,12 +385,14 @@ async function importHeld(
     // empty and this import goes on; finished, the tenant is the imported one.
     const { taken } = await takeUpImport({
       store: target,
-      anchors: o.control.anchors,
+      // Through the hold: an import whose lock went meanwhile rolls back no later import.
+      anchors: hold === undefined ? o.control.anchors : fencedMarker(o.control.anchors, hold),
       tenant: o.tenant,
       logEnd: tail?.seq ?? 0,
       discardStaging: async () => {
         if (entry.staging !== undefined) await discard(o.tenant, entry.staging);
       },
+      ...(hold !== undefined ? { confirm: () => hold.confirm() } : {}),
     });
     // Checked first, so that a tenant not empty costs no replay; `runImport` checks it again.
     const a = await o.control.anchors.read(o.tenant);
@@ -290,6 +402,8 @@ async function importHeld(
       a.restoreInProgress === undefined &&
       a.importInProgress === undefined;
     const left = taken === "aborted" ? undefined : (await o.control.tenant(o.tenant))?.staging;
+    // Confirmed after the read, as above: `left` is no later import's staging database.
+    await hold?.confirm();
     if (tail?.seq !== 1 || !anchorEmpty) {
       // A database the directory still names as staging (the one a swap replaced) is tidied up.
       if (left !== undefined) tidy(left);
@@ -299,8 +413,10 @@ async function importHeld(
     // recorded in its place, or the import goes no further.
     if (left !== undefined) await discard(o.tenant, left);
 
-    // ①–③ into the staging database; a failure drops it.
-    await o.control.setStaging(o.tenant, staging);
+    // ①–③ into the staging database; a failure drops it. ① through the hold, confirmed first: an
+    // import whose hold was lost records nothing in place of the next one's.
+    if (hold === undefined) await o.control.setStaging(o.tenant, staging);
+    else await hold.confirmed((tx) => setStagingIn(tx, o.tenant, staging));
     let store: TenantStore;
     let staged: Awaited<ReturnType<typeof importIntoStaging>>;
     let ev: Awaited<ReturnType<typeof appendImportEvent>>;
@@ -325,16 +441,24 @@ async function importHeld(
     let finished: Awaited<ReturnType<typeof runImport>>;
     try {
       finished = await runImport({
-        target,
-        anchor: o.control.anchors,
+        // ④'s seal only while this import still holds the tenant (./import-holders.ts): its hold
+        // confirmed on its own connection right before, so that one whose connection went away,
+        // which another process may have rolled back meanwhile, seals nothing.
+        target: hold === undefined ? target : confirmingSeal(target, hold),
+        // ④'s marker through the hold too, confirmed in the same transaction.
+        anchor: hold === undefined ? o.control.anchors : fencedMarker(o.control.anchors, hold),
         tenant: o.tenant,
         importId,
         // The staging storage stays open: the swap renames nothing, the database becomes the target's.
         staging: store,
         importSeq: ev.seq,
         importedUpto: ev.importedUpto,
+        // ⑤ in the same transaction as the hold's confirmation, on the hold's connection, of this
+        // import's staging database only: a swap by an import that no longer holds the tenant, or
+        // of a database another recorded, cannot happen.
         swap: async () => {
-          await o.control.swapInStaging(o.tenant);
+          if (hold === undefined) await o.control.swapInStaging(o.tenant);
+          else await swapHeld(hold, o.tenant, staging);
           return store;
         },
       });
