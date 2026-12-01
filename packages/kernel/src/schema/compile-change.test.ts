@@ -1169,6 +1169,65 @@ describe("on a table never written: its time type, granularity and entity key (0
     });
   });
 
+  it("a field of the entity key on a table written: its unit or precision not changed, the converted keys might collide", () => {
+    const plan: Doc = {
+      slot: "ledger",
+      base_version: null,
+      timezone: "Asia/Shanghai",
+      tables: [
+        {
+          name: "parcels",
+          kind: "base",
+          description: "a parcel by its weight class over time",
+          time: { type: "state", granularity: "date" },
+          fields: [
+            { name: "weight", type: "quantity", unit: "kg", required: true, description: "class" },
+            {
+              name: "grade",
+              type: "decimal",
+              scale: 2,
+              rounding: "half_even",
+              required: true,
+              description: "grade",
+            },
+            { name: "length", type: "quantity", unit: "m", description: "not in the key" },
+          ],
+          entity_key: ["weight", "grade"],
+        },
+      ],
+    };
+    const start = compile(plan);
+    if (!start.ok) throw new Error(JSON.stringify(start.error));
+    const changed = (f: (t: Doc) => void) => {
+      const x = filled(plan, start.compiled);
+      f(x.tables[0]);
+      return x;
+    };
+    const written = (d: Doc) => run(d, { current: start.compiled });
+    const refused = (what: string, param: string) => ({
+      code: "not_in_this_version",
+      reason: "table_written",
+      what,
+      param,
+    });
+    const toGrams = changed((t) => (t.fields[0].unit = "g"));
+    expect(err(written(toGrams))).toEqual(refused("change_unit", "tables/0/fields/0/unit"));
+    expect(err(written(changed((t) => (t.fields[1].scale = 1))))).toEqual(
+      refused("change_precision", "tables/0/fields/1/scale"),
+    );
+    expect(err(written(changed((t) => (t.fields[1].rounding = "half_up"))))).toEqual(
+      refused("change_precision", "tables/0/fields/1/rounding"),
+    );
+    // A larger scale changes no value; a field not in the key converts as usual.
+    expect(codes(written(changed((t) => (t.fields[1].scale = 3))))).toEqual(["loosen_constraint"]);
+    expect(codes(written(changed((t) => (t.fields[2].unit = "cm"))))).toEqual(["change_unit"]);
+    // On a table never written there is no key to collide.
+    const fresh = ok(run(toGrams, { current: start.compiled, neverWritten: () => true }));
+    expect(fresh.changes).toEqual([
+      expect.objectContaining({ change: "change_unit", as_never_written: true }),
+    ]);
+  });
+
   it("the decision's example: an event table made a state table, its time field dropped", () => {
     const plan: Doc = {
       slot: "ledger",
