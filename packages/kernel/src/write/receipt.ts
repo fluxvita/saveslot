@@ -68,7 +68,7 @@ function valueIn(v: FieldValue): ValueOut {
   return valueOut(JSON.parse(canonicalize(v as never)) as FieldValue);
 }
 
-import { slotVersions, versionAt } from "../apply/shapes.ts";
+import { slotVersions } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
@@ -823,7 +823,7 @@ export async function readReceipt(
   // effect at its operation, named by its request's version, as the first one was, though a switch
   // since rebuilt a table (05-time «返回契约»).
   const compiled = o.replayed
-    ? await asAtOperation(tx, o.compiled.slot, op, request.sv, o.compiled)
+    ? await asAtOperation(tx, o.compiled.slot, op, request.sv)
     : o.compiled;
   const tableOf = (id: string) =>
     compiled.tables.find((t) => t.id === id && t.kind === "base") as CompiledBaseTable;
@@ -1386,20 +1386,24 @@ export async function externalKeyOf(
 
 /**
  * The definition a write's first receipt was read in: the one in effect at operation `op`, named by
- * version `sv` (./named-as-written.ts); `fallback` when the slot's versions do not have them.
+ * version `sv` (./named-as-written.ts). A slot with a write has a version in effect at it, and the
+ * request's version is one of the slot's; a miss is the store at odds with itself, not a reason to
+ * read the replay in another definition.
  */
 async function asAtOperation(
   tx: ReadTx,
-  slot: unknown,
+  slot: string,
   op: OpNumber,
   sv: number,
-  fallback: CompiledSchema,
 ): Promise<CompiledSchema> {
-  if (typeof slot !== "string") return fallback;
   const versions = await slotVersions(tx, slot);
-  if (versions.length === 0) return fallback;
-  const atOp = versions.find((v) => v.sv === versionAt(versions, op as never))?.compiled;
-  if (atOp === undefined) return fallback;
-  const then = versions.find((v) => v.sv === sv)?.compiled ?? atOp;
-  return namedAsWritten(atOp, { ...then, name: atOp.name });
+  // The last version switched to at or before the operation (`versionAt`, without its throw).
+  const atOp = versions.filter((v) => v.switchedSeq <= op).at(-1)?.compiled;
+  const then = versions.find((v) => v.sv === sv)?.compiled;
+  if (atOp === undefined || then === undefined)
+    throw new WriteError(
+      "internal",
+      `operation ${op}: no version of its slot in effect then, or no version ${sv}`,
+    );
+  return namedAsWritten(atOp, then);
 }

@@ -1475,7 +1475,7 @@ async function writeIn(
   for (const [id, then] of await definitionsAt(tx, earlier)) {
     const s = visible.find((x) => x.slot === id) as SeenSlot;
     const n = namedAt(s.compiled, { ...then, name: s.name });
-    versionNamesWhole.set(id, namedAsWritten(s.compiled, { ...then, name: s.name }));
+    versionNamesWhole.set(id, namedAsWritten(s.compiled, then));
     versionNames.set(id, {
       ...n,
       tables: visibleTables(input.visibility, s.slot, n.tables) ?? [],
