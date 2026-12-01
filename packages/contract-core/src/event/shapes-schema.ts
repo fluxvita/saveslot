@@ -421,7 +421,10 @@ export const SCHEMA_SHAPES: Record<string, ShapeChecker> = {
       (x) => oneOf(AUTO_APPLY_CLASSES, x),
       "a class",
     );
-    // In the order §5.4 lists the classes, so that a set is always the same bytes.
+    // In the order §5.4 lists the classes, so that a set is always the same bytes. At v = 1 as at
+    // v = 2: a check made stricter on a version already written is what §1.6 forbids, and it holds
+    // here only because every v = 1 policy is the default policy (DEFAULT_SLOT_POLICY), the same
+    // since the first release and in §5.4's order (checked against v0.1.0 and v0.2.0-rc.2).
     const classes = v["auto_apply"];
     if (Array.isArray(classes)) {
       const order = (c: unknown) => (AUTO_APPLY_CLASSES as readonly unknown[]).indexOf(c);
@@ -432,7 +435,7 @@ export const SCHEMA_SHAPES: Record<string, ShapeChecker> = {
         issues,
       );
     }
-    // Non-empty forms are reserved shapes, not part of v = 1 (§5.4).
+    // Non-empty forms are reserved shapes, not part of v = 1 or 2 (§5.4).
     check(
       Array.isArray(v["high_impact"]) && v["high_impact"].length === 0,
       at,
