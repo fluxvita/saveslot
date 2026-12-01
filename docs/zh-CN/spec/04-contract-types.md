@@ -1011,6 +1011,7 @@ type ItemStatus = "open" | "resolved" | "superseded";
 interface PendingListResult extends CommonResult, PageResult {
   items: Array<{
     id: ItemId; type: ItemType; status: ItemStatus; slot: SlotName;
+    sv: Sv;                      // 同 ItemBase.sv：事项最后一次处于未决时的当前版本
     target?: ItemTarget;
     reason: ItemReason;
     opened_at: Instant; opened_by: Actor;
@@ -1286,7 +1287,8 @@ interface PremiseRef {
 interface WriteResult extends CommonResult {
   /** saved：全部字段已生效（生成了 flagged 事项时也是）。pending：有字段成了候选或进了待确认。按来源键被跳过的 op 不影响它。 */
   status: "saved" | "pending" | "job" /* @later */;
-  /** 写入时的当前版本。重放（replayed）时逐字段结果的值、单位、字段名、表名都按这一版，不换算成当前版本，与首次回执逐字节相同。 */
+  /** 写入时的当前版本。回执里的表名、字段名、值、单位都按这一版；带旧 sv 写入、换算到当前版本生效的也一样（请求 7.5 km、当前版本的单位是 m 时给 7500 m），请求带的 sv 只用来解析请求里的名字。
+   *  重放（replayed）时同样按这一版，不换算成重放时的当前版本：两次都给出的部分与首次回执逐字节相同。 */
   sv: Sv;
   /** 这次写入的写入号。请求里全部 op 都是按来源键的 unchanged / skipped 时不产生事件，不给。 */
   seq?: Seq;

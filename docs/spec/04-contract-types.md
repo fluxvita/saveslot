@@ -1009,6 +1009,7 @@ type ItemStatus = "open" | "resolved" | "superseded";
 interface PendingListResult extends CommonResult, PageResult {
   items: Array<{
     id: ItemId; type: ItemType; status: ItemStatus; slot: SlotName;
+    sv: Sv;                      // as ItemBase.sv: the current version at the last time the item was open
     target?: ItemTarget;
     reason: ItemReason;
     opened_at: Instant; opened_by: Actor;
@@ -1283,7 +1284,8 @@ interface PremiseRef {
 interface WriteResult extends CommonResult {
   /** saved: all fields have taken effect (also when flagged items were generated). pending: some field became a candidate or went to awaiting confirmation. A skipped op by external key does not affect it. */
   status: "saved" | "pending" | "job" /* @later */;
-  /** The current version at the time of the write. In a replay (replayed), the values, units, field names and table names of the per-field results all follow this version, not converted to the current version, the same byte for byte as the first receipt. */
+  /** The current version at the time of the write. The receipt's table names, field names, values and units all follow this version; so does a write that carries an old sv and is converted to the current version to take effect (a request of 7.5 km gives 7500 m when the current version's unit is m): the request's sv only resolves the names in the request.
+   *  A replay (replayed) follows the same version, not converted to the version current at the replay: the parts both receipts give are the same byte for byte as the first receipt. */
   sv: Sv;
   /** The write number of this write. Not given when all ops in the request are by external key and unchanged / skipped, since no event is produced. */
   seq?: Seq;
