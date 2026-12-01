@@ -20,6 +20,14 @@ export default defineConfig({
     // the cases on Vitest's 5 s default; on the CI runner's 4 CPUs it stays 3. Not a percentage,
     // which would give the CI runner 2. VITEST_MAX_WORKERS still overrides it.
     maxWorkers: Math.min(5, Math.max(availableParallelism() - 1, 1)),
+    // A case or a hook that takes longer than this fails as timed out. Vitest's defaults (5 s for
+    // a case, 10 s for a hook) are a few times what many cases take on a quiet machine: a case
+    // that derives an export's key with scrypt at the format's default work factor
+    // (06-cli «工作因子») takes about 3 s alone, and on a busy machine, the load past the CPUs,
+    // went past 5 s and failed though nothing in it was wrong. This bounds a case that hangs, not
+    // how fast one must be; a case that sets a timeout of its own keeps it.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     include: ["packages/*/src/**/*.test.ts", "scripts/**/*.test.ts", "evals/tools/**/*.test.ts"],
     // A temporary directory of the run's own, cleared when the run ends (scripts/test-tmp.ts).
     // Then, for a run with a PostgreSQL server: its test databases dropped when it ends.
