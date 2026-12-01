@@ -146,16 +146,25 @@ export function redirectSource(redirectUri: string): string | undefined {
 /** The brand mark: four bars around an amber centre. */
 const MARK =
   '<svg width="23" height="23" viewBox="0 0 23 23" aria-hidden="true"><rect width="15" height="7" rx="2" fill="#bcaaf2"/><rect x="16" width="7" height="15" rx="2" fill="#92daa8"/><rect x="8" y="8" width="7" height="7" rx="2" fill="#f2b33d"/><rect y="8" width="7" height="15" rx="2" fill="#8dcfe7"/><rect x="8" y="16" width="15" height="7" rx="2" fill="#f9806b"/></svg>';
+const CHECK_ICON =
+  '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const CROSS_ICON =
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
+const ARROW_ICON =
+  '<svg class="arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M9 4.5L12.5 8 9 11.5"/></svg>';
 
 /**
  * The pages' look: a white card on a softly lit ground, the handheld at its corner, amber for the
  * one main button. Everything is in the page itself: it loads no font, style or image.
  */
 const STYLE = `*{box-sizing:border-box}
+::selection{background:#fbe3a6;color:#161a2b}
 html{color-scheme:light;min-height:100%;background:#fdfbf6 radial-gradient(120% 90% at 70% 40%,#fff 0%,#fdfbf6 60%,#f9f4ea 100%) no-repeat}
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;color:#161a2b;font:14.5px/1.6 Geist,"Noto Sans SC",-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;color:#161a2b;font:14.5px/1.6 Geist,-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#8a5a08;text-underline-offset:3px;text-decoration-thickness:1px;transition:color .12s}
+a:hover{color:#161a2b}
 header{display:flex;align-items:center;gap:9px;padding:20px 24px;font-size:19px;font-weight:700;letter-spacing:-.02em}
-main{flex:1;display:grid;justify-items:center;align-items:start;padding:clamp(64px,9vh,88px) 16px 56px}
+main{flex:1;display:grid;justify-items:center;align-items:start;padding:clamp(64px,9vh,88px) 16px 56px;overflow-x:clip}
 .card{position:relative;width:min(100%,440px);display:flex;flex-direction:column;gap:16px;padding:34px;background:#fff;border-radius:20px;box-shadow:0 0 0 1px rgba(22,26,43,.1)}
 .handheld{position:absolute;right:-64px;top:-104px;width:112px;pointer-events:none}
 .screen{position:absolute;right:-48px;top:-71px;width:87px;height:56px;display:grid;place-items:center;font:700 19px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.06em;color:#f2c35a;pointer-events:none}
@@ -181,11 +190,30 @@ input[type=checkbox]:disabled+span{color:#6b6b72}
 details summary{width:fit-content;cursor:pointer;font-size:13px;color:#5b5d65}
 details .field{margin:10px 0 6px}
 .actions{display:flex;flex-direction:row-reverse;gap:10px;margin-top:4px}
-button{font:inherit;font-size:15px;font-weight:700;line-height:1.2;color:#161a2b;padding:11px 20px;border:0;border-radius:10px;background:#fff;box-shadow:inset 0 0 0 1px rgba(22,26,43,.16);cursor:pointer;transition:background .12s,box-shadow .12s}
-button:hover{box-shadow:inset 0 0 0 1px rgba(22,26,43,.28)}
-button.primary{background:#f2b33d;box-shadow:none}
-button.primary:hover{background:#dda436}
+button,.actions a{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:15px;font-weight:700;line-height:1.2;color:#161a2b;text-decoration:none;padding:11px 20px;border:0;border-radius:10px;background:#fff;box-shadow:inset 0 0 0 1px rgba(22,26,43,.16);cursor:pointer;transition:background .12s,box-shadow .12s}
+button:hover,.actions a:hover{color:#161a2b;box-shadow:inset 0 0 0 1px rgba(22,26,43,.28)}
+button:active,.actions a:active{background:#f6f4f0}
+button.primary,.handoff:not(.denied) .actions a{background:#f2b33d;box-shadow:none}
+button.primary:hover,.handoff:not(.denied) .actions a:hover{background:#dda436;box-shadow:none}
+button.primary:active,.handoff:not(.denied) .actions a:active{background:#cf972b;box-shadow:none}
+.actions a .arrow{flex:none;transition:transform .16s cubic-bezier(.16,1,.3,1)}
+.actions a:hover .arrow{transform:translateX(2px)}
 form.sent button{opacity:.6;cursor:progress}
+.handoff{display:flex;flex-direction:column}
+.handoff h1{margin:0 0 14px}
+.status{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;margin-bottom:12px;animation:pop .26s cubic-bezier(.16,1,.3,1)}
+.status.ok{background:#dcf3e4;color:#146c39}
+.status.no{background:#f0ede7;color:#5b5d65}
+.dest{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;background:#f6f4f0;font-size:14px;font-weight:600;color:#161a2b}
+.dest .host{min-width:0;overflow-wrap:anywhere}
+.spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(22,26,43,.14);border-top-color:#161a2b;animation:spin .75s linear infinite}
+.fallback{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;pointer-events:none;animation:reveal .32s cubic-bezier(.16,1,.3,1) 2s forwards}
+.fallback>div{overflow:hidden}
+.fallback .actions{margin:16px -6px -6px;padding:6px}
+@keyframes pop{from{opacity:.5;transform:scale(.92)}to{opacity:1;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes reveal{0%{grid-template-rows:0fr;opacity:0;visibility:visible;pointer-events:none}100%{grid-template-rows:1fr;opacity:1;visibility:visible;pointer-events:auto}}
+@media (prefers-reduced-motion:reduce){.status,.spin,.fallback{animation:none}.fallback{grid-template-rows:1fr;opacity:1;visibility:visible;pointer-events:auto}.actions a .arrow{transition:none}.actions a:hover .arrow{transform:none}}
 :focus-visible{outline:3px solid #161a2b;outline-offset:3px}
 @media (max-width:760px){
 main{padding:104px 12px 32px}
@@ -193,7 +221,7 @@ main{padding:104px 12px 32px}
 .handheld{right:8px;top:-112px;width:80px}
 .screen{right:19px;top:-95px;width:62px;height:40px;font-size:14px}
 h1{margin-right:0;font-size:22px}
-.actions button{flex:1}
+.actions button,.actions a{flex:1}
 }`;
 
 /**
@@ -274,17 +302,32 @@ export function redirect(
  * sends no referrer, as the 302 did not. Any other redirect URI (a loopback `http` one, a scheme of an
  * app) gets the 302.
  */
-export function handOff(res: ServerResponse, t: OAuthTexts, location: string): number {
+export function handOff(
+  res: ServerResponse,
+  t: OAuthTexts,
+  location: string,
+  approved = true,
+): number {
   if (!location.startsWith("https://")) return redirect(res, location);
   const to = escapeHtml(location);
+  let host = "";
+  try {
+    host = new URL(location).host;
+  } catch {}
+  const heading = approved ? t.handOff : t.handOffDenied;
+  const dest =
+    host === ""
+      ? ""
+      : `<div class="dest"><span class="spin" aria-hidden="true"></span><span class="host">${escapeHtml(host)}</span></div>`;
+  const body = `<div class="handoff${approved ? "" : " denied"}" role="status"><span class="status ${approved ? "ok" : "no"}" aria-hidden="true">${approved ? CHECK_ICON : CROSS_ICON}</span><h1>${escapeHtml(heading)}</h1>${dest}<div class="fallback"><div><div class="actions"><a href="${to}" rel="noreferrer">${escapeHtml(t.handOffLink)}${ARROW_ICON}</a></div></div></div></div>`;
   return sendPage(
     res,
     200,
     page(
       t,
-      `<h1>${escapeHtml(t.handOff)}</h1><p class="sub"><a href="${to}" rel="noreferrer">${escapeHtml(t.handOffLink)}</a></p>`,
+      body,
       t.title,
-      "",
+      approved ? "OK" : "",
       `<meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${to}">`,
     ),
   );
@@ -557,6 +600,7 @@ export async function handleAuthorize(
         state: r.state,
         iss: ctx.deps.external,
       }),
+      false,
     );
   }
 
