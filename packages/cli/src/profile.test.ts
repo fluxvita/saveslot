@@ -339,6 +339,8 @@ describe("connect --profile", () => {
     expect(r.out).toContain(
       `  claude mcp add saveslot --scope user --transport http ${origin}/mcp\n`,
     );
+    expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(r.out).toContain("## saveslot");
     expect(r.out).not.toMatch(/sl[st]_/);
     expect(seen).toEqual([]);
   });

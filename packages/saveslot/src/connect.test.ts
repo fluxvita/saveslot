@@ -312,13 +312,27 @@ describe("snippet: no service asked", () => {
     expect(
       out.startsWith(`${TEXTS.snippetPlace.get("claude-code")?.before}\n\n## saveslot\n`),
     ).toBe(true);
+    expect(out).toContain("numbers, plans, habits, progress, what happened before");
+    expect(out).toContain("saveslot_catalog");
     expect(out).toContain("saveslot_write");
+    expect(out).toContain("show me the draft first");
+    expect(out).toContain("without asking");
+    expect(out).toContain("only one copy remains");
+    expect(out).not.toContain("spending");
+    expect(out).not.toContain("workouts");
+    expect(out).not.toContain("budgets");
     const zh = await saveslot(["snippet", "codex", "--lang", "zh-CN"]);
-    expect(zh.out).toContain("我的长期记录");
+    expect(zh.out).toContain("我自己的事情（数字、计划、习惯、进展、以前发生过的事）");
+    expect(zh.out).toContain("saveslot_catalog");
+    expect(zh.out).toContain("不要再问我");
+    expect(zh.out).toContain("保持只留一份");
+    expect(zh.out).not.toContain("支出");
+    expect(zh.out).not.toContain("运动");
+    expect(zh.out).not.toContain("预算");
     const all = await saveslot(["snippet"]);
     expect(all.out).toContain(TEXTS.snippetPlaces);
     for (const p of TEXTS.snippetPlace.values()) expect(all.out).toContain(p.row);
-    // Each host by itself, Gemini CLI and Antigravity CLI each with its own place.
+    // Each host by itself, in both languages, Gemini CLI and Antigravity CLI each with its own place.
     expect([...TEXTS.snippetPlace.keys()]).toEqual(
       expect.arrayContaining(["gemini", "antigravity"]),
     );
@@ -326,7 +340,24 @@ describe("snippet: no service asked", () => {
       const r = await saveslot(["snippet", host]);
       expect(r.code, host).toBe(0);
       expect(r.out.startsWith(`${p.before}\n\n## saveslot\n`), host).toBe(true);
+      expect(r.out, host).toContain(p.connectEn);
+      const rZh = await saveslot(["snippet", host, "--lang", "zh-CN"]);
+      expect(rZh.code, `${host} zh-CN`).toBe(0);
+      expect(rZh.out.startsWith(`${p.before}\n\n## saveslot\n`), `${host} zh-CN`).toBe(true);
+      expect(rZh.out, `${host} zh-CN`).toContain(p.connectZh);
+      const rJson = await saveslot(["snippet", host, "--json"]);
+      expect(rJson.code, `${host} json`).toBe(0);
+      const parsed = JSON.parse(rJson.out) as { host?: string; snippet?: string; prompt?: string };
+      expect(parsed.host).toBe(host);
+      expect(parsed.snippet).toBe((TEXTS.snippet.get("en") ?? []).join("\n"));
+      expect(parsed.prompt).toContain(p.connectEn);
+      expect(parsed.prompt).toContain("## saveslot");
     }
+    const allJson = await saveslot(["snippet", "--json"]);
+    expect(allJson.code).toBe(0);
+    expect(JSON.parse(allJson.out)).toEqual({
+      snippet: (TEXTS.snippet.get("en") ?? []).join("\n"),
+    });
     expect((await saveslot(["snippet", "generic"])).code).toBe(2);
     expect((await saveslot(["snippet", "--lang", "fr"])).code).toBe(2);
   });

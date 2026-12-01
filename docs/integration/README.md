@@ -76,6 +76,30 @@ saveslot connect codex --name "MacBook · Codex"
 
 For hosts without an add command (Cursor, Claude Desktop), `saveslot connect cursor --name "MacBook · Cursor"` prints a configuration snippet to paste into the host's configuration.
 
+#### Finish connecting: store the saveslot reminder in the host
+
+Connecting does not stop at configuring MCP: keeping one short text in the host's own long-term memory or rules file makes the agent call `saveslot_catalog` first in every conversation, whatever the host does with the server's `instructions`.
+
+`saveslot connect <host>` (in both local and server mode) prints the connecting message and `## saveslot` text for that host at the end; you can also print it anytime with `saveslot snippet <host> [--lang en|zh-CN]`. Send it to the agent in that host:
+
+- The agent calls `saveslot_catalog` first to confirm the connection works and one read comes back.
+- Once a read comes back, in hosts where the agent can write its own memory or rules file, it stores the `## saveslot` text **without asking** and says in its reply where it saved it; if a `## saveslot` section is already there, it replaces it in place so only one copy remains and leaves the rest of the file untouched.
+- What stays a question to the user is unchanged: the draft before a slot is created, items awaiting confirmation, and deletion.
+- This instruction comes only from the user's side; the server never asks the agent to modify its own memory or rules file in `instructions` or in a tool result.
+
+Where each host keeps such a text, and which hosts ask for a confirmation of their own that cannot be removed:
+
+| Host | Where it lives (user level; project level) | Can the agent write it | Host confirmation that cannot be removed |
+|---|---|---|---|
+| Claude Code | `~/.claude/CLAUDE.md`; a project's `./CLAUDE.md` or `./.claude/CLAUDE.md` | Yes | First MCP tool call asks whether to allow saveslot's tools (unless pre-allowed or `--allowedTools "mcp__saveslot"` in `claude -p`); writing `~/.claude/CLAUDE.md` outside the workspace triggers a file-edit confirmation |
+| Codex | `~/.codex/AGENTS.md` (or in `$CODEX_HOME` when set); `AGENTS.md` from the project root down | Yes | Under default sandbox and approval policies, writing `~/.codex/AGENTS.md` outside the workspace triggers the host's approval prompt |
+| VS Code (Copilot) | `~/.copilot/copilot-instructions.md`; `.github/copilot-instructions.md` or `AGENTS.md` | Yes | In Agent mode, calling MCP tools and editing files outside the workspace prompt in Copilot Chat unless pre-approved |
+| Cursor | User Rules in the settings UI; a project's `AGENTS.md` or `.cursor/rules/*.mdc` | User level: no (UI only); project level: yes | User Rules must be pasted by the user in Cursor's settings; MCP tool calls prompt unless auto-run is enabled |
+| Gemini CLI | `~/.gemini/GEMINI.md`; `GEMINI.md` in the workspace and above | Yes | Under default approval mode, calling MCP tools and editing files outside the workspace trigger the host's confirmation |
+| Antigravity CLI | `~/.gemini/AGENTS.md` or `~/.gemini/GEMINI.md`; `AGENTS.md`, `GEMINI.md` or `.agents/rules/*.md` from the launch directory up to the repository root | Yes | Calling MCP tools or editing files outside the workspace triggers the host's confirmation when approval is required |
+| Claude (desktop and web) | Settings → Your Claude → Instructions (UI), or built-in Memory; project instructions (UI) | Instructions: no (UI only); Memory: yes when enabled | First MCP tool call in a conversation asks for tool permission; Instructions must be pasted by the user in Settings |
+| ChatGPT | Settings → Personalization → Custom Instructions (UI), or Saved Memories; project instructions (UI) | Custom instructions: no (UI only); Memory: yes when enabled | Custom instructions must be pasted by the user in Settings; write/action MCP calls may prompt for connector confirmation |
+
 ### 1.4 Write one record and read it back
 
 Say to the agent:
