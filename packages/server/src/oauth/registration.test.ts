@@ -24,6 +24,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { wayBack } from "./hand-off.fixture.ts";
 import { handleOAuth } from "./routes.ts";
 
 const T = 120_000;
@@ -167,7 +168,7 @@ async function consent(q: string, scopes: string[]): Promise<Response> {
 }
 
 async function redeem(clientId: string, r: Response, redirect = REDIRECT) {
-  const code = new URL(r.headers.get("location") as string).searchParams.get("code") as string;
+  const code = (await wayBack(r)).searchParams.get("code") as string;
   return fetch(`${base}/oauth/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -549,7 +550,7 @@ describe("a user's dynamically registered clients in use are bounded", () => {
         expect(refused.status).toBe(403);
         expect(await refused.text()).toContain("Revoke ones you don&#39;t use");
         const again = await consent(query(ids[0] as string), ["saveslot.read"]);
-        expect(again.status).toBe(302);
+        await wayBack(again);
       } finally {
         await bed.control.write(async (tx) => {
           await tx.query("DELETE FROM oauth_refresh_tokens WHERE hash LIKE 'bound-%'");

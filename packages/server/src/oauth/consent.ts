@@ -11,9 +11,11 @@
 // request the page was shown for (its query): a page of one sign-in cannot be answered under
 // another, a sign-out leaves its forms useless, and a token cannot answer another request. Pages are
 // never framed, never cached, send a referrer only to this service (so that a form posted here
-// carries its `Origin`), and the redirect to the client carries none. The consent page's forms may
-// go to this service and to the origin of the request's redirect URI: a browser checks the redirect
-// after the answer against `form-action` too. Whatever a client or a user wrote is escaped.
+// carries its `Origin`), and the way back to the client carries none. The consent page's forms may
+// go to this service and to the origin of the request's redirect URI: a browser checks a redirect
+// after the answer against `form-action` too. So the answer goes back to an `https` redirect URI by a
+// page that refreshes to it (`handOff`), not by a redirect, and a callback that sends the browser on
+// to another origin is not stopped. Whatever a client or a user wrote is escaped.
 // Cookies and form fields are read through Maps and URLSearchParams only.
 
 import { createHash, randomBytes } from "node:crypto";
@@ -198,9 +200,15 @@ h1{margin-right:0;font-size:22px}
  * A page of the authorization server: `body` is HTML made by the caller, escaped where it must be,
  * and goes in the card. `screen`, a few ASCII letters for the handheld's screen.
  */
-export function page(t: OAuthTexts, body: string, title: string = t.title, screen = ""): string {
+export function page(
+  t: OAuthTexts,
+  body: string,
+  title: string = t.title,
+  screen = "",
+  head = "",
+): string {
   return `<!doctype html>
-<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
+<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
 </head><body><header>${MARK}saveslot</header>
 <main><div class="card"><img class="handheld" src="${HANDHELD_IMAGE}" alt="">${screen === "" ? "" : `<span class="screen" aria-hidden="true">${escapeHtml(screen)}</span>`}
@@ -255,6 +263,31 @@ export function redirect(
   });
   res.end();
   return 302;
+}
+
+/**
+ * The answer to a consent form that goes back to the client. For an `https` redirect URI it is a page
+ * that moves on to it by a refresh, with a link for a browser that does not refresh: a 302 answering a
+ * form has each redirect after it checked against the form page's `form-action`, so a callback that
+ * sends the browser on to another origin (www.cursor.com to cursor.com, agent.meta.ai to muse.ai) is
+ * stopped and the code never reaches the client; a refresh is not the form's navigation. The page
+ * sends no referrer, as the 302 did not. Any other redirect URI (a loopback `http` one, a scheme of an
+ * app) gets the 302.
+ */
+export function handOff(res: ServerResponse, t: OAuthTexts, location: string): number {
+  if (!location.startsWith("https://")) return redirect(res, location);
+  const to = escapeHtml(location);
+  return sendPage(
+    res,
+    200,
+    page(
+      t,
+      `<h1>${escapeHtml(t.handOff)}</h1><p class="sub"><a href="${to}" rel="noreferrer">${escapeHtml(t.handOffLink)}</a></p>`,
+      t.title,
+      "",
+      `<meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${to}">`,
+    ),
+  );
 }
 
 export function identityResponse(res: ServerResponse, r: IdentityResponse): number {
@@ -516,8 +549,9 @@ export async function handleAuthorize(
     return errorPage(res, t, 400, t.errors.form);
   }
   if (decision[0] === "deny") {
-    return redirect(
+    return handOff(
       res,
+      t,
       redirectWith(r.redirectUri, {
         error: "access_denied",
         state: r.state,
@@ -576,8 +610,9 @@ export async function handleAuthorize(
     ...(name === undefined ? {} : { name }),
     now,
   });
-  return redirect(
+  return handOff(
     res,
+    t,
     redirectWith(r.redirectUri, { code, state: r.state, iss: ctx.deps.external }),
   );
 }
