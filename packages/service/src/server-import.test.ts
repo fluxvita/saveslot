@@ -2932,6 +2932,34 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
   );
 
   it(
+    "a finisher whose holder connection goes as it clears the mark answers importing; the mark it leaves is finished by the next use",
+    async () => {
+      const setup = await processOf();
+      const { tenant } = await newTenant();
+      await abandoned(setup, tenant, stagingDatabaseOf(tenant, newImportId()));
+      // Once the finisher has dropped the staging database, its next write on its holder
+      // connection is the mark's clearing: the connection is ended right before it.
+      let armed = false;
+      let cut = false;
+      const p = await processOf(undefined, undefined, undefined, async () => {
+        if (!armed || cut) return;
+        cut = true;
+        await killHolder(tenant);
+      });
+      const pool = poolDiscarding(p, async (t) => {
+        if (t === tenant) armed = true;
+      });
+      await expect(tailOf(pool, tenant)).rejects.toMatchObject({ code: "importing" });
+      expect(cut).toBe(true);
+      expect((await entryOf(tenant))?.importHolder).toBeDefined();
+      const next = await processOf();
+      expect((await tailOf(next.pool, tenant))?.seq).toBe(1);
+      expect((await entryOf(tenant))?.importHolder).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
     "a finishing that fails lets the next one through: the process's gate is released however it ends",
     async () => {
       const setup = await processOf();

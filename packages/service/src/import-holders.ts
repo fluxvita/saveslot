@@ -34,6 +34,19 @@ export class ImportHoldLost extends Error {
   readonly code = "import_hold_lost";
 }
 
+/**
+ * TCP keepalive on a connection that holds a lock (02-architecture §8 «跨进程的占有»): a holder
+ * whose host crashed or lost the network is found gone within about a minute (30 s idle, then 3
+ * probes 10 s apart) rather than after the server's default (two hours on Linux). Each set on its
+ * own and best effort: a database that refuses one falls back to its own keepalive. Ignored by
+ * PostgreSQL on a Unix socket, where no network sits between.
+ */
+export const HOLD_KEEPALIVE: readonly string[] = [
+  "SET tcp_keepalives_idle = 30",
+  "SET tcp_keepalives_interval = 10",
+  "SET tcp_keepalives_count = 3",
+];
+
 /** The holder lock's key of a tenant: its ID's SHA-256, the first 8 bytes, signed. */
 export function holderLockKey(tenant: string): bigint {
   return createHash("sha256").update(tenant, "utf8").digest().readBigInt64BE(0);
@@ -126,6 +139,7 @@ export function controlImportHolders(o: {
         if (!ready) await conn.close().catch(() => {});
       }
       if (!got) return undefined;
+      for (const sql of HOLD_KEEPALIVE) await conn.write((tx) => tx.query(sql)).catch(() => {});
       // Gone, the lock goes with it, though this process lives on: the hold is lost for good.
       let lost = false;
       conn.onLost(() => {
@@ -180,7 +194,7 @@ export function controlImportHolders(o: {
       const fenced: ControlDb = { read: readOn, write: confirmed };
       return {
         mark: async (importId) => {
-          await conn.write((tx) =>
+          await onConn((tx) =>
             tx.query("UPDATE tenants SET import_holder = $2 WHERE id = $1", [tenant, importId]),
           );
           marked = importId;
@@ -190,7 +204,9 @@ export function controlImportHolders(o: {
         fenced,
         anchors: controlAnchorsOn(fenced),
         clear: async (importId) => {
-          await conn.write((tx) =>
+          // Through `onConn`: the connection gone at this moment is the hold lost (importing), the
+          // mark left for the next use to finish, not the driver's error.
+          await onConn((tx) =>
             tx.query(
               "UPDATE tenants SET import_holder = NULL WHERE id = $1 AND import_holder = $2",
               [tenant, importId],

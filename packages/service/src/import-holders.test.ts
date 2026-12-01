@@ -4,22 +4,29 @@
 
 import { describe, expect, it } from "vitest";
 import type { TenantId } from "./control-plane.ts";
-import { controlImportHolders, type HolderConnection, ImportHoldLost } from "./import-holders.ts";
+import {
+  controlImportHolders,
+  HOLD_KEEPALIVE,
+  type HolderConnection,
+  ImportHoldLost,
+} from "./import-holders.ts";
 
 const TENANT = `tn_${"7".repeat(26)}` as TenantId;
 
 /**
- * A holder connection whose writes answer in turn from `answers`; it counts its closes, and `lose`
- * tells its listeners it is gone, after which its reads fail as a connection gone does.
+ * A holder connection whose writes answer in turn from `answers` (each write's statements get its
+ * answer); it records the statements written (`sql`), counts its closes, and `lose` tells its
+ * listeners it is gone, after which its reads fail as a connection gone does.
  */
 function connection(
   answers: readonly (() => unknown)[],
-): HolderConnection & { closes: number; lose(): void } {
+): HolderConnection & { closes: number; sql: string[]; lose(): void } {
   let n = 0;
   let gone = false;
   const listeners: (() => void)[] = [];
   const c = {
     closes: 0,
+    sql: [] as string[],
     lose: () => {
       gone = true;
       for (const f of listeners.splice(0)) f();
@@ -29,10 +36,15 @@ function connection(
         gone ? "terminating connection due to administrator command" : "not read here",
       );
     },
-    write: async () => {
+    write: async (fn: (tx: unknown) => Promise<unknown>) => {
       const answer = answers[n++];
       if (answer === undefined) throw new Error("no more writes expected");
-      return answer();
+      return fn({
+        query: async (sql: string) => {
+          c.sql.push(sql);
+          return answer();
+        },
+      });
     },
     close: async () => {
       c.closes++;
@@ -41,7 +53,7 @@ function connection(
       listeners.push(l);
     },
   };
-  return c as unknown as HolderConnection & { closes: number; lose(): void };
+  return c as unknown as HolderConnection & { closes: number; sql: string[]; lose(): void };
 }
 
 const holdersOver = (c: HolderConnection) =>
@@ -80,5 +92,22 @@ describe("import holders: the holder connection", () => {
     if (hold === undefined) throw new Error("no hold");
     c.lose();
     await expect(hold.anchors.read(TENANT)).rejects.toBeInstanceOf(ImportHoldLost);
+  });
+
+  it("a hold turns its connection's keepalive on, and keeps the hold when the database refuses it", async () => {
+    const lock = () => ({ rows: [{ got: true }] });
+    const ok = () => ({ rows: [] });
+    const refused = () => {
+      throw new Error("permission denied to set parameter");
+    };
+    const c = connection([lock, ok, ok, refused, ok]);
+    expect(await holdersOver(c).take(TENANT)).toBeDefined();
+    expect(c.sql.slice(1)).toEqual(["SET idle_session_timeout = 0", ...HOLD_KEEPALIVE]);
+    expect(HOLD_KEEPALIVE).toEqual([
+      "SET tcp_keepalives_idle = 30",
+      "SET tcp_keepalives_interval = 10",
+      "SET tcp_keepalives_count = 3",
+    ]);
+    expect(c.closes).toBe(0);
   });
 });
