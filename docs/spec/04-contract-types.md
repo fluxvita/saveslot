@@ -1964,7 +1964,7 @@ interface SlotPolicy {
   effective_value_rule: "keep_current" | "by_rank" /* @later */;
   /** The rank table of source levels. The first version only records it and does not use it. */
   rank: { user_stated: number; agent_inferred: number; miss: number };
-  /** Which schema changes take effect directly without confirmation. The default policy has all eight on; a slot's policy is the full text written when it was created, and for a slot whose policy has no restructure_unused, this kind of change needs confirmation. */
+  /** Which schema changes take effect directly without confirmation, in the order 09 §5.4 lists them, none twice. The default policy has all eight on; a slot's policy is the full text of its current one in the log (written when the slot is created, changed by a user session with policy.set), and for a slot whose policy has no restructure_unused, this kind of change needs confirmation. */
   auto_apply: Array<"add_table" | "add_derived_table" | "add_optional_field" | "description"
                     | "rename_unused" | "loosen_constraint" | "duplicate_keys" | "restructure_unused">;
   /** Tables / fields additionally counted as high-impact. @later */

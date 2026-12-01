@@ -1968,7 +1968,7 @@ interface SlotPolicy {
   effective_value_rule: "keep_current" | "by_rank" /* @later */;
   /** 来源级别的秩表。第一版只记不用。 */
   rank: { user_stated: number; agent_inferred: number; miss: number };
-  /** 哪些 schema 改动不经确认直接生效。默认策略八个全开；slot 的策略是建它时写下的全文，策略里没有 restructure_unused 的 slot，这一类改动要确认。 */
+  /** 哪些 schema 改动不经确认直接生效，按 09 §5.4 列出的次序给出，不重复。默认策略八个全开；slot 的策略是日志里它当前的那份全文（建 slot 时写下，用户会话可用 policy.set 改），策略里没有 restructure_unused 的 slot，这一类改动要确认。 */
   auto_apply: Array<"add_table" | "add_derived_table" | "add_optional_field" | "description"
                     | "rename_unused" | "loosen_constraint" | "duplicate_keys" | "restructure_unused">;
   /** 额外算高影响的表 / 字段。@later */

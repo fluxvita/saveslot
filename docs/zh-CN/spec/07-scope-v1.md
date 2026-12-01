@@ -89,7 +89,8 @@
 | 事项统一对象：`pi_` 稳定 ID、`item_ver`、判定顺序、不过期 / 合并 / 刷新 / 取代 | data-model「待处理事项」 | 做 | — | 确认绑定内容靠它 | K14 | P1 |
 | `awaiting_confirmation` | contract §6 | 做 | — | eval 4 | K14 | P1 |
 | 高影响 ①（抹掉变化点）、②（撤销仍被 `ref` 引用的行）、④（`undo` 带 `include_later`） | data-model「写状态」 | 做 | ② 随 `ref` 字段类型一起做 | eval 4 覆盖 ①④ | K14 | P1（①④）、P2（②） |
-| 高影响 ③（slot 策略指定的表 / 字段） | data-model「写状态」；contract §17 `policy.*` | 简化 | 建 slot 时写一条默认策略事件；`policy.set` 只改 `auto_apply`；③ 与 `user_session_only` 后续。策略结构里为"某类操作只接受用户会话确认"留位，不实现 | 新增策略事件即可加回 | — | P1 |
+| 高影响 ③（slot 策略指定的表 / 字段） | data-model「写状态」；contract §17 `policy.*` | 后续 | 建 slot 时写一条默认策略事件；③ 与 `user_session_only` 后续。策略结构里为"某类操作只接受用户会话确认"留位，不实现 | 新增策略事件即可加回 | — | P1 |
+| 修改 slot 策略（`policy.set`） | contract §17 `policy.set`；事件格式 §5.4 | 简化 | 只改 `auto_apply`；只用户会话；不追溯（已开着的 `schema_change` 事项照旧，只有之后提交的草稿按新策略判）；记一条 `slot.policy_set`，头事件，`v` = 2 | 其余策略键随它们的功能放开 | — | P1 |
 | op 级 `acknowledge` | data-model「写状态」；surfaces §2 | 做 | 只在内核与 HTTP；MCP 不开放 | 内核校验很小 | K14 | P1 |
 | 确认记录（内容哈希在内容区、`seq`、凭证、`via`） | architecture §3、§4 | 做 | `via` 第一版只会出现 `call` | 进事件格式 | K14 | P1 |
 | `undo`：默认只撤回仍生效的部分、`skipped_superseded`、`include_later`、"第 n 次写入是什么"表 | data-model「回退到某个版本」 | 做 | — | eval 4 | K4（值来源为搬运引用） | P1 |
@@ -170,7 +171,7 @@
 | MCP prompts：`overview`、`pending`、`track`（代码里的固定模板，不读任何已存数据） | surfaces §10 | 做 | — | 人能直接点到的入口，补"第一版没有 App"；固定模板、代价小，P1 的上手流程要用；属于增强，缺了流程照样走通 | — | P1 |
 | 宿主自定义指令的建议文案（`saveslot snippet` 打印文案与各宿主的放置位置，由用户自己放） | 06-cli 第 3 节；surfaces §10 | 做 | — | 可选增强；评测的附加变体用它 | — | P1（初稿）、P6（定稿） |
 | elicitation、resources、宿主插件 / hook | surfaces §10 | 后续 | 确认记录的 `via` 字段已留位 | 缺了流程照样走通 | — | — |
-| HTTP 端点 | surfaces §14、§15 | 简化 | 开与已实现操作对应的端点 + 管理类（连接实例、`reads`、`log/verify`、`log/reconcile`、`export`、`import`、`policy` 只读）；`/v1/claims*` 随抽取 | — | — | P1–P5 |
+| HTTP 端点 | surfaces §14、§15 | 简化 | 开与已实现操作对应的端点 + 管理类（连接实例、`reads`、`log/verify`、`log/reconcile`、`export`、`import`、`policy`）；`/v1/claims*` 随抽取 | — | — | P1–P5 |
 | CLI | 06-cli.md | 做 | — | 签发凭证、导出、导入、校验、对拍、人工处理事项都走它 | — | P1–P6 |
 | 一条命令上手 `saveslot setup`：编排 `init`、`start`、`slot create`、`connect`；接入宿主只调宿主自己的添加命令；先同意、后签发 | 06-cli 第 1 节、第 3 节 | 做 | — | 接入一个宿主，用户最多做选择和一次同意 | — | P1（服务器模式那一支 P5） |
 | 连接器（定时把外部系统的数据搬进来的程序） | positioning「saveslot 管什么，不管什么」 | 后续（不属于 saveslot） | 第一版只提供它需要的准入能力：凭证限定到 slot、来源键、分批写入的幂等 | 各家接口、限流、令牌刷新是领域内的事；放进来会让 saveslot 持有用户在别处的凭证 | — | — |
