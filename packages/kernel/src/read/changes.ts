@@ -56,6 +56,16 @@ import {
 } from "./types.ts";
 import { type RowCell, readableCell } from "./versions.ts";
 
+/**
+ * The rows of table `$1` created by an operation in (`$2`, `$3`]: from the window's base events of
+ * that table, each looking up its row's origin by the row (`row_origins`' key), not every origin
+ * of the tenant's tables. `AND e.target_row = $4` narrows it to one row or entity.
+ */
+export const CREATIONS_SQL = `SELECT o.row_id, e.op, e.seq FROM events e
+  JOIN row_origins o ON o.row_id = e.target_row AND o.origin_seq = e.seq
+  WHERE e.op > $2 AND e.op <= $3 AND e.type = 'write.base' AND e.target_table = $1
+    AND o.table_id = $1`;
+
 type Cell = RowCell & {
   row_id: string;
   rec_to: unknown;
@@ -396,16 +406,12 @@ export async function changesInTx(
   // one that wrote only fields a switch dropped since has none above, its values gone from the
   // rebuilt table; it is given with no field.
   if (until > since) {
-    const only = target.id === undefined ? "" : " AND o.row_id = $4";
-    // From the window's base events (`events_op`), not the whole table's origins.
     const made = await tx.query<{ row_id: string; op: unknown; seq: unknown }>(
-      `SELECT o.row_id, e.op, e.seq FROM events e JOIN row_origins o ON o.origin_seq = e.seq
-       WHERE e.op > $2 AND e.op <= $3 AND e.type = 'write.base' AND o.table_id = $1${only}`,
+      target.id === undefined ? CREATIONS_SQL : `${CREATIONS_SQL} AND e.target_row = $4`,
       target.id === undefined ? [t.id, since, until] : [t.id, since, until, target.id],
     );
-    const added = made.rows.filter(
-      (x) => !found.some((c) => c.op === Number(x.op) && c.row === x.row_id),
-    );
+    const listed = new Set(found.map((c) => `${c.op}/${c.row}`));
+    const added = made.rows.filter((x) => !listed.has(`${Number(x.op)}/${x.row_id}`));
     // Its fields' blocks a pending deletion lists: the entry is marked, as a withheld cell marks
     // one (03-deletion «版本表»).
     const withheld = new Set<number>();
