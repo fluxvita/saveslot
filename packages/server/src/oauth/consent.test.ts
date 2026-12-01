@@ -24,6 +24,7 @@ import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixt
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 
 import { PAGE_SCRIPT, redirectSource } from "./consent.ts";
+import { wayBack } from "./hand-off.fixture.ts";
 import { handleOAuth } from "./routes.ts";
 
 const T = 120_000;
@@ -426,6 +427,24 @@ describe("signed in", () => {
 
 describe("the answer", () => {
   it(
+    "to an https client, a page that refreshes to its redirect URI, not a redirect: a callback that sends the browser on to another origin is not stopped by form-action",
+    async () => {
+      const state = `a"b<c>&d'e`;
+      const q = query({ state });
+      const a = await shown(await get(q, "s-user"));
+      const r = await post(q, "s-user", allow(a.token));
+      const html = await r.clone().text();
+      expect(html).not.toContain("<c>");
+      const to = await wayBack(r);
+      expect(`${to.origin}${to.pathname}`).toBe(REDIRECT);
+      expect(to.searchParams.get("state")).toBe(state);
+      expect(to.searchParams.get("iss")).toBe(EXT);
+      expect(to.searchParams.get("code")).toBeTruthy();
+    },
+    T,
+  );
+
+  it(
     "a form token is good once, and only for the sign-in it was shown to",
     async () => {
       const q = query();
@@ -439,9 +458,8 @@ describe("the answer", () => {
       expect(await codes()).toBe(before);
       const b = await shown(await get(q, "s-user"));
       const sent = await post(q, "s-user", allow(b.token));
-      expect(sent.status).toBe(302);
-      // The redirect to the client carries the code: no referrer goes with it.
-      expect(sent.headers.get("referrer-policy")).toBe("no-referrer");
+      // The way back to the client carries the code: no referrer goes with it (checked by wayBack).
+      expect((await wayBack(sent)).searchParams.has("code")).toBe(true);
       // Sent a second time (a second tap): the page again, with a new token that answers.
       const again = await post(q, "s-user", allow(b.token));
       expect(again.status).toBe(400);
@@ -449,7 +467,7 @@ describe("the answer", () => {
       const c = await shown(again);
       expect(c.html).toContain("This page expired. Confirm again.");
       expect(c.token).not.toBe(b.token);
-      expect((await post(q, "s-user", allow(c.token))).status).toBe(302);
+      await wayBack(await post(q, "s-user", allow(c.token)));
       expect((await post(q, "s-user", allow("not-a-token"))).status).toBe(400);
       // No token, or two: refused.
       expect((await post(q, "s-user", "decision=allow&scope=saveslot.read&name=x")).status).toBe(
@@ -565,8 +583,7 @@ describe("the answer", () => {
       const q = query();
       const a = await shown(await get(q, "s-user"));
       const r = await post(q, "s-user", `form_token=${encodeURIComponent(a.token)}&decision=deny`);
-      expect(r.status).toBe(302);
-      const to = new URL(r.headers.get("location") as string);
+      const to = await wayBack(r);
       expect(Object.fromEntries(to.searchParams)).toEqual({
         error: "access_denied",
         state: "st-1",
@@ -605,7 +622,7 @@ describe("the answer", () => {
         "s-user",
         `form_token=${encodeURIComponent(first.token)}&decision=allow&scope=saveslot.read&name=${encodeURIComponent(name)}`,
       );
-      const code = new URL(ok.headers.get("location") as string).searchParams.get("code") as string;
+      const code = (await wayBack(ok)).searchParams.get("code") as string;
       // Redeemed: the name is now a connection instance's.
       await fetch(`${base}/oauth/token`, {
         method: "POST",
@@ -638,7 +655,7 @@ describe("the answer", () => {
       const q = query();
       const a = await shown(await get(q, "s-user"));
       const r = await post(q, "s-user", allow(a.token, "&__proto__=1&constructor=2"));
-      expect(r.status).toBe(302);
+      await wayBack(r);
     },
     T,
   );
@@ -651,7 +668,7 @@ describe("consent to token", () => {
       const q = query();
       const a = await shown(await get(q, "s-user"));
       const r = await post(q, "s-user", allow(a.token));
-      const to = new URL(r.headers.get("location") as string);
+      const to = await wayBack(r);
       expect(to.searchParams.get("state")).toBe("st-1");
       expect(to.searchParams.get("iss")).toBe(EXT);
       const t = await fetch(`${base}/oauth/token`, {
@@ -689,7 +706,7 @@ describe("consent to token", () => {
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           grant_type: "authorization_code",
-          code: new URL(r.headers.get("location") as string).searchParams.get("code") as string,
+          code: (await wayBack(r)).searchParams.get("code") as string,
           code_verifier: VERIFIER,
           client_id: ID,
           redirect_uri: REDIRECT,
@@ -720,6 +737,8 @@ describe("consent to token", () => {
         "s-user",
         `form_token=${encodeURIComponent(page.token)}&decision=allow`,
       );
+      // A loopback redirect URI: the 302 itself, as nothing there sends the browser on.
+      expect(r.status).toBe(302);
       const code = new URL(r.headers.get("location") as string).searchParams.get("code") as string;
       const t = await fetch(`${base}/oauth/token`, {
         method: "POST",
