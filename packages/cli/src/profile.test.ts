@@ -190,6 +190,14 @@ describe("profile list and use", () => {
     expect((await cli(["profile", "use"])).code).toBe(2);
   });
 
+  it("--profile: an unknown profile 4 (not found), with SAVESLOT_TOKEN set too, nothing sent", async () => {
+    for (const env of [{}, { SAVESLOT_TOKEN: CONNECTION }]) {
+      const r = await cli(["slot", "list", "--profile", "nowhere"], { env });
+      expect([r.code, r.err]).toEqual([4, `${TEXTS.credential("unknown_profile")}\n`]);
+    }
+    expect(seen).toEqual([]);
+  });
+
   it("a name not of the form: 2, the same from use as from --profile, nothing written", async () => {
     for (const name of ["Cloud", "__proto__", "../x", "a".repeat(33)]) {
       const use = await cli(["profile", "use", name]);
