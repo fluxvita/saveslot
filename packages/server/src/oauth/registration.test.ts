@@ -339,7 +339,7 @@ describe("the authorization page for a dynamically registered client", () => {
   );
 
   it(
-    "a form token not good, sent with writing ticked: the page again ticks reading only",
+    "a form token not good, sent with writing unticked: the page again ticks what it asked for",
     async () => {
       const id = await registered({ client_name: "Example Agent", redirect_uris: [REDIRECT] });
       const q = query(id);
@@ -347,13 +347,12 @@ describe("the authorization page for a dynamically registered client", () => {
         method: "POST",
         redirect: "manual",
         headers: { "content-type": "application/x-www-form-urlencoded", cookie: "sid=s-user" },
-        body: "form_token=not-a-token&decision=allow&scope=saveslot.read&scope=saveslot.write&name=Chosen",
+        body: "form_token=not-a-token&decision=allow&scope=saveslot.read&name=Chosen",
       });
       expect(r.status).toBe(400);
       const html = await r.text();
       expect(html).toContain("This page expired. Confirm again.");
-      expect(html).toContain('name="scope" value="saveslot.write">');
-      expect(html).not.toContain('value="saveslot.write" checked');
+      expect(html).toContain('name="scope" value="saveslot.write" checked');
       expect(html).not.toContain('value="Chosen"');
     },
     T,

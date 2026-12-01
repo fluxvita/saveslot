@@ -469,14 +469,15 @@ describe("the answer", () => {
       const r = await post(
         q,
         "s-user",
-        "form_token=not-a-token&decision=allow&scope=saveslot.read&scope=saveslot.schema&scope=saveslot.delete&name=Chosen",
+        "form_token=not-a-token&decision=allow&scope=saveslot.read&name=Chosen",
       );
       expect(r.status).toBe(400);
       const { html, name } = await shown(r);
+      // The refused form unticked the other three; the defaults tick all four asked for.
       expect(html).toContain('name="scope" value="saveslot.write" checked');
-      expect(html).toContain('name="scope" value="saveslot.schema">');
-      expect(html).toContain('name="scope" value="saveslot.delete">');
-      expect(html.match(/ checked/g)).toHaveLength(2);
+      expect(html).toContain('name="scope" value="saveslot.schema" checked');
+      expect(html).toContain('name="scope" value="saveslot.delete" checked');
+      expect(html.match(/ checked/g)).toHaveLength(4);
       expect(name).not.toBe("Chosen");
       // The name is not the problem: its field stays folded.
       expect(html).toContain("<details><summary>");
