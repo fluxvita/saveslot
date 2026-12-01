@@ -289,6 +289,8 @@ describe("signed in", () => {
     async () => {
       const r = await get(query(), "s-user");
       expect(r.status).toBe(200);
+      // The tab's icon: the SaveSlot mark, written in the page, nothing loaded.
+      expect(await r.clone().text()).toContain('<link rel="icon" href="data:image/svg+xml,');
       expectPageHeaders(r, "https://client.example");
       const { html, token, name } = await shown(r);
       expect(html).not.toContain("<Agent>");

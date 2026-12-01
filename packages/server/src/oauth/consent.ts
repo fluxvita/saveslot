@@ -147,6 +147,11 @@ export function redirectSource(redirectUri: string): string | undefined {
 const MARK =
   '<svg width="23" height="23" viewBox="0 0 23 23" aria-hidden="true"><rect width="15" height="7" rx="2" fill="#bcaaf2"/><rect x="16" width="7" height="15" rx="2" fill="#92daa8"/><rect x="8" y="8" width="7" height="7" rx="2" fill="#f2b33d"/><rect y="8" width="7" height="15" rx="2" fill="#8dcfe7"/><rect x="8" y="16" width="15" height="7" rx="2" fill="#f9806b"/></svg>';
 
+/** The tab's icon: the mark, written in the page as a `data:` URI (`img-src data:`), so nothing is loaded. */
+const ICON = `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(
+  MARK.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace(' aria-hidden="true"', ""),
+)}">`;
+
 /**
  * The pages' look: a white card on a softly lit ground, the handheld at its corner, amber for the
  * one main button. Everything is in the page itself: it loads no font, style or image.
@@ -208,7 +213,7 @@ export function page(
   head = "",
 ): string {
   return `<!doctype html>
-<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escapeHtml(title)}</title>
+<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${ICON}${head}<title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
 </head><body><header>${MARK}saveslot</header>
 <main><div class="card"><img class="handheld" src="${HANDHELD_IMAGE}" alt="">${screen === "" ? "" : `<span class="screen" aria-hidden="true">${escapeHtml(screen)}</span>`}
