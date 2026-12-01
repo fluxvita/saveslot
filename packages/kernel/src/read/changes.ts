@@ -31,8 +31,9 @@ import { stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { cellEnds, cellGiver, cellWithheld, withholdingIn } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
+import { type CellEnds, type EndCell, targetEndWithheld } from "./ends.ts";
 import {
   type HistoryInput,
   type HistoryOutput,
@@ -49,6 +50,7 @@ import {
   type Actor,
   type ChangedField,
   type ChangeEntry,
+  type ChangeInterval,
   type ChangesResult,
   type Interval,
   invalid,
@@ -61,18 +63,24 @@ type Cell = RowCell & {
   rec_to: unknown;
   intent: string;
   src_event: unknown;
+  /** Where its ends came from (`cellEnds`): null when nothing is withheld, or not a state table. */
+  ends: CellEnds | null;
+  /** The block that gave its value (`cellGiver`): null when nothing is withheld. */
+  giver: string | null;
 };
 
 /**
- * A withheld cell's value (./versions.ts `readableCell`), as `delta` compares it: a placeholder of
- * its own, unlike any value and any other withheld cell's, so that a change to or from it is still
- * one. Never given: the side it is on is left out.
+ * A withheld cell's value (./versions.ts `readableCell`), as `delta` compares it: a placeholder
+ * named by the block that gave it (`cellGiver`), unlike any value and any withheld value another
+ * block gave, so that a change to or from it is still one. Two cells one block gave hold the same
+ * value: a cut inside it, on either side of an operation, is no change. Never given: the side it
+ * is on is left out.
  */
 const PLACEHOLDER = "\u0000withheld/";
 function withheldAsPlaceholder(c: Cell): Cell {
   if (c.withheld !== true) return c;
   const out: Record<string, unknown> = { ...readableCell(c) };
-  out[`c_${c.field_id}_0`] = `${PLACEHOLDER}${String(c.rec_from)}/${c.vf ?? ""}`;
+  out[`c_${c.field_id}_0`] = `${PLACEHOLDER}${String(c.giver)}`;
   return out as Cell;
 }
 const isPlaceholder = (v: FieldValue | undefined): boolean =>
@@ -262,6 +270,7 @@ export async function changesInTx(
   // any point of it.
   const byRow = new Map<string, Cell[]>();
   if (until > since) {
+    const withholding = await withholdingIn(tx);
     const only = target.id === undefined ? "" : " AND row_id = $3";
     const touched = await tx.query<{ row_id: string }>(
       `SELECT DISTINCT row_id FROM ${versions}
@@ -271,7 +280,8 @@ export async function changesInTx(
     if (touched.rows.length > 0) {
       const r = await tx.query<Cell>(
         `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event, revoked, no_value,
-           ${cellWithheld("v", await withholdingIn(tx))} AS withheld, ${columns.join(", ")}
+           ${cellWithheld("v", withholding)} AS withheld, ${cellGiver("v", withholding)} AS giver,
+           ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
          FROM ${versions} v
          WHERE row_id = ANY($3) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $1)`,
         [since, until, touched.rows.map((x) => x.row_id)] as never,
@@ -285,13 +295,41 @@ export async function changesInTx(
     v === "-infinity" || v === "infinity" ? null : v;
   const valid = (from: string | null, to: string | null): Interval =>
     intervalOf(open(from), open(to), byDate);
+  /**
+   * A stretch's interval with an end left out where it came from content a deletion still
+   * pending removed, judged on the target's cells after the operation, else before it (the
+   * decision on interval ends, §3): the entry is marked then.
+   */
+  const validOf = (
+    sides: readonly (readonly Cell[])[],
+    target: string,
+    from: string | null,
+    to: string | null,
+    prior: (revoke: EndCell) => readonly EndCell[],
+  ): ChangeInterval => {
+    const whole = valid(from, to);
+    const fromGone = from !== null && targetEndWithheld(sides, target, from, true, prior);
+    const toGone = targetEndWithheld(sides, target, open(to), false, prior);
+    if (!fromGone && !toGone) return whole;
+    partial = true;
+    const { valid_from, valid_to, valid_to_inclusive, ...rest } = whole as Interval & {
+      valid_to_inclusive?: string;
+    };
+    return {
+      ...rest,
+      ...(fromGone ? {} : { valid_from }),
+      ...(toGone
+        ? {}
+        : { valid_to, ...(valid_to_inclusive !== undefined ? { valid_to_inclusive } : {}) }),
+    } as ChangeInterval;
+  };
 
   interface Change {
     readonly op: number;
     readonly row: string;
     /** Undefined until read from the operation's event, when it opened no cell. */
     intent: string | undefined;
-    readonly fields: Record<string, ChangedField | (ChangedField & { valid: Interval })[]>;
+    readonly fields: Record<string, ChangedField | (ChangedField & { valid: ChangeInterval })[]>;
     readonly partial?: true;
   }
   const found: Change[] = [];
@@ -321,12 +359,18 @@ export async function changesInTx(
       partial = false;
       const asOf = (s: number) => cells.filter((c) => effective(c, s));
       const [before, after] = [asOf(op - 1), asOf(op)];
+      // A revoke of the whole entity: the cells as they stood just before it (read/ends.ts).
+      const prior = (c: EndCell) => asOf(Number((c as Cell).rec_from) - 1);
       const options = { decode: decodeOrPlaceholder } as const;
       // `delta` counts existence (a revoke, or its taking back) and the fields apart.
       const delta = new Map(
-        targetDelta(stateFromCells(t, before, options), stateFromCells(t, after, options)).flatMap(
-          (d) => (d.comparable ? [[d.field, d] as const] : []),
-        ),
+        targetDelta(
+          stateFromCells(t, before, options),
+          stateFromCells(t, after, options),
+          // Two withheld values run together: a cut only inside removed content is not one
+          // (the decision on interval ends, §3); a change is still judged by each its own.
+          (x, y) => isPlaceholder(x) && isPlaceholder(y),
+        ).flatMap((d) => (d.comparable ? [[d.field, d] as const] : [])),
       );
       const existence = delta.get("existence");
       if (!state) {
@@ -365,14 +409,14 @@ export async function changesInTx(
           fields["*"] = gone.map((p) => ({
             before: p.before,
             after: p.after,
-            valid: valid(p.from, p.to),
+            valid: validOf([after, before], "existence", p.from, p.to, prior),
           }));
         for (const f of t.fields) {
           const stretches = delta.get(f.id)?.stretches;
           if (stretches !== undefined && stretches.length > 0)
             fields[f.name] = stretches.map((p) => ({
               ...changed(p.before ?? null, p.after ?? null),
-              valid: valid(p.from, p.to),
+              valid: validOf([after, before], f.id, p.from, p.to, prior),
             }));
         }
       }

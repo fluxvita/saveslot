@@ -78,6 +78,40 @@ export const taskKnown = (seq: string): string =>
   `NOT EXISTS (SELECT 1 FROM ${READABLE_CONTENT} k WHERE k.seq = ${seq} AND k.path = 'task' AND k.body IS NULL)`;
 
 /**
+ * SQL: a one-row subquery `(gseq, gpath)` naming the block that gave the version-table cell `v`
+ * its value (its "giver", as `cellWithheld` says): the latest restatement of the cell's item up to
+ * the cell, else the item's own `fields/<f>/<k>`. Only for a cell with `src_event` and `src_field`.
+ */
+const giverOf = (v: string): string => `(
+       SELECT COALESCE(r.seq, ${v}.src_event) AS gseq,
+         COALESCE(r.path, 'fields/' || ${v}.src_field || '/' || ${v}.src_k) AS gpath
+       FROM (SELECT 1) AS one LEFT JOIN LATERAL (
+         -- The restatement giving the cell, read off the content table itself, for its identity
+         -- (event, field, k), never its value: it may be the very block a later deletion lists,
+         -- which READABLE_CONTENT reads as empty and could not then be told apart.
+         SELECT rc.seq, rc.path FROM content rc JOIN events re ON re.seq = rc.seq
+         WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= ${v}.rec_from
+           AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+           AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
+           AND rc.body::jsonb ->> 'field' = ${v}.src_field
+           AND (rc.body::jsonb ->> 'k')::int = ${v}.src_k
+         ORDER BY rc.seq DESC LIMIT 1
+       ) AS r ON TRUE
+     )`;
+
+/**
+ * SQL: the block that gave the version-table cell `v` (an alias) its value, as `<seq>/<path>`
+ * (`giverOf`); NULL for a cell no contribution gave (a schema constant, no value, existence), and
+ * for every cell when `withholding` is false. Its identity only, never its value: one block holds
+ * one value, so two cells with the same giver hold the same value.
+ */
+export const cellGiver = (v: string, withholding: boolean): string =>
+  !withholding
+    ? "NULL"
+    : `(CASE WHEN ${v}.src_event IS NULL OR ${v}.src_field IS NULL THEN NULL ELSE (
+     SELECT g.gseq::text || '/' || g.gpath FROM ${giverOf(v)} AS g) END)`;
+
+/**
  * SQL: the version-table cell `v` (an alias) holds a value a deletion removed (03-data-model/
  * 03-deletion «删除后的样子是一个新版本», «版本表»). Its value was given by one block, its
  * "giver": the latest `restated/<k>` naming the cell's item (`src_event`, `src_field`, `src_k`) on
@@ -103,22 +137,7 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
   !withholding
     ? "FALSE"
     : `(${v}.src_event IS NOT NULL AND ${v}.src_field IS NOT NULL AND EXISTS (
-     SELECT 1 FROM (
-       SELECT COALESCE(r.seq, ${v}.src_event) AS gseq,
-         COALESCE(r.path, 'fields/' || ${v}.src_field || '/' || ${v}.src_k) AS gpath
-       FROM (SELECT 1) AS one LEFT JOIN LATERAL (
-         -- The restatement giving the cell, read off the content table itself, for its identity
-         -- (event, field, k), never its value: it may be the very block a later deletion lists,
-         -- which READABLE_CONTENT reads as empty and could not then be told apart.
-         SELECT rc.seq, rc.path FROM content rc JOIN events re ON re.seq = rc.seq
-         WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= ${v}.rec_from
-           AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
-           AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
-           AND rc.body::jsonb ->> 'field' = ${v}.src_field
-           AND (rc.body::jsonb ->> 'k')::int = ${v}.src_k
-         ORDER BY rc.seq DESC LIMIT 1
-       ) AS r ON TRUE
-     ) AS g
+     SELECT 1 FROM ${giverOf(v)} AS g
      -- The latest deletion listing the giver, by the primary key's prefix, compared outside: a
      -- condition on the cell inside would have the planner hash the whole table again for each
      -- cell. "Later than the cell" (not "at or later") and "any deletion listing it" (not only
@@ -139,7 +158,8 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
  * up to the cell, as in `cellWithheld`, else the item's `span/<f>/<k>`; `span/existence/<k>` for a
  * revoke), `{"from", "to"}` with `to` absent when open; the modes the write head recorded for its
  * two ends (`ops/<i>/valid`: `given`, `now`, `open`, `next_change`, `corrected_span`; none for an
- * item no head gave an interval: a write-back, a backfill); and two marks:
+ * item no head gave an interval: a write-back, a backfill); `spanned`, whether that block exists
+ * (not for a revoke of the whole entity, whose interval is the existence it revoked); and two marks:
  * - `taken`: the item's contribution a deletion still pending, confirmed after the cell, took away
  *   (its `fields/<f>/<k>` listed; a revoke's interval parameter `ops/<i>/valid` listed);
  * - `listed`: the block giving the interval listed by such a deletion.
@@ -156,6 +176,7 @@ export const cellEnds = (v: string, withholding: boolean): string =>
          'to', gb.body::jsonb -> COALESCE(CASE WHEN gb.body::jsonb ? 'valid' THEN 'valid' END, 'seen_valid') ->> 'to',
          'from_mode', hv.body::jsonb -> 'from' ->> 'mode',
          'to_mode', hv.body::jsonb -> 'to' ->> 'mode',
+         'spanned', gb.seq IS NOT NULL,
          'taken', COALESCE((SELECT max(p.deletion_seq) FROM pending_blocks p
                    WHERE p.seq = CASE WHEN ${v}.src_field = 'existence' THEN ev.op ELSE ${v}.src_event END
                      AND p.path = CASE WHEN ${v}.src_field = 'existence'
