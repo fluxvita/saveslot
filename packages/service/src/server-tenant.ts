@@ -154,6 +154,10 @@ async function create(o: {
   const store = await o.backend.open(entry.ref, { create: true });
   try {
     if ((await store.read((tx) => readTail(tx))) === undefined) {
+      // Another process may write the genesis between the read and this write: the write checks
+      // the log empty under the tenant's lock and refuses, and then the log holds the other's
+      // genesis, which is this tenant's as much (02-architecture §9). Only a log still empty
+      // after a refusal is a failure.
       await createTenant(
         store,
         createOpsContext({
@@ -167,7 +171,9 @@ async function create(o: {
           now: o.now,
           confirmation: null,
         }),
-      );
+      ).catch(async (e: unknown) => {
+        if ((await store.read((tx) => readTail(tx))) === undefined) throw e;
+      });
     }
   } finally {
     await store.close();
