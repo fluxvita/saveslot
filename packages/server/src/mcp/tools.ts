@@ -47,6 +47,8 @@ export interface Tool {
    */
   readonly scope: Scope;
   readonly anyOf?: readonly Scope[];
+  /** The name a host shows a person for the tool (05 §8): plain words, not the identifier. */
+  readonly title: string;
   readonly description: Text;
   readonly params: Readonly<Record<string, Param>>;
   /** The operation's parameters MCP does not expose (05 §2), with why. */
@@ -181,6 +183,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_catalog",
     operation: "catalog",
     scope: "saveslot.read",
+    title: CATALOG.title,
     description: CATALOG.description,
     params: {
       level: { schema: { enum: ["list", "table", "schema"] }, text: CATALOG.params.level },
@@ -203,6 +206,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_query",
     operation: "query",
     scope: "saveslot.read",
+    title: QUERY.title,
     description: QUERY.description,
     params: {
       table: { schema: str, text: QUERY.params.table, required: true },
@@ -270,6 +274,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_sql",
     operation: "sql",
     scope: "saveslot.read",
+    title: SQL.title,
     description: SQL.description,
     params: {
       sql: { schema: str, text: SQL.params.sql, required: true },
@@ -300,6 +305,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_history",
     operation: "history",
     scope: "saveslot.read",
+    title: HISTORY.title,
     description: HISTORY.description,
     params: {
       mode: { schema: { enum: ["timeline", "as_of", "changes"] }, text: HISTORY.params.mode },
@@ -385,6 +391,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_sources",
     operation: "sources",
     scope: "saveslot.read",
+    title: SOURCES.title,
     description: SOURCES.description,
     params: {
       mode: { schema: { enum: ["list", "search", "get"] }, text: SOURCES.params.mode },
@@ -416,6 +423,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_pending",
     operation: "pending",
     scope: "saveslot.read",
+    title: PENDING.title,
     description: PENDING.description,
     params: {
       id: { schema: str, text: PENDING.params.id },
@@ -442,6 +450,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_write",
     operation: "write",
     scope: "saveslot.write",
+    title: WRITE.title,
     description: WRITE.description,
     params: {
       sv: { schema: { type: "integer", minimum: 1 }, text: WRITE.params.sv },
@@ -492,6 +501,7 @@ export const TOOLS: readonly Tool[] = [
     // is checked when it is called (04-contract §6).
     scope: "saveslot.write",
     anyOf: ["saveslot.write", "saveslot.schema", "saveslot.delete"],
+    title: RESOLVE.title,
     description: RESOLVE.description,
     params: {
       id: { schema: str, text: RESOLVE.params.id, required: true },
@@ -534,6 +544,7 @@ export const TOOLS: readonly Tool[] = [
     name: "saveslot_schema_draft",
     operation: "schema_draft",
     scope: "saveslot.schema",
+    title: SCHEMA_DRAFT.title,
     description: SCHEMA_DRAFT.description,
     params: {
       document: { schema: { type: "object" }, text: SCHEMA_DRAFT.params.document, required: true },
@@ -617,6 +628,7 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
   }
   return {
     name: tool.name,
+    title: tool.title,
     description: compose(tool.description, listed),
     inputSchema: {
       type: "object" as const,
@@ -625,6 +637,8 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
       ...(tool.oneOf !== undefined ? { oneOf: [...tool.oneOf] } : {}),
       additionalProperties: false,
     },
-    annotations: tool.annotations,
+    // The title also among the annotations: MCP's display order is `title`, then
+    // `annotations.title`, then `name`, and some hosts read only the annotations.
+    annotations: { title: tool.title, ...tool.annotations },
   };
 }
