@@ -1280,7 +1280,12 @@ describe("a request sent again across a switch that dropped its field: its first
       const first: Any = await write(s.store, ctx(), request as never);
       expect(first.ops[0].ver).toBeDefined();
       const again: Any = await write(s.store, ctx(), request as never);
-      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+      // Warnings are not given on a replay (04-contract §14 «重放返回什么»): the rest as it was.
+      const { warnings, ...rest } = first;
+      expect(warnings).toBeDefined();
+      expect(again.warnings).toBeUndefined();
+      expect([again.replayed, firstOf(again)]).toEqual([true, rest]);
+      expect(again.ops[0].ver).toBe(first.ops[0].ver);
     },
     T,
   );
