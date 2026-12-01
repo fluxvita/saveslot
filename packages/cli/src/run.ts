@@ -1458,6 +1458,9 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
 ]);
 
+/** The commands' names (`slot list`, `query`): for the tests of each one's `--help`. */
+export const COMMAND_NAMES: readonly string[] = [...COMMANDS.keys()];
+
 /** How untrusted values are written on a stream (06 §6.4). */
 function boundaryFor(isTTY: boolean, tags: Options["tags"], env: Env): Boundary {
   if (tags === "always") return { kind: "tagged" };
@@ -1526,9 +1529,12 @@ export async function run(
     return 2;
   }
   if (values["help"] === true || positionals.length === 0) {
-    // A command with a usage of its own gives it; any other, the commands' list.
-    const own = values["help"] === true && positionals[0] === "setup";
-    const usage = own ? TEXTS.setupUsage([...TEMPLATES.keys()]) : TEXTS.usage;
+    // A command's own usage (setup's has its options); a word not a command, the commands' list.
+    const word = values["help"] === true ? positionals[0] : undefined;
+    const usage =
+      word === "setup"
+        ? TEXTS.setupUsage([...TEMPLATES.keys()])
+        : ((word !== undefined ? TEXTS.ownUsage(word) : undefined) ?? TEXTS.usage);
     (values["help"] === true ? io.out : io.err)(`${usage}\n`);
     return values["help"] === true ? 0 : 2;
   }

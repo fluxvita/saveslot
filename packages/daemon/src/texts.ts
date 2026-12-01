@@ -5,7 +5,7 @@
 // sentence, "the saveslot service", and "saveslot service:" only as the label of a status line.
 
 import type { HandleKeyFileError } from "@fluxvita/saveslot-service";
-import type { ConfigEntry, ConfigProblem } from "./config.ts";
+import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
 
 /**
@@ -25,6 +25,12 @@ const FINGERPRINT_SETTING = {
   handle_keys: "the key IDs in SAVESLOT_HANDLE_KEY_FILE",
   cell: "the database server of SAVESLOT_CELL_DATABASE_URL",
 } as const;
+
+/** The keys `config set` takes (`used` in `KEYS`), in `KEYS` order, as `config --help` and its refusal name them. */
+const SETTABLE_KEYS = [...KEYS]
+  .filter(([, spec]) => spec.used)
+  .map(([key]) => key)
+  .join(", ");
 
 export const TEXTS = {
   initDone: (home: string) =>
@@ -182,8 +188,7 @@ export const TEXTS = {
     stop: "usage: saveslot stop\n  stop the local saveslot service; an MCP host that connects again starts it again",
     status:
       "usage: saveslot status\n  whether the local saveslot service runs, its version, home, socket and open pending items",
-    config:
-      "usage: saveslot config get [<key>] | config set <key> <value>\n  every setting in effect and where it comes from; set one of read_log.flush_seconds, mcp.autostart",
+    config: `usage: saveslot config get [<key>] | config set <key> <value>\n  every setting in effect and where it comes from; set one of ${SETTABLE_KEYS}`,
     mcp: "usage: saveslot mcp [--record <dir>]\n  the stdio bridge an MCP host runs; needs SAVESLOT_TOKEN (a token from saveslot connect)",
     doctor:
       "usage: saveslot doctor\n  check the home, its credentials and run directory, the data directory, the service, its version and lock, the start at login; remind of the clock and of large tables",
@@ -491,6 +496,9 @@ export const TEXTS = {
     `${e.key} = ${e.value}  (${e.source === "file" ? "config.toml" : "default"}${e.used ? "" : "; not in use in this version"})`,
   configUsage: "saveslot config get [<key>] | saveslot config set <key> <value>",
   configSetRefused: "error: nothing was written:",
+  /** `config set` of a key this version does not use (06 §4.2): it cannot be set yet. */
+  configSetUnsupported: (key: string) =>
+    `  ${key}: not supported in this version, so it cannot be set; the keys config set takes: ${SETTABLE_KEYS}`,
   configSet: (key: string, value: string) => `${key} = ${value}  (written to config.toml)`,
   configCommentsDropped:
     "The comments config.toml had are not kept: saveslot writes the file anew.",
