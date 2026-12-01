@@ -206,6 +206,19 @@ group("static text", () => {
     expect(new Set(titles).size).toBe(TOOLS.length);
   });
 
+  it("each tool states every hint, and each tool that changes data is destructive (05 §8)", () => {
+    const listed = new Set(TOOLS.map((t) => t.name));
+    for (const tool of TOOLS) {
+      const { annotations } = describe(tool, listed);
+      expect(typeof annotations.readOnlyHint, tool.name).toBe("boolean");
+      expect(typeof annotations.destructiveHint, tool.name).toBe("boolean");
+      expect(annotations.openWorldHint, tool.name).toBe(false);
+      // A tool that can change a value can overwrite it; that it can be undone does not make it
+      // less destructive to a host.
+      expect(annotations.destructiveHint, tool.name).toBe(!annotations.readOnlyHint);
+    }
+  });
+
   it("the titles are the ones 05 §8 lists, in the English column", () => {
     const spec = readFileSync(
       new URL("../../../../docs/zh-CN/spec/05-surfaces.md", import.meta.url),

@@ -540,14 +540,16 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
 | `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
 
+每个工具都显式给出 `readOnlyHint`、`destructiveHint`、`openWorldHint` 三个值，读工具的 `destructiveHint: false` 也写出来：有的宿主要求每个值都显式。会改数据的工具一律标 `destructiveHint: true`：宿主把能覆盖、更正或撤销当前值的操作都算破坏性，能回退本身不改变这一点；saveslot 保留的历史与回退是另一层保护，不靠这个注解表达。
+
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| 6 个读工具 | true（只写审计记录，不改数据） | — | — | false |
-| `saveslot_write` | false | false（不抹掉任何东西，历史都保留） | true（服务端幂等） | false |
-| `saveslot_resolve` | false | false（处理都保留历史；不可逆的只有删除，在 `saveslot_delete`） | true | false |
-| `saveslot_schema_draft` | false | false（只是草稿；破坏性在确认时） | true | false |
+| 6 个读工具 | true（只写审计记录，不改数据） | false | — | false |
+| `saveslot_write` | false | true（更新、更正会覆盖当前值，撤销会让记录不再出现在当前结果里；历史都保留、可以回退） | true（服务端幂等） | false |
+| `saveslot_resolve` | false | true（确认一项可能覆盖已记的值，或让改名、删表这样的结构变更生效） | true | false |
+| `saveslot_schema_draft` | false | true（改 slot 可能改名、删表，这类变更要用户确认后才生效；新建的 slot 提交即生效） | true | false |
 | `saveslot_delete` | false | true | true（同一 `dc_` 重发返回原回执） | false |
-| `saveslot_extract_claim`、`saveslot_extract_submit`（后续） | false | false | true | false |
+| `saveslot_extract_claim`、`saveslot_extract_submit`（后续） | false | true | true | false |
 
 ## 9. 工具描述
 

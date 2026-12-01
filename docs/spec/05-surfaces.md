@@ -540,14 +540,16 @@ Each tool has a `title`: the name a host shows a person, saying in plain words w
 | `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
 | `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
 
+Each tool states all three of `readOnlyHint`, `destructiveHint` and `openWorldHint`, the read tools' `destructiveHint: false` too: some hosts require each value to be explicit. Every tool that changes data has `destructiveHint: true`: hosts count any operation that can overwrite, correct or revoke a current value as destructive, and being able to undo it does not change that; the history and reverts saveslot keeps are a separate protection, not expressed through this annotation.
+
 | Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| The 6 read tools | true (writes only audit records, changes no data) | n/a | n/a | false |
-| `saveslot_write` | false | false (erases nothing, all history is kept) | true (idempotent on the server) | false |
-| `saveslot_resolve` | false | false (every decision keeps history; the only irreversible operation is deletion, in `saveslot_delete`) | true | false |
-| `saveslot_schema_draft` | false | false (only a draft; the destructive part is at confirmation) | true | false |
+| The 6 read tools | true (writes only audit records, changes no data) | false | n/a | false |
+| `saveslot_write` | false | true (an update or a correction overwrites the current value, and a revoke takes a record out of current results; all history is kept and can be reverted) | true (idempotent on the server) | false |
+| `saveslot_resolve` | false | true (confirming an item can overwrite recorded values, or put a schema change such as a rename or a dropped table into effect) | true | false |
+| `saveslot_schema_draft` | false | true (a change to a slot can rename or drop tables, and such changes take effect only after the user confirms them; a new slot takes effect when submitted) | true | false |
 | `saveslot_delete` | false | true | true (resending the same `dc_` returns the original receipt) | false |
-| `saveslot_extract_claim`, `saveslot_extract_submit` (later) | false | false | true | false |
+| `saveslot_extract_claim`, `saveslot_extract_submit` (later) | false | true | true | false |
 
 ## 9. Tool descriptions
 
