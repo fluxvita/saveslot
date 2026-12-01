@@ -293,6 +293,9 @@ describe("the page", () => {
       expect(html).toContain("Alex &lt;Example&gt;");
       expect(html).toContain('value="BCDF&quot;&gt;&lt;b&gt;"');
       expect(html).not.toContain("<b>");
+      // Answered once: the form is marked sent at the first submit, and it is not filled back in.
+      expect(html).toContain(`action="${VERIFY}" autocomplete="off"`);
+      expect(html).toContain('data-busy="Signing in…"');
       expect(html).toContain('value="approve"');
       expect(html).toContain('value="deny"');
     },
@@ -353,21 +356,36 @@ describe("the page", () => {
   );
 
   it(
-    "a form token missing, used, or another sign-in's: refused, nothing answered",
+    "a form token missing: refused; used or another sign-in's: the form again, nothing answered",
     async () => {
       const d = await startDevice();
       expect((await post(0, { user_code: d.user_code, decision: "approve" })).status).toBe(403);
       const token = await formToken(await getPage(0));
-      expect(
-        (await post(1, { form_token: token, user_code: d.user_code, decision: "approve" })).status,
-      ).toBe(403);
+      const other = await post(1, {
+        form_token: token,
+        user_code: d.user_code,
+        decision: "approve",
+      });
+      // Shown again under the sign-in that sent it, with a new token and an empty code.
+      expect(other.status).toBe(400);
+      const html = await other.text();
+      expect(html).toContain("This page expired. Confirm again.");
+      expect(html).toContain(
+        'name="user_code" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" required value=""',
+      );
+      const fresh = /name="form_token" value="([^"]+)"/.exec(html)?.[1] as string;
+      expect(fresh).not.toBe(token);
       // Used by that try: no good for its own sign-in either.
       expect(
         (await post(0, { form_token: token, user_code: d.user_code, decision: "approve" })).status,
-      ).toBe(403);
+      ).toBe(400);
       expect(await (await poll(d.device_code)).json()).toMatchObject({
         error: "authorization_pending",
       });
+      // The new one answers.
+      expect(
+        (await post(1, { form_token: fresh, user_code: d.user_code, decision: "approve" })).status,
+      ).toBe(200);
     },
     T,
   );

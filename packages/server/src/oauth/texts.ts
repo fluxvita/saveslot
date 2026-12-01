@@ -38,6 +38,9 @@ export interface OAuthTexts {
   readonly allSlots: string;
   readonly allow: string;
   readonly allowCli: string;
+  /** What the main button says once pressed, while the answer is on its way. */
+  readonly allowing: string;
+  readonly allowingCli: string;
   readonly deny: string;
   readonly errorTitle: string;
   readonly errors: {
@@ -49,6 +52,8 @@ export interface OAuthTexts {
     readonly redirect: string;
     readonly tooLong: string;
     readonly form: string;
+    /** On the page shown again for a form that expired or was already sent. */
+    readonly formAgain: string;
     readonly user: string;
     readonly tenant: string;
     readonly name: string;
@@ -64,6 +69,7 @@ export interface OAuthTexts {
     readonly codeLabel: string;
     readonly codeHint: string;
     readonly approve: string;
+    readonly approving: string;
     readonly deny: string;
     readonly wrongCode: string;
     readonly limited: string;
@@ -101,6 +107,8 @@ const EN: OAuthTexts = {
   allSlots: "Applies to every slot, including new ones.",
   allow: "Authorize",
   allowCli: "Sign in",
+  allowing: "Authorizing…",
+  allowingCli: "Signing in…",
   deny: "Deny",
   errorTitle: "This request can't be used",
   errors: {
@@ -114,6 +122,7 @@ const EN: OAuthTexts = {
     redirect: "The app asked to return to an address it didn't register. Nothing was sent.",
     tooLong: "The request is too long.",
     form: "This form expired or was already sent. Start again from the app.",
+    formAgain: "This page expired. Confirm again.",
     user: "This account can't authorize access.",
     tenant: "This account has no saveslot data yet.",
     name: "Use a name of 1 to 100 characters, without line breaks.",
@@ -130,6 +139,7 @@ const EN: OAuthTexts = {
     codeLabel: "Code from your terminal",
     codeHint: "8 letters, e.g. BCDF-GHJK.",
     approve: "Sign in the command line",
+    approving: "Signing in…",
     deny: "Deny",
     wrongCode: "Code not found. Check your terminal: codes last 10 minutes.",
     limited: "Too many wrong codes. Try again later.",
@@ -166,6 +176,8 @@ const ZH: OAuthTexts = {
   allSlots: "适用于全部 slot，含以后新建的。",
   allow: "授权",
   allowCli: "登录",
+  allowing: "正在授权…",
+  allowingCli: "正在登录…",
   deny: "拒绝",
   errorTitle: "这个请求无法使用",
   errors: {
@@ -177,6 +189,7 @@ const ZH: OAuthTexts = {
     redirect: "应用要求回到一个未登记的地址，没有发送任何内容。",
     tooLong: "请求太长。",
     form: "表单已过期或已提交，请回到应用重新开始。",
+    formAgain: "页面已过期，请再确认一次。",
     user: "这个账户不能授权访问。",
     tenant: "这个账户还没有 saveslot 数据。",
     name: "名字需 1 到 100 个字符，不能换行。",
@@ -192,6 +205,7 @@ const ZH: OAuthTexts = {
     codeLabel: "终端里的代码",
     codeHint: "8 个字母，如 BCDF-GHJK。",
     approve: "登录命令行",
+    approving: "正在登录…",
     deny: "拒绝",
     wrongCode: "代码无效。请核对终端，代码 10 分钟内有效。",
     limited: "错误次数太多，请稍后再试。",
