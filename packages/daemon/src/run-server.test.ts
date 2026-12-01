@@ -205,7 +205,18 @@ interface Reply {
 
 function send(
   s: RunningServer,
-  o: { method?: string; path: string; headers?: Record<string, string>; body?: string },
+  o: {
+    method?: string;
+    path: string;
+    headers?: Record<string, string>;
+    body?: string;
+    /**
+     * On a connection of its own, not one the default agent keeps alive: what a new client does.
+     * A kept-alive socket the server has closed answers a write with ECONNRESET, not the refusal a
+     * new connection to a server that listens no more gets.
+     */
+    fresh?: boolean;
+  },
 ): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -215,6 +226,7 @@ function send(
         method: o.method ?? "GET",
         path: o.path,
         headers: o.headers ?? {},
+        ...(o.fresh === true ? { agent: false } : {}),
       },
       (res) => {
         let body = "";
@@ -2284,8 +2296,12 @@ describe("runServer: closing in three steps", () => {
       expect(closed).toBe(false);
       s.hurry();
       await closing;
-      // Past the drain the server listens no more.
-      await expect(send(s, { path: "/ready" })).rejects.toMatchObject({ code: "ECONNREFUSED" });
+      // Past the drain the server listens no more: a new connection is refused (06-cli §4.1
+      // `server start` ②). On a new one: the requests above left kept-alive sockets, which the
+      // closing closed, and a write on one of those is reset, not refused.
+      await expect(send(s, { path: "/ready", fresh: true })).rejects.toMatchObject({
+        code: "ECONNREFUSED",
+      });
     },
     T,
   );
