@@ -21,11 +21,37 @@ let addon: Promise<typeof fsxModule> | undefined;
 /**
  * The addon, loaded when a lock is first taken rather than when this module is: it has prebuilds for
  * glibc only, and a command that takes no lock (`--version`, `--help`, a server profile's) runs on a
- * platform without one, such as musl.
+ * platform without one, such as musl. Where it has no prebuild for this platform, taking a lock
+ * fails with `platform_unsupported`, naming the platform.
  */
 function lockAddon(): Promise<typeof fsxModule> {
-  addon ??= import("fs-native-extensions").then((m) => m.default);
+  addon ??= import("fs-native-extensions")
+    .then((m) => m.default)
+    .catch((e: unknown) => {
+      // No prebuild for this platform; any other failure to load is not about the platform.
+      if ((e as { code?: unknown }).code !== "ADDON_NOT_FOUND") throw e;
+      throw new PgliteStoreError(
+        "platform_unsupported",
+        `the local storage's lock cannot be taken on ${thisPlatform()}: it needs macOS, or Linux with glibc`,
+        { cause: e },
+      );
+    });
   return addon;
+}
+
+/** This platform as the addon's prebuilds name it: `linux-x64-musl` on a Linux without glibc. */
+function thisPlatform(): string {
+  const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } };
+  const musl = process.platform === "linux" && report.header?.glibcVersionRuntime === undefined;
+  return `${process.platform}-${process.arch}${musl ? "-musl" : ""}`;
+}
+
+/**
+ * Throws a PgliteStoreError with code `platform_unsupported` when no lock can be taken on this
+ * platform, before anything that would need one is started.
+ */
+export async function checkLockAvailable(): Promise<void> {
+  await lockAddon();
 }
 
 export interface DirLockHandle {
@@ -39,7 +65,10 @@ export interface DirLockHandle {
 /** A way to hold a tenant directory exclusively. Pluggable for experiment 8 and tests. */
 export interface DirLock {
   readonly name: string;
-  /** Takes the lock or throws a PgliteStoreError with code "store_locked". */
+  /**
+   * Takes the lock or throws a PgliteStoreError with code "store_locked" (held), or
+   * "platform_unsupported" (no lock can be taken on this platform).
+   */
   acquire(dir: string): Promise<DirLockHandle>;
 }
 

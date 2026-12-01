@@ -8,6 +8,7 @@ import {
   homeProblem,
   init,
   initialized,
+  platformRefusal,
   serverCommand,
   serviceCommand,
   setupLock,
@@ -59,16 +60,24 @@ export function dispatch(
   if (first !== undefined && SERVICE.has(first as ServiceName)) {
     const cmdIO = { out: (l: string) => io.out(`${l}\n`), err: (l: string) => io.err(`${l}\n`) };
     // doctor: the hosts' entries are the CLI's to look at (06 §3 step 7).
-    return first === "doctor"
-      ? serviceCommand("doctor", rest, cmdIO, undefined, {
-          hosts: (home, ready) =>
-            doctorHosts({
-              env,
-              entry: io.entry,
-              ...(ready ? { session: () => localSession(home, env) } : {}),
-            }),
-        })
-      : serviceCommand(first as ServiceName, rest, cmdIO);
+    const ran =
+      first === "doctor"
+        ? serviceCommand("doctor", rest, cmdIO, undefined, {
+            hosts: (home, ready) =>
+              doctorHosts({
+                env,
+                entry: io.entry,
+                ...(ready ? { session: () => localSession(home, env) } : {}),
+              }),
+          })
+        : serviceCommand(first as ServiceName, rest, cmdIO);
+    // A command that takes the home's lock where none can be taken (musl): said, not a stack trace.
+    return ran.catch((e: unknown) => {
+      const refused = platformRefusal(e);
+      if (refused === undefined) throw e;
+      cmdIO.err(refused);
+      return 5;
+    });
   }
   // `setup` spans both: the service's steps are the daemon package's own code (06 §3.3).
   return run(argv, env, io, {

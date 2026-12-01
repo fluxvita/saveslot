@@ -130,6 +130,7 @@ export interface QueryReply {
 
 export type ErrorCode =
   | "store_locked"
+  | "platform_unsupported"
   | "store_not_found"
   | "not_a_store"
   | "format_too_new"

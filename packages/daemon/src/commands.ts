@@ -54,7 +54,7 @@ import {
   rotateSession,
   ServiceRunning,
 } from "@fluxvita/saveslot-service";
-import { osFileLock, PgliteStoreError } from "@fluxvita/saveslot-store-pglite";
+import { checkLockAvailable, osFileLock, PgliteStoreError } from "@fluxvita/saveslot-store-pglite";
 import { installAutostart, type System, stableNode, uninstallAutostart } from "./autostart.ts";
 import {
   type Config,
@@ -103,6 +103,16 @@ const POLL_MS = 100;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** How long `start` waits for a service it saw fail to exit, after asking it to stop. */
 const FAILED_EXIT_WAIT_MS = 10_000;
+
+/**
+ * What a command says when no lock can be taken on this platform (a musl Linux: 06-cli §6.2, exit
+ * 5); undefined for any other error.
+ */
+export function platformRefusal(e: unknown): string | undefined {
+  return e instanceof PgliteStoreError && e.code === "platform_unsupported"
+    ? TEXTS.platformUnsupported(e.message)
+    : undefined;
+}
 
 /**
  * Whether the home's lock is held by a process; takes and releases it when it is free, so it is
@@ -276,8 +286,15 @@ export async function start(
   } = {},
 ): Promise<number> {
   try {
+    // Where no lock can be taken, the service would fail as it starts: refused before it is spawned.
+    await checkLockAvailable();
     return await startService(home, io, o);
   } catch (e) {
+    const refused = platformRefusal(e);
+    if (refused !== undefined) {
+      io.err(refused);
+      return 5;
+    }
     io.err(TEXTS.startHomeUnusable(failureCode(e)));
     return 7;
   }
