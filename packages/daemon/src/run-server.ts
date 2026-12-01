@@ -382,8 +382,22 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     }
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
     // and its shared hold released, within about a minute rather than the default two hours, so
-    // that a restore is not held back that long (02-architecture §9). Best effort, each its own.
-    for (const sql of HOLD_KEEPALIVE) await db.write((tx) => tx.query(sql)).catch(() => {});
+    // that a restore is not held back that long (02-architecture §9). Best effort, each its own;
+    // the first refusal is logged, the connection then on the server's own keepalive.
+    let keepaliveTold = false;
+    for (const sql of HOLD_KEEPALIVE) {
+      await db
+        .write((tx) => tx.query(sql))
+        .catch((e: unknown) => {
+          if (keepaliveTold) return;
+          keepaliveTold = true;
+          const sqlState = (e as { sqlState?: unknown } | null)?.sqlState;
+          warn("keepalive_refused", {
+            connection: "server_lock",
+            ...(typeof sqlState === "string" ? { sql_state: sqlState } : {}),
+          });
+        });
+    }
     // Each step of an upgrade in the server's log (06-cli §4.1 `server start`); only alone.
     if (alone)
       await upgradeControlPlane(db, (e: ControlUpgradeEvent) => {

@@ -2715,6 +2715,56 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server lock, shared
   );
 
   it(
+    "a keepalive setting the database refuses on the lock's connection: it starts all the same, and logs it once",
+    async () => {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const refusing: ControlDatabase = {
+        ...c.db,
+        write: (fn) =>
+          c.db.write((tx) =>
+            fn(
+              new Proxy(tx, {
+                get(t, k) {
+                  if (k === "query") {
+                    return (text: string, params?: unknown[]) => {
+                      if (text.startsWith("SET tcp_keepalives")) {
+                        throw Object.assign(new Error("permission denied to set parameter"), {
+                          sqlState: "42501",
+                        });
+                      }
+                      return t.query(text, params as never);
+                    };
+                  }
+                  const v = Reflect.get(t, k, t);
+                  return typeof v === "function" ? v.bind(t) : v;
+                },
+              }),
+            ),
+          ),
+      };
+      const warned: { event: string; fields: Record<string, unknown> }[] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => refusing,
+        backend: tenants().backend,
+        warn: (event, fields) => warned.push({ event, fields: { ...fields } }),
+      });
+      try {
+        expect((await send(s, { path: "/ready" })).status).toBe(200);
+        expect(warned.filter((w) => w.event === "keepalive_refused")).toEqual([
+          { event: "keepalive_refused", fields: { connection: "server_lock", sql_state: "42501" } },
+        ]);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
     "held while it runs, released when it closes",
     async () => {
       const c = await controlDb();
