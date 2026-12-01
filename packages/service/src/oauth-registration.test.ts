@@ -89,6 +89,70 @@ describe("registering", () => {
     expect(r.client_id.length).toBeLessThanOrEqual(DCR_CLIENT_ID_MAX);
   });
 
+  // The six a host family registers at once (one per environment, two paths each), with path
+  // lengths of the kind it uses: no count limit turns them away.
+  const SIX = ["", "-sandbox", "-test"].flatMap((env) =>
+    ["r", "a"].map(
+      (p) => `https://oauth-redirect${env}.googleusercontent.com/${p}/example-project-0123456789`,
+    ),
+  );
+
+  it("takes six redirect URIs, and gives back all of them in the ID", async () => {
+    const r = register({ client_name: "Example Agent", redirect_uris: SIX });
+    expect(r.redirect_uris).toEqual(SIX);
+    expect(r.client_id.length).toBeLessThanOrEqual(DCR_CLIENT_ID_MAX);
+    expect((await dynamicClient(r.client_id, K1, never)).redirectUris).toEqual(SIX);
+  });
+
+  it("takes as many redirect URIs as fit in the client ID, and names the size when they do not", () => {
+    const uris = (n: number) => Array.from({ length: n }, (_, i) => `https://a.example/${i}`);
+    expect(register({ redirect_uris: uris(30) }).redirect_uris).toHaveLength(30);
+    let message = "";
+    try {
+      register({
+        redirect_uris: Array.from(
+          { length: 10 },
+          (_, i) => `https://a.example/${i}${"p".repeat(200)}`,
+        ),
+      });
+    } catch (e) {
+      if (!(e instanceof RegistrationError)) throw e;
+      expect(e.code).toBe("invalid_redirect_uri");
+      message = e.message;
+    }
+    expect(message).toMatch(
+      /^the redirect URIs and name make a client ID of \d+ characters; at most 2048$/,
+    );
+    expect(Number(/of (\d+)/.exec(message)?.[1])).toBeGreaterThan(DCR_CLIENT_ID_MAX);
+  });
+
+  it.each<[unknown[], string]>([
+    [
+      ["https://a.example/cb", "javascript:alert(1)"],
+      'redirect_uris[1] is not taken: the scheme "javascript" is not taken',
+    ],
+    [["https://a.example/cb#x"], "redirect_uris[0] is not taken: it has a fragment"],
+    [
+      ["https://a.example/cb", "https://b.example/cb", "https://u@c.example/cb"],
+      "redirect_uris[2] is not taken: it has user information",
+    ],
+    [["https://192.0.2.1/cb"], "redirect_uris[0] is not taken: https to an IP literal"],
+    [
+      ["http://agent.example/cb"],
+      "redirect_uris[0] is not taken: http to a host that is not loopback",
+    ],
+    [
+      [`https://a.example/${"x".repeat(250)}`],
+      "redirect_uris[0] is not taken: it is 268 characters; 1 to 255 are taken",
+    ],
+    [[7], "redirect_uris[0] is not taken: it is not a string"],
+  ])(
+    "refuses a malformed redirect URI by its index and the rule it breaks: %j",
+    (uris, message) => {
+      expect(() => register({ redirect_uris: uris })).toThrow(message);
+    },
+  );
+
   it("takes a name with an apostrophe", () => {
     expect(
       register({ redirect_uris: ["https://a.example/cb"], client_name: "Ann's Agent" }).client_name,
@@ -107,11 +171,6 @@ describe("registering", () => {
     ["no body object", [], "invalid_client_metadata"],
     ["no redirect URIs", {}, "invalid_redirect_uri"],
     ["an empty list", { redirect_uris: [] }, "invalid_redirect_uri"],
-    [
-      "six redirect URIs",
-      { redirect_uris: Array.from({ length: 6 }, (_, i) => `https://a.example/${i}`) },
-      "invalid_redirect_uri",
-    ],
     ["a bad redirect URI", { redirect_uris: ["javascript:alert(1)"] }, "invalid_redirect_uri"],
     [
       "a name of 65 characters",
@@ -152,7 +211,7 @@ describe("registering", () => {
         ),
         client_name: "Example Agent",
       },
-      "invalid_client_metadata",
+      "invalid_redirect_uri",
     ],
     [
       "a name that is not a string",

@@ -423,8 +423,26 @@ async function device(
   }
 }
 
-/** RFC 7591 §3.2.2's error: 400 with the code. */
-function registrationError(res: ServerResponse, e: RegistrationError): number {
+/**
+ * RFC 7591 §3.2.2's error: 400 with the code. Each refusal is logged with its reason and the name the
+ * client gave (cut to 64 characters), so a host that cannot register shows in the logs before a
+ * user reports it. The redirect URIs are not logged: the reason names one by its index.
+ */
+function registrationError(
+  res: ServerResponse,
+  ctx: OAuthRoutesContext,
+  e: RegistrationError,
+  body?: unknown,
+): number {
+  const name =
+    body !== null && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)["client_name"]
+      : undefined;
+  ctx.warn("oauth.register_refused", {
+    code: e.code,
+    reason: e.message,
+    client_name: typeof name === "string" ? name.slice(0, 64) : "",
+  });
   send(res, 400, { error: e.code, error_description: e.message }, NO_STORE);
   return 400;
 }
@@ -457,11 +475,13 @@ async function register(
     send(res, 429, { error: "too_many_requests" }, { ...NO_STORE, "retry-after": after });
     return 429;
   }
+  let json: unknown;
   try {
     const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
     if (type !== "application/json") {
       return registrationError(
         res,
+        ctx,
         new RegistrationError("invalid_client_metadata", "the body is JSON (application/json)"),
       );
     }
@@ -475,19 +495,19 @@ async function register(
       );
       return 413;
     }
-    let json: unknown;
     try {
       json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
     } catch {
       return registrationError(
         res,
+        ctx,
         new RegistrationError("invalid_client_metadata", "the body is not JSON"),
       );
     }
     send(res, 201, registerClient(json, keys, ctx.now()), NO_STORE);
     return 201;
   } catch (e) {
-    if (e instanceof RegistrationError) return registrationError(res, e);
+    if (e instanceof RegistrationError) return registrationError(res, ctx, e, json);
     return failed(res, ctx, "oauth.register_failed", e);
   } finally {
     limits.done();
