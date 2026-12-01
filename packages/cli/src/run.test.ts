@@ -1363,8 +1363,26 @@ describe("usage", () => {
     expect(pending.out).toContain("  pending resolve <pi_…>");
     expect(pending.out).toContain("  pending show <pi_…>");
     expect(pending.out).not.toContain("  slot list");
-    // The lines that go on from a command's line come with it.
+    // The lines that go on from a command's line come with it, and with no other command.
     expect((await cli(["query", "--help"])).out).toContain("quote a condition with < or >");
+    const exp = await cli(["export", "--help"]);
+    expect(exp.out).toContain("--encrypt: an age file under a passphrase");
+    expect(exp.out).not.toContain("  import ");
+    const imp = await cli(["import", "--help"]);
+    expect(imp.out).toContain("  import <file>…");
+    expect(imp.out).not.toContain("--encrypt");
+    // The service commands' line: each of its words gets it, `init` no more than `start`.
+    for (const word of ["init", "start", "stop", "status", "config", "mcp"]) {
+      const r = await cli([word, "--help"]);
+      expect([word, r.out]).toEqual([
+        word,
+        expect.stringContaining("  init | start | stop | status"),
+      ]);
+      expect([word, r.out.length < TEXTS.usage.length]).toEqual([word, true]);
+    }
+    // A ` | ` after a command's two words separates its own words, not commands.
+    expect((await cli(["uninstall", "--help"])).out).toBe(`${TEXTS.usage}\n`);
+    expect((await cli(["use", "--help"])).out).toBe(`${TEXTS.usage}\n`);
     // A word that is no command: the whole list.
     expect((await cli(["nope", "--help"])).out).toBe(`${TEXTS.usage}\n`);
   });
