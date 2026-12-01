@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   createOpsContext,
   createTenant,
+  readTail,
   type StorageBackend,
   type TenantRef,
   type TenantStore,
@@ -511,6 +512,29 @@ describe.runIf(TEST_BACKEND === "postgres")("two processes creating one owner's 
       const e = await creating;
       expect(e).toMatchObject({ id: registered.id, state: "active" });
       expect(await geneses(e as TenantEntry)).toBe(1);
+      // The genesis taken is this tenant's, for this owner; nothing was written after it.
+      const t = await backend.open(registered.ref, {});
+      try {
+        const facts = await t.read(async (tx) => ({
+          tenant: (
+            await tx.query<{ value: string }>("SELECT value FROM meta WHERE key = 'tenant_id'")
+          ).rows[0]?.value,
+          owner: (
+            await tx.query<{ kind: string }>("SELECT kind FROM principals WHERE id = $1", [u])
+          ).rows[0]?.kind,
+          end: (await readTail(tx))?.seq,
+        }));
+        expect(facts).toEqual({ tenant: registered.id, owner: "user", end: 1 });
+      } finally {
+        await t.close();
+      }
+      // Both made it active: one row for the owner, active, as the other creation left it.
+      const rows = await control.read((tx) =>
+        tx.query<{ id: string; state: string }>("SELECT id, state FROM tenants WHERE owner = $1", [
+          u,
+        ]),
+      );
+      expect(rows.rows).toEqual([{ id: registered.id, state: "active" }]);
     },
     T,
   );

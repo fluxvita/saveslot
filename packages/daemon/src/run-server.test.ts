@@ -13,6 +13,7 @@ import {
   addLocalUser,
   CALL_RECORD_FIELDS,
   CLIENT_FETCH_BOUNDS,
+  CONTROL_FORMAT,
   CursorKeys,
   type DiscardDatabase,
   databaseOf,
@@ -2782,6 +2783,85 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           expect((await send(a, { path: "/ready" })).status).toBe(200);
         } finally {
           await a.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a start stopped inside a step of the control database's upgrade leaves it at the step before; the next start upgrades it and serves",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        // The control database as format 1 left it.
+        await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) =>
+          tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
+        );
+        const readFormat = async () =>
+          (
+            await c.store.read((tx) =>
+              tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
+            )
+          ).rows[0]?.value;
+        const hasColumn = async () =>
+          (
+            await c.store.read((tx) =>
+              tx.query(
+                "SELECT 1 FROM information_schema.columns WHERE table_name = 'tenants' AND column_name = 'import_holder'",
+              ),
+            )
+          ).rows.length > 0;
+        // The first start's connection goes in the middle of the step: after its statement ran,
+        // before its transaction committed.
+        let cut = true;
+        const cutting: ControlDatabase = {
+          ...c.db,
+          write: (fn) =>
+            c.db.write((tx) =>
+              fn(
+                new Proxy(tx, {
+                  get(t, k) {
+                    if (k === "exec") {
+                      return async (sql: string) => {
+                        await t.exec(sql);
+                        if (cut && sql.includes("import_holder")) {
+                          cut = false;
+                          throw new Error("the connection went in the middle of the step");
+                        }
+                      };
+                    }
+                    const v = Reflect.get(t, k, t);
+                    return typeof v === "function" ? v.bind(t) : v;
+                  },
+                }),
+              ),
+            ),
+        };
+        await expect(
+          runServer({
+            config: cfg,
+            version: "0.0.0-test",
+            openControl: async () => cutting,
+            backend: tenants().backend,
+          }),
+        ).rejects.toThrow();
+        expect(cut).toBe(false);
+        expect(await readFormat()).toBe("1");
+        expect(await hasColumn()).toBe(false);
+        const s = await runServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => c.db,
+          backend: tenants().backend,
+        });
+        try {
+          expect(await readFormat()).toBe(String(CONTROL_FORMAT));
+          expect(await hasColumn()).toBe(true);
+          expect((await send(s, { path: "/ready" })).status).toBe(200);
+        } finally {
+          await s.close();
         }
       },
       T,
