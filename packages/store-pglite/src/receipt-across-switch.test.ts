@@ -1,5 +1,5 @@
 // A write sent again after a schema switch that rebuilt its table (04-contract §14 «重放返回什么»;
-// 04-contract-types `WriteReceipt.sv`; 05-time «返回契约»): the receipt is rebuilt in the version
+// 04-contract-types `WriteResult.sv`; 05-time «返回契约»): the receipt is rebuilt in the version
 // the write was made in, not converted to the current one, and is the first receipt again. The
 // switch is appended to the log as a migration writes it (confirming such a draft is not open yet),
 // as in schema-rebuild-switch.test.ts. Fictional names.

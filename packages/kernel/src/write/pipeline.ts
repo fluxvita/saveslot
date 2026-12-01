@@ -109,10 +109,6 @@ import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/res
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
 import type { ValueOut } from "../time/zone.ts";
 import { appendWithDerived } from "./derive-step.ts";
-import { namedAsWritten } from "./named-as-written.ts";
-
-export { namedAsWritten };
-
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
 import { WriteError } from "./errors.ts";
 import { type OpenedFlagged, settleFlagged } from "./flagged.ts";
@@ -136,6 +132,7 @@ import {
   type LiteralResult,
   literalKey,
 } from "./literal.ts";
+import { namedAsWritten } from "./named-as-written.ts";
 import { tableShape, todayIn, verOfRow } from "./plan.ts";
 import {
   alignedTo,
@@ -184,7 +181,7 @@ import { findWriteRequest, requestKeyOf } from "./request-key.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 import { recordsInShape } from "./switched.ts";
 
-export { WriteError };
+export { namedAsWritten, WriteError };
 
 export interface WriteInput {
   readonly actor: PrincipalId;
