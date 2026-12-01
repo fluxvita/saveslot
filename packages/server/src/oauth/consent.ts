@@ -16,7 +16,7 @@
 // after the answer against `form-action` too. Whatever a client or a user wrote is escaped.
 // Cookies and form fields are read through Maps and URLSearchParams only.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AuthorizationRequest,
@@ -90,10 +90,26 @@ export function headersOf(req: IncomingMessage): Map<string, string> {
   return out;
 }
 
+/**
+ * The pages' one script, in every page and allowed by its hash alone: a form answers once. The first
+ * submit marks the form sent and shows the busy text of the button that sent it (`data-busy`); a
+ * second submit while the answer is on its way is dropped, so a second tap cannot send the used
+ * token again. The mark lasts `SENT_SECONDS`: an answer that hands the page to the system (a
+ * callback with a scheme of an app) leaves the page where it is, and a later click then goes
+ * through and gets the page again with a new token. The submitter is never disabled: a disabled
+ * button drops its `decision` from the form. A page taken back from the browser's history is
+ * loaded again, with a new token.
+ */
+export const SENT_SECONDS = 10;
+export const PAGE_SCRIPT =
+  'for(const f of document.forms)f.addEventListener("submit",e=>{if(f.classList.contains("sent")){e.preventDefault();return}f.classList.add("sent");const b=e.submitter,t=b&&b.textContent;if(b&&b.dataset.busy)b.textContent=b.dataset.busy;setTimeout(()=>{f.classList.remove("sent");if(b)b.textContent=t},' +
+  `${SENT_SECONDS * 1000})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()})`;
+const SCRIPT_SOURCE = `'sha256-${createHash("sha256").update(PAGE_SCRIPT).digest("base64")}'`;
+
 /** The pages' content security policy; `formSource`, a source `form-action` allows besides 'self'. */
 function contentSecurityPolicy(formSource?: string): string {
   const forms = formSource === undefined ? "'self'" : `'self' ${formSource}`;
-  return `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action ${forms}; frame-ancestors 'none'; base-uri 'none'`;
+  return `default-src 'none'; script-src ${SCRIPT_SOURCE}; style-src 'unsafe-inline'; img-src data:; form-action ${forms}; frame-ancestors 'none'; base-uri 'none'`;
 }
 
 /** Headers of every page of the authorization server. */
@@ -167,6 +183,7 @@ button{font:inherit;font-size:15px;font-weight:700;line-height:1.2;color:#161a2b
 button:hover{box-shadow:inset 0 0 0 1px rgba(22,26,43,.28)}
 button.primary{background:#f2b33d;box-shadow:none}
 button.primary:hover{background:#dda436}
+form.sent button{opacity:.6;cursor:progress}
 :focus-visible{outline:3px solid #161a2b;outline-offset:3px}
 @media (max-width:760px){
 main{padding:104px 12px 32px}
@@ -188,7 +205,7 @@ export function page(t: OAuthTexts, body: string, title: string = t.title, scree
 </head><body><header>${MARK}saveslot</header>
 <main><div class="card"><img class="handheld" src="${HANDHELD_IMAGE}" alt="">${screen === "" ? "" : `<span class="screen" aria-hidden="true">${escapeHtml(screen)}</span>`}
 ${body}
-</div></main></body></html>`;
+</div></main><script>${PAGE_SCRIPT}</script></body></html>`;
 }
 
 export function sendPage(
@@ -299,6 +316,10 @@ interface Shown {
   readonly name?: string;
   readonly ticked?: readonly string[];
   readonly problem?: string;
+  /** The problem is with the name sent: the name field opens. */
+  readonly nameProblem?: boolean;
+  /** 200 when not given. */
+  readonly status?: number;
 }
 
 /** The consent page, with a new one-time form token. */
@@ -333,7 +354,9 @@ async function consentPage(
   if (s.problem !== undefined) {
     parts.push(`<p class="note bad" role="alert">${escapeHtml(s.problem)}</p>`);
   }
-  parts.push(`<form method="post" action="${action}">`);
+  // The browser does not put back what was ticked or typed on a page shown before: a page opened
+  // again shows its defaults.
+  parts.push(`<form method="post" action="${action}" autocomplete="off">`);
   parts.push(`<input type="hidden" name="form_token" value="${escapeHtml(form)}">`);
   if (!r.client.builtIn) {
     const offered = r.scopes ?? DEFAULT_SCOPES;
@@ -361,7 +384,7 @@ async function consentPage(
     parts.push(
       `</fieldset><p class="fine">${escapeHtml(t.allSlots)}</p>`,
       // The name is filled in already; a problem with the one sent shows it open.
-      `<details${s.problem === undefined ? "" : " open"}><summary>${escapeHtml(t.nameLabel)}</summary>`,
+      `<details${s.nameProblem === true ? " open" : ""}><summary>${escapeHtml(t.nameLabel)}</summary>`,
       `<label class="field"><input type="text" name="name" maxlength="100" required value="${escapeHtml(s.name ?? "")}" aria-describedby="name-hint"></label>`,
       `<p class="fine" id="name-hint">${escapeHtml(t.nameHint)}</p></details>`,
     );
@@ -371,13 +394,13 @@ async function consentPage(
     `<p class="fine">${escapeHtml(t.signedInAs(s.userName))}${t.gap}${escapeHtml(t.redirectsTo(new URL(r.redirectUri).host || r.redirectUri))}</p>`,
     // The answer that Enter gives comes first; the row shows it on the right.
     '<div class="actions">',
-    `<button type="submit" class="primary" name="decision" value="allow">${escapeHtml(r.client.builtIn ? t.allowCli : t.allow)}</button>`,
+    `<button type="submit" class="primary" name="decision" value="allow" data-busy="${escapeHtml(r.client.builtIn ? t.allowingCli : t.allowing)}">${escapeHtml(r.client.builtIn ? t.allowCli : t.allow)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.deny)}</button>`,
     "</div></form>",
   );
   return sendPage(
     res,
-    200,
+    s.status ?? 200,
     page(t, parts.join("\n"), t.title, "OK?"),
     [],
     [],
@@ -465,17 +488,28 @@ export async function handleAuthorize(
 
   // POST: the answer. The form token first: a form not shown to this sign-in is refused.
   const token = form?.getAll("form_token");
+  if (form === undefined || token === undefined || token.length !== 1) {
+    return errorPage(res, t, 403, t.errors.form);
+  }
   if (
-    form === undefined ||
-    token === undefined ||
-    token.length !== 1 ||
     !(await ctx.deps.store.useForm(
       tokenHash(token[0] as string),
       formBinding(who.session, query),
       now,
     ))
   ) {
-    return errorPage(res, t, 403, t.errors.form);
+    // Expired, already used (a second tap), or of another page or sign-in: nothing is done, and the
+    // page is shown again with a new token and its defaults, not with what that form held, which
+    // whoever sent it chose.
+    return consentPage(ctx, res, t, {
+      request: r,
+      query,
+      userName: who.name,
+      session: who.session,
+      ...(r.client.builtIn ? {} : { name: await freeName(ctx, tenant.id, r.client.name) }),
+      problem: t.errors.formAgain,
+      status: 400,
+    });
   }
   const decision = form.getAll("decision");
   if (decision.length !== 1 || (decision[0] !== "allow" && decision[0] !== "deny")) {
@@ -512,6 +546,7 @@ export async function handleAuthorize(
         name: wanted,
         ticked: given,
         problem,
+        nameProblem: true,
       });
     if (!connectionNameOk(wanted)) return again(t.errors.name);
     const taken = await ctx.deps.pool.use(tenant.id, (o) => connectionNameTaken(o.store, wanted));
