@@ -94,20 +94,32 @@ describe("import holders: the holder connection", () => {
     await expect(hold.anchors.read(TENANT)).rejects.toBeInstanceOf(ImportHoldLost);
   });
 
-  it("a hold turns its connection's keepalive on, and keeps the hold when the database refuses it", async () => {
+  it("a hold turns its connection's keepalive on, keeps the hold when the database refuses it, and tells the first refusal once", async () => {
     const lock = () => ({ rows: [{ got: true }] });
     const ok = () => ({ rows: [] });
     const refused = () => {
-      throw new Error("permission denied to set parameter");
+      throw Object.assign(new Error("permission denied to set parameter"), { sqlState: "42501" });
     };
-    const c = connection([lock, ok, ok, refused, ok]);
-    expect(await holdersOver(c).take(TENANT)).toBeDefined();
-    expect(c.sql.slice(1)).toEqual(["SET idle_session_timeout = 0", ...HOLD_KEEPALIVE]);
+    const told: (string | undefined)[] = [];
+    const first = connection([lock, ok, ok, refused, ok]);
+    const second = connection([lock, ok, refused, ok, ok]);
+    const conns = [first, second];
+    const holders = controlImportHolders({
+      db: { read: first.read, write: first.write } as unknown as HolderConnection,
+      open: async () => conns.shift() as HolderConnection,
+      onKeepaliveRefused: (sqlState) => told.push(sqlState),
+    });
+    expect(await holders.take(TENANT)).toBeDefined();
+    expect(first.sql.slice(1)).toEqual(["SET idle_session_timeout = 0", ...HOLD_KEEPALIVE]);
     expect(HOLD_KEEPALIVE).toEqual([
       "SET tcp_keepalives_idle = 30",
       "SET tcp_keepalives_interval = 10",
       "SET tcp_keepalives_count = 3",
     ]);
-    expect(c.closes).toBe(0);
+    expect(first.closes).toBe(0);
+    expect(told).toEqual(["42501"]);
+    // Refused again on another hold of the same holders: not told again.
+    expect(await holders.take(TENANT)).toBeDefined();
+    expect(told).toEqual(["42501"]);
   });
 });

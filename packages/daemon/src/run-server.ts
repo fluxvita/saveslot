@@ -428,7 +428,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
     // connection of the control database of each import's own, its lock released with it.
     const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
-    const holders = controlImportHolders({ db, open: () => openControl(config.control) });
+    const holders = controlImportHolders({
+      db,
+      open: () => openControl(config.control),
+      // Once a process: its holder connections fall back to the server's own keepalive.
+      onKeepaliveRefused: (sqlState) =>
+        warn("keepalive_refused", {
+          connection: "import_holder",
+          ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
+        }),
+    });
     pool = new TenantPool({
       holders,
       // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).

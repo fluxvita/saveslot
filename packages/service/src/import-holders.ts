@@ -102,7 +102,24 @@ export interface ImportHolders {
 export function controlImportHolders(o: {
   readonly db: ControlDb;
   readonly open: () => Promise<HolderConnection>;
+  /**
+   * Told the first time the database refuses a keepalive setting (HOLD_KEEPALIVE), once for these
+   * holders, with the refusal's SQLSTATE when it gave one: the connections then keep the server's
+   * own keepalive (two hours by default on Linux), which an operator should know.
+   */
+  readonly onKeepaliveRefused?: (sqlState: string | undefined) => void;
 }): ImportHolders {
+  let keepaliveTold = false;
+  const keepaliveRefused = (e: unknown) => {
+    if (keepaliveTold) return;
+    keepaliveTold = true;
+    const s = (e as { sqlState?: unknown } | null)?.sqlState;
+    try {
+      o.onKeepaliveRefused?.(typeof s === "string" ? s : undefined);
+    } catch {
+      // A report that fails is not the hold's failure.
+    }
+  };
   return {
     held: async (tenant) => {
       const [hi, lo] = lockParts(holderLockKey(tenant));
@@ -139,7 +156,9 @@ export function controlImportHolders(o: {
         if (!ready) await conn.close().catch(() => {});
       }
       if (!got) return undefined;
-      for (const sql of HOLD_KEEPALIVE) await conn.write((tx) => tx.query(sql)).catch(() => {});
+      for (const sql of HOLD_KEEPALIVE) {
+        await conn.write((tx) => tx.query(sql)).catch(keepaliveRefused);
+      }
       // Gone, the lock goes with it, though this process lives on: the hold is lost for good.
       let lost = false;
       conn.onLost(() => {
