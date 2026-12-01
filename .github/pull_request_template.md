@@ -23,9 +23,10 @@ Closes #
 
 ## Validation
 
-<!-- Paste the tail of the output. Say plainly what was not actually run (for example steps that need root or another machine). -->
+<!-- What you ran locally, with the tail of its output; the head on which CI's required checks passed. Say plainly what was not actually run (for example steps that need root or another machine). Open the pull request as a draft and mark it ready once the required checks have passed. -->
 
-- [ ] `pnpm check` passes locally on the head of this pull request (CI runs it again)
+- [ ] Locally, on the head: `pnpm check:static` and the tests of the packages changed (property tests: the changed files only)
+- [ ] CI's required checks (`pnpm check` as three jobs, and the quick checks) pass on the head of this pull request
 - [ ] Every commit is signed off by its author (`pnpm dco`)
 
 ## Review focus

@@ -287,4 +287,4 @@ PROP_RUNS=20000 pnpm vitest run packages/reference/src/log.prop.test.ts
 
 ## 提交改动
 
-流程只写在 [`CONTRIBUTING.zh-CN.md`](../../CONTRIBUTING.zh-CN.md) 一处：拉分支或 fork、拉取请求的标题与模板、合并的条件、每个提交由人加的签名、借助 AI 完成的贡献、哪些东西不能提交。提拉取请求之前跑 `pnpm check`；提交做好之后再跑 `pnpm dco`。
+流程只写在 [`CONTRIBUTING.zh-CN.md`](../../CONTRIBUTING.zh-CN.md) 一处：拉分支或 fork、拉取请求的标题与模板、合并的条件、每个提交由人加的签名、借助 AI 完成的贡献、哪些东西不能提交。推之前至少跑 `pnpm check:static` 和所改的包的测试（完整的 `pnpm check` 欢迎跑，但不要求：CI 在拉取请求上跑它）；提交做好之后再跑 `pnpm dco`。
