@@ -1185,15 +1185,26 @@ describe("a write with a version seen before a deletion: the edges", () => {
   );
 
   it(
-    "two deletions after the version seen: both named, in order",
+    "a deletion, its cancellation and another deletion after the version seen: each named once, in order",
     async () => {
       const { row, r2 } = await lunch();
       const r3 = await w(
         [{ intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "30" } }],
         "no, it was 30",
       );
-      await del(row, "no, it was 30", D2);
-      await del(row, "no, lunch was 35", D1);
+      const first = {
+        slot: await slotId(),
+        table: await compiled("lunches"),
+        row,
+        sources: [await sourceOf("no, it was 30")],
+        actor: USER,
+        now: now(),
+        id: D2,
+      };
+      await confirmDeletion(s.store, first);
+      await cancelDeletion(s.store, { ...first, now: now() });
+      // The same words deleted again, another deletion: it changes the row (30 back to 35).
+      await del(row, "no, it was 30", D1);
       const e = await thrownBy(
         w(
           [{ intent: "update", table: "lunches", row, ver: r3.ops[0].ver, set: { amount: "40" } }],
