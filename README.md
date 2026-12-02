@@ -14,9 +14,9 @@ English · [简体中文](README.zh-CN.md)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
-**The open-source database all your AI agents share.**
+**The open-source database all your AI agents share**
 
-Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and update with version history and rollback.
+Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and update with version history and rollback
 
 ## Get started
 
