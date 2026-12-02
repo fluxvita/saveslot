@@ -91,7 +91,7 @@ SELECT pg_reload_conf();
 
 **各进程必须一致的设置。** 这几项各进程必须相同：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、登录方式（外部登录的签发方、登录地址与公钥）、句柄签名密钥文件里有哪几把密钥、租户库在哪台 PostgreSQL 上。saveslot 把它们的哈希记在控制面库里，启动时比对。租户库的那台服务器按它的系统标识认；从生产集群克隆出来的集群（物理备库、`pg_basebackup` 的副本）标识与生产的相同，所以指纹分不出一个指向克隆的进程和指向生产的进程，测试环境别用生产的克隆接生产的控制面库。改了其中一项，要停下所有进程，再起：第一个起来的进程独占着「服务器在运行」的锁，会记下新的，并在服务日志里写一条 `config_fingerprint_changed`，只带改了的项名；之后起来的进程与它比对。还有别的进程在跑时，带着不同设置启动的进程会拒绝启动（退出码 5），报错写明哪几项不同。
 
-**升级到改了控制面库格式的版本时，要停下所有进程。** 控制面库的格式不随滚动更新改：先停服务、给控制面库做一份快照，再用新版本 `server start`（或 `server init`），它会先把控制面库升上来，服务日志里逐步记 `control_upgrading`、`control_upgrade_step`、`control_upgraded`。
+**升级到改了控制面库格式的版本时，要停下所有进程。** 控制面库的格式不随滚动更新改：先停服务、给控制面库做一份快照，再用新版本 `server start`（或 `server init`），它会先把控制面库升上来，服务日志里逐步记 `control_upgrading`、`control_upgrade_step`、`control_upgraded`，每条带 `tables`，说明升的是哪一组表（控制面、远程授权、本地账户、外部登录各有自己的格式）。一组升到一半失败（日志里有 `control_upgrade_failed`）时，新版本下次启动会接着升；旧版本见到已经升过的那组会拒绝启动，所以要么修好原因再启动新版本，要么恢复那份快照。
 
 挂载时注意权限：saveslot 拒绝对"其他人"开放的密钥文件。Kubernetes 的 secret 卷默认是 0644，会被拒绝，要把 `defaultMode` 设成 0440（容器里的用户读不到时再配 `fsGroup`）；Docker 的 secret 照宿主机上那个文件的权限，在宿主机上把它设成 0600 或 0640。
 
