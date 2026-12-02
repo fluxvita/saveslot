@@ -1625,7 +1625,7 @@ describe("runServer: what it refuses to start on", () => {
   );
 
   it(
-    "no authorization server tables: refused, naming them; none made (that is server init's)",
+    "no remote authorization tables: refused, naming them; none made (that is server init's)",
     async () => {
       const c = await controlDb({ oauth: false });
       const cfg = config();

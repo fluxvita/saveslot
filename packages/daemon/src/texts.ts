@@ -39,7 +39,7 @@ const SETTABLE_KEYS = [...KEYS]
 /** The control database's groups of tables, as an error names them. */
 const TABLES = {
   control: "control plane",
-  oauth: "authorization server",
+  oauth: "remote authorization",
   accounts: "local accounts",
   external: "external login",
 } as const;

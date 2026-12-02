@@ -292,7 +292,7 @@ describe("saveslot server: the control database's groups of tables, an older or 
       const r = await server(["init"], { ...io, tableFormats: nextOAuth });
       expect(r).toMatchObject({ code: 0, err: "" });
       expect(r.out).toContain(
-        `Upgraded the control database's authorization server tables from format ${OAUTH_FORMAT} to ${OAUTH_FORMAT + 1}`,
+        `Upgraded the control database's remote authorization tables from format ${OAUTH_FORMAT} to ${OAUTH_FORMAT + 1}`,
       );
       expect(await meta(db.store, "oauth_format")).toBe(String(OAUTH_FORMAT + 1));
       // The local accounts of a format no version knows: refused before the older OAuth tables
