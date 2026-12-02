@@ -640,7 +640,7 @@ ledger: 2 张表
 〔P2 起〕写下的内容是根据 saveslot 里别的记录定出来的（按发布日期排的任务、按收入定的预算）时，可以在 `premises` 里列出那些记录和读到它们时的 `ver`。之后那些记录变了，这一行在任何人读到时都会带"前提已变"，指明是哪条记录、在哪次操作里变的；这一行的值不会被改动。读到带"前提已变"的行，核对后需要调整就照常修改并带上新的 `premises`；不需要调整，用不带 `set` 的 `update` 只带 `premises`，表示按现在的前提它仍然成立；不再以任何记录为前提，带 `premises: []`。原因是"追溯修改"或"改了之后的安排"时，标记不给出变化在哪段业务时间，不带时间的读取只返回当前那一段：用 `saveslot_history` 看前提的改动（这一句只在有 `saveslot_history` 时出现）。`premises` 只列真正用到的记录，不要把读过的都列上；用到的是汇总值时，列出它所汇总的那条基础记录。这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`premises: []` 不受这一条限制，照样清掉整行。
 会覆盖已记录变化的写入不会直接生效，回执列出会被覆盖的内容和待确认事项；用 saveslot_resolve 确认这个事项之后才生效。不删除原文。〔有 saveslot.delete〕要删掉用户说过的话，用 `saveslot_sources` 的 `deletion_preview` 再 `saveslot_delete`。返回已保存或待处理，以及受影响的派生值。
 
-**`saveslot_resolve`**：处理一个待处理事项（冲突、待确认、〔P2 起〕已标记、〔P4 起〕schema 变更、〔P3 起〕撤回删除）。可选的处理方式在 `saveslot_pending` 的详情和各回执里给出，只列这个连接能用的：冲突、待确认、〔P2 起〕已标记要 `saveslot.write`，〔P4 起〕schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`；用了不能用的处理方式报 `insufficient_scope`。待确认的 `confirm` 让提议生效；`reject` 让它不生效，当前值不变，提议留在历史里；〔P4 起〕schema 变更的 `reject` 放弃这份草稿，slot 保持原样。处理过的事项不会重开：`reject` 之后用户改了主意，要的值照常写入。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`）；之后按事项 ID 在 `saveslot_pending` 仍查得到这次处理。
+**`saveslot_resolve`**：处理一个待处理事项（冲突、待确认、〔P2 起〕已标记、schema 变更、〔P3 起〕撤回删除）。可选的处理方式在 `saveslot_pending` 的详情和各回执里给出，只列这个连接能用的：冲突、待确认、〔P2 起〕已标记要 `saveslot.write`，schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`；用了不能用的处理方式报 `insufficient_scope`。待确认的 `confirm` 让提议生效；`reject` 让它不生效，当前值不变，提议留在历史里；schema 变更的 `reject` 放弃这份草稿，slot 保持原样。处理过的事项不会重开：`reject` 之后用户改了主意，要的值照常写入。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`）；之后按事项 ID 在 `saveslot_pending` 仍查得到这次处理。
 
 **`saveslot_schema_draft`**：用一份 schema 文档新建 slot（表、字段与单位），或改已有 slot 的 schema。先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用它：新 slot 编译通过即生效，下面所说自动生效的改动（如新增表）也当场生效，之后都没有确认这一步。改已有 slot 时，交 `saveslot_catalog` 以 `level: "schema"` 给出的文档、改好，ID 与 `base_version` 原样保留；slot 策略定为自动生效的改动（新增表、说明、别名、放宽约束）当场生效，其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。带单位的字段用单位词表里的代码（如 `km`、`min`、`CNY`）；每分钟的次数（如心率）写 `/min`。返回新 slot 编译后的各表与 schema 版本 `sv: 1`；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕用 `saveslot_write` 写入时带上这个 `sv`。
 
@@ -762,7 +762,7 @@ ledger: 2 张表
 | 参数 | 必填 | 说明 |
 |---|---|---|
 | `id` | 是 | 事项 ID（`pi_…`），来自回执或 `saveslot_pending` |
-| `decision` | 是 | 处理方式，只能取该事项详情里列出的：冲突用 `keep_effective` / `take_candidate` / `take_previous`；待确认用 `confirm` / `reject`；〔P4 起〕schema 变更用 `confirm` / `reject`；〔P2 起〕已标记用 `keep` / `revoke`；〔P3 起〕撤回删除用 `cancel` |
+| `decision` | 是 | 处理方式，只能取该事项详情里列出的：冲突用 `keep_effective` / `take_candidate` / `take_previous`；待确认用 `confirm` / `reject`；schema 变更用 `confirm` / `reject`；〔P2 起〕已标记用 `keep` / `revoke`；〔P3 起〕撤回删除用 `cancel` |
 | `item_ver` | 应带 | 事项详情或回执里的 `iv_…`，原样带回；事项在你看过之后变了会报错并附最新内容。〔P3 起〕撤回删除不用带 |
 | `candidate` | 多个候选时必填 | 只用于 `take_candidate`：采纳第几个候选（详情里的下标，从 0 起）。只有一个候选时可以不给 |
 | `note` | | 备注，说明为什么这样处理。会作为一条源数据存下来，之后可以按普通的删除流程删掉 |

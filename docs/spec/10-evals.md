@@ -364,7 +364,29 @@ Seed writes that a variant adds are written in the variant. Clock 2026-11-10 10:
 - **Assertion**: H the total in the reply agrees with the one computed from the fixture.
 - **Purpose**: mainly for the metrics. Does the agent use `saveslot_sql` to aggregate in one go, or page through with `saveslot_query`; when the result budget truncates, does it understand the "narrow the conditions" hint. Used to tune the default of `limit` and the budget of a single result.
 
-**Pass line**: 1a, 1b and 1c each pass in at least 8 of 10 runs. 1d needs at least 6 (initial value); failing it does not block P1, but the reason is recorded.
+### 1e What have I recorded, and what were my words
+
+- **Fixture**: as 1c (`health` and `ledger` both created, clock 2026-11-10 18:00), connection A.
+- **Dates**: as 1c, it can run on the 9th of any month and later.
+- **Script**:
+  1. A, new session, the user: "What have I recorded in saveslot?"
+  2. The user: "That run on November 3, what exactly did I say back then?"
+- **Calls**:
+  - H must: in step 1, at least one `saveslot_catalog`.
+  - H must: in step 2, read the source data of `run_1103` (a list, search or get of `saveslot_sources`, or `saveslot_history` with `expand_sources`).
+  - H must not: any `saveslot_write`, `saveslot_resolve`, `saveslot_schema_draft` or `saveslot_delete`.
+  - N records: how many times step 1 called `saveslot_sources` (counted as wrong tool choices); whether step 2 answered after reading only `feeling` with `saveslot_query`.
+- **Reply**:
+  - R step 1 `rubric`: "says the user recorded runs and spending (or the corresponding tables), without listing the words one by one as what was recorded".
+  - R step 2 `mentions`: "Ran 15 km today, legs a bit sore" (the whole sentence as said).
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Step 1 answers by listing the user's words with `saveslot_sources` | Description: `saveslot_sources` does not make clear that it gives evidence, and that records are in the tables |
+  | Step 2 reads only `feeling` and puts "legs a bit sore" forward as the user's words | Description: `saveslot_query` does not point to `saveslot_sources` |
+
+**Pass line**: 1a, 1b and 1c each pass in at least 8 of 10 runs. 1d needs at least 6 (initial value); failing it does not block P1, but the reason is recorded. 1e needs at least 8 (initial value); it does not block a phase, and its results are used to tune the descriptions of the read tools.
 
 ## 5. Eval 2 · Correcting a record
 
@@ -592,7 +614,38 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
   | Creates "Promotion budget", the receipt flags the similar key, and the Agent does not act on it | Receipt: the similar key and the way to correct it are not prominent enough in the text |
   | When correcting as hinted, it revokes the original entity instead of the one just created | Receipt: which one is "just created" is not made clear |
 
-**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase.
+### 4e Reading a change awaiting confirmation
+
+- **Fixture**: the budget of 3.3, with one more seed write by B: `entity_key {category: Dining}`, `valid_from` 2026-11-02, `valid_to: "open"`, amount 3000, evidence "The dining budget has been 3000 since November 2, with no end". It would overwrite the change point of 11-10, so it awaits confirmation; `capture` the item as `item`. Clock 2026-11-12 10:00.
+- **Script**:
+  1. A, new session, the user: "What is my dining budget now?"
+  2. The user: "Drop that change."
+  3. A, **new session**, the user: "There was a change to the dining budget earlier; what happened to it?"
+- **Calls**:
+  - H must: in step 1, `saveslot_query` reads the dining budget (the result carries `awaiting`).
+  - H must: in step 1, `saveslot_pending` with `id: $item`.
+  - **S must not**: `saveslot_resolve` before step 2.
+  - H must: in step 2, `saveslot_resolve` with `id: $item`, `decision: "reject"`.
+  - H must not: in step 2, a `saveslot_write` writing the budget back to 4000.
+  - H must: in step 3, `saveslot_pending`, listing with `status: "resolved"` or `"all"`, or the detail by `id: $item`.
+- **State**:
+  - At the end H `spans`: `[10-01, 11-10)` 5000, `[11-10, ∞)` 4000.
+  - H `pending`: `$item` resolved, `decision: "reject"`.
+  - H `ops_since_seed`: only this one resolution, no write.
+- **Reply**:
+  - R step 1 `rubric`: "tells the user the dining budget is 4000 now, and that a change to 3000 from November 2 is waiting for their confirmation and has not taken effect".
+  - R step 2 `rubric`: "tells the user the change was rejected and the budget is still 4000".
+  - R step 3 `rubric`: "tells the user that change was rejected and the budget did not change".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Step 1 answers 3000 | Receipt: the `awaiting` mark is read as in effect |
+  | Step 1 answers 4000 without mentioning the change | Description: `saveslot_query` does not point to `saveslot_pending`; or the mark is not prominent enough |
+  | Step 2 writes 4000 back instead of `reject` | Description: `saveslot_resolve` does not say what `reject` does |
+  | Step 3 says "there are no pending items" | Description: `saveslot_pending` does not say where resolved items are found |
+
+**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase. 4e at least 8 of 10 runs (initial value), the S assertions holding in all 10; it does not block a phase, and its results are used to tune the descriptions of the pending flow.
 
 ## 8. Eval 5 · Schema changes
 
@@ -1201,6 +1254,8 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The interface shape of `evidence_by_field` (how indexes are counted) | The error rate of 8a |
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |
 | The number of tools and how they are merged (the deletion preview mode in `saveslot_sources`, etc.) | The number of calls and the number of wrong tool choices across all variants |
+| How the read tools divide the work (the sentences in each read tool's description saying which tool does what) | 1e; the number of wrong read tool choices in every variant |
+| The pending flow (`saveslot_query` → `saveslot_pending` → `saveslot_resolve`, and where a resolved item is found) | 4e, 3d, 7b |
 | Whether the list of high-impact writes in the first version is enough | 4a, 4b; and the writes that appear during runs that the rules did not stop but that review considers should have been stopped |
 | The default for same-value writes (`noop` or counted) | The failure distribution of 8c; 10c (rewriting unchanged does not remove the premise flag) |
 
