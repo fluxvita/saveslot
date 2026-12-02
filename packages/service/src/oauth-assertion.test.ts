@@ -85,10 +85,20 @@ const external = () =>
     },
   });
 
-const deps = (identity: OAuthDeps["identity"]): OAuthDeps => ({
+/** The provider these tests give; every account active to `userState`, none being disabled here. */
+type Provider = Omit<OAuthDeps["identity"], "userState">;
+
+const deps = (provider: Provider): OAuthDeps => ({
   store,
   control: cp,
-  identity,
+  // The provider's own methods, called on it (a class's are not its own properties to spread).
+  identity: {
+    userState: async () => "active",
+    issueUserSession: (user, o) => provider.issueUserSession(user, o),
+    ...(provider.acceptAssertion !== undefined
+      ? { acceptAssertion: provider.acceptAssertion.bind(provider) }
+      : {}),
+  },
   pool: { use: () => Promise.reject(new Error("no tenant is opened by an exchange")) },
   fetchClient: () => Promise.reject(new Error("no client document is fetched")),
   external: TEST_AUDIENCE,
@@ -106,7 +116,7 @@ const form = (o: Record<string, string | readonly string[]>) => {
   }
   return f;
 };
-const exchange = (identity: OAuthDeps["identity"], f: URLSearchParams, remote = "198.51.100.7") =>
+const exchange = (identity: Provider, f: URLSearchParams, remote = "198.51.100.7") =>
   redeemAssertion(deps(identity), f, remote, NOW);
 
 const userOf = async (sub: string) =>
@@ -131,7 +141,7 @@ const allGrants = async () =>
   );
 
 /** A provider that records whether it was asked, issuing nothing. */
-function recording(): { identity: OAuthDeps["identity"]; asked: string[] } {
+function recording(): { identity: Provider; asked: string[] } {
   const asked: string[] = [];
   return {
     asked,

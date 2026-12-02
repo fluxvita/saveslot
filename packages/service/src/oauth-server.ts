@@ -70,8 +70,9 @@ export interface OAuthDeps {
   /**
    * Issues user sessions: the CLI's, from the login a code was consented under, and the console's,
    * from an assertion it takes (`acceptAssertion`, only a provider that takes assertions has it).
+   * Says whether an account is active (`userState`), for a connection's refresh.
    */
-  readonly identity: Pick<IdentityProvider, "issueUserSession" | "acceptAssertion">;
+  readonly identity: Pick<IdentityProvider, "issueUserSession" | "acceptAssertion" | "userState">;
   /** The external address (configuration): the issuer and the tokens' audience. */
   readonly external: string;
   readonly windows: { readonly requestKey: number; readonly idempotencyKey: number };

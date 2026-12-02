@@ -13,7 +13,9 @@
 // credential of the same principal and grant. A user's is issued by the identity provider, as a
 // refresh of a grant made when it was: none for an account whose sessions were ended since (a
 // password change), and the grant is voided; none for an account not active now (disabled), the
-// grant kept, so that the same refresh token works again once it is enabled.
+// grant kept, so that the same refresh token works again once it is enabled. A connection's is
+// refused alike while its tenant's owner is not active, the grant kept (02-architecture §5: while
+// an account is disabled, refreshing issues nothing).
 
 import { createOpsContext, revokeConnection } from "@fluxvita/saveslot-kernel";
 import { principalFromRow, principalRow, SCOPES } from "./auth.ts";
@@ -135,6 +137,16 @@ export async function exchangeRefreshToken(
 
   const principal = g.principal;
   const kind = g.kind === "connection" ? "connection" : "session";
+  // A connection's account (its tenant's owner) not active, or its tenant gone: refused for now,
+  // before anything is written and before the tenant is opened; the grant and the refresh token
+  // kept, as a user's while the account is disabled.
+  if (kind === "connection") {
+    const tenant = await deps.control.tenant(g.tenant);
+    const state = tenant === undefined ? "unknown" : await deps.identity.userState(tenant.owner);
+    if (state !== "active") {
+      throw new TokenError("invalid_grant", "the account is not active");
+    }
+  }
   const row = await deps.pool.use(g.tenant, (t) => principalRow(t.store, principal));
   const p = principalFromRow(kind, principal, row);
   if ("code" in p) {

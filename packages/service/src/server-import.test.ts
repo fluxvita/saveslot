@@ -1918,6 +1918,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
           issueUserSession: async () => {
             throw new Error("no user session here");
           },
+          userState: async () => "active",
         },
         pool: { use: (t, fn) => b.pool.use(t, fn) },
         fetchClient: async () => {
