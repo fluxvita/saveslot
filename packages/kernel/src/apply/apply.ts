@@ -58,7 +58,13 @@ import {
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
-import { ApplyError, type BlockDepRow, type Change, type PrincipalRow } from "./model.ts";
+import {
+  ApplyError,
+  type BlockDepRow,
+  type Change,
+  type PrincipalRow,
+  RebuildFailed,
+} from "./model.ts";
 import {
   type CoveredEvent,
   type OpPremise,
@@ -1487,6 +1493,27 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
         `migration ${c.id}: ${c.slot} not at version ${c.from}, draft ${c.draft_id} not pending at ${c.to}, or a migration running`,
       );
       return;
+    case "migration_fail":
+      // A migration started and not over, of this slot; its version, still pending, failed with it
+      // (08 «状态机»: the earlier version stays current, nothing else changed).
+      await one(
+        tx,
+        seq,
+        `UPDATE schema_versions SET state = 'failed'
+         WHERE (slot_id, sv) IN (SELECT slot_id, target_sv FROM migrations
+                                 WHERE id = $1 AND slot_id = $2 AND state = 'started')
+           AND state = 'pending'`,
+        [c.id, c.slot],
+        `migration ${c.id} of ${c.slot} is not started, or its version not pending`,
+      );
+      await one(
+        tx,
+        seq,
+        "UPDATE migrations SET state = 'failed' WHERE id = $1 AND slot_id = $2 AND state = 'started'",
+        [c.id, c.slot],
+        `migration ${c.id} of ${c.slot} is not started`,
+      );
+      return;
     case "item_insert": {
       const r = c.row;
       await one(
@@ -1697,7 +1724,8 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
         } catch (e) {
           // The log says the switch was made: a value it could not convert is the log at odds
           // with this kernel.
-          if (e instanceof RebuildError) throw new ApplyError("inconsistent", seq, e.message);
+          if (e instanceof RebuildError)
+            throw new RebuildFailed("build", seq, `table ${c.to.id}, ${e.message}`);
           throw e;
         }
         for (const x of [...planned.table, ...planned.sources]) await write(tx, seq, x);
@@ -1712,8 +1740,8 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
       if (c.verify !== undefined) {
         const got = await tableChecksum(tx, c.to);
         if (got.rows !== c.verify.rows || got.checksum !== c.verify.checksum)
-          throw new ApplyError(
-            "inconsistent",
+          throw new RebuildFailed(
+            "verify",
             seq,
             `table ${c.to.id} rebuilt to ${got.rows} rows, checksum ${got.checksum}; tables/${c.to.id} records ${c.verify.rows}, ${c.verify.checksum}`,
           );

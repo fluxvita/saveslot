@@ -23,10 +23,12 @@ import {
   flushReads,
   type InternalOperation,
   importEventInLog,
+  type MigrationStepTesting,
   type OpsContext,
   openTenant,
   readTail,
   restorePoint,
+  resumeMigrations,
 } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
@@ -88,6 +90,19 @@ export type OpenLocalTenantResult =
  * of the storage itself (locked, another format version, durability not applied) are thrown as
  * the backend throws them.
  */
+const reportMigrationToStderr = (migration: string, sqlState: string | undefined): void => {
+  console.error(
+    `saveslot: migration_deferred: ${migration}${sqlState !== undefined ? ` (${sqlState})` : ""}`,
+  );
+};
+
+/** A migration whose build failed on opening, with what failed: IDs and the kind, no value. */
+const reportMigrationFailedToStderr = (migration: string, detail: string | undefined): void => {
+  console.error(
+    `saveslot: migration_failed: ${migration}${detail !== undefined ? `: ${detail}` : ""}`,
+  );
+};
+
 export async function openLocalTenant(o: {
   readonly home: string;
   readonly backend: LocalStorageBackend;
@@ -100,6 +115,18 @@ export async function openLocalTenant(o: {
   readonly onLeftover?: (path: string, error: unknown) => void;
   /** @internal Tests only: fsyncs a directory (`fsyncDirectory` otherwise). */
   readonly fsyncDir?: (path: string) => void;
+  /** The clock a migration resumed on opening records its events at (the system clock otherwise). */
+  readonly now?: () => string;
+  /**
+   * Told when a migration a crash left started could not be taken up on opening, for an error that
+   * is not the build failing: its ID and SQLSTATE, no error text. The tenant serves on its earlier
+   * version; the next opening tries again. Standard error otherwise.
+   */
+  readonly onMigrationDeferred?: (migration: string, sqlState: string | undefined) => void;
+  /** A migration whose build failed on opening (08 «失败与崩溃»: the detail is in the service log). */
+  readonly onMigrationFailed?: (migration: string, detail: string | undefined) => void;
+  /** @internal Tests only: failures injected into a migration taken up on opening. */
+  readonly migrationTesting?: MigrationStepTesting;
 }): Promise<OpenLocalTenantResult> {
   const fsyncDir = o.fsyncDir ?? fsyncDirectory;
   const control = new LocalControlPlane(o.home);
@@ -176,6 +203,16 @@ export async function openLocalTenant(o: {
     removeImportLeftovers(dir.dataDir, undefined, o.onLeftover);
     // `openTenant` steps 4 and 5 (reconcile deletion entries with the log, run tasks that fell
     // due) come here with the deletion flows.
+    // A migration a crash left started: built and switched, or its failure recorded, before the
+    // tenant serves (08-schema-migration «失败与崩溃»).
+    for (const r of await resumeMigrations(store, {
+      now: o.now?.() ?? new Date().toISOString(),
+      ...(o.migrationTesting !== undefined ? { testing: o.migrationTesting } : {}),
+    }))
+      if (r.outcome === "deferred")
+        (o.onMigrationDeferred ?? reportMigrationToStderr)(r.migration, r.sqlState);
+      else if (r.outcome === "failed")
+        (o.onMigrationFailed ?? reportMigrationFailedToStderr)(r.migration, r.detail);
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,

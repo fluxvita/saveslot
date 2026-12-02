@@ -2385,7 +2385,12 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
     const d = obj(y);
     return t`${tableOf(d["table"])} ${count(d["rows"])} rows`;
   });
-  return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}`;
+  // A migration's pause (08 «构建与切换（一个写事务）»): reads and writes of the tenant wait for it.
+  const pause =
+    typeof impact["estimated_seconds"] === "number"
+      ? t`; confirming pauses saveslot for about ${count(impact["estimated_seconds"])} s while the tables are rebuilt (estimated on the data as of the draft)`
+      : [];
+  return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }
 
 /**

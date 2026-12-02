@@ -16,10 +16,13 @@ import {
   readTail,
   runImport,
   type StorageBackend,
+  schemaDraft,
   type TenantRef,
   type TenantStore,
+  write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
+import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import type { TenantEntry, TenantId } from "./control-plane.ts";
@@ -857,6 +860,88 @@ describe("TenantPool", () => {
       T,
     );
   });
+});
+
+// Opening takes up a migration a crash left started (08-schema-migration «失败与崩溃»), before the
+// tenant serves; a lock of its own is not taken: the build's write transaction holds the tenant's.
+describe("TenantPool and a migration left started", () => {
+  it(
+    "the next opening builds and switches it before the tenant is lent",
+    async () => {
+      const u = owner();
+      const e = await tenantOf(u);
+      const ctx = () =>
+        createOpsContext({
+          tenant: e.id,
+          actor: u,
+          trigger: null,
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: NOW,
+          confirmation: null,
+        });
+      const runs = (unit: string) => ({
+        name: "runs",
+        kind: "base",
+        description: "one row per run",
+        time: { type: "none" },
+        fields: [
+          {
+            name: "distance",
+            type: "quantity",
+            required: true,
+            description: "how far",
+            unit,
+            scale: 3,
+          },
+        ],
+      });
+      const p = pool();
+      await p.use(e.id, async (t) => {
+        await schemaDraft(t.store, ctx(), {
+          document: { slot: "home", base_version: null, timezone: "UTC", tables: [runs("km")] },
+        });
+        await write(t.store, ctx(), {
+          sv: 1,
+          ops: [{ table: "runs", intent: "insert", set: { distance: { value: "2", unit: "km" } } }],
+        });
+        await schemaDraft(t.store, ctx(), {
+          document: { slot: "home", base_version: 1, timezone: "UTC", tables: [runs("m")] },
+        });
+        const slot = await t.store.read(
+          async (tx) =>
+            (
+              await tx.query<{ slot_id: string }>(
+                "SELECT slot_id FROM schema_versions WHERE sv = 2",
+              )
+            ).rows[0]?.slot_id as string,
+        );
+        // The confirmation, then the process gone before the build.
+        await t.store.write((tx) =>
+          startMigrationForTests(tx, {
+            slot,
+            from: 1,
+            to: 2,
+            id: `m_${"4".repeat(16)}`,
+            actor: u,
+            now: NOW,
+          }),
+        );
+      });
+      await p.closeAll();
+      const q = pool();
+      const state = await q.use(e.id, (t) =>
+        t.store.read(
+          async (tx) => (await tx.query<{ state: string }>("SELECT state FROM migrations")).rows,
+        ),
+      );
+      expect(state).toEqual([{ state: "switched" }]);
+      await q.closeAll();
+    },
+    T,
+  );
 });
 
 // At most `maxOpen` tenants hold a connection (02-architecture §7 «连接»): the idle tenant unused for

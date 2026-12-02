@@ -51,6 +51,20 @@ export class ApplyError extends Error {
 }
 
 /**
+ * A rebuild at a switch that could not be made (08-schema-migration «失败与崩溃»): a value that does
+ * not convert (`build`), or a rebuilt table that does not match its `tables/<t>` (`verify`). An
+ * `ApplyError` like any other to a caller replaying the log; a migration's build records it as
+ * `schema.migration_failed` (`build_failed`, `verify_failed`).
+ */
+export class RebuildFailed extends ApplyError {
+  readonly failure: "build" | "verify";
+  constructor(failure: "build" | "verify", seq: Seq, message: string) {
+    super("inconsistent", seq, message);
+    this.failure = failure;
+  }
+}
+
+/**
  * The detail of the `internal` error a caller raises when apply stops: `not_implemented` as such
  * (the service layer gives it as `not_in_this_version`), any other stop as `inconsistent`, apply's
  * own reason kept beside it for the logs. An `internal` error's detail never reaches a surface.
@@ -278,6 +292,8 @@ export type Change =
       readonly from: number;
       readonly to: number;
     }
+  /** A migration failed (09 §5.5 `schema.migration_failed`): it and its version marked failed. */
+  | { readonly kind: "migration_fail"; readonly id: string; readonly slot: string }
   | { readonly kind: "item_insert"; readonly row: ItemRow }
   | {
       readonly kind: "item_update";
