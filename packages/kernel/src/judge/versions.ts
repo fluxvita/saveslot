@@ -15,9 +15,10 @@
 // their "existence" cell is a rule read from 02-architecture §8 rather than computed from the
 // judged state: a revoke adds an existence cell, and so does a restore ("a restore also adds a cell
 // (its provenance is that restore item)"), so a step with a revoke or restore item in effect gives
-// a new version, unless the row is in the version table neither before nor after it: a row that
-// neither exists (its required fields are not all given) nor is revoked has no cells at all, so a
-// restore on it gives none.
+// a new version, unless the row is not in the version table after it: a row that neither exists
+// (its required fields are not all given) nor is revoked has no cells at all, so a restore leaving
+// it so opens none. Undoing a revoke of such a row only closes its cells: a version is a cell a
+// step opens (its `rec_from`), and the row's latest version stays the revoke's.
 
 import { view } from "./judge.ts";
 import type { Judgement } from "./model.ts";
@@ -100,7 +101,7 @@ export function givesVersion(
       (x) =>
         x.status === "applied" && (x.content.kind === "revoke" || x.content.kind === "restore"),
     ) &&
-    (present(before) || present(step.state))
+    present(step.state)
   );
 }
 
