@@ -120,6 +120,10 @@ export const CATALOG = {
     "See which slots, tables and fields this user's saveslot has.",
     "Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since.",
     'Start with the default `list` for the overview, then `level: "table"` for the fields, units, relations and data overview of a few tables.',
+    {
+      text: 'To change a slot\'s schema, get its full document with `level: "schema"`, change it and hand it to saveslot_schema_draft.',
+      needs: "saveslot_schema_draft",
+    },
     "Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases.",
     "It does not return the data itself.",
     { text: "To read the data, use saveslot_query.", needs: "saveslot_query" },
@@ -131,6 +135,9 @@ export const CATALOG = {
     slot: ["A slot name. Required with `schema`. With `list`, only this slot is listed."],
     tables: [
       "Required with `table`: 1 to 10 table names, written as `ledger.expenses`, or `expenses` alone when no other slot you can see has a table of that name. Names, not aliases.",
+    ],
+    draft: [
+      "Only with `schema`: a draft ID (`d_…`): the document of that draft with the IDs it was given, not the current version. A draft can be read whatever its state.",
     ],
     limit: ["Only with `list`: how many tables to return. Default 50, at most 200."],
   },

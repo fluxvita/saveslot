@@ -28,6 +28,10 @@
           "maxItems": 10,
           "description": "Required with `table`: 1 to 10 table names, written as `ledger.expenses`, or `expenses` alone when no other slot you can see has a table of that name. Names, not aliases."
         },
+        "draft": {
+          "type": "string",
+          "description": "Only with `schema`: a draft ID (`d_…`): the document of that draft with the IDs it was given, not the current version. A draft can be read whatever its state."
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,
