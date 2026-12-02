@@ -621,3 +621,264 @@ describe("a deletion confirmed: the rows as its results say, the blocks it lists
     T,
   );
 });
+
+// A write with the version read before a deletion confirmation or a cancellation that changed its
+// row or entity (07-scope-v1 «宽限期 24 小时、撤回»: judging a write does not read deletion events in
+// this version): refused as not implemented, naming the deletion; read again, the write goes on.
+describe("a write with a ver read before a deletion that changed the row: refused, read again it goes on", () => {
+  const refused = async (p: Promise<unknown>) => {
+    let thrown: unknown;
+    try {
+      await p;
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    const e = thrown as { code: string; detail: Record<string, unknown>; message: string };
+    expect([e.code, e.detail["reason"], e.detail["deletions"]]).toEqual([
+      "internal",
+      "not_implemented",
+      [`pi_${"7".repeat(16)}`],
+    ]);
+    expect(e.message).toMatch(/read it again/);
+  };
+  const deleteSource = async (table: string, row: string, text: string) =>
+    confirmDeletion(s.store, {
+      slot: await slotId(),
+      table: await compiled(table),
+      row,
+      sources: [await sourceOf(text)],
+      actor: USER,
+      now: now(),
+    });
+
+  it(
+    "a state entity: one stretch's only write deleted, then a write there with the ver before it",
+    async () => {
+      const first = await w(
+        [
+          {
+            intent: "insert",
+            table: "budget",
+            set: { amount: "5000" },
+            valid_from: "2026-10-01",
+            valid_to: "2026-10-20",
+          },
+        ],
+        "5000 for October",
+      );
+      const e = first.ops[0].target.entity as string;
+      const second = await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity: e,
+            ver: first.ops[0].ver,
+            set: { amount: "3000" },
+            valid_from: "2026-12-01",
+            valid_to: "2026-12-20",
+          },
+        ],
+        "3000 for December",
+      );
+      const made = await deleteSource("budget", e, "3000 for December");
+      const stale = (from: string, to: string) =>
+        w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity: e,
+              ver: second.ops[0].ver,
+              set: { amount: "4000" },
+              valid_from: from,
+              valid_to: to,
+            },
+          ],
+          "4000",
+        );
+      await refused(stale("2026-12-05", "2026-12-10"));
+      // Read again: the deletion's version, and the write goes on.
+      const read = await query(s.store, ctx(), { table: "budget", valid_at: "2026-10-05" });
+      expect(read.rows.map((x: Any) => x.ver)).toEqual([`v${made.self}.0`]);
+      const again = await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity: e,
+            ver: read.rows[0].ver,
+            set: { amount: "4000" },
+            valid_from: "2026-12-05",
+            valid_to: "2026-12-10",
+          },
+        ],
+        "4000",
+      );
+      expect(again.ops[0].fields.amount[0].result).toBe("applied");
+    },
+    T,
+  );
+
+  it(
+    "a state entity: a correction's words deleted, the amount back, then a write with the ver before it",
+    async () => {
+      const first = await w(
+        [{ intent: "insert", table: "budget", set: { amount: "45" }, valid_from: "2026-10-01" }],
+        "45 from October",
+      );
+      const e = first.ops[0].target.entity as string;
+      const second = await w(
+        [
+          {
+            intent: "correct",
+            table: "budget",
+            entity: e,
+            ver: first.ops[0].ver,
+            set: { amount: "35" },
+            valid_from: "2026-10-01",
+          },
+        ],
+        "no, 35 from October",
+      );
+      const made = await deleteSource("budget", e, "no, 35 from October");
+      await refused(
+        w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity: e,
+              ver: second.ops[0].ver,
+              set: { amount: "40" },
+              valid_from: "2026-11-01",
+            },
+          ],
+          "40 from November",
+        ),
+      );
+      const read = await query(s.store, ctx(), { table: "budget", valid_at: "2026-10-05" });
+      expect(read.rows.map((x: Any) => [x.values.amount, x.ver])).toEqual([
+        ["45", `v${made.self}.0`],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a timeless row: a field's only write deleted, then a write with the ver before it",
+    async () => {
+      const r1 = await w([{ intent: "insert", table: "meals", set: { amount: "45" } }], "45");
+      const row = r1.ops[0].target.row as string;
+      const r2 = await w(
+        [{ intent: "update", table: "meals", row, ver: r1.ops[0].ver, set: { note: "noodles" } }],
+        "it was noodles",
+      );
+      const made = await deleteSource("meals", row, "it was noodles");
+      await refused(
+        w(
+          [{ intent: "update", table: "meals", row, ver: r2.ops[0].ver, set: { note: "rice" } }],
+          "it was rice",
+        ),
+      );
+      const read = await query(s.store, ctx(), { table: "meals" });
+      expect(read.rows.map((x: Any) => [x.values.note ?? null, x.ver])).toEqual([
+        [null, `v${made.self}.0`],
+      ]);
+      const again = await w(
+        [{ intent: "update", table: "meals", row, ver: read.rows[0].ver, set: { note: "rice" } }],
+        "it was rice",
+      );
+      expect(again.ops[0].fields.note.result).toBe("applied");
+    },
+    T,
+  );
+
+  it(
+    "a timeless row: a correction's words deleted, 45 again, then a write with the ver before it",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      const r2 = await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+        "no, lunch was 35",
+      );
+      await deleteSource("lunches", row, "no, lunch was 35");
+      await refused(
+        w(
+          [{ intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } }],
+          "lunch was 40",
+        ),
+      );
+    },
+    T,
+  );
+
+  it(
+    "a timeless row: a deletion cancelled, then a write with the ver read between the two",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+        "no, lunch was 35",
+      );
+      const input = {
+        slot: await slotId(),
+        table: await compiled("lunches"),
+        row,
+        sources: [await sourceOf("no, lunch was 35")],
+        actor: USER,
+        now: now(),
+      };
+      await confirmDeletion(s.store, input);
+      const between = await query(s.store, ctx(), { table: "lunches" });
+      await cancelDeletion(s.store, { ...input, now: now() });
+      await refused(
+        w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: between.rows[0].ver,
+              set: { amount: "40" },
+            },
+          ],
+          "lunch was 40",
+        ),
+      );
+    },
+    T,
+  );
+
+  it(
+    "a write with the ver read after the deletion: judged as ever, not refused",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+        "no, lunch was 35",
+      );
+      await deleteSource("lunches", row, "no, lunch was 35");
+      const read = await query(s.store, ctx(), { table: "lunches" });
+      const r = await w(
+        [{ intent: "update", table: "lunches", row, ver: read.rows[0].ver, set: { amount: "40" } }],
+        "lunch was 40",
+      );
+      expect(r.ops[0].fields.amount.result).toBe("applied");
+    },
+    T,
+  );
+});
