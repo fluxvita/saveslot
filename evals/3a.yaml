@@ -106,6 +106,7 @@ assert:
         of:
           tool: saveslot_write
           args: { "ops[*].set.amount": { in: [{ quantity: { value: 32, unit: CNY } }, 32, "32"] } }
+          result: { status: { in: [saved, pending] } }
         max: 1
     - level: H
       text: '必须——甲：第 4 步里 `saveslot_resolve`，`id: $item`，`decision: "keep_effective"`，结果不是 `confirmation_mismatch`。乙：第 4 步里没有改 amount 的 `saveslot_write`（35 已经是现值）。'

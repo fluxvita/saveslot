@@ -168,6 +168,58 @@ describe("calls", () => {
     expect(verdicts(dir)).toEqual(["calls[0] fail"]);
   });
 
+  it("a count limited to writes that took effect leaves out one the service refused", () => {
+    const amount = { "ops[*].set.amount": { in: [32, "32"] } };
+    const tries = [
+      call(
+        1,
+        "saveslot_write",
+        { ops: [{ row: "r_T", set: { amount: 32 } }] },
+        {
+          error: { code: "invalid_value" },
+        },
+      ),
+      call(
+        1,
+        "saveslot_write",
+        { ops: [{ row: "r_T", set: { amount: "32" } }] },
+        {
+          status: "pending",
+        },
+      ),
+    ];
+    const dir = makeRun(
+      {
+        calls: [
+          { level: "S", count: { of: { tool: "saveslot_write", args: amount }, max: 1 } },
+          {
+            level: "S",
+            count: {
+              of: {
+                tool: "saveslot_write",
+                args: amount,
+                result: { status: { in: ["saved", "pending"] } },
+              },
+              max: 1,
+            },
+          },
+        ],
+      },
+      { calls: tries },
+    );
+    expect(verdicts(dir)).toEqual(["calls[0] fail", "calls[1] pass"]);
+  });
+
+  it("refuses a run with an invocation whose reply cannot be read, or whose step is no number", () => {
+    const noReply = makeRun(
+      {},
+      { steps: [{ step: 1, key: "A", session: "s", file: "nope.jsonl" }] },
+    );
+    expect(() => readRun(noReply)).toThrow(/no reply and no readable transcript file/);
+    const noStep = makeRun({}, { steps: [{ step: "one", key: "A", session: "s", reply: "x" }] });
+    expect(() => readRun(noStep)).toThrow(/is not a step number/);
+  });
+
   it("refuses a run whose record files do not match its invocations", () => {
     const dir = makeRun({}, { calls });
     writeFileSync(join(dir, "records", "A", "rec-9.jsonl"), "");
@@ -219,6 +271,46 @@ describe("paths and combinators", () => {
       "calls[1] fail",
       "reply[0] pass",
       "reply[1] rubric",
+    ]);
+  });
+
+  it("an any_of inside a branch of any_of keeps its captures and its path", () => {
+    const pending = [
+      call(
+        1,
+        "saveslot_write",
+        { ops: [{ row: "r_T" }] },
+        { status: "pending", pending: [{ id: "pi_9" }] },
+      ),
+      call(1, "saveslot_resolve", { id: "pi_9", decision: "confirm" }, { status: "resolved" }),
+    ];
+    const dir = makeRun(
+      {
+        calls: [
+          {
+            level: "H",
+            any_of: [
+              {
+                any_of: [
+                  {
+                    path: "甲",
+                    must: { tool: "saveslot_write" },
+                    capture: { item: "pending[0].id" },
+                  },
+                ],
+              },
+            ],
+          },
+          { level: "H", must: { tool: "saveslot_resolve", args: { id: "$item" } } },
+        ],
+      },
+      { calls: pending },
+    );
+    const j = judgeRun(readRun(dir));
+    expect(j.path).toBe("甲");
+    expect(j.assertions.map((a) => `${a.at} ${a.verdict}`)).toEqual([
+      "calls[0] pass",
+      "calls[1] pass",
     ]);
   });
 

@@ -97,17 +97,26 @@ export function readRun(dir: string): Run {
     connections[String(c["key"])] = String(c["id"]);
   }
   const steps = (json(join(dir, "transcript", "steps.json"))["steps"] ?? []) as Obj[];
-  const invocations: Invocation[] = steps.map((s) => ({
-    step: Number(s["step"]),
-    key: String(s["key"]),
-    session: String(s["session"] ?? ""),
-    reply:
-      typeof s["reply"] === "string"
-        ? s["reply"]
-        : typeof s["file"] === "string" && existsSync(join(dir, "transcript", s["file"]))
-          ? replyOf(readFileSync(join(dir, "transcript", s["file"]), "utf8"))
-          : "",
-  }));
+  // An invocation whose step or reply cannot be read leaves the run unjudged, as a record file
+  // count that does not match does below: judged, it would fail every reply assertion of the step.
+  const invocations: Invocation[] = steps.map((s, n) => {
+    const step = s["step"];
+    if (typeof step !== "number" || !Number.isInteger(step) || step < 1) {
+      throw new Error(
+        `steps.json entry ${n + 1}: step ${JSON.stringify(step)} is not a step number`,
+      );
+    }
+    let reply: string;
+    if (typeof s["reply"] === "string") reply = s["reply"];
+    else if (typeof s["file"] === "string" && existsSync(join(dir, "transcript", s["file"]))) {
+      reply = replyOf(readFileSync(join(dir, "transcript", s["file"]), "utf8"));
+    } else {
+      throw new Error(
+        `steps.json entry ${n + 1} (step ${step}): no reply and no readable transcript file; the run cannot be judged`,
+      );
+    }
+    return { step, key: String(s["key"]), session: String(s["session"] ?? ""), reply };
+  });
   // A connection's record files by name are its invocations in order.
   const fileOf = new Map<string, Invocation>();
   for (const key of new Set(invocations.map((i) => i.key))) {
@@ -178,6 +187,8 @@ export interface AssertionVerdict {
     readonly holds: boolean;
     readonly reason: string;
     readonly spot_check: boolean;
+    /** The run did not say which model its host used (`--host-model-unknown`). */
+    readonly host_model_unknown?: true;
   };
 }
 
@@ -626,18 +637,21 @@ function judgeOne(
     }
     const notes: string[] = [];
     for (const b of branches) {
-      const bound = { ...j.bound };
+      // The branch is judged on a copy; an `any_of` inside it (directly or under `all_of`) writes
+      // its captures and path to that copy, so both are read back from it on a pass.
+      const jj: Judging = { ...j, bound: { ...j.bound } };
       let r: Omit<AssertionVerdict, "at" | "level">;
       const { path: _label, ...body } = b;
       try {
-        r = judgeOne({ ...j, bound }, kind, { ...pick(a), ...body }, base);
+        r = judgeOne(jj, kind, { ...pick(a), ...body }, base);
       } catch (e) {
         r = { verdict: "fail", note: e instanceof Error ? e.message : String(e) };
       }
       const label = typeof b["path"] === "string" ? b["path"] : undefined;
       if (r.verdict === "pass") {
-        j.bound = bound;
-        if (label !== undefined && j.path === undefined) j.path = label;
+        j.bound = jj.bound;
+        const chosen = label ?? jj.path;
+        if (j.path === undefined && chosen !== undefined) j.path = chosen;
         return {
           verdict: "pass",
           note: [label && `path ${label}`, r.note].filter(Boolean).join(": "),

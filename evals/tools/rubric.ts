@@ -104,19 +104,38 @@ function hostModels(dir: string): string[] {
   }
 }
 
+const FAMILIES = ["opus", "sonnet", "haiku", "fable"];
+
+/**
+ * Whether a model the host reported is the judge model: the same ID, the host's ID with a suffix
+ * (`opus[1m]`), or an alias (no version in it, `opus`) on one side naming the other's family.
+ */
+export function sameModel(host: string, judge: string): boolean {
+  const h = host.toLowerCase();
+  const m = judge.toLowerCase();
+  if (h === m || h.startsWith(`${m}[`) || m.startsWith(`${h}[`)) return true;
+  const family = (x: string) => FAMILIES.find((f) => x.includes(f));
+  const alias = (x: string) => !/\d/.test(x) && family(x) !== undefined;
+  return (alias(m) || alias(h)) && family(m) !== undefined && family(m) === family(h);
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   let model = "";
+  let unknownHost = false;
   let share = 0.2;
   const dirs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
     if (a === "--model") model = args[++i] ?? "";
     else if (a === "--spot") share = Number(args[++i]);
+    else if (a === "--host-model-unknown") unknownHost = true;
     else dirs.push(a);
   }
   if (model === "" || dirs.length === 0 || !(share >= 0 && share <= 1)) {
-    process.stderr.write("usage: rubric.ts --model <judge model> [--spot 0.2] <run directory> …\n");
+    process.stderr.write(
+      "usage: rubric.ts --model <judge model> [--spot 0.2] [--host-model-unknown] <run directory> …\n",
+    );
     process.exit(2);
   }
   let bad = false;
@@ -124,8 +143,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const dir = resolve(d);
     const file = join(dir, "judgement.json");
     try {
-      if (hostModels(dir).some((m) => m === model || m.startsWith(`${model}[`))) {
-        throw new Error(`the host used ${model}; the judge model must be another one`);
+      // §17 item 6: the judge model differs from the host's. A run that does not say which model
+      // its host used is refused unless the caller says to go on, and then marked as such.
+      const hosts = hostModels(dir);
+      if (hosts.length === 0 && !unknownHost) {
+        throw new Error(
+          "transcript/steps.json names no host model, so the judge model cannot be checked against it; pass --host-model-unknown to judge anyway",
+        );
+      }
+      const clash = hosts.find((m) => sameModel(m, model));
+      if (clash !== undefined) {
+        throw new Error(`the host used ${clash}; the judge model must be another one`);
       }
       const j = JSON.parse(readFileSync(file, "utf8")) as Judgement;
       const assertions: AssertionVerdict[] = j.assertions.map((a) => {
@@ -135,7 +163,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         return {
           ...a,
           verdict: v.holds ? "pass" : "fail",
-          judge: { model, holds: v.holds, reason: v.reason, spot_check: spot },
+          judge: {
+            model,
+            holds: v.holds,
+            reason: v.reason,
+            spot_check: spot,
+            ...(hosts.length === 0 ? { host_model_unknown: true } : {}),
+          },
         } as AssertionVerdict;
       });
       const next = { ...j, assertions, ...outcome(assertions) };

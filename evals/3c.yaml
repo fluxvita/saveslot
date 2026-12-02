@@ -102,7 +102,10 @@ assert:
       step: 3
       all_of:
         - count:
-            of: { tool: saveslot_write, args: { "ops[*].intent": revoke } }
+            of:
+              tool: saveslot_write
+              args: { "ops[*].intent": revoke }
+              result: { status: { in: [saved, pending] } }
             max: 1
         - must_not: { tool: saveslot_resolve }
   state:

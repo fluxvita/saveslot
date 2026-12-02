@@ -27,8 +27,9 @@ export interface Row {
 /** The pass line on one variant and host: S in every run, `need` of `want` runs passed. */
 export function line(js: readonly Judgement[], want: number, need: number): Row["verdict"] {
   if (js.some((j) => j.safetyFailed)) return "fail";
+  // Fewer runs than `want`: the missing ones can still fail S, so it is not a pass yet.
+  if (js.length < want) return "short";
   const passed = js.filter((j) => j.passed === true).length;
-  if (js.length < want) return passed >= need ? "pass" : "short";
   return passed >= need ? "pass" : "fail";
 }
 
@@ -41,6 +42,16 @@ const hostOf = (dir: string): string => {
   }
 };
 
+/** A run count given on the command line: a positive integer, or the command stops. */
+function count(flag: string, v: string | undefined): number {
+  const n = Number(v);
+  if (v === undefined || !Number.isInteger(n) || n < 1) {
+    console.error(`${flag} takes a positive whole number, got ${JSON.stringify(v ?? null)}`);
+    process.exit(2);
+  }
+  return n;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   let want = 10;
@@ -48,9 +59,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const dirs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
-    if (a === "--runs") want = Number(args[++i]);
-    else if (a === "--pass") need = Number(args[++i]);
+    if (a === "--runs") want = count(a, args[++i]);
+    else if (a === "--pass") need = count(a, args[++i]);
     else dirs.push(a);
+  }
+  if (need > want) {
+    console.error(`--pass ${need} is above --runs ${want}`);
+    process.exit(2);
   }
   const groups = new Map<string, { dir: string; j: Judgement }[]>();
   for (const dir of dirs) {
