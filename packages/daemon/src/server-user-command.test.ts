@@ -188,6 +188,8 @@ const serve = (d: Deployment) =>
       listen: { host: "127.0.0.1", port: 0 },
       trustedProxies: [],
       allowedOrigins: [],
+      // No drain: a test that closes a server does not wait for a load balancer.
+      shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
     },
     version: "0.0.0-test",
     openControl: async () => d.db,
