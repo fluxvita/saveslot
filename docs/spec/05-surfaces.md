@@ -533,7 +533,7 @@ The text is rendered from the `code`, the `reason` and the accompanying fields o
 
 ## 8. Annotations
 
-Each tool has a `title`: the name a host shows a person, which many hosts also pass to the model. Titles are written for both readers—saying in plain words what the tool does rather than giving its identifier, while still reading naturally in a person's tool list. In `tools/list` it is both at the tool's top level and in `annotations.title`: MCP's display order is `title`, then `annotations.title`, then `name`, and some hosts read only the annotations. Like the tool descriptions it is static text for the host, in English in the first version (section 9, "Language"):
+Each tool has a `title`: the name a host shows a person, which many hosts also pass to the model. Titles are written for both readers—saying in plain words what the tool does rather than giving its identifier, while still reading naturally in a person's tool list. In `tools/list` it is both at the tool's top level and in `annotations.title`: MCP's display order is `title`, then `annotations.title`, then `name`, and some hosts read only the annotations. Titles do not say "slot": a person reads them in the host's tool list and confirmations, and the word is left to the descriptions, `instructions` and the CLI. Titles are in the third person ("this user's") and `saveslot_catalog`'s says "(start here)" because they are written for the model: on a host that passes the model only names and titles, the titles alone tell it that these tools hold this user's own records and which tool to start with; a person who reads "this user" in a confirmation reads it as themselves, and it still reads naturally. Like the tool descriptions it is static text for the host, in English in the first version (section 9, "Language"):
 
 | Tool | `title` (the Chinese is the authoritative content) | English |
 |---|---|---|
@@ -545,7 +545,7 @@ Each tool has a `title`: the name a host shows a person, which many hosts also p
 | `saveslot_pending` | 查看等用户决定或确认的事项 | See what is waiting for this user's decision |
 | `saveslot_write` | 记下、更新或更正用户的记录 | Save, update or correct this user's records |
 | `saveslot_resolve` | 按用户的决定处理等他决定的事项 | Apply this user's decision on something waiting for them |
-| `saveslot_schema_draft` | 开始记录新主题或调整已有记录结构 | Start a new topic, or change an existing one's structure |
+| `saveslot_schema_draft` | 开始记录一类新事情，或调整已有记录的结构 | Track a new kind of thing, or restructure an existing one |
 
 Each tool states all three of `readOnlyHint`, `destructiveHint` and `openWorldHint`, the read tools' `destructiveHint: false` too: some hosts require each value to be explicit. Every tool that changes data has `destructiveHint: true`: hosts count any operation that can overwrite, correct or revoke a current value as destructive, and being able to undo it does not change that; the history and reverts saveslot keeps are a separate protection, not expressed through this annotation.
 

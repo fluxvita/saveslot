@@ -533,7 +533,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 ## 8. 注解
 
-每个工具带一个 `title`：宿主展示给人看的名字，不少宿主也会把它交给模型一起读；写法同时面向两类读者，用平常的话说这个工具做什么、不用标识符，在用户看到的工具列表里也读着自然。`tools/list` 里它既在工具顶层，也在 `annotations.title`：MCP 规定的展示顺序是 `title`、`annotations.title`、`name`，有的宿主只读注解。它和工具描述一样是给宿主的静态文本，第一版用英文（第 9 节「语言」）：
+每个工具带一个 `title`：宿主展示给人看的名字，不少宿主也会把它交给模型一起读；写法同时面向两类读者，用平常的话说这个工具做什么、不用标识符，在用户看到的工具列表里也读着自然。`tools/list` 里它既在工具顶层，也在 `annotations.title`：MCP 规定的展示顺序是 `title`、`annotations.title`、`name`，有的宿主只读注解。标题不说 slot：人在宿主的工具列表和确认框里读它，slot 这个叫法留给描述、`instructions` 与 CLI。标题用第三人称（"用户的"）、`saveslot_catalog` 带"从这里开始"，是写给模型的：只把名字和标题交给模型的宿主上，只有标题告诉它这些工具里放的是这位用户自己的记录、该从哪个工具开始；人在确认框里读到"用户"，指的就是他自己，读着也通。它和工具描述一样是给宿主的静态文本，第一版用英文（第 9 节「语言」）：
 
 | 工具 | `title`（中文为内容的权威版本） | 英文 |
 |---|---|---|
@@ -545,7 +545,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `saveslot_pending` | 查看等用户决定或确认的事项 | See what is waiting for this user's decision |
 | `saveslot_write` | 记下、更新或更正用户的记录 | Save, update or correct this user's records |
 | `saveslot_resolve` | 按用户的决定处理等他决定的事项 | Apply this user's decision on something waiting for them |
-| `saveslot_schema_draft` | 开始记录新主题或调整已有记录结构 | Start a new topic, or change an existing one's structure |
+| `saveslot_schema_draft` | 开始记录一类新事情，或调整已有记录的结构 | Track a new kind of thing, or restructure an existing one |
 
 每个工具都显式给出 `readOnlyHint`、`destructiveHint`、`openWorldHint` 三个值，读工具的 `destructiveHint: false` 也写出来：有的宿主要求每个值都显式。会改数据的工具一律标 `destructiveHint: true`：宿主把能覆盖、更正或撤销当前值的操作都算破坏性，能回退本身不改变这一点；saveslot 保留的历史与回退是另一层保护，不靠这个注解表达。
 

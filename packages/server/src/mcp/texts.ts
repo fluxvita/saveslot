@@ -448,7 +448,7 @@ export const RESOLVE = {
 
 /** `idempotency_key` of the write tools (05 §9.1). */
 export const SCHEMA_DRAFT = {
-  title: "Start a new topic, or change an existing one's structure",
+  title: "Track a new kind of thing, or restructure an existing one",
   description: [
     "Create a new slot from a schema document (its tables, their fields and units), or change an existing slot's.",
     // One of the two stated exceptions to "descriptions say what a tool does" (05 §4.3, §9): this tool's
