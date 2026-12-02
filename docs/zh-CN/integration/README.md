@@ -272,7 +272,7 @@ saveslot connect claude-code --name "iMac · Claude Code" --scope -schema
 
 第一条是只读：只去掉 `write` 不够，剩下的 `schema` 还能新建 slot。第二条让 Agent 能读写、不能新建 slot。
 
-**slot 范围**用 `--slots` 限定，之后也不能改。范围外的 slot 对这个凭证和不存在一样。要改权限或范围，吊销后换一个名字重新签发：吊销的连接实例名字仍然占用，历史里同一个名字只指一个调用方。
+**slot 范围**用 `--slots` 限定。范围外的 slot 对这个凭证和不存在一样。范围之后可以改，不换令牌：`saveslot connections slots "<名字>" <slot>,<slot>`（或 `--all`），HTTP 是 `PATCH /v1/connections/{id}`，请求体 `{"slots": [...]}`，只认用户会话；从这个凭证的下一个请求起生效。要改权限，吊销后换一个名字重新签发：吊销的连接实例名字仍然占用，历史里同一个名字只指一个调用方。
 
 **保管令牌**：
 

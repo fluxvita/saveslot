@@ -852,7 +852,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 - **2025-11-25**：随初始化结果返回一次，每个连接各一份，没有更新它的通知。本机模式下每次宿主会话都重新启动 `saveslot mcp`，初始化重新发生，slot 清单随之是新的；过时只会出现在一次长会话的中途。
 - **2026-07-28**：放在 `server/discover` 的结果里。这个调用对客户端是可选的，客户端不调就拿不到 `instructions`，这时只剩工具描述（评测要记下宿主是否调用了它）。结果可缓存：saveslot 把缓存时长设为 5 分钟；客户端到期后是否重取，没有核实，不依赖它。
-- **缓存范围不跨凭证共享**：`instructions` 按凭证生成（scope、slot 范围、slot 名），`server/discover` 的结果必须声明为只对这个凭证有效的缓存范围，不得用 `public` 一类可以跨用户共享的取值。2026-07-28 的可缓存结果带 `ttlMs` 与 `cacheScope`：`server/discover` 的结果给 `ttlMs: 300000`、`cacheScope: "private"`；`tools/list` 同样是 `cacheScope: "private"`。
+- **缓存范围不跨凭证共享**：`instructions` 按凭证生成（scope、slot 范围、slot 名），`server/discover` 的结果必须声明为只对这个凭证有效的缓存范围，不得用 `public` 一类可以跨用户共享的取值。2026-07-28 的可缓存结果带 `ttlMs` 与 `cacheScope`：`server/discover` 的结果给 `ttlMs: 300000`、`cacheScope: "private"`；`tools/list` 同样是 `cacheScope: "private"`。连接实例的 slot 范围被改了（contract 第 12 节）之后，宿主在缓存期内拿到的仍是旧的 `instructions`，其中的 slot 清单可能多出或少了 slot：这段时间以 `saveslot_catalog` 为准，它按每个请求的范围给出；服务器不为范围的变化另发通知。
 - 服务器模式下 `/mcp` 的每个请求都要凭证，不存在不带凭证的匿名版本。
 
 **本机的 stdio 桥**（`saveslot mcp`，[`06-cli.md`](06-cli.md) §3 第 3 步、§4.1）：宿主按 stdio 启动它，它把消息转发到本机 saveslot 服务的 `/mcp`，自己不实现协议。
@@ -982,7 +982,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 |---|---|---|---|
 | `POST /v1/connections` | `connections.issue` | 请求体 `{name, scopes?, slots?}`（`slots` 不给 = 全部 slot，含以后新建的） | 用户会话 |
 | `GET /v1/connections` | `connections.list`（每项带 slot 范围） | `include_revoked`（`true` 时已吊销与已停用的都列出）、`limit`、`cursor` | 用户会话 |
-| `PATCH /v1/connections/{id}` | `connections.update` | 请求体 `{name}` | 用户会话 |
+| `PATCH /v1/connections/{id}` | `connections.update` | 请求体 `{name}`（改名）或 `{slots}`（改 slot 范围：slot 名或 `slot_id` 的数组，或 `"all"`），一次只给一项 | 用户会话 |
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | 用户会话 |
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | —（路径里只收 `sl_…`；给名字报 `invalid_argument`） | 用户会话 |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
@@ -1016,10 +1016,10 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 - **授权页的默认值**：用户最多做选择和一次同意（06-cli 第 1 节的设计要求）。名字预填（取客户端登记的名称）；scope 预选客户端请求的全部 scope（请求没给 scope 时是全部四个：`saveslot.read saveslot.write saveslot.schema saveslot.delete`），CIMD 与动态注册的客户端一样，用户不给的自己去掉；不改就直接点一次"授权"。建 slot 与删除两项照旧标为要多想一下的。表单不让浏览器把上次勾过、填过的内容填回去（`autocomplete="off"`），再次打开或刷新显示的仍是这些默认值。
 - **删除这一项**：客户端请求了 `saveslot.delete` 时，授权页列出、预选它，标签是"删除记录"（中英两种页面语言都写）。持有这项 scope 的应用可以确认删除，不会再问用户一次：这一版里经 HTTP 的 `delete`，MCP 尚未提供 `saveslot_delete`（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。接受它，是因为删除要先预览、再确认，确认后在宽限期内还能撤回。
 - **答复表单一次有效**：表单令牌 10 分钟内有效，用一次就作废，绑在身份提供者的这次登录与这次请求上。令牌过期、已经用过，或不是这次登录、这次请求的：什么都不做，重新显示授权页（400），换一张新表单，提示页面已过期、请再确认一次；勾选与名字是默认值，不沿用那张表单里的（那张表单可能是别人替用户提交的）。令牌缺失或不止一个：报 403 错误页。点了"授权"或"拒绝"之后，表单记为已提交：所点的按钮显示处理中，答复回来之前再点不再提交（否则第二次点击会把用掉的令牌再交一次，浏览器放弃第一次的跳转，客户端收不到授权码）；这个标记 10 秒后撤掉，按钮恢复原样：回调地址是应用自己的 scheme 时，浏览器把跳转交给系统、页面留在原地，再点就得到重新显示的授权页；页面从浏览器历史里恢复时重新加载，换一张新表单。
-  - **第一版授权页不选 slot 范围**：经远程授权得到的连接实例，slot 范围一律是全部（含以后新建的）。要一个只碰某几个 slot 的凭证（典型的是连接器），由用户会话签发静态令牌：`saveslot connect http --profile <名字> --slots …`（06-cli 3.2）。授权页上选范围、客户端声明它要的 slot 是后续（open-questions）。
+  - **第一版授权页不选 slot 范围**：经远程授权得到的连接实例，slot 范围一律是全部（含以后新建的）。要一个只碰某几个 slot 的凭证（典型的是连接器），由用户会话签发静态令牌：`saveslot connect http --profile <名字> --slots …`（06-cli 3.2）；也可以授权之后由用户会话改这个连接实例的范围（`connections.update` 的 `slots`，contract 第 12 节）。授权页上选范围、客户端声明它要的 slot 是后续（open-questions）。
   - slot 范围**不编码进 scope 字符串**：受保护资源元数据照旧只列四个 scope。
 - **已知例外：只有网页界面的宿主**（如 Claude 网页端、ChatGPT）。添加自定义连接器要在宿主的界面里点若干步、手动填地址，saveslot 一侧消不掉。saveslot 能做的是在登录后的页面与 `saveslot connect generic --profile cloud` 里给出要填的地址（`connect` 没有这些宿主的名字）；长期是进入各家的连接器目录，那时才是"添加 + 授权"。
-- **一次授权 = 一个连接实例**：授权完成时登记进日志，名字与 scope 由用户在授权页上定，slot 范围是全部；scope 必须包含 `saveslot.read`。刷新令牌换来的仍是同一个连接实例。step-up 重新授权得到的是一个新的连接实例，原连接实例的 scope 不变（contract 第 12 节）。
+- **一次授权 = 一个连接实例**：授权完成时登记进日志，名字与 scope 由用户在授权页上定，slot 范围是全部（之后用户会话可以改，scope 不能改）；scope 必须包含 `saveslot.read`。刷新令牌换来的仍是同一个连接实例。step-up 重新授权得到的是一个新的连接实例，原连接实例的 scope 不变（contract 第 12 节）。
 - **授权完成**指授权码兑换成功：连接实例在那一刻登记进日志（`principal.registered` 的 `via` 为 `oauth`，`client` 为客户端 ID），不是用户点"授权"的那一刻。授权码没被兑换就没有连接实例，名字也不会被一次没完成的授权占住；点"授权"之后、兑换之前名字被别人占了的，兑换失败（`invalid_grant`）。兑换时再核一遍授权码记下的 scope：含 `saveslot.read`、不超出请求里的 scope（请求没给时不超出默认的四个，即全部）。
 - **授权页、验证页与它们的错误页的响应头**与本地账户的登录页同一套（见下「本地账户的登录页」末条：不加载外部内容、不能被嵌入、不缓存、`Referrer-Policy: same-origin`），只有两处不同：允许页面自带的样式、写在页面里的图片（含标签栏图标，即 SaveSlot 标志），与页面里唯一一段按哈希放行的脚本（`script-src 'sha256-…'; style-src 'unsafe-inline'; img-src data:`，仍不从别处加载任何东西；脚本只做"答复表单一次有效"里点击之后不再提交的那件事）；**授权页的 `form-action` 多列一项——这次请求的回调地址的来源**。同意或拒绝之后服务器把浏览器重定向到回调地址，而浏览器（Chrome）对表单提交之后的重定向同样按 `form-action` 检查，只写 `'self'` 时这次跳转被拦下，客户端永远收不到授权码。回调地址是 `https` 的，同意或拒绝之后服务器不回重定向，而是回一个过渡页：它用 `<meta http-equiv="refresh">` 立即把浏览器带到回调地址，并给不自动跳转的浏览器一个「继续」链接。原因是浏览器对表单提交之后的**每一次**重定向都按提交页的 `form-action` 检查，回调页自己再跳到别的来源（如 `www.cursor.com` 跳到 `cursor.com`、`agent.meta.ai` 跳到 `muse.ai`）时也会被拦下；过渡页的跳转不是表单的导航，不受 `form-action` 限制。过渡页不缓存，不带引用来源（`<meta name="referrer" content="no-referrer">`）。回环 `http` 与自定义 scheme 的回调照旧直接重定向：前者是本机程序，后者交给系统，都不会再跳到别处。列的是已经和客户端登记的回调地址逐字比对过的那个地址的来源，每页按本次请求算：`http` / `https` 的回调写 `scheme://host[:port]`，自定义 scheme 的回调（如 `com.example.app:/callback`）只写 `scheme:`；不把回调地址原样写进响应头。验证页与登录页不跳出本服务，仍只写 `'self'`。带着授权码或错误的那次重定向或过渡页不带引用来源（`Referrer-Policy: no-referrer`，过渡页用同义的 `<meta>`）。
 - **授权码记着同意授权时的那次登录**（身份提供者 `currentUser` 给出的 `session`）。这次登录剩下的时间不到一个授权码的有效期（60 秒）时，授权页不发码，GET 与提交答复都一样：先让人重新登录，登录后回到原来的请求。CLI 的授权码兑换时，由身份提供者从这次登录签发用户会话；其间这次登录已经结束（退出、改口令、过期）或账户已停用，兑换失败（`invalid_grant`），什么都不签发，这次授权作废。授权码与设备码另记着这次登录的平台会话 ID（外部登录才有），兑换时建出的授权原样记下来源（[`02-architecture.md`](02-architecture.md) §5 `oauth_grants`）；这次登录退出时（本地账户在网页上退出，或平台的退出通知），它签发的用户会话一并作废（下面「退出登录」）；网页登录过期不作废它签发的用户会话。

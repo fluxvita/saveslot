@@ -328,7 +328,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
   - 增减式：`--scope +delete`（在默认上加）、`--scope -schema`、`--scope -write`（从默认里去掉；不让 Agent 建 slot 就是 `--scope -schema`，只读就是 `--scope -write,-schema`）；可重复或用逗号连写（`--scope +delete,-schema`）。`+schema` 已在默认里，仍是合法写法。
   - 完整式：`--scope read,write,schema`，列出的就是全部。
   - 名字可以省略 `saveslot.` 前缀。**每个连接实例都必须有 `saveslot.read`**：`-read`、或完整式里不含 `read`，是用法错误（退出码 2），不发请求。
-  - 第一版 scope 签发后不能改，要改就吊销后重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。
+  - scope 签发后不能改，要改就吊销后重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。
 - **签发之前先查的**（任一不行就不签发，退出码 1）：
   - 入口路径（上一条）存在、可执行，并且能原样显示。
   - 将要输出的每一种形式都能原样显示、不落进不可信边界：宿主的命令行、配置片段的每一行（JSON 编码之后，例如路径里的 `"` 会变成带转义的 `\"`）、`http` 的套接字路径。落进边界的输出贴出来不能用，令牌却已经显示了。
@@ -338,7 +338,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
   - 自检失败（用新令牌调 `catalog` 不通）：CLI 立即吊销刚签发的连接实例，不显示令牌，退出码 1，并写明自检报的错误；被吊销的名字仍然占用，提示换一个名字再 connect。
   - 标准输出写不出去（被关闭）：令牌只在这份输出里，CLI 尽力吊销刚签发的连接实例，退出码 1；`--apply` 已经成功时不吊销（令牌在宿主那里）。
   - `--apply` 执行宿主命令失败（非零退出、被信号终止、系统执行不了这个文件、60 秒内没结束）：连接实例保留，打印完整的那条命令（含令牌）让人自己执行，退出码 1；标准错误写明是哪一种。超时时宿主连同它启动的进程一起停掉（它在自己的进程组里）。宿主不经 shell 执行，它自己的输出读出后丢弃，不转给用户（它可能回显收到的参数）。
-- **`--slots` 的写法**：slot 名的逗号列表，不给 = 全部（含以后新建的）。给了的每个都必须存在（否则 `not_found`（`slot`）），不能为空。限定了范围的连接实例只看得到这几个 slot，不能新建 slot，之后别人新建的 slot 也不纳入；范围签发后不能改，要改就吊销后重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。自检的那次 `catalog` 照常做，它只会看到范围内的 slot。
+- **`--slots` 的写法**：slot 名的逗号列表，不给 = 全部（含以后新建的）。给了的每个都必须存在（否则 `not_found`（`slot`）），不能为空。限定了范围的连接实例只看得到这几个 slot，不能新建 slot，之后别人新建的 slot 也不纳入；范围之后可以用 `saveslot connections slots` 改（4.4），不用重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。自检的那次 `catalog` 照常做，它只会看到范围内的 slot。
 - **名字建议写"设备 · 宿主"**，它会出现在历史、事项发起者与读取审计里。
 - **连接器取得凭证**：连接器（定时把外部系统的数据搬进 saveslot 的程序，不是 saveslot 的一部分）用 `saveslot connect http --name "手环 · 连接器" --slots health` 取得一个只碰它负责的 slot 的静态令牌，经 HTTP 写入（[`05-surfaces.md`](05-surfaces.md) 第 13 节）。
 - **完成时的收尾指令**：`connect`（本机模式与服务器模式，打印与 `--apply` 成功时）在结束时为 `saveslot snippet` 认得的每个宿主输出接入收尾指令与 `## saveslot` 文案（3.4），由用户在宿主里发给 Agent，让 Agent 在连通并完成一次 `saveslot_catalog` 读回后直接把文案存入该宿主的长期记忆或规则文件并在回复里说明（`--apply` 执行宿主命令失败时不输出这一段）；`setup` 在汇总末尾为每个已接上或已有的宿主各写一行下一步提示（CLI 原文 `next: saveslot snippet <宿主>`）。`saveslot snippet` 不认的宿主没有这一段：`connect generic`、`connect http` 结束时不写。
@@ -571,6 +571,7 @@ $ saveslot snippet claude-code --lang zh-CN    # 英文是默认，这里按 --l
 | `saveslot connect <宿主>` | `connections.issue` + 一次 `catalog` 自检 | `--name`、`--scope`、`--slots`、`--apply` | 连接实例 ID、scope、slot 范围、令牌（只此一次；`--apply` 成功时不显示）、宿主命令；末尾输出该宿主的接入收尾指令与 `## saveslot` 文案（本机与服务器模式都包括，3.4） | P1（`--slots` P5） |
 | `saveslot connections list` | `connections.list` | — | 名字、ID、scope、slot 范围（"全部"、slot 名列表，或范围里的 slot 都已移除时写明"没有 slot"——不是"全部"）、签发时间、是否已吊销或已停用 | P1（范围一列 P5） |
 | `saveslot connections rename <名字或 ID> <新名字>` | `connections.update` | — | 新旧名字；历史里的 actor 不变，只是显示名变 | P6 |
+| `saveslot connections slots <名字或 ID> <slot>[,<slot>…]`；`saveslot connections slots <名字或 ID> --all` | `connections.update`（`slots`） | `--all`、`--yes` | 先读当前范围（`connections.list`，含已吊销与已停用的），按 ID、再按名字找连接实例（同 `revoke`）；找不到退出 4。slot 名的逗号列表与 `--all` 二选一，都给或都不给是用法错误（退出码 2）。确认屏写明连接实例的名字与 ID、改前与改后的范围，以及新加进来的 slot（"全部"写明含以后新建的）；改后与当前相同：说"没有变化"、不发请求、退出 0；没有终端可问又没给 `--yes`：不执行，退出 8。输出改后的范围；`--json` 给 `Connection`。从这个连接实例的下一个请求起生效，不换令牌 | P6 |
 | `saveslot connections revoke <名字或 ID>` | `connections.revoke` | `--yes` | 吊销时刻；之后该令牌的请求一律拒绝。先在全部连接实例里按 ID 精确匹配，没有才按名字；按名字匹配到不止一个时拒绝（退出码 2）并列出它们的 ID——这是防御性检查：同一用户下连接实例的名字唯一，已吊销、已停用的也占用（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」），所以不会发生 | P1 |
 | `saveslot snippet [<宿主>]` | 无（打印 CLI 自带的文案，不连 saveslot 服务） | `--lang en\|zh-CN` | 写入宿主长期记忆或规则文件的文案、放置位置与接入收尾指令（3.4）；`--json` 输出 `{snippet, host?, prompt?}` | P1（文案初稿；按评测结果在 P6 定稿） |
 
@@ -725,7 +726,7 @@ runs r_01JC… 整行删除：date 只来自这句话
 |---|---|
 | 标准输入是终端，没给 `--yes` | 展示内容后提问 |
 | 标准输入不是终端，没给 `--yes` | 不提问、不执行，退出码 8，提示先用 `saveslot pending show --json` / `saveslot delete preview --json` 取内容与绑定令牌、再带 `--yes` 执行（提示里不打印令牌） |
-| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot delete apply <dc_…>`（`saveslot delete --source … --yes` 拒绝）；`saveslot delete cancel`、`saveslot connections revoke` 只要 `--yes` |
+| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot delete apply <dc_…>`（`saveslot delete --source … --yes` 拒绝）；`saveslot delete cancel`、`saveslot connections revoke`、`saveslot connections slots` 只要 `--yes` |
 
 **非交互式确认允许，理由**：saveslot 不区分确认出自人还是 Agent（[`02-architecture.md`](02-architecture.md) §3），交互式提问也挡不住能操作终端的程序，加一个"我真的确定"之类的额外标志不提供任何保证，只增加步骤。真正的保证是内容绑定：脚本必须先 `saveslot pending show --json` / `saveslot delete preview --json` 拿到令牌，执行的就是交付给它的那一份。CLI 保证不了脚本看了内容，只保证执行的版本与交付的一致、内容变了就不执行。
 
@@ -836,7 +837,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 
 | 操作 | CLI 命令 | 为什么不给连接实例 |
 |---|---|---|
-| `connections.issue` / `update` / `revoke` | `connect`、`connections …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；吊销是人收回权限的唯一手段 |
+| `connections.issue` / `update` / `revoke` | `connect`、`connections …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；能改范围的 Agent 就能把自己扩到全部 slot，范围同样失去意义；吊销与收窄范围是人收回权限的手段 |
 | `slots.remove` | `slot remove` | 移除一个 slot 决定这个租户里有哪些 slot、名额给谁；Agent 建错的空 slot 由用户收拾 |
 | `policy.set` | `policy set` | 策略决定哪些改动不经确认就生效，相当于改确认规则 |
 | `reads.list` | `reads` | 审计的对象正是各个连接实例；被审计方不该能读全部审计 |
