@@ -3,12 +3,13 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
-import type { ListedSlot } from "@fluxvita/saveslot-service";
+import type { ListedSlot, Principal, Scope } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { instructionsFor, SLOT_LIST_MAX, slotList } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
 import { type PromptCaller, promptGet, promptList, WHAT_MAX } from "./prompts.ts";
+import { toolsFor } from "./tools.ts";
 
 /**
  * The tools of this version for the default scopes (read, write, schema), read and write only,
@@ -67,6 +68,31 @@ const MIXED: readonly ListedSlot[] = [
 
 const golden = (file: string) => `./__golden__/${file}`;
 
+/**
+ * The tools a connection is offered for each of the 16 combinations of scopes. `saveslot_delete`
+ * is not offered in this version, but `instructions` already has its paragraph, so it is counted
+ * whenever `saveslot.delete` is in the combination: the limits hold for the longest text.
+ */
+const SCOPES: readonly Scope[] = [
+  "saveslot.read",
+  "saveslot.write",
+  "saveslot.schema",
+  "saveslot.delete",
+];
+const scopeCombinations = (): { label: string; listed: ReadonlySet<ToolName> }[] =>
+  Array.from({ length: 1 << SCOPES.length }, (_, mask) => {
+    const scopes = SCOPES.filter((_, i) => (mask & (1 << i)) !== 0);
+    const principal: Principal = {
+      kind: "connection",
+      actor: `ci_${"0".repeat(26)}`,
+      scopes,
+      visibility: { kind: "all" },
+    };
+    const listed = new Set<ToolName>(toolsFor(principal).map((t) => t.name));
+    if (scopes.includes("saveslot.delete")) listed.add("saveslot_delete");
+    return { label: scopes.join("+") || "none", listed };
+  });
+
 describe("instructions: the text of each kind of credential (golden)", () => {
   it.each([
     ["default scopes, two slots", "instructions-default.txt", "default", TWO, false],
@@ -111,7 +137,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     await expect(list).toMatchFileSnapshot(golden("instructions-slot-list-cut.txt"));
   });
 
-  it("at most 4,096 characters with every tool and a full slot list (05 §4.3, §9)", () => {
+  it("at most 4,096 characters under every combination of scopes with a full slot list (05 §4.3, §9)", () => {
     const many = Array.from({ length: 120 }, (_, k) => ({
       name: `slot_${String(k).padStart(3, "0")}`,
       tables: k % 3,
@@ -128,29 +154,42 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     expect(Array.from(shortList).length).toBeGreaterThan(SLOT_LIST_MAX - 20);
     // Every combination is measured before any is judged, so a failure names each one over the
     // limit; the two-letter names reach the longest text (the lines are cut whole at the cap).
-    const over: { slots: string; scoped: boolean; points: number; units: number }[] = [];
-    for (const [label, slots] of [
-      ["many", many],
-      ["short", short],
-    ] as const) {
-      for (const scoped of [false, true]) {
-        const text = instructionsFor(tools("every"), slots, { scoped });
-        const points = Array.from(text).length;
-        if (points > 4096 || text.length > 4096)
-          over.push({ slots: label, scoped, points, units: text.length });
+    const over: {
+      scopes: string;
+      slots: string;
+      scoped: boolean;
+      points: number;
+      units: number;
+    }[] = [];
+    for (const { label: scopes, listed } of scopeCombinations()) {
+      for (const [label, slots] of [
+        ["many", many],
+        ["short", short],
+      ] as const) {
+        for (const scoped of [false, true]) {
+          const text = instructionsFor(listed, slots, { scoped });
+          const points = Array.from(text).length;
+          if (points > 4096 || text.length > 4096)
+            over.push({ scopes, slots: label, scoped, points, units: text.length });
+        }
       }
     }
     expect(over).toEqual([]);
   });
 
-  it("first 512 characters hold the full overview and when-to-read paragraphs (05 §4.3, §9)", () => {
-    const text = instructionsFor(tools("every"), TWO, { scoped: false });
-    const lines = text.split("\n");
-    // Check what the two lines are, not only where they sit, so an inserted or reordered line fails.
-    expect(lines[0]).toMatch(/^saveslot is this user's long-term record:/);
-    expect(lines[1]).toMatch(/^When to read:/);
-    const opening = lines.slice(0, 2).join("\n");
-    expect(opening.length).toBeLessThanOrEqual(512);
+  it("first 512 characters hold the full overview and when-to-read paragraphs under every combination of scopes (05 §4.3, §9)", () => {
+    for (const { label, listed } of scopeCombinations()) {
+      for (const scoped of [false, true]) {
+        const lines = instructionsFor(listed, TWO, { scoped }).split("\n");
+        const at = `${label} scoped=${String(scoped)}`;
+        // What the two lines are, not only where they sit, so an inserted or reordered line fails.
+        expect(lines[0], at).toMatch(/^saveslot is this user's long-term record:/);
+        expect(lines[1], at).toMatch(/^When to read:/);
+        const opening = lines.slice(0, 2).join("\n");
+        expect(Array.from(opening).length, at).toBeLessThanOrEqual(512);
+        expect(opening.length, at).toBeLessThanOrEqual(512);
+      }
+    }
   });
 
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {

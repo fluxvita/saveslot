@@ -596,7 +596,7 @@ health: 2 tables
 ledger: 2 tables
 ```
 
-The first 512 characters are what saveslot is and when to read, standing on their own; the paragraphs on when to write, creating a slot, changing a slot's structure and confirming come after them, by scope. The whole text (with the slot list) is at most 4,096 characters, checked by a test with the fullest combination of scopes. "Answer from what you find" is written only here, and the description of `saveslot_query` does not repeat it.
+The self-contained opening (the first two paragraphs: what saveslot is and when to read; 4.3 rule 7) stays within 512 characters under every combination of scopes; the paragraphs on when to write, creating a slot, changing a slot's structure and confirming come after them, by scope. The full `instructions` (slot list included) stays within 4,096 characters under every combination of scopes; this counts every paragraph written in this section, including the [with saveslot.delete] one that does not appear in this version yet, and the cap on the slot list (item 3 below) is set by that longest combination. Tests check both, over every combination of scopes and both slot ranges. "Answer from what you find" is written only here, and the description of `saveslot_query` does not repeat it.
 
 **The slot list** (the last paragraph):
 
