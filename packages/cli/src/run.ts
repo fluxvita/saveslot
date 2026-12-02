@@ -807,9 +807,10 @@ async function slotRemoveCommand(
 
 /**
  * `saveslot policy set <slot> --allow <class> --deny <class>` (06 §4; 04-contract §17 `policy.set`):
- * the slot found by name or ID among the slots there are, the set after the change worked out from
- * the policy as it is, the changes shown and confirmed, then sent by the slot's ID (as `slot
- * remove`: a name can be used again by another slot). No change: said, nothing sent, exit 0.
+ * the slot found among the slots there are, by name first, by ID only when no slot has that name;
+ * the set after the change worked out from the policy as it is, the changes shown with the slot's
+ * name and ID and confirmed, then sent by the slot's name, as `policy.set` takes only a name. No
+ * change: said, nothing sent, exit 0.
  */
 async function policySetCommand(
   o: Options,
@@ -828,8 +829,9 @@ async function policySetCommand(
   if (allow.some((c) => deny.includes(c))) throw new UsageError(TEXTS.policySetBoth);
   const c = await client();
   const all = await allSlots(c);
-  // By ID first; by name only when no ID is it (names are unique among the slots there are).
-  const found = all.find((x) => x.slot_id === which) ?? all.find((x) => x.slot === which);
+  // By name first, as `policy.set` resolves it: a name can look like another slot's ID. By ID only
+  // when no slot has that name (names are unique among the slots there are).
+  const found = all.find((x) => x.slot === which) ?? all.find((x) => x.slot_id === which);
   if (found === undefined) throw new Failed(TEXTS.slotNotFound, 4);
   const current = await c.slots.policy({ slot: found.slot });
   const now = new Set<string>(current.auto_apply);
@@ -855,7 +857,7 @@ async function policySetCommand(
     const answer = await io.ask(prompt);
     if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
   }
-  const r = await c.slots.setPolicy({ slot: found.slot_id, auto_apply: next });
+  const r = await c.slots.setPolicy({ slot: found.slot, auto_apply: next });
   return { json: r, lines: policyShown(r) };
 }
 

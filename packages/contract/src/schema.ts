@@ -56,11 +56,11 @@ export interface PolicyGetParams {
 }
 
 /**
- * 04-contract-types §8.2 `PolicySetParams`: the slot by name or ID, and `auto_apply` the whole set
+ * 04-contract-types §8.2 `PolicySetParams`: the slot by name only, and `auto_apply` the whole set
  * after the change (not a delta). The other policy keys are not changed in this version.
  */
 export interface PolicySetParams {
-  slot: SlotName | SlotId;
+  slot: SlotName;
   auto_apply: SlotPolicy["auto_apply"];
 }
 

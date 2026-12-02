@@ -360,7 +360,8 @@ describe("administration", () => {
     });
   });
 
-  it("slots.setPolicy: PUT on the slot's policy route, the slot in the path, no idempotency key", async () => {
+  it("slots.setPolicy: PUT on the slot's policy route, the slot's name in the path, no idempotency key", async () => {
+    // A name can look like a slot ID; it goes in the path as it is.
     const SL = `sl_${"4".repeat(16)}`;
     expect(
       req(await sent(() => client.slots.setPolicy({ slot: SL, auto_apply: ["add_table"] }))),

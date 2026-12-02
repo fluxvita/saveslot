@@ -172,7 +172,7 @@ export interface Client {
     policy(p: PolicyGetParams): Promise<SlotPolicy>;
     /**
      * Changes a slot's `auto_apply`, the whole set after the change (04-contract §17 `policy.set`):
-     * a user session only. The slot by name or ID.
+     * a user session only. The slot by name only.
      */
     setPolicy(p: PolicySetParams): Promise<SlotPolicy>;
   };
