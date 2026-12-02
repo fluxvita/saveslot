@@ -1923,7 +1923,7 @@ interface ConnectionsIssueParams {
   /** Recommended form: "device · agent". Unique under the same user; a duplicate reports invalid_argument (duplicate_name, param: "name"); compared code point by code point on the stored string, without case folding; the name of a revoked or disabled connection is still occupied (in the history one name refers to only one principal). */
   name: string;
   /** Must include saveslot.read. Default ["saveslot.read", "saveslot.write", "saveslot.schema"]: can read and write and can create slots, cannot delete; `saveslot.delete` must always be given explicitly.
-   *  When an OAuth authorization request has no requested scope, ["saveslot.read", "saveslot.write"] is given (04-contract section 12). */
+   *  When an OAuth authorization request has no requested scope, all four are offered, all preselected (04-contract section 12). */
   scopes?: Scope[];
   /** Slot scope: an array of slot names or slot_ids. Not given = all (including ones created later). When given: each must exist (otherwise not_found / slot), and it must not be an empty array (invalid_argument / empty_slots).
    *  It cannot be changed after issuing. */

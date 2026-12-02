@@ -719,8 +719,8 @@ For the shape of the error object, the fields each error code carries, and which
 
 - **Default values of scope**:
   - When `connections.issue` (including `saveslot setup` and `saveslot connect` on the local machine) is given no scope, the default is `saveslot.read saveslot.write saveslot.schema`: it can read and write and can create slots, but cannot delete.
-  - When an OAuth authorization request requests no scope, `saveslot.read saveslot.write` is given; `saveslot.schema` can be added on the authorization page.
-  - `saveslot.delete` is always added explicitly.
+  - When an OAuth authorization request requests no scope, all four scopes are offered (`saveslot.read saveslot.write saveslot.schema saveslot.delete`), all preselected on the authorization page, and the user unticks what they will not give; `saveslot.delete` takes effect only once deletion is available ([`05-surfaces.md`](05-surfaces.md) section 15).
+  - On `connections.issue`, `saveslot.delete` is always added explicitly.
 
 - **Every connection must have `saveslot.read`**: a write has to read first (`ver`, `sv`, the item detail), and a connection without read permission cannot get through any flow. Issuing without `saveslot.read` reports `invalid_argument` (`missing_read_scope`). A read-only connection is one that has only `saveslot.read`.
 - **Authorization = scope × slot range**: the slot range is "all" or "a list of slots", fixed at issue (`slots` of `connections.issue`; when not given, all). The same set of scopes applies equally to every slot in the range; for "A writable, B read-only", issue two connections. A slot is the smallest unit of a credential's authorization range; table-level and field-level data permissions are later (open-questions "Table-level and field-level data permissions"). A user session's range is always all.

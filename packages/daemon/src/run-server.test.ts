@@ -1338,6 +1338,88 @@ describe("runServer: remote MCP, end to end", () => {
     },
     T,
   );
+
+  it(
+    "a host that asks for no scope: all four ticked, and the connection it gets can make slots",
+    async () => {
+      // As ChatGPT starts its authorization: no `scope` parameter (05 §15 «授权页的默认值»).
+      const asm = (await (
+        await fetch(`${base}/.well-known/oauth-authorization-server`)
+      ).json()) as { authorization_endpoint: string; token_endpoint: string };
+      const q = new URLSearchParams({
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT,
+        response_type: "code",
+        code_challenge: CHALLENGE,
+        code_challenge_method: "S256",
+        resource: `${PUBLIC}/mcp`,
+        state: "st-none",
+      }).toString();
+      const pageUrl = `${local(asm.authorization_endpoint)}?${q}`;
+      const out = await fetch(pageUrl, { redirect: "manual" });
+      const loginAt = new URL(out.headers.get("location") as string, base);
+      const form = await fetch(`${base}${loginAt.pathname}${loginAt.search}`);
+      const formToken = /name="form_token" value="([^"]+)"/.exec(await form.text())?.[1] as string;
+      const formCookie = (form.headers.get("set-cookie") ?? "").split(";")[0] as string;
+      const login = await fetch(`${base}/account/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { ...FORM, cookie: formCookie },
+        body: new URLSearchParams({
+          form_token: formToken,
+          return_to: loginAt.searchParams.get("return_to") as string,
+          name: "robin",
+          password: "correct horse battery",
+        }).toString(),
+      });
+      expect(login.status).toBe(303);
+      const cookie = login.headers
+        .getSetCookie()
+        .find((x) => x.startsWith("saveslot_login="))
+        ?.split(";")[0] as string;
+
+      // The page ticks all four; the answer gives what it ticked, as a user who changes nothing.
+      const page = await (await fetch(pageUrl, { headers: { cookie } })).text();
+      const ticked = [...page.matchAll(/name="scope" value="([^"]+)" checked/g)].map((m) => m[1]);
+      expect(ticked).toEqual(["saveslot.write", "saveslot.schema", "saveslot.delete"]);
+      const consentToken = /name="form_token" value="([^"]+)"/.exec(page)?.[1] as string;
+      const answer = await fetch(pageUrl, {
+        method: "POST",
+        redirect: "manual",
+        headers: { ...FORM, cookie },
+        body: new URLSearchParams([
+          ["form_token", consentToken],
+          ["decision", "allow"],
+          ["name", "Phone · Example Host"],
+          ["scope", "saveslot.read"],
+          ...ticked.map((x): [string, string] => ["scope", x as string]),
+        ]).toString(),
+      });
+      const back = await wayBack(answer);
+      expect(back.searchParams.get("state")).toBe("st-none");
+      const t = await fetch(local(asm.token_endpoint), {
+        method: "POST",
+        headers: FORM,
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: back.searchParams.get("code") as string,
+          code_verifier: VERIFIER,
+          client_id: CLIENT_ID,
+          redirect_uri: REDIRECT,
+          resource: `${PUBLIC}/mcp`,
+        }).toString(),
+      });
+      expect(t.status).toBe(200);
+      const body = (await t.json()) as { access_token: string; scope: string };
+      expect(body.scope).toBe("saveslot.read saveslot.write saveslot.schema saveslot.delete");
+      await result(await initialize(body.access_token));
+      const tools = (await result(await rpc(body.access_token, "tools/list", {})))["tools"] as {
+        name: string;
+      }[];
+      expect(tools.map((x) => x.name)).toContain("saveslot_schema_draft");
+    },
+    T,
+  );
 });
 
 // A connection instance an OAuth host was authorized for, revoked by its user through /v1
