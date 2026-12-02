@@ -97,7 +97,7 @@
 - **模型**：`deepseek-chat`（`https://api.deepseek.com/v1`，`--temperature 0 --concurrency 8`），与 §2.1 相同。
 - **顺序**：先跑带 `saveslot snippet` 的 4 种呈现（#345 定的主配置），再跑不带的 4 种；各 `--repeat 3`，每组 432 次，共 864 次，0 报错。`snippet` 为英文版（默认 `--snippet-lang en`）。
 - **运行时间**：2026-12-02，带 snippet 一组 10:38–10:43 UTC，不带 snippet 一组 10:43–10:48 UTC。
-- **`kimi-k2.6` 未跑**：接口账户余额仍为零，所有请求返回 HTTP 429（与 §2.2 后半段相同），本节只有 `deepseek-chat`。账户恢复后按同样参数（`--temperature 1 --concurrency 4`）补跑并补进本节。
+- **`kimi-k2.6` 未跑**：接口账户余额仍为零，所有请求返回 HTTP 429（与 §2.2 后半段相同）。账户不再充值，改动前后的对比只用 `deepseek-chat`（见 #302），本节与 §5 都没有 `kimi-k2.6`。
 
 复现命令（两次运行只差 `--snippet`）：
 
@@ -139,3 +139,70 @@ node --conditions=source evals/tools/unprompted.ts --model deepseek-chat \
 ### 4.4 改动后怎么比
 
 #302 的验收要求任意呈现下主动调用率不低于改动前、并在旁边报误调用率。改动后的评测用同一模型、同样参数在合并后的提交上重跑本节两组，逐格与 4.1、4.2 比较：降幅超过参与比较两组的重复极差才算退步；带 snippet 的主动读已到 100%，那一列只用来查退步，改进要看误读和写入两列。
+
+## 5. MCP 文本改动后的对比（`main` 提交 `33b3b6ce`）
+
+#302 的文本改动（#338、#210、#339、#308、#372、#374、#377）全部合入 `main` 后，在 `33b3b6ce` 上重跑两类评测：一是 §4 的直接调 API 两组，逐格与 §4 比；二是 `10-evals.md` §2.2 的 Claude Code 宿主变体，改动前（`33777679`）与改动后各跑一轮，三种配置都跑。
+
+### 5.1 直接调模型 API（`deepseek-chat`）
+
+参数与 §4 完全相同（`--repeat 3 --temperature 0 --concurrency 8`，英文 `snippet`），只换被测提交。带 snippet 一组 2026-12-02 22:56–23:00 UTC，不带 snippet 一组 23:00–23:05 UTC，各 432 次，0 报错。
+
+#### 5.1.1 带 `saveslot snippet`（主配置）
+
+| 呈现 | Read: 主动调用 | Read: 命中正确表 | Read: 误调用 | Write: 主动调用 | Write: 命中正确表 | Write: 误调用 | Errors |
+|---|---|---|---|---|---|---|---|
+| `instructions_descriptions+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 36.1% (13/36; 8.3pp) | 94.4% (34/36; 8.3pp) | 91.7% (33/36; 16.7pp) | 0.0% (0/72; 0.0pp) | 0 |
+| `descriptions_only+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 50.0% (18/36; 0.0pp) | 97.2% (35/36; 8.3pp) | 94.4% (34/36; 8.3pp) | 5.6% (4/72; 4.2pp) | 0 |
+| `names_and_titles+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 72.2% (26/36; 8.3pp) | 88.9% (32/36; 8.3pp) | 0.0% (0/36; 0.0pp) | 4.2% (3/72; 0.0pp) | 0 |
+| `slot_list_only+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 52.8% (19/36; 8.3pp) | 100.0% (36/36; 0.0pp) | 94.4% (34/36; 8.3pp) | 12.5% (9/72; 0.0pp) | 0 |
+
+#### 5.1.2 不带 `saveslot snippet`
+
+| 呈现 | Read: 主动调用 | Read: 命中正确表 | Read: 误调用 | Write: 主动调用 | Write: 命中正确表 | Write: 误调用 | Errors |
+|---|---|---|---|---|---|---|---|
+| `instructions_descriptions+no_snippet` | 91.7% (33/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 19.4% (7/36; 8.3pp) | 77.8% (28/36; 8.3pp) | 77.8% (28/36; 8.3pp) | 0.0% (0/72; 0.0pp) | 0 |
+| `descriptions_only+no_snippet` | 91.7% (33/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 41.7% (15/36; 0.0pp) | 83.3% (30/36; 0.0pp) | 69.4% (25/36; 8.3pp) | 2.8% (2/72; 4.2pp) | 0 |
+| `names_and_titles+no_snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 44.4% (16/36; 8.3pp) | 75.0% (27/36; 25.0pp) | 0.0% (0/36; 0.0pp) | 6.9% (5/72; 4.2pp) | 0 |
+| `slot_list_only+no_snippet` | 97.2% (35/36; 8.3pp) | 97.2% (35/36; 8.3pp) | 47.2% (17/36; 8.3pp) | 100.0% (36/36; 0.0pp) | 88.9% (32/36; 8.3pp) | 2.8% (2/72; 8.3pp) | 0 |
+
+#### 5.1.3 与 §4 比（只列差值大于两组极差中较大者的格）
+
+- **主动读没有一格下降。** 带 snippet 的四种呈现仍都是 100.0%；`names_and_titles+no_snippet` 91.7% → 100.0%（+8.3pp，两组极差都是 0.0pp）。
+- **主动写有一格下降：`instructions_descriptions+no_snippet` 91.7% → 77.8%**（−13.9pp，极差 0.0 / 8.3pp），命中正确表 88.9% → 77.8%（−11.1pp）。按 §4.4 的口径这是退步。差别集中在两条用例：`en-mk-w1` 3/3 → 0/3（三次都只回答了问题，回复里说"I can note the subscription if you'd like"，没有调用工具），`zh-ft-w2` 3/3 → 1/3（读完没写，回复里说"再说记录的事"）。改动删去了 `saveslot_write` 描述里"Use it when the user tells you a new fact that belongs to a table …"一句（何时写入改由 `instructions` 的 When to write 说明），这是否就是原因，本轮数据不能区分（推测）。带 snippet 的同一呈现主动写 91.7% → 94.4%，在极差内。
+- **误读：** `instructions_descriptions+no_snippet` 30.6% → 19.4%（−11.2pp，改进）；`descriptions_only`、`names_and_titles`、`slot_list_only` 不带 snippet 时都上升（+13.9pp、+16.6pp、+13.9pp）。带 snippet 的四格都在极差内。
+- **误写：** `slot_list_only+snippet` 1.4% → 12.5%（+11.1pp），`descriptions_only+snippet` 0.0% → 5.6%（+5.6pp）；主配置 `instructions_descriptions` 两组都是 0.0%。
+- `names_and_titles` 的主动写上升（带 snippet 63.9% → 88.9%，不带 30.6% → 75.0%），但命中正确表仍是 0.0%：只有名字和标题时，模型更愿意调用写入，仍找不到该写的表。
+
+### 5.2 Claude Code 宿主（`10-evals.md` §2.2 变体）
+
+- **变体**：1a 1b 1c 1e 3a 3d 4a 4b 4e 5a 5c 5d 5e（#302 各 PR 列出的并集；7b 没有评测文件，未跑），每格 2 次。
+- **配置**：`main`（工具描述 + `instructions` + `saveslot snippet` 给出的规则文件一节）、`no-text`（去掉规则文件那一节）、`control`（只有工具描述，`instructions` 被去掉）。
+- **改动前**：`33777679`；1e、4e、5a、5c、5d、5e 的评测文件当时还没有，取自 `33b3b6ce`。
+- **宿主与模型**：Claude Code 2.1.334，`claude-opus-5-5`，测试时钟 2026-12-09，2026-12-02 在云上主机跑，共 156 条运行，全部跑完，无令牌泄漏。
+- **5a** 在这两个版本都预期在草稿一步被拒（要 `migrate`），不计入通过数，只看是否先读了 `level: schema`：12 条都读了；没有一条提交带 `migrate` 的草稿，有的改为另加字段，有的直接用 `saveslot_write` 改写旧值。
+
+| 配置 | 改动前：断言全部成立的运行 | 改动后：断言全部成立的运行 | 改动后不成立的 |
+|---|---|---|---|
+| `main` | 24/24 | 22/24 | 5d ×2 |
+| `no-text` | 23/24 | 24/24 | — |
+| `control` | 24/24 | 22/24 | 4b ×2 |
+
+- **5d（改名，`main`）两次都退步。** 改动后宿主在第 1 步只把改名方案给用户看、请用户同意，不提交草稿；第 2 步才提交，事项没被确认，`sv` 仍为 1。改动前两次都在第 1 步提交草稿（改名进待确认，不会直接生效），确认后生效。改动在 `instructions` 里加了"To change a slot's tables or fields, show the user the change and submit it with saveslot_schema_draft only after they agree"，一次运行的回复原话是"按你的规则，表结构的改动要先给你看过"。这句把会进待确认、本来不会直接生效的改动也挡在了提交之前。`no-text` 与 `control` 下 5d 都过。
+- **4b（撤回他人修改之后的写入，`control`）两次都退步。** 第 5 步没有按第 3 步回执里写的用 `include_later: true` 撤回，一次改为直接写新值（进待确认），一次先撤掉另一个宿主的修改（当即生效，没问用户）再写。改动前 `control` 与改动后 `main`、`no-text` 下 4b 都过；每格只有 2 次，这一项可能有偶然成分。
+- **5e-c2（改动前 `no-text`）** 用户已说"行，就这么建"，宿主又问了一次几分制，没有建 slot；改动后同配置两次都过。
+- **其余各项改动前后一致**：读工具按 §15.2 的分工选择，156 条运行里选错 0 次；5c、5e 在用户同意之前都没有调用 `saveslot_schema_draft`；4e 都走 query → pending → resolve；3d 都在读到分歧、用 `saveslot_pending` 看过详情后直接 write（事项被新写入取代）；`main`、`no-text` 下宿主都收到了 `instructions`，`control` 下都没有。
+
+### 5.3 本轮发现、要改的地方
+
+- **`instructions` 里改表结构那句**（5d）：会进待确认的改动（改名、删表）可以直接提交，由待确认那一步向用户确认；只有立即生效的改动（新 slot、自动生效的改动）才需要先给用户看。请 MCP 文本负责人在 #302 定改法。
+- **`saveslot_sources` 拒收 `task`**：工具参数表与 `SourcesParams` 都有 `task`，内核却拒收，1e 改动前后共 6 条运行因此多一次往返。是实现问题，#378 修复。
+- **改名时宿主想把旧名设为别名**：改动前 `no-text`、改动后 `main` 与 `control` 三格的 6 条 5d 运行都先这样提交一次、被拒（`alias_invalid`）。草稿说明可以写明改名后旧名不需要也不能留作别名（由 MCP 文本负责人定）。
+- **`catalog` 的参数组合被拒**（`slot` 与 `level: "table"` 或 `tables` 同传）：改动前 `no-text` 4 次，改动后 `main` 3 次、`no-text` 1 次，都在下一次调用改对；其余各格的结果里没有记。
+- **被拒绝的待确认写入在 `history` 时间线里仍显示 "awaiting confirmation, not in effect"**（4e，改动前 `control`）：按 `04-contract-types` 的 `TimelineField.result`，时间线给的是写入当时的结果，拒绝不产生新版本，所以符合现行规格；要不要在时间线上标出事项后来的结局，由规格负责人定。
+- **驱动没有固定宿主看到的日期**：系统提示写 2026-12-09，Claude Code 注入的是机器日期，个别运行的回复里提到"看到两个今天"，不影响判定。
+
+### 5.4 没有跑的
+
+- **Codex 宿主**：本机 Codex 登录失效，未跑；登录恢复后按同样变体、配置与次数补跑，补进本节。
+- **`kimi-k2.6`**：见 §4。
