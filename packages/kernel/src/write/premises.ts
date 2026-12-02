@@ -292,6 +292,11 @@ export async function reasonOf(
   const intents = new Set(r.rows.map((x) => x.intent));
   if (intents.has("revoke")) return "revoke";
   if (intents.has("deletion") || intents.has("deletion_cancelled")) return "deleted";
+  // A deletion confirmation or a cancellation that only closed cells opened none at `since`: it
+  // is a version all the same (store/version-ops.ts), and the reason is still the deletion.
+  const kind = await tx.query<{ type: string }>("SELECT type FROM events WHERE seq = $1", [since]);
+  const type = kind.rows[0]?.type;
+  if (type === "deletion.confirmed" || type === "deletion.cancelled") return "deleted";
   if (t.time.type !== "state") return intents.has("correct") ? "correct" : "update";
   if (intents.has("correct")) return "correct";
   // A state table: what changed before the entry time of that operation is retroactive; only
