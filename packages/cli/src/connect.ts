@@ -402,11 +402,11 @@ export function remoteAddCommand(host: Host, url: string): string[] | undefined 
 
 /**
  * The host's own CLI command that opens SaveSlot's OAuth authorization page in the browser right
- * after the remote server is added; undefined when the host has no standalone login subcommand.
+ * after the remote server is added; undefined when the host has no standalone login subcommand or
+ * when its add command already detects OAuth and starts authorization itself (e.g. `codex mcp add`).
  */
 export function remoteLoginCommand(host: Host): string[] | undefined {
   if (host === "claude-code") return [HOST_INFO[host].exe as string, "mcp", "login", "saveslot"];
-  if (host === "codex") return [HOST_INFO[host].exe as string, "mcp", "login", "saveslot"];
   if (host === "opencode") return ["opencode", "mcp", "auth", "saveslot"];
   return undefined;
 }
