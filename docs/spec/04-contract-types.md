@@ -1964,8 +1964,12 @@ type ConnectionsUpdateParams =
   | { id: ConnectionId; name: string }   // rename. A revoked or disabled connection can also be renamed (the uniqueness check still applies); renaming to the current name records no event and returns the current result
   | { id: ConnectionId; slots: SlotName[] | "all" };
     // change the slot range: "all" = all (including ones created later); an array is validated as in ConnectionsIssueParams.slots (exists and visible, deduplicated, not empty).
-    // A revoked or disabled connection reports invalid_argument / connection_inactive (param: "id"). The scope does not change.
-    // Changing to the current range records no event and returns the current result (compared after sorting by ID ascending and deduplicating; if the range holds a removed slot, compared ID by ID as stored).
+    // The scope does not change.
+    // Order of judgement: the connection does not exist → not_found; revoked or disabled → invalid_argument / connection_inactive (param: "id");
+    //   an empty array → invalid_argument / empty_slots; a slot in the list that does not exist or is not visible → not_found / slot;
+    //   the same as the current range → no event is recorded and the current result is returned.
+    // "The same": first remove the removed slots from the stored range, then compare with the new list after sorting by ID ascending and deduplicating; both being all also counts as the same.
+    //   This is the range that connections.list lists, so the CLI reaches the same conclusion by comparing against it.
     // Takes effect from this connection's next request (04-contract section 12).
 interface ConnectionsRevokeParams { id: ConnectionId }
 type ConnectionsUpdateResult = Connection;
@@ -2250,7 +2254,7 @@ The accompanying fields of each error code:
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions; re-read from the first page) | `deletion?: ItemId` (the `dc_` that has already been executed) |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions; re-read from the first page) | `deletion?: ItemId` (the `dc_` that has already been executed) |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is earlier than a deletion confirmation or cancellation that gave its target a new `ver`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
