@@ -20,6 +20,7 @@ import { serverCommand, stopSignal } from "./server-commands.ts";
 import { SERVER_LOCK } from "./server-lock.ts";
 import type { ServerRestoreIO } from "./server-restore-command.ts";
 import { testRoot } from "./test-root.fixture.ts";
+import { TEXTS } from "./texts.ts";
 
 /** A store the test backend opens: the control database of these tests. */
 type TenantStore = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
@@ -229,7 +230,9 @@ describe("saveslot server init: a control database of an older format (06-cli §
         expect(got.rows[0]?.got).toBe(true);
         const r = await server(["init"], { env: env(keyFile), openControl: db.open });
         expect(r.code).toBe(5);
-        expect(r.err).toContain("upgraded only while no saveslot server runs on it");
+        expect(r.err).toContain(
+          "upgraded only by a process that has the server lock alone, and this one did not",
+        );
         expect(await formatOf(db.store)).toBe("1");
         await holder.write((tx) =>
           tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
@@ -322,6 +325,22 @@ describe("saveslot server init: the identity provider's tables", () => {
     expect(r.code).toBe(5);
     expect(r.err).toContain("SAVESLOT_IDENTITY_LOGIN_URL is not set");
     expect(r.err).toContain("SAVESLOT_IDENTITY_KEYS_FILE is not set");
+  });
+});
+
+describe("saveslot server start: refused with the lock had only shared", () => {
+  it("each refusal names both causes, a server running and another start at the same moment, and what to do for each", () => {
+    for (const text of [
+      TEXTS.server.controlUpgradeNeedsAlone,
+      TEXTS.server.configNotRecorded,
+      TEXTS.server.configDiffers([{ item: "allowed_origins" }]),
+    ]) {
+      expect(text).toContain("another saveslot server runs on this control database");
+      expect(text).toContain("another saveslot server start was starting at the same moment");
+      expect(text).toContain("With no other server running, try again");
+      expect(text).toContain("with other servers running");
+      expect(text).toContain("Nothing was changed");
+    }
   });
 });
 
