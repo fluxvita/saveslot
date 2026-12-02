@@ -190,8 +190,9 @@ describe("MCP's own", () => {
     for (const t of tools) {
       expect(t.annotations).toMatchObject({
         readOnlyHint: !writes.includes(t.name),
+        destructiveHint: writes.includes(t.name),
         openWorldHint: false,
-        ...(writes.includes(t.name) ? { destructiveHint: false, idempotentHint: true } : {}),
+        ...(writes.includes(t.name) ? { idempotentHint: true } : {}),
       });
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
       for (const absent of ["saveslot_delete"]) {

@@ -55,9 +55,10 @@ export interface Tool {
   readonly withheld: Readonly<Record<string, string>>;
   /** A field inside the arguments MCP does not expose (05 §2), as the path to it, if one is there. */
   readonly refuse?: (args: Readonly<Record<string, unknown>>) => string | undefined;
+  /** Every hint stated, the read tools' `destructiveHint: false` too: some hosts require each one (05 §8). */
   readonly annotations: {
     readonly readOnlyHint: boolean;
-    readonly destructiveHint?: boolean;
+    readonly destructiveHint: boolean;
     readonly idempotentHint?: boolean;
     readonly openWorldHint: false;
   };
@@ -197,7 +198,7 @@ export const TOOLS: readonly Tool[] = [
     withheld: {
       draft: "reading a draft comes with changing a slot's schema (07-scope-v1 P4)",
     },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [{}, { level: "list", limit: 10 }, { level: "table", tables: ["ledger.expenses"] }],
   },
   {
@@ -253,7 +254,7 @@ export const TOOLS: readonly Tool[] = [
       task,
     },
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       { table: "ledger.expenses" },
       {
@@ -288,7 +289,7 @@ export const TOOLS: readonly Tool[] = [
       cursor:
         "no next page over MCP: the text says there are more rows, to narrow or aggregate (05 §3)",
     },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       { sql: "SELECT count(*) AS n FROM expenses" },
       {
@@ -359,7 +360,7 @@ export const TOOLS: readonly Tool[] = [
     // operation refuses a mode with the wrong ones (`mode_mismatch`) or without its own
     // (`missing`): not a top-level `oneOf` by mode, which a host that clamps the arguments to the
     // schema reads as closed branches and strips every other argument against (05 §2).
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       { table: "ledger.expenses", row: `r_${"1".repeat(26)}` },
       { mode: "as_of", table: "expenses", row: `r_${"1".repeat(26)}`, as_of: 1 },
@@ -391,7 +392,7 @@ export const TOOLS: readonly Tool[] = [
     // `deletion` (with `mode: "deletion_preview"`) is `deletion_preview`'s, a later version's
     // operation (07-scope-v1 P3): not a parameter of `sources`, and not taken.
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       {},
       { slot: "ledger", kind: "user_message", limit: 5 },
@@ -423,7 +424,7 @@ export const TOOLS: readonly Tool[] = [
       task,
     },
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [{}, { slot: "ledger", status: "all", limit: 5 }, { id: `pi_${"1".repeat(16)}` }],
   },
   {
@@ -459,7 +460,7 @@ export const TOOLS: readonly Tool[] = [
     },
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },
@@ -512,7 +513,7 @@ export const TOOLS: readonly Tool[] = [
     },
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },
@@ -535,7 +536,7 @@ export const TOOLS: readonly Tool[] = [
     // 05 §8: a draft is not destructive; submitting the same one again gives the same receipt.
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },
