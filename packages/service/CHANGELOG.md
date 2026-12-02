@@ -1,5 +1,14 @@
 # @fluxvita/saveslot-service
 
+## 0.2.2
+
+### Patch Changes
+
+- 8752616: Server mode: when a client starts OAuth without a `scope` parameter (as ChatGPT does), the authorization page now offers all four scopes, `saveslot.read`, `saveslot.write`, `saveslot.schema` and `saveslot.delete`, all ticked, instead of reading and writing only; the user can still untick any but reading. A connection authorized this way can make slots (`saveslot_schema_draft`). Making slots and deleting stay marked as the ones to think twice about, and deleting takes effect only once deletion is available. A client that asks for scopes is offered those, as before.
+- @fluxvita/saveslot-contract@0.2.2
+  - @fluxvita/saveslot-contract-core@0.2.2
+  - @fluxvita/saveslot-kernel@0.2.2
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @fluxvita/saveslot-server
 
+## 0.2.2
+
+### Patch Changes
+
+- ad58e29: Every MCP tool states `readOnlyHint`, `destructiveHint` and `openWorldHint`, and the tools that change data (`saveslot_write`, `saveslot_resolve`, `saveslot_schema_draft`) are marked `destructiveHint: true`, so a host asks before calling them.
+- 8752616: Server mode: when a client starts OAuth without a `scope` parameter (as ChatGPT does), the authorization page now offers all four scopes, `saveslot.read`, `saveslot.write`, `saveslot.schema` and `saveslot.delete`, all ticked, instead of reading and writing only; the user can still untick any but reading. A connection authorized this way can make slots (`saveslot_schema_draft`). Making slots and deleting stay marked as the ones to think twice about, and deleting takes effect only once deletion is available. A client that asks for scopes is offered those, as before.
+- 2d51ae1: The authorization page still offers deleting records when an app asks for it, ticked as before, and its label now says it takes effect once deletion is available (in English and in Chinese): no operation deletes records in this version.
+- Updated dependencies [8752616]
+  - @fluxvita/saveslot-service@0.2.2
+  - @fluxvita/saveslot-contract@0.2.2
+
 ## 0.2.1
 
 ### Patch Changes

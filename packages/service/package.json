@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot-service",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "The saveslot service layer: identity, permissions, idempotency waiting, handles, rate limits, control plane storage.",
   "license": "Apache-2.0",
   "repository": {
