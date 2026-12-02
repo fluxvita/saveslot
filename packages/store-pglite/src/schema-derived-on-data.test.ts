@@ -368,6 +368,47 @@ describe("a derived table added by a draft that rebuilds a written table", () =>
   );
 
   it(
+    "its rule reading a field the draft renames: its values are in the current table, filled as usual",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      await run(1, "2026-11-02", 7);
+      const c = (await catalog(s.store, ctx("schema"), { level: "schema", slot: "ledger" })) as Any;
+      const km = c.document.tables
+        .find((t: Any) => t.name === "runs")
+        .fields.find((f: Any) => f.name === "km").id;
+      const renamed = {
+        ...withNote,
+        fields: withNote.fields.map((f) =>
+          f.name === "km" ? { ...f, id: km, name: "distance", description: "how far, renamed" } : f,
+        ),
+      };
+      const byDistance = {
+        ...daily("daily"),
+        rule: {
+          sql: "SELECT date AS d, sum(distance) AS total FROM runs GROUP BY date",
+          time_dependency: "bucketed",
+        },
+      };
+      const d = await draft(adding(renamed, byDistance));
+      expect(d).toMatchObject({
+        outcome: "pending",
+        impact: { derived_changed: [{ table: "daily", rows: 2 }] },
+      });
+      expect(await confirm(d)).toMatchObject({ schema: { switched: true, sv: 2 } });
+      expect(
+        (await query(s.store, ctx("r"), { table: "daily" })).rows
+          .map((x: Any) => [x.values.d, x.values.total])
+          .sort(),
+      ).toEqual([
+        ["2026-11-01", "5"],
+        ["2026-11-02", "7"],
+      ]);
+      await replayedClean();
+    },
+    T,
+  );
+
+  it(
     "its rule failing on data written while it waits: the build fails (build_failed), version 1 stays",
     async () => {
       await run(1, "2026-11-01", 5);

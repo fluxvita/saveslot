@@ -436,7 +436,8 @@ export async function draftChangeInTx(
             typeof x["name"] === "string" &&
             fold(x["name"]) === fold(t.name))),
     );
-  // A rule the switch fills that reads a field this draft adds or changes on a table it rebuilds:
+  // A rule the switch fills that reads a field this draft adds, or gives a new type, unit or
+  // precision, on a table it rebuilds:
   // not tried on submission (the values exist only once the migration builds), so not in this
   // version (04-contract «不收的改动»); the field first, the derived table in a draft after it.
   const trial = trialSchema(current, result.compiled, rebuilt);
@@ -448,7 +449,7 @@ export async function draftChangeInTx(
     if (unread !== undefined)
       throw new SchemaDraftError(
         "not_in_this_version",
-        `derived table ${t.name} reads a field this draft adds or changes on a written table`,
+        `derived table ${t.name} reads a field this draft adds, or gives a new type, unit or precision, on a written table`,
         { reason: "not_implemented", param: `tables/${indexOf(t)}/rule/sql` },
       );
   }
@@ -570,8 +571,8 @@ export async function draftChangeInTx(
 /**
  * The version a draft's fill is tried on when submitted: as `next`, but each table the draft
  * rebuilds read through its current physical table, which holds the rows the build carries over
- * (its new one exists only once the migration switches, ./migration-build.ts), with the fields it
- * has there unchanged. The fill itself is done in the migration's switch, on the rebuilt table.
+ * (its new one exists only once the migration switches, ./migration-build.ts), with the fields whose
+ * values it holds there. The fill itself is done in the migration's switch, on the rebuilt table.
  */
 function trialSchema(
   current: CompiledSchema,
@@ -584,9 +585,21 @@ function trialSchema(
     tables: next.tables.map((t) => {
       const was = current.tables.find((x) => x.id === t.id);
       if (!rebuilt.has(t.id) || t.kind !== "base" || was?.kind !== "base") return t;
-      const same = (f: (typeof t.fields)[number]) =>
-        was.fields.some((x) => x.id === f.id && JSON.stringify(x) === JSON.stringify(f));
-      return { ...t, physical: was.physical, fields: t.fields.filter(same) };
+      // Read by field ID (columns are `f_<field>`): a rename, a new description or aliases, or new
+      // constraints leave the values as they are; a new field, or a new type, unit or precision,
+      // has its values only once the migration builds.
+      const held = (f: (typeof t.fields)[number]) => {
+        const x = was.fields.find((y) => y.id === f.id);
+        return (
+          x !== undefined &&
+          x.type === f.type &&
+          JSON.stringify("unit" in x ? x.unit : null) ===
+            JSON.stringify("unit" in f ? f.unit : null) &&
+          JSON.stringify("precision" in x ? x.precision : null) ===
+            JSON.stringify("precision" in f ? f.precision : null)
+        );
+      };
+      return { ...t, physical: was.physical, fields: t.fields.filter(held) };
     }),
   };
 }
