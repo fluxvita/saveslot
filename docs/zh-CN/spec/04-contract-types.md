@@ -1967,9 +1967,12 @@ interface ConnectionsListResult extends PageResult { connections: Connection[] }
 type ConnectionsUpdateParams =
   | { id: ConnectionId; name: string }   // 改名。已吊销、已停用的连接实例也能改名（不重名照查）；改成现在的名字时不记事件，返回当前结果
   | { id: ConnectionId; slots: SlotName[] | "all" };
-    // 改 slot 范围："all" = 全部（含以后新建的）；数组的校验同 ConnectionsIssueParams.slots（存在且可见、去重、不能为空）。
-    // 已吊销、已停用的连接实例报 invalid_argument / connection_inactive（param: "id"）。scope 不变。
-    // 改成当前的范围时不记事件，返回当前结果（按 ID 升序去重之后比；范围里留着已移除 slot 的，按存下的 ID 逐个比）。
+    // 改 slot 范围："all" = 全部（含以后新建的）；数组的校验同 ConnectionsIssueParams.slots（存在且可见、去重、不能为空）。scope 不变。
+    // 判定顺序：连接实例不存在 → not_found；已吊销、已停用 → invalid_argument / connection_inactive（param: "id"）；
+    //   空数组 → invalid_argument / empty_slots；列表里有不存在或不可见的 slot → not_found / slot；
+    //   与当前范围相同 → 不记事件，返回当前结果。
+    // "相同"：先从存下的范围里去掉已移除的 slot，再与按 ID 升序去重之后的新列表比；两边都是全部也算相同。
+    //   这就是 connections.list 列出的范围，CLI 按它比得出同样的结论。
     // 从这个连接实例的下一个请求起生效（04-contract 第 12 节）。
 interface ConnectionsRevokeParams { id: ConnectionId }
 type ConnectionsUpdateResult = Connection;
@@ -2254,7 +2257,7 @@ type ValidationDetailCode =
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑） | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，从首页重读） | `deletion?: ItemId`（已执行过的 `dc_`） |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，从首页重读） | `deletion?: ItemId`（已执行过的 `dc_`） |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本早于给了目标新 `ver` 的删除确认或撤回删除时：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |

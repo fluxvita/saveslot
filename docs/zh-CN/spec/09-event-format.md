@@ -512,9 +512,11 @@
 |---|---|---|
 | `principal` | 元 | `{"principal": <主体 ID>, "scopes": [...], "slots": ["sl_4KTZ…"]}`：改完之后的**全量**状态，不是增减。`scopes`、`slots` 的写法与 `principal.registered` 完全相同：`slots` 缺省 = 全部（含之后新建的），给了是按 ID 升序、不重复、不为空的数组 |
 
-改一个连接实例的 slot 范围（契约 `connections.update` 的 `slots`）。`actor` 是发起的用户主体，不带 `trigger`。`scopes` 总等于这个连接实例当前的 `scopes`：第一版只改范围，`scopes` 照记全量，将来开放修改 scope 时不用再升 `v`。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
+改一个连接实例的 slot 范围（契约 `connections.update` 的 `slots`）。`actor` 是发起的用户主体，不带 `trigger`。`v` = 1 只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 加一，让只认 `v` = 1 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
 
-`apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 不是用户主体；`principal` 不是连接实例，或在这条事件之前已吊销、已停用；`scopes` 不含 `saveslot.read`、有重复或不按 `Scope` 枚举的顺序；`slots` 是空数组，或不按 ID 升序、有重复。
+`apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 不是用户主体；`principal` 在这条事件之前没有登记过、不是连接实例，或已吊销、已停用；`scopes` 与这个连接实例当前的 `scopes` 不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`slots` 是空数组、不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。
+
+收窄范围不回溯：鉴权时已经定下范围、正在处理的请求按原来的范围做完（契约第 12 节），所以这条事件之后，日志里仍可能出现这个连接实例写进刚被去掉的 slot 的事件。`apply` 与 `verify` 不按范围核对 `actor`：写入时的范围核对在服务层与操作里做，不是日志的不变量。
 
 #### `principal.revoked`
 
@@ -1998,7 +2000,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 大写入作业 | 新事件类型 `job.accepted`（请求内容按 op 切块）、`job.completed`、`job.failed`；`trigger` 加 `job`；数据标记 `stale` |
 | 退役表清理 | 新事件类型 `schema.retired_purged`（`actor: "system"`，`trigger: "retired_purge"`），列出被清理的物理表 |
 | 策略指定的高影响 | `high_impact`、`user_session_only` 开始有内容（`slot.policy_set` 的 `v` 再加一）；成因码 `policy_high_impact` |
-| scope 变更 | `principal.scope_changed` 的 `scopes` 开始取与当前不同的值（块的形状不变，`v` 不变）；第一版它只改 slot 范围（§5.3） |
+| scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（块的形状不变）；`v` = 1 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
 | 外部权威级别（`external_authority`） | `principal.registered` 的 `principal` 块加可选键，记这个连接实例是否被授予声明这一级别（授予只能由用户会话在签发时做）；源数据 `target.level` 启用保留值 `external_authority` |
 | 以派生行为前提 | `ops/<i>/premises/<j>` 的目标加可选键 `partition`；`premise.changed` 由派生写入触发 |
 | 官方 schema（`extends` / `compatibility`） | `compiled` 顶层加可选键 `extends`：`{"id", "version", "hash"}`（只记标识、版本与官方定义的内容哈希，定义全文已在 `tables` 里）；表与字段加可选键 `official`：`{"id"}`（官方给的稳定句柄，字段 ID 仍由 saveslot 分配）；`compatibility` 暂不留键，随升级流程一起加；改动码加 `declare_extends`（类别 `metadata`）。用到这些键的 `schema.compiled` 的 `v` 与 `compiler` 加一。草稿里出现 `extends` / `compatibility` 在实现之前整份报 `not_in_this_version` |

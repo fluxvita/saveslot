@@ -1,17 +1,19 @@
 # 决定：连接实例签发后修改 slot 范围（`principal.scope_changed`）
 
-> 待审（#357）。不改 K1–K14，不改存储格式（`principals` 已有 slot 范围一列）。事件格式：启用 09 §10 留好位的 `principal.scope_changed`，新事件类型从 `v` = 1 起。操作契约：`connections.update` 加参数 `slots`。改的是 [`pre-dev-w8-connector-access.md`](pre-dev-w8-connector-access.md) 2.6「范围签发后不能改」的结论；审过之后按第 6 节落进规格与代码。
+> 待审（#357）。不改 K1–K14，不改存储格式（`principals` 已有 slot 范围一列）。事件格式：启用 09 §10 留好位的 `principal.scope_changed`，新事件类型从 `v` = 1 起。操作契约：`connections.update` 加参数 `slots`。改的是 [`pre-dev-w8-connector-access.md`](pre-dev-w8-connector-access.md) 2.6「范围签发后不能改」的结论；审过之后按第 9 节落进规格与代码。
 
 要定的（#357）：签发之后能不能改连接实例的 slot 范围；能改的话，改哪些、何时生效、谁能改、怎么留痕、各接入面怎么调。
 
 结论：
 
 1. **可增可减，任意范围改到任意范围**：列表改成更长或更短的列表，列表改成"全部（含以后新建的）"，"全部"改成列表。空列表照旧拒绝（`invalid_argument`，`empty_slots`）；要全部收回就吊销。
-2. **只改 slot 范围，scope 照旧签发后不能改。** 事件里记全量的新 `scopes`，将来开放改 scope 不用再升版本。
+2. **只改 slot 范围，scope 照旧签发后不能改。** 事件里记全量的新 `scopes`；`v` = 1 里它必须等于当前的 `scopes`，不等时 `apply` 停止。将来开放改 scope 时把 `v` 加一。
 3. **从这个连接实例的下一个请求起生效**，与吊销相同；已经在处理的请求按它开始时的范围做完。不换令牌。
 4. **只有用户会话能改**，内核不另加确认步骤；连接实例不能改自己的范围。
 5. **留痕是一条头事件 `principal.scope_changed`**，记全量新状态；改成与现在相同的范围不记事件；已吊销、已停用的连接实例报错，不静默改。
 6. **接入面**：`connections.update` 一次只改一项，`name` 或 `slots`；HTTP `PATCH /v1/connections/{id}`，CLI `saveslot connections slots`。
+7. **重新授权照旧得到一个新的、范围为全部的连接实例**，不继承之前那个连接实例被改过的范围。
+8. **范围改了之后，去掉的 slot 对这个连接实例在任何路径上都与不存在相同**，包括按原回执重放：先核范围，再重放。翻页位置绑定范围，范围变了报 `handle_expired`。
 
 ## 1. 改了什么，为什么改 2.6
 
@@ -31,57 +33,73 @@
 - **不选"只能收窄"**：解决不了上面第一种情况（先给了全部，后来想加一个新 slot 给限定范围的连接器）。收窄能做的，吊销重签也能做，代价只是麻烦；加一个 slot 却必须重走接入。
 - **"全部"与列表互转都允许**：从列表改成"全部"之后，有 `saveslot.schema` 的连接实例可以新建 slot（契约第 12 节，限定范围的不能建）；从"全部"改成列表之后不再能建。这两条规则本身不变。
 - **空列表照旧拒绝**：空列表与"不限"是两种表示（[`remove-empty-slot.md`](remove-empty-slot.md) 第 5 节），把"什么都看不到"留给 slot 被移除这一种来源；用户要收回全部访问就吊销，吊销留下的记录更清楚。
+- **经远程授权的连接实例放宽范围不用重新征得同意**：这样的连接实例签发时范围就是全部（授权页上写明"适用于全部 slot，含以后新建的"），放宽最多回到用户在授权页上同意过的范围，不会超出。授权页能选范围（#235）之后要重新回答，见第 8 节。
 
 ## 3. 只改 slot 范围，不改 scope（结论 2）
 
 - **经远程授权的连接实例，scope 是客户端请求、用户在授权页上同意的那一组**（05-surfaces 第 15 节）。事后给它加上客户端没请求的 scope，改变了那次同意的含义；缺 scope 已经有 step-up 重新授权这条路（契约第 12 节）。
 - **slot 范围不在 OAuth 的 scope 字符串里**（05-surfaces 第 15 节），授权页也不选它，客户端从不知道自己被授予了哪个列表。改范围不改变客户端与用户之间约定过的任何东西。
-- **事件仍记全量 `scopes`**：将来开放改 scope 时，同一种事件、同一个 `v` 就能表达，旧事件不用改写。这一版内核写入的 `scopes` 总等于这个连接实例当前的 `scopes`。
+- **事件仍记全量 `scopes`**，同一种事件将来就能表达改 scope。但 `v` = 1 里 `scopes` 必须等于这个连接实例当前的 `scopes`，不等时 `apply` 停止；开放改 scope 时 `v` 加一。不选"形状不变、`v` 不变、直接放开取值"：那样一个只认 `v` = 1 的旧版本内核重放新日志时，会照块里的 `scopes` 覆盖，悄悄给出它这一版不允许的权限；升 `v` 让它停下，代价只是一个版本号。
 
 ## 4. 何时生效（结论 3）
 
 - **下一个请求起**：鉴权每个请求读一次 `principals`（同吊销，契约第 12 节"吊销立即生效"）。不换令牌，OAuth 的访问令牌、刷新令牌照常用。
-- **已经在处理的请求做完**：它的可见范围在鉴权时定下，按那时的范围做完。收窄的那一刻正在提交的写入，可能落进刚被去掉的 slot。
+- **已经在处理的请求做完**：它的可见范围在鉴权时定下，按那时的范围做完。收窄的那一刻正在提交的写入，可能落进刚被去掉的 slot；所以日志里 `principal.scope_changed` 之后仍可能出现这个连接实例写进被去掉的 slot 的事件。`apply` 与 `verify` 不按范围核对 `actor`。
 - **不选"在写事务里再核一次范围"**：它更严（改范围提交之后，不会再有写入落进被去掉的 slot），但吊销今天也不这样核；只给改范围做、不给吊销做，两条规则不一致。要做就两者一起做，另开一张单。
-- **收窄之后，去掉的 slot 对这个连接实例与不存在相同**，与范围外的任何 slot 一样（契约第 12 节）：列表、`catalog`、查询、只读 SQL、待处理事项、写入，以及之前拿到的句柄、游标，都按新范围处理。
-- **宿主缓存的 `instructions` 可能还列着旧的 slot 名**：`server/discover` 的结果允许宿主缓存到 `ttlMs`（05-surfaces 第 11 节"缓存范围不跨凭证共享"，私有缓存）。这段时间里以 `saveslot_catalog` 为准，规格写明这一点；不为此另发通知。
+- **收窄之后，去掉的 slot 对这个连接实例与不存在相同**，与范围外的任何 slot 一样（契约第 12 节）：列表、`catalog`、查询、只读 SQL、待处理事项、写入，以及之前拿到的句柄、游标，都按新范围处理。重放与翻页见第 5 节。
+- **宿主拿到的 `instructions` 可能还列着旧的 slot 名**：2025-11-25 下 `instructions` 每个会话只在初始化时给一次，2026-07-28 下 `server/discover` 的结果允许缓存到 `ttlMs`（05-surfaces 第 11 节）。两种协议版本下都以 `saveslot_catalog` 为准，规格把这句写在两种版本都读得到的地方；能不能新建 slot 以 `saveslot_schema_draft` 的回答为准（范围从"全部"改成列表之后，旧的 `instructions` 还会说"可以新建"，直到遇上 `all_slots`）。不为此另发通知。
 
-## 5. 谁能改、怎么留痕（结论 4、5）
+## 5. 范围改了之后碰到的几种状态（结论 7、8）
+
+范围能改之后，有几种状态是"范围签发后不变"时碰不到的：
+
+- **重新授权**：一次授权 = 一个连接实例，step-up 也得到一个新的连接实例（05-surfaces 第 15 节）。用户把网页宿主的连接实例 X 收窄到 `[health]`；宿主之后遇到 `insufficient_scope`（05-surfaces 把它当作正常路径）或用户重新添加连接器，点一次"授权"就得到 X′，范围是全部。**这一版照旧**：新授权得到的连接实例范围为全部，授权页上已写明"适用于全部 slot，含以后新建的"；`connections list` 里 X 与 X′ 都在，用户可以再收窄 X′ 或吊销。
+  - 不选"继承这个客户端之前那个连接实例的范围"：一个客户端可以同时持有好几个连接实例（不同设备、step-up 前后），哪一个算"之前那个"没有好的定义；继承还会让授权页上写的"全部"不再属实。
+- **按原回执重放**：契约里有三处在常规判定之前按原结果返回：写入按请求键重放（第 5.4 节，排在第 1 步之前）、已执行的 `dc_`（`delete`）、已解决事项的同一处理方式（`resolve`）。X 在 B 里写了一笔，B 被移出 X 的范围，X 在幂等窗口内原样重发：**先核范围**，原写入所在的 slot 已不在范围内的，不重放，按 slot 不存在回答（写入报 `unknown_table`，`delete` 与 `resolve` 报 `not_found`）。否则重放回执会把一个对它已经不存在的 slot 里的行 ID、值与事项交出去。
+- **翻页**：`cur_` 原先绑定查询条件、首页的操作号与恢复次数，不含范围。`[A]` 的连接实例读完第一页、被放宽成 `[A, B]`，第二页会带出游标之后的 B 的行，漏掉游标之前的。**游标绑定调用方的可见范围，范围变了报 `handle_expired`（`scope_changed`）**，从首页重读。收窄同理（第二页不能再带出被去掉的 slot 的行）。
+- **恢复备份**：恢复出的日志里没有备份之后的 `principal.scope_changed`，连接实例的范围回到备份那一刻（服务层按日志里的范围构造可见范围，控制面不另存，没有别处可以补回）。备份之后被收窄的连接实例因此又看得到收窄前的 slot；恢复之后应让用户核对 `connections list`。
+- **"与现在相同"只有一条规则**：比较时先从存下的范围里去掉已移除的 slot，再与新给的列表（按 ID 升序去重）比；两边都是全部也算相同。这正是 `connections.list` 列出的范围（它不列已移除的 slot），CLI 与内核得出的结论一致。
+
+## 6. 谁能改、怎么留痕（结论 4、5）
 
 - **只给用户会话**，与签发、改名、吊销相同；连接实例调用报 `insufficient_scope`（`required_scope: "user_session"`），改自己的也不行。内核不另加确认：发起的就是用户本人。界面上新增 slot 之前先让用户看清加的是哪几个，是界面的规矩，不是内核的步骤。
 - **事件 `principal.scope_changed`**：头事件，`actor` 是发起的用户主体，带 `ctx`（只有 `now`、`ruleset_version`），不带 `task`、`request_key`、`idempotency`，与另三种 `principal.*` 相同。元数据块 `principal` 是全量新状态 `{"principal", "scopes", "slots"?}`，`slots` 的写法与 `principal.registered` 完全相同：缺省 = 全部，给了是按 ID 升序、不重复、不为空的数组。
   - **记全量不记增减**：`apply` 直接覆盖，重建时不用依次叠加；读历史时一条事件就看得出改完之后是什么。改之前是什么，看前一条 `principal.registered` 或 `principal.scope_changed`。
   - **slot 范围只含不透明 ID**，与 `principal.registered` 的 `slots` 同一条理由，留在元数据块里；不涉及用户内容（09 §9.2 的表加一行）。
-- **改成与现在相同的范围不记事件**，返回当前结果，同改成现在的名字。"相同"按规范化之后比：按 ID 升序去重之后的列表相同，或两边都是全部。范围里留着已移除 slot 的连接实例，给出的列表与存下的数组按 ID 逐个比。
+- **改成与现在相同的范围不记事件**，返回当前结果，同改成现在的名字。"相同"的规则见第 5 节最后一条。
 - **已吊销、已停用的连接实例拒绝**：`invalid_argument`，reason `connection_inactive`，`param: "id"`。它们不能再认证，改范围没有用处；静默接受会让历史里出现一条不起作用的授权变化。改名照旧允许（改名只是显示名，历史里会用到它）。
-- **`apply`**：覆盖 `principals` 里这个主体的 scope 与 slot 范围。日志里出现下面几种情况时 `apply` 停止（内核不会写出这样的事件）：`actor` 不是用户主体；`principal` 不是连接实例，或在这条事件之前已吊销、已停用；`scopes` 不含 `saveslot.read`；`slots` 是空数组或没有按 ID 升序去重。
+- **判定顺序**：连接实例不存在 → `not_found`；已吊销、已停用 → `connection_inactive`；列表里有不存在或不可见的 slot → `not_found`（`slot`）；与现在相同 → 不记事件。先看改的对象，再看改成什么。
+- **`apply`**：覆盖 `principals` 里这个主体的 scope 与 slot 范围。日志里出现下面几种情况时 `apply` 停止（内核不会写出这样的事件）：`actor` 不是用户主体；`principal` 没登记过、不是连接实例，或在这条事件之前已吊销、已停用；`scopes` 与这个连接实例当前的不同；`slots` 是空数组、没有按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除的 slot ID。规格 09 §5.3 列同一张清单。
 
-**旧版本读到它**：与别的新事件类型相同（09 §1.6）：较旧的内核不认这个类型，`apply` 停在这条事件上，不跳过。含有这条事件的日志不能被加入它之前的内核打开；发版说明写明这一点。
+**旧版本读到它**：与别的新事件类型相同（09 §1.6）：较旧的内核不认这个类型，`apply` 停在这条事件上，不跳过。较旧的内核照样打开已经物化好的存储（打开时不重放），但从日志重放、`verify` 与导入都会在这条事件上失败。发版说明照这个说法写。
 
-## 6. 接入面（结论 6）
+## 7. 接入面（结论 6）
 
 - **契约**：`connections.update` 的参数改成 `{id, name}` 或 `{id, slots}`，一次只改一项；两项都给报 `invalid_argument`（`mutually_exclusive`），都不给报 `invalid_argument`（`missing`）。`slots` 是 slot 名或 `slot_id` 的数组，校验与 `connections.issue` 相同（每个都必须存在且可见，否则 `not_found`（`slot`）；同一个列了几次只记一次；空数组报 `empty_slots`）；或字符串 `"all"`，表示全部。结果照旧是 `Connection`。
   - 不选"`slots: null` 表示全部"：在 `PATCH` 里 `null` 常被读成"清掉这一项"，JSON Schema 与各语言客户端处理 `null` 的方式也不一致；`"all"` 读得出意思。
   - 不选"一次同时改名字与范围"：两种事件要么进一次操作、要么拆开，都要多定一条规则，而界面上两件事本来就分开做。
+  - 不在契约里加"增加 / 去掉"的参数：契约收全量，与事件一致，重发也幂等；增减由 CLI 与界面先读后算。
 - **HTTP**：`PATCH /v1/connections/{id}`，请求体 `{"name": …}` 或 `{"slots": […]}`／`{"slots": "all"}`。
-- **CLI**：`saveslot connections slots <名字或 ID> <slot>[,<slot>…]`，或 `--all`。先显示改前改后的范围再确认（与 `policy set` 相同），`--yes` 跳过确认。`connections list` 已显示范围一列，不变。
+- **CLI**：`saveslot connections slots <名字或 ID>` 加四种写法之一：`<slot>[,<slot>…]`（整个替换）、`--add <slot>[,…]`、`--remove <slot>[,…]`（这两个可以一起给）、`--all`。整个替换最容易误用：本想"加一个"写成 `saveslot connections slots "…" ledger`，就把 `health` 去掉了，连接器的同步从下一个请求起失败。所以确认屏与输出都分别列出**加进来的**与**去掉的** slot，再给改后的完整范围。目标已吊销或已停用：CLI 从 `connections.list` 就看得出，不发请求，退出码 5（与内核的 `connection_inactive` 同一类）。`connections list` 已显示范围一列，不变。
 - **MCP**：不提供。连接管理只给用户会话，MCP 面向连接实例。
 
-## 7. 不做的
+## 8. 不做的
 
 - 签发后改 scope（第 3 节）。
-- 授权页上选 slot 范围（#235）。这次改动之后，经远程授权、范围为全部的连接实例可以事后收窄，#235 里"范围之后能不能改"这一问有了答案。
+- 授权页上选 slot 范围（#235）。这次改动之后，经远程授权、范围为全部的连接实例可以事后收窄，#235 里"范围之后能不能改"这一问有了答案；授权页能选范围之后，用户会话把范围放宽到授权页上所选之外算不算超出那次同意，记进待定问题。
 - 同一个连接实例对不同 slot 给不同的 scope。
 - 在写事务里再核一次范围或吊销状态（第 4 节）。
+- 重新授权继承之前那个连接实例的范围（第 5 节）。
 
-## 8. 落在哪里
+## 9. 落在哪里
 
 - 规格（中英两版）：
-  - 04-contract 第 12 节（"签发后都不能改"改成"scope 不能改，slot 范围可以改"；生效时刻）、第 17 节 `connections.*` 一行。
-  - 04-contract-types 8.1（`ConnectionsUpdateParams`、`slots` 的注释）、错误码表（`connection_inactive`）。
-  - 05-surfaces：HTTP 端点表 `PATCH /v1/connections/{id}`；第 11 节"缓存范围不跨凭证共享"一条补上范围改了之后以 `saveslot_catalog` 为准。
-  - 06-cli：`connections slots`；`--slots` 与接入流程里"范围签发后不能改"的说法。
-  - 09-event-format：§5.3 加 `principal.scope_changed`、`principal.registered` 的"范围签发后不能改"；事件类型与发起者的各表；§9.2 元数据块的表；§10 里 `principal.scope_changed` 一行移出留位。
-  - 02-architecture §5「服务层」的"权限"一行；03-data-model 01-objects、02-integrity-and-records、04-write-and-read 里"签发后不能改"的说法；07-scope-v1 的对应一行；08-open-questions 删去"签发后修改范围"。
+  - 04-contract 第 12 节（"签发后都不能改"改成"scope 不能改，slot 范围可以改"；生效时刻；重新授权得到的范围；放宽不用重新同意）、第 5.4 节与 `resolve`、`delete` 的重放先核范围、第 15 节 `cur_` 绑定范围、第 17 节 `connections.*` 一行。
+  - 04-contract-types 8.1（`ConnectionsUpdateParams`、`slots` 的注释、判定顺序）、错误码表（`connection_inactive`、`handle_expired` 的 `scope_changed`）。
+  - 05-surfaces：HTTP 端点表 `PATCH /v1/connections/{id}`；第 11 节两种协议版本下都以 `saveslot_catalog` 为准、能否新建 slot 以 `saveslot_schema_draft` 为准。
+  - 06-cli：`connections slots`（`--add`、`--remove`、确认屏、已吊销的目标）；`--slots` 与接入流程里"范围签发后不能改"的说法。
+  - 09-event-format：§5.3 加 `principal.scope_changed`（含停止条件、被去掉的 slot 里仍可能有写入）、`principal.registered` 的"范围签发后不能改"；事件类型与发起者的各表；§9.2 元数据块的表；§10 里 `principal.scope_changed` 一行移出留位、开放改 scope 时升 `v`。
+  - 02-architecture §5「服务层」的"权限"一行；03-data-model 01-objects、02-integrity-and-records（连接实例身份）、04-write-and-read（可见范围：范围改了之后的规则、各操作的表里"幂等"一行）里"签发后不能改"的说法；07-scope-v1 的对应一行；08-open-questions 删去"签发后修改范围"，加授权页选范围之后放宽算不算超出同意。
+  - 决定稿 [`pre-dev-w8-connector-access.md`](pre-dev-w8-connector-access.md)：2.4 的理由、2.6、第 8 节第 8 条加指向本稿的说明。
 - 指南（中英两版）：11-deployment"权限和 slot 范围签发后都不能改"。接入说明（中英两版）：integration README 第三节。
-- 代码：内核的事件类型、`apply`、操作；回放、`verify`、导出与导入；服务层、HTTP、CLI、客户端包。实现等这份决定与规格审过之后开始。
+- 代码：内核的事件类型、`apply`、操作；回放、`verify`、导出与导入；服务层（重放先核范围、游标绑定范围）、HTTP、CLI、客户端包。实现等这份决定与规格审过之后开始。
