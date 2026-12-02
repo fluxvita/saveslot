@@ -196,11 +196,11 @@ function namingOf(
             const t = slot.tables.find((x) => x.id === id);
             return t === undefined ? undefined : `${slot.name}.${t.name}`;
           },
-          fieldOf: (tid: string, fid: string) =>
-            nameOf(
-              slot.tables.find((x) => x.id === tid),
-              fid,
-            ),
+          // A referrer's ref field, which a switch since may have dropped (not the item's own).
+          fieldOf: (tid: string, fid: string) => {
+            const t = slot.tables.find((x) => x.id === tid);
+            return t?.kind === "base" ? t.fields.find((f) => f.id === fid)?.name : undefined;
+          },
         }
       : {}),
     field: (id) => nameOf(table, id),

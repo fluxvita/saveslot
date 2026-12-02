@@ -381,7 +381,7 @@ pi_7C… 冲突 · runs r_01JC… distance · 已挂 1 天 · 版本 iv_4f…
 
 `previous` 带 `partially_deleted` 时，在合并基那一行与 `take_previous` 的说明里写明"其中一部分之后被删除了、没有列出，take_previous 写回的是删除之后那里的状态"，不让缺着的字段看起来像"当时没有值"。已关闭事项详情里的 `effective`、`current` 与 flagged 事项详情带 `partially_deleted` 时，同样在那一行写明"其中一部分之后被删除了、没有列出"。
 
-待确认事项的详情必须写出 `impact`（会被覆盖的段 / 会被填掉的空洞 / 会被回掉的写入 / 仍引用该行的行），与写入回执给的一样多：
+待确认事项的详情必须写出 `impact`（会被覆盖的段 / 会被填掉的空洞 / 会被回掉的写入 / 仍引用该行的行），与写入回执给的一样多；仍引用该行的行按事项版本的定义列（contract-types 的 `AwaitingImpact`），切换删掉了引用方的表或它的 ref 字段之后，比回执当初列的少：
 
 ```
 pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 小时 · 版本 iv_7e…
