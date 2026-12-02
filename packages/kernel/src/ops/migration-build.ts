@@ -505,10 +505,11 @@ export async function migrationStep(
       const r = await store.write((tx) => recordFailure(tx, o.id, reason, o.now));
       return r.outcome === "failed" && e instanceof Error ? { ...r, detail: e.message } : r;
     }
-    // The store's own errors (the connection gone, the service stopping) give the count back: they
-    // are not the data failing again. They may carry the server's SQLSTATE (a connection the server
-    // ends as it shuts down or fails over keeps 57P01), so they are judged by their code first. A
-    // count that cannot be given back stays, as a crash's does.
+    // The store's own errors in `GIVEN_BACK` (the connection gone, a newer format, the tenant
+    // sealed) give the count back: they are not the data failing again. They may carry the
+    // server's SQLSTATE (a connection the server ends as it shuts down or fails over keeps 57P01),
+    // so they are judged by their code first. A count that cannot be given back stays, as a
+    // crash's does.
     const code = (e as { code?: unknown } | null)?.code;
     if (typeof code === "string" && GIVEN_BACK.has(code)) {
       await store.write((tx) => uncountBuild(tx, o.id)).catch(() => {});
