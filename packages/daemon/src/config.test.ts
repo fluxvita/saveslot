@@ -308,9 +308,7 @@ describe("the configuration of a home", () => {
       .filter(([, spec]) => spec.used)
       .map(([key]) => key)
       .join(", ");
-    expect(settable).toBe(
-      "read_log.flush_seconds, mcp.autostart, upgrade.backup, service.low_memory",
-    );
+    expect(settable).toBe("read_log.flush_seconds, mcp.autostart, upgrade.backup");
     expect(TEXTS.commandHelp.config.split("\n")[1]).toBe(
       `  every setting in effect and where it comes from; set one of ${settable}`,
     );
