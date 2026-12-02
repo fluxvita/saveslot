@@ -82,7 +82,10 @@ export interface ErrorDetails {
   ops?: number[];
   /** `external_key_*`: the row holding the key. */
   holder?: RowId;
-  /** `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions). */
+  /**
+   * `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions);
+   * `not_in_this_version` (a write with a version seen before deletions that changed its target).
+   */
   deletions?: ItemId[];
 
   // unknown_table / unknown_field

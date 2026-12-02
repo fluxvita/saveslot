@@ -17,6 +17,7 @@ import { slotVersions } from "../apply/shapes.ts";
 import { FieldVisibilityNotImplemented, type Visibility, visibleTables } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import {
+  READABLE_CONTENT,
   rawContentOf,
   readableContentOf,
   taskKnown,
@@ -343,6 +344,37 @@ export async function rowVersionsEver(
   const out = new Set<number>();
   for (const name of tables) for (const v of await rowVersions(tx, `${name}__ver`, row)) out.add(v);
   return out;
+}
+
+/**
+ * The deletion confirmations and cancellations that gave the row or entity a version after `seen`
+ * and before `op` (01-objects «版本标记 `ver`»: the cells they closed or opened), with their
+ * deletion IDs, by operation: judging a write does not read deletion events in this version
+ * (07-scope-v1 §3.4), so a write that did not see them is not judged.
+ */
+export async function deletionsSince(
+  tx: ReadTx,
+  versions: ReadonlySet<number>,
+  seen: number,
+  op: number,
+): Promise<{ op: number; deletion: string }[]> {
+  const after = [...versions].filter((v) => v > seen && v < op);
+  if (after.length === 0) return [];
+  const r = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT e.seq, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.seq = ANY($1) AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+     ORDER BY e.seq`,
+    [after] as never,
+  );
+  return r.rows.map((x) => {
+    const t = x.body === null ? undefined : (JSON.parse(x.body) as { deletion?: unknown });
+    if (typeof t?.deletion !== "string") {
+      throw new WriteError("internal", "a deletion event without its deletion ID", {
+        reason: "inconsistent",
+      });
+    }
+    return { op: Number(x.seq), deletion: t.deletion };
+  });
 }
 
 /** The current restore count: taken where every path takes it (store/restore-point.ts). */
