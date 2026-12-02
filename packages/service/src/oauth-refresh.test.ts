@@ -394,6 +394,81 @@ describe("exchanging a refresh token", () => {
   );
 
   it(
+    "a connection whose user is disabled: invalid_grant, nothing written, the grant and token kept; enabled, the same token works",
+    async () => {
+      const s = await signedIn();
+      const credentials = async () =>
+        (
+          await bed.control.read((tx) =>
+            tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [s.grant]),
+          )
+        ).rows.length;
+      const before = await credentials();
+      bed.inactive.add(USER);
+      expect(await refused(exchange(refreshForm(s.refresh_token), later(10)))).toBe(
+        "invalid_grant",
+      );
+      expect(await credentials()).toBe(before);
+      expect(await voidedAt(s.grant)).toBeUndefined();
+      expect(await refreshRows(s.grant)).toBe(1);
+      expect(
+        (await bed.oauth.refreshToken(tokenHash(s.refresh_token)))?.replacedBy,
+      ).toBeUndefined();
+      bed.inactive.delete(USER);
+      const r = await exchange(refreshForm(s.refresh_token), later(20));
+      expect(r.access_token).toMatch(/^slt_/);
+      expect(await authenticates(r.access_token)).toBe(s.principal);
+    },
+    T,
+  );
+
+  for (const [what, gone] of [
+    [
+      "its tenant no longer in the directory",
+      (d: OAuthDeps): OAuthDeps => ({
+        ...d,
+        control: new Proxy(d.control, {
+          get: (t, k) => (k === "tenant" ? async () => undefined : Reflect.get(t, k, t)?.bind?.(t)),
+        }),
+      }),
+    ],
+    [
+      "its user unknown to the identity provider",
+      (d: OAuthDeps): OAuthDeps => ({
+        ...d,
+        identity: {
+          userState: async () => "unknown",
+          issueUserSession: (u, o) => d.identity.issueUserSession(u, o),
+        },
+      }),
+    ],
+  ] as const) {
+    it(
+      `a connection with ${what}: invalid_grant, nothing written, the grant and token kept`,
+      async () => {
+        const s = await signedIn();
+        const credentials = async () =>
+          (
+            await bed.control.read((tx) =>
+              tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [s.grant]),
+            )
+          ).rows.length;
+        const before = await credentials();
+        expect(
+          await refused(exchange(refreshForm(s.refresh_token), later(10), {}, gone(deps()))),
+        ).toBe("invalid_grant");
+        expect(await credentials()).toBe(before);
+        expect(await voidedAt(s.grant)).toBeUndefined();
+        expect(await refreshRows(s.grant)).toBe(1);
+        expect(
+          (await bed.oauth.refreshToken(tokenHash(s.refresh_token)))?.replacedBy,
+        ).toBeUndefined();
+      },
+      T,
+    );
+  }
+
+  it(
     "a CLI sign-in made after its user's sessions were ended refreshes as usual",
     async () => {
       bed.sessionsEnded.set(USER, NOW);

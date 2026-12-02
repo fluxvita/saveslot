@@ -36,15 +36,17 @@ export interface OAuthTestBed {
  * A stand-in for the identity provider's `issueUserSession`, over `control`, writing the session as
  * the provider does: from a login only when it is in `live` (its ID to its user); from a refresh
  * only when the user's sessions were not ended (`ended`, user to when) at or after the grant was
- * made; else `login_ended`. A user in `inactive` gets `account_inactive` from any source.
+ * made; else `login_ended`. A user in `inactive` gets `account_inactive` from any source, and is
+ * `disabled` to `userState` (every other user `active`).
  */
 export function sessionsFrom(
   control: TenantStore,
   live: ReadonlyMap<string, UserId>,
   ended: ReadonlyMap<UserId, string> = new Map(),
   inactive: ReadonlySet<UserId> = new Set(),
-): Pick<IdentityProvider, "issueUserSession"> {
+): Pick<IdentityProvider, "issueUserSession" | "userState"> {
   return {
+    userState: async (user) => (inactive.has(user) ? "disabled" : "active"),
     issueUserSession: (user, o) =>
       control.write(async (tx) => {
         if (inactive.has(user)) {
