@@ -360,6 +360,16 @@ export async function draftChangeInTx(
     changes,
     outcome: changes.every((c) => c.auto) ? ("applied" as const) : ("pending" as const),
   };
+  // Applied at once yet rebuilding a written table: a change that rebuilds missing from
+  // `REBUILDING`. Never switched in the draft's own transaction, with no migration and no pause.
+  if (decided.outcome === "applied" && rebuilt.size > 0)
+    throw new SchemaDraftError(
+      "internal",
+      "a draft applied at once would rebuild a written table",
+      {
+        reason: "inconsistent",
+      },
+    );
 
   // The slot's draft still awaiting confirmation, if any: its item.
   const open = await tx.query<{ id: string; body: string | null }>(
