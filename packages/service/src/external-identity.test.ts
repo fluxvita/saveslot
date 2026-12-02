@@ -1455,6 +1455,50 @@ describe("the platform's sign-out", () => {
     T,
   );
 
+  it(
+    "a failure inside its transaction commits nothing, its jti included: the same token sent again takes effect",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const s = sid();
+      const one = await loginWithGrant(p, sub, s);
+      // The statement that records the end fails, after the jti's insert in the same transaction.
+      const failing: ControlDb = {
+        read: (fn) => db.read(fn),
+        write: (fn) =>
+          db.write((tx) =>
+            fn({
+              exec: (sql) => tx.exec(sql),
+              query: (sql, params) =>
+                sql.includes("INSERT INTO external_ended")
+                  ? Promise.reject(
+                      Object.assign(new Error("could not serialize access"), { sqlState: "40001" }),
+                    )
+                  : tx.query(sql, params),
+            }),
+          ),
+      };
+      const jti = `logout-failed-midway-${sid()}`;
+      const token = logoutToken({ sub, sid: s }, (c) => ({ ...c, jti }));
+      const r = await post(signingOut(ExternalLogins.over(failing)), [["logout_token", token]]);
+      expect(r?.kind === "status" && r.status).toBe(503);
+      const kept = await db.read((tx) =>
+        tx.query("SELECT 1 FROM external_jti WHERE issuer = $1 AND jti LIKE $2", [
+          TEST_ISSUER,
+          `%${jti}`,
+        ]),
+      );
+      expect(kept.rows).toEqual([]);
+      expect((await current(p, one.cookie))?.user).toBe(one.user);
+      expect(await voided(one.grant)).toEqual({ voided: false, creds: 1 });
+      // Sent again, as the platform does after a 503: it takes effect.
+      expect(answer(await post(p, [["logout_token", token]]))?.status).toBe(200);
+      expect(await current(p, one.cookie)).toBeUndefined();
+      expect(await voided(one.grant)).toEqual({ voided: true, creds: 0 });
+    },
+    T,
+  );
+
   // A sign-out and what it races, on two connections (02-architecture §12 «锁的次序», «退出之后才到的
   // 声明»; the decision record's "how it is verified"): each side stopped inside its transaction at a
   // statement, with the locks it took before it held. PGlite has one connection to a database.
