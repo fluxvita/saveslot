@@ -455,6 +455,12 @@ export async function voidLoginGrants(
   return { grants: voided.rows.length, credentials };
 }
 
+/**
+ * How long a user session grant is kept once it has neither a credential nor a refresh token left
+ * (02-architecture §5 `oauth_grants`): a day from when it was made.
+ */
+export const SESSION_GRANT_KEPT_SECONDS = 24 * 60 * 60;
+
 /** The authorization server's tables, over the control database. */
 export class OAuthStore {
   readonly #db: ControlDb;
@@ -1001,10 +1007,12 @@ export class OAuthStore {
   /**
    * Deletes expired codes, form tokens, client documents, refresh tokens and device codes, and the
    * credentials an authorization issued (access tokens and user sessions with a grant) a day after
-   * they expired; how many rows went. A used refresh token goes when it would have expired unused:
-   * presented after that, it is refused as unknown, no longer as a replay. A credential stays a day
-   * past its expiry so that a token presented late is still told it expired; after that it is
-   * unknown. Static tokens and sessions issued without a grant are never touched.
+   * they expired; then the user session grants made more than `SESSION_GRANT_KEPT_SECONDS` before,
+   * voided or not, that have neither a credential nor a refresh token left; how many rows went. A
+   * used refresh token goes when it would have expired unused: presented after that, it is refused
+   * as unknown, no longer as a replay. A credential stays a day past its expiry so that a token
+   * presented late is still told it expired; after that it is unknown. Static tokens, sessions
+   * issued without a grant and a connection's grants are never touched.
    */
   async sweep(now: string): Promise<number> {
     return this.#db.write(async (tx) => {
@@ -1031,6 +1039,18 @@ export class OAuthStore {
         [new Date(Date.parse(now) - EXPIRED_CREDENTIAL_KEPT_SECONDS * 1000).toISOString()],
       );
       n += Number(r.rows[0]?.n ?? 0);
+      // Nothing is issued from such a grant again: a refresh needs its refresh token, and a code or
+      // an assertion makes a grant of its own.
+      const g = await tx.query<{ n: number }>(
+        `WITH gone AS (DELETE FROM oauth_grants g
+             WHERE g.kind = 'session' AND g.created_at <= $1
+               AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.grant_id = g.id)
+               AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id)
+             RETURNING 1)
+           SELECT count(*)::int AS n FROM gone`,
+        [new Date(Date.parse(now) - SESSION_GRANT_KEPT_SECONDS * 1000).toISOString()],
+      );
+      n += Number(g.rows[0]?.n ?? 0);
       return n;
     });
   }

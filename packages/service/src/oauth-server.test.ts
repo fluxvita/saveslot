@@ -36,6 +36,7 @@ import {
   OAUTH_TABLES,
   OAuthStore,
   openOAuthStore,
+  SESSION_GRANT_KEPT_SECONDS,
   voidLoginGrants,
 } from "./oauth-store.ts";
 import {
@@ -1003,6 +1004,69 @@ describe("form tokens", () => {
       // The form token and the code (60 seconds) have expired.
       expect(await store().sweep(later(60))).toBe(2);
       expect(await store().useForm("new", "x", later(61))).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "sweep deletes a user session grant a day old with no credential and no refresh token, voided or not",
+    async () => {
+      const day = SESSION_GRANT_KEPT_SECONDS;
+      const grant = (id: string, kind: "session" | "connection", createdAt = NOW, voided = false) =>
+        store().putGrant({
+          id,
+          kind,
+          ...(kind === "session" ? { principal: USER } : {}),
+          tenant: TENANT,
+          clientId: "saveslot-cli",
+          resource: EXT,
+          createdAt,
+          ...(voided ? { voidedAt: later(5) } : {}),
+          login: "L-swept",
+        });
+      await grant("sw-bare", "session");
+      await grant("sw-voided", "session", NOW, true);
+      await grant("sw-credential", "session");
+      await grant("sw-refresh", "session");
+      await grant("sw-young", "session", later(10));
+      await grant("sw-connection", "connection");
+      await cp().putCredential({
+        hash: "f".repeat(64),
+        kind: "session",
+        principal: USER,
+        tenant: TENANT,
+        expiresAt: later(day * 10),
+        grant: "sw-credential",
+      });
+      await control.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at)
+             VALUES ('r-swept', 'sw-refresh', $1, $2)`,
+          [NOW, later(day * 10)],
+        ),
+      );
+      const left = async () =>
+        (
+          await control.read((tx) =>
+            tx.query<{ id: string }>(
+              "SELECT id FROM oauth_grants WHERE id LIKE 'sw-%' ORDER BY id",
+            ),
+          )
+        ).rows.map((r) => r.id);
+      const all = [
+        "sw-bare",
+        "sw-connection",
+        "sw-credential",
+        "sw-refresh",
+        "sw-voided",
+        "sw-young",
+      ];
+      await store().sweep(later(day - 1));
+      expect(await left()).toEqual(all);
+      await store().sweep(later(day));
+      expect(await left()).toEqual(["sw-connection", "sw-credential", "sw-refresh", "sw-young"]);
+      await store().sweep(later(day + 10));
+      expect(await left()).toEqual(["sw-connection", "sw-credential", "sw-refresh"]);
     },
     T,
   );
