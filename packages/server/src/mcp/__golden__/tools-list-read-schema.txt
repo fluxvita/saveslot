@@ -54,7 +54,7 @@
   {
     "name": "saveslot_query",
     "title": "Look up this user's records",
-    "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). For aggregates and joins, use saveslot_sql. To see how a row came to be as it is, use saveslot_history.",
+    "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: saveslot_pending gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved. Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect. Totals and joins across tables are for saveslot_sql. How a row came to be as it is is in saveslot_history. The evidence (the user's words, tool results, files) is in saveslot_sources: here there are only the records of the tables.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -195,7 +195,7 @@
   {
     "name": "saveslot_sql",
     "title": "Summarize or compare this user's records (read-only SQL)",
-    "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`. To change a row, read it first with saveslot_query. To look back at what was recorded when, use saveslot_history.",
+    "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`, and only a summary of the marks. Reading a table row by row, or a row you mean to change, is for saveslot_query. Looking back at what was recorded when is for saveslot_history. The evidence, such as the user's words, is in saveslot_sources.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -245,7 +245,7 @@
   {
     "name": "saveslot_history",
     "title": "See how this user's record changed and its past values",
-    "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. For the current values only, use saveslot_query.",
+    "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. The current values only are in saveslot_query. Finding or reading what the user said or the files they gave, by content rather than starting from a record, is for saveslot_sources.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -377,7 +377,7 @@
   {
     "name": "saveslot_sources",
     "title": "Find what this user originally said (sources)",
-    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
+    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. This is the evidence, not the records: what the user recorded is in the tables. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -446,7 +446,7 @@
   {
     "name": "saveslot_pending",
     "title": "See what is waiting for this user's decision",
-    "description": "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version. Use it when a receipt or a read names a pending item, or the user asks what is waiting for them. Schema changes awaiting confirmation are pending items too.",
+    "description": "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version. Use it when a receipt or a read names a pending item, or the user asks what is waiting for them. Schema changes awaiting confirmation are pending items too. Resolving one is for saveslot_resolve. The list shows only open items by default; a resolved item can still be read by its ID (to list them, pass `status: \"resolved\"` or `\"all\"`), its detail saying how it was resolved, when, by whom and in which operation (#n). The values after it are read with saveslot_query.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -504,7 +504,7 @@
   {
     "name": "saveslot_resolve",
     "title": "Apply this user's decision on something waiting for them",
-    "description": "Resolve one pending item (a conflict, or a change awaiting confirmation). Schema changes awaiting confirmation are resolved here too. The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts. Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`.",
+    "description": "Resolve one pending item (a conflict, or a change awaiting confirmation). Schema changes awaiting confirmation are resolved here too. The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts, only those this connection may use. Conflicts and changes awaiting confirmation need saveslot.write, schema changes saveslot.schema; a way this connection may not use is refused with `insufficient_scope`. `confirm` on a change awaiting confirmation makes the proposal take effect; `reject` keeps it from taking effect: the current value stays, and the proposal stays in the history. `reject` on a schema change drops the draft, and the slot stays as it is. A resolved item is not reopened: when the user changes their mind after a `reject`, write the value they want as usual. Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`. Afterwards the item, with this decision, can still be read by its ID in saveslot_pending.",
     "inputSchema": {
       "type": "object",
       "properties": {

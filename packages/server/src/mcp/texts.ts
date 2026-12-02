@@ -142,10 +142,19 @@ export const QUERY = {
     "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on.",
     "Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row.",
     "It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on).",
-    { text: "For aggregates and joins, use saveslot_sql.", needs: "saveslot_sql" },
     {
-      text: "To see how a row came to be as it is, use saveslot_history.",
+      text: "A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: saveslot_pending gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved.",
+      needs: "saveslot_pending",
+    },
+    "Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect.",
+    { text: "Totals and joins across tables are for saveslot_sql.", needs: "saveslot_sql" },
+    {
+      text: "How a row came to be as it is is in saveslot_history.",
       needs: "saveslot_history",
+    },
+    {
+      text: "The evidence (the user's words, tool results, files) is in saveslot_sources: here there are only the records of the tables.",
+      needs: "saveslot_sources",
     },
   ],
   params: {
@@ -191,11 +200,18 @@ export const SQL = {
   description: [
     "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name.",
     'NOW() is not taken: for "today" write saveslot_today() (saveslot_now() for the moment), which go by `at`.',
-    "The result has no `ver`.",
-    { text: "To change a row, read it first with saveslot_query.", needs: "saveslot_query" },
+    "The result has no `ver`, and only a summary of the marks.",
     {
-      text: "To look back at what was recorded when, use saveslot_history.",
+      text: "Reading a table row by row, or a row you mean to change, is for saveslot_query.",
+      needs: "saveslot_query",
+    },
+    {
+      text: "Looking back at what was recorded when is for saveslot_history.",
       needs: "saveslot_history",
+    },
+    {
+      text: "The evidence, such as the user's words, is in saveslot_sources.",
+      needs: "saveslot_sources",
     },
   ],
   params: {
@@ -224,8 +240,12 @@ export const HISTORY = {
       later: "P2",
     },
     {
-      text: "For the current values only, use saveslot_query.",
+      text: "The current values only are in saveslot_query.",
       needs: "saveslot_query",
+    },
+    {
+      text: "Finding or reading what the user said or the files they gave, by content rather than starting from a record, is for saveslot_sources.",
+      needs: "saveslot_sources",
     },
   ],
   params: {
@@ -264,6 +284,11 @@ export const SOURCES = {
       text: 'And preview what a deletion would remove (`mode: "deletion_preview"`); a preview deletes nothing.',
       later: "P3",
     },
+    "This is the evidence, not the records: what the user recorded is in the tables.",
+    {
+      text: "Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
+      needs: ["saveslot_catalog", "saveslot_query", "saveslot_sql", "saveslot_history"],
+    },
   ],
   params: {
     mode: [
@@ -291,6 +316,9 @@ export const PENDING = {
     { text: "Records flagged as possible duplicates are pending items too.", later: "P2" },
     { text: "Deletions that can still be undone are pending items too.", later: "P3" },
     "Schema changes awaiting confirmation are pending items too.",
+    { text: "Resolving one is for saveslot_resolve.", needs: "saveslot_resolve" },
+    'The list shows only open items by default; a resolved item can still be read by its ID (to list them, pass `status: "resolved"` or `"all"`), its detail saying how it was resolved, when, by whom and in which operation (#n).',
+    { text: "The values after it are read with saveslot_query.", needs: "saveslot_query" },
   ],
   params: {
     id: [
@@ -415,14 +443,23 @@ export const RESOLVE = {
     { text: "Cancelling a deletion is done here too.", later: "P3" },
     "Schema changes awaiting confirmation are resolved here too.",
     {
-      text: "The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts.",
+      text: "The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts, only those this connection may use.",
       needs: "saveslot_pending",
     },
+    "Conflicts and changes awaiting confirmation need saveslot.write, schema changes saveslot.schema; a way this connection may not use is refused with `insufficient_scope`.",
+    { text: "Flagged records need saveslot.write too.", later: "P2" },
+    { text: "Cancelling a deletion needs saveslot.delete.", later: "P3" },
+    "`confirm` on a change awaiting confirmation makes the proposal take effect; `reject` keeps it from taking effect: the current value stays, and the proposal stays in the history. `reject` on a schema change drops the draft, and the slot stays as it is.",
+    "A resolved item is not reopened: when the user changes their mind after a `reject`, write the value they want as usual.",
     {
       text: "Cancelling a deletion brings back what it removed.",
       later: "P3",
     },
     "Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`.",
+    {
+      text: "Afterwards the item, with this decision, can still be read by its ID in saveslot_pending.",
+      needs: "saveslot_pending",
+    },
   ],
   params: {
     id: ["The item ID (`pi_…`), from a receipt or saveslot_pending."],
