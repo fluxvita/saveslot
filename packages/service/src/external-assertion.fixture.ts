@@ -70,3 +70,27 @@ export function goodClaims(
 }
 
 export const GOOD_HEADER = { alg: "EdDSA", kid: TEST_KEY.kid, typ: "JWT" } as const;
+
+/** The header of a logout token (OpenID Connect Back-Channel Logout 1.0). */
+export const LOGOUT_HEADER = { alg: "EdDSA", kid: TEST_KEY.kid, typ: "logout+jwt" } as const;
+
+/** The event a logout token carries. */
+export const BACKCHANNEL_LOGOUT = "http://schemas.openid.net/event/backchannel-logout";
+
+/** The claims of a good logout token at `nowMs`: for the account `sub`, and its session `sid` when given. */
+export function goodLogoutClaims(
+  nowMs: number,
+  o: { readonly sub?: string; readonly sid?: string } = {},
+): Record<string, unknown> {
+  const iat = Math.floor(nowMs / 1000);
+  return {
+    iss: TEST_ISSUER,
+    aud: TEST_AUDIENCE,
+    sub: o.sub ?? "acct_1",
+    ...(o.sid === undefined ? {} : { sid: o.sid }),
+    iat,
+    exp: iat + 60,
+    jti: `logout-${++jtis}-${iat}`,
+    events: { [BACKCHANNEL_LOGOUT]: {} },
+  };
+}

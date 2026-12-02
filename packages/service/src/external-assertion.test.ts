@@ -2,12 +2,17 @@
 // for each purpose, then each way one is refused, one case each — a wrong signature, another
 // `alg`, an unknown `kid`, `crit`, the wrong `iss` or `aud`, expired, valid too long, issued in the
 // future, `sub` too long or with a control character, a purpose used in the other's place, a
-// `nonce` of another login, and what is not an assertion at all. Fictional accounts.
+// `nonce` of another login, a logout token in an assertion's place, and what is not an assertion at
+// all. Then a logout token: taken with and without a session, refused on the shared checks and on
+// each of its own. Fictional accounts.
 
 import { describe, expect, it } from "vitest";
 import {
+  BACKCHANNEL_LOGOUT,
   GOOD_HEADER,
   goodClaims,
+  goodLogoutClaims,
+  LOGOUT_HEADER,
   OTHER_KEY,
   signAssertion,
   TEST_AUDIENCE,
@@ -20,6 +25,7 @@ import {
   assertionKeys,
   type Purpose,
   verifyAssertion,
+  verifyLogoutToken,
 } from "./external-assertion.ts";
 
 const NOW = Date.parse("2026-11-20T10:00:00.000Z");
@@ -49,6 +55,7 @@ describe("an identity assertion", () => {
     const r = check(authorize((c) => ({ ...c, name: "Ada L." })));
     expect(r).toMatchObject({ subject: "acct_1", sid: "sess_1", name: "Ada L." });
     expect("jti" in r && r.exp - Math.floor(NOW / 1000)).toBe(60);
+    expect("jti" in r && r.iat).toBe(Math.floor(NOW / 1000));
   });
 
   it("for a session is taken without a nonce", () => {
@@ -155,11 +162,120 @@ describe("an identity assertion", () => {
     expect(refusal(check(`${authorize()}${"A".repeat(ASSERTION_MAX)}`))).toBe("malformed");
   });
 
+  it("that is a logout token, by its typ or by an events claim, is refused", () => {
+    expect(refusal(check(authorize(undefined, LOGOUT_HEADER)))).toBe("logout");
+    expect(refusal(check(authorize((c) => ({ ...c, events: { [BACKCHANNEL_LOGOUT]: {} } }))))).toBe(
+      "logout",
+    );
+    expect(refusal(check(authorize((c) => ({ ...c, events: {} }))))).toBe("logout");
+    // A logout token itself, sent where an assertion is taken.
+    expect(refusal(check(signAssertion(LOGOUT_HEADER, goodLogoutClaims(NOW))))).toBe("logout");
+  });
+
   it("takes keys only as Ed25519 public keys, each with a kid of its own", () => {
     expect(() => assertionKeys([])).toThrow();
     expect(() => assertionKeys([{ ...TEST_KEY.public, kid: undefined }])).toThrow();
     expect(() => assertionKeys([TEST_KEY.public, TEST_KEY.public])).toThrow();
     expect(() => assertionKeys([{ ...TEST_KEY.public, d: TEST_KEY.d }])).toThrow();
     expect(() => assertionKeys([{ kty: "EC", crv: "P-256", x: "x", y: "y", kid: "k" }])).toThrow();
+  });
+});
+
+const checkLogout = (token: string) =>
+  verifyLogoutToken(token, { keys, issuer: TEST_ISSUER, audience: TEST_AUDIENCE, now: NOW });
+
+const logoutRefusal = (r: ReturnType<typeof checkLogout>): AssertionRefusal | "taken" =>
+  "refused" in r ? r.refused : "taken";
+
+/** A logout token for `acct_1`'s session `sess_1`, changed by `edit`. */
+const logout = (
+  edit: (c: Record<string, unknown>) => Record<string, unknown> = (c) => c,
+  header: Record<string, unknown> = LOGOUT_HEADER,
+) => signAssertion(header, edit(goodLogoutClaims(NOW, { sid: "sess_1" })));
+
+// A logout token (02-architecture §12 «退出令牌»): the checks it shares with an assertion, then its
+// own: `typ`, `events`, `sub` required, `sid` optional, no `nonce` or `purpose`.
+describe("a logout token", () => {
+  it("is taken with its account, session, jti, iat and expiry; without a session, for the account", () => {
+    const now = Math.floor(NOW / 1000);
+    expect(checkLogout(logout())).toEqual({
+      subject: "acct_1",
+      sid: "sess_1",
+      jti: expect.stringMatching(/^logout-/),
+      iat: now,
+      exp: now + 60,
+    });
+    const r = checkLogout(signAssertion(LOGOUT_HEADER, goodLogoutClaims(NOW)));
+    expect(r).toMatchObject({ subject: "acct_1" });
+    expect(r).not.toHaveProperty("sid");
+  });
+
+  it("fails the checks it shares with an assertion as an assertion does", () => {
+    const now = Math.floor(NOW / 1000);
+    expect(
+      logoutRefusal(checkLogout(signAssertion(LOGOUT_HEADER, goodLogoutClaims(NOW), OTHER_KEY))),
+    ).toBe("signature");
+    expect(logoutRefusal(checkLogout(logout(undefined, { ...LOGOUT_HEADER, alg: "none" })))).toBe(
+      "alg",
+    );
+    expect(logoutRefusal(checkLogout(logout(undefined, { ...LOGOUT_HEADER, crit: ["exp"] })))).toBe(
+      "alg",
+    );
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, iss: "https://evil.example" }))))).toBe(
+      "iss",
+    );
+    expect(
+      logoutRefusal(checkLogout(logout((c) => ({ ...c, aud: "https://other.example" })))),
+    ).toBe("aud");
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, iat: now - 60, exp: now }))))).toBe(
+      "expired",
+    );
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, iat: now, exp: now + 121 }))))).toBe(
+      "lifetime",
+    );
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, nbf: now + 31 }))))).toBe("not_yet");
+    expect(logoutRefusal(checkLogout(logout(({ jti: _, ...c }) => c)))).toBe("jti");
+    expect(logoutRefusal(checkLogout(`${logout()}${"A".repeat(ASSERTION_MAX)}`))).toBe("malformed");
+  });
+
+  it("without typ logout+jwt is refused: an assertion is not one", () => {
+    expect(logoutRefusal(checkLogout(logout(undefined, GOOD_HEADER)))).toBe("typ");
+    expect(
+      logoutRefusal(checkLogout(logout(undefined, { alg: "EdDSA", kid: LOGOUT_HEADER.kid }))),
+    ).toBe("typ");
+    const assertion = signAssertion(GOOD_HEADER, goodClaims(NOW, { purpose: "session" }));
+    expect(logoutRefusal(checkLogout(assertion))).toBe("typ");
+  });
+
+  it("without exactly the back-channel logout event, its value an object, is refused", () => {
+    expect(logoutRefusal(checkLogout(logout(({ events: _, ...c }) => c)))).toBe("events");
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, events: {} }))))).toBe("events");
+    expect(
+      logoutRefusal(
+        checkLogout(logout((c) => ({ ...c, events: { [BACKCHANNEL_LOGOUT]: {}, other: {} } }))),
+      ),
+    ).toBe("events");
+    for (const v of [true, "x", null, []]) {
+      expect(
+        logoutRefusal(checkLogout(logout((c) => ({ ...c, events: { [BACKCHANNEL_LOGOUT]: v } })))),
+      ).toBe("events");
+    }
+    expect(
+      logoutRefusal(checkLogout(logout((c) => ({ ...c, events: [BACKCHANNEL_LOGOUT] })))),
+    ).toBe("events");
+  });
+
+  it("without an account, or with an account or session not of the shape, is refused", () => {
+    expect(logoutRefusal(checkLogout(logout(({ sub: _, ...c }) => c)))).toBe("sub");
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, sub: "a".repeat(129) }))))).toBe("sub");
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, sid: "" }))))).toBe("sid");
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, sid: "s\u0000" }))))).toBe("sid");
+  });
+
+  it("with a nonce or a purpose is refused", () => {
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, nonce: "st" }))))).toBe("nonce");
+    expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, purpose: "session" }))))).toBe(
+      "purpose",
+    );
   });
 });
