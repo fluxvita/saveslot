@@ -32,6 +32,8 @@ export interface IdentityRequest {
   readonly remote: string;
   /** An `application/x-www-form-urlencoded` body, parsed. */
   readonly form?: Fields;
+  /** The names `form` had more than once (it keeps the first value of each). */
+  readonly formRepeated?: ReadonlySet<string>;
 }
 
 /** A cookie to set: always `HttpOnly`; written by `setCookieHeader` only. */
@@ -92,6 +94,13 @@ export type IdentityResponse =
       readonly html: string;
       readonly headers?: readonly (readonly [string, string])[];
       readonly cookies?: readonly SetCookie[];
+    }
+  | {
+      /** A status, its headers and a JSON body when there is one, else none (the sign-out's). */
+      readonly kind: "status";
+      readonly status: number;
+      readonly headers?: readonly (readonly [string, string])[];
+      readonly json?: unknown;
     };
 
 /** The person a browser's request is from. */

@@ -33,10 +33,24 @@
 //   login's return and a session from an assertion check it in the transaction that writes, under
 //   the account's advisory lock taken shared (a sign-out takes it alone); an account first seen is
 //   checked before its user is made too, without the lock, so that none is made for nothing.
+// - `POST /oauth/identity/logout` takes the platform's back-channel sign-out (05-surfaces §15
+//   «平台退出登录»): a form with exactly one `logout_token`, verified before the database is
+//   touched. In one transaction, under the account's advisory lock taken alone: its `jti` recorded
+//   (one seen before ends it there, answered 200); the account's row locked when it has a user; the
+//   platform session (`sid`) or the account (`sub` only) recorded as ended; the user's web logins
+//   of that session, or all of them, deleted; and the authorization server's voiding by (user,
+//   sid) or (user, all). An account without a user is recorded and logged, and no user is made.
+//   A token that does not check is 400 `invalid_request`; a failure of the database, 503 with
+//   `Retry-After`, nothing committed.
 // - Every failure answers alike: what failed is not said.
 
 import { createHash, type JsonWebKey, randomBytes, timingSafeEqual } from "node:crypto";
-import { type ReadTx, randomCrockford, type StorageBackend } from "@fluxvita/saveslot-kernel";
+import {
+  type ReadTx,
+  randomCrockford,
+  type StorageBackend,
+  type Tx,
+} from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
 import { Counts } from "./expiring.ts";
@@ -44,8 +58,11 @@ import {
   type Assertion,
   type AssertionKeys,
   assertionKeys,
+  LIFETIME_MAX_S,
+  type LogoutToken,
   SKEW_S,
   verifyAssertion,
+  verifyLogoutToken,
 } from "./external-assertion.ts";
 import {
   type CurrentUser,
@@ -60,6 +77,7 @@ import {
   wideSourceKey,
   writeUserSession,
 } from "./identity.ts";
+import { voidLoginGrants } from "./oauth-store.ts";
 import { type ControlDb, isInstant, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, creatingBusy, ServerTenantError } from "./server-tenant.ts";
 
@@ -135,6 +153,13 @@ const NEW_USERS_WINDOW_MS = 60 * 60_000;
 
 /** The path the platform sends a browser back to. */
 export const CALLBACK_PATH = "/oauth/identity/callback";
+/** The path the platform's server posts a sign-out to. */
+export const LOGOUT_PATH = "/oauth/identity/logout";
+/**
+ * How long an ended platform session or account is kept after its end: the longest an assertion
+ * is valid, and the clock skew allowed.
+ */
+export const ENDED_KEPT_MS = (LIFETIME_MAX_S + SKEW_S) * 1000;
 const STATE_COOKIE = "saveslot_identity_state";
 const LOGIN_COOKIE = "saveslot_identity_login";
 
@@ -315,7 +340,7 @@ const sameHash = (a: string, b: string): boolean =>
 type ClaimRefusal = "replayed" | "disabled" | "limited" | "busy" | "signed_out";
 
 export class ExternalIdentity implements IdentityProvider {
-  readonly paths: ReadonlySet<string> = new Set([CALLBACK_PATH]);
+  readonly paths: ReadonlySet<string> = new Set([CALLBACK_PATH, LOGOUT_PATH]);
   readonly #db: ControlDb;
   readonly #config: ExternalLoginConfig;
   readonly #keys: AssertionKeys;
@@ -326,6 +351,7 @@ export class ExternalIdentity implements IdentityProvider {
   readonly #newUsers: Counts;
   readonly #newUsersWide: Counts;
   readonly #makeTenant: (owner: UserId, now: string) => Promise<unknown>;
+  readonly #log: (event: string, fields: Readonly<Record<string, string>>) => void;
 
   constructor(o: {
     readonly logins: ExternalLogins;
@@ -337,6 +363,8 @@ export class ExternalIdentity implements IdentityProvider {
     /** The cells this deployment has. */
     readonly cells: ReadonlySet<string>;
     readonly now?: () => number;
+    /** The service's log: a sign-out of an account it does not know, a sign-out that failed. */
+    readonly log?: (event: string, fields: Readonly<Record<string, string>>) => void;
     /** Tests only: how many sources the count of new users holds at most. */
     readonly countCapForTests?: number;
     /** Tests only: makes a user's tenant in place of `createServerTenant`. */
@@ -351,6 +379,7 @@ export class ExternalIdentity implements IdentityProvider {
     this.#config = o.config;
     this.#keys = assertionKeys(o.config.keys);
     this.#now = o.now ?? Date.now;
+    this.#log = o.log ?? (() => {});
     this.#secure = o.config.audience.startsWith("https://");
     this.#stateCookie = this.#secure ? `__Host-${STATE_COOKIE}` : STATE_COOKIE;
     this.#loginCookie = this.#secure ? `__Host-${LOGIN_COOKIE}` : LOGIN_COOKIE;
@@ -421,9 +450,84 @@ export class ExternalIdentity implements IdentityProvider {
   }
 
   async handle(req: IdentityRequest): Promise<IdentityResponse | undefined> {
+    if (req.path === LOGOUT_PATH) {
+      if (req.method !== "POST")
+        return { kind: "status", status: 405, headers: [["allow", "POST"]] };
+      return this.#logout(req);
+    }
     if (req.path !== CALLBACK_PATH) return undefined;
     if (req.method !== "GET") return this.#failed(405);
     return this.#callback(req);
+  }
+
+  /** The platform's sign-out: see the head of this file. */
+  async #logout(req: IdentityRequest): Promise<IdentityResponse> {
+    const invalid: IdentityResponse = {
+      kind: "status",
+      status: 400,
+      json: { error: "invalid_request" },
+    };
+    const token = req.form?.get("logout_token");
+    if (token === undefined || token === "" || req.formRepeated?.has("logout_token")) {
+      return invalid;
+    }
+    const now = this.#now();
+    const t = verifyLogoutToken(token, {
+      keys: this.#keys,
+      issuer: this.#config.issuer,
+      audience: this.#config.audience,
+      now,
+    });
+    if ("refused" in t) return invalid;
+    let done: "seen" | "unknown" | "ended";
+    try {
+      done = await this.#db.write((tx) => this.#signOut(tx, t, now));
+    } catch (e) {
+      // Nothing committed: the platform sends it again, signed anew.
+      this.#log("external_logout_failed", { error: (e as Error).name });
+      return { kind: "status", status: 503, headers: [["retry-after", "1"]] };
+    }
+    if (done === "unknown") {
+      this.#log("external_logout_unknown_account", { issuer: this.#config.issuer });
+    }
+    return { kind: "status", status: 200 };
+  }
+
+  /** One sign-out, in the transaction given (02-architecture §12 «退出登录»). */
+  async #signOut(tx: Tx, t: LogoutToken, now: number): Promise<"seen" | "unknown" | "ended"> {
+    const issuer = this.#config.issuer;
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [accountLockKey(issuer, t.subject)]);
+    const u = await tx.query<{ user_id: string }>(
+      "SELECT user_id FROM external_users WHERE issuer = $1 AND subject = $2 FOR UPDATE",
+      [issuer, t.subject],
+    );
+    const user = u.rows[0]?.user_id as UserId | undefined;
+    await tx.query("DELETE FROM external_jti WHERE expires_at <= $1", [iso(now)]);
+    const fresh = await tx.query(
+      `INSERT INTO external_jti (issuer, jti, expires_at) VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING RETURNING 1`,
+      [issuer, LOGOUT_JTI + t.jti, iso(t.exp * 1000)],
+    );
+    if (fresh.rows.length === 0) return "seen";
+    // Kept from now: an end and its keeping only move later.
+    await tx.query("DELETE FROM external_ended WHERE keep_until <= $1", [iso(now)]);
+    const [kind, value] = t.sid === undefined ? ["sub", t.subject] : ["sid", t.sid];
+    await tx.query(
+      `INSERT INTO external_ended (issuer, kind, value, ended_at, keep_until)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (issuer, kind, value) DO UPDATE SET
+           ended_at = GREATEST(external_ended.ended_at, EXCLUDED.ended_at),
+           keep_until = GREATEST(external_ended.keep_until, EXCLUDED.keep_until)`,
+      [issuer, kind, value, iso(now), iso(now + ENDED_KEPT_MS)],
+    );
+    if (user === undefined) return "unknown";
+    if (t.sid === undefined) {
+      await tx.query("DELETE FROM external_logins WHERE user_id = $1", [user]);
+    } else {
+      await tx.query("DELETE FROM external_logins WHERE user_id = $1 AND sid = $2", [user, t.sid]);
+    }
+    await voidLoginGrants(tx, user, t.sid === undefined ? { all: true } : { sid: t.sid }, iso(now));
+    return "ended";
   }
 
   /**

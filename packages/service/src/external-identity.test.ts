@@ -24,6 +24,8 @@ import { upgradeTables } from "./control-tables.ts";
 import {
   GOOD_HEADER,
   goodClaims,
+  goodLogoutClaims,
+  LOGOUT_HEADER,
   OTHER_KEY,
   signAssertion,
   TEST_AUDIENCE,
@@ -42,12 +44,14 @@ import {
   enableExternalUser,
   initExternalLogin,
   LOGIN_MS,
+  LOGOUT_PATH,
   listExternalUsers,
   NEW_USERS_PER_SOURCE,
   NEW_USERS_PER_WIDE_SOURCE,
   openExternalLogin,
 } from "./external-identity.ts";
 import { type IdentityRequest, type IdentityResponse, UserSessionError } from "./identity.ts";
+import { initOAuthTables } from "./oauth-store.ts";
 import {
   type ControlDb,
   initControlPlane,
@@ -113,6 +117,7 @@ beforeAll(async () => {
   db = await testBackend().open({ kind: "pglite", dir: join(root, "control") }, { create: true });
   cp = await initControlPlane(db);
   logins = await initExternalLogin(db);
+  await initOAuthTables(db);
 }, T);
 afterAll(async () => {
   await db?.close();
@@ -133,9 +138,12 @@ function request(o: Partial<IdentityRequest>): IdentityRequest {
   };
 }
 
-const status = (r: IdentityResponse | undefined) => (r?.kind === "page" ? r.status : r?.kind);
+const status = (r: IdentityResponse | undefined) =>
+  r?.kind === "page" || r?.kind === "status" ? r.status : r?.kind;
 const cookieOf = (r: IdentityResponse | undefined, name: string) =>
-  r?.cookies?.find((c) => c.name === name)?.value;
+  r === undefined || r.kind === "status"
+    ? undefined
+    : r.cookies?.find((c) => c.name === name)?.value;
 
 /** Each state's secret, as the cookie of the browser it was given to holds it. */
 const secrets = new Map<string, string>();
@@ -284,6 +292,7 @@ describe("the paths it answers", () => {
       const p = provider();
       const candidates = [
         CALLBACK_PATH,
+        LOGOUT_PATH,
         "/oauth/identity/",
         "/oauth/identity/callback/",
         "/oauth/token",
@@ -298,7 +307,7 @@ describe("the paths it answers", () => {
         }
       }
       expect([...p.paths].sort()).toEqual([...answered].sort());
-      expect([...p.paths]).toEqual([CALLBACK_PATH]);
+      expect([...p.paths].sort()).toEqual([CALLBACK_PATH, LOGOUT_PATH].sort());
     },
     T,
   );
@@ -313,7 +322,7 @@ describe("a login through the platform", () => {
       const url = new URL(r.kind === "redirect" ? r.location : "");
       expect(`${url.origin}${url.pathname}`).toBe("https://platform.example/login");
       expect([...url.searchParams.keys()].sort()).toEqual(["from", "state"]);
-      expect(r.cookies).toContainEqual(
+      expect(r.kind === "redirect" && r.cookies).toContainEqual(
         expect.objectContaining({ name: STATE, path: "/", secure: true, maxAgeSeconds: 600 }),
       );
       // The cookie holds a secret of its own, not the state the platform's addresses carry.
@@ -1204,6 +1213,244 @@ describe("the external login's tables upgraded from format 1", () => {
       } finally {
         await fresh.close();
       }
+    },
+    T,
+  );
+});
+
+// The platform's sign-out (05-surfaces §15 «平台退出登录»; 02-architecture §12 «退出登录»): a logout
+// token posted as a form; with `sid`, that platform session's web logins and user session grants
+// end, with `sub` only, all of the account's; either way the session or account is recorded so that
+// assertions arriving later make nothing. A token seen before does nothing; an account the server
+// does not know is recorded and logged, and no user is made; a failure of the database is a 503 to
+// retry.
+describe("the platform's sign-out", () => {
+  const logged: [string, Readonly<Record<string, string>>][] = [];
+  const signingOut = (l: ExternalLogins = logins) =>
+    new ExternalIdentity({
+      logins: l,
+      config,
+      control: cp,
+      backend,
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: () => clock,
+      makeTenantForTests: registerOnly,
+      log: (event, fields) => logged.push([event, fields]),
+    });
+
+  const post = (p: ExternalIdentity, form: [string, string][] | undefined, method = "POST") =>
+    p.handle(
+      request({
+        method,
+        path: LOGOUT_PATH,
+        ...(form === undefined
+          ? {}
+          : {
+              form: new Map(form),
+              formRepeated: new Set(
+                form.map(([k]) => k).filter((k, i, all) => all.indexOf(k) !== i),
+              ),
+            }),
+      }),
+    );
+  const logoutToken = (
+    o: { sub: string; sid?: string },
+    edit = (c: Record<string, unknown>) => c,
+  ) => signAssertion(LOGOUT_HEADER, edit(goodLogoutClaims(clock, o)));
+  const signOut = (p: ExternalIdentity, o: { sub: string; sid?: string }) =>
+    post(p, [["logout_token", logoutToken(o)]]);
+
+  const answer = (r: IdentityResponse | undefined) =>
+    r?.kind === "status" ? { status: r.status, body: r.json } : undefined;
+
+  /** A login of `sub` under platform session `sid`, and a user session grant made under it. */
+  async function loginWithGrant(p: ExternalIdentity, sub: string, s: string) {
+    const state = await begin(p);
+    const r = await callback(p, {
+      state,
+      assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s })),
+    });
+    const cookie = cookieOf(r, LOGIN);
+    const who = await current(p, cookie);
+    if (who === undefined) throw new Error("not signed in");
+    const grant = `g_${randomCrockford(16)}`;
+    const tenant = (await cp.tenantOf(who.user))?.id as TenantId;
+    await db.write((tx) =>
+      tx.query(
+        `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+             login, login_sid)
+           VALUES ($1, 'session', $2, $3, 'saveslot-cli', $4, $5, $6, $7)`,
+        [grant, who.user, tenant, TEST_AUDIENCE, iso(clock), who.session, s],
+      ),
+    );
+    await p.issueUserSession(who.user, {
+      from: { login: who.session },
+      grant,
+      expiresAt: LATER,
+      now: iso(clock),
+    });
+    return { user: who.user, cookie, grant };
+  }
+
+  const voided = async (grant: string) =>
+    (
+      await db.read((tx) =>
+        tx.query<{ voided: boolean; creds: number }>(
+          `SELECT voided_at IS NOT NULL AS voided,
+                  (SELECT count(*)::int FROM credentials WHERE grant_id = $1) AS creds
+             FROM oauth_grants WHERE id = $1`,
+          [grant],
+        ),
+      )
+    ).rows[0];
+
+  const endedRows = async (value: string) =>
+    (
+      await db.read((tx) =>
+        tx.query<{ kind: string; ended_at: string; keep_until: string }>(
+          "SELECT kind, ended_at, keep_until FROM external_ended WHERE issuer = $1 AND value = $2",
+          [TEST_ISSUER, value],
+        ),
+      )
+    ).rows;
+
+  it(
+    "of a platform session: that session's logins and user sessions end, not another's; it is recorded",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const [s1, s2] = [sid(), sid()];
+      const one = await loginWithGrant(p, sub, s1);
+      const two = await loginWithGrant(p, sub, s2);
+      expect(answer(await signOut(p, { sub, sid: s1 }))).toEqual({ status: 200, body: undefined });
+      expect(await current(p, one.cookie)).toBeUndefined();
+      expect((await current(p, two.cookie))?.user).toBe(one.user);
+      expect(await voided(one.grant)).toEqual({ voided: true, creds: 0 });
+      expect(await voided(two.grant)).toEqual({ voided: false, creds: 1 });
+      expect(await endedRows(s1)).toEqual([
+        { kind: "sid", ended_at: iso(clock), keep_until: iso(clock + 150_000) },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "of an account: all its logins and user sessions end, disabled or not; the account is recorded",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const one = await loginWithGrant(p, sub, sid());
+      const two = await loginWithGrant(p, sub, sid());
+      await disableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
+      expect(answer(await signOut(p, { sub }))).toEqual({ status: 200, body: undefined });
+      await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
+      expect(await current(p, one.cookie)).toBeUndefined();
+      expect(await current(p, two.cookie)).toBeUndefined();
+      expect(await voided(one.grant)).toEqual({ voided: true, creds: 0 });
+      expect(await voided(two.grant)).toEqual({ voided: true, creds: 0 });
+      expect((await endedRows(sub)).map((r) => r.kind)).toEqual(["sub"]);
+    },
+    T,
+  );
+
+  it(
+    "a token seen before does nothing; the same account again keeps the later end",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const token = logoutToken({ sub });
+      expect(answer(await post(p, [["logout_token", token]]))?.status).toBe(200);
+      // Signed in again after the account's end and the skew: the replayed token leaves it.
+      clock += 31_000;
+      try {
+        const again = await loginWithGrant(p, sub, sid());
+        expect(answer(await post(p, [["logout_token", token]]))?.status).toBe(200);
+        expect((await current(p, again.cookie))?.user).toBe(again.user);
+        expect(await voided(again.grant)).toEqual({ voided: false, creds: 1 });
+        // A new token for the account: its end moves to now.
+        expect(answer(await signOut(p, { sub }))?.status).toBe(200);
+        expect(await endedRows(sub)).toEqual([
+          { kind: "sub", ended_at: iso(clock), keep_until: iso(clock + 150_000) },
+        ]);
+        expect(await current(p, again.cookie)).toBeUndefined();
+      } finally {
+        clock -= 31_000;
+      }
+      // One that arrives with an older clock does not move the end back.
+      expect(answer(await signOut(p, { sub }))?.status).toBe(200);
+      expect((await endedRows(sub))[0]?.ended_at).toBe(iso(clock + 31_000));
+    },
+    T,
+  );
+
+  it(
+    "of an account the server does not know: recorded and logged with its issuer only, no user made",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      logged.length = 0;
+      const s = sid();
+      expect(answer(await signOut(p, { sub, sid: s }))?.status).toBe(200);
+      expect(logged).toEqual([["external_logout_unknown_account", { issuer: TEST_ISSUER }]]);
+      expect((await listExternalUsers(logins)).map((u) => u.subject)).not.toContain(sub);
+      expect((await endedRows(s)).map((r) => r.kind)).toEqual(["sid"]);
+    },
+    T,
+  );
+
+  it(
+    "takes only a POST with exactly one logout token that checks: 405, else 400 invalid_request",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const bad = { status: 400, body: { error: "invalid_request" } };
+      expect(answer(await post(p, undefined, "GET"))).toMatchObject({ status: 405 });
+      expect(answer(await post(p, undefined))).toEqual(bad);
+      expect(answer(await post(p, []))).toEqual(bad);
+      expect(answer(await post(p, [["logout_token", ""]]))).toEqual(bad);
+      const token = logoutToken({ sub });
+      expect(
+        answer(
+          await post(p, [
+            ["logout_token", token],
+            ["logout_token", token],
+          ]),
+        ),
+      ).toEqual(bad);
+      // An identity assertion is not a logout token; nor is a token without its event.
+      expect(answer(await post(p, [["logout_token", sessionFor(sub)]]))).toEqual(bad);
+      expect(
+        answer(await post(p, [["logout_token", logoutToken({ sub }, ({ events: _, ...c }) => c)]])),
+      ).toEqual(bad);
+      // Nothing of the refused ones was recorded.
+      expect(await endedRows(sub)).toEqual([]);
+      // Other fields are not read.
+      expect(
+        answer(
+          await post(p, [
+            ["logout_token", token],
+            ["other", "x"],
+          ]),
+        )?.status,
+      ).toBe(200);
+    },
+    T,
+  );
+
+  it(
+    "a database that fails answers 503 with Retry-After, and nothing is recorded",
+    async () => {
+      const failing: ControlDb = {
+        read: (fn) => db.read(fn),
+        write: () => Promise.reject(Object.assign(new Error("gone"), { sqlState: "08006" })),
+      };
+      const p = signingOut(ExternalLogins.over(failing));
+      const sub = account();
+      const r = await signOut(p, { sub });
+      expect(r?.kind === "status" && r.status).toBe(503);
+      expect(r?.headers).toContainEqual(["retry-after", "1"]);
+      expect(await endedRows(sub)).toEqual([]);
     },
     T,
   );

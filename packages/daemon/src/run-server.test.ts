@@ -45,7 +45,12 @@ import {
 } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
-import { TEST_KEY } from "../../service/src/external-assertion.fixture.ts";
+import {
+  goodLogoutClaims,
+  LOGOUT_HEADER,
+  signAssertion,
+  TEST_KEY,
+} from "../../service/src/external-assertion.fixture.ts";
 import { cellFromEnv } from "../../store-postgres/src/testing/server.fixture.ts";
 import { testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
 import {
@@ -1544,17 +1549,43 @@ describe("runServer: the identity provider", () => {
       const cfg = config({ identity: externalSettings() });
       await CursorKeys.createFile(cfg.handleKeyFile);
       const before = await tableNames(c.store);
+      const warned: [string, Readonly<Record<string, string>>][] = [];
       const s = await runServer({
         config: cfg,
         version: "0.0.0-test",
         openControl: async () => c.db,
         backend: tenants().backend,
         now: () => NOW,
+        warn: (event, fields) => warned.push([event, fields]),
       });
       try {
         expect((await send(s, { path: LOGIN_PAGE })).status).toBe(404);
         expect((await send(s, { path: "/oauth/identity/callback" })).status).not.toBe(404);
         expect(await tableNames(c.store)).toEqual(before);
+        // The platform's sign-out: a POSTed form, answered with a status and JSON or nothing.
+        const logout = (body: string) =>
+          send(s, {
+            method: "POST",
+            path: "/oauth/identity/logout",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body,
+          });
+        expect((await send(s, { path: "/oauth/identity/logout" })).status).toBe(405);
+        const bad = await logout("logout_token=not-a-token");
+        expect([bad.status, JSON.parse(bad.body)]).toEqual([400, { error: "invalid_request" }]);
+        const token = signAssertion(LOGOUT_HEADER, {
+          ...goodLogoutClaims(Date.parse(NOW), { sub: "acct_unknown_here" }),
+          iss: "https://platform.example",
+          aud: PUBLIC,
+        });
+        const twice = await logout(`logout_token=${token}&logout_token=${token}`);
+        expect(twice.status).toBe(400);
+        const ok = await logout(`logout_token=${token}`);
+        expect([ok.status, ok.body, ok.headers["cache-control"]]).toEqual([200, "", "no-store"]);
+        expect(warned).toContainEqual([
+          "external_logout_unknown_account",
+          { issuer: "https://platform.example" },
+        ]);
       } finally {
         await s.close();
       }

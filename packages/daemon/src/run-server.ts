@@ -509,6 +509,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // «句柄签名密钥»): a form one process gave is taken by another.
       formKeys: cursors.derive(LOGIN_FORM_PURPOSE),
       formats,
+      log: warn,
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
     // «各进程相同的配置»).

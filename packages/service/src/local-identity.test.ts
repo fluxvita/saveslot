@@ -131,7 +131,8 @@ async function formToken(
     request({ path: "/account/login", query: new Map([["return_to", TO]]), remote, cookies }),
   );
   const m = page?.kind === "page" ? /name="form_token" value="([^"]+)"/.exec(page.html) : null;
-  const cookie = page?.cookies?.find((c) => c.name === FORM)?.value;
+  const cookie =
+    page?.kind === "page" ? page.cookies?.find((c) => c.name === FORM)?.value : undefined;
   if (m === null || cookie === undefined) throw new Error("no form token on the page");
   browsers.set(m[1] as string, cookie);
   return m[1] as string;
