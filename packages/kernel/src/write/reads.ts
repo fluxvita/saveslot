@@ -17,7 +17,6 @@ import { slotVersions } from "../apply/shapes.ts";
 import { FieldVisibilityNotImplemented, type Visibility, visibleTables } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import {
-  READABLE_CONTENT,
   rawContentOf,
   readableContentOf,
   taskKnown,
@@ -360,11 +359,16 @@ export async function deletionsSince(
 ): Promise<{ op: number; deletion: string }[]> {
   const after = [...versions].filter((v) => v > seen && v < op);
   if (after.length === 0) return [];
-  const r = await tx.query<{ seq: unknown; body: string | null }>(
-    `SELECT e.seq, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
-     WHERE e.seq = ANY($1) AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
-     ORDER BY e.seq`,
+  // The deletion events first, by `events`' key; then their target blocks, each by `content`'s
+  // key (`readableContentOf`: a join on `seq = ANY` can scan the whole of `content`).
+  const deletions = await tx.query<{ seq: unknown }>(
+    `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
     [after] as never,
+  );
+  if (deletions.rows.length === 0) return [];
+  const r = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT seq, body FROM ${readableContentOf("$1", "x.path = 'target'")} c ORDER BY seq`,
+    [deletions.rows.map((x) => Number(x.seq))] as never,
   );
   return r.rows.map((x) => {
     const t = x.body === null ? undefined : (JSON.parse(x.body) as { deletion?: unknown });
