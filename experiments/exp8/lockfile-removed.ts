@@ -1,4 +1,4 @@
-// Experiment 8, a removed lock file at process level (pre-dev-w0-experiments 实验 8; spec 02 §7
+// Experiment 8, a removed lock file at process level (pre-dev-w0-experiments, experiment 8; spec 02 §7
 // «进程、单写者、串行写»). Real service processes, started as `saveslot start --foreground`:
 //
 // 1. service 1 starts and is ready; a writer sends it one write every `--every` ms over one kept-open
