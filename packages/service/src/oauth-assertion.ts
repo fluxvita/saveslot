@@ -74,12 +74,12 @@ export async function redeemAssertion(
     resource: deps.external,
     createdAt: now,
     // Its source: the assertion's platform session (02-architecture §5 `oauth_grants`).
-    ...(accepted.sid === undefined ? {} : { loginSid: accepted.sid }),
+    loginSid: accepted.sid,
   });
   let token: string;
   try {
     token = await deps.identity.issueUserSession(accepted.user, {
-      from: { assertion: true },
+      from: { assertion: { sid: accepted.sid, iat: accepted.iat } },
       grant: accepted.session,
       expiresAt: after(now, ASSERTION_SESSION_SECONDS),
       now,

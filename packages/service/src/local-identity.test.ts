@@ -1427,7 +1427,11 @@ describe("a user session issued by the local accounts", () => {
         grant,
       });
       await expect(
-        p.issueUserSession(a.user, { from: { assertion: true }, expiresAt: LATER, now: NOW }),
+        p.issueUserSession(a.user, {
+          from: { assertion: { sid: "sess_1", iat: 0 } },
+          expiresAt: LATER,
+          now: NOW,
+        }),
       ).rejects.toThrow("take no identity assertions");
       await expect(
         p.issueUserSession(a.user, {

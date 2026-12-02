@@ -317,7 +317,7 @@ describe("an identity assertion exchanged at the token endpoint", () => {
       await expect(
         exchange(
           {
-            acceptAssertion: async () => ({ user, session: "s-none" }),
+            acceptAssertion: async () => ({ user, session: "s-none", sid: "sid-1", iat: 0 }),
             issueUserSession: () => Promise.reject(new Error("not asked")),
           },
           form({ assertion: "a" }),
@@ -336,7 +336,12 @@ describe("an identity assertion exchanged at the token endpoint", () => {
       await expect(
         exchange(
           {
-            acceptAssertion: async () => ({ user, session: "s-inactive-tenant", sid: "sid-1" }),
+            acceptAssertion: async () => ({
+              user,
+              session: "s-inactive-tenant",
+              sid: "sid-1",
+              iat: 0,
+            }),
             // As a provider writes it, once the account is found active.
             issueUserSession: (u, o) =>
               db.write((tx) =>

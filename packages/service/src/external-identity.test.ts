@@ -32,6 +32,7 @@ import {
 } from "./external-assertion.fixture.ts";
 import {
   ASSERTION_JTI,
+  accountLockKey,
   CALLBACK_PATH,
   disableExternalUser,
   EXTERNAL_TABLES,
@@ -806,7 +807,14 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const LATER = "2026-11-21T10:00:00.000Z";
 
 /** A user session from `from` at the provider's clock. */
-type From = { login: string } | { assertion: true } | { refresh: { grantedAt: string } };
+type From =
+  | { login: string }
+  | { assertion: { sid: string; iat: number } }
+  | { refresh: { grantedAt: string } };
+/** The source of a session from an assertion just taken: the fixture's session, issued now. */
+const fromAssertion = (sid = "sess_1") => ({
+  assertion: { sid, iat: Math.floor(clock / 1000) },
+});
 const issue = (p: ExternalIdentity, user: UserId, from: From) =>
   p.issueUserSession(user, { from, expiresAt: LATER, now: iso(clock) });
 
@@ -845,14 +853,14 @@ describe("a user session issued by the external login", () => {
       expect(await issue(p, user, { login })).toMatch(/^sls_/);
       const accepted = await p.acceptAssertion(sessionFor(sub), "198.51.100.7");
       expect(accepted?.user).toBe(user);
-      expect(await issue(p, user, { assertion: true })).toMatch(/^sls_/);
+      expect(await issue(p, user, fromAssertion())).toMatch(/^sls_/);
       expect(await sessionsOf(user)).toBe(2);
       const other = await signedIn(p, account());
       expect(await sessionCode(issue(p, user, { login: other.login }))).toBe("login_ended");
       expect(await sessionCode(issue(p, user, { login: "nothing" }))).toBe("login_ended");
-      expect(
-        await sessionCode(issue(p, `u_${"0".repeat(26)}` as UserId, { assertion: true })),
-      ).toBe("login_ended");
+      expect(await sessionCode(issue(p, `u_${"0".repeat(26)}` as UserId, fromAssertion()))).toBe(
+        "login_ended",
+      );
       await expect(
         p.issueUserSession(user, { from: { login }, expiresAt: LATER, now: "yesterday" }),
       ).rejects.toThrow("an instant as toISOString writes it");
@@ -874,7 +882,7 @@ describe("a user session issued by the external login", () => {
       }
       await disableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
       expect(await sessionCode(issue(p, user, { login }))).toBe("account_inactive");
-      expect(await sessionCode(issue(p, user, { assertion: true }))).toBe("account_inactive");
+      expect(await sessionCode(issue(p, user, fromAssertion()))).toBe("account_inactive");
       expect(await sessionCode(issue(p, user, { login: "nothing" }))).toBe("account_inactive");
       await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
       expect(await issue(p, user, { login })).toMatch(/^sls_/);
@@ -902,6 +910,125 @@ describe("a user session issued by the external login", () => {
       await expect(issue(p, user, { refresh: { grantedAt: "yesterday" } })).rejects.toThrow(
         "an instant as toISOString writes it",
       );
+    },
+    T,
+  );
+});
+
+/** A platform session or account the platform signed out, recorded as a sign-out records it. */
+async function ended(kind: "sid" | "sub", value: string, endedAt: number, keepMs = 150_000) {
+  await db.write((tx) =>
+    tx.query(
+      `INSERT INTO external_ended (issuer, kind, value, ended_at, keep_until)
+         VALUES ($1, $2, $3, $4, $5)`,
+      [TEST_ISSUER, kind, value, iso(endedAt), iso(endedAt + keepMs)],
+    ),
+  );
+}
+
+let sids = 0;
+const sid = () => `sess-ended-${++sids}`;
+
+// Assertions the platform signed before a sign-out, arriving after it (02-architecture §12
+// «退出之后才到的声明»): a recorded platform session refuses its assertions; a recorded account
+// refuses those issued no later than its end and the clock skew allowed; a record past its keeping
+// refuses nothing. An account first seen is not made a user when its record is there.
+describe("assertions arriving after a sign-out", () => {
+  it(
+    "of a platform session signed out: no login from the callback, no session from the console",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      const s = sid();
+      await ended("sid", s, clock - 1000);
+      const state = await begin(p);
+      const r = await callback(p, {
+        state,
+        assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s })),
+      });
+      expect(status(r)).toBe(400);
+      expect(cookieOf(r, LOGIN)).toBeUndefined();
+      expect(await sessionCode(issue(p, user, fromAssertion(s)))).toBe("login_ended");
+      expect(await sessionsOf(user)).toBe(0);
+      // Another session of the account's is not touched.
+      expect(await issue(p, user, fromAssertion(sid()))).toMatch(/^sls_/);
+    },
+    T,
+  );
+
+  it(
+    "of an account signed out: refused when issued no later than its end and 30 s, taken after",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      await ended("sub", sub, clock - 30_000);
+      const at = Math.floor(clock / 1000);
+      const s = sid();
+      expect(await sessionCode(issue(p, user, { assertion: { sid: s, iat: at } }))).toBe(
+        "login_ended",
+      );
+      const state = await begin(p);
+      expect(
+        status(
+          await callback(p, {
+            state,
+            assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s })),
+          }),
+        ),
+      ).toBe(400);
+      // One second later than the end and the skew: taken.
+      clock += 1000;
+      try {
+        expect(await issue(p, user, fromAssertion(s))).toMatch(/^sls_/);
+        const again = await begin(p);
+        const r = await callback(p, {
+          state: again,
+          assertion: authorizeFor(again, sub, (c) => ({ ...c, sid: s })),
+        });
+        expect(cookieOf(r, LOGIN)).toBeDefined();
+      } finally {
+        clock -= 1000;
+      }
+    },
+    T,
+  );
+
+  it(
+    "a record past its keeping refuses nothing",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      const s = sid();
+      await ended("sid", s, clock - 200_000);
+      expect(await issue(p, user, fromAssertion(s))).toMatch(/^sls_/);
+    },
+    T,
+  );
+
+  it(
+    "of an account first seen: no user is made for it",
+    async () => {
+      const p = provider();
+      const sub = account();
+      await ended("sub", sub, clock);
+      expect(await p.acceptAssertion(sessionFor(sub), "198.51.100.20")).toBeUndefined();
+      const state = await begin(p);
+      expect(status(await callback(p, { state, assertion: authorizeFor(state, sub) }))).toBe(400);
+      const s = sid();
+      const other = account();
+      await ended("sid", s, clock);
+      expect(
+        await p.acceptAssertion(
+          sessionFor(other, (c) => ({ ...c, sid: s })),
+          "198.51.100.20",
+        ),
+      ).toBeUndefined();
+      const known = (await listExternalUsers(logins)).map((u) => u.subject);
+      expect(known).not.toContain(sub);
+      expect(known).not.toContain(other);
     },
     T,
   );
@@ -978,7 +1105,22 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
       expect(await whileIssuing(user, { login }, disable(sub))).toBe("waiting");
       const again = account();
       const { user: other } = await signedIn(p, again);
-      expect(await whileIssuing(other, { assertion: true }, disable(again))).toBe("waiting");
+      expect(await whileIssuing(other, fromAssertion(), disable(again))).toBe("waiting");
+    },
+    T,
+  );
+
+  it(
+    "from an assertion, makes a sign-out of the account wait: its lock is held shared",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      const signOut = (second: ControlDb) =>
+        second.write((tx) =>
+          tx.query("SELECT pg_advisory_xact_lock($1)", [accountLockKey(TEST_ISSUER, sub)]),
+        );
+      expect(await whileIssuing(user, fromAssertion(sid()), signOut)).toBe("waiting");
     },
     T,
   );

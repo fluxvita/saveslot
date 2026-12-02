@@ -136,14 +136,16 @@ export interface IdentityProvider {
   /** The account's state: disabled refuses every credential of its tenant; unknown is refused too. */
   userState(user: UserId): Promise<"active" | "disabled" | "unknown">;
   /**
-   * An identity assertion for a session (the hosted console's), verified: its user and a session ID;
-   * undefined when it does not verify. Only the external login has it.
+   * An identity assertion for a session (the hosted console's), verified: its user, a session ID,
+   * and the assertion's platform session (`sid`) and issue time (`iat`, seconds since the epoch, by
+   * the platform's clock), which a session issued from it is checked against; undefined when it
+   * does not verify. Only the external login has it.
    */
   acceptAssertion?(
     assertion: string,
     /** Where the request came from: a user first seen this way gets a tenant, counted by source. */
     remote: string,
-  ): Promise<{ user: UserId; session: string; sid?: string } | undefined>;
+  ): Promise<{ user: UserId; session: string; sid: string; iat: number } | undefined>;
   /**
    * Issues a user session for `user`: its token, shown this once; the control plane keeps only its
    * hash. `grant` names the authorization it came from, when it came from one. In one transaction of
@@ -162,13 +164,14 @@ export interface IdentityProvider {
     o: {
       /**
        * What it is issued from: a login (`currentUser`'s `session`), an assertion
-       * `acceptAssertion` has just taken (only a provider that has it takes this), or a refresh of
+       * `acceptAssertion` has just taken, with its `sid` and `iat` (only a provider that has it
+       * takes this; it refuses one its platform has signed out since), or a refresh of
        * a session whose grant was made at `grantedAt` (an instant in `toISOString` form), which has
        * no login left to lock.
        */
       readonly from:
         | { readonly login: string }
-        | { readonly assertion: true }
+        | { readonly assertion: { readonly sid: string; readonly iat: number } }
         | { readonly refresh: { readonly grantedAt: string } };
       readonly grant?: string;
       /** When the session expires, and the time now: instants as `toISOString` writes them. */
