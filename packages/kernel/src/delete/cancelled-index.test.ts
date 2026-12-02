@@ -484,5 +484,52 @@ describe("an index only a cancelled deletion gave (fixed cases)", () => {
       ]);
       expect(restatements([], latest, new Set(["20/f2"]), true)).toEqual([]);
     });
+
+    it("a backfill segment resting on a cancelled-deletion index is not listed by rule 1's extension", () => {
+      // 09 §3.5 rule 1: 51/f2/0 is restated (not deleted); 74/f2/2 is an index only a cancelled
+      // deletion gave (giver 90 restated/0 rests on 51/f2/0). Both 96 span/f2/0 and
+      // 95 backfill/t1/f3/0 rest on 74/f2/2, while 95 backfill/t1/f3/1 rests on 51/f2/0 directly.
+      // Rule 1's backfill exception applies to the extension too: only 96 span/f2/0 is listed,
+      // never a backfill segment when nothing in its deps is privacy-deleted.
+      const backfillIndex: PositionIndex = {
+        sourceBlocks: [],
+        eventPaths: new Map(),
+        operationSources: new Map(),
+        requestEvidence: new Map(),
+        apiCalls: new Map(),
+        bases: [],
+        heads: [],
+        deps: [
+          { seq: 90, path: "restated/0", event: 51, target: "f2", k: 0, kind: "deps" },
+          { seq: 90, path: "restated/0", event: 74, target: "f2", k: 2, kind: "deps" },
+          { seq: 96, path: "span/f2/0", event: 74, target: "f2", k: 2, kind: "deps" },
+          { seq: 95, path: "backfill/t1/f3/0", event: 74, target: "f2", k: 2, kind: "deps" },
+          { seq: 95, path: "backfill/t1/f3/1", event: 51, target: "f2", k: 0, kind: "deps" },
+        ],
+        onlyCancelled: new Map([
+          ["74/f2/2", { givers: ["90 restated/0"], restating: ["90 restated/0"] }],
+        ]),
+      };
+      const restatedOnly = positionsOf({
+        sources: [],
+        deleted: new Set(),
+        restated: [{ item: { event: 51, target: "f2", k: 0 }, status: "applied", deps: [] }],
+        index: backfillIndex,
+        self: 100,
+      }).map((p) => `${p.seq} ${p.path}`);
+      expect(restatedOnly).toEqual(["90 restated/0", "96 span/f2/0", "100 summary"]);
+      expect(restatedOnly).not.toContain("95 backfill/t1/f3/0");
+      expect(restatedOnly).not.toContain("95 backfill/t1/f3/1");
+
+      // When a dep IS privacy-deleted, rule 1's normal deletion branch still lists the backfill segment.
+      const withDeleted = positionsOf({
+        sources: [],
+        deleted: new Set(["74/f2"]),
+        restated: [],
+        index: backfillIndex,
+        self: 100,
+      }).map((p) => `${p.seq} ${p.path}`);
+      expect(withDeleted).toContain("95 backfill/t1/f3/0");
+    });
   });
 });

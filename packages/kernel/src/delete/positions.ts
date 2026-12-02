@@ -247,6 +247,9 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
     size = out.size;
     const reached = new Map([...only].filter(([, x]) => x.givers.some((b: string) => out.has(b))));
     for (const d of index.deps) {
+      // Rule 1's backfill exception applies here too: a backfill segment is listed only when a dep
+      // is privacy-deleted, never through a restated item or a cancelled-deletion index.
+      if (/^backfill\//.test(d.path)) continue;
       const x = reached.get(itemKey(d.event, d.target, d.k));
       // A restatement of the index names it as the item it restates, not as a dep.
       if (x === undefined || x.restating.includes(`${d.seq} ${d.path}`)) continue;
