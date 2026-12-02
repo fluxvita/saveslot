@@ -126,13 +126,21 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     }));
     const shortList = slotList(short, { scoped: false, schema: true });
     expect(Array.from(shortList).length).toBeGreaterThan(SLOT_LIST_MAX - 20);
-    for (const slots of [many, short]) {
+    // Every combination is measured before any is judged, so a failure names each one over the
+    // limit; the two-letter names reach the longest text (the lines are cut whole at the cap).
+    const over: { slots: string; scoped: boolean; points: number; units: number }[] = [];
+    for (const [label, slots] of [
+      ["many", many],
+      ["short", short],
+    ] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools("every"), slots, { scoped });
-        expect(Array.from(text).length).toBeLessThanOrEqual(4096);
-        expect(text.length).toBeLessThanOrEqual(4096);
+        const points = Array.from(text).length;
+        if (points > 4096 || text.length > 4096)
+          over.push({ slots: label, scoped, points, units: text.length });
       }
     }
+    expect(over).toEqual([]);
   });
 
   it("first 512 characters hold the full overview and when-to-read paragraphs (05 §4.3, §9)", () => {
