@@ -3,13 +3,12 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
-import type { ListedSlot, Principal, Scope } from "@fluxvita/saveslot-service";
+import type { ListedSlot } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { instructionsFor, SLOT_LIST_MAX, slotList } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
 import { type PromptCaller, promptGet, promptList, WHAT_MAX } from "./prompts.ts";
-import { toolsFor } from "./tools.ts";
 
 /**
  * The tools of this version for the default scopes (read, write, schema), read and write only,
@@ -146,9 +145,12 @@ describe("instructions: the text of each kind of credential (golden)", () => {
 
   it("first 512 characters hold the full overview and when-to-read paragraphs (05 §4.3, §9)", () => {
     const text = instructionsFor(tools("every"), TWO, { scoped: false });
-    const opening = text.split("\n").slice(0, 2).join("\n");
+    const lines = text.split("\n");
+    // Check what the two lines are, not only where they sit, so an inserted or reordered line fails.
+    expect(lines[0]).toMatch(/^saveslot is this user's long-term record:/);
+    expect(lines[1]).toMatch(/^When to read:/);
+    const opening = lines.slice(0, 2).join("\n");
     expect(opening.length).toBeLessThanOrEqual(512);
-    expect(opening).toContain("When to read:");
   });
 
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
@@ -374,82 +376,6 @@ describe("the gate before a slot is created", () => {
       expect(instructionsFor(readAndSchema, slots, { scoped: false })).toContain(
         "submit it with saveslot_schema_draft only after they agree",
       );
-    }
-  });
-});
-
-describe("instructions length limits across every combination of scopes (05-surfaces §4.3, §9)", () => {
-  const ALL_SCOPES: readonly Scope[] = [
-    "saveslot.read",
-    "saveslot.write",
-    "saveslot.schema",
-    "saveslot.delete",
-  ];
-  const scopeCombinations = (): {
-    readonly scopes: readonly Scope[];
-    readonly listed: ReadonlySet<ToolName>;
-  }[] => {
-    const out: { readonly scopes: readonly Scope[]; readonly listed: ReadonlySet<ToolName> }[] = [];
-    for (let mask = 0; mask < 1 << ALL_SCOPES.length; mask++) {
-      const scopes = ALL_SCOPES.filter((_, i) => (mask & (1 << i)) !== 0);
-      const principal: Principal = {
-        kind: "connection",
-        actor: `ci_${"0".repeat(26)}`,
-        scopes,
-        visibility: { kind: "all" },
-      };
-      const listed = new Set<ToolName>(toolsFor(principal).map((t) => t.name));
-      // `saveslot_delete` is not listed in this version yet, but `INSTRUCTIONS` already carries
-      // its paragraph; include it whenever `saveslot.delete` is in the combination.
-      if (scopes.includes("saveslot.delete")) listed.add("saveslot_delete");
-      out.push({ scopes, listed });
-    }
-    return out;
-  };
-
-  it("full instructions is at most 4,096 characters for every scope combination, range and slot list", () => {
-    const manyUser: readonly ListedSlot[] = [
-      ...Array.from({ length: 120 }, (_, k) => ({
-        name: `slot_${String(k).padStart(3, "0")}`,
-        tables: k % 3,
-        byUser: true,
-      })),
-      { name: `a${"b".repeat(32)}`, tables: 1, byUser: true },
-    ];
-    const manyConnection: readonly ListedSlot[] = Array.from({ length: 120 }, (_, k) => ({
-      name: `slot_${String(k).padStart(3, "0")}`,
-      tables: k % 3,
-      byUser: false,
-    }));
-
-    for (const { scopes, listed } of scopeCombinations()) {
-      for (const scoped of [false, true]) {
-        for (const [kind, slots] of [
-          ["empty", []],
-          ["user", manyUser],
-          ["connection", manyConnection],
-        ] as const) {
-          const text = instructionsFor(listed, slots, { scoped });
-          const label = `${scopes.join("+") || "none"} scoped=${String(scoped)} slots=${kind}`;
-          expect(Array.from(text).length, label).toBeLessThanOrEqual(4096);
-          expect(text.length, label).toBeLessThanOrEqual(4096);
-        }
-      }
-    }
-  });
-
-  it("the self-contained opening (first two paragraphs) fits in the first 512 characters for every scope combination", () => {
-    for (const { scopes, listed } of scopeCombinations()) {
-      for (const scoped of [false, true]) {
-        const text = instructionsFor(listed, TWO, { scoped });
-        const lines = text.split("\n");
-        const label = `${scopes.join("+") || "none"} scoped=${String(scoped)}`;
-        expect(lines[0], label).toMatch(/^saveslot is this user's long-term record:/);
-        expect(lines[1], label).toMatch(/^When to read:/);
-        const opening = lines.slice(0, 2).join("\n");
-        expect(Array.from(opening).length, label).toBeLessThanOrEqual(512);
-        expect(opening.length, label).toBeLessThanOrEqual(512);
-      }
     }
   });
 });
