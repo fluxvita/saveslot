@@ -19,8 +19,11 @@
 //   --snippet both|with|without  Run with and/or without saveslot snippet (default: both)
 //   --snippet-lang en|zh-CN|case Snippet language (default: en, matching 10-evals §2.2)
 //   --instructions-file <path>   Override static guidance in server instructions for A/B
-//                                  comparison while keeping each profile's live slot list
-//                                  (or place {{SLOT_LIST}} inside the file)
+//                                  comparison while keeping each profile's live slot list,
+//                                  appended at the end, or where {{SLOT_LIST}} stands. Refused:
+//                                  a file that already holds a slot list (for example a copy
+//                                  of the full live instructions, slot-list lead line included),
+//                                  text after {{SLOT_LIST}}, or {{SLOT_LIST}} more than once
 //   --repeat <n>                 Repetitions per (case, presentation) (default: 1)
 //   --concurrency <n>            Max concurrent API calls (default: 4)
 //   --max-turns <n>              Max model/tool turns per case (default: 6)
@@ -45,6 +48,7 @@ import {
   BASE_PRESENTATIONS,
   type BasePresentation,
   buildSystemPrompt,
+  instructionsOverrideProblem,
   type PresentationConfig,
   presentTools,
   type SnippetLangMode,
@@ -218,6 +222,12 @@ export function parseCliArgs(
     apiKeyEnv ?? (provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY");
   const instructionsOverride =
     instructionsFile !== undefined ? readFileSync(resolve(instructionsFile), "utf8") : undefined;
+  if (instructionsOverride !== undefined) {
+    const problem = instructionsOverrideProblem(instructionsOverride);
+    if (problem !== undefined) {
+      return { error: `--instructions-file ${instructionsFile}: ${problem}` };
+    }
+  }
 
   return {
     model,

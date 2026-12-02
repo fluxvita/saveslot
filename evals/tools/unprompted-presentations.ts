@@ -171,14 +171,41 @@ export function splitServerInstructions(instructions: string): {
 }
 
 /**
+ * Why a `--instructions-file` override cannot be applied, or `undefined` when it can. Two kinds
+ * of override would make a presentation measure something other than what it says:
+ *   - one that already holds a slot list (its lead line, or a no-slot line), such as a copy of
+ *     the full live `instructions`: the system prompt would then carry two slot lists;
+ *   - one with text after `{{SLOT_LIST}}` (or the placeholder more than once): `slot_list_only`
+ *     keeps everything from the slot list's lead line on, so that text would count as slot list.
+ */
+export function instructionsOverrideProblem(override: string): string | undefined {
+  const marker = [INSTRUCTIONS.slotsLead, ...NO_SLOTS_LINES].find((m) => override.includes(m));
+  if (marker !== undefined) {
+    return `it already contains a slot list ("${marker}"); keep only the static guidance, and put ${SLOT_LIST_PLACEHOLDER} where the live slot list goes`;
+  }
+  const [, after, ...more] = override.split(SLOT_LIST_PLACEHOLDER);
+  if (more.length > 0) {
+    return `${SLOT_LIST_PLACEHOLDER} appears more than once; use it once, at the end`;
+  }
+  if (after !== undefined && after.trim() !== "") {
+    return `it has text after ${SLOT_LIST_PLACEHOLDER}; the slot list must come last, because slot_list_only keeps everything from the slot list on`;
+  }
+  return undefined;
+}
+
+/**
  * Applies a `--instructions-file` override to a profile's live server `instructions`, replacing
- * only the static guidance while keeping each profile's live slot list (or substituting
- * `{{SLOT_LIST}}` when the override includes that placeholder).
+ * only the static guidance while keeping each profile's live slot list, at the end or where
+ * `{{SLOT_LIST}}` stands. Throws on an override `instructionsOverrideProblem` refuses.
  */
 export function applyInstructionsOverride(serverInstructions: string, override: string): string {
+  const problem = instructionsOverrideProblem(override);
+  if (problem !== undefined) {
+    throw new Error(`instructions override refused: ${problem}`);
+  }
   const { slotList } = splitServerInstructions(serverInstructions);
   if (override.includes(SLOT_LIST_PLACEHOLDER)) {
-    return override.replaceAll(SLOT_LIST_PLACEHOLDER, slotList).trim();
+    return override.replace(SLOT_LIST_PLACEHOLDER, slotList).trim();
   }
   const trimmed = override.trim();
   if (trimmed === "") return slotList;

@@ -2,8 +2,10 @@
 // (docs/zh-CN/spec/10-evals.md). Runs offline with a deterministic stand-in model client
 // against the real saveslot Pglite store and MCP adapter.
 
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
 import { parseCliArgs, runUnpromptedEval } from "./unprompted.ts";
 import type { ModelClient } from "./unprompted-api.ts";
@@ -20,6 +22,7 @@ import {
   applyInstructionsOverride,
   BASE_PRESENTATIONS,
   buildSystemPrompt,
+  instructionsOverrideProblem,
   presentTools,
   snippetText,
   splitServerInstructions,
@@ -28,6 +31,27 @@ import {
 import { loadProfiles, profileTableMap, validateProfile } from "./unprompted-schema.ts";
 
 const REPO = resolve(new URL("../..", import.meta.url).pathname);
+
+const SERVER_INSTRUCTIONS = [
+  "saveslot is this user's long-term record.",
+  "When to read: original wording.",
+  INSTRUCTIONS.slotsLead,
+  "fitness: 2 tables",
+].join("\n");
+
+const overrideDirs: string[] = [];
+afterAll(() => {
+  for (const dir of overrideDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+/** Writes an override to a fresh temporary file and returns its path. */
+function overrideFile(text: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "unprompted-override-"));
+  overrideDirs.push(dir);
+  const path = join(dir, "override.md");
+  writeFileSync(path, text);
+  return path;
+}
 const CASES_DIR = join(REPO, "evals", "unprompted");
 
 function must<T>(value: T | undefined | null, label = "value"): T {
@@ -268,14 +292,39 @@ describe("presentations and system prompts", () => {
 
     const withPlaceholder = applyInstructionsOverride(
       serverInstructions,
-      "Header\n{{SLOT_LIST}}\nFooter",
+      "Header\n{{SLOT_LIST}}\n",
     );
     expect(withPlaceholder).toBe(
-      `Header\n${INSTRUCTIONS.slotsLead}\nfitness: 2 tables\nledger: 2 tables\nFooter`,
+      `Header\n${INSTRUCTIONS.slotsLead}\nfitness: 2 tables\nledger: 2 tables`,
     );
 
     const emptyOverride = applyInstructionsOverride(serverInstructions, "   \n");
     expect(emptyOverride).toBe(split.slotList);
+  });
+
+  it("refuses an --instructions-file with text after {{SLOT_LIST}}, or the placeholder twice", () => {
+    // slot_list_only keeps everything from the slot list's lead line on, so trailing text
+    // would be measured as part of the slot list.
+    for (const override of ["Header\n{{SLOT_LIST}}\nFooter", "{{SLOT_LIST}}\n{{SLOT_LIST}}"]) {
+      expect(instructionsOverrideProblem(override)).toBeDefined();
+      expect(() => applyInstructionsOverride(SERVER_INSTRUCTIONS, override)).toThrow(/refused/);
+      const parsed = parseCliArgs(["--model", "x", "--instructions-file", overrideFile(override)]);
+      expect("error" in parsed && parsed.error).toMatch(/--instructions-file .*SLOT_LIST/);
+    }
+  });
+
+  it("refuses an --instructions-file that already holds a slot list", () => {
+    // A copy of the full live instructions would put two slot lists in the system prompt.
+    const noSlots = SERVER_INSTRUCTIONS.replace(
+      /^This user's slots[\s\S]*$/m,
+      INSTRUCTIONS.noSlots.schema,
+    );
+    for (const override of [SERVER_INSTRUCTIONS, noSlots]) {
+      expect(instructionsOverrideProblem(override)).toMatch(/already contains a slot list/);
+      expect(() => applyInstructionsOverride(SERVER_INSTRUCTIONS, override)).toThrow(/refused/);
+      const parsed = parseCliArgs(["--model", "x", "--instructions-file", overrideFile(override)]);
+      expect("error" in parsed && parsed.error).toMatch(/already contains a slot list/);
+    }
   });
 });
 
