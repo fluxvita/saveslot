@@ -1454,4 +1454,225 @@ describe("the platform's sign-out", () => {
     },
     T,
   );
+
+  // A sign-out and what it races, on two connections (02-architecture §12 «锁的次序», «退出之后才到的
+  // 声明»; the decision record's "how it is verified"): each side stopped inside its transaction at a
+  // statement, with the locks it took before it held. PGlite has one connection to a database.
+  describe.runIf(TEST_BACKEND === "postgres")("racing other writes", () => {
+    /** `on`, its write transactions held before the first statement that has `at`, until released. */
+    function pausing(on: ControlDb, at: string) {
+      let reached!: () => void;
+      const there = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const db: ControlDb = {
+        read: (fn) => on.read(fn),
+        write: (fn) =>
+          on.write((tx) =>
+            fn({
+              exec: (sql) => tx.exec(sql),
+              query: async (sql, params) => {
+                if (sql.includes(at)) {
+                  reached();
+                  await held;
+                }
+                return tx.query(sql, params);
+              },
+            }),
+          ),
+      };
+      return { db, there, release };
+    }
+
+    /** Whether `p` was still under way half a second in. */
+    const firstOf = (p: Promise<unknown>) =>
+      Promise.race([
+        p.then(
+          () => "done",
+          () => "done",
+        ),
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+      ]);
+
+    /** The statements each side stops before: just after its first lock, or with all of them. */
+    const SIGN_OUT_FIRST_LOCK = "FROM external_users WHERE issuer = $1 AND subject = $2";
+    const SIGN_OUT_LOCKED = "INSERT INTO external_ended";
+    const CALLBACK_LOCKED = "INSERT INTO external_logins";
+    const ISSUE_FIRST_LOCK = "SELECT state FROM external_users WHERE user_id = $1 FOR SHARE";
+
+    /** A sign-out of `o` on a second connection, stopped before `at`; then let go by `release`. */
+    async function signOutHeld(o: { sub: string; sid?: string }, at: string) {
+      const second = await secondConnection(join(root, "control"));
+      const p = pausing(second, at);
+      const answer = signOut(signingOut(ExternalLogins.over(p.db)), o);
+      await p.there;
+      return {
+        answer,
+        release: async () => {
+          p.release();
+          try {
+            return await answer;
+          } finally {
+            await second.close();
+          }
+        },
+      };
+    }
+
+    /** A user session grant of `user`'s under platform session `s`, as the console makes one. */
+    async function consoleGrant(user: UserId, s: string): Promise<string> {
+      const grant = `g_${randomCrockford(16)}`;
+      const tenant = (await cp.tenantOf(user))?.id as TenantId;
+      await db.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login_sid)
+             VALUES ($1, 'session', $2, $3, 'saveslot-console', $4, $5, $6)`,
+          [grant, user, tenant, TEST_AUDIENCE, iso(clock), s],
+        ),
+      );
+      return grant;
+    }
+
+    const issueUnder = (
+      p: ExternalIdentity,
+      user: UserId,
+      from: Parameters<ExternalIdentity["issueUserSession"]>[1]["from"],
+      grant: string,
+    ) => p.issueUserSession(user, { from, grant, expiresAt: LATER, now: iso(clock) });
+
+    it(
+      "a callback under way: the sign-out of its session waits, then ends the login it wrote",
+      async () => {
+        const sub = account();
+        await signedIn(provider(), sub);
+        const s = sid();
+        const c = pausing(db, CALLBACK_LOCKED);
+        const p = signingOut(ExternalLogins.over(c.db));
+        const state = await begin(p);
+        const calling = callback(p, {
+          state,
+          assertion: authorizeFor(state, sub, (x) => ({ ...x, sid: s })),
+        });
+        await c.there;
+        const second = await secondConnection(join(root, "control"));
+        try {
+          const out = signOut(signingOut(ExternalLogins.over(second)), { sub, sid: s });
+          expect(await firstOf(out)).toBe("waiting");
+          c.release();
+          const login = cookieOf(await calling, LOGIN);
+          expect(answer(await out)?.status).toBe(200);
+          expect(login).toBeDefined();
+          expect(await current(signingOut(), login)).toBeUndefined();
+        } finally {
+          c.release();
+          await second.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "an account never seen: its first callback and its first console session wait for a sign-out under way, and leave no login or session",
+      async () => {
+        const p = signingOut();
+        // The callback.
+        const sub = account();
+        const s = sid();
+        const out = await signOutHeld({ sub, sid: s }, SIGN_OUT_LOCKED);
+        const state = await begin(p);
+        const calling = callback(p, {
+          state,
+          assertion: authorizeFor(state, sub, (x) => ({ ...x, sid: s })),
+        });
+        expect(await firstOf(calling)).toBe("waiting");
+        expect(answer(await out.release())?.status).toBe(200);
+        const r = await calling;
+        expect(status(r)).toBe(400);
+        expect(cookieOf(r, LOGIN)).toBeUndefined();
+        // The console's session: the assertion taken (its user made), the session not issued.
+        const other = account();
+        const s2 = sid();
+        const out2 = await signOutHeld({ sub: other, sid: s2 }, SIGN_OUT_LOCKED);
+        const accepted = await p.acceptAssertion(
+          sessionFor(other, (x) => ({ ...x, sid: s2 })),
+          "198.51.100.30",
+        );
+        if (accepted === undefined)
+          throw new Error("the assertion was refused before the sign-out");
+        const grant = await consoleGrant(accepted.user, s2);
+        const issuing = issueUnder(p, accepted.user, fromAssertion(s2), grant);
+        expect(await firstOf(issuing)).toBe("waiting");
+        expect(answer(await out2.release())?.status).toBe(200);
+        expect(await sessionCode(issuing)).toBe("login_ended");
+        expect(await sessionsOf(accepted.user)).toBe(0);
+      },
+      T,
+    );
+
+    it(
+      "a sign-out and a console session each holding its first lock: no deadlock, no session left, either way round",
+      async () => {
+        const p = signingOut();
+        // The sign-out first.
+        const sub = account();
+        const { user } = await signedIn(p, sub);
+        const s = sid();
+        const grant = await consoleGrant(user, s);
+        const out = await signOutHeld({ sub, sid: s }, SIGN_OUT_FIRST_LOCK);
+        const issuing = issueUnder(p, user, fromAssertion(s), grant);
+        expect(await firstOf(issuing)).toBe("waiting");
+        expect(answer(await out.release())?.status).toBe(200);
+        expect(await sessionCode(issuing)).toBe("login_ended");
+        expect(await sessionsOf(user)).toBe(0);
+        // The session first.
+        const sub2 = account();
+        const two = await signedIn(p, sub2);
+        const s2 = sid();
+        const grant2 = await consoleGrant(two.user, s2);
+        const i = pausing(db, ISSUE_FIRST_LOCK);
+        const held = issueUnder(
+          signingOut(ExternalLogins.over(i.db)),
+          two.user,
+          fromAssertion(s2),
+          grant2,
+        );
+        await i.there;
+        const second = await secondConnection(join(root, "control"));
+        try {
+          const out2 = signOut(signingOut(ExternalLogins.over(second)), { sub: sub2, sid: s2 });
+          expect(await firstOf(out2)).toBe("waiting");
+          i.release();
+          expect(await held).toMatch(/^sls_/);
+          expect(answer(await out2)?.status).toBe(200);
+          expect(await sessionsOf(two.user)).toBe(0);
+        } finally {
+          i.release();
+          await second.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a session from a refresh waits for a sign-out holding the account's row, and is not issued",
+      async () => {
+        const p = signingOut();
+        const sub = account();
+        const { user } = await signedIn(p, sub);
+        const grant = await consoleGrant(user, sid());
+        const out = await signOutHeld({ sub }, SIGN_OUT_LOCKED);
+        const issuing = issueUnder(p, user, { refresh: { grantedAt: iso(clock - 60_000) } }, grant);
+        expect(await firstOf(issuing)).toBe("waiting");
+        expect(answer(await out.release())?.status).toBe(200);
+        expect(await sessionCode(issuing)).toBe("login_ended");
+        expect(await sessionsOf(user)).toBe(0);
+      },
+      T,
+    );
+  });
 });
