@@ -89,7 +89,7 @@ One write request, one write triggered by `resolve`, one deletion confirmation a
 
 #### The version mark `ver`
 
-- **Encoding**: (the operation number of the latest change to the current state of this row / entity, the tenant's restore count), written `v57.0`. More precisely, this operation number is that of **the latest version in the version table whose intent is not `schema_switch`**: the value filled in by the constant `backfill` at a schema switch is one version in the version table but does not change `ver`. The row / entity is given separately by the caller and is not repeated inside the token. The restore count has the initial value 0 and increases by 1 each time a backup is restored (see "The deletion register").
+- **Encoding**: (the operation number of the latest change to the current state of this row / entity, the tenant's restore count), written `v57.0`. More precisely, this operation number is that of **the latest version in the version table whose intent is not `schema_switch`**, **a cell closed by a deletion confirmation or a cancellation of a deletion also counting as a version of it** (the cell's `rec_to`), whichever is latest: the value filled in by the constant `backfill` at a schema switch is one version in the version table but does not change `ver`; a deletion confirmation or cancellation that only closes cells and opens none changes `ver` all the same. The row / entity is given separately by the caller and is not repeated inside the token. The restore count has the initial value 0 and increases by 1 each time a backup is restored (see "The deletion register").
 - A token whose operation number is not an operation on this row / entity reports `invalid_argument`.
 - The historical version that `history` returns with `as_of` is written `h41.0` and cannot be used for writes. It takes the same number (the latest version in the version table at that instant whose intent is not `schema_switch`), so the values read at two instants before and after a switch may differ while the `h…` is the same.
 - With multiple nodes (later) the encoding is the event identity.
@@ -101,7 +101,7 @@ One write request, one write triggered by `resolve`, one deletion confirmation a
 | System ruling (later) | A derived refresh, a schema migration (including values filled in by the constant `backfill` at a switch: the version table gets one more version with the intent `schema_switch`, and the `ver` of the row does not change) |
 | A deletion confirmation or a cancellation of a deletion that changed this row / entity: it encodes the operation number of this deletion confirmation or cancellation | Renumbering after an offline event is accepted by the primary node (multiple nodes, later) |
 
-On event tables and timeless tables, an operation in the left column that has taken effect but only closes the row's cells and opens none does not change `ver` ([`../04-contract.md`](../04-contract.md) section 2, `ver`), for example undoing a revoke when the row still does not exist after the restore.
+An operation in the left column that has taken effect but only closes the cells of the row or entity and opens none: a deletion confirmation or a cancellation of a deletion changes `ver` all the same (the encoding item), any other does not ([`../04-contract.md`](../04-contract.md) section 2, `ver`), for example undoing a revoke on an event or timeless table when the row still does not exist after the restore.
 
 #### How identifiers are written
 
