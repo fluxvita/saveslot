@@ -75,13 +75,13 @@ export type Destination =
     };
 
 export type RequestOptions = Destination & {
-  readonly method: "GET" | "POST" | "PATCH" | "DELETE";
+  readonly method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   /** The path, already percent-encoded where it carries IDs or names. */
   readonly path: string;
   readonly token?: string;
   /** Query parameters (GET, DELETE). */
   readonly query?: ReadonlyMap<string, string>;
-  /** The JSON body (POST, PATCH). */
+  /** The JSON body (POST, PATCH, PUT). */
   readonly body?: unknown;
   /** `X-Task-Id` (04-contract §2 `task`). */
   readonly task?: string;

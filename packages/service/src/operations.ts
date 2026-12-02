@@ -20,6 +20,7 @@ import {
   pendingItemsNotices,
   pendingItemType,
   policyGet,
+  policySet,
   query,
   readsList,
   removeSlot,
@@ -277,6 +278,7 @@ export const APPENDING_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "connections.update",
   "connections.revoke",
   "slots.remove",
+  "policy.set",
 ]);
 
 /**
@@ -439,6 +441,19 @@ export async function runOperation(o: {
         case "slots.remove":
           keysOnly(params, ["slot_id"]);
           return noted(await removeSlot(store, ctx, params as never));
+        // The policy keys this version does not change pass on, for the kernel to answer
+        // `not_in_this_version` (04-contract §17); anything else, such as an idempotency key, is
+        // refused here as for `slots.remove`.
+        case "policy.set":
+          keysOnly(params, [
+            "slot",
+            "auto_apply",
+            "effective_value_rule",
+            "rank",
+            "high_impact",
+            "user_session_only",
+          ]);
+          return noted(await policySet(store, ctx, params));
         case "connections.revoke": {
           keysOnly(params, ["id"]);
           text(params, "id");

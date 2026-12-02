@@ -56,7 +56,16 @@ export interface PolicyGetParams {
 }
 
 /**
- * 04-contract-types §8.2 `SlotPolicy` (read only in this version). The keys it shares with the
+ * 04-contract-types §8.2 `PolicySetParams`: the slot by name only, and `auto_apply` the whole set
+ * after the change (not a delta). The other policy keys are not changed in this version.
+ */
+export interface PolicySetParams {
+  slot: SlotName;
+  auto_apply: SlotPolicy["auto_apply"];
+}
+
+/**
+ * 04-contract-types §8.2 `SlotPolicy`; `auto_apply` changed by `policy.set`. The keys it shares with the
  * event format's policy block are that block's: `policy_version` (+1 per change),
  * `effective_value_rule`, `rank` (the source level rank table; recorded, not used yet) and
  * `auto_apply` (the schema change classes that take effect without confirmation).

@@ -314,7 +314,7 @@ The results of judgements such as "is it a conflict" and "is it high-impact" are
 
 So the head event of every write records two version numbers used at the time of judgement: the **rule version** (the semantics of all mechanical judgements in the kernel) and the **policy version** (the policy of this slot, chapter 3). When an old write is re-judged later, it is judged by the versions it recorded for itself. To make an old item use the new rules, an explicit "re-judge" event is needed, and its result is visible.
 
-> The first version has only one rule version, and no operation that changes a slot policy; both numbers are recorded anyway. The first version does not produce re-judge events.
+> The first version has only one rule version; a slot policy can be changed (only which changes take effect automatically), which adds 1 to the policy version, and items already open are not judged again by the new policy. The first version does not produce re-judge events.
 
 ## 5. Evidence, and which fields it proves
 

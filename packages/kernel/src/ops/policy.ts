@@ -47,7 +47,11 @@ export async function policySet(
     const slot = await slotOf(tx, ctx, p["slot"]);
     const current = await policyBlock(tx, slot.id);
     if (sameSet(current["auto_apply"] as readonly string[], wanted)) {
-      return policyGetInTx(tx, { visibility: ctx.visibility, params: { slot: slot.name } });
+      // Nothing recorded: the policy as it is, and the call told it appended nothing.
+      return noteEffect(
+        await policyGetInTx(tx, { visibility: ctx.visibility, params: { slot: slot.name } }),
+        { effect: "none" },
+      );
     }
     const policy = {
       ...current,

@@ -111,6 +111,9 @@ async function cli(
     timeout?: number;
     /** stdout closed: every write to it fails (as with EPIPE). */
     closed?: boolean;
+    /** stdin a terminal: what is asked goes to `asked`, these are the answers, in turn. */
+    answers?: string[];
+    asked?: string[];
   } = {},
 ) {
   let out = "";
@@ -129,6 +132,15 @@ async function cli(
       },
       stdoutIsTTY: false,
       stderrIsTTY: false,
+      ...(o.answers !== undefined
+        ? {
+            stdinIsTTY: true,
+            ask: async (prompt: string) => {
+              o.asked?.push(prompt.replace(/<\/?untrusted-data-[0-9a-f]+>/g, ""));
+              return o.answers?.shift();
+            },
+          }
+        : {}),
       ...(o.entry === null ? {} : { entry: o.entry ?? entry }),
       ...(o.timeout !== undefined ? { hostTimeoutMs: o.timeout } : {}),
     },
@@ -1249,5 +1261,226 @@ describe("connections list: a range of removed slots is no slots, never all slot
     expect(line("gone")).not.toContain(all);
     expect(line("athome")).toContain("home");
     expect(line("athome")).not.toContain(all);
+  });
+});
+
+describe("policy set: the set worked out from the policy as it is, sent by the slot's name", () => {
+  const ID = `sl_${"4".repeat(16)}`;
+  const OTHER = `sl_${"5".repeat(16)}`;
+  const ALL = [
+    "add_table",
+    "add_derived_table",
+    "add_optional_field",
+    "description",
+    "rename_unused",
+    "loosen_constraint",
+    "duplicate_keys",
+    "restructure_unused",
+  ];
+  const policy = (auto_apply: string[], policy_version = 1, slot = "home") => ({
+    slot,
+    policy_version,
+    effective_value_rule: "keep_current",
+    rank: { user_stated: 2, agent_inferred: 1, miss: 0 },
+    auto_apply,
+    set_by: { id: "u_01JF00000000000000000000AA", kind: "user" },
+    set_at: "2026-11-19T10:00:00Z",
+    seq: 4,
+  });
+  /** The slots there are, by name and ID: "home" alone unless a case gives more. */
+  function serve(current: string[], slots: [string, string][] = [["home", ID]]) {
+    const names = new Set(slots.map(([name]) => name));
+    const named = (url: string | undefined) => {
+      const m = /^\/v1\/slots\/([^/?]+)\/policy/.exec(url ?? "");
+      const name = m?.[1] === undefined ? undefined : decodeURIComponent(m[1]);
+      return name !== undefined && names.has(name) ? name : undefined;
+    };
+    answer = (req, res) => {
+      if (req.method === "GET" && req.url?.startsWith("/v1/slots?")) {
+        return json(res, 200, {
+          level: "list",
+          slots: slots.map(([slot, slot_id]) => ({
+            slot,
+            slot_id,
+            sv: 1,
+            timezone: "UTC",
+            tables: [],
+          })),
+        });
+      }
+      const name = named(req.url);
+      if (req.method === "GET" && name !== undefined)
+        return json(res, 200, policy(current, 1, name));
+      if (req.method === "PUT" && name !== undefined) {
+        const body = seen.at(-1)?.body as { auto_apply: string[] };
+        return json(res, 200, policy(body.auto_apply, 2, name));
+      }
+      json(res, 404, { error: { code: "not_found", message: "no route" } });
+    };
+  }
+  const sent = () => seen.filter((x) => x.method === "PUT").map((x) => [x.url, x.body]);
+
+  it("--deny takes a class out, --allow puts one in: the whole set after it, by name", async () => {
+    serve(ALL.filter((c) => c !== "restructure_unused"));
+    const r = await cli([
+      "policy",
+      "set",
+      "home",
+      "--deny",
+      "add_optional_field",
+      "--allow",
+      "restructure_unused",
+      "--yes",
+    ]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      ["/v1/slots/home/policy", { auto_apply: ALL.filter((c) => c !== "add_optional_field") }],
+    ]);
+    expect(r.out).toContain("policy version 2");
+  });
+
+  it("the same set as now: said, nothing sent, exit 0", async () => {
+    serve(ALL);
+    const r = await cli(["policy", "set", ID, "--allow", "add_table", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.policySetNoChange);
+    expect(sent()).toEqual([]);
+  });
+
+  it("a class both allowed and denied, or one not known: a usage error (2), nothing sent", async () => {
+    serve(ALL);
+    for (const args of [
+      ["--allow", "add_table", "--deny", "add_table"],
+      ["--allow", "add_column"],
+      [],
+    ]) {
+      const r = await cli(["policy", "set", "home", ...args, "--yes"]);
+      expect(r.code).toBe(2);
+    }
+    expect(sent()).toEqual([]);
+  });
+
+  it("on a terminal: a line per class that changes, how it applies, the slot by name and ID; y sends", async () => {
+    serve(ALL.filter((c) => c !== "restructure_unused"));
+    const asked: string[] = [];
+    const r = await cli(
+      ["policy", "set", "home", "--deny", "description", "--allow", "restructure_unused"],
+      { answers: ["y"], asked },
+    );
+    expect(r.code).toBe(0);
+    expect(asked).toHaveLength(1);
+    const lines = (asked[0] ?? "").split("\n");
+    const line = (c: string) => lines.filter((l) => l.includes(`${c}:`));
+    // Only the two classes that change, each once, as it will apply after the change.
+    expect(line("description")).toEqual([
+      expect.stringContaining(TEXTS.policySetConfirm.toString()),
+    ]);
+    expect(line("restructure_unused")).toEqual([
+      expect.stringContaining(TEXTS.policySetAtOnce.toString()),
+    ]);
+    for (const c of ALL.filter((x) => x !== "description" && x !== "restructure_unused"))
+      expect(line(c)).toEqual([]);
+    expect(asked[0]).toContain(`${TEXTS.policySetAsk.toString()} home (${ID})?`);
+    expect(sent()).toEqual([
+      ["/v1/slots/home/policy", { auto_apply: ALL.filter((c) => c !== "description") }],
+    ]);
+  });
+
+  it("on a terminal, answered n: not done, nothing sent", async () => {
+    serve(ALL);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--deny", "description"], {
+      answers: ["n"],
+      asked,
+    });
+    expect(r.code).not.toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(r.err).toContain(TEXTS.declined);
+    expect(sent()).toEqual([]);
+  });
+
+  it("--json: the policy after the change; with no change, the policy as it is", async () => {
+    serve(ALL);
+    const changed = await cli(["policy", "set", "home", "--deny", "description", "--yes"], {
+      json: true,
+    });
+    expect(changed.code).toBe(0);
+    expect(JSON.parse(changed.out)).toEqual(
+      policy(
+        ALL.filter((c) => c !== "description"),
+        2,
+      ),
+    );
+    const same = await cli(["policy", "set", "home", "--allow", "description", "--yes"], {
+      json: true,
+    });
+    expect(same.code).toBe(0);
+    expect(JSON.parse(same.out)).toEqual(policy(ALL));
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("without --yes and no terminal to ask on: not run (8), nothing sent", async () => {
+    serve(ALL);
+    const r = await cli(["policy", "set", "home", "--deny", "description"]);
+    expect(r.code).toBe(8);
+    expect(r.err).toContain(TEXTS.policySetNoTerminal);
+    expect(sent()).toEqual([]);
+  });
+
+  it("an ID with no slot of that name: the slot of that ID, sent by its name", async () => {
+    serve(ALL);
+    const r = await cli(["policy", "set", ID, "--deny", "description", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      ["/v1/slots/home/policy", { auto_apply: ALL.filter((c) => c !== "description") }],
+    ]);
+  });
+
+  it("a name that is another slot's ID: the slot of that name, not the one of that ID", async () => {
+    // The slot named like home's ID is another slot (its own ID); the name wins.
+    serve(ALL, [
+      ["home", ID],
+      [ID, OTHER],
+    ]);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", ID, "--deny", "description"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    expect(asked[0]).toContain(`${TEXTS.policySetAsk.toString()} ${ID} (${OTHER})?`);
+    expect(sent()).toEqual([
+      [`/v1/slots/${ID}/policy`, { auto_apply: ALL.filter((c) => c !== "description") }],
+    ]);
+  });
+
+  it("a class the command line does not know in the policy as it is: kept, and shown as it is", async () => {
+    // A server of a later version may list a class this command line does not know: the set after
+    // the change starts from the policy as it is, all of it, so the change does not take it out.
+    serve([...ALL, "rename_used"]);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--deny", "description"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      [
+        "/v1/slots/home/policy",
+        { auto_apply: [...ALL.filter((c) => c !== "description"), "rename_used"] },
+      ],
+    ]);
+    // Only the class that changes has a line on the confirmation screen.
+    expect((asked[0] ?? "").split("\n").filter((l) => l.includes("rename_used"))).toEqual([]);
+    // --allow and --deny still take only the classes it knows.
+    const unknown = await cli(["policy", "set", "home", "--deny", "rename_used", "--yes"]);
+    expect(unknown.code).toBe(2);
+  });
+
+  it("a slot of no such name or ID: refused (4)", async () => {
+    serve(ALL);
+    const r = await cli(["policy", "set", "work", "--deny", "description", "--yes"]);
+    expect(r.code).toBe(4);
+    expect(r.err).toContain(TEXTS.slotNotFound);
   });
 });

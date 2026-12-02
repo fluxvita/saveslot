@@ -3839,6 +3839,10 @@ describe("runServer: call records", () => {
         await step(
           send(x.s, { method: "DELETE", path: `/v1/slots/${spare["slot_id"]}`, headers: x.auth }),
         );
+        // A change of the slot's policy, then the same set again: nothing appended, the effect
+        // still told.
+        await step(x.json("PUT", "/v1/slots/household/policy", { auto_apply: ["add_table"] }));
+        await step(x.json("PUT", "/v1/slots/household/policy", { auto_apply: ["add_table"] }));
         // And on MCP: a write tool's record has its effect too.
         await x.mcp(tool(9, "saveslot_write", INSERT("tea")));
         expect(steps.map((r) => r.status)).toEqual(steps.map(() => 200));
@@ -3853,6 +3857,7 @@ describe("runServer: call records", () => {
             "connections.update",
             "connections.revoke",
             "slots.remove",
+            "policy.set",
           ].includes(String(a["operation"])),
         );
         expect(appending.length).toBe(steps.length + 1);

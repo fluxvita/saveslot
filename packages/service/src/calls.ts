@@ -59,6 +59,8 @@ export const OPERATIONS = {
   "connections.update": { scope: "user_session" },
   "connections.revoke": { scope: "user_session" },
   "slots.remove": { scope: "user_session" },
+  // Changes which schema changes take effect without a confirmation: the user's (06-cli §8.3).
+  "policy.set": { scope: "user_session" },
   "reads.list": { scope: "user_session", paged: true },
   "log.verify": { scope: "user_session" },
   "log.end": { scope: "user_session" },

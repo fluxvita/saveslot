@@ -265,6 +265,13 @@ const ROUTES: readonly Route[] = [
     parts: ["slot"],
     params: ([slot], q) => ({ ...q, slot }),
   }),
+  // The slot's name in the path; the body `{ "auto_apply": [...] }` (04-contract §17).
+  route("PUT", "/v1/slots/{}/policy", "policy_set", {
+    operation: "policy.set",
+    parts: ["slot"],
+    body: true,
+    params: ([slot], _, b) => withPath(b, "slot", slot as string),
+  }),
   route("POST", "/v1/query", "query", { operation: "query", body: true }),
   route("POST", "/v1/history", "history", { operation: "history", body: true }),
   route("POST", "/v1/sql", "sql", { operation: "sql", body: true }),
@@ -334,7 +341,6 @@ const ROUTES: readonly Route[] = [
   route("POST", "/v1/claims/{}/results", "claim_results"),
   route("GET", "/v1/jobs", "jobs"),
   route("GET", "/v1/jobs/{}", "job"),
-  route("PUT", "/v1/slots/{}/policy", "policy_set"),
   route("POST", "/v1/log/reconcile", "log_reconcile"),
 ];
 
