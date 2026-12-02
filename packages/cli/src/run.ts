@@ -539,7 +539,7 @@ async function remoteConnect(
     lines: [
       [words(ok ? TEXTS.appliedTo(host) : TEXTS.applyFailedOut)],
       t`  ${shellLine(ran)}`,
-      ...connectFinish(host),
+      ...(ok ? connectFinish(host) : []),
     ],
     exit: ok ? 0 : 1,
   };
@@ -684,7 +684,7 @@ async function connectCommand(
     lines: [
       ...head,
       ...appliedLines(host, token, entry, exe as string, ok),
-      ...connectFinish(host),
+      ...(ok ? connectFinish(host) : []),
     ],
     // Run, the host has the token, and the output has it only with --json; failed, the output is
     // where it is.

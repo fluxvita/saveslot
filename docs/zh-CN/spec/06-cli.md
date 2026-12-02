@@ -14,7 +14,7 @@
 - **接入的设计要求**：**不论哪种部署方式，接入一个宿主的流程里，用户最多做选择和一次同意，其余步骤由 saveslot 完成。以后新增的接入方式都按这条检查。**
   - 选择：用哪个模板、接哪些宿主、给什么 scope、能看到哪些 slot、slot 叫什么。每个选择都有默认值，全部取默认也能走完。
   - 一次同意：对"saveslot 将在宿主那一侧做的事"整体同意一次。本机是"执行以下命令"的一次回答；服务器模式是授权页上的一次"授权"。
-  - 不计入的：安装 saveslot 本身；人第一次登录自己的账户（服务器模式的 `saveslot login`，一次之后不再出现）；宿主自己要求的重启；以及接入收尾时由宿主自身弹出的、无法去掉的确认（例如向工作区外规则文件写入或首次调用 MCP 工具时的宿主权限确认，见 3.4）。用户把接入收尾话术贴进宿主发出去，算作原来就有的「在宿主里问一句」验证连通那一步，不是新增的一步；只能由用户在界面里手动粘贴指令文案的宿主则是这条要求的已知例外（3.4）。
+  - 不计入的：安装 saveslot 本身；人第一次登录自己的账户（服务器模式的 `saveslot login`，一次之后不再出现）；宿主自己要求的重启；以及接入收尾时由宿主自身弹出的、无法去掉的确认（例如向工作区外规则文件写入或首次调用 MCP 工具时的宿主权限确认，见 3.4）。把接入收尾话术发进宿主是验证连通的那一句，不另计步数；只能由用户在界面里手动粘贴指令文案的宿主是这条要求的已知例外（3.4）。
   - 做不到时如实列出：某个宿主没有添加命令、只能手动粘贴配置的，是这条要求的已知例外（3.2）。
   - 理由：接入的每一步手动操作都会筛掉一部分人，而这些步骤里没有一步需要人的判断——人要判断的只有"接不接、给多大权限"。把人的参与收敛到选择与同意，同时也是安全上的改进：同意的对象是一份完整的、写明了的清单。
 - **上手一条线**：`npm install -g @fluxvita/saveslot` → `saveslot setup` → 在宿主里发出 `saveslot snippet <宿主>` 给出的接入收尾话术（这一步既完成首次读回，又把提醒文案存好；在 Claude Code 里也可以另输入 `/mcp__saveslot__overview`）。`setup` 只编排现有命令（3.3）；分步做是 `saveslot init` → `saveslot start` → `saveslot slot create health --template running` → `saveslot connect claude-code` → 把打印出的那条命令贴进终端 → 在宿主里发出末尾给出的接入收尾话术 → `saveslot reads` 看到自检之外的那次读取。
@@ -158,7 +158,7 @@ $ saveslot connect claude-code --name "MacBook · Claude Code"
 令牌只显示这一次。把下面这条命令贴进终端：
   claude mcp add saveslot --scope user -e SAVESLOT_TOKEN=<连接实例令牌> -- /usr/local/bin/saveslot mcp
 
-接下来，在 Claude Code 里发下面这段话验证连通并存下提醒文案（英文是默认，这里按 --lang zh-CN 译出）：
+接下来，在 Claude Code 里发下面这段话验证连通并存下提醒文案（中文版：saveslot snippet claude-code --lang zh-CN）：
   先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 `## saveslot` 这一节写进 ~/.claude/CLAUDE.md：如果文件里已有 `## saveslot` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。
 
   ## saveslot
@@ -341,7 +341,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 - **`--slots` 的写法**：slot 名的逗号列表，不给 = 全部（含以后新建的）。给了的每个都必须存在（否则 `not_found`（`slot`）），不能为空。限定了范围的连接实例只看得到这几个 slot，不能新建 slot，之后别人新建的 slot 也不纳入；范围签发后不能改，要改就吊销后重签（[`04-contract.md`](04-contract.md)「调用方：凭证与 scope」）。自检的那次 `catalog` 照常做，它只会看到范围内的 slot。
 - **名字建议写"设备 · 宿主"**，它会出现在历史、事项发起者与读取审计里。
 - **连接器取得凭证**：连接器（定时把外部系统的数据搬进 saveslot 的程序，不是 saveslot 的一部分）用 `saveslot connect http --name "手环 · 连接器" --slots health` 取得一个只碰它负责的 slot 的静态令牌，经 HTTP 写入（[`05-surfaces.md`](05-surfaces.md) 第 13 节）。
-- **完成时的收尾指令**：`connect`（本机模式与服务器模式，打印与 `--apply` 都包括）在结束时为 `saveslot snippet` 认得的每个宿主输出接入收尾指令与 `## saveslot` 文案（3.4），由用户在宿主里发给 Agent，让 Agent 在连通并完成一次 `saveslot_catalog` 读回后直接把文案存入该宿主的长期记忆或规则文件并在回复里说明；`setup` 在汇总末尾为每个已接上或已有的宿主各写一行下一步提示（CLI 原文 `next: saveslot snippet <宿主>`）。`saveslot snippet` 不认的宿主没有这一段：`connect generic`、`connect http` 结束时不写。
+- **完成时的收尾指令**：`connect`（本机模式与服务器模式，打印与 `--apply` 成功时）在结束时为 `saveslot snippet` 认得的每个宿主输出接入收尾指令与 `## saveslot` 文案（3.4），由用户在宿主里发给 Agent，让 Agent 在连通并完成一次 `saveslot_catalog` 读回后直接把文案存入该宿主的长期记忆或规则文件并在回复里说明（`--apply` 执行宿主命令失败时不输出这一段）；`setup` 在汇总末尾为每个已接上或已有的宿主各写一行下一步提示（CLI 原文 `next: saveslot snippet <宿主>`）。`saveslot snippet` 不认的宿主没有这一段：`connect generic`、`connect http` 结束时不写。
 - **服务器模式（云服务或自部署）**：宿主走远程 MCP 自己做 OAuth 授权，`saveslot connect claude-code --profile cloud`（自部署换成它的 profile）打印远程形式的添加命令 `claude mcp add saveslot --scope user --transport http https://<域名>/mcp`（这条还没有对宿主实测）；这条命令里**没有令牌**，所以 `--apply` 与 `saveslot setup --profile` 会代为执行它。授权页上由用户命名、选 scope，两项都有默认值；经授权得到的连接实例 slot 范围是全部，用户不改就只点一次"授权"（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。授权完成后用 `saveslot connections list` 能看到它，改名、吊销照常。这时 CLI 不签发任何东西，`--name`、`--scope`、`--slots` 是用法错误（它们在授权页上定；要静态令牌用 `connect http`）；没有添加命令的宿主拿到的是要粘贴的条目（`cursor`：它的远程授权走动态客户端注册（[`05-surfaces.md`](05-surfaces.md) 第 15 节），宿主自己授权，给出 `mcpServers` 里的一项 `{"url": "https://<域名>/mcp"}`；另写一句：服务器关掉了动态注册时 Cursor 授权不了，改用 `saveslot connect http --profile <profile> --name <名字>` 签发静态令牌，作为这一项的 `Authorization: Bearer <令牌>` 头。没有对宿主实测；`--json` 照样是 `{host, server, url}`。`generic`：`{"url": …}`）、只打印的添加命令（`vscode`：`code --add-mcp '{"name": "saveslot", "type": "http", "url": "https://<域名>/mcp"}'`，1.147.0 实测写进 `mcp.json` 的是 `{"type": "http", "url": …}`，它能不能凭这一项自己走完授权还没有实测；同名照样覆盖，条目里没有令牌，所以不提文件权限）或要在宿主界面里填的地址（`claude-desktop`：自定义连接器）。只有网页界面的宿主（Claude 网页端、ChatGPT）没有命令可执行，`saveslot connect <宿主> --profile cloud` 给出要在宿主界面里填的地址，这是设计要求的已知例外。没有 Agent 的脚本与连接器走不了 OAuth：`saveslot connect http --profile cloud [--slots …]` 由用户会话签发一个静态令牌，与本地一样按 scope 与 slot 范围、可吊销。
 
 ### 3.3 `saveslot setup`：一条命令完成上手
@@ -430,7 +430,7 @@ My own things (numbers, plans, habits, progress, what happened before) are recor
 - 建新 slot 前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。
 ```
 
-文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。原本要问用户的三件事保持不变：建新 slot 前先展示草稿、回执里有待确认项、涉及删除。
+文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。三件事要问用户：建新 slot 前先展示草稿、回执里有待确认项、涉及删除。
 
 **接入收尾：连上并读回一次后，由 Agent 自己存好。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
 
@@ -468,7 +468,7 @@ $ saveslot snippet claude-code --lang zh-CN    # 英文是默认，这里按 --l
 
 这张表随宿主的文档变，由适配表一起维护；发布前逐个核实。Gemini CLI 与 Antigravity CLI 并存：Antigravity CLI 面向所有用户，Gemini CLI 仍可经企业许可与付费 API 密钥使用；两者都读 `~/.gemini/GEMINI.md`，放在那里两边都生效。
 
-**为什么仍由 Agent（或用户）而不是 saveslot CLI 直接写文件**：saveslot CLI 自身仍不直接编辑宿主的指令文件（理由见第 2 节"不做什么"）。在能写自己规则文件或记忆的宿主里，由用户在接入收尾时发一句话交给 Agent 自己写入并在回复里报备——文案就在用户自己发出的那条消息里，发之前已逐字看过（与第 2 节理由 2"指令文件是用户亲手写的、直接决定模型怎么做事的文字"相接）——既不让 CLI 越界改别的程序的文件，也不把放文案留成容易被跳过的一步；在仅靠设置界面配置的宿主里，则由用户照提示粘贴（或交给宿主的长期记忆）。评测里不放这段文案的主配置仍单独报告，以便与放了这段文案的变体对照（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
+**为什么由 Agent（或用户）而不是 saveslot CLI 直接写文件**：saveslot CLI 自身不直接编辑宿主的指令文件（理由见第 2 节"不做什么"）。在能写自己规则文件或记忆的宿主里，由用户在接入收尾时发一句话交给 Agent 自己写入并在回复里报备——文案就在用户自己发出的那条消息里，发之前已逐字看过（与第 2 节理由 2"指令文件是用户亲手写的、直接决定模型怎么做事的文字"相接）——既不让 CLI 越界改别的程序的文件，也不把放文案留成容易被跳过的一步；在仅靠设置界面配置的宿主里，则由用户照提示粘贴（或交给宿主的长期记忆）。评测的主配置按不放这段文案算通过线，放了这段文案的作为附加变体只记录、单独报告（[`10-evals.md`](10-evals.md)「Agent 一侧」）。
 
 ## 4. 命令清单
 

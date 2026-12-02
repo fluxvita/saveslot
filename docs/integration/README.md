@@ -84,7 +84,7 @@ Connecting does not stop at configuring MCP: keeping one short text in the host'
 
 - The agent calls `saveslot_catalog` first to confirm the connection works and one read comes back.
 - Once a read comes back, in hosts where the agent can write its own memory or rules file, it stores the `## saveslot` text **without asking** and says in its reply where it saved it; if a `## saveslot` section is already there, it replaces only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains and leaves the rest of the file untouched.
-- What stays a question to the user is unchanged: the draft before a slot is created, items awaiting confirmation, and deletion.
+- Three things ask the user first: the draft before a slot is created, items awaiting confirmation, and deletion.
 - This instruction comes only from the user's side, with the text inside the message the user sends so they see it word for word beforehand; the server never asks the agent to modify its own memory or rules file in `instructions` or in a tool result.
 
 Where each host keeps such a text, and which hosts ask for a confirmation of their own that cannot be removed (confirmation and memory behaviors without a tested version are marked "not verified"):

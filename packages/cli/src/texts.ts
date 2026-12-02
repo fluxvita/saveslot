@@ -912,10 +912,7 @@ export const TEXTS = {
         row: s(
           "  Antigravity CLI    ~/.gemini/AGENTS.md or ~/.gemini/GEMINI.md; AGENTS.md or GEMINI.md from where it starts up to the repository root",
         ),
-        ...fileConnectPrompt(
-          "~/.gemini/AGENTS.md (or ~/.gemini/GEMINI.md)",
-          "~/.gemini/AGENTS.md（或 ~/.gemini/GEMINI.md）",
-        ),
+        ...fileConnectPrompt("~/.gemini/GEMINI.md", "~/.gemini/GEMINI.md"),
       },
     ],
     [
