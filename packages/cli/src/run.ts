@@ -69,6 +69,7 @@ import {
   remoteLoginCommand,
   revokeQuietly,
   runHostCommand,
+  runInteractiveHostCommand,
   writes,
 } from "./connect.ts";
 import { describeError, timezoneHint } from "./errors.ts";
@@ -718,11 +719,12 @@ async function remoteConnect(
     ok && loginCommand !== undefined ? [exe as string, ...loginCommand.slice(1)] : undefined;
   let authorized: boolean | undefined;
   if (loginRan !== undefined && io.stdinIsTTY === true && io.stderrIsTTY === true) {
-    const loggedIn = await runHostCommand(
+    const loggedIn = await runInteractiveHostCommand(
       loginRan,
       env,
       io.hostTimeoutMs ?? LOGIN_TIMEOUT_MS,
-      () => {},
+      undefined,
+      o.json ? (chunk) => io.err(chunk.toString("utf8")) : undefined,
     );
     authorized = loggedIn.kind === "done";
   }

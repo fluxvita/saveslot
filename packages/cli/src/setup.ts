@@ -41,6 +41,7 @@ import {
   removeCommand,
   revokeQuietly,
   runHostCommand,
+  runInteractiveHostCommand,
   SETUP_HOSTS,
   type SetupHost,
   writes,
@@ -834,10 +835,18 @@ async function serverSteps(
     textFor(undefined),
   );
   if (todo.length > 0) {
-    // No token in them: each host signs in itself when first used.
+    // No token in them: each host signs in itself via OAuth (and interactively runs its login
+    // subcommand when it has one).
+    const interactive = i.stdinTerminal && i.stderrTerminal;
+    const shownCommands: Line[] = [];
+    for (const d of todo) {
+      shownCommands.push(t`  ${shellLine(remoteRun(d.host, d.exe, url))}`);
+      const login = interactive ? remoteLoginCommand(d.host) : undefined;
+      if (login !== undefined) shownCommands.push(t`  ${shellLine([d.exe, ...login.slice(1)])}`);
+    }
     i.sayErr([
       [words(TEXTS.remoteSignsIn)],
-      ...todo.map((d) => t`  ${shellLine(remoteRun(d.host, d.exe, url))}`),
+      ...shownCommands,
       ...[...finishes.values()].flatMap(finishShown),
     ]);
     if (!i.yes) {
@@ -896,12 +905,12 @@ async function addRemote(
     const loginRun = [exe, ...login.slice(1)];
     if (i.stdinTerminal && i.stderrTerminal) {
       if (!i.json) i.sayErr([t`${words(display as Static)}: ${words(TEXTS.remoteLoginOpening)}`]);
-      const loggedIn = await runHostCommand(
+      const loggedIn = await runInteractiveHostCommand(
         loginRun,
         i.env,
         i.hostTimeoutMs ?? LOGIN_TIMEOUT_MS,
-        () => {},
         stop,
+        i.json ? (chunk) => i.passOn.err(chunk.toString("utf8")) : undefined,
       );
       if (loggedIn.kind !== "done") {
         why.push([words(TEXTS.remoteLoginFollowUp)], t`  ${shellLine(loginRun)}`);

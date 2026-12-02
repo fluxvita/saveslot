@@ -75,6 +75,44 @@ describe("doctor: the hosts' entries", () => {
       { verdict: "skipped", item: "host Cursor", says: TEXTS.doctorHostNoLookup },
     ]);
   });
+
+  it("antigravity uses agy mcp list: pass, wrong-path reminder with agy mcp remove, or skipped", async () => {
+    const makeAgy = (line?: string) => {
+      const dir = join(root, `agy-${++n}`);
+      mkdirSync(dir);
+      const home = join(root, `agy-home-${n}`);
+      mkdirSync(home);
+      writeFileSync(
+        join(dir, "agy"),
+        `#!/bin/sh
+[ "$1 $2" = "mcp list" ] || exit 2
+printf '%s\\n' 'NAME              TYPE   STATUS   COMMAND/URL'
+printf '%s\\n' 'agent-mail        http   enabled  http://127.0.0.1:8765/mcp/'
+${line !== undefined ? `printf '%s\\n' '${line}'` : ""}
+exit 0
+`,
+      );
+      chmodSync(join(dir, "agy"), 0o755);
+      return { env: { PATH: dir, HOME: home }, home };
+    };
+    const ok = makeAgy(`saveslot          stdio  enabled  ${entry} mcp`);
+    expect(await doctorHosts({ env: ok.env, entry, userHome: ok.home })).toEqual([
+      { verdict: "pass", item: "host Antigravity", says: TEXTS.doctorHostOk(entry) },
+    ]);
+    const stale = makeAgy(`saveslot          stdio  enabled  ${entry}-old mcp`);
+    expect(await doctorHosts({ env: stale.env, entry, userHome: stale.home })).toEqual([
+      {
+        verdict: "remind",
+        item: "host Antigravity",
+        says: TEXTS.doctorHostPathNotSeen(entry),
+        fix: TEXTS.doctorHostFix("agy mcp remove saveslot"),
+      },
+    ]);
+    const none = makeAgy();
+    expect(await doctorHosts({ env: none.env, entry, userHome: none.home })).toEqual([
+      { verdict: "skipped", item: "host Antigravity", says: TEXTS.doctorHostNoEntry },
+    ]);
+  });
 });
 
 /** A session listing `conns`, each with its reads (`self` a self-check, `read` another). */
