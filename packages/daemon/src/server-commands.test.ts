@@ -313,6 +313,43 @@ describe("saveslot server: the control database's groups of tables, an older or 
   );
 
   it(
+    "server init prints each step's counts under the group it upgraded, as the step's log line has them",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      const counting: TableFormatOverrides = {
+        oauth: {
+          current: OAUTH_FORMAT + 2,
+          steps: [
+            {
+              from: OAUTH_FORMAT,
+              run: async (tx) => {
+                await tx.query("CREATE TABLE oauth_counted (id text PRIMARY KEY)");
+                return { grants_voided: 2, credentials_deleted: 3 };
+              },
+            },
+            { from: OAUTH_FORMAT + 1, run: "CREATE TABLE oauth_uncounted (id text PRIMARY KEY)" },
+          ],
+        },
+      };
+      const r = await server(["init"], { ...io, tableFormats: counting });
+      expect(r).toMatchObject({ code: 0, err: "" });
+      const lines = r.out.split("\n");
+      const at = lines.indexOf(
+        `Upgraded the control database's remote authorization tables from format ${OAUTH_FORMAT} to ${OAUTH_FORMAT + 2}`,
+      );
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(lines.slice(at + 1, at + 3)).toEqual([
+        `  ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}: grants_voided 2, credentials_deleted 3`,
+        `  ${OAUTH_FORMAT + 1}->${OAUTH_FORMAT + 2}`,
+      ]);
+    },
+    T,
+  );
+
+  it(
     "server user and server restore: a group of an older format is 5, named, and not upgraded",
     async () => {
       const db = await controlDb();
