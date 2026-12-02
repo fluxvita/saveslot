@@ -130,6 +130,13 @@ describe("an identity assertion", () => {
     expect(refusal(check(authorize(({ jti: _, ...c }) => c)))).toBe("jti");
   });
 
+  it("without a platform session ID, or with one too long, empty or not text, is refused", () => {
+    expect(refusal(check(authorize(({ sid: _, ...c }) => c)))).toBe("sid");
+    expect(refusal(check(authorize((c) => ({ ...c, sid: "s".repeat(129) }))))).toBe("sid");
+    expect(refusal(check(authorize((c) => ({ ...c, sid: "" }))))).toBe("sid");
+    expect(refusal(check(authorize((c) => ({ ...c, sid: 7 }))))).toBe("sid");
+  });
+
   it("of one purpose is refused where the other is taken", () => {
     const session = signAssertion(GOOD_HEADER, goodClaims(NOW, { purpose: "session" }));
     expect(refusal(check(session, "authorize"))).toBe("purpose");

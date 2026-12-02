@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
+import { upgradeTables } from "./control-tables.ts";
 import {
   GOOD_HEADER,
   goodClaims,
@@ -30,8 +31,10 @@ import {
   TEST_KEY,
 } from "./external-assertion.fixture.ts";
 import {
+  ASSERTION_JTI,
   CALLBACK_PATH,
   disableExternalUser,
+  EXTERNAL_TABLES,
   ExternalIdentity,
   ExternalLoginError,
   ExternalLogins,
@@ -212,7 +215,7 @@ describe("the external login's tables", () => {
         });
         await initExternalLogin(fresh);
         await fresh.write((tx) =>
-          tx.query("UPDATE control_meta SET value = '2' WHERE key = 'external_format'"),
+          tx.query("UPDATE control_meta SET value = '3' WHERE key = 'external_format'"),
         );
         await expect(openExternalLogin(fresh)).rejects.toMatchObject({
           code: "external_format_mismatch",
@@ -1003,6 +1006,62 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
       const removing = (second: ControlDb) =>
         second.write((tx) => tx.query("DELETE FROM external_logins WHERE id = $1", [login]));
       expect(await whileIssuing(user, { login }, removing)).toBe("waiting");
+    },
+    T,
+  );
+});
+
+// The upgrade from format 1 (02-architecture §8 «控制面库的升级»): the ended sessions' table, the
+// jtis kept given the identity assertions' prefix, every web login deleted, `sid` then required.
+describe("the external login's tables upgraded from format 1", () => {
+  it(
+    "keeps the jtis under the assertions' prefix, deletes the web logins, and requires sid",
+    async () => {
+      const fresh = await testBackend().open(
+        { kind: "pglite", dir: join(root, "upgrade-from-1") },
+        { create: true },
+      );
+      try {
+        await initControlPlane(fresh);
+        await initExternalLogin(fresh);
+        // As format 1 left them.
+        await fresh.write((tx) =>
+          tx.exec(`DROP TABLE external_ended;
+            ALTER TABLE external_logins ALTER COLUMN sid DROP NOT NULL;
+            UPDATE control_meta SET value = '1' WHERE key = 'external_format';
+            INSERT INTO external_users (issuer, subject, user_id, state)
+              VALUES ('https://platform.example', 'acct_1', 'u_${"1".repeat(26)}', 'active');
+            INSERT INTO external_logins (id, cookie_hash, user_id, sid, name, expires_at)
+              VALUES ('l-1', 'h-1', 'u_${"1".repeat(26)}', NULL, NULL, '2099-01-01T00:00:00.000Z');
+            INSERT INTO external_jti (issuer, jti, expires_at)
+              VALUES ('https://platform.example', 'j-1', '2099-01-01T00:00:00.000Z');`),
+        );
+        const told: unknown[] = [];
+        await upgradeTables(fresh, [EXTERNAL_TABLES], { onEvent: (e) => told.push(e) });
+        expect(told).toContainEqual({
+          event: "control_upgrade_step",
+          tables: "external",
+          step: "1->2",
+          counts: { logins_deleted: 1 },
+        });
+        const rows = async (sql: string) =>
+          (await fresh.read((tx) => tx.query<Record<string, unknown>>(sql))).rows;
+        expect(await rows("SELECT jti FROM external_jti")).toEqual([
+          { jti: `${ASSERTION_JTI}j-1` },
+        ]);
+        expect(await rows("SELECT id FROM external_logins")).toEqual([]);
+        expect(await rows("SELECT count(*)::int AS n FROM external_ended")).toEqual([{ n: 0 }]);
+        await expect(
+          fresh.write((tx) =>
+            tx.query(
+              `INSERT INTO external_logins (id, cookie_hash, user_id, sid, expires_at)
+                 VALUES ('l-2', 'h-2', 'u_${"1".repeat(26)}', NULL, '2099-01-01T00:00:00.000Z')`,
+            ),
+          ),
+        ).rejects.toThrow();
+      } finally {
+        await fresh.close();
+      }
     },
     T,
   );

@@ -684,6 +684,7 @@ export async function handleAuthorize(
     resource: r.resource,
     user: who.user,
     login: who.session,
+    ...(who.sid === undefined ? {} : { loginSid: who.sid }),
     tenant: tenant.id,
     ...(r.scopes === undefined ? {} : { requestedScopes: r.scopes }),
     scopes,

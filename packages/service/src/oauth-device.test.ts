@@ -201,6 +201,32 @@ describe("polling", () => {
   );
 
   it(
+    "approved under a login with a platform session: the CLI's grant records both",
+    async () => {
+      const d = await start();
+      expect(
+        await answerDeviceCode(bed.deps, {
+          userCode: readUserCode(d.user_code) as string,
+          approved: true,
+          user: USER,
+          login: LOGIN,
+          loginSid: "sid-from-the-platform",
+          tenant: TENANT,
+          now: later(1),
+        }),
+      ).toBe(true);
+      const r = await poll(d, later(10));
+      const cred = await bed.cp.credential(tokenHash(r.access_token));
+      expect(await bed.oauth.grant(cred?.grant as string)).toMatchObject({
+        kind: "session",
+        login: LOGIN,
+        loginSid: "sid-from-the-platform",
+      });
+    },
+    T,
+  );
+
+  it(
     "approved: the CLI's sign-in, once; then the device code is gone",
     async () => {
       const d = await start();

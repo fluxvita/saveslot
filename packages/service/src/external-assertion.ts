@@ -8,7 +8,8 @@
 // - `iss` the configured issuer, `aud` this service's public origin;
 // - `exp` not passed, `exp − iat` at most `LIFETIME_MAX_S`, `iat` and `nbf` (when there) not ahead
 //   of the clock by more than `SKEW_S`;
-// - `sub` a string of 1 to 128 characters, no control character; `name`, when there, the same;
+// - `sub` and `sid` strings of 1 to 128 characters, no control character; `name`, when there, the
+//   same;
 // - `purpose` the one this use takes (`authorize` for the login's return, `session` for the
 //   console's exchange), and for `authorize`, `nonce` the state of this login.
 //
@@ -31,7 +32,7 @@ export type Purpose = "authorize" | "session";
 /** An assertion's claims, verified. */
 export interface Assertion {
   readonly subject: string;
-  readonly sid: string | undefined;
+  readonly sid: string;
   readonly jti: string;
   /** When it stops being valid, in seconds since the epoch: how long its `jti` is kept. */
   readonly exp: number;
@@ -50,6 +51,7 @@ export type AssertionRefusal =
   | "lifetime"
   | "not_yet"
   | "sub"
+  | "sid"
   | "name"
   | "jti"
   | "purpose"
@@ -160,8 +162,10 @@ export function verifyAssertion(
   if (name !== undefined && !text(name)) return refused("name");
   const jti = own(claims, "jti");
   if (!text(jti)) return refused("jti");
+  // Required: what a login issues is found by its platform session when the platform signs out
+  // (02-architecture §12 «身份提供者»).
   const sid = own(claims, "sid");
-  if (sid !== undefined && !text(sid)) return refused("malformed");
+  if (!text(sid)) return refused("sid");
 
   if (own(claims, "purpose") !== o.purpose) return refused("purpose");
   if (o.purpose === "authorize") {

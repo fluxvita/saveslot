@@ -468,6 +468,8 @@ describe("runServer: what answers which request", () => {
           clientId: "saveslot-cli",
           resource,
           createdAt: NOW,
+          // A CLI sign-in's source: the web login it was approved under.
+          login: "lg-for-this-test",
         });
         return c.store.write((tx) =>
           writeUserSession(tx, user, { grant: id, expiresAt: "2099-01-01T00:00:00.000Z" }),
@@ -591,7 +593,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -600,14 +602,15 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { tables: "control", from: "1", to: "2" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "3" }],
         ["control_upgrade_step", { tables: "control", step: "1->2" }],
-        ["control_upgraded", { tables: "control", from: "1", to: "2" }],
+        ["control_upgrade_step", { tables: "control", step: "2->3" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "3" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
       );
-      expect(f.rows[0]?.value).toBe("2");
+      expect(f.rows[0]?.value).toBe("3");
     },
     T,
   );
@@ -2999,6 +3002,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -3150,6 +3154,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );

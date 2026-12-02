@@ -15,14 +15,18 @@ import {
   addLocalUser,
   CursorKeys,
   initControlPlane,
+  initExternalLogin,
   initLocalAccounts,
   initOAuthTables,
+  inOrder,
   scratchDatabaseOf,
   TABLE_GROUPS,
   type TenantId,
   type TenantPoolOptions,
   TenantReconciler,
   tableFormats,
+  type UserId,
+  upgradeTables,
   writeUserSession,
 } from "@fluxvita/saveslot-service";
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
@@ -120,7 +124,11 @@ function cell() {
   return c;
 }
 
-/** Makes the sample: two local accounts, each with the sample's history in a tenant of its own. */
+/**
+ * Makes the sample: two local accounts, each with the sample's history in a tenant of its own. The
+ * external login's tables are made too, as in a deployment that changed its identity provider, so
+ * that the sample holds a format of each of the four groups (02-architecture §8 «控制面库的升级»).
+ */
 async function makeSample(out: string): Promise<ServerSampleExpected> {
   const d = deployment();
   const store = await testBackend().open({ kind: "pglite", dir: d.control }, { create: true });
@@ -128,6 +136,7 @@ async function makeSample(out: string): Promise<ServerSampleExpected> {
   const cp = await initControlPlane(store);
   await initOAuthTables(store);
   const accounts = await initLocalAccounts(store);
+  await initExternalLogin(store);
   const server = await serve(store, d.backend);
   const tenants: ServerSampleExpected["tenants"][number][] = [];
   for (const name of ["sample_one", "sample_two"]) {
@@ -216,9 +225,25 @@ async function readSample(dir: string): Promise<void> {
   // The formats the sample records are those its control database holds.
   expect(await tableFormatsIn(store)).toEqual(sample.table_formats);
   const server = await serve(store, d.backend);
+  // Remote authorization's format 4 voids every user session made before it, which has no recorded
+  // source (02-architecture §8 «控制面库的升级»): a sample older than that is read with a new one.
+  const sessionsVoided = (sample.table_formats.oauth ?? 4) < 4;
   for (const t of sample.tenants) {
-    // The session issued when the sample was made is still taken.
-    const now = await expectedOf(server.address, t.session, {
+    let session = t.session;
+    if (sessionsVoided) {
+      const refused = await fetch(`http://${server.address.host}:${server.address.port}/v1/slots`, {
+        headers: { authorization: `Bearer ${t.session}` },
+      });
+      expect(refused.status).toBe(401);
+      const owner = (
+        await store.read((tx) =>
+          tx.query<{ owner: string }>("SELECT owner FROM tenants WHERE id = $1", [t.tenant]),
+        )
+      ).rows[0]?.owner as UserId;
+      session = await store.write((tx) => writeUserSession(tx, owner, { expiresAt: SESSION_ENDS }));
+    }
+    // The session issued when the sample was made is still taken, unless the upgrade voided it.
+    const now = await expectedOf(server.address, session, {
       switched: t.expected.switched === true,
     });
     // Reads made since the sample was dumped are more reads, and nothing else.
@@ -326,5 +351,56 @@ describe.skipIf(!ON_POSTGRES || KEPT.length === 0)(
       },
       T,
     );
+
+    // A control database upgraded from a sample has the tables this version makes: the same
+    // columns, constraints and indexes as one made new (02-architecture §8 «控制面库的升级»).
+    it.each(KEPT)(
+      "$name: upgraded, its control database's tables are those this version makes",
+      async ({ name }) => {
+        const dir = join(REPO, SAMPLES_DIR, name);
+        const sample = JSON.parse(
+          readFileSync(join(dir, "expected.json"), "utf8"),
+        ) as ServerSampleExpected;
+        const upgraded = deployment();
+        await restore(upgraded.control, join(dir, "control.sql"));
+        const a = await testBackend().open({ kind: "pglite", dir: upgraded.control });
+        open.push(a);
+        await upgradeTables(a, inOrder(tableFormats()));
+        const made = deployment();
+        const b = await testBackend().open({ kind: "pglite", dir: made.control }, { create: true });
+        open.push(b);
+        await initControlPlane(b);
+        await initOAuthTables(b);
+        if (sample.table_formats.accounts !== undefined) await initLocalAccounts(b);
+        if (sample.table_formats.external !== undefined) await initExternalLogin(b);
+        expect(await tablesOf(a)).toEqual(await tablesOf(b));
+      },
+      T,
+    );
   },
 );
+
+/**
+ * The control database's tables as the catalog has them: each table's columns (as a set: a column
+ * an upgrade adds comes last), constraints and indexes, by name, with their definitions.
+ */
+async function tablesOf(store: Store): Promise<unknown> {
+  return store.read(async (tx) => {
+    const columns = await tx.query<Record<string, string>>(
+      `SELECT table_name, column_name, data_type, is_nullable, coalesce(column_default, '') AS d
+         FROM information_schema.columns WHERE table_schema = 'public'
+         ORDER BY table_name, column_name`,
+    );
+    const constraints = await tx.query<Record<string, string>>(
+      `SELECT c.conrelid::regclass::text AS t, c.conname, c.contype::text AS type,
+           pg_get_constraintdef(c.oid) AS def
+         FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+         WHERE n.nspname = 'public' ORDER BY t, c.conname`,
+    );
+    const indexes = await tx.query<Record<string, string>>(
+      `SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
+         ORDER BY tablename, indexname`,
+    );
+    return { columns: columns.rows, constraints: constraints.rows, indexes: indexes.rows };
+  });
+}

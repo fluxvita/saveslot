@@ -14,7 +14,7 @@ export const CURRENT_FORMAT = 5;
  * The formats of the control database's four groups of tables this version writes (the
  * service's, which this file does not import; format-sample-server.test.ts checks they agree).
  */
-export const CURRENT_TABLE_FORMATS = { control: 2, oauth: 3, accounts: 1, external: 1 } as const;
+export const CURRENT_TABLE_FORMATS = { control: 3, oauth: 4, accounts: 1, external: 2 } as const;
 
 /**
  * The directory name of a server sample, before any variant's suffix: the release it was made

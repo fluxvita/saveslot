@@ -31,8 +31,33 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The OAuth tables' format: `control_meta`'s `oauth_format`. */
-export const OAUTH_FORMAT = 3;
+/**
+ * The OAuth tables' format: `control_meta`'s `oauth_format`. 4 records where a grant, a code and a
+ * device code came from: the web login (`login`) and its platform session (`login_sid`), so that a
+ * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»).
+ */
+export const OAUTH_FORMAT = 4;
+
+/** The oldest OAuth format this version upgrades. */
+export const OLDEST_OAUTH_FORMAT = 3;
+
+/**
+ * What format 4 adds, the same statements where the tables are made and where they upgrade, so
+ * that a database upgraded and one made new have the same tables (columns added last in both).
+ */
+const SOURCE_COLUMNS = [
+  "ALTER TABLE oauth_codes ADD COLUMN login_sid text",
+  "ALTER TABLE oauth_device_codes ADD COLUMN login_sid text",
+  "ALTER TABLE oauth_grants ADD COLUMN login text",
+  "ALTER TABLE oauth_grants ADD COLUMN login_sid text",
+];
+const SOURCE_INDEXES = [
+  "CREATE INDEX oauth_grants_login ON oauth_grants (login) WHERE voided_at IS NULL",
+  "CREATE INDEX oauth_grants_login_sid ON oauth_grants (login_sid) WHERE voided_at IS NULL",
+];
+/** A user session grant not voided knows its source. */
+const SOURCE_CHECK = `ALTER TABLE oauth_grants ADD CONSTRAINT oauth_grants_session_source
+  CHECK (kind <> 'session' OR voided_at IS NOT NULL OR login IS NOT NULL OR login_sid IS NOT NULL)`;
 
 const DDL = `
 CREATE TABLE oauth_clients (
@@ -93,7 +118,8 @@ CREATE TABLE web_forms (
   hash text PRIMARY KEY,
   bound_to text NOT NULL,
   expires_at text NOT NULL
-);`;
+);
+${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK].join(";\n")};`;
 
 /**
  * The advisory lock taken while the OAuth tables are made or checked: two processes starting at
@@ -101,8 +127,49 @@ CREATE TABLE web_forms (
  */
 const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
 
-/** The steps of the OAuth tables' upgrade, in order (02-architecture §8): none yet. */
-export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [];
+/**
+ * The steps of the OAuth tables' upgrade, in order (02-architecture §8 «控制面库的升级»).
+ *
+ * 3 → 4, one transaction: the source columns and their indexes; then every user session grant not
+ * voided is voided (it has no recorded source, and a sign-out could not find it), with its refresh
+ * tokens and every user session credential; the codes, device codes and form tokens in flight are
+ * cleared (they have no platform session either); then the constraint. This step deletes rows,
+ * the one exception to "steps only add" §8 allows: every process has stopped, a version from this
+ * one on refuses a newer format, and earlier ones refuse the control plane's format 3 that the
+ * same upgrade brings. The credentials deleted are the control plane group's, deleted here under
+ * this group's init lock, which holds because every process has stopped.
+ */
+export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
+  {
+    from: 3,
+    run: async (tx, { now }) => {
+      for (const sql of [...SOURCE_COLUMNS, ...SOURCE_INDEXES]) await tx.query(sql);
+      const refresh = await tx.query(
+        `DELETE FROM oauth_refresh_tokens WHERE grant_id IN
+           (SELECT id FROM oauth_grants WHERE kind = 'session' AND voided_at IS NULL) RETURNING 1`,
+      );
+      const voided = await tx.query(
+        "UPDATE oauth_grants SET voided_at = $1 WHERE kind = 'session' AND voided_at IS NULL RETURNING 1",
+        [now],
+      );
+      const credentials = await tx.query(
+        "DELETE FROM credentials WHERE kind = 'session' RETURNING 1",
+      );
+      const codes = await tx.query("DELETE FROM oauth_codes RETURNING 1");
+      const deviceCodes = await tx.query("DELETE FROM oauth_device_codes RETURNING 1");
+      const forms = await tx.query("DELETE FROM web_forms RETURNING 1");
+      await tx.query(SOURCE_CHECK);
+      return {
+        grants_voided: voided.rows.length,
+        refresh_tokens_deleted: refresh.rows.length,
+        credentials_deleted: credentials.rows.length,
+        codes_cleared: codes.rows.length,
+        device_codes_cleared: deviceCodes.rows.length,
+        form_tokens_cleared: forms.rows.length,
+      };
+    },
+  },
+];
 
 /** The OAuth tables as a group of the control database (02-architecture §8). */
 export const OAUTH_TABLES: TableFormat = {
@@ -110,7 +177,7 @@ export const OAUTH_TABLES: TableFormat = {
   key: "oauth_format",
   lock: INIT_LOCK.toString(),
   current: OAUTH_FORMAT,
-  oldest: OAUTH_FORMAT,
+  oldest: OLDEST_OAUTH_FORMAT,
   steps: OAUTH_UPGRADE_STEPS,
 };
 
@@ -197,6 +264,13 @@ export interface Grant {
   readonly voidedAt?: string;
   /** The hash of the code redeemed for it: a second redemption of that code voids the grant. */
   readonly codeHash?: string;
+  /**
+   * Where it came from (02-architecture §5 `oauth_grants`), set when it is made and never changed:
+   * the web login it was consented or approved under (`currentUser`'s `session`), and that login's
+   * platform session (external login only; a console session's is its assertion's `sid`).
+   */
+  readonly login?: string;
+  readonly loginSid?: string;
 }
 
 /** A refresh token, by its hash. */
@@ -223,6 +297,8 @@ export interface DeviceEntry {
   /** Set when approved or denied: who answered, and under which login (`currentUser`'s `session`). */
   readonly user?: UserId;
   readonly login?: string;
+  /** That login's platform session (external login only). */
+  readonly loginSid?: string;
   readonly tenant?: TenantId;
   readonly expiresAt: string;
   /** Seconds a client waits between polls. */
@@ -239,6 +315,8 @@ export interface CodeEntry {
   readonly user: UserId;
   /** The login the consent was given under (`currentUser`'s `session`): a session is issued from it. */
   readonly login: string;
+  /** That login's platform session (`currentUser`'s `sid`; external login only). */
+  readonly loginSid?: string;
   readonly tenant: TenantId;
   /** The scopes the request asked for; none asked, the default was offered. */
   readonly requestedScopes?: readonly Scope[];
@@ -258,7 +336,7 @@ async function insertRefresh(tx: Tx, r: RefreshEntry): Promise<void> {
 }
 
 const DEVICE_COLUMNS =
-  "device_hash, user_code, client_id, resource, state, user_id, login, tenant, expires_at, interval_s, last_poll_at";
+  "device_hash, user_code, client_id, resource, state, user_id, login, login_sid, tenant, expires_at, interval_s, last_poll_at";
 
 interface DeviceRow {
   device_hash: string;
@@ -268,6 +346,7 @@ interface DeviceRow {
   state: "pending" | "approved" | "denied";
   user_id: string | null;
   login: string | null;
+  login_sid: string | null;
   tenant: string | null;
   expires_at: string;
   interval_s: number | string;
@@ -283,6 +362,7 @@ function deviceEntry(row: DeviceRow): DeviceEntry {
     state: row.state,
     ...(row.user_id === null ? {} : { user: row.user_id as UserId }),
     ...(row.login === null ? {} : { login: row.login }),
+    ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
     ...(row.tenant === null ? {} : { tenant: row.tenant as TenantId }),
     expiresAt: row.expires_at,
     interval: Number(row.interval_s),
@@ -293,8 +373,8 @@ function deviceEntry(row: DeviceRow): DeviceEntry {
 async function insertGrant(tx: Tx, g: Grant): Promise<void> {
   await tx.query(
     `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
-         code_hash)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         code_hash, login, login_sid)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       g.id,
       g.kind,
@@ -304,6 +384,8 @@ async function insertGrant(tx: Tx, g: Grant): Promise<void> {
       g.resource,
       g.createdAt,
       g.codeHash ?? null,
+      g.login ?? null,
+      g.loginSid ?? null,
     ],
   );
 }
@@ -411,8 +493,11 @@ export class OAuthStore {
         voided_at: string | null;
         code_hash: string | null;
         id: string;
+        login: string | null;
+        login_sid: string | null;
       }>(
-        `SELECT id, kind, principal, tenant, client_id, resource, created_at, voided_at, code_hash
+        `SELECT id, kind, principal, tenant, client_id, resource, created_at, voided_at, code_hash,
+             login, login_sid
            FROM oauth_grants WHERE ${column} = $1`,
         [value],
       ),
@@ -429,6 +514,8 @@ export class OAuthStore {
       createdAt: row.created_at,
       ...(row.voided_at === null ? {} : { voidedAt: row.voided_at }),
       ...(row.code_hash === null ? {} : { codeHash: row.code_hash }),
+      ...(row.login === null ? {} : { login: row.login }),
+      ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
     };
   }
 
@@ -629,13 +716,16 @@ export class OAuthStore {
       readonly approved: boolean;
       readonly user: UserId;
       readonly login: string;
+      /** That login's platform session (external login only). */
+      readonly loginSid?: string;
       readonly tenant: TenantId;
     },
     now: string,
   ): Promise<boolean> {
     const r = await this.#db.write((tx) =>
       tx.query(
-        `UPDATE oauth_device_codes SET state = $2, user_id = $3, login = $4, tenant = $5
+        `UPDATE oauth_device_codes SET state = $2, user_id = $3, login = $4, tenant = $5,
+             login_sid = $7
            WHERE user_code = $1 AND state = 'pending' AND expires_at > $6 RETURNING 1`,
         [
           userCode,
@@ -644,6 +734,7 @@ export class OAuthStore {
           answer.login,
           answer.tenant,
           now,
+          answer.loginSid ?? null,
         ],
       ),
     );
@@ -710,12 +801,11 @@ export class OAuthStore {
         clientId: d.clientId,
         resource: d.resource,
         createdAt: grant.createdAt,
+        // Its source, copied from the code in the transaction that takes it.
+        login: d.login,
+        ...(d.loginSid === undefined ? {} : { loginSid: d.loginSid }),
       };
-      await tx.query(
-        `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at)
-           VALUES ($1, 'session', $2, $3, $4, $5, $6)`,
-        [g.id, d.user, d.tenant, g.clientId, g.resource, g.createdAt],
-      );
+      await insertGrant(tx, g);
       await insertRefresh(tx, refresh);
       return { grant: g, login: d.login };
     });
@@ -726,8 +816,8 @@ export class OAuthStore {
       this.#db.write((tx) =>
         tx.query(
           `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
-               login, tenant, requested_scopes, scopes, name, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+               login, tenant, requested_scopes, scopes, name, expires_at, login_sid)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [
             hash,
             c.clientId,
@@ -741,6 +831,7 @@ export class OAuthStore {
             scopesText(c.scopes),
             c.name ?? null,
             c.expiresAt,
+            c.loginSid ?? null,
           ],
         ),
       ),
@@ -770,6 +861,7 @@ export class OAuthStore {
           resource: string;
           user_id: string;
           login: string;
+          login_sid: string | null;
           tenant: string;
           requested_scopes: string | null;
           scopes: string;
@@ -777,8 +869,8 @@ export class OAuthStore {
           expires_at: string;
         }>(
           `DELETE FROM oauth_codes WHERE hash = $1
-             RETURNING client_id, redirect_uri, code_challenge, resource, user_id, login, tenant,
-               requested_scopes, scopes, name, expires_at`,
+             RETURNING client_id, redirect_uri, code_challenge, resource, user_id, login, login_sid,
+               tenant, requested_scopes, scopes, name, expires_at`,
           [hash],
         );
         const row = r.rows[0];
@@ -790,6 +882,7 @@ export class OAuthStore {
           resource: row.resource,
           user: row.user_id as UserId,
           login: row.login,
+          ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
           tenant: row.tenant as TenantId,
           ...(row.requested_scopes === null
             ? {}
@@ -805,10 +898,17 @@ export class OAuthStore {
           refused = { error };
           return undefined;
         }
-        await insertGrant(tx, { ...grant, codeHash: hash });
+        // Its source, copied from the code in the transaction that takes it.
+        const made: Grant = {
+          ...grant,
+          codeHash: hash,
+          login: code.login,
+          ...(code.loginSid === undefined ? {} : { loginSid: code.loginSid }),
+        };
+        await insertGrant(tx, made);
         const refresh = refreshOf?.(grant);
         if (refresh !== undefined) await insertRefresh(tx, refresh);
-        return { code, grant: { ...grant, codeHash: hash } };
+        return { code, grant: made };
       }),
     );
     if (refused !== undefined) throw refused.error;

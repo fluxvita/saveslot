@@ -106,6 +106,12 @@ export interface CurrentUser {
   readonly name: string;
   /** When this login expires, an instant in `toISOString` form. */
   readonly expiresAt: string;
+  /**
+   * This login's platform session (external login only: its assertion's `sid`). Codes and device
+   * codes record it, and the grants made from them, so that a sign-out finds them (02-architecture
+   * §5 `oauth_grants`).
+   */
+  readonly sid?: string;
 }
 
 export interface IdentityProvider {
@@ -137,7 +143,7 @@ export interface IdentityProvider {
     assertion: string,
     /** Where the request came from: a user first seen this way gets a tenant, counted by source. */
     remote: string,
-  ): Promise<{ user: UserId; session: string } | undefined>;
+  ): Promise<{ user: UserId; session: string; sid?: string } | undefined>;
   /**
    * Issues a user session for `user`: its token, shown this once; the control plane keeps only its
    * hash. `grant` names the authorization it came from, when it came from one. In one transaction of

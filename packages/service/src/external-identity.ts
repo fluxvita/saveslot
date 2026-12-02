@@ -56,14 +56,56 @@ import {
 import { type ControlDb, isInstant, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, creatingBusy, ServerTenantError } from "./server-tenant.ts";
 
-/** `control_meta.external_format`: the external login's tables. */
-export const EXTERNAL_FORMAT = 1;
+/**
+ * `control_meta.external_format`: the external login's tables. 2 records the platform sessions and
+ * accounts that have ended (`external_ended`, 02-architecture §12 «退出之后才到的声明»), stores a
+ * `jti` with a prefix of its kind of token, and requires a login's platform session ID.
+ */
+export const EXTERNAL_FORMAT = 2;
+
+/** The oldest external login format this version upgrades. */
+export const OLDEST_EXTERNAL_FORMAT = 1;
+
+/** The `jti` prefixes of the two kinds of token the platform signs, kept apart in `external_jti`. */
+export const ASSERTION_JTI = "a:";
+export const LOGOUT_JTI = "l:";
+
+/** What format 2 makes: the same statements where the tables are made and where they upgrade. */
+const ENDED_TABLE = `CREATE TABLE external_ended (
+  issuer text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('sid', 'sub')),
+  value text NOT NULL,
+  ended_at text NOT NULL,
+  keep_until text NOT NULL,
+  PRIMARY KEY (issuer, kind, value)
+)`;
+const ENDED_INDEX = "CREATE INDEX external_ended_keep_until ON external_ended (keep_until)";
+const SID_REQUIRED = "ALTER TABLE external_logins ALTER COLUMN sid SET NOT NULL";
 
 /** The advisory lock the external login's initializations take turns on. */
 const INIT_LOCK = 0x5ab0e7a1;
 
-/** The steps of the external login's tables' upgrade, in order (02-architecture §8): none yet. */
-export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [];
+/**
+ * The steps of the external login's tables' upgrade, in order (02-architecture §8 «控制面库的升级»).
+ *
+ * 1 → 2, one transaction: `external_ended`; the `jti`s already kept, all of identity assertions,
+ * given that kind's prefix (not deleted: for two minutes they could still be replayed); every web
+ * login deleted, since one from before may lack its platform session ID, which then becomes
+ * required. Whoever was signing in signs in again.
+ */
+export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
+  {
+    from: 1,
+    run: async (tx) => {
+      await tx.query(ENDED_TABLE);
+      await tx.query(ENDED_INDEX);
+      await tx.query("UPDATE external_jti SET jti = $1 || jti", [ASSERTION_JTI]);
+      const logins = await tx.query("DELETE FROM external_logins RETURNING 1");
+      await tx.query(SID_REQUIRED);
+      return { logins_deleted: logins.rows.length };
+    },
+  },
+];
 
 /** The external login's tables as a group of the control database (02-architecture §8). */
 export const EXTERNAL_TABLES: TableFormat = {
@@ -71,7 +113,7 @@ export const EXTERNAL_TABLES: TableFormat = {
   key: "external_format",
   lock: String(INIT_LOCK),
   current: EXTERNAL_FORMAT,
-  oldest: EXTERNAL_FORMAT,
+  oldest: OLDEST_EXTERNAL_FORMAT,
   steps: EXTERNAL_UPGRADE_STEPS,
 };
 
@@ -119,7 +161,10 @@ CREATE TABLE external_jti (
 );
 CREATE INDEX external_logins_expires_at ON external_logins (expires_at);
 CREATE INDEX external_states_expires_at ON external_states (expires_at);
-CREATE INDEX external_jti_expires_at ON external_jti (expires_at);`;
+CREATE INDEX external_jti_expires_at ON external_jti (expires_at);
+${ENDED_TABLE};
+${ENDED_INDEX};
+${SID_REQUIRED};`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
 export type ExternalLoginErrorCode = "external_not_initialized" | "bad_config" | "unknown_user";
@@ -288,8 +333,9 @@ export class ExternalIdentity implements IdentityProvider {
         name: string | null;
         subject: string;
         expires_at: string;
+        sid: string;
       }>(
-        `SELECT l.id, l.user_id, l.name, u.subject, l.expires_at FROM external_logins l
+        `SELECT l.id, l.user_id, l.name, u.subject, l.expires_at, l.sid FROM external_logins l
            JOIN external_users u ON u.user_id = l.user_id
            WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND u.state = 'active'`,
         [hashOf(cookie), iso(this.#now())],
@@ -302,6 +348,7 @@ export class ExternalIdentity implements IdentityProvider {
       session: row.id,
       name: row.name ?? row.subject,
       expiresAt: row.expires_at,
+      sid: row.sid,
     };
   }
 
@@ -395,7 +442,7 @@ export class ExternalIdentity implements IdentityProvider {
   async acceptAssertion(
     assertion: string,
     remote: string,
-  ): Promise<{ user: UserId; session: string } | undefined> {
+  ): Promise<{ user: UserId; session: string; sid: string } | undefined> {
     const a = verifyAssertion(assertion, this.#verifying("session"));
     if ("refused" in a) return undefined;
     const claimed = await this.#claim(a, remote);
@@ -404,7 +451,7 @@ export class ExternalIdentity implements IdentityProvider {
       throw new ServerTenantError("busy", "the account's tenant waited too long to be created");
     }
     if (typeof claimed === "string") return undefined;
-    return { user: claimed.user, session: random() };
+    return { user: claimed.user, session: random(), sid: a.sid };
   }
 
   async #callback(req: IdentityRequest): Promise<IdentityResponse> {
@@ -483,7 +530,7 @@ export class ExternalIdentity implements IdentityProvider {
       const r = await tx.query(
         `INSERT INTO external_jti (issuer, jti, expires_at) VALUES ($1, $2, $3)
            ON CONFLICT DO NOTHING RETURNING 1`,
-        [issuer, a.jti, iso(a.exp * 1000)],
+        [issuer, ASSERTION_JTI + a.jti, iso(a.exp * 1000)],
       );
       return r.rows.length === 1;
     });

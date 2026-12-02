@@ -11,7 +11,7 @@ import { createOpsContext, createTenant, type TenantStore } from "@fluxvita/save
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
-import { TableFormatError } from "./control-tables.ts";
+import { TableFormatError, upgradeTables } from "./control-tables.ts";
 import { sessionsFrom } from "./oauth.fixture.ts";
 import { checkAudience } from "./oauth-audience.ts";
 import { CLI_CLIENT, ClientError, type FetchedDocument, type OAuthClient } from "./oauth-client.ts";
@@ -33,6 +33,7 @@ import {
   EXPIRED_CREDENTIAL_KEPT_SECONDS,
   initOAuthTables,
   OAUTH_FORMAT,
+  OAUTH_TABLES,
   OAuthStore,
   openOAuthStore,
 } from "./oauth-store.ts";
@@ -298,7 +299,7 @@ describe("tables", () => {
   it.each([1, 2])(
     "a database of an earlier format (%i: before refresh tokens, before device codes): refused, not upgraded",
     async (earlier) => {
-      expect(OAUTH_FORMAT).toBe(3);
+      expect(OAUTH_FORMAT).toBe(4);
       await control.write((tx) =>
         tx.query("UPDATE control_meta SET value = $1 WHERE key = 'oauth_format'", [
           String(earlier),
@@ -1155,6 +1156,139 @@ describe("writes refused with the control plane's codes", () => {
       expect(await codeOf(store().putGrant({ ...grant, id: "g-2", tenant: other }))).toBe(
         "unknown_tenant",
       );
+    },
+    T,
+  );
+});
+
+// Where a grant came from (02-architecture §5 `oauth_grants`): copied from its code when it is made.
+describe("where a grant came from", () => {
+  it(
+    "a connection's grant: its code's login and platform session",
+    async () => {
+      logins.set(LOGIN, USER);
+      const c = await code({ loginSid: "sid-from-the-platform" });
+      await redeemCode(deps(), form(c), later(5));
+      expect(await store().grantOfCode(tokenHash(c))).toMatchObject({
+        kind: "connection",
+        login: LOGIN,
+        loginSid: "sid-from-the-platform",
+      });
+    },
+    T,
+  );
+
+  it(
+    "a code with no platform session (the local accounts): its grant has the login only",
+    async () => {
+      logins.set(LOGIN, USER);
+      const c = await code();
+      await redeemCode(deps(), form(c), later(5));
+      const g = await store().grantOfCode(tokenHash(c));
+      expect(g?.login).toBe(LOGIN);
+      expect(g).not.toHaveProperty("loginSid");
+    },
+    T,
+  );
+
+  it(
+    "a user session grant with no source is refused by the control database",
+    async () => {
+      await expect(
+        store().putGrant({
+          id: "g-without-a-source",
+          kind: "session",
+          principal: USER,
+          tenant: TENANT,
+          clientId: "saveslot-cli",
+          resource: EXT,
+          createdAt: NOW,
+        }),
+      ).rejects.toThrow();
+      // A connection's grant needs none.
+      await store().putGrant({
+        id: "g-of-a-connection",
+        kind: "connection",
+        tenant: TENANT,
+        clientId: ID,
+        resource: EXT,
+        createdAt: NOW,
+      });
+    },
+    T,
+  );
+});
+
+// The upgrade from format 3 (02-architecture §8 «控制面库的升级»): every user session grant voided
+// with its tokens, a connection's kept, the codes in flight cleared, all counted.
+describe("the OAuth tables upgraded from format 3", () => {
+  it(
+    "voids the user session grants and their tokens, keeps a connection's, clears the codes; counted",
+    async () => {
+      const db = await testBackend().open(
+        { kind: "pglite", dir: join(root, "upgrade-from-3") },
+        { create: true },
+      );
+      try {
+        await initControlPlane(db);
+        await initOAuthTables(db);
+        // As format 3 left them: no source columns, indexes or constraint.
+        await db.write((tx) =>
+          tx.exec(`ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
+            DROP INDEX oauth_grants_login; DROP INDEX oauth_grants_login_sid;
+            ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid;
+            ALTER TABLE oauth_codes DROP COLUMN login_sid;
+            ALTER TABLE oauth_device_codes DROP COLUMN login_sid;
+            UPDATE control_meta SET value = '3' WHERE key = 'oauth_format';
+            INSERT INTO tenants (id, owner, cell, database, state)
+              VALUES ('${TENANT}', '${USER}', 'c1', 'd1', 'active');
+            INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at)
+              VALUES ('g-cli', 'session', '${USER}', '${TENANT}', 'saveslot-cli', '${EXT}', '${NOW}'),
+                     ('g-conn', 'connection', 'ci_1', '${TENANT}', '${ID}', '${EXT}', '${NOW}');
+            INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at)
+              VALUES ('r-cli', 'g-cli', '${NOW}', '${later(60)}'),
+                     ('r-conn', 'g-conn', '${NOW}', '${later(60)}');
+            INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
+              VALUES ('a-cli', 'session', '${USER}', '${TENANT}', '${later(60)}', 'g-cli'),
+                     ('a-static', 'session', '${USER}', '${TENANT}', NULL, NULL),
+                     ('a-conn', 'connection', 'ci_1', '${TENANT}', '${later(60)}', 'g-conn');
+            INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource,
+                user_id, login, tenant, scopes, expires_at)
+              VALUES ('c-1', '${ID}', 'https://client.example/callback', 'x', '${EXT}', '${USER}',
+                'l-1', '${TENANT}', '[]', '${later(60)}');
+            INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ('f-1', 'l-1 q', '${later(60)}');`),
+        );
+        const told: unknown[] = [];
+        await upgradeTables(db, [OAUTH_TABLES], { now: later(120), onEvent: (e) => told.push(e) });
+        expect(told).toContainEqual({
+          event: "control_upgrade_step",
+          tables: "oauth",
+          step: "3->4",
+          counts: {
+            grants_voided: 1,
+            refresh_tokens_deleted: 1,
+            credentials_deleted: 2,
+            codes_cleared: 1,
+            device_codes_cleared: 0,
+            form_tokens_cleared: 1,
+          },
+        });
+        const rows = async (sql: string) =>
+          (await db.read((tx) => tx.query<Record<string, unknown>>(sql))).rows;
+        expect(await rows("SELECT id, voided_at FROM oauth_grants ORDER BY id")).toEqual([
+          { id: "g-cli", voided_at: later(120) },
+          { id: "g-conn", voided_at: null },
+        ]);
+        expect(await rows("SELECT hash FROM oauth_refresh_tokens")).toEqual([{ hash: "r-conn" }]);
+        expect(await rows("SELECT hash FROM credentials")).toEqual([{ hash: "a-conn" }]);
+        expect(await rows("SELECT hash FROM oauth_codes")).toEqual([]);
+        expect(await rows("SELECT hash FROM web_forms")).toEqual([]);
+        expect(await rows("SELECT value FROM control_meta WHERE key = 'oauth_format'")).toEqual([
+          { value: String(OAUTH_FORMAT) },
+        ]);
+      } finally {
+        await db.close();
+      }
     },
     T,
   );

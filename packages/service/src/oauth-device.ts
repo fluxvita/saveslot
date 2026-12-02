@@ -132,13 +132,21 @@ export async function answerDeviceCode(
     readonly approved: boolean;
     readonly user: UserId;
     readonly login: string;
+    /** That login's platform session (`currentUser`'s `sid`; external login only). */
+    readonly loginSid?: string;
     readonly tenant: TenantId;
     readonly now: string;
   },
 ): Promise<boolean> {
   return deps.store.decideDeviceCode(
     o.userCode,
-    { approved: o.approved, user: o.user, login: o.login, tenant: o.tenant },
+    {
+      approved: o.approved,
+      user: o.user,
+      login: o.login,
+      ...(o.loginSid === undefined ? {} : { loginSid: o.loginSid }),
+      tenant: o.tenant,
+    },
     o.now,
   );
 }

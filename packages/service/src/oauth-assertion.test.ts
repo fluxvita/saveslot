@@ -124,8 +124,15 @@ const userOf = async (sub: string) =>
 const grantsOf = async (user: UserId | undefined) =>
   (
     await db.read((tx) =>
-      tx.query<{ id: string; kind: string; client_id: string; tenant: string; voided: boolean }>(
-        `SELECT id, kind, client_id, tenant, voided_at IS NOT NULL AS voided
+      tx.query<{
+        id: string;
+        kind: string;
+        client_id: string;
+        tenant: string;
+        voided: boolean;
+        login_sid: string | null;
+      }>(
+        `SELECT id, kind, client_id, tenant, voided_at IS NOT NULL AS voided, login_sid
            FROM oauth_grants WHERE principal = $1`,
         [user ?? ""],
       ),
@@ -203,6 +210,8 @@ describe("an identity assertion exchanged at the token endpoint", () => {
           client_id: CONSOLE_CLIENT_ID,
           tenant: (await cp.tenantOf(user as UserId))?.id,
           voided: false,
+          // Its source: the assertion's platform session.
+          login_sid: "sess_1",
         });
       }
     },
@@ -327,7 +336,7 @@ describe("an identity assertion exchanged at the token endpoint", () => {
       await expect(
         exchange(
           {
-            acceptAssertion: async () => ({ user, session: "s-inactive-tenant" }),
+            acceptAssertion: async () => ({ user, session: "s-inactive-tenant", sid: "sid-1" }),
             // As a provider writes it, once the account is found active.
             issueUserSession: (u, o) =>
               db.write((tx) =>

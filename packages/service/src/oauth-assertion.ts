@@ -73,6 +73,8 @@ export async function redeemAssertion(
     clientId: CONSOLE_CLIENT_ID,
     resource: deps.external,
     createdAt: now,
+    // Its source: the assertion's platform session (02-architecture §5 `oauth_grants`).
+    ...(accepted.sid === undefined ? {} : { loginSid: accepted.sid }),
   });
   let token: string;
   try {
