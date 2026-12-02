@@ -1,7 +1,8 @@
-// An open item's referrers across a switch that dropped a referrer's ref field (04-contract-types
-// `AwaitingImpact.referrers`): the item is read in its version, the current one while it is open, and
+// An item's referrers across a switch that dropped a referrer's ref field (04-contract-types
+// `AwaitingImpact.referrers`): the item is read in its version. An open one's is the current one, and
 // a referrer whose ref field that version no longer has is not listed, as one on a dropped table is
-// not. The switch is appended to the log as a migration writes it, as in
+// not; a closed one is read in the version before it closed, and lists the referrer by its field
+// there. The switch is appended to the log as a migration writes it, as in
 // pending-across-switch.test.ts. Fictional names.
 
 import { createHash } from "node:crypto";
@@ -13,6 +14,7 @@ import {
   eventsOf,
   pending,
   type ReadTx,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -157,35 +159,42 @@ async function switchTo2(...dishes: string[]) {
   });
 }
 
-describe("an open item's referrers across a switch that dropped a referrer's ref field", () => {
+/**
+ * An awaiting item from revoking a meal still referred to by a dish, its detail before any switch
+ * listing the dish by its `meal` field.
+ */
+async function awaiting() {
+  const m = await w({
+    sv: 1,
+    ops: [{ intent: "insert", table: "meals", set: { name: "lunch" } }],
+  });
+  const meal = { row: m.ops[0].target.row as string, ver: m.ops[0].ver as string };
+  const d = await w({
+    sv: 1,
+    ops: [{ intent: "insert", table: "dishes", set: { dish: "soup", meal: meal.row } }],
+  });
+  const dishRow = d.ops[0].target.row as string;
+  const r = await w({
+    sv: 1,
+    ops: [{ intent: "revoke", table: "meals", row: meal.row, ver: meal.ver }],
+  });
+  expect(r.status).toBe("pending");
+  const item = r.pending.find((p: Any) => p.type === "awaiting_confirmation");
+  const before: Any = await pending(s.store, ctx(), { id: item.id } as never);
+  expect(before.sv).toBe(1);
+  expect(before.impact.referrers).toEqual([{ table: "food.dishes", row: dishRow, field: "meal" }]);
+  return { id: item.id as string, itemVer: before.item_ver as string, dishRow };
+}
+
+describe("an item's referrers across a switch that dropped a referrer's ref field", () => {
   it(
-    "the detail is given, without the referrer whose ref field the current version dropped",
+    "open: the detail is given, without the referrer whose ref field the current version dropped",
     async () => {
-      const m = await w({
-        sv: 1,
-        ops: [{ intent: "insert", table: "meals", set: { name: "lunch" } }],
-      });
-      const meal = { row: m.ops[0].target.row as string, ver: m.ops[0].ver as string };
-      const d = await w({
-        sv: 1,
-        ops: [{ intent: "insert", table: "dishes", set: { dish: "soup", meal: meal.row } }],
-      });
-      const dishRow = d.ops[0].target.row as string;
-      const r = await w({
-        sv: 1,
-        ops: [{ intent: "revoke", table: "meals", row: meal.row, ver: meal.ver }],
-      });
-      expect(r.status).toBe("pending");
-      const item = r.pending.find((p: Any) => p.type === "awaiting_confirmation");
-      const before: Any = await pending(s.store, ctx(), { id: item.id } as never);
-      expect(before.sv).toBe(1);
-      expect(before.impact.referrers).toEqual([
-        { table: "food.dishes", row: dishRow, field: "meal" },
-      ]);
+      const { id, dishRow } = await awaiting();
 
       await switchTo2(dishRow, "soup");
 
-      const after: Any = await pending(s.store, ctx(), { id: item.id } as never);
+      const after: Any = await pending(s.store, ctx(), { id } as never);
       expect(after).toMatchObject({
         type: "awaiting_confirmation",
         reason: "referenced_row",
@@ -193,6 +202,28 @@ describe("an open item's referrers across a switch that dropped a referrer's ref
         sv: 2,
       });
       expect(after.impact.referrers).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "closed before the switch: read in version 1, the referrer listed by its field there",
+    async () => {
+      const { id, itemVer, dishRow } = await awaiting();
+      await resolve(s.store, ctx(), { id, decision: "reject", item_ver: itemVer });
+
+      await switchTo2(dishRow, "soup");
+
+      const after: Any = await pending(s.store, ctx(), { id } as never);
+      expect(after).toMatchObject({
+        type: "awaiting_confirmation",
+        reason: "referenced_row",
+        status: "resolved",
+        sv: 1,
+      });
+      expect(after.impact.referrers).toEqual([
+        { table: "food.dishes", row: dishRow, field: "meal" },
+      ]);
     },
     T,
   );
