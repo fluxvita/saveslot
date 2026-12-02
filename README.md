@@ -14,7 +14,9 @@ English · [简体中文](README.zh-CN.md)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
-**saveslot is the open-source database all your AI tools share.** Tell one agent you ran 5 km; ask another how far you ran this week. Every value keeps its sources and its history, and the data stays yours.
+**The open-source database all your AI agents share.**
+
+Turn emails, documents, conversations and business data into structured records your agents can query with SQL and update with version history and rollback.
 
 ## Get started
 
