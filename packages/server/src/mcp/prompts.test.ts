@@ -117,9 +117,21 @@ describe("instructions: the text of each kind of credential (golden)", () => {
       tables: k % 3,
       byUser: k % 2 === 0,
     }));
-    for (const scoped of [false, true]) {
-      const text = instructionsFor(tools("every"), many, { scoped });
-      expect(text.length).toBeLessThanOrEqual(4096);
+    // Two-letter names with one table each: the shortest lines, so the list fills up to the cap.
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    const short = Array.from({ length: 200 }, (_, k) => ({
+      name: `${letters[Math.floor(k / 26)]}${letters[k % 26]}`,
+      tables: 1,
+      byUser: true,
+    }));
+    const shortList = slotList(short, { scoped: false, schema: true });
+    expect(Array.from(shortList).length).toBeGreaterThan(SLOT_LIST_MAX - 20);
+    for (const slots of [many, short]) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools("every"), slots, { scoped });
+        expect(Array.from(text).length).toBeLessThanOrEqual(4096);
+        expect(text.length).toBeLessThanOrEqual(4096);
+      }
     }
   });
 
