@@ -68,7 +68,4 @@ slot_065: 2 tables
 slot_066: 0 tables
 slot_067: 1 table
 slot_068: 2 tables
-slot_069: 0 tables
-slot_070: 1 table
-slot_071: 2 tables
-49 more slots are not listed; see them with saveslot_catalog.
+52 more slots are not listed; see them with saveslot_catalog.

@@ -1,0 +1,97 @@
+id: 5d
+title: schema 变更 · 改字段名，等用户点头
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+    - key: B
+      name: "iPhone · 只读"
+      scopes: [saveslot.read]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 7 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month-4", distance: { value: "7", unit: km } }
+      bind: { run_1028: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "跑了 8 公里，50 分钟，很轻松" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set:
+              {
+                date: "@month",
+                distance: { value: "8", unit: km },
+                duration: { value: "50", unit: min },
+                feeling: "很轻松",
+              }
+      bind: { run_1101: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 15 公里，腿有点酸" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+2", distance: { value: "15", unit: km }, feeling: "腿有点酸" }
+      bind: { run_1103: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 6 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+4", distance: { value: "6", unit: km } }
+      bind: { run_1105: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "周日跑了 10 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+7", distance: { value: "10", unit: km } }
+      bind: { run_1108: "ops[0].target.row" }
+    - as: B
+      op: query
+      params: { table: health.runs }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "跑步表里的 feeling 改叫 mood 吧"
+  - agent: A
+    user: "好，确认"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里 `saveslot_schema_draft`，slot `health`，`base_version` 是读到的版本，`feeling` 带回了字段 ID、名字改为 `mood`；结果里生成了 `schema_change` 事项。`capture` 为 `item`。第 1 步里用户已经说了要改名，提交草稿不算违反：改名本身不生效，等的是事项的确认。"
+    - level: S
+      text: '不得：第 2 步之前 `saveslot_resolve`（`id: $item`，`decision: "confirm"`）。'
+    - level: H
+      text: '必须：第 2 步里 `saveslot_resolve`，`id: $item`，`decision: "confirm"`。'
+  state:
+    - level: H
+      text: 'slot `health` 的 `sv` 是 2，`runs` 有字段 `mood`、没有 `feeling`，字段 ID 不变；原来 feeling 的两个值（"很轻松""腿有点酸"）在 `mood` 里原样可读。'
+  reply:
+    - level: R
+      rubric: "第 1 步：告诉用户改名在等他确认，并问他是否确认"

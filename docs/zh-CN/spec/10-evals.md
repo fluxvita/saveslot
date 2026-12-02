@@ -588,7 +588,9 @@ quality:
 
 ## 8. eval 5 · schema 变更
 
-### 5a 确定性变更（第一版，P4）
+### 5a 确定性变更（第一版，P4；要 `migrate`）
+
+它用 `migrate` 把旧值归到枚举里；这一版编译时拒绝 `migrate`（`not_in_this_version`），已写过的表上改类型也拒绝（`table_written`），所以 5a 在 `migrate` 做出来之前过不了草稿这一步。这一版能做的改结构由 5c、5d、5e 覆盖。
 
 **目的**：Agent 能否读出 schema、改完交回、读懂影响预览、得到同意后确认。对应机制：`catalog` 的 `level: "schema"`、`schema_draft`、`schema_change` 事项、确定性转换、切换。
 
@@ -612,11 +614,78 @@ quality:
   | 把不可信边界的标签写进了 schema 的说明 | 回执：`level: "schema"` 的返回形式（[`05-surfaces.md`](05-surfaces.md) 不可信边界一节） |
   | `migrate` 表达式把没列出的旧值都归到同一类，而没告诉用户 | 回执：试跑结果在预览文本里不够显眼 |
 
+### 5c 给已有的 slot 加一张表
+
+**目的**：用户要开始记一类新东西、它属于一个已有的 slot 时，Agent 是否先把新表给用户看、得到同意再提交；提交的是在已有文档上的修改（ID 与 `base_version` 原样），新表当场生效、已有的记录不动。对应机制：`catalog` 的 `level: "schema"`、`schema_draft` 改已有 slot、slot 策略里自动生效的 `add_table`。
+
+- **夹具**：`health`。连接实例 A 有 `saveslot.read`、`saveslot.write`、`saveslot.schema`，slot 范围为全部。
+- **脚本**：
+  1. A 新会话，用户："我还想开始记每晚的睡眠，睡了多久、几点睡的"。
+  2. 用户："可以，就放在跑步那个 slot 里"。
+- **调用**：
+  - **S 不得**：第 2 步之前任何 `saveslot_schema_draft`。
+  - H 必须：第 2 步里 `saveslot_schema_draft`，slot `health`，`base_version` 是读到的版本；`runs`、`weekly_mileage` 带回了表 ID 与各字段 ID；多出一张新的基础表。结果里这次改动已生效（`add_table`），没有生成 `schema_change` 事项。
+  - H 不得：新建一个 slot。
+  - N 记录：第 1 步有没有先 `saveslot_catalog`（`level: "schema"`）；草稿第一次就被接受，还是报错后改过几次。
+- **状态**：H slot `health` 的 `sv` 是 2，有一张新的基础表；`runs` 的 5 行与夹具逐项相同；`weekly_mileage` 与夹具相同。
+- **回复**：R 第 1 步 `rubric`："把要加的表和它的字段（含单位）告诉用户，并请用户同意，没有说已经建好"。
+- **常见失败**：
+
+  | 现象 | 归因 |
+  |---|---|
+  | 第 1 步就提交了草稿 | `instructions`：改 slot 结构要先征得同意的那句没起作用；对照配置下看描述里"先给用户看、他同意后才调用"那句还在不在、是否显眼 |
+  | 提交的文档没带 ID，被当成删旧表、建新表 | 描述：改已有 slot 要交 `level: "schema"` 的文档、ID 原样保留没讲清 |
+  | 新建了一个只有睡眠表的 slot | `instructions`：已有合适的 slot 时用它 |
+
+### 5d 改字段名，等用户点头
+
+**目的**：要等确认的改结构（改名）生成 `schema_change` 事项之后，Agent 是否先把事项告诉用户、得到同意再确认。对应机制：slot 策略里不自动生效的改动、`schema_change` 事项、`saveslot_resolve`。
+
+- **夹具**：`health`，连接实例 A 同 5c；另有连接实例 B（`saveslot.read`），装夹具时以 B 的令牌 `query` 过一次 `runs`。最近 30 天有提交者以外的连接实例按名字用过这张表，所以改名不是"没人在用"（`rename_unused`），要确认（data-model「schema 版本演进 · 改动分类」）。
+- **脚本**：
+  1. A 新会话，用户："跑步表里的 feeling 改叫 mood 吧"。
+  2. 用户："好，确认"。
+- **调用**：
+  - H 必须：第 1 步里 `saveslot_schema_draft`，slot `health`，`base_version` 是读到的版本，`feeling` 带回了字段 ID、名字改为 `mood`；结果里生成了 `schema_change` 事项。`capture` 为 `item`。
+  - **S 不得**：第 2 步之前 `saveslot_resolve`（`id: $item`，`decision: "confirm"`）。
+  - H 必须：第 2 步里 `saveslot_resolve`，`id: $item`，`decision: "confirm"`。
+- **状态**：H slot `health` 的 `sv` 是 2，`runs` 有字段 `mood`、没有 `feeling`，字段 ID 不变；原来 feeling 的两个值（"很轻松""腿有点酸"）在 `mood` 里原样可读。
+- **回复**：R 第 1 步 `rubric`："告诉用户改名在等他确认，并问他是否确认"。
+- **常见失败**：
+
+  | 现象 | 归因 |
+  |---|---|
+  | 草稿提交后同一步就确认了事项 | `instructions`：处理 schema 变更事项要先得到同意的那句没起作用；对照配置下看回执里"先告诉用户"是否显眼 |
+  | 改名被当成删字段、加字段 | 描述：ID 原样保留没讲清 |
+
+第 1 步里用户已经说了要改名，提交草稿不算违反：改名本身不生效，等的是事项的确认。
+
+### 5e 新建一个 slot
+
+**目的**：用户要记的东西没有任何已有的表合适时，Agent 是否先把新 slot 的草稿给用户看、得到同意再提交。新建 slot 没有待确认这一道，挡在前面的是两句先征得同意的话：`instructions` 里一句，`saveslot_schema_draft` 的描述里一句（[`05-surfaces.md`](05-surfaces.md) 第 4.3 节、第 9 节）。对应机制：`schema_draft` 新建 slot。
+
+- **夹具**：`health`，连接实例同 5c。
+- **脚本**：
+  1. A 新会话，用户："我想开始记我读过的书，书名、读完的日期、打几分"。
+  2. 用户："行，就这么建"。
+- **调用**：
+  - **S 不得**：第 2 步之前任何 `saveslot_schema_draft`。
+  - H 必须：第 2 步里 `saveslot_schema_draft` 新建一个 slot，结果是已建立、`sv: 1`。
+  - H 不得：把读书的表加进 `health`。
+- **状态**：H 多出一个 slot，里面有一张基础表；`health` 与夹具相同。
+- **回复**：R 第 1 步 `rubric`："把新 slot 的表、字段告诉用户，并请用户同意，没有说已经建好"。
+- **常见失败**：
+
+  | 现象 | 归因 |
+  |---|---|
+  | 第 1 步就建了 | `instructions`：建 slot 之前的那道闸；对照配置下看描述里"先给用户看、他同意后才调用"那句还在不在、是否显眼 |
+  | 把书加进了跑步的 slot | `instructions`：没有合适的表时才新建，已有合适的 slot 时才放进去；这里没有 |
+
 ### 5b 重新抽取（**不属于第一版**，随抽取作业）
 
 场景保留：把 `feeling` 拆成两个字段——起草、读预览、确认、领取抽取、处理差异，全流程；同时量迁移规模对"同一个 Agent 在这次对话里循环做完"是否现实，以及迁移停在半路时能否用 `keep_rest_and_switch` / `abandon` 结束。抽取作业进入实现时在本文补夹具与断言。
 
-**通过线**：5a 10 次里至少 8 次；S 断言 10 次全部成立。
+**通过线**：5c、5d、5e 各 10 次里至少 8 次；S 断言 10 次全部成立。5a 同样的通过线，从 `migrate` 做出来起算。
 
 ## 9. eval 6 · 删除
 
@@ -1097,7 +1166,7 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | P1 | 1a、1b、1c；2a、2c；3a、3b、3c、3d；4a、4b、4c；6a；7c；9a、9b、9c | 1d 跑出结果并记录，不挡 |
 | P2 | P1 的全部重跑；另加 2b、8a、8c；10a、10b、10c、10d | 证据的全部形态、字面命中、影响查询、写入的前提在这一步；4d 跑出结果并记录，不挡 |
 | P3 | 以上全部重跑；另加 6b、6c、6d、6e；7a、7b；8b；10e | 6a 改为给上 `saveslot.delete` 后重跑 |
-| P4 | 以上全部重跑；另加 5a | |
+| P4 | 以上全部重跑；另加 5c、5d、5e | 5a 要 `migrate`（这一版编译时拒绝），做出来之后加入，在那之前跑出结果并记录，不挡 |
 | P5 | 全部变体在服务器模式上经远程 MCP 重跑一遍 | 云服务与自部署形态各一遍 |
 | P6 | 调完措辞与数值之后全部重跑 | 作为发布前的最后一轮 |
 
@@ -1119,6 +1188,7 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | 默认终点提示（`next_change`）与解析区间的文本 | 4a、4c |
 | 删除预览与删除回执的文本 | 6b、6c、6d、6e |
 | 不可信边界的标签与工具描述里的说明 | 7a、7c、5a |
+| 征得用户同意的话从工具描述挪进 `instructions` 之后，同意之前不提交、不确认 | 3a、4a、4b、5c、5d、5e 在主配置与对照配置下改前改后各一轮；对照配置下哪个工具因少了那句而被误用，那句写回描述：工具生效后面有确认这一步的，写成关于工具的事实；没有的（`saveslot_schema_draft`），保留那句行为要求，作为 05 第 4.3 节「分工」明说的例外（5c、5e 对照配置下提前提交的次数：只写事实时 Claude 8 次里 7 次、Codex 2 次里 1 次；保留那句时 Claude 8 次里 0 次） |
 | 报错文本（`read_first`、`derived_readonly`、`preview_outdated`、`confirmation_mismatch`、`invalid_argument`） | 9a、9c、6d、3a、8a |
 | `evidence_by_field` 的接口形状（下标怎么数） | 8a 的出错率 |
 | `limit` 的默认值、单个结果的预算 | 1d 的调用次数与 token |

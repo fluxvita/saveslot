@@ -111,6 +111,37 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     await expect(list).toMatchFileSnapshot(golden("instructions-slot-list-cut.txt"));
   });
 
+  it("at most 4,096 characters with every tool and a full slot list (05 §4.3, §9)", () => {
+    const many = Array.from({ length: 120 }, (_, k) => ({
+      name: `slot_${String(k).padStart(3, "0")}`,
+      tables: k % 3,
+      byUser: k % 2 === 0,
+    }));
+    // Two-letter names with one table each: the shortest lines, so the list fills up to the cap.
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    const short = Array.from({ length: 200 }, (_, k) => ({
+      name: `${letters[Math.floor(k / 26)]}${letters[k % 26]}`,
+      tables: 1,
+      byUser: true,
+    }));
+    const shortList = slotList(short, { scoped: false, schema: true });
+    expect(Array.from(shortList).length).toBeGreaterThan(SLOT_LIST_MAX - 20);
+    for (const slots of [many, short]) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools("every"), slots, { scoped });
+        expect(Array.from(text).length).toBeLessThanOrEqual(4096);
+        expect(text.length).toBeLessThanOrEqual(4096);
+      }
+    }
+  });
+
+  it("first 512 characters hold the full overview and when-to-read paragraphs (05 §4.3, §9)", () => {
+    const text = instructionsFor(tools("every"), TWO, { scoped: false });
+    const opening = text.split("\n").slice(0, 2).join("\n");
+    expect(opening.length).toBeLessThanOrEqual(512);
+    expect(opening).toContain("When to read:");
+  });
+
   it("the list in name order; a table, tables; a long name counted, not listed", () => {
     const list = slotList(
       [
