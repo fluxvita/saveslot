@@ -156,6 +156,24 @@ group("each tool's parameters are its operation's", () => {
     expect(await ok({ table: "t", row: r, position: 1 })).toBe(false);
   });
 
+  it("catalog: changing a slot's schema goes through level schema, a draft read by its ID (#375)", async () => {
+    const tool = TOOLS.find((t) => t.name === "saveslot_catalog");
+    if (tool === undefined) throw new Error("no saveslot_catalog");
+    const all = new Set(TOOLS.map((t) => t.name));
+    const withDraft = describe(tool, all);
+    expect(withDraft.description).toContain('level: "schema"');
+    expect(withDraft.description).toContain("saveslot_schema_draft");
+    // A credential that cannot submit a draft is not told to.
+    const readOnly = describe(tool, new Set([...all].filter((n) => n !== "saveslot_schema_draft")));
+    expect(readOnly.description).not.toContain("saveslot_schema_draft");
+    // A draft by its ID: the document with the IDs it was given, not the current version.
+    const schema = fromJsonSchema(withDraft.inputSchema as unknown as JsonSchemaType);
+    const d = `d_${"1".repeat(16)}`;
+    expect(
+      (await schema["~standard"].validate({ level: "schema", slot: "ledger", draft: d })).issues,
+    ).toBeUndefined();
+  });
+
   it("a parameter that is not the tool's is refused by the schema", async () => {
     const tool = TOOLS.find((t) => t.name === "saveslot_query");
     if (tool === undefined) throw new Error("no saveslot_query");

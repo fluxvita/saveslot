@@ -351,3 +351,24 @@ describe("reads as text: what the samples do not show", () => {
 
   void ACTOR;
 });
+
+describe("catalog, level schema: how to change the schema, for a credential that can (#375)", () => {
+  const result = {
+    level: "schema",
+    slot: "ledger",
+    sv: 3,
+    document: { slot: "ledger", base_version: 3, tables: [] },
+  } as unknown as R;
+  const SENTENCE = "To change the schema, edit this document and submit it without the tags.";
+  it("with saveslot.schema: the lead says it", () => {
+    expect(
+      fixed(renderStrict("saveslot_catalog", result, NOW, { scoped: false, schema: true })),
+    ).toContain(SENTENCE);
+  });
+  it("without it, or with no credential given: not said", () => {
+    expect(
+      fixed(renderStrict("saveslot_catalog", result, NOW, { scoped: false, schema: false })),
+    ).not.toContain(SENTENCE);
+    expect(fixed(renderStrict("saveslot_catalog", result, NOW))).not.toContain(SENTENCE);
+  });
+});
