@@ -5,7 +5,7 @@
 
 ## 结论
 
-- **实验 1 没有通过，也还不能判定。** 步骤一（系统调用跟踪）在 macOS 与 Linux 上都**满足标准 1**：组 B 每次提交确认前，都对预写日志文件发出了落盘调用，macOS 上是 `F_FULLFSYNC`（见「步骤一 · macOS」），Linux 上是 `fsync`（见「Linux」）。Linux 的步骤二已跑，强杀与事务进行中强杀没有丢失已确认提交。步骤三（断电）两个平台都还没做，Linux 推迟到第一版之后、与 macOS 真机断电一起做。按实验规格，缺了步骤三就不能认为通过。
+- **实验 1 没有通过，也还不能判定。** 步骤一（系统调用跟踪）在 macOS 与 Linux 上都**满足标准 1**：组 B 每次提交确认前，都对预写日志文件发出了落盘调用，macOS 上是 `F_FULLFSYNC`（见「步骤一 · macOS」），Linux 上是 `fsync`（见「Linux」）。Linux 的步骤二已跑，强杀与事务进行中强杀没有丢失已确认提交。步骤三（断电）两个平台都还没做。按实验规格，缺了步骤三就不能认为通过。
 - 第一个产出（组 B 怎么配）已经有了，并有源码出处：PGlite 0.5.16 允许去掉 `-F`，但**光去掉 `-F` 不会让任何同步调用到达宿主**——Node 文件系统后端的 `fsync` 与 `fdatasync` 都是空操作。组 B 因此由 `store-pglite` 自己补上：把 PostgreSQL 的 `fsync()` 接到 Node 的 `fs.fsyncSync`（macOS 上 libuv 把它实现为 `fcntl(F_FULLFSYNC)`）。
 - 本机能跑的部分：步骤二（组 B）强杀 1,000 轮、只终止 DB Worker 200 轮、事务进行中强杀 200 轮，检查 1–6 全部通过，已确认提交丢失 0；组 A 的强杀对照 200 轮也全部通过（强杀测不出有没有落盘，这在预期之中）；提交延迟（组 B）p50 4.08 ms、p99 6.79 ms，满足标准 5。
 - 这些结果只说明"提交返回前数据已经写出进程、崩溃恢复正确"，**不说明数据真的落到了介质上**。
@@ -196,8 +196,6 @@
 
 按实验规格，标准 1 不满足时，标准 2、3 即使全过也不算通过。标准 1 现在在 macOS 与 Linux 上都满足；Linux 上标准 2 还差"只终止 DB Worker"变体，标准 5 没测，步骤三（标准 3、4）两个平台都没做。**目前实验 1 不通过、未判定。**
 
-**Linux 标准 3、4 推迟**：Linux 真断电推迟到第一版之后，与 macOS 真机断电一起做，标准不变，做法见下面「要人做的」第 4 条。
-
 **macOS 标准 3、4 推迟**（[`../decisions/exp1-macos-power-loss-deferral.md`](../decisions/exp1-macos-power-loss-deferral.md)）：真机断电需要台式 Mac，现在没有，笔记本不能代替。P1 `store` 收尾时，macOS 以标准 1、2 为凭，Linux 虚拟机两组断电作佐证，Linux 的标准 1–5 仍须全部满足；macOS 真机断电在第一次对外发布本机模式之前补做，标准不变，不通过就不发布本机模式。
 
 ## 顺带发现
@@ -218,7 +216,7 @@
    脚本启动观察者与写入进程（100 个事务），在写入进程开始写之前用 `sudo fs_usage -w -f filesys <pid>` 附上去，结束后运行 `step1-analyze.ts`，把每个提交窗口（事务开始到提交返回）里的落盘调用计数写到 `analysis.json`。要记下：组 B 是否每个提交窗口都有 `F_FULLFSYNC`（`fcntl` 命令号 51；`F_BARRIERFSYNC` 是 85）或至少 `fsync`；组 A 是否一次都没有。`fs_usage` 不总是给出文件名，所以要人工翻看 `trace.txt`，确认这些调用落在 `pg_wal/` 下的文件上（对照描述符号）。`fs_usage` 打印 `fcntl` 命令的方式随系统版本不同，分析脚本按"FULLFSYNC"或数字 51 识别，认不出时以原始输出为准。系统完整性保护开启时 `dtruss` 不可用，`fs_usage` 可用（未核实，以实际为准）。
 2. **步骤一，Linux**（ext4，x86-64 或 arm64）——**已完成**，结果见「Linux」：同样两条命令。脚本用 `strace -f -ttt -y -e trace=fsync,fdatasync,sync_file_range,msync,open,openat,fcntl` 从头跟踪写入进程，`-y` 解出描述符对应的路径，分析脚本据此判断是否落在 `pg_wal/` 上。预期组 B 每个提交窗口有一次对 `pg_wal/…` 的 `fsync`。
 3. **步骤二，Linux**——**部分完成**，结果见「Linux」：强杀 1,000 轮、事务进行中强杀 200 轮、组 A 对照 200 轮已跑；"只终止 DB Worker" 200 轮与两条延迟命令还没跑。
-4. **步骤三，Linux 虚拟机**（推迟到第一版之后，与第 5 条一起做）：宿主机上按 `experiments/exp1/power-loop-linux-vm.sh` 文件头的说明准备 libvirt 虚拟机（客户机里检出仓库并 `pnpm install`、宿主到客户机免密 ssh），磁盘缓存模式用 `none`（客户机的刷盘请求以 `fdatasync` 到达宿主文件），把实际模式写进报告；然后
+4. **步骤三，Linux 虚拟机**：宿主机上按 `experiments/exp1/power-loop-linux-vm.sh` 文件头的说明准备 libvirt 虚拟机（客户机里检出仓库并 `pnpm install`、宿主到客户机免密 ssh），磁盘缓存模式用 `none`（客户机的刷盘请求以 `fdatasync` 到达宿主文件），把实际模式写进报告；然后
 
    ```sh
    VM=… GUEST_SSH=… GUEST_REPO=… HOST_ADDR=… DISK_CACHE=none \
