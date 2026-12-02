@@ -504,6 +504,12 @@ export const INSTRUCTIONS = {
         needs: "saveslot_write",
       },
       {
+        // Revoking in bulk (05 §9 «服务器的 instructions»): nothing in the tools stops a model from
+        // revoking every record it can see, one call per slot, so the rule is said here.
+        text: "Revoke only records the user names one by one, after they confirm the list. When they ask to remove everything, or many records at once, do not do it with saveslot_write: tell them there is no bulk delete, and offer to revoke the entries they name.",
+        needs: "saveslot_write",
+      },
+      {
         // The one gate before a slot is created: given to every credential that can create one,
         // whatever else it can do.
         text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When a slot for it exists already, use that slot instead of creating another.",

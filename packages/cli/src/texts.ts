@@ -831,6 +831,7 @@ export const TEXTS = {
           "- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.",
           "- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence.",
           "- Before creating a slot or changing its tables or fields (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.",
+          "- Revoke only the records I name one by one, after I confirm the list. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, and offer to revoke the entries I name.",
         ] as const
       ).map(s),
     ],
@@ -843,6 +844,7 @@ export const TEXTS = {
           "- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
           "- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上。",
           "- 建新 slot 或改它的表和字段前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。",
+          "- 只撤销我逐条点名、并确认过清单的记录。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
         ] as const
       ).map(s),
     ],

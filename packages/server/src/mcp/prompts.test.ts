@@ -126,13 +126,21 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     }));
     const shortList = slotList(short, { scoped: false, schema: true });
     expect(Array.from(shortList).length).toBeGreaterThan(SLOT_LIST_MAX - 20);
-    for (const slots of [many, short]) {
+    // Every combination is measured before any is judged, so a failure names each one over the
+    // limit; the two-letter names reach the longest text (the lines are cut whole at the cap).
+    const over: { slots: string; scoped: boolean; points: number; units: number }[] = [];
+    for (const [label, slots] of [
+      ["many", many],
+      ["short", short],
+    ] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools("every"), slots, { scoped });
-        expect(Array.from(text).length).toBeLessThanOrEqual(4096);
-        expect(text.length).toBeLessThanOrEqual(4096);
+        const points = Array.from(text).length;
+        if (points > 4096 || text.length > 4096)
+          over.push({ slots: label, scoped, points, units: text.length });
       }
     }
+    expect(over).toEqual([]);
   });
 
   it("first 512 characters hold the full overview and when-to-read paragraphs (05 §4.3, §9)", () => {
@@ -140,6 +148,26 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     const opening = text.split("\n").slice(0, 2).join("\n");
     expect(opening.length).toBeLessThanOrEqual(512);
     expect(opening).toContain("When to read:");
+  });
+
+  it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
+    const rule = "Revoke only records the user names one by one, after they confirm the list.";
+    const bulk =
+      "When they ask to remove everything, or many records at once, do not do it with saveslot_write";
+    for (const set of ["default", "readWrite", "every"] as const) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools(set), TWO, { scoped });
+        expect(text).toContain(rule);
+        expect(text).toContain(bulk);
+      }
+    }
+    for (const set of ["readOnly", "readSchema"] as const) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools(set), TWO, { scoped });
+        expect(text).not.toContain("Revoke only");
+        expect(text).not.toContain("bulk delete");
+      }
+    }
   });
 
   it("the list in name order; a table, tables; a long name counted, not listed", () => {
