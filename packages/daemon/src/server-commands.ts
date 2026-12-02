@@ -43,11 +43,14 @@ import {
   CellUnreachable,
   ControlUnreachable,
   ControlUpgradeFailed,
+  ControlUpgradeNeedsAlone,
   type RunningServer,
   runServer,
   ServerAlreadyRunning,
+  ServerConfigNotRecorded,
   ServerConfigRefused,
   ServerStartRefused,
+  ServerStartStopped,
 } from "./run-server.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
@@ -83,39 +86,53 @@ interface FirstUser {
 
 /**
  * The stop signals, SIGTERM and SIGINT: what a supervisor (systemd, a container) sends. `stopped`
- * resolves at the first. Once `whileClosing` is given its function, every later one calls it (a
- * second signal cuts the closing short, 06-cli §4.1 `saveslot server start`) instead of Node's
- * default, which would end the process with the lock and the tenants left as they were. `cancel`
- * stops listening for them.
+ * resolves at the first. A second one while the server still starts ends the process at once, as
+ * Node's default would (each step of a control database upgrade is its own transaction): `end`,
+ * which takes the listeners off and raises the signal again. Once `whileClosing` is given its
+ * function, every later one calls it instead (a second signal cuts the closing short, 06-cli §4.1
+ * `saveslot server start`), not Node's default, which would end the process with the lock and the
+ * tenants left as they were. `cancel` stops listening for them. `from` and `end` are the tests'.
  */
-function stopSignal(): {
+export function stopSignal(
+  o: {
+    readonly from?: Pick<NodeJS.EventEmitter, "on" | "off">;
+    readonly end?: (signal: NodeJS.Signals) => void;
+  } = {},
+): {
   readonly stopped: Promise<void>;
   whileClosing(fn: () => void): void;
   cancel(): void;
 } {
+  const from = o.from ?? process;
   const stopped = Promise.withResolvers<void>();
   let first = true;
-  let later: (() => void) | undefined;
-  const on = () => {
+  const cancel = () => {
+    from.off("SIGTERM", on);
+    from.off("SIGINT", on);
+  };
+  let later: (signal: NodeJS.Signals) => void =
+    o.end ??
+    ((signal) => {
+      cancel();
+      process.kill(process.pid, signal);
+    });
+  function on(signal: NodeJS.Signals) {
     if (first) {
       first = false;
       stopped.resolve();
       return;
     }
-    later?.();
-  };
-  process.on("SIGTERM", on);
-  process.on("SIGINT", on);
+    later(signal);
+  }
+  from.on("SIGTERM", on);
+  from.on("SIGINT", on);
   return {
     stopped: stopped.promise,
     whileClosing: (fn) => {
       first = false;
-      later = fn;
+      later = () => fn();
     },
-    cancel: () => {
-      process.off("SIGTERM", on);
-      process.off("SIGINT", on);
-    },
+    cancel,
   };
 }
 
@@ -401,17 +418,35 @@ async function firstAccount(
  * line on stdout; warnings go to stderr.
  */
 async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<number> {
+  // Listened for from the start: a stop signal while it waits for the server lock ends the wait at
+  // once (06 §4.1); one while it starts closes it once it is up.
+  const given = io.stopped;
+  const signal =
+    given !== undefined
+      ? {
+          stopped: given(),
+          whileClosing: (fn: () => void) => {
+            void io.stoppedAgain?.().then(fn);
+          },
+          cancel: () => {},
+        }
+      : stopSignal();
+  const waiting = new AbortController();
+  void signal.stopped.then(() => waiting.abort());
   let running: RunningServer;
   try {
     running = await runServer({
       config,
       version: daemonVersion(),
+      signal: waiting.signal,
       ...(io.openControl !== undefined ? { openControl: io.openControl } : {}),
       ...(io.backend !== undefined ? { backend: io.backend } : {}),
       log: (fields) => io.out(JSON.stringify(fields)),
       warn: (event, fields) => io.err(JSON.stringify({ warning: event, ...fields })),
     });
   } catch (e) {
+    signal.cancel();
+    if (e instanceof ServerStartStopped) return 0;
     if (e instanceof ControlUnreachable) {
       io.err(TEXTS.server.controlUnreachable);
       return 7;
@@ -419,6 +454,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     if (e instanceof ServerAlreadyRunning) {
       io.err(TEXTS.server.alreadyRunning);
       return 7;
+    }
+    if (e instanceof ControlUpgradeNeedsAlone) {
+      io.err(TEXTS.server.controlUpgradeNeedsAlone);
+      return 5;
     }
     if (e instanceof CellUnreachable) {
       io.err(TEXTS.server.cellUnreachable);
@@ -434,6 +473,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     }
     if (e instanceof ServerConfigRefused) {
       io.err(TEXTS.server.configDiffers(e.differences));
+      return 5;
+    }
+    if (e instanceof ServerConfigNotRecorded) {
+      io.err(TEXTS.server.configNotRecorded);
       return 5;
     }
     if (e instanceof ServerStartRefused || e instanceof IdentityTablesRefused) {
@@ -455,17 +498,6 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     throw e;
   }
   io.out(TEXTS.server.listening(running.address.host, running.address.port));
-  const given = io.stopped;
-  const signal =
-    given !== undefined
-      ? {
-          stopped: given(),
-          whileClosing: (fn: () => void) => {
-            void io.stoppedAgain?.().then(fn);
-          },
-          cancel: () => {},
-        }
-      : stopSignal();
   const lost = await Promise.race([
     signal.stopped.then(() => false),
     running.failed.then(() => true),

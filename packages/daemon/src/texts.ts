@@ -32,6 +32,13 @@ const SETTABLE_KEYS = [...KEYS]
   .map(([key]) => key)
   .join(", ");
 
+/**
+ * Why a process had the server lock only shared: a server running, or another start at the same
+ * moment, the two not told apart (02-architecture §9 «取不到独占就等»).
+ */
+const NOT_ALONE =
+  "another saveslot server runs on this control database, or another saveslot server start was starting at the same moment.";
+
 export const TEXTS = {
   initDone: (home: string) =>
     [
@@ -351,7 +358,7 @@ export const TEXTS = {
     identityRefused: (what: string) => `error: the external login's settings: ${what}`,
     knownAppsRefused: (what: string) => `error: SAVESLOT_KNOWN_APPS: ${what}`,
     alreadyRunning:
-      "error: another saveslot server is running on this control database; one server a deployment",
+      "error: the server lock on this control database is held alone (a restore, an upgrade of the control database, or another server starting) and was not released within 30 seconds; try again once it is done",
     configProblem: (p: ServerConfigProblem) =>
       p.kind === "missing"
         ? `error: ${p.variable} is not set`
@@ -381,8 +388,7 @@ export const TEXTS = {
     controlReady: "The control database's tables are in place",
     controlUpgraded: (from: number, to: number) =>
       `Upgraded the control database from format ${from} to ${to}`,
-    controlUpgradeNeedsAlone:
-      "error: the control database is of an older format, upgraded only while no saveslot server runs on it: stop every server, then run saveslot server start or saveslot server init. Nothing was changed",
+    controlUpgradeNeedsAlone: `error: the control database is of an older format, upgraded only by a process that has the server lock alone, and this one did not: ${NOT_ALONE} With no other server running, try again; with other servers running, stop every server, then run saveslot server start or saveslot server init. Nothing was changed`,
     controlUpgradeFailed: (step: string, sqlState: string | undefined) =>
       `error: step ${step} of the control database's upgrade failed${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}; the database is left at the format of its last step done, and the next start goes on from there`,
     cellUnreachable:
@@ -395,7 +401,7 @@ export const TEXTS = {
         readonly ways?: { readonly recorded: string; readonly here: string };
       }[],
     ) =>
-      `error: this server's settings differ from the other servers' of this deployment: ${differences
+      `error: this server's settings differ from the ones recorded for this deployment: ${differences
         .map((d) =>
           d.ways === undefined
             ? FINGERPRINT_SETTING[d.item as keyof typeof FINGERPRINT_SETTING]
@@ -403,7 +409,8 @@ export const TEXTS = {
         )
         .join(
           "; ",
-        )}. Settings every server must share are changed with every server stopped. Nothing was changed`,
+        )}. They are recorded only by a process that has the server lock alone, and this one did not: ${NOT_ALONE} With no other server running, try again; with other servers running, settings every server must share are changed with every server stopped. Nothing was changed`,
+    configNotRecorded: `error: the settings every server must share are not recorded in this control database, and they are recorded only by a process that has the server lock alone, which this one did not: ${NOT_ALONE} With no other server running, try again; with other servers running, stop every server, then start them again. Nothing was changed`,
     restoreTakesTenant:
       "saveslot server restore takes one of --tenant <tenant> and --user <name>, once",
     restoreUserExternal:

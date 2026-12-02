@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   createOpsContext,
   createTenant,
+  readTail,
   type StorageBackend,
   type TenantRef,
   type TenantStore,
@@ -402,8 +403,8 @@ describe("creations of different owners in one process", () => {
 });
 
 describe.runIf(TEST_BACKEND === "postgres")("two processes creating one owner's tenant", () => {
-  // Not in v1 (one process a deployment): both register the same tenant and open its database. No
-  // opener takes the tenant from another (§7): both are given it.
+  // Both register the same tenant and open its database. No opener takes the tenant from another
+  // (§7): both are given it.
   it(
     "at the same time both give that one tenant; called again, the one tenant, one database, one genesis",
     async () => {
@@ -434,6 +435,106 @@ describe.runIf(TEST_BACKEND === "postgres")("two processes creating one owner's 
           await b.close();
         }
       }
+    },
+    T,
+  );
+
+  it(
+    "another process writes the genesis after this one read the log empty: this one does not fail, it opens the tenant the other made",
+    async () => {
+      // The creator's first read of the new tenant's log is held; meanwhile the genesis is written
+      // as another process's creation would write it. (Creations in one process take turns, so
+      // the other process is played by a direct write.)
+      let paused!: () => void;
+      const atRead = new Promise<void>((r) => {
+        paused = r;
+      });
+      let go!: () => void;
+      const gate = new Promise<void>((r) => {
+        go = r;
+      });
+      const holding: StorageBackend = {
+        open: async (ref, opts) => {
+          const s = await backend.open(ref, opts);
+          if (opts.create !== true) return s;
+          let first = true;
+          return new Proxy(s, {
+            get(t, k) {
+              if (k === "read") {
+                return async <R>(fn: (tx: never) => Promise<R>) => {
+                  const r = await t.read(fn as never);
+                  if (first) {
+                    first = false;
+                    paused();
+                    await gate;
+                  }
+                  return r as R;
+                };
+              }
+              const v = Reflect.get(t, k, t);
+              return typeof v === "function" ? v.bind(t) : v;
+            },
+          });
+        },
+      };
+      const u = owner();
+      const creating = createServerTenant({
+        control: cp,
+        backend: holding,
+        owner: u,
+        cell: CELL,
+        cells: CELLS,
+        now: NOW,
+      }).catch((e: unknown) => e);
+      await atRead;
+      const registered = await cp.tenantOf(u);
+      if (registered === undefined) throw new Error("not registered");
+      const other = await backend.open(registered.ref, {});
+      try {
+        await createTenant(
+          other,
+          createOpsContext({
+            tenant: registered.id,
+            actor: u,
+            trigger: null,
+            task: null,
+            visibility: { kind: "all" },
+            idempotency_key_window: 0,
+            idempotency_window: 0,
+            now: NOW,
+            confirmation: null,
+          }),
+        );
+      } finally {
+        await other.close();
+      }
+      go();
+      const e = await creating;
+      expect(e).toMatchObject({ id: registered.id, state: "active" });
+      expect(await geneses(e as TenantEntry)).toBe(1);
+      // The genesis taken is this tenant's, for this owner; nothing was written after it.
+      const t = await backend.open(registered.ref, {});
+      try {
+        const facts = await t.read(async (tx) => ({
+          tenant: (
+            await tx.query<{ value: string }>("SELECT value FROM meta WHERE key = 'tenant_id'")
+          ).rows[0]?.value,
+          owner: (
+            await tx.query<{ kind: string }>("SELECT kind FROM principals WHERE id = $1", [u])
+          ).rows[0]?.kind,
+          end: (await readTail(tx))?.seq,
+        }));
+        expect(facts).toEqual({ tenant: registered.id, owner: "user", end: 1 });
+      } finally {
+        await t.close();
+      }
+      // Both made it active: one row for the owner, active, as the other creation left it.
+      const rows = await control.read((tx) =>
+        tx.query<{ id: string; state: string }>("SELECT id, state FROM tenants WHERE owner = $1", [
+          u,
+        ]),
+      );
+      expect(rows.rows).toEqual([{ id: registered.id, state: "active" }]);
     },
     T,
   );

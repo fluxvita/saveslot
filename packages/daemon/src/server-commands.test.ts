@@ -4,6 +4,7 @@
 // changed the second time, `start` running until it is stopped, and each refusal with its exit code
 // and without the configuration's values.
 
+import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
@@ -15,10 +16,11 @@ import { testPostgres } from "../../store-postgres/src/testing/test-postgres.fix
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
-import { serverCommand } from "./server-commands.ts";
+import { serverCommand, stopSignal } from "./server-commands.ts";
 import { SERVER_LOCK } from "./server-lock.ts";
 import type { ServerRestoreIO } from "./server-restore-command.ts";
 import { testRoot } from "./test-root.fixture.ts";
+import { TEXTS } from "./texts.ts";
 
 /** A store the test backend opens: the control database of these tests. */
 type TenantStore = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
@@ -228,7 +230,9 @@ describe("saveslot server init: a control database of an older format (06-cli §
         expect(got.rows[0]?.got).toBe(true);
         const r = await server(["init"], { env: env(keyFile), openControl: db.open });
         expect(r.code).toBe(5);
-        expect(r.err).toContain("upgraded only while no saveslot server runs on it");
+        expect(r.err).toContain(
+          "upgraded only by a process that has the server lock alone, and this one did not",
+        );
         expect(await formatOf(db.store)).toBe("1");
         await holder.write((tx) =>
           tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
@@ -324,6 +328,49 @@ describe("saveslot server init: the identity provider's tables", () => {
   });
 });
 
+describe("saveslot server start: refused with the lock had only shared", () => {
+  it("each refusal names both causes, a server running and another start at the same moment, and what to do for each", () => {
+    for (const text of [
+      TEXTS.server.controlUpgradeNeedsAlone,
+      TEXTS.server.configNotRecorded,
+      TEXTS.server.configDiffers([{ item: "allowed_origins" }]),
+    ]) {
+      expect(text).toContain("another saveslot server runs on this control database");
+      expect(text).toContain("another saveslot server start was starting at the same moment");
+      expect(text).toContain("With no other server running, try again");
+      expect(text).toContain("with other servers running");
+      expect(text).toContain("Nothing was changed");
+    }
+  });
+});
+
+describe("saveslot server start: the stop signals", () => {
+  it("the first stops it; a second while it starts ends it at once; once closing, a later one cuts the closing short", async () => {
+    const from = new EventEmitter();
+    const ended: string[] = [];
+    const s = stopSignal({ from, end: (signal) => ended.push(signal) });
+    let stopped = false;
+    void s.stopped.then(() => {
+      stopped = true;
+    });
+    from.emit("SIGTERM", "SIGTERM");
+    await Promise.resolve();
+    expect(stopped).toBe(true);
+    expect(ended).toEqual([]);
+    from.emit("SIGINT", "SIGINT");
+    expect(ended).toEqual(["SIGINT"]);
+    let hurried = 0;
+    s.whileClosing(() => {
+      hurried++;
+    });
+    from.emit("SIGTERM", "SIGTERM");
+    expect(ended).toEqual(["SIGINT"]);
+    expect(hurried).toBe(1);
+    s.cancel();
+    expect(from.listenerCount("SIGTERM") + from.listenerCount("SIGINT")).toBe(0);
+  });
+});
+
 describe("saveslot server start", () => {
   it(
     "after init: listens, and on the stop signal closes and exits 0; a second signal cuts the drain short",
@@ -337,22 +384,24 @@ describe("saveslot server start", () => {
         SAVESLOT_SHUTDOWN_DRAIN: "3600",
       };
       expect((await server(["init"], { env: e, openControl: db.open })).code).toBe(0);
+      // Stopped once it listens: a stop before then ends its wait for the lock instead.
       let stop!: () => void;
       const stopped = new Promise<void>((r) => {
         stop = r;
       });
+      let out = "";
       const run = server(["start"], {
         env: e,
         openControl: db.open,
         backend: { open: () => Promise.reject(new Error("no tenant is opened")) },
-        stopped: () => {
-          stop();
-          return Promise.resolve();
+        out: (l) => {
+          out += `${l}\n`;
+          if (l.includes("listens on")) stop();
         },
+        stopped: () => stopped,
         stoppedAgain: () => Promise.resolve(),
       });
-      await stopped;
-      const r = await run;
+      const r = { ...(await run), out };
       expect(r).toMatchObject({ code: 0, err: "" });
       expect(r.out).toMatch(/listens on 127\.0\.0\.1:\d+/);
       expect(r.out).toContain("has stopped");
@@ -472,6 +521,47 @@ describe.skipIf(TEST_BACKEND !== "postgres")("saveslot server start: the connect
         expect(got.rows[0]?.got).toBe(true);
       } finally {
         await other.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "SIGTERM or SIGINT while it waits for the lock: it ends at once, 0, having started nothing",
+    async () => {
+      const name = pg.name();
+      const open = () => openControlDatabase(pg.cell, name, { create: true });
+      const keyFile = join(keyDir(), "handle-key");
+      const e = { ...env(keyFile), SAVESLOT_LISTEN: `127.0.0.1:${await freePort()}` };
+      expect((await server(["init"], { env: e, openControl: open })).code).toBe(0);
+      // Held alone, as a restore holds it: the start waits.
+      const holder = await openControlDatabase(pg.cell, name);
+      try {
+        const got = await holder.write((tx) =>
+          tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+            SERVER_LOCK.toString(),
+          ]),
+        );
+        expect(got.rows[0]?.got).toBe(true);
+        let stop!: () => void;
+        const stopped = new Promise<void>((r) => {
+          stop = r;
+        });
+        const started = performance.now();
+        const run = server(["start"], {
+          env: e,
+          openControl: open,
+          backend: { open: () => Promise.reject(new Error("no tenant is opened")) },
+          stopped: () => stopped,
+        });
+        setTimeout(stop, 300);
+        const r = await run;
+        // Well within the 30 seconds it would otherwise wait.
+        expect(performance.now() - started).toBeLessThan(10_000);
+        expect(r).toMatchObject({ code: 0, err: "" });
+        expect(r.out).not.toContain("listens on");
+      } finally {
+        await holder.close();
       }
     },
     T,

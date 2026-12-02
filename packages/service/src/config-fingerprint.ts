@@ -140,6 +140,19 @@ export class ConfigFingerprintMismatch extends Error {
   }
 }
 
+/**
+ * None recorded, and the process does not hold the server lock alone: a process that had it shared
+ * finds another running, which records the settings at its start, so none recorded is not guessed
+ * at. Every process stopped, a start records them.
+ */
+export class ConfigFingerprintNotRecorded extends Error {
+  override readonly name = "ConfigFingerprintNotRecorded";
+  readonly code = "config_fingerprint_not_recorded";
+  constructor() {
+    super("the deployment's settings are not recorded, and other processes run");
+  }
+}
+
 /** What the check did. */
 export type FingerprintCheck =
   | { readonly kind: "written" }
@@ -149,10 +162,11 @@ export type FingerprintCheck =
 const KEY = "config_fingerprint";
 
 /**
- * Compares the process's fingerprint with the recorded one. None recorded: written. The same:
- * nothing. Different (or a record not of its form, every setting then differing): rewritten when
- * `exclusive` (the caller holds the server lock alone: no other process runs), else refused with
- * `ConfigFingerprintMismatch`, nothing written.
+ * Compares the process's fingerprint with the recorded one. The same: nothing. None recorded:
+ * written when `exclusive` (the caller holds the server lock alone: no other process runs), else
+ * refused with `ConfigFingerprintNotRecorded`. Different (or a record not of its form, every
+ * setting then differing): rewritten when `exclusive`, else refused with
+ * `ConfigFingerprintMismatch`. Refused, nothing is written.
  */
 export async function checkConfigFingerprint(
   db: ControlDb,
@@ -167,6 +181,7 @@ export async function checkConfigFingerprint(
     const text = r.rows[0]?.value;
     const value = JSON.stringify(here);
     if (text === undefined) {
+      if (!o.exclusive) throw new ConfigFingerprintNotRecorded();
       await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [KEY, value]);
       return { kind: "written" };
     }

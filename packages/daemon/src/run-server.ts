@@ -60,6 +60,7 @@ import {
   CallRecorder,
   type CellIdentity,
   ConfigFingerprintMismatch,
+  ConfigFingerprintNotRecorded,
   ContractError,
   type ControlUpgradeEvent,
   CursorKeys,
@@ -70,6 +71,7 @@ import {
   type DiscardDatabase,
   type FingerprintDifference,
   fingerprintOf,
+  HOLD_KEEPALIVE,
   importServerRequest,
   LOGIN_FORM_PURPOSE,
   type OAuthDeps,
@@ -96,7 +98,12 @@ import { identityRequest, readForm, sendIdentityResponse } from "./identity-http
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
-import { releaseServerLock, takeServerLock } from "./server-lock.ts";
+import {
+  awaitServerLock,
+  releaseServerLock,
+  releaseSharedServerLock,
+  shareServerLock,
+} from "./server-lock.ts";
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
@@ -140,6 +147,18 @@ export class ServerConfigRefused extends Error {
   }
 }
 
+/**
+ * No settings recorded while other processes run (the server lock had only shared): not guessed
+ * at, nothing recorded; every process is stopped and one started to record them (06-cli §4.1
+ * «各进程相同的配置»).
+ */
+export class ServerConfigNotRecorded extends Error {
+  override readonly name = "ServerConfigNotRecorded";
+  constructor() {
+    super("the deployment's settings are not recorded, and other servers run");
+  }
+}
+
 /** The cell could not be reached to tell its cluster apart; the message names nothing of it. */
 export class CellUnreachable extends Error {
   override readonly name = "CellUnreachable";
@@ -180,6 +199,22 @@ export class ServerAlreadyRunning extends Error {
   override readonly name = "ServerAlreadyRunning";
 }
 
+/** Told to stop (`signal`) while it waited for or took the server lock: nothing was done. */
+export class ServerStartStopped extends Error {
+  override readonly name = "ServerStartStopped";
+}
+
+/**
+ * The control database is of an older format while other processes run on it (the server lock had
+ * only shared): it is upgraded only by a process that holds the lock alone, every other stopped.
+ */
+export class ControlUpgradeNeedsAlone extends Error {
+  override readonly name = "ControlUpgradeNeedsAlone";
+  constructor() {
+    super("the control database is of an older format, and other servers run on it");
+  }
+}
+
 export interface RunServerOptions {
   readonly config: ServerConfig;
   /** This saveslot's version, for `/health`. */
@@ -195,6 +230,8 @@ export interface RunServerOptions {
   readonly idleMs?: number;
   readonly log?: (fields: Readonly<Record<string, string | number>>) => void;
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /** Aborted while it waits for the server lock (a stop signal): the wait ends at once. */
+  readonly signal?: AbortSignal;
   /**
    * Where call records go when the configuration turns them on: one line each, resolved once it is
    * written (a test gives its own); the standard output otherwise.
@@ -218,6 +255,8 @@ export interface RunServerOptions {
     readonly formatUpgrade?: PostgresBackendOptions["formatUpgrade"];
     /** How long a use waits for a place among the open tenants (OPEN_WAIT_MS otherwise). */
     readonly openWaitMs?: number;
+    /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
+    readonly sharedWaitMs?: number;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -306,8 +345,9 @@ export interface RunningServer {
 /**
  * Starts the server mode. Throws `ServerIdentityRefused` for the external login's settings,
  * `KnownAppsRefused` for the list of known apps,
- * `ControlUnreachable`, `ServerAlreadyRunning`, `ServerStartRefused` or `IdentityTablesRefused` for
- * tables it cannot use, `HandleKeyFileError` for the key file; nothing is left open.
+ * `ControlUnreachable`, `ServerAlreadyRunning`, `ServerStartStopped` when `signal` ended its wait for
+ * the lock, `ServerStartRefused` or `IdentityTablesRefused` for tables it cannot use,
+ * `ServerConfigNotRecorded`, `HandleKeyFileError` for the key file; nothing is left open.
  */
 export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const { config } = o;
@@ -349,28 +389,68 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   });
   let pool: TenantPool | undefined;
   try {
-    // One server a control database (02-architecture §9): held until it closes.
-    if (!(await takeServerLock(db))) {
-      throw new ServerAlreadyRunning("another server is running on this control database");
-    }
-    // The lock is held alone: no other server runs, so the control database is upgraded here
-    // (06-cli §4.1 `server start`), each step in the server's log.
-    await upgradeControlPlane(db, (e: ControlUpgradeEvent) => {
-      const { event, ...fields } = e;
-      warn(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])));
-    }).catch((e: unknown) => {
-      const x = e as { code?: unknown; step?: string; sqlState?: string };
-      if (x.code === "control_upgrade_failed") {
-        warn("control_upgrade_failed", {
-          step: x.step ?? "",
-          ...(x.sqlState !== undefined ? { sql_state: x.sqlState } : {}),
-        });
-        throw new ControlUpgradeFailed(x.step ?? "", x.sqlState);
-      }
-      throw e;
+    // "The server is running" (02-architecture §9): tried alone first, then shared, again and
+    // again while a restore, an upgrade or another process's start holds it alone. Had alone, no
+    // other process runs: the control database is upgraded and the settings recorded here, then
+    // the lock goes down to shared. Had shared, others run: nothing is upgraded or recorded. Held
+    // shared until it closes. `signal` ends the wait at once.
+    const waitMs = o.testing?.sharedWaitMs;
+    const had = await awaitServerLock(db, {
+      ...(waitMs !== undefined ? { ms: waitMs } : {}),
+      ...(o.signal !== undefined ? { signal: o.signal } : {}),
     });
+    if (had === undefined) {
+      if (o.signal?.aborted === true) {
+        throw new ServerStartStopped("told to stop while waiting for the server lock");
+      }
+      throw new ServerAlreadyRunning(
+        "the server lock is held alone: a restore, an upgrade, or another server starting",
+      );
+    }
+    // Stopped while a try that then had it was under way: let go as it was had, nothing done.
+    if (o.signal?.aborted === true) {
+      await (had === "alone" ? releaseServerLock(db) : releaseSharedServerLock(db));
+      throw new ServerStartStopped("told to stop while taking the server lock");
+    }
+    const alone = had === "alone";
+    // The lock lives on this connection: a host that crashes or loses the network is found gone,
+    // and its shared hold released, within about a minute rather than the default two hours, so
+    // that a restore is not held back that long (02-architecture §9). Best effort, each its own;
+    // the first refusal is logged, the connection then on the server's own keepalive.
+    let keepaliveTold = false;
+    for (const sql of HOLD_KEEPALIVE) {
+      await db
+        .write((tx) => tx.query(sql))
+        .catch((e: unknown) => {
+          if (keepaliveTold) return;
+          keepaliveTold = true;
+          const sqlState = (e as { sqlState?: unknown } | null)?.sqlState;
+          warn("keepalive_refused", {
+            connection: "server_lock",
+            ...(typeof sqlState === "string" ? { sql_state: sqlState } : {}),
+          });
+        });
+    }
+    // Each step of an upgrade in the server's log (06-cli §4.1 `server start`); only alone.
+    if (alone)
+      await upgradeControlPlane(db, (e: ControlUpgradeEvent) => {
+        const { event, ...fields } = e;
+        warn(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])));
+      }).catch((e: unknown) => {
+        const x = e as { code?: unknown; step?: string; sqlState?: string };
+        if (x.code === "control_upgrade_failed") {
+          warn("control_upgrade_failed", {
+            step: x.step ?? "",
+            ...(x.sqlState !== undefined ? { sql_state: x.sqlState } : {}),
+          });
+          throw new ControlUpgradeFailed(x.step ?? "", x.sqlState);
+        }
+        throw e;
+      });
     const control = await openControlPlane(db).catch((e: unknown) => {
       const code = (e as { code?: unknown }).code;
+      // Older, and other processes run: it is upgraded only with every process stopped.
+      if (code === "control_format_old") throw new ControlUpgradeNeedsAlone();
       if (code === "control_not_initialized")
         throw new ServerStartRefused("control", "not_initialized");
       if (code === "control_format_mismatch") throw new ServerStartRefused("control", "format");
@@ -398,8 +478,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       formKeys: cursors.derive(LOGIN_FORM_PURPOSE),
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
-    // «各进程相同的配置»). The lock is held alone, so a change is recorded and logged: every
-    // other process was stopped for it.
+    // «各进程相同的配置»).
     const cell = await cellIdentityOf(backend, config);
     const fingerprint = fingerprintOf({
       trustedProxies: config.trustedProxies,
@@ -417,9 +496,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       handleKeyIds: cursors.keyIds(),
       cell,
     });
-    const checked = await checkConfigFingerprint(db, fingerprint, { exclusive: true }).catch(
+    // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
+    // a change is refused, and so is a deployment with none recorded.
+    const checked = await checkConfigFingerprint(db, fingerprint, { exclusive: alone }).catch(
       (e: unknown) => {
         if (e instanceof ConfigFingerprintMismatch) throw new ServerConfigRefused(e.differences);
+        if (e instanceof ConfigFingerprintNotRecorded) throw new ServerConfigNotRecorded();
         throw e;
       },
     );
@@ -428,6 +510,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         items: checked.differences.map((d) => d.item).join(","),
       });
     }
+    // Upgraded and recorded: down to shared, so that other processes start beside this one.
+    if (alone) await shareServerLock(db);
     // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
     // connection of the control database of each import's own, its lock released with it.
     const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
@@ -761,7 +845,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // Call records dropped and not yet told: told now, not at a minute's end the process misses.
       callRecords?.flushDropped();
       // A lost connection took the lock with it: there is nothing to release, and none to close.
-      if (!lost) await releaseServerLock(db);
+      if (!lost) await releaseSharedServerLock(db);
       await db.close().catch((e: unknown) => {
         if (!lost) throw e;
       });

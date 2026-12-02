@@ -154,6 +154,11 @@ async function create(o: {
   const store = await o.backend.open(entry.ref, { create: true });
   try {
     if ((await store.read((tx) => readTail(tx))) === undefined) {
+      // Another process may write the genesis between the read and this write: the write checks
+      // the log empty under the tenant's lock and refuses, and then the log holds the other's
+      // genesis, which is this tenant's as much (02-architecture §9). A refusal is taken for that
+      // only when the storage now records this tenant (its genesis written for this ID); anything
+      // else is a failure.
       await createTenant(
         store,
         createOpsContext({
@@ -167,7 +172,16 @@ async function create(o: {
           now: o.now,
           confirmation: null,
         }),
-      );
+      ).catch(async (e: unknown) => {
+        const recorded = await store.read(async (tx) => {
+          if ((await readTail(tx)) === undefined) return undefined;
+          const r = await tx.query<{ value: string }>(
+            "SELECT value FROM meta WHERE key = 'tenant_id'",
+          );
+          return r.rows[0]?.value;
+        });
+        if (recorded !== entry.id) throw e;
+      });
     }
   } finally {
     await store.close();
