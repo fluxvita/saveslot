@@ -204,6 +204,19 @@ group("static text", () => {
       expect(describe(tool, listed).description.length).toBeLessThanOrEqual(4096);
     }
   });
+
+  it("each tool states every hint, and each tool that changes data is destructive (05 §8)", () => {
+    const listed = new Set(TOOLS.map((t) => t.name));
+    for (const tool of TOOLS) {
+      const { annotations } = describe(tool, listed);
+      expect(typeof annotations.readOnlyHint, tool.name).toBe("boolean");
+      expect(typeof annotations.destructiveHint, tool.name).toBe("boolean");
+      expect(annotations.openWorldHint, tool.name).toBe(false);
+      // A tool that can change a value can overwrite it; that it can be undone does not make it
+      // less destructive to a host.
+      expect(annotations.destructiveHint, tool.name).toBe(!annotations.readOnlyHint);
+    }
+  });
 });
 
 group("scope", () => {
