@@ -621,15 +621,15 @@ ledger: 2 张表
 
 **`saveslot_catalog`**：查看这位用户的 saveslot 里有哪些 slot、表和字段。用户问到自己的记录、而你还不知道有哪些表，或者表名、字段名、单位拿不准时，先用它；这次对话里已经看过、之后也没收到 schema 更新的提示时，不用再查。先用默认的 `list` 看全貌，再用 `level: "table"` 看某几张表的字段、单位、关系与数据概况；〔P4 起〕〔有 saveslot.schema〕要改 schema 时用 `level: "schema"` 取完整文档，改完交给 `saveslot_schema_draft`。〔P2 起〕表与字段可能带别名，那是用户对它的叫法，用来把用户的说法对到表上；写请求时用名字，别名不能代替名字。不返回数据本身，查数据用 `saveslot_query` / `saveslot_sql`。
 
-**`saveslot_query`**：按表、条件、排序、条数查数据，可按业务时间（`valid_at` / `valid_during`）；状态类表上问某天之后还有没有安排，带上从那天起的 `valid_during`。用户问到某张表里的记录（某一天、某段时间、某个类别）时用它；要改一条已有的记录时，也先用它读到那一行。返回每行的 `ver`，改这一行时带上它；结果里的标记说明这一行的状态（有争议、待确认、〔P2 起〕前提已变等）。聚合、关联用 `saveslot_sql`；看一行怎么变成现在这样用 `saveslot_history`。
+**`saveslot_query`**：按表、条件、排序、条数查数据，可按业务时间（`valid_at` / `valid_during`）；状态类表上问某天之后还有没有安排，带上从那天起的 `valid_during`。用户问到某张表里的记录（某一天、某段时间、某个类别）时用它；要改一条已有的记录时，也先用它读到那一行。返回每行的 `ver`，改这一行时带上它；结果里的标记说明这一行的状态（有争议、待确认、〔P2 起〕前提已变等）。标着待确认或有争议的行，标记里带事项 ID（`pi_…`）：提议或候选是什么、会改掉什么、可选的处理方式，由 `saveslot_pending` 按这个 ID 给出；事项处理之前，读到的仍是当前值，提议与候选都没有生效。汇总、跨表关联由 `saveslot_sql` 做；一行怎么变成现在这样由 `saveslot_history` 给出；用户的原话、工具结果、文件这些证据由 `saveslot_sources` 给出，这里只有表里的记录。
 
-**`saveslot_sql`**：只读 SQL（单条 SELECT），用于关联、聚合、时间窗口。表与字段用名字；不能用 `NOW()`，"今天"写 `saveslot_today()`，它按 `at` 取值。结果不带 `ver`，要改某一行先用 `saveslot_query` 读它。按记录时间回看用 `saveslot_history`。
+**`saveslot_sql`**：只读 SQL（单条 SELECT），用于关联、聚合、时间窗口。表与字段用名字；不能用 `NOW()`，"今天"写 `saveslot_today()`，它按 `at` 取值。结果不带 `ver`，标记只有汇总：逐行读某张表、要改某一行，由 `saveslot_query` 做。按记录时间回看由 `saveslot_history` 做；用户的原话等证据由 `saveslot_sources` 给出。
 
-**`saveslot_history`**：查一样东西是怎么变成现在这样的：每次改动、谁改的、证据是什么、〔P2 起〕以哪些记录为前提、哪些任务读过（`timeline`）；某个过去时刻、或某次任务读取时 saveslot 知道的样子（`as_of`）；某段时间内的变化（`changes`）。用户问某个值为什么是现在这样、谁改的、原来是多少时用它；要撤回某次写入时也用它找到那次写入的 #n。只看当前的值用 `saveslot_query`。
+**`saveslot_history`**：查一样东西是怎么变成现在这样的：每次改动、谁改的、证据是什么、〔P2 起〕以哪些记录为前提、哪些任务读过（`timeline`）；某个过去时刻、或某次任务读取时 saveslot 知道的样子（`as_of`）；某段时间内的变化（`changes`）。用户问某个值为什么是现在这样、谁改的、原来是多少时用它；要撤回某次写入时也用它找到那次写入的 #n。只看当前的值由 `saveslot_query` 给出；不从某条记录出发、按内容找或读用户说过的话、交来的文件，由 `saveslot_sources` 做。
 
-**`saveslot_sources`**：列出、搜索、读取源数据（用户原话、工具结果、文件引用），以及删除前的影响预览（`mode: "deletion_preview"`）。预览不删任何东西。〔有 saveslot.delete〕预览返回执行删除要用的 `dc_…`，交给 `saveslot_delete`。
+**`saveslot_sources`**：列出、搜索、读取源数据（用户原话、工具结果、文件引用），以及删除前的影响预览（`mode: "deletion_preview"`）。预览不删任何东西。〔有 saveslot.delete〕预览返回执行删除要用的 `dc_…`，交给 `saveslot_delete`。这里是证据，不是记录：用户记下了什么在表里，有哪些表由 `saveslot_catalog` 给出，某张表里记着什么由 `saveslot_query` 给出，汇总由 `saveslot_sql` 做，一条记录怎么变过由 `saveslot_history` 给出。
 
-**`saveslot_pending`**：列出待处理事项（冲突、待确认、〔P2 起〕已标记、schema 变更、〔P3 起〕可撤回的删除），或看某一项的详情：当前值、提议或候选、会改掉什么、可选的处理方式与事项版本。回执或读取结果里提到某个待处理事项、或用户问有什么在等他处理时用它。
+**`saveslot_pending`**：列出待处理事项（冲突、待确认、〔P2 起〕已标记、schema 变更、〔P3 起〕可撤回的删除），或看某一项的详情：当前值、提议或候选、会改掉什么、可选的处理方式与事项版本。回执或读取结果里提到某个待处理事项、或用户问有什么在等他处理时用它。〔有 saveslot.write、saveslot.schema 或 saveslot.delete〕处理由 `saveslot_resolve` 做。列表默认只列未决的；处理过的事项按 ID 仍查得到（列出要带 `status: "resolved"` 或 `"all"`），详情写明怎么处理的、何时、由谁、在哪次操作（#n）；处理之后的值由 `saveslot_query` 读出。
 
 **`saveslot_write`**：写入基础表的一条或多条记录（同一 slot，一个事务）。意图四选一：`insert` 新的一条；`update` 信息有了变化或补充；`correct` 原来记的值本来就是错的（〔P2 起〕会找出之前读到错值的任务）；`revoke` 这条记录不该存在（保留历史，可查）。
 改已有的行时带上读取时拿到的 `ver` 与 `sv`。〔P2 起〕重申一个没变的值、想让这句话也成为它的证据时，用 `evidence_by_field` 指明。要清空一个可选字段，把它的值写成 `null`。表名、字段名照 `saveslot_catalog` 里的名字写，〔P2 起〕别名不能代替名字。派生表只读，写入它们的来源表即可。设备连续产生的读数（心率、血糖）不逐点写，记每次活动或每天的汇总。
@@ -640,7 +640,7 @@ ledger: 2 张表
 〔P2 起〕写下的内容是根据 saveslot 里别的记录定出来的（按发布日期排的任务、按收入定的预算）时，可以在 `premises` 里列出那些记录和读到它们时的 `ver`。之后那些记录变了，这一行在任何人读到时都会带"前提已变"，指明是哪条记录、在哪次操作里变的；这一行的值不会被改动。读到带"前提已变"的行，核对后需要调整就照常修改并带上新的 `premises`；不需要调整，用不带 `set` 的 `update` 只带 `premises`，表示按现在的前提它仍然成立；不再以任何记录为前提，带 `premises: []`。原因是"追溯修改"或"改了之后的安排"时，标记不给出变化在哪段业务时间，不带时间的读取只返回当前那一段：用 `saveslot_history` 看前提的改动（这一句只在有 `saveslot_history` 时出现）。`premises` 只列真正用到的记录，不要把读过的都列上；用到的是汇总值时，列出它所汇总的那条基础记录。这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`premises: []` 不受这一条限制，照样清掉整行。
 会覆盖已记录变化的写入不会直接生效，回执列出会被覆盖的内容和待确认事项；用 saveslot_resolve 确认这个事项之后才生效。不删除原文。〔有 saveslot.delete〕要删掉用户说过的话，用 `saveslot_sources` 的 `deletion_preview` 再 `saveslot_delete`。返回已保存或待处理，以及受影响的派生值。
 
-**`saveslot_resolve`**：处理一个待处理事项（冲突、待确认、〔P2 起〕已标记、〔P4 起〕schema 变更、〔P3 起〕撤回删除）。可选的处理方式在 `saveslot_pending` 的详情和各回执里给出。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`）。
+**`saveslot_resolve`**：处理一个待处理事项（冲突、待确认、〔P2 起〕已标记、〔P4 起〕schema 变更、〔P3 起〕撤回删除）。可选的处理方式在 `saveslot_pending` 的详情和各回执里给出，只列这个连接能用的：冲突、待确认、〔P2 起〕已标记要 `saveslot.write`，〔P4 起〕schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`；用了不能用的处理方式报 `insufficient_scope`。待确认的 `confirm` 让提议生效；`reject` 让它不生效，当前值不变，提议留在历史里；〔P4 起〕schema 变更的 `reject` 放弃这份草稿，slot 保持原样。处理过的事项不会重开：`reject` 之后用户改了主意，要的值照常写入。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`）；之后按事项 ID 在 `saveslot_pending` 仍查得到这次处理。
 
 **`saveslot_schema_draft`**：用一份 schema 文档新建 slot（表、字段与单位），或改已有 slot 的 schema。先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用它：新 slot 编译通过即生效，下面所说自动生效的改动（如新增表）也当场生效，之后都没有确认这一步。改已有 slot 时，交 `saveslot_catalog` 以 `level: "schema"` 给出的文档、改好，ID 与 `base_version` 原样保留；slot 策略定为自动生效的改动（新增表、说明、别名、放宽约束）当场生效，其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。带单位的字段用单位词表里的代码（如 `km`、`min`、`CNY`）；每分钟的次数（如心率）写 `/min`。返回新 slot 编译后的各表与 schema 版本 `sv: 1`；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕用 `saveslot_write` 写入时带上这个 `sv`。
 
