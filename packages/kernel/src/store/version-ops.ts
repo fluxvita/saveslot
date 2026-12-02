@@ -11,10 +11,19 @@
 // undo of a revoke after which the row is neither present nor revoked takes it out of the version
 // table, and its `ver` stays the revoke's (04-contract §2 `ver`).
 
-/** Whether the cell `v` was closed by a deletion confirmation or a cancellation. */
+/**
+ * Whether the cell `v` was closed by a deletion confirmation or a cancellation. The subquery does
+ * not depend on the cell: the deletion events are taken once (by `events_type`) and each closed
+ * cell looked up among them, not `events` once per cell.
+ *
+ * A cancellation is listed because it changes the row or entity as a confirmation does (03-deletion
+ * «重放规则», the `ver` row). One that only closes cells is not reached by a case: it puts back what
+ * the deletion took out, so it opens cells as well as closing those the deletion opened; it is kept
+ * so that the rule is the specification's, not that of the cases known.
+ */
 const closedByDeletion = (v: string): string =>
-  `(${v}.rec_to IS NOT NULL AND EXISTS (SELECT 1 FROM events d WHERE d.seq = ${v}.rec_to
-     AND d.type IN ('deletion.confirmed', 'deletion.cancelled')))`;
+  `(${v}.rec_to IN (SELECT d.seq FROM events d
+     WHERE d.type IN ('deletion.confirmed', 'deletion.cancelled')))`;
 
 /**
  * SQL fragments for the versions of the cells of alias `v`, up to operation `upTo` (an SQL
