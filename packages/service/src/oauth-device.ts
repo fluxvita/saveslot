@@ -192,8 +192,6 @@ export async function redeemDeviceCode(
     refresh.entry,
   );
   if (taken === undefined) throw new TokenError("invalid_grant", "the device code is not valid");
-  // No one holds a token of this grant before this answer, so nothing voids it in between: unlike a
-  // code's redemption, there is no replay to look for once the session is written.
   let token: string;
   try {
     token = await deps.identity.issueUserSession(taken.grant.principal as UserId, {
@@ -204,6 +202,13 @@ export async function redeemDeviceCode(
     });
   } catch (e) {
     if (!(e instanceof UserSessionError)) throw e;
+    await deps.store.voidGrant(grant, now);
+    throw new TokenError("invalid_grant", "the login that approved the sign-in has ended");
+  }
+  // A sign-out of the approving login voids the grant at any moment; one that committed after the
+  // session was written deleted it, so the token does not go out (as a code's redemption reads its
+  // grant again: 02-architecture «写凭证时核授权»).
+  if ((await deps.store.grant(grant))?.voidedAt !== undefined) {
     await deps.store.voidGrant(grant, now);
     throw new TokenError("invalid_grant", "the login that approved the sign-in has ended");
   }

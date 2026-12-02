@@ -581,23 +581,28 @@ export class OAuthStore {
   }
 
   /**
-   * Records a credential of a grant, in one statement only while the grant is not voided: false
-   * when it is, and nothing is written. A replayed code voids its grant at any moment of the
+   * Records a credential of a grant only while the grant is not voided: false when it is, and
+   * nothing is written. The grant's row is locked shared in the same transaction (02-architecture
+   * «写凭证时核授权»): a voiding that commits first is seen, and one under way waits for this write and
+   * then deletes what it wrote. A replayed code or a sign-out voids a grant at any moment of a
    * redemption; a credential written after that would outlive the voiding.
    */
   async putGrantCredential(e: CredentialEntry & { readonly grant: string }): Promise<boolean> {
-    return inserting("a credential of that hash", async () => {
-      const r = await this.#db.write((tx) =>
-        tx.query(
+    return inserting("a credential of that hash", () =>
+      this.#db.write(async (tx) => {
+        const g = await tx.query(
+          "SELECT 1 FROM oauth_grants WHERE id = $1 AND voided_at IS NULL FOR SHARE",
+          [e.grant],
+        );
+        if (g.rows.length === 0) return false;
+        await tx.query(
           `INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
-             SELECT $1, $2, $3, $4, $5, $6
-              WHERE EXISTS (SELECT 1 FROM oauth_grants WHERE id = $6 AND voided_at IS NULL)
-             RETURNING 1`,
+             VALUES ($1, $2, $3, $4, $5, $6)`,
           [e.hash, e.kind, e.principal, e.tenant, e.expiresAt ?? null, e.grant],
-        ),
-      );
-      return r.rows.length > 0;
-    });
+        );
+        return true;
+      }),
+    );
   }
 
   /**

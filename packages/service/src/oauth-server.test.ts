@@ -1219,6 +1219,69 @@ describe("where a grant came from", () => {
   );
 });
 
+// A credential of a grant written while a second connection voids that grant, the voiding's
+// transaction held open (02-architecture «写凭证时核授权»): the write waits for it and then sees the
+// grant void, so no credential outlives its grant. PGlite has one connection to a database.
+describe.runIf(TEST_BACKEND === "postgres")(
+  "a credential written while its grant is voided",
+  () => {
+    it(
+      "waits for the voiding, and is then not written",
+      async () => {
+        const grant = "g-voided-under-a-write";
+        await store().putGrant({
+          id: grant,
+          kind: "connection",
+          tenant: TENANT,
+          clientId: ID,
+          resource: EXT,
+          createdAt: NOW,
+        });
+        const second = await secondConnection(join(root, "control"));
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let voided!: () => void;
+        const begun = new Promise<void>((resolve) => {
+          voided = resolve;
+        });
+        try {
+          const voiding = second.write(async (tx) => {
+            await tx.query("UPDATE oauth_grants SET voided_at = $2 WHERE id = $1", [grant, NOW]);
+            await tx.query("DELETE FROM credentials WHERE grant_id = $1", [grant]);
+            voided();
+            await held;
+          });
+          await begun;
+          const writing = store().putGrantCredential({
+            hash: tokenHash("slc_written-under-a-voiding"),
+            kind: "connection",
+            principal: USER,
+            tenant: TENANT,
+            grant,
+          });
+          const first = await Promise.race([
+            writing.then(() => "written"),
+            new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+          ]);
+          release();
+          await voiding;
+          expect({ first, written: await writing }).toEqual({ first: "waiting", written: false });
+          const left = await control.read((tx) =>
+            tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [grant]),
+          );
+          expect(left.rows).toEqual([]);
+        } finally {
+          release();
+          await second.close();
+        }
+      },
+      T,
+    );
+  },
+);
+
 // The upgrade from format 3 (02-architecture §8 «控制面库的升级»): every user session grant voided
 // with its tokens, a connection's kept, the codes in flight cleared, all counted.
 describe("the OAuth tables upgraded from format 3", () => {

@@ -808,7 +808,7 @@ const LATER = "2026-11-21T10:00:00.000Z";
 /** A user session from `from` at the provider's clock. */
 type From = { login: string } | { assertion: true } | { refresh: { grantedAt: string } };
 const issue = (p: ExternalIdentity, user: UserId, from: From) =>
-  p.issueUserSession(user, { from, expiresAt: LATER, now: iso(clock), grant: "g_1" });
+  p.issueUserSession(user, { from, expiresAt: LATER, now: iso(clock) });
 
 const sessionCode = async (q: Promise<unknown>) => {
   try {

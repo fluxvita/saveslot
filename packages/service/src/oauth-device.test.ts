@@ -19,7 +19,12 @@ import {
   redeemDeviceCode,
   startDeviceAuthorization,
 } from "./oauth-device.ts";
-import { ACCESS_TOKEN_SECONDS, CLI_SIGN_IN_SECONDS, TokenError } from "./oauth-server.ts";
+import {
+  ACCESS_TOKEN_SECONDS,
+  CLI_SIGN_IN_SECONDS,
+  type OAuthDeps,
+  TokenError,
+} from "./oauth-server.ts";
 import { tokenHash } from "./tokens.ts";
 
 const T = 120_000;
@@ -282,6 +287,47 @@ describe("polling", () => {
       expect(left.rows).toEqual([{ voided_at: later(10), creds: 0, refresh: 0 }]);
       // The device code was taken: it does not come back.
       expect(await refused(poll(d, later(20)))).toBe("invalid_grant");
+    },
+    T,
+  );
+
+  it(
+    "approved, its login signed out just after the session was written: invalid_grant, nothing left",
+    async () => {
+      const d = await start();
+      expect(await answer(d, true)).toBe(true);
+      // A sign-out that voids the grant once the session is written, before the token goes out.
+      const identity: OAuthDeps["identity"] = {
+        userState: (u) => bed.deps.identity.userState(u),
+        issueUserSession: async (u, o) => {
+          const token = await bed.deps.identity.issueUserSession(u, o);
+          await bed.deps.store.voidGrant(o.grant as string, later(10));
+          return token;
+        },
+      };
+      const deps: OAuthDeps = { ...bed.deps, identity };
+      expect(
+        await refused(
+          redeemDeviceCode(
+            deps,
+            new URLSearchParams({
+              grant_type: GRANT,
+              device_code: d.device_code,
+              client_id: "saveslot-cli",
+            }),
+            later(10),
+          ),
+        ),
+      ).toBe("invalid_grant");
+      const left = await bed.control.read((tx) =>
+        tx.query<{ voided: boolean; creds: number; refresh: number }>(
+          `SELECT g.voided_at IS NOT NULL AS voided,
+                  (SELECT count(*)::int FROM credentials) AS creds,
+                  (SELECT count(*)::int FROM oauth_refresh_tokens) AS refresh
+             FROM oauth_grants g`,
+        ),
+      );
+      expect(left.rows).toEqual([{ voided: true, creds: 0, refresh: 0 }]);
     },
     T,
   );

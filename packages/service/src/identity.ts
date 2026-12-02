@@ -147,8 +147,9 @@ export interface IdentityProvider {
   /**
    * Issues a user session for `user`: its token, shown this once; the control plane keeps only its
    * hash. `grant` names the authorization it came from, when it came from one. In one transaction of
-   * the control database, the account's row is locked and then the login's, the order every path
-   * that changes them keeps (a password change, a disable, a sign-out). Nothing is issued, from any
+   * the control database, the account's row is locked, then the login's, then the grant's, all
+   * shared, the order every path that changes them keeps (a password change, a disable, a
+   * sign-out); a grant voided is `login_ended`. Nothing is issued, from any
    * source, for an account that exists but is not active (`account_inactive`: not now, it may be
    * enabled again; the account's row is checked first); nor for an account the provider does not
    * know, from a login that has ended or expired, or for a refresh of a session granted before the
@@ -195,8 +196,11 @@ export class UserSessionError extends Error {
 
 /**
  * A user session written for `user` in the transaction given, which has taken the provider's locks:
- * its token. The user's tenant must be active (else `unknown_user`, `tenant_not_active`); the
- * session is a row of the control plane's `credentials`, in the same database.
+ * its token. Its grant, when it has one, is locked last, shared, and must not be voided (else
+ * `login_ended`): a voiding that commits first is seen here, and one that comes later waits for this
+ * transaction and then deletes the session (02-architecture «写凭证时核授权»). The user's tenant must
+ * be active (else `unknown_user`, `tenant_not_active`); the session is a row of the control plane's
+ * `credentials`, in the same database.
  */
 export async function writeUserSession(
   tx: Tx,
@@ -205,6 +209,13 @@ export async function writeUserSession(
 ): Promise<string> {
   if (!isInstant(o.expiresAt)) {
     throw new Error("a session's expiry is an instant as toISOString writes it");
+  }
+  if (o.grant !== undefined) {
+    const g = await tx.query(
+      "SELECT 1 FROM oauth_grants WHERE id = $1 AND voided_at IS NULL FOR SHARE",
+      [o.grant],
+    );
+    if (g.rows.length === 0) throw new UserSessionError("login_ended", "the grant is void");
   }
   const t = await tx.query<{ id: string; state: string }>(
     "SELECT id, state FROM tenants WHERE owner = $1",
