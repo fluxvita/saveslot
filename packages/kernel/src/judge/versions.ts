@@ -3,10 +3,13 @@
 // `ver` back to the pipeline and the scenarios (scenarios.fixture.ts) mark a `ver` current by it,
 // as the pipeline does by the version table.
 //
-// A step gives a new version exactly when the row's cells in the version table change: a value,
-// or where a value comes from (04-contract §2 `ver`; 02-architecture §8 «版本表»). Whether the
-// step's record has an item in effect does not decide it: an undo writing back what an earlier
-// undo already wrote back has one, and leaves every cell as it was.
+// A step gives a new version exactly when it opens a cell in the row's version table: a value, or
+// where a value comes from, that the cells did not hold before (04-contract §2 `ver`;
+// 02-architecture §8 «版本表»). A step that only closes cells gives none: on a state table, a
+// take_previous taking a stretch back to no item, where neither a no-value item nor a revoke
+// explains it, leaves no cell there. Whether the step's record has an item in effect does not
+// decide it: an undo writing back what an earlier undo already wrote back has one, and leaves every
+// cell as it was.
 //
 // The judged state gives what the cells hold through its public methods: on a state table, for
 // each piece of business time, `hasValue`, `fieldState`, and `noValueBy` give the same cells as
@@ -40,10 +43,12 @@ const covers = (valid: readonly Piece[], s: Piece) =>
  * count — a no-value item emptying one gives that field a no-value cell, and the latest revoke
  * emptying one gives an `existence` cell where some field item lies under it.
  */
-function stateCells(state: RowState): string {
+type Cells = Record<string, [string | null, string | null, string][]>;
+
+function stateCells(state: RowState): Cells {
   const ref = (x: { event: number; target: string; k: number }) => `${x.event}/${x.target}/${x.k}`;
   const defining = state.table.valued.length > 0 ? state.table.valued : state.table.fields;
-  const out: Record<string, [string | null, string | null, string][]> = {};
+  const out: Cells = {};
   for (const f of state.table.fields) out[f] = [];
   out["existence"] = [];
   const push = (field: string, s: Piece, token: string) => {
@@ -77,12 +82,25 @@ function stateCells(state: RowState): string {
       }
     }
   }
-  return JSON.stringify(out);
+  return out;
+}
+
+/**
+ * Whether a state table's step opens a cell (a version is a cell a step opens, its `rec_from`): a
+ * cell after it, by field, business interval and what it holds, that was not there before. Cells it
+ * only closes give no version (04-contract §2 `ver`).
+ */
+function opensStateCell(before: RowState, after: RowState): boolean {
+  const key = (f: string, c: readonly unknown[]) => JSON.stringify([f, ...c]);
+  const was = new Set(
+    Object.entries(stateCells(before)).flatMap(([f, cs]) => cs.map((c) => key(f, c))),
+  );
+  return Object.entries(stateCells(after)).some(([f, cs]) => cs.some((c) => !was.has(key(f, c))));
 }
 
 /** The cells of a row or entity, as far as the judged state gives them. */
 export function cellsOf(state: RowState): string {
-  if (state.isState) return stateCells(state);
+  if (state.isState) return JSON.stringify(stateCells(state));
   return JSON.stringify(view(state, state.table.fields, true).fields);
 }
 
@@ -92,8 +110,8 @@ export function givesVersion(
   step: { readonly state: RowState; readonly judgement: Judgement },
 ): boolean {
   if (before === undefined) return true;
+  if (step.state.isState) return opensStateCell(before, step.state);
   if (cellsOf(before) !== cellsOf(step.state)) return true;
-  if (step.state.isState) return false;
   const r = step.judgement.record;
   return (
     "items" in r &&
