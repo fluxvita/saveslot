@@ -835,9 +835,13 @@ async function policySetCommand(
   if (found === undefined) throw new Failed(TEXTS.slotNotFound, 4);
   const current = await c.slots.policy({ slot: found.slot });
   const now = new Set<string>(current.auto_apply);
-  const next = AUTO_APPLY_CLASSES.filter(
-    (x) => (now.has(x) || allow.includes(x)) && !deny.includes(x),
-  );
+  // The set after the change starts from the policy as it is, all of it: a class this command
+  // line does not know (a server of a later version may list one) stays as it is. The classes it
+  // knows in their order, then the others as the server gave them.
+  const next = [
+    ...AUTO_APPLY_CLASSES.filter((x) => (now.has(x) || allow.includes(x)) && !deny.includes(x)),
+    ...current.auto_apply.filter((x) => !CLASS_SET.has(x)),
+  ];
   const changed = AUTO_APPLY_CLASSES.filter((x) => now.has(x) !== next.includes(x));
   if (changed.length === 0) return { json: current, lines: [t`${words(TEXTS.policySetNoChange)}`] };
   if (!ownFlag(o, "yes")) {
@@ -857,7 +861,10 @@ async function policySetCommand(
     const answer = await io.ask(prompt);
     if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
   }
-  const r = await c.slots.setPolicy({ slot: found.slot, auto_apply: next });
+  const r = await c.slots.setPolicy({
+    slot: found.slot,
+    auto_apply: next as typeof current.auto_apply,
+  });
   return { json: r, lines: policyShown(r) };
 }
 
