@@ -2,7 +2,7 @@
 
 **The open-source database all your AI agents share**
 
-Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and update with version history and rollback.
+Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and change like code in Git, with version history and rollback.
 
 This package is the `saveslot` command: the command line and the saveslot service. It needs macOS or a Linux with
 glibc, and Node 24.22.1 or later on the 24 line, or 26.12.1 or later. musl distributions such as Alpine, `node:alpine`

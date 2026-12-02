@@ -16,7 +16,7 @@ English · [简体中文](README.zh-CN.md)
 
 **The open-source database all your AI agents share**
 
-Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and update with version history and rollback.
+Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and change like code in Git, with version history and rollback.
 
 ## Get started
 
