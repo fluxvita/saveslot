@@ -558,7 +558,7 @@ $ saveslot snippet claude-code --lang zh-CN    # 英文是默认，这里按 --l
 | `saveslot schema get <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
 | `saveslot schema draft <文件>` | `schema_draft` | — | `changes[]` 逐项类别与兼容性、影响预览；`outcome: applied` 写新 `sv`，`pending` 写事项 ID 并提示用 `saveslot pending show` 确认 | P4 |
 | `saveslot policy show <slot>` | `policy.get` | — | 哪些改动自动生效、额外的高影响表 / 字段 | P6 |
-| `saveslot policy set <slot>` | `policy.set` | `--allow <类别>`、`--deny <类别>`（都可重复）、`--yes` | 先读当前策略（`policy.get`），按 `--allow` 加进、`--deny` 拿出算出改后的完整集合；`<slot>` 收名字或 `sl_…`，先解析成 `slot_id`、确认屏上显示，再按 ID 发（同 `slot remove`：名字会被别的 slot 再用）。确认屏每个变化的类别一行，写明改后"不经确认就生效"还是"要确认"。改后与当前相同：说"没有变化"、不发请求、退出 0；同一类别既 `--allow` 又 `--deny`，或类别不认识：退出 2；没有终端可问又没给 `--yes`：不执行，退出 8。输出改后的策略版本与 `auto_apply`；`--json` 给 `SlotPolicy` | P6 |
+| `saveslot policy set <slot>` | `policy.set` | `--allow <类别>`、`--deny <类别>`（都可重复）、`--yes` | 先读当前策略（`policy.get`），按 `--allow` 加进、`--deny` 拿出算出改后的完整集合；`<slot>` 收名字或 `sl_…`：有叫这个名字的 slot 就是它；没有、而它是某个 slot 的 `slot_id`，就是那个 slot；都不是：没有这个 slot，退出 4（名字可以长成别的 slot 的 ID 的样子，这时名字优先）。确认屏显示 slot 的名字与 `slot_id`，请求按名字发，因为 `policy.set` 只按名字解析 slot。确认屏每个变化的类别一行，写明改后"不经确认就生效"还是"要确认"。改后与当前相同：说"没有变化"、不发请求、退出 0；同一类别既 `--allow` 又 `--deny`，或类别不认识：退出 2；没有终端可问又没给 `--yes`：不执行，退出 8。输出改后的策略版本与 `auto_apply`；`--json` 给 `SlotPolicy` | P6 |
 
 ### 4.4 连接实例与凭证
 
