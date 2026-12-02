@@ -4,6 +4,7 @@
 // changed the second time, `start` running until it is stopped, and each refusal with its exit code
 // and without the configuration's values.
 
+import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { testPostgres } from "../../store-postgres/src/testing/test-postgres.fix
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
-import { serverCommand } from "./server-commands.ts";
+import { serverCommand, stopSignal } from "./server-commands.ts";
 import { SERVER_LOCK } from "./server-lock.ts";
 import type { ServerRestoreIO } from "./server-restore-command.ts";
 import { testRoot } from "./test-root.fixture.ts";
@@ -324,6 +325,33 @@ describe("saveslot server init: the identity provider's tables", () => {
   });
 });
 
+describe("saveslot server start: the stop signals", () => {
+  it("the first stops it; a second while it starts ends it at once; once closing, a later one cuts the closing short", async () => {
+    const from = new EventEmitter();
+    const ended: string[] = [];
+    const s = stopSignal({ from, end: (signal) => ended.push(signal) });
+    let stopped = false;
+    void s.stopped.then(() => {
+      stopped = true;
+    });
+    from.emit("SIGTERM", "SIGTERM");
+    await Promise.resolve();
+    expect(stopped).toBe(true);
+    expect(ended).toEqual([]);
+    from.emit("SIGINT", "SIGINT");
+    expect(ended).toEqual(["SIGINT"]);
+    let hurried = 0;
+    s.whileClosing(() => {
+      hurried++;
+    });
+    from.emit("SIGTERM", "SIGTERM");
+    expect(ended).toEqual(["SIGINT"]);
+    expect(hurried).toBe(1);
+    s.cancel();
+    expect(from.listenerCount("SIGTERM") + from.listenerCount("SIGINT")).toBe(0);
+  });
+});
+
 describe("saveslot server start", () => {
   it(
     "after init: listens, and on the stop signal closes and exits 0; a second signal cuts the drain short",
@@ -337,22 +365,24 @@ describe("saveslot server start", () => {
         SAVESLOT_SHUTDOWN_DRAIN: "3600",
       };
       expect((await server(["init"], { env: e, openControl: db.open })).code).toBe(0);
+      // Stopped once it listens: a stop before then ends its wait for the lock instead.
       let stop!: () => void;
       const stopped = new Promise<void>((r) => {
         stop = r;
       });
+      let out = "";
       const run = server(["start"], {
         env: e,
         openControl: db.open,
         backend: { open: () => Promise.reject(new Error("no tenant is opened")) },
-        stopped: () => {
-          stop();
-          return Promise.resolve();
+        out: (l) => {
+          out += `${l}\n`;
+          if (l.includes("listens on")) stop();
         },
+        stopped: () => stopped,
         stoppedAgain: () => Promise.resolve(),
       });
-      await stopped;
-      const r = await run;
+      const r = { ...(await run), out };
       expect(r).toMatchObject({ code: 0, err: "" });
       expect(r.out).toMatch(/listens on 127\.0\.0\.1:\d+/);
       expect(r.out).toContain("has stopped");

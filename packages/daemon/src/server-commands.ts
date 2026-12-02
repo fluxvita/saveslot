@@ -86,39 +86,53 @@ interface FirstUser {
 
 /**
  * The stop signals, SIGTERM and SIGINT: what a supervisor (systemd, a container) sends. `stopped`
- * resolves at the first. Once `whileClosing` is given its function, every later one calls it (a
- * second signal cuts the closing short, 06-cli §4.1 `saveslot server start`) instead of Node's
- * default, which would end the process with the lock and the tenants left as they were. `cancel`
- * stops listening for them.
+ * resolves at the first. A second one while the server still starts ends the process at once, as
+ * Node's default would (each step of a control database upgrade is its own transaction): `end`,
+ * which takes the listeners off and raises the signal again. Once `whileClosing` is given its
+ * function, every later one calls it instead (a second signal cuts the closing short, 06-cli §4.1
+ * `saveslot server start`), not Node's default, which would end the process with the lock and the
+ * tenants left as they were. `cancel` stops listening for them. `from` and `end` are the tests'.
  */
-function stopSignal(): {
+export function stopSignal(
+  o: {
+    readonly from?: Pick<NodeJS.EventEmitter, "on" | "off">;
+    readonly end?: (signal: NodeJS.Signals) => void;
+  } = {},
+): {
   readonly stopped: Promise<void>;
   whileClosing(fn: () => void): void;
   cancel(): void;
 } {
+  const from = o.from ?? process;
   const stopped = Promise.withResolvers<void>();
   let first = true;
-  let later: (() => void) | undefined;
-  const on = () => {
+  const cancel = () => {
+    from.off("SIGTERM", on);
+    from.off("SIGINT", on);
+  };
+  let later: (signal: NodeJS.Signals) => void =
+    o.end ??
+    ((signal) => {
+      cancel();
+      process.kill(process.pid, signal);
+    });
+  function on(signal: NodeJS.Signals) {
     if (first) {
       first = false;
       stopped.resolve();
       return;
     }
-    later?.();
-  };
-  process.on("SIGTERM", on);
-  process.on("SIGINT", on);
+    later(signal);
+  }
+  from.on("SIGTERM", on);
+  from.on("SIGINT", on);
   return {
     stopped: stopped.promise,
     whileClosing: (fn) => {
       first = false;
-      later = fn;
+      later = () => fn();
     },
-    cancel: () => {
-      process.off("SIGTERM", on);
-      process.off("SIGINT", on);
-    },
+    cancel,
   };
 }
 

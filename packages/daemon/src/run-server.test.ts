@@ -17,6 +17,7 @@ import {
   CursorKeys,
   type DiscardDatabase,
   databaseOf,
+  HandleKeyFileError,
   HOLD_KEEPALIVE,
   initControlPlane,
   initExternalLogin,
@@ -3095,6 +3096,60 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       },
       T,
     );
+
+    it(
+      "a step after the lock is had alone throws: the lock is let go, and another session gets it alone",
+      async () => {
+        const c = await controlDb();
+        // No key file: the start throws after it has the lock alone and has upgraded.
+        const cfg = config();
+        const other = await secondConnection(c.dir);
+        const sql: string[] = [];
+        try {
+          await expect(
+            runServer({
+              config: cfg,
+              version: "0.0.0-test",
+              openControl: async () => {
+                const own = await secondConnection(c.dir);
+                return {
+                  ...own,
+                  write: (fn) =>
+                    own.write((tx) =>
+                      fn(
+                        new Proxy(tx, {
+                          get(t, k) {
+                            if (k === "query") {
+                              return (text: string, params?: unknown[]) => {
+                                sql.push(text);
+                                return t.query(text, params as never);
+                              };
+                            }
+                            const v = Reflect.get(t, k, t);
+                            return typeof v === "function" ? v.bind(t) : v;
+                          },
+                        }),
+                      ),
+                    ),
+                } as ControlDatabase;
+              },
+              backend: tenants().backend,
+            }),
+          ).rejects.toBeInstanceOf(HandleKeyFileError);
+          // It had it alone on its own session, not this test's.
+          expect(sql.some((q) => q.includes("pg_try_advisory_lock("))).toBe(true);
+          const got = await other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(got.rows[0]?.got).toBe(true);
+        } finally {
+          await other.close();
+        }
+      },
+      T,
+    );
   },
 );
 
@@ -3163,6 +3218,109 @@ describe.skipIf(TEST_BACKEND !== "postgres")("the server lock, from alone to sha
       } finally {
         await holder.close();
         await waiter.close();
+      }
+    },
+    T,
+  );
+
+  /** `c` with `before` run ahead of each statement that matches `sql`, `after` after it. */
+  const hooked = (
+    c: Awaited<ReturnType<typeof secondConnection>>,
+    sql: string,
+    hooks: { before?: () => Promise<void>; after?: () => Promise<void> },
+  ) =>
+    ({
+      ...c,
+      write: <R>(fn: (tx: never) => Promise<R>) =>
+        c.write(async (tx) =>
+          fn({
+            query: async (text: string, params?: unknown[]) => {
+              const hit = text.includes(sql);
+              if (hit) await hooks.before?.();
+              const r = await tx.query(text, params as never);
+              if (hit) await hooks.after?.();
+              return r;
+            },
+          } as never),
+        ),
+    }) as unknown as typeof c;
+
+  it(
+    "let go between the try alone and the try shared: had alone, and held alone only",
+    async () => {
+      const c = await controlDb();
+      const holder = await secondConnection(c.dir);
+      const waiter = await secondConnection(c.dir);
+      const other = await secondConnection(c.dir);
+      try {
+        expect(await takeServerLock(holder)).toBe(true);
+        let once = true;
+        const w = hooked(waiter, "pg_try_advisory_lock_shared", {
+          before: async () => {
+            if (!once) return;
+            once = false;
+            await releaseServerLock(holder);
+          },
+        });
+        expect(await awaitServerLock(w, { ms: 5_000 })).toBe("alone");
+        // Alone, and nothing shared besides: once alone is let go, the lock is free.
+        expect(await tryAlone(other)).toBe(false);
+        await releaseServerLock(waiter);
+        expect(await tryAlone(other)).toBe(true);
+      } finally {
+        await holder.close();
+        await waiter.close();
+        await other.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "aborted before it begins: nothing taken, even with the lock free",
+    async () => {
+      const c = await controlDb();
+      const waiter = await secondConnection(c.dir);
+      const other = await secondConnection(c.dir);
+      try {
+        const abort = new AbortController();
+        abort.abort();
+        expect(await awaitServerLock(waiter, { signal: abort.signal })).toBeUndefined();
+        expect(await tryAlone(other)).toBe(true);
+      } finally {
+        await waiter.close();
+        await other.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "aborted during the wait, the lock let go meanwhile: nothing taken",
+    async () => {
+      const c = await controlDb();
+      const holder = await secondConnection(c.dir);
+      const waiter = await secondConnection(c.dir);
+      const other = await secondConnection(c.dir);
+      try {
+        expect(await takeServerLock(holder)).toBe(true);
+        let failed!: () => void;
+        const firstTryDone = new Promise<void>((r) => {
+          failed = r;
+        });
+        const w = hooked(waiter, "pg_try_advisory_lock_shared", { after: async () => failed() });
+        const abort = new AbortController();
+        const waiting = awaitServerLock(w, { ms: 60_000, signal: abort.signal });
+        // In its pause after the first try: the lock let go, then the stop.
+        await firstTryDone;
+        await releaseServerLock(holder);
+        abort.abort();
+        expect(await waiting).toBeUndefined();
+        expect(await tryAlone(other)).toBe(true);
+      } finally {
+        await holder.close();
+        await waiter.close();
+        await other.close();
       }
     },
     T,

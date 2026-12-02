@@ -49,10 +49,11 @@ export async function shareServerLock(db: ControlDatabase): Promise<void> {
 /**
  * Waits for the lock on `db`'s connection, trying again every SHARED_POLL_MS or so, for at most
  * `ms`: each try alone first, then shared. How it was had, or undefined when the wait ended without
- * it. Waiting takes no other connection, and `signal` aborted ends it at once (undefined) once a
- * try has failed. A session holding it alone (a restore, an upgrade, another process starting) is
- * what is waited out; of two waiting once it is let go, one has it alone, and the other goes on
- * waiting until that one is down to shared.
+ * it; had shared while no other session holds it, it is had alone. Waiting takes no other
+ * connection, and `signal` aborted ends it at once (undefined), before any try. A session holding
+ * it alone (a restore, an upgrade, another process starting) is what is waited out; of two waiting
+ * once it is let go, one has it alone, and the other goes on waiting until that one is down to
+ * shared.
  */
 export async function awaitServerLock(
   db: ControlDatabase,
@@ -60,12 +61,25 @@ export async function awaitServerLock(
 ): Promise<"alone" | "shared" | undefined> {
   const until = performance.now() + (o.ms ?? SHARED_WAIT_MS);
   for (;;) {
-    if (await takeServerLock(db)) return "alone";
-    const r = await db.write((tx) =>
-      tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock_shared($1) AS got", [key]),
-    );
-    if (r.rows[0]?.got === true) return "shared";
     if (o.signal?.aborted === true) return undefined;
+    if (await takeServerLock(db)) return "alone";
+    // Had shared, it is tried alone once more on this session (its own hold does not stand in the
+    // way): let go between the two tries, nobody else holds it, and it is had alone, the shared
+    // hold given back so that alone is all this session holds.
+    const r = await db.write(async (tx) => {
+      const shared = await tx.query<{ got: boolean }>(
+        "SELECT pg_try_advisory_lock_shared($1) AS got",
+        [key],
+      );
+      if (shared.rows[0]?.got !== true) return undefined;
+      const alone = await tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+        key,
+      ]);
+      if (alone.rows[0]?.got !== true) return "shared" as const;
+      await tx.query("SELECT pg_advisory_unlock_shared($1)", [key]);
+      return "alone" as const;
+    });
+    if (r !== undefined) return r;
     const left = until - performance.now();
     if (left <= 0) return undefined;
     const pause = Math.min(left, SHARED_POLL_MS * (1 + Math.random()));
