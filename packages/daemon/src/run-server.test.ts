@@ -65,6 +65,7 @@ import {
   ServerConfigNotRecorded,
   ServerConfigRefused,
   ServerStartRefused,
+  ServerStartStopped,
   runServer as startServer,
 } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
@@ -3325,6 +3326,71 @@ describe.skipIf(TEST_BACKEND !== "postgres")("the server lock, from alone to sha
     },
     T,
   );
+
+  for (const kind of ["alone", "shared"] as const) {
+    it(
+      `stopped while a try is under way that then has the lock ${kind}: the start does not go on, and the lock is let go`,
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        // Shared: another session holds it shared, as a running server does.
+        const runningServer = await secondConnection(c.dir);
+        const other = await secondConnection(c.dir);
+        const abort = new AbortController();
+        // The stop arrives as the try that succeeds is sent.
+        const at = kind === "alone" ? "pg_try_advisory_lock(" : "pg_try_advisory_lock_shared(";
+        try {
+          if (kind === "shared") {
+            await runningServer.write((tx) =>
+              tx.query("SELECT pg_advisory_lock_shared($1)", [SERVER_LOCK.toString()]),
+            );
+          }
+          const started = runServer({
+            config: cfg,
+            version: "0.0.0-test",
+            signal: abort.signal,
+            openControl: async () => {
+              const own = await secondConnection(c.dir);
+              return {
+                ...own,
+                write: (fn) =>
+                  own.write((tx) =>
+                    fn(
+                      new Proxy(tx, {
+                        get(t, k) {
+                          if (k === "query") {
+                            return (text: string, params?: unknown[]) => {
+                              if (text.includes(at)) abort.abort();
+                              return t.query(text, params as never);
+                            };
+                          }
+                          const v = Reflect.get(t, k, t);
+                          return typeof v === "function" ? v.bind(t) : v;
+                        },
+                      }),
+                    ),
+                  ),
+              } as ControlDatabase;
+            },
+            backend: tenants().backend,
+          });
+          await expect(started).rejects.toBeInstanceOf(ServerStartStopped);
+          if (kind === "shared") {
+            await runningServer.write((tx) =>
+              tx.query("SELECT pg_advisory_unlock_shared($1)", [SERVER_LOCK.toString()]),
+            );
+          }
+          // Nothing left held: another session gets it alone.
+          expect(await tryAlone(other)).toBe(true);
+        } finally {
+          await runningServer.close();
+          await other.close();
+        }
+      },
+      T,
+    );
+  }
 });
 
 // The cell's backend every server command makes (`server start`, `restore`, `user`): an upgrade of a

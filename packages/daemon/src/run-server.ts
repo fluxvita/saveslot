@@ -98,7 +98,12 @@ import { identityRequest, readForm, sendIdentityResponse } from "./identity-http
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
-import { awaitServerLock, releaseSharedServerLock, shareServerLock } from "./server-lock.ts";
+import {
+  awaitServerLock,
+  releaseServerLock,
+  releaseSharedServerLock,
+  shareServerLock,
+} from "./server-lock.ts";
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
@@ -194,7 +199,7 @@ export class ServerAlreadyRunning extends Error {
   override readonly name = "ServerAlreadyRunning";
 }
 
-/** Told to stop (`signal`) while it waited for the server lock: nothing was done. */
+/** Told to stop (`signal`) while it waited for or took the server lock: nothing was done. */
 export class ServerStartStopped extends Error {
   override readonly name = "ServerStartStopped";
 }
@@ -401,6 +406,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       throw new ServerAlreadyRunning(
         "the server lock is held alone: a restore, an upgrade, or another server starting",
       );
+    }
+    // Stopped while a try that then had it was under way: let go as it was had, nothing done.
+    if (o.signal?.aborted === true) {
+      await (had === "alone" ? releaseServerLock(db) : releaseSharedServerLock(db));
+      throw new ServerStartStopped("told to stop while taking the server lock");
     }
     const alone = had === "alone";
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
