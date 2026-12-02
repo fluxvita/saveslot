@@ -60,6 +60,7 @@ import {
   CallRecorder,
   type CellIdentity,
   ConfigFingerprintMismatch,
+  ConfigFingerprintNotRecorded,
   ContractError,
   type ControlUpgradeEvent,
   CursorKeys,
@@ -97,12 +98,7 @@ import { identityRequest, readForm, sendIdentityResponse } from "./identity-http
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
-import {
-  awaitSharedServerLock,
-  releaseSharedServerLock,
-  shareServerLock,
-  takeServerLock,
-} from "./server-lock.ts";
+import { awaitServerLock, releaseSharedServerLock, shareServerLock } from "./server-lock.ts";
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
@@ -146,6 +142,18 @@ export class ServerConfigRefused extends Error {
   }
 }
 
+/**
+ * No settings recorded while other processes run (the server lock had only shared): not guessed
+ * at, nothing recorded; every process is stopped and one started to record them (06-cli §4.1
+ * «各进程相同的配置»).
+ */
+export class ServerConfigNotRecorded extends Error {
+  override readonly name = "ServerConfigNotRecorded";
+  constructor() {
+    super("the deployment's settings are not recorded, and other servers run");
+  }
+}
+
 /** The cell could not be reached to tell its cluster apart; the message names nothing of it. */
 export class CellUnreachable extends Error {
   override readonly name = "CellUnreachable";
@@ -186,6 +194,11 @@ export class ServerAlreadyRunning extends Error {
   override readonly name = "ServerAlreadyRunning";
 }
 
+/** Told to stop (`signal`) while it waited for the server lock: nothing was done. */
+export class ServerStartStopped extends Error {
+  override readonly name = "ServerStartStopped";
+}
+
 /**
  * The control database is of an older format while other processes run on it (the server lock had
  * only shared): it is upgraded only by a process that holds the lock alone, every other stopped.
@@ -212,6 +225,8 @@ export interface RunServerOptions {
   readonly idleMs?: number;
   readonly log?: (fields: Readonly<Record<string, string | number>>) => void;
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /** Aborted while it waits for the server lock (a stop signal): the wait ends at once. */
+  readonly signal?: AbortSignal;
   /**
    * Where call records go when the configuration turns them on: one line each, resolved once it is
    * written (a test gives its own); the standard output otherwise.
@@ -235,7 +250,7 @@ export interface RunServerOptions {
     readonly formatUpgrade?: PostgresBackendOptions["formatUpgrade"];
     /** How long a use waits for a place among the open tenants (OPEN_WAIT_MS otherwise). */
     readonly openWaitMs?: number;
-    /** How long a start waits for the server lock shared (SHARED_WAIT_MS otherwise). */
+    /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
     readonly sharedWaitMs?: number;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
@@ -325,8 +340,9 @@ export interface RunningServer {
 /**
  * Starts the server mode. Throws `ServerIdentityRefused` for the external login's settings,
  * `KnownAppsRefused` for the list of known apps,
- * `ControlUnreachable`, `ServerAlreadyRunning`, `ServerStartRefused` or `IdentityTablesRefused` for
- * tables it cannot use, `HandleKeyFileError` for the key file; nothing is left open.
+ * `ControlUnreachable`, `ServerAlreadyRunning`, `ServerStartStopped` when `signal` ended its wait for
+ * the lock, `ServerStartRefused` or `IdentityTablesRefused` for tables it cannot use,
+ * `ServerConfigNotRecorded`, `HandleKeyFileError` for the key file; nothing is left open.
  */
 export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const { config } = o;
@@ -368,18 +384,25 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   });
   let pool: TenantPool | undefined;
   try {
-    // "The server is running" (02-architecture §9): tried alone first. Had alone, no other process
-    // runs: the control database is upgraded and the settings recorded here, then the lock goes
-    // down to shared. Not had, another holds it: shared, it is waited for (a restore, an upgrade
-    // or another process's start holding it alone is waited out), and nothing is upgraded or
-    // recorded. Held shared until it closes.
-    const alone = await takeServerLock(db);
+    // "The server is running" (02-architecture §9): tried alone first, then shared, again and
+    // again while a restore, an upgrade or another process's start holds it alone. Had alone, no
+    // other process runs: the control database is upgraded and the settings recorded here, then
+    // the lock goes down to shared. Had shared, others run: nothing is upgraded or recorded. Held
+    // shared until it closes. `signal` ends the wait at once.
     const waitMs = o.testing?.sharedWaitMs;
-    if (!alone && !(await awaitSharedServerLock(db, waitMs !== undefined ? { ms: waitMs } : {}))) {
+    const had = await awaitServerLock(db, {
+      ...(waitMs !== undefined ? { ms: waitMs } : {}),
+      ...(o.signal !== undefined ? { signal: o.signal } : {}),
+    });
+    if (had === undefined) {
+      if (o.signal?.aborted === true) {
+        throw new ServerStartStopped("told to stop while waiting for the server lock");
+      }
       throw new ServerAlreadyRunning(
         "the server lock is held alone: a restore, an upgrade, or another server starting",
       );
     }
+    const alone = had === "alone";
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
     // and its shared hold released, within about a minute rather than the default two hours, so
     // that a restore is not held back that long (02-architecture §9). Best effort, each its own;
@@ -445,8 +468,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       formKeys: cursors.derive(LOGIN_FORM_PURPOSE),
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
-    // «各进程相同的配置»). The lock is held alone, so a change is recorded and logged: every
-    // other process was stopped for it.
+    // «各进程相同的配置»).
     const cell = await cellIdentityOf(backend, config);
     const fingerprint = fingerprintOf({
       trustedProxies: config.trustedProxies,
@@ -464,10 +486,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       handleKeyIds: cursors.keyIds(),
       cell,
     });
-    // Alone, a change is recorded (every other process was stopped for it); shared, it is refused.
+    // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
+    // a change is refused, and so is a deployment with none recorded.
     const checked = await checkConfigFingerprint(db, fingerprint, { exclusive: alone }).catch(
       (e: unknown) => {
         if (e instanceof ConfigFingerprintMismatch) throw new ServerConfigRefused(e.differences);
+        if (e instanceof ConfigFingerprintNotRecorded) throw new ServerConfigNotRecorded();
         throw e;
       },
     );

@@ -61,6 +61,7 @@ import {
   type RunningServer,
   type RunServerOptions,
   ServerAlreadyRunning,
+  ServerConfigNotRecorded,
   ServerConfigRefused,
   ServerStartRefused,
   runServer as startServer,
@@ -68,7 +69,8 @@ import {
 import type { ServerConfig } from "./server-config.ts";
 import { IdentityTablesRefused } from "./server-identity.ts";
 import {
-  awaitSharedServerLock,
+  awaitServerLock,
+  releaseServerLock,
   releaseSharedServerLock,
   SERVER_LOCK,
   shareServerLock,
@@ -2993,6 +2995,106 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       },
       T,
     );
+
+    const readMeta = async (c: Awaited<ReturnType<typeof controlDb>>, key: string) =>
+      (
+        await c.store.read((tx) =>
+          tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = $1", [key]),
+        )
+      ).rows[0]?.value;
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    it(
+      "a session holds the lock alone and lets it go without becoming a server: the waiting start takes it alone, upgrades, records the settings, and goes down to shared",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        // The control database as format 1 left it, nothing recorded: as a restore leaves it.
+        await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) =>
+          tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
+        );
+        expect(await readMeta(c, "config_fingerprint")).toBeUndefined();
+        const holder = await secondConnection(c.dir);
+        const other = await secondConnection(c.dir);
+        try {
+          expect(await takeServerLock(holder)).toBe(true);
+          const starting = processOn(c, cfg, { sharedWaitMs: 20_000 });
+          await pause(300);
+          await releaseServerLock(holder);
+          const s = await starting;
+          try {
+            expect(await readMeta(c, "format")).toBe(String(CONTROL_FORMAT));
+            expect(await readMeta(c, "config_fingerprint")).toBeDefined();
+            // Down to shared: another session has it shared, never alone.
+            expect(await takeServerLock(other)).toBe(false);
+            expect(await awaitServerLock(other, { ms: 0 })).toBe("shared");
+            await releaseSharedServerLock(other);
+          } finally {
+            await s.close();
+          }
+        } finally {
+          await holder.close();
+          await other.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "two starts waiting while the lock is held alone: one takes it alone and records the changed settings, the other has it shared once that one is down to shared; both run",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        // Recorded under the settings before the change every process was stopped for.
+        await (await processOn(c, cfg)).close();
+        const before = await readMeta(c, "config_fingerprint");
+        const changed = { ...cfg, allowedOrigins: ["https://app.example"] };
+        const holder = await secondConnection(c.dir);
+        const warned: string[] = [];
+        try {
+          expect(await takeServerLock(holder)).toBe(true);
+          const o = { sharedWaitMs: 20_000, warn: (e: string) => warned.push(e) };
+          const both = Promise.allSettled([processOn(c, changed, o), processOn(c, changed, o)]);
+          await pause(300);
+          await releaseServerLock(holder);
+          const [a, b] = await both;
+          const running = [a, b].flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+          try {
+            expect([a?.status, b?.status]).toEqual(["fulfilled", "fulfilled"]);
+            expect(warned.filter((e) => e === "config_fingerprint_changed")).toHaveLength(1);
+            expect(await readMeta(c, "config_fingerprint")).not.toBe(before);
+          } finally {
+            for (const s of running) await s.close();
+          }
+        } finally {
+          await holder.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "had shared with no settings recorded: it does not start, and records nothing",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const a = await processOn(c, cfg);
+        try {
+          await c.store.write((tx) =>
+            tx.query("DELETE FROM control_meta WHERE key = 'config_fingerprint'"),
+          );
+          await expect(processOn(c, cfg)).rejects.toBeInstanceOf(ServerConfigNotRecorded);
+          expect(await readMeta(c, "config_fingerprint")).toBeUndefined();
+        } finally {
+          await a.close();
+        }
+      },
+      T,
+    );
   },
 );
 
@@ -3045,7 +3147,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("the server lock, from alone to sha
   );
 
   it(
-    "a wait for it shared ends at once when it is aborted",
+    "a wait for it ends at once when it is aborted",
     async () => {
       const c = await controlDb();
       const holder = await secondConnection(c.dir);
@@ -3054,9 +3156,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")("the server lock, from alone to sha
         expect(await takeServerLock(holder)).toBe(true);
         const abort = new AbortController();
         const started = performance.now();
-        const waiting = awaitSharedServerLock(waiter, { ms: 60_000, signal: abort.signal });
+        const waiting = awaitServerLock(waiter, { ms: 60_000, signal: abort.signal });
         setTimeout(() => abort.abort(), 50);
-        expect(await waiting).toBe(false);
+        expect(await waiting).toBeUndefined();
         expect(performance.now() - started).toBeLessThan(2_000);
       } finally {
         await holder.close();

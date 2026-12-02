@@ -47,8 +47,10 @@ import {
   type RunningServer,
   runServer,
   ServerAlreadyRunning,
+  ServerConfigNotRecorded,
   ServerConfigRefused,
   ServerStartRefused,
+  ServerStartStopped,
 } from "./run-server.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
@@ -402,17 +404,35 @@ async function firstAccount(
  * line on stdout; warnings go to stderr.
  */
 async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<number> {
+  // Listened for from the start: a stop signal while it waits for the server lock ends the wait at
+  // once (06 §4.1); one while it starts closes it once it is up.
+  const given = io.stopped;
+  const signal =
+    given !== undefined
+      ? {
+          stopped: given(),
+          whileClosing: (fn: () => void) => {
+            void io.stoppedAgain?.().then(fn);
+          },
+          cancel: () => {},
+        }
+      : stopSignal();
+  const waiting = new AbortController();
+  void signal.stopped.then(() => waiting.abort());
   let running: RunningServer;
   try {
     running = await runServer({
       config,
       version: daemonVersion(),
+      signal: waiting.signal,
       ...(io.openControl !== undefined ? { openControl: io.openControl } : {}),
       ...(io.backend !== undefined ? { backend: io.backend } : {}),
       log: (fields) => io.out(JSON.stringify(fields)),
       warn: (event, fields) => io.err(JSON.stringify({ warning: event, ...fields })),
     });
   } catch (e) {
+    signal.cancel();
+    if (e instanceof ServerStartStopped) return 0;
     if (e instanceof ControlUnreachable) {
       io.err(TEXTS.server.controlUnreachable);
       return 7;
@@ -441,6 +461,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
       io.err(TEXTS.server.configDiffers(e.differences));
       return 5;
     }
+    if (e instanceof ServerConfigNotRecorded) {
+      io.err(TEXTS.server.configNotRecorded);
+      return 5;
+    }
     if (e instanceof ServerStartRefused || e instanceof IdentityTablesRefused) {
       io.err(TEXTS.server.startRefused(e.set, e.reason));
       return 5;
@@ -460,17 +484,6 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     throw e;
   }
   io.out(TEXTS.server.listening(running.address.host, running.address.port));
-  const given = io.stopped;
-  const signal =
-    given !== undefined
-      ? {
-          stopped: given(),
-          whileClosing: (fn: () => void) => {
-            void io.stoppedAgain?.().then(fn);
-          },
-          cancel: () => {},
-        }
-      : stopSignal();
   const lost = await Promise.race([
     signal.stopped.then(() => false),
     running.failed.then(() => true),

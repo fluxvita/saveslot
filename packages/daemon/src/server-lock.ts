@@ -4,18 +4,19 @@
 // and an upgrade of the control database hold it alone, and only when no process runs. A starting
 // process first tries it alone: had, no other process runs, and it upgrades the control database
 // and records the settings' fingerprint before it goes down to shared, without a gap (shared taken,
-// then alone released, both on its own session). Not had, it waits for it shared, at most
-// SHARED_WAIT_MS. The lock goes with the connection: a process that dies releases it.
+// then alone released, both on its own session). Not had, it waits, at most SHARED_WAIT_MS, each
+// try alone first and then shared: had alone, it goes on as above. The lock goes with the
+// connection: a process that dies releases it.
 
 import type { ControlDatabase } from "@fluxvita/saveslot-store-postgres";
 
 /** The lock's key, fixed: "SaveSrv1". */
 export const SERVER_LOCK = 0x5361_7665_5372_7631n;
 
-/** How long a starting process waits for the lock shared, while another holds it alone. */
+/** How long a starting process waits for the lock, while another holds it alone. */
 export const SHARED_WAIT_MS = 30_000;
 
-/** The polling interval while waiting for it shared: at least this, plus as much again at random. */
+/** The polling interval while waiting for it: at least this, plus as much again at random. */
 const SHARED_POLL_MS = 100;
 
 const key = SERVER_LOCK.toString();
@@ -46,24 +47,27 @@ export async function shareServerLock(db: ControlDatabase): Promise<void> {
 }
 
 /**
- * Waits for the lock shared on `db`'s connection, trying again every SHARED_POLL_MS or so, for at
- * most `ms`: whether it got it. Waiting takes no other connection, and `signal` aborted ends it at
- * once (false). A session holding it alone (a restore, an upgrade, another process starting) is
- * what is waited out.
+ * Waits for the lock on `db`'s connection, trying again every SHARED_POLL_MS or so, for at most
+ * `ms`: each try alone first, then shared. How it was had, or undefined when the wait ended without
+ * it. Waiting takes no other connection, and `signal` aborted ends it at once (undefined) once a
+ * try has failed. A session holding it alone (a restore, an upgrade, another process starting) is
+ * what is waited out; of two waiting once it is let go, one has it alone, and the other goes on
+ * waiting until that one is down to shared.
  */
-export async function awaitSharedServerLock(
+export async function awaitServerLock(
   db: ControlDatabase,
   o: { readonly ms?: number; readonly signal?: AbortSignal } = {},
-): Promise<boolean> {
+): Promise<"alone" | "shared" | undefined> {
   const until = performance.now() + (o.ms ?? SHARED_WAIT_MS);
   for (;;) {
-    if (o.signal?.aborted === true) return false;
+    if (await takeServerLock(db)) return "alone";
     const r = await db.write((tx) =>
       tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock_shared($1) AS got", [key]),
     );
-    if (r.rows[0]?.got === true) return true;
+    if (r.rows[0]?.got === true) return "shared";
+    if (o.signal?.aborted === true) return undefined;
     const left = until - performance.now();
-    if (left <= 0) return false;
+    if (left <= 0) return undefined;
     const pause = Math.min(left, SHARED_POLL_MS * (1 + Math.random()));
     await new Promise<void>((resolve) => {
       const t = setTimeout(done, pause);

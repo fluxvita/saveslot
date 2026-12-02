@@ -404,6 +404,8 @@ export const TEXTS = {
         .join(
           "; ",
         )}. Settings every server must share are changed with every server stopped. Nothing was changed`,
+    configNotRecorded:
+      "error: other servers run on this control database, but the settings every server must share are not recorded in it; stop every server, then start them again. Nothing was changed",
     restoreTakesTenant:
       "saveslot server restore takes one of --tenant <tenant> and --user <name>, once",
     restoreUserExternal:

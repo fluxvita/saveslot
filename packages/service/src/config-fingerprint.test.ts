@@ -1,6 +1,6 @@
 // The deployment's configuration fingerprint (06-cli §4.1 «各进程相同的配置»): each setting told
-// apart on its own, lists taken as sets, nothing of a value kept; recorded once, rewritten by a
-// process holding the server lock alone, refused to any other. Fictional settings.
+// apart on its own, lists taken as sets, nothing of a value kept; recorded and rewritten only by a
+// process holding the server lock alone; any other refused when none is recorded or it differs. Fictional settings.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import {
   ConfigFingerprintMismatch,
+  ConfigFingerprintNotRecorded,
   checkConfigFingerprint,
   differences,
   FINGERPRINT_ITEMS,
@@ -127,11 +128,15 @@ describe("checking it against the control database's", () => {
     ).rows[0]?.value;
 
   it(
-    "written when none is there; the same: nothing; different: refused unless alone, then rewritten",
+    "none there: refused unless alone, then written; the same: nothing; different: refused unless alone, then rewritten",
     async () => {
       const a = fingerprintOf(BASE);
       const b = fingerprintOf({ ...BASE, allowedOrigins: ["https://app.example"] });
-      expect(await checkConfigFingerprint(db, a, { exclusive: false })).toEqual({
+      await expect(checkConfigFingerprint(db, a, { exclusive: false })).rejects.toBeInstanceOf(
+        ConfigFingerprintNotRecorded,
+      );
+      expect(await recorded()).toBeUndefined();
+      expect(await checkConfigFingerprint(db, a, { exclusive: true })).toEqual({
         kind: "written",
       });
       expect(await recorded()).toBe(JSON.stringify(a));

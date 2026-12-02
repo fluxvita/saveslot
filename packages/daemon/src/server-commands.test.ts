@@ -476,6 +476,47 @@ describe.skipIf(TEST_BACKEND !== "postgres")("saveslot server start: the connect
     },
     T,
   );
+
+  it(
+    "SIGTERM or SIGINT while it waits for the lock: it ends at once, 0, having started nothing",
+    async () => {
+      const name = pg.name();
+      const open = () => openControlDatabase(pg.cell, name, { create: true });
+      const keyFile = join(keyDir(), "handle-key");
+      const e = { ...env(keyFile), SAVESLOT_LISTEN: `127.0.0.1:${await freePort()}` };
+      expect((await server(["init"], { env: e, openControl: open })).code).toBe(0);
+      // Held alone, as a restore holds it: the start waits.
+      const holder = await openControlDatabase(pg.cell, name);
+      try {
+        const got = await holder.write((tx) =>
+          tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+            SERVER_LOCK.toString(),
+          ]),
+        );
+        expect(got.rows[0]?.got).toBe(true);
+        let stop!: () => void;
+        const stopped = new Promise<void>((r) => {
+          stop = r;
+        });
+        const started = performance.now();
+        const run = server(["start"], {
+          env: e,
+          openControl: open,
+          backend: { open: () => Promise.reject(new Error("no tenant is opened")) },
+          stopped: () => stopped,
+        });
+        setTimeout(stop, 300);
+        const r = await run;
+        // Well within the 30 seconds it would otherwise wait.
+        expect(performance.now() - started).toBeLessThan(10_000);
+        expect(r).toMatchObject({ code: 0, err: "" });
+        expect(r.out).not.toContain("listens on");
+      } finally {
+        await holder.close();
+      }
+    },
+    T,
+  );
 });
 
 describe("saveslot server init: what it refuses before the database", () => {
