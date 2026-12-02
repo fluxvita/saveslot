@@ -154,6 +154,7 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
+  deletionsSince,
   type Fallback,
   readUnderAnotherTask,
   rowEvents,
@@ -2330,6 +2331,30 @@ async function writeIn(
         ver: `v${given.op}.${given.restoreCount}`,
         ...f.origin,
       });
+    }
+    // A version seen before a deletion confirmation or a cancellation that changed the row or
+    // entity: judging does not read deletion events in this version (07-scope-v1 §3.4), so the op
+    // is not judged without them. Read again, its `ver` is the deletion's or later. An undo does
+    // no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
+    if (
+      !isNew &&
+      !work.createdHere &&
+      external === undefined &&
+      o.kind !== "undo" &&
+      !seenCurrent
+    ) {
+      const missed = await deletionsSince(tx, await rowVersions(tx, verTable, id), seen, op);
+      if (missed.length > 0) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          {
+            reason: "not_implemented",
+            param: `${param}/ver`,
+            deletions: [...new Set(missed.map((x) => x.deletion))],
+          },
+        );
+      }
     }
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.

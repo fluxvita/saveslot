@@ -250,6 +250,29 @@ afterEach(() => {
 
 describe("a deletion previewed and confirmed", () => {
   it(
+    "a row listed whose cells the deletion leaves as they were: the receipt gives its ver as it is, and a write with it goes on",
+    async () => {
+      // 45, then corrected to 35; the 45's words deleted: the row is listed (the giver of its
+      // existence changed), its value and its cell as they were, so no new version.
+      const { row, second } = await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      const receipt = await confirm(binding);
+      const listed = receipt.rows.find((r: Any) => r.target.row === row) as Any;
+      expect(listed?.ver).toBe(second.ops[0].ver);
+      const read = await query(s.store, ctx(), { table: "lunches" });
+      expect(read.rows.map((x: Any) => x.ver)).toEqual([listed?.ver]);
+      const r = await w(
+        [{ intent: "update", table: "lunches", row, ver: listed?.ver, set: { amount: "40" } }],
+        "lunch was 40",
+      );
+      expect(r.ops[0].fields.amount.result).toBe("applied");
+    },
+    T,
+  );
+
+  it(
     "the lunch of 09 §4.4: the correction's words deleted, the amount back to 45; read back as the preview said",
     async () => {
       const { row } = await lunch();

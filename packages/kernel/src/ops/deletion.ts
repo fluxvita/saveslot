@@ -45,6 +45,7 @@ import {
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/zone.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
@@ -307,7 +308,8 @@ const itemVerOf = (id: string, seq: Seq, rc: number) => `iv_${id.slice(3)}.${seq
 function receiptOf(
   preview: DeletionPreview,
   d: { readonly id: string; readonly seq: Seq; readonly dueAt: string; readonly rc: number },
-  stillThere: ReadonlySet<string>,
+  /** Each listed row or entity still there after the deletion, with its version's operation. */
+  vers: ReadonlyMap<string, number>,
   replayed: boolean,
   /** The items opened, in the order of `now_awaiting` (the item events'). */
   opened: readonly string[] = [],
@@ -330,7 +332,8 @@ function receiptOf(
     })),
     rows: rows.map((r) => {
       const id = r.target.row ?? r.target.entity ?? "";
-      return stillThere.has(id) ? { ...r, ver: verOf(d.seq, d.rc) } : r;
+      const v = vers.get(id);
+      return v !== undefined ? { ...r, ver: verOf(v as Seq, d.rc) } : r;
     }),
     rows_total: rows.length,
     ...(replayed ? { replayed: true as const } : {}),
@@ -531,6 +534,36 @@ function namingFor(
   };
 }
 
+/**
+ * The version of each row or entity `rows` lists, as of operation `upTo` (01-objects «版本标记
+ * `ver`»: store/version-ops.ts): the deletion's own where it changed the row's cells, the row's
+ * version as it was where it did not. By row or entity ID; one missing has no cell.
+ */
+async function versionsAt(
+  tx: ReadTx,
+  slot: string,
+  rows: readonly { readonly table: string; readonly id: string }[],
+  upTo: Seq,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (rows.length === 0) return out;
+  const tables = (await readSlots(tx)).find((x) => x.slot === slot)?.compiled.tables ?? [];
+  const byTable = new Map<string, string[]>();
+  for (const r of rows) byTable.set(r.table, [...(byTable.get(r.table) ?? []), r.id]);
+  const at = versionOps("v", "$2");
+  for (const [tableId, ids] of byTable) {
+    const t = tables.find((x) => x.id === tableId);
+    if (t === undefined || t.kind !== "base") continue;
+    const r = await tx.query<{ id: string; v: unknown }>(
+      `SELECT v.row_id AS id, max(${at.op}) AS v FROM "${t.physical.table}__ver" v
+       WHERE v.row_id = ANY($1) AND ${at.where} GROUP BY v.row_id`,
+      [ids, upTo] as never,
+    );
+    for (const x of r.rows) out.set(x.id, Number(x.v));
+  }
+  return out;
+}
+
 /** The tables' names now, by ID, in the slot the binding names. */
 async function tableNames(tx: ReadTx, slot: string): Promise<Map<string, string>> {
   const s = (await readSlots(tx)).find((x) => x.slot === slot);
@@ -580,8 +613,11 @@ export async function confirmDeletion(
             : { table: names.get(r.table) ?? r.table, row: r.id },
           result: r.outcome,
         }));
-        const stillThere = new Set(
-          was.rows.filter((r) => r.outcome !== "deleted").map((r) => r.id),
+        const vers = await versionsAt(
+          tx,
+          input.binding.slot,
+          was.rows.filter((r) => r.outcome !== "deleted"),
+          was.seq,
         );
         const lists = await replayedItems(tx, input.binding.slot, was.seq, rc);
         const preview: DeletionPreview = {
@@ -593,7 +629,7 @@ export async function confirmDeletion(
         };
         return {
           receipt: {
-            ...receiptOf(preview, { ...was, rc }, stillThere, true),
+            ...receiptOf(preview, { ...was, rc }, vers, true),
             now_awaiting: lists.now_awaiting.slice(0, LIST_LIMIT),
             now_awaiting_total: lists.now_awaiting.length,
             now_effective_total: lists.now_effective_total,
@@ -654,14 +690,19 @@ export async function confirmDeletion(
         head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
         newId: () => `pi_${randomCrockford(16)}`,
       });
-      const stillThere = new Set(
-        plan.rows.filter((r) => r.result.result.existsAfter).map((r) => r.id),
+      const vers = await versionsAt(
+        tx,
+        plan.slot,
+        plan.rows
+          .filter((r) => r.result.result.existsAfter)
+          .map((r) => ({ table: r.table.id, id: r.id })),
+        seq,
       );
       return {
         receipt: receiptOf(
           previewOf(plan, await writersOf(tx, impactOps(items)), items),
           { id, seq, dueAt, rc },
-          stillThere,
+          vers,
           false,
           items.flatMap((out) => out.opened.map((o) => o.id)),
         ),

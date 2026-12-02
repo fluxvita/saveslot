@@ -22,8 +22,12 @@ import {
   taskKnown,
   taskOfOperation,
 } from "../store/readable-content.ts";
+import { versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import type { StoredEvent } from "./record.ts";
+
+/** The versions of a version-table row `v` (../store/version-ops.ts). */
+const { opened: OPENED, closed: CLOSED } = versionOpsApart("v");
 
 export interface SlotRow {
   readonly slot: SlotId;
@@ -308,7 +312,8 @@ export async function readUnderAnotherTask(
 /** The operations of the row's versions (01-objects «版本标记»: not `schema_switch`). */
 export async function rowVersions(tx: ReadTx, verTable: string, row: string): Promise<Set<number>> {
   const r = await tx.query<{ v: unknown }>(
-    `SELECT DISTINCT rec_from AS v FROM "${verTable}" WHERE row_id = $1 AND intent <> 'schema_switch'`,
+    `SELECT v.rec_from AS v FROM "${verTable}" v WHERE v.row_id = $1 AND ${OPENED.where}
+     UNION SELECT v.rec_to FROM "${verTable}" v WHERE v.row_id = $1 AND ${CLOSED.where}`,
     [row],
   );
   return new Set(r.rows.map((x) => Number(x.v)));
@@ -338,6 +343,42 @@ export async function rowVersionsEver(
   const out = new Set<number>();
   for (const name of tables) for (const v of await rowVersions(tx, `${name}__ver`, row)) out.add(v);
   return out;
+}
+
+/**
+ * The deletion confirmations and cancellations that gave the row or entity a version after `seen`
+ * and before `op` (01-objects «版本标记 `ver`»: the cells they closed or opened), with their
+ * deletion IDs, by operation: judging a write does not read deletion events in this version
+ * (07-scope-v1 §3.4), so a write that did not see them is not judged.
+ */
+export async function deletionsSince(
+  tx: ReadTx,
+  versions: ReadonlySet<number>,
+  seen: number,
+  op: number,
+): Promise<{ op: number; deletion: string }[]> {
+  const after = [...versions].filter((v) => v > seen && v < op);
+  if (after.length === 0) return [];
+  // The deletion events first, by `events`' key; then their target blocks, each by `content`'s
+  // key (`readableContentOf`: a join on `seq = ANY` can scan the whole of `content`).
+  const deletions = await tx.query<{ seq: unknown }>(
+    `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    [after] as never,
+  );
+  if (deletions.rows.length === 0) return [];
+  const r = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT seq, body FROM ${readableContentOf("$1", "x.path = 'target'")} c ORDER BY seq`,
+    [deletions.rows.map((x) => Number(x.seq))] as never,
+  );
+  return r.rows.map((x) => {
+    const t = x.body === null ? undefined : (JSON.parse(x.body) as { deletion?: unknown });
+    if (typeof t?.deletion !== "string") {
+      throw new WriteError("internal", "a deletion event without its deletion ID", {
+        reason: "inconsistent",
+      });
+    }
+    return { op: Number(x.seq), deletion: t.deletion };
+  });
 }
 
 /** The current restore count: taken where every path takes it (store/restore-point.ts). */
