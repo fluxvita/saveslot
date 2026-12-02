@@ -40,7 +40,7 @@
 | `schema_draft` | 改动类别 `reextract`；字段上的 `reextract`；`extends`、`compatibility`；`derived` 改 `base`；**在写入过的表上**：表的时间类型变更、增删改 `entity_key`、改 `granularity`、`base` 改 `derived`、`ref` 与其他类型互转、改 `ref` 的目标、换一组来源键（`change_external_key`）、来源键字段改类型或收紧约束、改类型（`change_type`）、换量纲（`change_dimension`）（对应的改动码见 5.3；`reason` 是 `table_written`）；字段上的 `migrate`、表达式形式的 `backfill`（常量形式照做；`reason` 是 `parameter`，`param` 指到那个键）；`migrate` / `backfill` 表达式引用本字段以外的字段；最外层不是聚合的派生规则、沙箱函数规则。草稿里出现时整份草稿报 `not_in_this_version` |
 | 标记 | `stale`、`pending_extraction`；`possibly_affected` 的 `applied_by_rule` |
 | 提醒 | `job_items_appended` |
-| 提示 | `job_failed` |
+| 提示 | `job_failed`；`migration_progress` |
 | 操作 | `extract_claim`、`extract_submit` |
 | 错误 | `lease_expired`、`referenced` |
 | slot 策略 | 冲突期间按来源级别裁定（第一版只有 `keep_current`）；额外的高影响表 / 字段；"某类处理只接受用户会话的确认"开关 |
@@ -51,7 +51,7 @@
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
 | 隐私删除 | `deletion_preview`、`delete`、撤回删除（`deletion` 事项的 `cancel`）；只因它们而有的字段、标记（`pending_deletion`、`dangling_ref`）、事项类型 `deletion`、句柄 `dc_`，与 `sources` 的 `deletion` 字段 | 4.7、5.4；`Marks`（第 3 节）、`ErrorCode` 表里与删除有关的行（`preview_outdated`、`pending_deletion_source`、`pending_deletion_target`、`handle_expired` 的 `executed` 等） |
-| 重建物理表的迁移 | 在写入过的表上加字段、删字段、收紧约束、改精度、换单位；迁移的进度（`migration`、`migration_progress`） | 5.3（`SchemaChange`、`SchemaImpact`、`MigrationStatus`）；`draft_outdated` 与 `not_in_this_version` 的 `table_written`、`migrate_failed` |
+| 重建物理表的迁移 | 在写入过的表上加字段、删字段、收紧约束、改精度、换单位；迁移的状态（`migration`；进度与 `migration_progress` 第一版也不给） | 5.3（`SchemaChange`、`SchemaImpact`、`MigrationStatus`）；`draft_outdated` 与 `not_in_this_version` 的 `table_written`、`migrate_failed` |
 | 对拍 | `log.reconcile` | 8.4 里 `log.reconcile` 的部分 |
 | 修改 slot 策略 | `policy.set` | 8.2 |
 
@@ -511,7 +511,7 @@ type SchemaDocument = Record<string, unknown>;
 interface MigrationStatus {
   target_sv: Sv;
   state: "building" | "failed";
-  progress?: { done: number; total: number };
+  progress?: { done: number; total: number };  // @later：第一版构建在一个事务里，提交之前没有进度
   item?: ItemId;                 // 对应的 schema_change（或 @later migration_diff）事项
 }
 ```
@@ -1646,7 +1646,7 @@ interface SchemaDraftResult extends CommonResult {
   /** applied：已生效（新建 slot；或按 slot 策略自动生效的改动）。pending：生成了 schema_change 事项。 */
   outcome: "applied" | "pending";
   sv?: Sv;                                   // outcome: applied 且已经切换时的新版本（只改目录的改动、新建 slot 当场切换）
-  migration?: MigrationStatus;               // outcome: applied 且要后台建新物理表时：切换前 sv 不给，进度见这里与 notices
+  migration?: MigrationStatus;               // @later：第一版要在写入过的表上重建物理表的草稿不会 applied（这些改动 auto 为 false）；确认之后的迁移状态见 ResolveReceipt.schema 与事项详情
   item?: { id: ItemId; item_ver: ItemVer };  // outcome: pending。本回执已给出事项的全部内容，算读到
   superseded_draft?: DraftId;                // 被这次提交取代的旧草稿
   replayed?: true;
@@ -1667,7 +1667,7 @@ interface SchemaChange {
   /** 带旧 sv、写到这个字段的写入是否还被接受。带 as_never_written 的项一律为 false：切换之后带旧 sv 写这张表的写入整表被拒。 */
   compatible_with_old_writes: boolean;
   destructive: boolean;          // 会丢数据（删表、删字段、收紧约束后置空等）。从未被写入的表上没有值可丢，为 false
-  auto: boolean;                 // 按 slot 策略可自动生效（这一项改动所属的类别在 auto_apply 里）
+  auto: boolean;                 // 这一项可以不经确认生效：所属类别在 slot 策略的 auto_apply 里，并且不需要在写入过的表上重建物理表
   /** 这一项按"从未被写入"编译（只在这种项上出现，值总是 true，class 总是 metadata）：它只在这张表一直没被写入时成立。
    *  确认时这张表已被写入，整份草稿报 draft_outdated（table_written）；切换之后带旧 sv 写这张表的写入一律被拒（changed_fields 给 "*"）。 */
   as_never_written?: true;
@@ -1708,7 +1708,7 @@ interface SchemaImpact {
   trial?: { rows: number; failed: number; samples: Array<{ target: TargetRef; error: ValidationDetailCode }> };
   /** 分组键来自自由文本字段的派生规则。 */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
-  estimated_seconds?: number;
+  estimated_seconds?: number;   // 要在写入过的表上重建时：迁移期间这个租户暂停约多少秒，按草稿提交时的数据估算，确认时数据可能已经变多
   sources_to_reextract?: number; // @later
 }
 ```
@@ -1907,7 +1907,7 @@ type Notice =
   | { code: "schema_updated"; slot: SlotName; from: Sv; to: Sv; changed: string[] }                  // 本连接实例上次读到的 sv 落后。changed：from 之后到 to 之间每一次切换的改动目标，
                                                                                                      // 兼容的也算，写成「表」或「表.字段」，用现在的名字（被删的用删之前的名字）；slot 本身的改动
                                                                                                      // （改名、改时区）写成这个 slot 现在的名字。去重、按名字排序
-  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }
+  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later：第一版不给；调用方从 draft_outdated（migrating）与 catalog、事项详情里的 migration 得知有迁移开着
   | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // 已到期的删除尚未物理删除
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```

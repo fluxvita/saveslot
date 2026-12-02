@@ -146,7 +146,7 @@ This is decided by the slot's policy. When a slot is created, saveslot writes a 
 | Changing the criterion for suspected duplicates | Affects only rows added afterwards |
 | Changing the structure of a table that has never been written and that nobody else is using | There is no value to lose and no value to convert (section 4, "When the table has never been written") |
 
-What they have in common: they do not change existing values, do not make writes that carry an old version fail, and do not make existing reads see something different. **If even one item in a draft is not in this list, the whole draft goes to awaiting confirmation.**
+What they have in common: they do not change existing values, do not make writes that carry an old version fail, and do not make existing reads see something different. **If even one item in a draft is not in this list, the whole draft goes to awaiting confirmation.** Besides, a change that rebuilds the physical table of a table that has been written to (adding or dropping a field, changing a unit or a precision, tightening a constraint) goes to awaiting confirmation whatever its kind: once it is confirmed, saveslot builds the new table and switches to it, the tenant's reads and writes wait meanwhile, and the preview gives the estimated time beforehand.
 
 > The first version has no operation for changing the slot policy; every slot uses the policy written when it was created. The policy is written in the log and does not change with the kernel: if a later default policy adds kinds, it applies only to slots created afterwards.
 >
@@ -265,11 +265,11 @@ Such a change needs confirmation when someone else is using the table; when nobo
 
 The cost is that a table that has had a single piece of test data written can only be deleted and rebuilt. In the specification's table of change kinds, these rows say "Yes when the table has never been written" in the "first version" column.
 
-## 5. The migration process: reads never stop
+## 5. The migration process: a pause after the confirmation, an atomic switch
 
-> **0.2.0 does not yet provide migrations that need a physical table rebuilt**: drafts that add a field, delete a field, tighten a constraint, change precision or change a unit on a table that has been written cannot take effect yet: one that would take effect automatically (adding only an optional field, for example) reports `not_in_this_version` when it is submitted; one that waits for confirmation can be submitted and previewed, and its confirmation reports `not_in_this_version`, the draft staying where it is. Changes that touch only the catalog, and changes to a table that has never been written, take effect as usual in 0.2.0 ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7). The background build and switch described in this section are the design of such migrations.
+> **0.2.0 does not yet provide migrations that need a physical table rebuilt**: drafts that add a field, delete a field, tighten a constraint, change precision or change a unit on a table that has been written cannot take effect yet: one that would take effect automatically (adding only an optional field, for example) reports `not_in_this_version` when it is submitted; one that waits for confirmation can be submitted and previewed, and its confirmation reports `not_in_this_version`, the draft staying where it is. Changes that touch only the catalog, and changes to a table that has never been written, take effect as usual in 0.2.0 ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7). This section describes how such migrations are done.
 
-After a change is confirmed, how does the data go from the old structure to the new? saveslot's way is: **build the new version in the background, catch up, then switch once.** Throughout the process reads do not stop, and writes pause only for the instant of the switch.
+After a change is confirmed, how does the data go from the old structure to the new? saveslot's way is: **build the new version and switch to it in one write transaction.** While that transaction runs, the tenant's writes queue until it ends, and reads of it in the same process queue behind it too (in local mode, every read); before the confirmation, the preview gives an estimate of how long the wait is. Later, when data grows too large to wait for, the build becomes a batched one in the background: it builds while catching up with new writes, switches at the end, and reads do not stop.
 
 ### The state machine
 
@@ -280,8 +280,8 @@ draft → awaiting confirmation → migrating → switch → current → retired
 | Stage | Reads | Writes | What is going on |
 |---|---|---|---|
 | Draft to awaiting confirmation | Old version | Old version | The new version is only a proposal. It does not expire; a newly submitted draft supersedes an older draft that has not been confirmed |
-| Migrating | Old version | Old version | In the background the tables of the new version are built from the log, and the new writes made in the meantime are continuously caught up |
-| Switch | Not interrupted | Paused for a very short time | In one transaction the last stretch is caught up and the "current version" is pointed at the new version |
+| Migrating | Old version; queued while the build runs | Old version; queued while the build runs | In one write transaction the tables of the new version are built from the log and checked |
+| Switch | Same as above | Same as above | In the same transaction the "current version" is pointed at the new version |
 | Current | New version | New version | |
 | Retired | Not visible outside | Not writable | Kept internally, for reads at a point in time |
 
@@ -294,21 +294,21 @@ Every state change is a log event. The compiled definition is also recorded in t
 - **Every slot has a "current version pointer".** All reads and writes go through saveslot, which resolves the logical table name to the physical table the pointer points at.
 - **Whether a new table is needed depends on whether the physical shape changed.** A change that only renames or only changes descriptions leaves the table on disk looking the same, so no new table is built; only the catalog and the pointer change. Adding a field, deleting a field, or changing a type or unit changes the physical shape, so a new physical table carrying the new version number is built for that table. A table that has been built is never renamed; tables that did not change are reused across versions. Physical table names and column names are all IDs and are never exposed.
 - **The new version's tables are built by replaying the log into the new structure.** Each old write carries over only the fields it changed, and through the deterministic conversion becomes a new value. This incidentally verifies that "the log can rebuild the state". An individual's data volume is small, and taking this one path throughout is steadier than handling cases separately.
-- **The switch is one transaction**: lock the pointer, catch up the last stretch of the log, verify, change the pointer, and record a switch event. Reads do not take this lock and are not affected at all.
+- **The build and the switch are one write transaction**: create the new-version tables, replay the log, verify, change the pointer, and record a switch event. The whole transaction either commits or leaves nothing behind.
 
 What is used here is saveslot's own log, not a database's online schema-change tool. Those tools solve "both the old and the new version are writable at the same time" and "catching up with the database's log", and saveslot needs neither.
 
 ### Failure is safe
 
-Before the switch, the new version exists only in the background. If it fails, the whole thing is thrown away and the old version is not affected at all. After the switch, only forward migration is done, and there is no switching back.
+Before the switch, the new version exists only inside the build's transaction. If it fails, the whole thing is thrown away, a failure event is recorded, and the old version is not affected at all; submit the draft again once the cause is fixed. On a passing error such as a lost connection or insufficient resources, the migration stays "migrating" and is tried again the next time the tenant is opened; after 3 times in all it is recorded as failed. After the switch, only forward migration is done, and there is no switching back.
 
 While waiting for confirmation and while migrating, the old version stays writable as usual, and a newly written value may make the conversion expression impossible to compute (for example, when converting text to a number, a "fifteen" written in words arrives). There is a handling for each of the two points: at confirmation, saveslot in the same transaction computes again over the new writes made since the trial run, and if any cannot be computed it rejects this confirmation, the item stays open, and you fix the expression and submit the draft again; while migrating, a write that carries an old version number is computed by the new version in its own transaction, and if it cannot be computed the write is rejected with a hint to read again by the new version and write again. A migration that has been confirmed should not be held up by a later write; a value that cannot fit in the new version anyway is better rejected on the spot than quietly dropped at the switch.
 
-The new-version tables under construction are state of kind (c) described in chapter 3: they can be thrown away and rebuilt from the log. This is the one exception to "a table can be changed only by `apply`"; it formally becomes state computed from the log only at the switch event.
+The new-version tables under construction are state of kind (c) described in chapter 3: they exist only inside the build's transaction, can be thrown away and rebuilt from the log. This is the one exception to "a table can be changed only by `apply`"; it formally becomes state computed from the log only at the switch event.
 
 ### A privacy deletion confirmed halfway through a migration
 
-A deletion event counts only for the result in the current version. In the new-version tables being built in the background, the affected rows are dropped whole and rebuilt from the log. By then the deleted content can no longer be read in the log, so what is rebuilt naturally does not contain it.
+A deletion event counts only for the result in the current version. Deletions and the build queue in the same line of writes and do not interleave: for a deletion confirmed before the build, the deleted content can no longer be read in the log when the build runs, so what is rebuilt naturally does not contain it; a deletion after the build applies to the new version after the switch. Once the build is batched in the background, the affected rows in the new-version tables being built are dropped whole and rebuilt from the log.
 
 > The retired old-version tables are kept throughout the first version, and cleanup is left for later. The cleanup itself will also be a log event, so that "replaying from an empty database equals the online state" also holds for the old tables. Privacy deletion takes effect on old-version tables as well.
 

@@ -240,7 +240,7 @@
 | `deletion.cancelled` | 撤回一次删除 |
 | `deletion.executed` | 到期物理删除；导入时为占位的待删除项补的墓碑 |
 | `schema.draft_submitted` | 提交一份 schema 草稿 |
-| `schema.switched`、`schema.migration_failed` | 后台迁移走到切换或失败 |
+| `schema.switched`、`schema.migration_failed` | 迁移走到切换或失败 |
 | `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2：改策略（契约 `policy.set`），头事件，由用户会话产生 |
 | `principal.registered`、`principal.renamed`、`principal.revoked` | 主体管理 |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
@@ -338,18 +338,18 @@
 2. `schema.superseded`：这个 slot 有一份尚未确认的旧草稿时，一条（连同旧草稿的 `schema_change` 事项的 `item.superseded`）。
 3. `schema.compiled`。
 4. 之后分两种：
-   - 自动生效（新建 slot，或按 slot 策略可自动生效）：`schema.confirmed` → 建 slot 时一条 `slot.policy_set`（初始策略）→ **不需要重建任何物理表**（`rebuilt_tables` 为空：只改目录的变更）或建 slot 时直接 `schema.switched`（其后是这次切换填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末），否则 `schema.migration_started`。判据是物理形状变没变，与改动类别无关：加一个可选字段属于"只改元数据"类别，但要重建物理表，走 `schema.migration_started`。**新增一张表不算重建**：新表是空的，没有旧写入要转换，建表在切换的事务里完成，直接 `schema.switched`（`rebuilt_tables` 为空）。**从未被写入的表改结构同理**：这张表换一张新的物理表（编译后定义里的 `physical.since` 是本版），但日志里没有以它为目标的 `write.base`，没有旧写入要转换，同样在切换的事务里建表、直接 `schema.switched`，不列入 `rebuilt_tables`。
+   - 自动生效（新建 slot，或每一项改动都 `auto: true`）：`schema.confirmed` → 建 slot 时一条 `slot.policy_set`（初始策略）→ `schema.switched`（`rebuilt_tables` 为空；其后是这次切换填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末）。自动生效的草稿不重建写入过的表，所以这条路上没有 `schema.migration_started`：要在写入过的表上重建物理表的改动 `auto` 为 `false`，整份草稿待确认（[`04-contract.md`](04-contract.md)「schema_draft」）。要不要重建看物理形状变没变，与改动类别无关：在写入过的表上加一个可选字段属于"只改元数据"类别，但要重建物理表，所以它要确认，确认后走 `schema.migration_started`。**新增一张表不算重建**：新表是空的，没有旧写入要转换，建表在切换的事务里完成，直接 `schema.switched`（`rebuilt_tables` 为空）。**从未被写入的表改结构同理**：这张表换一张新的物理表（编译后定义里的 `physical.since` 是本版），但日志里没有以它为目标的 `write.base`，没有旧写入要转换，同样在切换的事务里建表、直接 `schema.switched`，不列入 `rebuilt_tables`。
    - 待确认：`item.created`（`schema_change` 事项）。
 
 **确认或拒绝**（`resolve`）：`item.resolved`（头）→ `schema.confirmed` 或 `schema.rejected` → 确认时接着是 `schema.switched`（不需要重建物理表；其后是填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末）或 `schema.migration_started`。草稿里凡按"从未被写入"编译的改动（`class` 因此记 `metadata`、可以不给 `migrate` 的那些），所在的表在确认时已被写入的，`resolve` 一律被拒（`draft_outdated`，`table_written`），不产生任何事件，事项保持未决。确认时不按写入过的表重新编译：`schema.compiled` 里记下的、确认方看到的判定就是要执行的判定。
 
-**后台迁移结束**：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 填派生表的 `write.derived`（见下）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头）。
+**迁移结束**（确认之后紧接着的构建与切换，或打开租户时接着做崩溃留下的，data-model「失败与崩溃」）：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 填派生表的 `write.derived`（见下）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头）。
 
-**切换时的派生表**：任何一次切换（提交即自动生效的、确认的、后台迁移结束的）里，`schema.switched` 之后紧跟这次切换填派生表的 `write.derived`，排在因切换被取代的事项的 `item.superseded` 与 `premise.changed` 之前。规则版本变了的每张派生表（新加的、改了规则的、因依赖方重编而规则版本加 1 的、从未被写入的基础表改成的）按新规则在当前基础数据上求值，每个有行的分区一条；之后按派生依赖刷新读这些表的下游派生表，下游只为结果变了的分区记。次序先按派生依赖的拓扑序，同一张表内按 `partition_id`。`write.derived` 的 `actor` 是这次操作头事件的 `actor`（提交方、确认方，或后台迁移结束时的 `system`），`read_pos` 是 `schema.switched`。规则版本没变的派生表不记。建 slot 时基础表是空的，没有这些事件。读时计算的派生表（`time_dependency` 为 `now`）不填、不记。依据见 [`../process/decisions/derived-tables-on-an-existing-slot.md`](../process/decisions/derived-tables-on-an-existing-slot.md)。
+**切换时的派生表**：任何一次切换（提交即自动生效的、确认的、迁移结束的）里，`schema.switched` 之后紧跟这次切换填派生表的 `write.derived`，排在因切换被取代的事项的 `item.superseded` 与 `premise.changed` 之前。规则版本变了的每张派生表（新加的、改了规则的、因依赖方重编而规则版本加 1 的、从未被写入的基础表改成的）按新规则在当前基础数据上求值，每个有行的分区一条；之后按派生依赖刷新读这些表的下游派生表，下游只为结果变了的分区记。次序先按派生依赖的拓扑序，同一张表内按 `partition_id`。`write.derived` 的 `actor` 是这次操作头事件的 `actor`（提交方、确认方，或迁移结束时的 `system`），`read_pos` 是 `schema.switched`。规则版本没变的派生表不记。建 slot 时基础表是空的，没有这些事件。读时计算的派生表（`time_dependency` 为 `now`）不填、不记。依据见 [`../process/decisions/derived-tables-on-an-existing-slot.md`](../process/decisions/derived-tables-on-an-existing-slot.md)。
 
-**切换时的前提**：任何一次切换（不需要重建物理表的，以及后台迁移结束的）之后，新版删除了某条前提声明所声明的字段（含随表删除的字段）时，在 `schema.switched`、填派生表的 `write.derived` 与它的 `item.superseded` 之后至多一条 `premise.changed`（§5.10）；没有这样的声明时不产生。
+**切换时的前提**：任何一次切换（不需要重建物理表的，以及迁移结束的）之后，新版删除了某条前提声明所声明的字段（含随表删除的字段）时，在 `schema.switched`、填派生表的 `write.derived` 与它的 `item.superseded` 之后至多一条 `premise.changed`（§5.10）；没有这样的声明时不产生。
 
-后台构建新版表的过程不产生事件。
+构建新版表的过程不产生事件：第一版它与切换在同一个写事务里，以后的分批构建同样不产生。
 
 例：建 `ledger` slot。
 
@@ -664,7 +664,7 @@
 
 #### `schema.switched`
 
-当前版本指针指向新版。不需要重建物理表的变更（`rebuilt_tables` 为空）与建 slot 时，它是提交或确认那次操作的一员；经过后台迁移的是头事件（`actor: "system"`，`trigger: "migration"`）。
+当前版本指针指向新版。不需要重建物理表的变更（`rebuilt_tables` 为空）与建 slot 时，它是提交或确认那次操作的一员；经过迁移构建的是头事件（`actor: "system"`，`trigger: "migration"`）。
 
 | path | 种类 | 内容 |
 |---|---|---|
@@ -1734,7 +1734,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 值 | 用在 |
 |---|---|
 | `deletion_expiry` | 到期物理删除 |
-| `migration` | 后台迁移的切换与失败 |
+| `migration` | 迁移的切换与失败 |
 | `restore` | `tenant.restored`；恢复流程按登记重新生成的删除确认与撤回 |
 | `restore_backfill` | 恢复流程补的墓碑 |
 | `import` | 导入时为占位的待删除项补的墓碑 |

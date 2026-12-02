@@ -161,7 +161,7 @@ It also solves the "cycle" between modules. A write produces items, and resolvin
 
 ### How background tasks come in
 
-Some things are not called by anyone but have to be done when their time comes: flushing read records to disk, physical erasure that has come due, the background build of a table-structure migration. They run into two rules: transactions can be opened only by `ops`; the kernel does not read the clock.
+Some things are not called by anyone but have to be done when their time comes: flushing read records to disk, physical erasure that has come due, and later the batched background build of a table-structure migration (in the first version a migration builds right after its confirmation, not as a background task). They run into two rules: transactions can be opened only by `ops`; the kernel does not read the clock.
 
 So a background task is split into three parts:
 
