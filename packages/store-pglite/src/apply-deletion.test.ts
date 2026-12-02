@@ -974,3 +974,234 @@ describe("a deletion that only closes a state entity's cells: its ver is the del
     T,
   );
 });
+
+// A premise declared with the version read before a deletion that only closed the entity's cells:
+// it changed by that deletion, and the reason is the deletion's (02-integrity «什么算前提变了»).
+describe("a premise declared with a version from before a deletion: changed, by the deletion", () => {
+  it(
+    "a state entity's December stretch deleted, then a premise on it with the ver before",
+    async () => {
+      const first = await w(
+        [
+          {
+            intent: "insert",
+            table: "budget",
+            set: { amount: "5000" },
+            valid_from: "2026-10-01",
+            valid_to: "2026-10-20",
+          },
+        ],
+        "5000 for October",
+      );
+      const e = first.ops[0].target.entity as string;
+      const second = await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity: e,
+            ver: first.ops[0].ver,
+            set: { amount: "3000" },
+            valid_from: "2026-12-01",
+            valid_to: "2026-12-20",
+          },
+        ],
+        "3000 for December",
+      );
+      const made = await confirmDeletion(s.store, {
+        slot: await slotId(),
+        table: await compiled("budget"),
+        row: e,
+        sources: [await sourceOf("3000 for December")],
+        actor: USER,
+        now: now(),
+      });
+      const declared = await w(
+        [
+          {
+            intent: "insert",
+            table: "lunches",
+            set: { amount: "12" },
+            premises: [{ table: "budget", entity: e, ver: second.ops[0].ver }],
+          },
+        ],
+        "12, within the budget",
+      );
+      const decls = await s.store.read((tx) =>
+        tx.query("SELECT state, reason, since::int FROM premise_decls WHERE op = $1", [
+          declared.seq,
+        ]),
+      );
+      expect(decls.rows).toEqual([{ state: "changed", reason: "deleted", since: made.self }]);
+    },
+    T,
+  );
+});
+
+// The refusal's edges: a `ver` taken by fallback; one op of several; a write with the `ver` read
+// after the deletion judged against later writes as ever; a cancellation as a version; several
+// deletions named once each, in order; a version seen at the deletion itself not refused.
+describe("a write with a version seen before a deletion: the edges", () => {
+  const D1 = `pi_${"7".repeat(16)}`;
+  const D2 = `pi_${"8".repeat(16)}`;
+  const thrownBy = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as { code: string; detail: Record<string, unknown> };
+    }
+    return undefined;
+  };
+  /** A lunch of 45, corrected to 35; its row and the correction's receipt. */
+  const lunch = async () => {
+    const r1 = await w(
+      [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+      "lunch was 45",
+    );
+    const row = r1.ops[0].target.row as string;
+    const r2 = await w(
+      [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+      "no, lunch was 35",
+    );
+    return { row, r2 };
+  };
+  const del = async (row: string, text: string, id?: string) =>
+    confirmDeletion(s.store, {
+      slot: await slotId(),
+      table: await compiled("lunches"),
+      row,
+      sources: [await sourceOf(text)],
+      actor: USER,
+      now: now(),
+      ...(id !== undefined ? { id } : {}),
+    });
+
+  it(
+    "a ver taken by fallback, from a read before the deletion: refused",
+    async () => {
+      const { row } = await lunch();
+      await query(s.store, ctx(), { table: "lunches" });
+      await del(row, "no, lunch was 35");
+      const e = await thrownBy(
+        w([{ intent: "update", table: "lunches", row, set: { amount: "40" } }], "lunch was 40"),
+      );
+      expect([e?.detail["reason"], e?.detail["param"], e?.detail["deletions"]]).toEqual([
+        "not_implemented",
+        "ops/0/ver",
+        [D1],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "several ops: the refusal names the op whose version is before the deletion",
+    async () => {
+      const { row, r2 } = await lunch();
+      const other = await w([{ intent: "insert", table: "lunches", set: { amount: "9" } }], "9");
+      await del(row, "no, lunch was 35");
+      const e = await thrownBy(
+        w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row: other.ops[0].target.row,
+              ver: other.ops[0].ver,
+              set: { amount: "10" },
+            },
+            { intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } },
+          ],
+          "10 and 40",
+        ),
+      );
+      expect([e?.detail["param"], e?.detail["deletions"]]).toEqual(["ops/1/ver", [D1]]);
+    },
+    T,
+  );
+
+  it(
+    "a ver read at the deletion itself is not refused, and a later write still makes it a candidate",
+    async () => {
+      const { row } = await lunch();
+      const made = await del(row, "no, lunch was 35");
+      const read = await query(s.store, ctx(), { table: "lunches" });
+      // The version seen is the deletion's own: not earlier than it (`>`, not `>=`).
+      expect((read.rows[0] as Any).ver).toBe(`v${made.self}.0`);
+      await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: (read.rows[0] as Any).ver,
+            set: { amount: "50" },
+          },
+        ],
+        "lunch was 50",
+      );
+      const r = await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: (read.rows[0] as Any).ver,
+            set: { amount: "40" },
+          },
+        ],
+        "lunch was 40",
+      );
+      expect(r.ops[0].fields.amount.result).toBe("candidate");
+    },
+    T,
+  );
+
+  it(
+    "a cancellation is a version of the row; the deletion and its cancellation named once",
+    async () => {
+      const { row, r2 } = await lunch();
+      const input = {
+        slot: await slotId(),
+        table: await compiled("lunches"),
+        row,
+        sources: [await sourceOf("no, lunch was 35")],
+        actor: USER,
+        now: now(),
+      };
+      await confirmDeletion(s.store, input);
+      const back = await cancelDeletion(s.store, { ...input, now: now() });
+      const read = await query(s.store, ctx(), { table: "lunches" });
+      expect((read.rows[0] as Any).ver).toBe(`v${back.self}.0`);
+      const e = await thrownBy(
+        w(
+          [{ intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "40" } }],
+          "lunch was 40",
+        ),
+      );
+      expect(e?.detail["deletions"]).toEqual([D1]);
+    },
+    T,
+  );
+
+  it(
+    "two deletions after the version seen: both named, in order",
+    async () => {
+      const { row, r2 } = await lunch();
+      const r3 = await w(
+        [{ intent: "update", table: "lunches", row, ver: r2.ops[0].ver, set: { amount: "30" } }],
+        "no, it was 30",
+      );
+      await del(row, "no, it was 30", D2);
+      await del(row, "no, lunch was 35", D1);
+      const e = await thrownBy(
+        w(
+          [{ intent: "update", table: "lunches", row, ver: r3.ops[0].ver, set: { amount: "40" } }],
+          "lunch was 40",
+        ),
+      );
+      expect(e?.detail["deletions"]).toEqual([D2, D1]);
+    },
+    T,
+  );
+});
