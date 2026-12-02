@@ -447,7 +447,7 @@ export class ProfileHarness {
    * invokes any mutating tool, a dedicated clone is started lazily (replaying any prior reads in
    * this case so read-tracking / `ver` checks remain faithful) and closed when the case ends.
    */
-  async withExecutor<T>(_isolated: boolean, fn: (exec: ToolExecutor) => Promise<T>): Promise<T> {
+  async withExecutor<T>(fn: (exec: ToolExecutor) => Promise<T>): Promise<T> {
     if (this.sharedClean === undefined) {
       this.sharedClean = await LiveInstance.start(this.templateHome, this.profile.clock);
     }

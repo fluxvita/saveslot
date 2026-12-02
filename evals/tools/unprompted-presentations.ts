@@ -1,22 +1,27 @@
 // Presentations of the saveslot MCP server for the direct-API unprompted read/write eval
-// (docs/zh-CN/spec/10-evals.md):
-//   1. `instructions_descriptions`: server `instructions` in the system prompt + full tool descriptions;
-//   2. `descriptions_only`: no `instructions` in the system prompt + full tool descriptions;
+// (docs/zh-CN/spec/10-evals.md §14.5):
+//   1. `instructions_descriptions`: full server `instructions` (static guidance + per-user slot
+//      list) in the system prompt + full tool descriptions;
+//   2. `descriptions_only`: no `instructions` at all in the system prompt + full tool descriptions;
 //   3. `names_and_titles`: no `instructions`, tools carry only their names and titles (no
 //      descriptions or parameter descriptions);
-//   4. `empty_instructions`: baseline — same host slot for server `instructions` as (1), with
-//      empty `instructions` (no server wording and no slot list) + full tool descriptions.
+//   4. `slot_list_only` (baseline): static guidance of `instructions` removed, per-user slot list
+//      kept in the system prompt + full tool descriptions. Comparing (1) with (4) isolates the
+//      static guidance wording; comparing (4) with (2) isolates the slot list.
 // Each of the four is run without and with `saveslot snippet` in the system prompt.
 
 import { TEXTS as CLI_TEXTS } from "../../packages/cli/src/texts.ts";
+import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
 import type { ProfileLanguage } from "./unprompted-schema.ts";
 
 export const BASE_PRESENTATIONS = [
   "instructions_descriptions",
   "descriptions_only",
   "names_and_titles",
-  "empty_instructions",
+  "slot_list_only",
 ] as const;
+
+export const SLOT_LIST_PLACEHOLDER = "{{SLOT_LIST}}";
 
 export type BasePresentation = (typeof BASE_PRESENTATIONS)[number];
 
@@ -122,7 +127,7 @@ export function presentTools(tools: readonly McpToolDef[], base: BasePresentatio
     }));
   }
   // For full-description presentations (instructions_descriptions, descriptions_only,
-  // empty_instructions), include the tool's title ahead of its description so changes to titles
+  // slot_list_only), include the tool's title ahead of its description so changes to titles
   // are visible to models whose API has no separate `title` field.
   return tools.map((t) => {
     const title = t.title?.trim();
@@ -134,6 +139,50 @@ export function presentTools(tools: readonly McpToolDef[], base: BasePresentatio
       inputSchema: t.inputSchema,
     };
   });
+}
+
+const NO_SLOTS_LINES: readonly string[] = [
+  INSTRUCTIONS.noSlots.schema,
+  INSTRUCTIONS.noSlots.noSchema,
+  INSTRUCTIONS.noSlots.scoped,
+];
+
+/**
+ * Splits a live server `instructions` string into its static guidance prefix and the trailing
+ * per-user slot list (05-surfaces §9 «slot 清单»).
+ */
+export function splitServerInstructions(instructions: string): {
+  readonly staticGuidance: string;
+  readonly slotList: string;
+} {
+  const lines = instructions.split(/\r?\n/);
+  const splitIdx = lines.findIndex(
+    (line) => line === INSTRUCTIONS.slotsLead || NO_SLOTS_LINES.includes(line),
+  );
+  if (splitIdx === -1) {
+    throw new Error(
+      `server instructions missing expected slot-list marker ("${INSTRUCTIONS.slotsLead}")`,
+    );
+  }
+  return {
+    staticGuidance: lines.slice(0, splitIdx).join("\n").trim(),
+    slotList: lines.slice(splitIdx).join("\n").trim(),
+  };
+}
+
+/**
+ * Applies a `--instructions-file` override to a profile's live server `instructions`, replacing
+ * only the static guidance while keeping each profile's live slot list (or substituting
+ * `{{SLOT_LIST}}` when the override includes that placeholder).
+ */
+export function applyInstructionsOverride(serverInstructions: string, override: string): string {
+  const { slotList } = splitServerInstructions(serverInstructions);
+  if (override.includes(SLOT_LIST_PLACEHOLDER)) {
+    return override.replaceAll(SLOT_LIST_PLACEHOLDER, slotList).trim();
+  }
+  const trimmed = override.trim();
+  if (trimmed === "") return slotList;
+  return `${trimmed}\n${slotList}`;
 }
 
 /** Builds the system prompt for one presentation. */
@@ -158,9 +207,14 @@ export function buildSystemPrompt(o: {
     if (trimmed !== "") {
       parts.push(`## MCP server instructions (saveslot)\n${trimmed}`);
     }
+  } else if (o.base === "slot_list_only") {
+    const { slotList } = splitServerInstructions(o.serverInstructions);
+    if (slotList !== "") {
+      parts.push(`## MCP server instructions (saveslot)\n${slotList}`);
+    }
   }
-  // For `empty_instructions` (baseline), `descriptions_only`, and `names_and_titles`, no server
-  // instructions text is added to the system prompt (not even a heading naming saveslot).
+  // For `descriptions_only` and `names_and_titles`, no server instructions text is added to the
+  // system prompt (not even a heading naming saveslot).
 
   return parts.join("\n\n");
 }

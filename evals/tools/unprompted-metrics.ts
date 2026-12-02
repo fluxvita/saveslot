@@ -83,16 +83,20 @@ export interface PresentationSummary {
   readonly errorCount: number;
 }
 
-/** Resolves a table reference (`slot.table` or unique `table`) against a profile's schema. */
+/** Resolves a table reference (`slot.table` or unique `table`, with optional quotes per part) against a profile's schema. */
 export function resolveTableRef(
   raw: string,
   tables: ReadonlyMap<string, { readonly slot: string; readonly table: string }>,
 ): { readonly slot: string; readonly table: string } | undefined {
-  const cleaned = raw.trim().replace(/^["`]|["`]$/g, "");
-  if (cleaned === "") return undefined;
+  const parts = raw
+    .trim()
+    .split(".")
+    .map((p) => p.trim().replace(/^["`]|["`]$/g, ""));
+  if (parts.length === 0 || parts.some((p) => p === "")) return undefined;
+  const cleaned = parts.join(".");
   const direct = tables.get(cleaned);
   if (direct !== undefined) return direct;
-  if (!cleaned.includes(".")) {
+  if (parts.length === 1) {
     const matches = [...tables.values()].filter((t) => t.table === cleaned);
     if (matches.length === 1) return matches[0];
   }
@@ -106,7 +110,8 @@ export function sqlTableRefs(
 ): { readonly slot: string; readonly table: string }[] {
   const out: { readonly slot: string; readonly table: string }[] = [];
   const seen = new Set<string>();
-  const re = /\b(?:from|join)\s+(["`]?[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?["`]?)/gi;
+  const re =
+    /\b(?:from|join)\s+(["`]?[a-zA-Z_][a-zA-Z0-9_]*["`]?(?:\s*\.\s*["`]?[a-zA-Z_][a-zA-Z0-9_]*["`]?)?)/gi;
   for (const m of sql.matchAll(re)) {
     const ref = m[1];
     if (ref === undefined) continue;
@@ -127,11 +132,6 @@ function matchesExpect(
   expect: NonNullable<UnpromptedCase["expect"]>,
 ): boolean {
   return ref !== undefined && ref.slot === expect.slot && expect.tables.includes(ref.table);
-}
-
-function isContractErrorCode(call: RecordedToolCall, code: string): boolean {
-  const err = call.contractResult?.["error"];
-  return err !== null && typeof err === "object" && (err as { code?: unknown }).code === code;
 }
 
 /** Grades one case run deterministically from its recorded tool calls. */
@@ -172,8 +172,7 @@ export function judgeCaseRun(
 
   if (testCase.kind === "write" && testCase.expect !== undefined) {
     for (const c of calls) {
-      if (c.tool !== "saveslot_write") continue;
-      if (isContractErrorCode(c, "unknown_table")) continue;
+      if (c.tool !== "saveslot_write" || c.isError) continue;
       const ops = c.arguments["ops"];
       if (!Array.isArray(ops)) continue;
       for (const op of ops) {
@@ -248,7 +247,10 @@ export function summarizeRuns(
     let errorCount = 0;
 
     for (const r of group) {
-      if (r.error !== undefined) errorCount += 1;
+      if (r.error !== undefined) {
+        errorCount += 1;
+        continue;
+      }
       const entry = caseById.get(`${r.profileId}:${r.caseId}`);
       if (entry === undefined) {
         const p = profileById.get(r.profileId);
@@ -308,6 +310,7 @@ export function formatSummaryTable(summaries: readonly PresentationSummary[]): s
     "Write:unprompted",
     "Write:right-table",
     "Write:spurious",
+    "Errors",
   ];
   const rows = summaries.map((s) => [
     s.presentationId,
@@ -317,6 +320,7 @@ export function formatSummaryTable(summaries: readonly PresentationSummary[]): s
     fmtRatio(s.writes.unprompted),
     fmtRatio(s.writes.rightTarget),
     fmtRatio(s.writes.spurious),
+    String(s.errorCount),
   ]);
   const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
   const pad = (cells: readonly string[]) =>

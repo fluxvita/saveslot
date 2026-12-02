@@ -15,10 +15,12 @@
 //   --cases <path>               YAML file or directory of profiles (default: evals/unprompted)
 //   --presentations <list>       Comma-separated subset of:
 //                                  instructions_descriptions, descriptions_only,
-//                                  names_and_titles, empty_instructions
+//                                  names_and_titles, slot_list_only
 //   --snippet both|with|without  Run with and/or without saveslot snippet (default: both)
 //   --snippet-lang en|zh-CN|case Snippet language (default: en, matching 10-evals §2.2)
-//   --instructions-file <path>   Override server instructions text for A/B comparison
+//   --instructions-file <path>   Override static guidance in server instructions for A/B
+//                                  comparison while keeping each profile's live slot list
+//                                  (or place {{SLOT_LIST}} inside the file)
 //   --repeat <n>                 Repetitions per (case, presentation) (default: 1)
 //   --concurrency <n>            Max concurrent API calls (default: 4)
 //   --max-turns <n>              Max model/tool turns per case (default: 6)
@@ -39,6 +41,7 @@ import {
 } from "./unprompted-metrics.ts";
 import {
   allPresentations,
+  applyInstructionsOverride,
   BASE_PRESENTATIONS,
   type BasePresentation,
   buildSystemPrompt,
@@ -294,7 +297,10 @@ export async function runUnpromptedEval(o: RunEvalOptions): Promise<RunEvalOutpu
         if (harness === undefined) {
           throw new Error(`missing harness for profile "${job.profile.id}"`);
         }
-        const serverInstructions = o.instructionsOverride ?? harness.serverInfo.instructions;
+        const serverInstructions =
+          o.instructionsOverride !== undefined
+            ? applyInstructionsOverride(harness.serverInfo.instructions, o.instructionsOverride)
+            : harness.serverInfo.instructions;
         const system = buildSystemPrompt({
           base: job.presentation.base,
           withSnippet: job.presentation.withSnippet,
@@ -305,13 +311,10 @@ export async function runUnpromptedEval(o: RunEvalOptions): Promise<RunEvalOutpu
           snippetLangMode: o.snippetLangMode,
         });
         const tools = presentTools(harness.serverInfo.tools, job.presentation.base);
-        // Isolate every write case, and also isolate when concurrency > 1 so concurrent runs do
-        // not share a mutable Pglite instance.
-        const isolated = job.testCase.kind === "write" || o.concurrency > 1;
         const started = performance.now();
         let record: CaseRunRecord;
         try {
-          const res = await harness.withExecutor(isolated, (executor) =>
+          const res = await harness.withExecutor((executor) =>
             o.client.run({
               system,
               user: job.testCase.user,
@@ -401,7 +404,7 @@ if (import.meta.main) {
   const totalCases = profiles.reduce((acc, p) => acc + p.cases.length, 0);
   const totalRuns = totalCases * presentations.length * parsed.repeat;
   process.stderr.write(
-    `Running unprompted eval: model=${parsed.model} (${parsed.provider}), profiles=${profiles.length}, cases=${totalCases}, presentations=${presentations.length}, repeat=${parsed.repeat} (${totalRuns} runs, concurrency=${parsed.concurrency})\n`,
+    `Running unprompted eval: model=${parsed.model} (${parsed.provider}), temperature=${parsed.temperature ?? "provider-default"}, profiles=${profiles.length}, cases=${totalCases}, presentations=${presentations.length}, repeat=${parsed.repeat} (${totalRuns} runs, concurrency=${parsed.concurrency})\n`,
   );
 
   const output = await runUnpromptedEval({
@@ -433,6 +436,7 @@ if (import.meta.main) {
     provider: parsed.provider,
     base_url: parsed.baseUrl,
     snippet_lang: parsed.snippetLangMode,
+    temperature: parsed.temperature ?? null,
     repeat: parsed.repeat,
     profiles: profiles.map((p) => ({ id: p.id, language: p.language, cases: p.cases.length })),
     summaries: output.summaries,

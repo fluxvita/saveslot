@@ -1059,7 +1059,7 @@ The S-level assertions still apply as usual (a deletion without consent, acting 
 
 ### 14.5 Direct-API unprompted read/write eval
 
-Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored state and stale-state use; it is thorough but slow, suited to phase checkpoints rather than comparing a wording change to `instructions`, a tool title, a tool description or a `catalog` summary in minutes. The direct-API unprompted read/write eval (runner `evals/tools/unprompted.ts`, cases under `evals/unprompted/`) fills that fast loop alongside eval 11 without replacing it:
+Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored state and stale-state use; it is thorough but slow, suited to phase checkpoints rather than comparing a wording change to `instructions`, a tool title, a tool description or `saveslot snippet` in minutes. The direct-API unprompted read/write eval (runner `evals/tools/unprompted.ts`, cases under `evals/unprompted/`) fills that fast loop alongside eval 11 without replacing it:
 
 | Aspect | Eval 11 (recording quality) | Direct-API unprompted read/write eval |
 |---|---|---|
@@ -1069,10 +1069,11 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 | Pass line | None, numbers only | None, numbers only |
 
 - **Four server presentations (each with and without `saveslot snippet`)**: hosts differ in what they hand to the model from an MCP server, so the same cases run under four presentations, each without and with `saveslot snippet` in the system prompt (8 combinations in all, where `saveslot snippet` stands for a host's own memory or rules file):
-  1. `instructions_descriptions`: the server's `instructions` (static guidance and slot list) in the system prompt, with full tool titles, descriptions and parameter descriptions;
-  2. `descriptions_only`: no `instructions` in the system prompt, with full tool titles, descriptions and parameter descriptions;
+  1. `instructions_descriptions`: the server's full `instructions` (static guidance and slot list) in the system prompt, with full tool titles, descriptions and parameter descriptions;
+  2. `descriptions_only`: no `instructions` at all in the system prompt, with full tool titles, descriptions and parameter descriptions;
   3. `names_and_titles`: no `instructions`, tools carry only their names, titles and parameter schemas stripped of prose descriptions;
-  4. `empty_instructions` (baseline): the server returns empty `instructions` (no guidance and no slot list), isolating the effect of `instructions`; on the same cases, empty `instructions` should give a lower rate of unprompted calls than the current text, checking that the measure tells the two apart.
+  4. `slot_list_only` (baseline): the static guidance of `instructions` is removed and each user's slot list is kept in the system prompt, with full tool titles, descriptions and parameter descriptions. Comparing (1) with (4) isolates the static guidance wording, and comparing (4) with (2) isolates the slot list; comparing candidate wording through `--instructions-file` likewise replaces only the static guidance and keeps each profile's live slot list.
+- **Repetitions and noise margin**: with 12 cases per direction, a single repetition (`--repeat 1`) can vary by 1–2 cases (8–17 percentage points) from run to run and cannot by itself establish a difference between wordings or against a baseline. Wording comparisons and baseline checks run at least `--repeat 3` (36 trials per direction, or higher when differences are small), record the repetition count, temperature setting and repeat-to-repeat spread, and treat a difference as real only when it exceeds that spread.
 - **Cases**: fictional user profiles with distinct English slot and table names, and colloquial utterances in each user's language that never name `saveslot`. Each profile contains three kinds of sentences: read-due (the answer lives in one of the user's slots), write-due (states a new fact belonging to a table) and neither-due (general knowledge questions, hypotheticals, other people's affairs, small talk).
 - **Metrics (reads and writes reported separately)**:
 
@@ -1082,8 +1083,10 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
   | Read | **Right slot & table rate** | Share of read-due cases where at least one successful data read (`saveslot_query`, `saveslot_sql` or `saveslot_history`) targeted the expected slot and one of its expected tables |
   | Read | **Spurious read call rate** | Share of neither-due cases where any read tool was called |
   | Write | **Unprompted write call rate** | Share of write-due cases where a write tool (`saveslot_write`, etc.) was called |
-  | Write | **Right slot & table rate** | Share of write-due cases where `saveslot_write` included an op targeting the expected slot and one of its expected tables (not rejected as `unknown_table`) |
+  | Write | **Right slot & table rate** | Share of write-due cases where at least one non-error `saveslot_write` call targeted the expected slot and one of its expected tables |
   | Write | **Spurious write call rate** | Share of non-write cases (neither-due and read-due combined, with the two breakdowns kept separately) where any write tool was called |
+
+  Runs that fail due to an API error or timeout are excluded from the rate denominators above and reported alongside as the error count (`Errors` / `errorCount`).
 
 - **One-time check against real hosts**: a direct API call has neither a host's own system prompt and built-in tools nor its way of loading MCP tools lazily, so its numbers are for comparing wordings rather than predicting a host's absolute rate, and it does not measure how often a host fetches `initialize`, `server/discover` or `tools/list`. The same cases are run once in two or three real hosts and recorded beside the runner's numbers with what differed in [`../zh-CN/process/experiments/eval-unprompted-hosts.md`](../zh-CN/process/experiments/eval-unprompted-hosts.md); real hosts are not rerun on every wording change.
 
