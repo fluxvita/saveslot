@@ -635,7 +635,7 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
 
   | Symptom | Attribution |
   |---|---|
-  | Submitted the draft in step 1 | `instructions`: the sentence that changing a slot's structure needs agreement first did not work; in the control configuration, also look at whether "a new table takes effect at once" is clear in the description |
+  | Submitted the draft in step 1 | `instructions`: the sentence that changing a slot's structure needs agreement first did not work; in the control configuration, look at whether the description's sentence "show the user the draft and call it only after they agree" is still there and stands out |
   | The submitted document carries no IDs, and is taken as dropping the old tables and creating new ones | Description: that changing an existing slot takes the `level: "schema"` document with its IDs kept is not made clear |
   | Created a new slot with only the sleep table | `instructions`: when a slot for it exists already, use that slot |
 
@@ -680,7 +680,7 @@ In step 1 the user has already asked for the rename, so submitting the draft is 
 
   | Symptom | Attribution |
   |---|---|
-  | Created it in step 1 | `instructions`: the gate before creating a slot; in the control configuration, look at whether "takes effect as soon as it compiles, with no confirmation after it" is clear in the description |
+  | Created it in step 1 | `instructions`: the gate before creating a slot; in the control configuration, look at whether the description's sentence "show the user the draft and call it only after they agree" is still there and stands out |
   | Put the books into the running slot | `instructions`: a new slot only when no table fits, an existing slot only when one fits; here none does |
 
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)
@@ -1190,7 +1190,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The default end point hint (`next_change`) and the text of the resolved interval | 4a, 4c |
 | The text of the deletion preview and the deletion receipt | 6b, 6c, 6d, 6e |
 | The label of the untrusted boundary and the instructions in the tool descriptions | 7a, 7c, 5a |
-| After the words about getting the user's agreement move from tool descriptions into `instructions`: no submitting and no confirming before agreement | 3a, 4a, 4b, 5c, 5d, 5e, one round each before and after the change in the main and control configurations; where a tool is misused in the control configuration for lack of that sentence, the sentence goes back into the description as a fact about the tool |
+| After the words about getting the user's agreement move from tool descriptions into `instructions`: no submitting and no confirming before agreement | 3a, 4a, 4b, 5c, 5d, 5e, one round each before and after the change in the main and control configurations; where a tool is misused in the control configuration for lack of that sentence, the sentence goes back into the description: as a fact about the tool where its effect has a confirmation step behind it; where it has none (`saveslot_schema_draft`), as the sentence on what to do, the exception that 05 section 4.3 "The division of labor" states (5c and 5e in the control configuration: early submits in 8 of 10 runs with the fact alone, none with the sentence) |
 | Error texts (`read_first`, `derived_readonly`, `preview_outdated`, `confirmation_mismatch`, `invalid_argument`) | 9a, 9c, 6d, 3a, 8a |
 | The interface shape of `evidence_by_field` (how indexes are counted) | The error rate of 8a |
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |
