@@ -16,12 +16,12 @@ import { describe, expect, it } from "vitest";
 import {
   asOfResult,
   changesResult,
-  periodOf,
   queryResult,
   sqlResult,
   timelineResult,
 } from "./render/reads.ts";
 import { type Boundary, type Line, render } from "./render/text.ts";
+import { periodOf } from "./render/values.ts";
 
 const cp = (...points: number[]) => String.fromCodePoint(...points);
 const terminal: Boundary = { kind: "terminal", color: false };

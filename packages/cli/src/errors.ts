@@ -14,8 +14,8 @@ import {
   VALIDATION_DETAIL_CODES,
 } from "@fluxvita/saveslot-client";
 import { blockedBy, closedLines } from "./render/pending.ts";
-import { periodOf, type R } from "./render/reads.ts";
 import { code, id, join, type Line, num, t, untrusted, words } from "./render/text.ts";
+import { periodOf, type R } from "./render/values.ts";
 import { TEXTS } from "./texts.ts";
 
 /** 06 §6.2, by contract code; `rate_limited` by its reason. A code not here exits 5. */

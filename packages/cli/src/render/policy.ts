@@ -3,8 +3,8 @@
 // defaults. What the service stored (a writer's name) stays inside the boundary.
 
 import { AUTO_APPLY_CLASSES, type SlotPolicy } from "@fluxvita/saveslot-client";
-import { actorOf, arr, count, obj, op, str } from "./reads.ts";
 import { code, join, type Line, name, t, time } from "./text.ts";
+import { actorOf, arr, count, obj, op, str } from "./values.ts";
 
 const CLASSES: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
 

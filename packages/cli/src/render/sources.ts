@@ -10,8 +10,8 @@ import {
   type SourcesGetResult,
   type SourcesListResult,
 } from "@fluxvita/saveslot-client";
-import { actorOf, arr, idOf, isObj, obj, op, type R, str, targetOf } from "./reads.ts";
 import { code, join, type Line, name, num, t, time, untrusted } from "./text.ts";
+import { actorOf, arr, idOf, isObj, obj, op, type R, str, targetOf } from "./values.ts";
 
 const KINDS: ReadonlySet<string> = new Set<string>(SOURCE_KINDS);
 const LEVELS: ReadonlySet<string> = new Set<string>(SOURCE_LEVELS);
