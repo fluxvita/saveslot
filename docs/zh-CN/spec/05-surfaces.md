@@ -149,7 +149,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 
 - `ledger slot 有 2 个待处理事项，最早一个已挂 9 天（saveslot_pending 可查看）`
 - `ledger 的 schema 已从 v1 更新到 v2，改动的有：budgets、expenses.payee（saveslot_catalog 可查看）`：`schema_updated` 只给改动的目标（表或"表.字段"，contract-types 第 7 节），不给改了什么，所以只列目标；slot 名与目标都在边界里；至多列 10 个，其余写"另有 N 个"；没有目标时不写"改动的有"
-- `ledger 正在迁移到 v2：已完成 120 / 2300（saveslot_pending pi_… 可查看）`
+- `ledger 正在迁移到 v2：已完成 120 / 2300（saveslot_pending pi_… 可查看）`（`migration_progress`，第一版不给）
 - `ledger 有一项删除已到期但尚未物理删除（pi_…）`
 
 **措辞：两类文本。** MCP 上给模型看的文字分两类，规矩不同：
@@ -390,7 +390,7 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
   未生效，当前值不变。可选：confirm / reject
 ```
 
-已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"。到期未物理删除的 `deletion` 事项写"已到期，尚未物理删除，将重试"。
+已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。到期未物理删除的 `deletion` 事项写"已到期，尚未物理删除，将重试"。
 
 **`saveslot_write` 回执**
 
@@ -492,7 +492,7 @@ budgets 推广 变更：2026-11-02 起改为 3000 CNY（一直延续）会覆盖
 expenses r_01JC… 整行删除：date、category 只来自这句话
 ```
 
-**`saveslot_resolve`**：第一行写事项、处理方式、结果。`take_previous` 接着写回掉了哪些写入：每次写入的操作号、写入者与它失去的字段，与事项详情里"take_previous 会回掉"列的一致。触发了写入时按写入回执的写法接着写。已解决事项用同一处理方式重发时，第一行写"该事项已于 … 按 confirm 解决，本次没有新的改动"。`schema_change` 的 `confirm` 写"已切换到 v2"或"正在迁移到 v2（进度可用 saveslot_pending pi_… 查看）"，`reject` 写"未切换，slot 保持原样"。`deletion` 的 `cancel` 写恢复了什么、哪些事项恢复、哪些因宽限期内的写入而保持不变（被重新判定的候选 `rejudged` 第一版不出现，不写）。
+**`saveslot_resolve`**：第一行写事项、处理方式、结果。`take_previous` 接着写回掉了哪些写入：每次写入的操作号、写入者与它失去的字段，与事项详情里"take_previous 会回掉"列的一致。触发了写入时按写入回执的写法接着写。已解决事项用同一处理方式重发时，第一行写"该事项已于 … 按 confirm 解决，本次没有新的改动"。`schema_change` 的 `confirm` 写"已切换到 v2"；同一确认重发时，迁移还没切换的写"正在迁移到 v2（saveslot_pending pi_… 可查看状态）"，迁移已经失败的写"迁移到 v2 失败，旧版仍是当前"（[data-model](03-data-model/08-schema-migration.md)「失败与崩溃」）；`reject` 写"未切换，slot 保持原样"。`deletion` 的 `cancel` 写恢复了什么、哪些事项恢复、哪些因宽限期内的写入而保持不变（被重新判定的候选 `rejudged` 第一版不出现，不写）。
 
 ## 7. 报错的文本
 
@@ -511,7 +511,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `too_large` | `admission`："影响约 N 行，请拆成每批 ≤ K 行"；`evidence_segment` / `request`：给出上限与实际大小，建议改用 file_ref 加摘录；`ops`："一次最多 1,000 个 op，请拆成几次写入"；`evidence_segments`："一次最多 1,000 段证据，请拆成几次写入，或合并引用同一条源数据的段"；`result_budget`：给出缩小的办法（如"请用 tables 指定少几张表"）；`premise_entries`："一个 op 最多声明 16 条前提，只列真正用到的记录"；`premise_fan_in`："r_… 已被 1000 条前提指向，不能再声明以它为前提" |
 | `sql_rejected` | 指出第几行哪个节点 / 函数不在白名单里（白名单见 data-model [「受限 SQL」](03-data-model/11-restricted-sql.md)）；不暴露物理名；`unknown_name`：凭证范围外的表与不存在的表报同一句话，报错里不出现范围外的名字；`FOR SYSTEM_TIME` 时指向 `saveslot_history` |
 | `sql_timeout` | 建议加条件或缩小时间范围 |
-| `draft_outdated` | `base_version`：给出当前版本，"请用 saveslot_catalog level=schema 取回最新文档后重新修改"；`migrating`："ledger 正在迁移到 v2（进度 120 / 2300），完成后再提交"；`table_written`："budgets 在草稿提交之后有了写入，这份草稿里按"从未被写入"编译的改动不能再确认；请 reject 它，或提交新的草稿" |
+| `draft_outdated` | `base_version`：给出当前版本，"请用 saveslot_catalog level=schema 取回最新文档后重新修改"；`migrating`："ledger 正在迁移到 v2，完成后再提交"（第一版不给进度）；`table_written`："budgets 在草稿提交之后有了写入，这份草稿里按"从未被写入"编译的改动不能再确认；请 reject 它，或提交新的草稿" |
 | `field_unmatched` | "f3 duration 未出现；要改名请带回 id，要删除请列入 drop_fields" |
 | `confirmation_mismatch` | "pi_… 的内容已变（…），请把新内容告诉用户后再处理"，附新版本与新内容 |
 | `item_closed` | 说明当前状态："pi_… 已于 … 按 keep_effective 解决" / "pi_… 已被 #63 取代（该字段已被改过）" / "这项删除的撤回期已过"（已执行的写"这项删除已于 … 执行，不能撤回"） |

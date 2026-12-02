@@ -180,7 +180,7 @@ async function outdatedOnConfirm(
 }
 
 /**
- * The open items the switch supersedes (01-objects «schema 切换»; 09 §4.5 «后台迁移结束», §6.6
+ * The open items the switch supersedes (01-objects «schema 切换»; 09 §4.5 «迁移结束», §6.6
  * `schema_switched`): those whose target changed incompatibly, by the rule a write at the earlier
  * version is refused by. This version switches to no incompatible change but a dropped table: the
  * items on a table the new version drops. By item ID.

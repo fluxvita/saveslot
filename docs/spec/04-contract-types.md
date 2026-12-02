@@ -40,7 +40,7 @@ This document writes out the complete design. Parameters, values and operations 
 | `schema_draft` | the change class `reextract`; `reextract` on a field; `extends`, `compatibility`; `derived` changed to `base`; **on a table that has been written to**: a change of the time type of the table, adding, removing or changing `entity_key`, changing `granularity`, `base` changed to `derived`, converting `ref` to or from other types, changing the target of a `ref`, replacing the set of external keys (`change_external_key`), changing the type of an external key field or tightening its constraints, changing a type (`change_type`), replacing a dimension (`change_dimension`) (the corresponding change codes are in 5.3; `reason` is `table_written`); `migrate` on a field, and `backfill` in expression form (the constant form is carried out; `reason` is `parameter`, and `param` points to that key); a `migrate` / `backfill` expression that references fields other than its own field; a derivation rule whose outermost operation is not an aggregate, and sandbox function rules. When one appears in a draft, the whole draft reports `not_in_this_version` |
 | Flags | `stale`, `pending_extraction`; `applied_by_rule` of `possibly_affected` |
 | Warnings | `job_items_appended` |
-| Hints | `job_failed` |
+| Hints | `job_failed`; `migration_progress` |
 | Operations | `extract_claim`, `extract_submit` |
 | Errors | `lease_expired`, `referenced` |
 | Slot policy | arbitration by source level during a conflict (the first version has only `keep_current`); extra high-impact tables / fields; the switch "a kind of handling accepts confirmation only from a user session" |
@@ -51,7 +51,7 @@ This document writes out the complete design. Parameters, values and operations 
 | Which part | What it includes | Where the types are |
 |---|---|---|
 | Privacy deletion | `deletion_preview`, `delete`, canceling a deletion (`cancel` on a `deletion` item); the fields and flags that exist only because of them (`pending_deletion`, `dangling_ref`), the item type `deletion`, the handle `dc_`, and the `deletion` field of `sources` | 4.7, 5.4; `Marks` (section 3), the rows of the `ErrorCode` table that concern deletion (`preview_outdated`, `pending_deletion_source`, `pending_deletion_target`, `executed` of `handle_expired`, and so on) |
-| A migration that rebuilds a physical table | adding a field, removing a field, tightening a constraint, changing precision, and changing a unit on a table that has been written to; the progress of the migration (`migration`, `migration_progress`) | 5.3 (`SchemaChange`, `SchemaImpact`, `MigrationStatus`); `draft_outdated` and the `table_written` and `migrate_failed` of `not_in_this_version` |
+| A migration that rebuilds a physical table | adding a field, removing a field, tightening a constraint, changing precision, and changing a unit on a table that has been written to; the state of the migration (`migration`; its progress and `migration_progress` are not given in the first version either) | 5.3 (`SchemaChange`, `SchemaImpact`, `MigrationStatus`); `draft_outdated` and the `table_written` and `migrate_failed` of `not_in_this_version` |
 | Comparison | `log.reconcile` | the `log.reconcile` part of 8.4 |
 | Changing the slot policy | `policy.set` | 8.2 |
 
@@ -510,7 +510,7 @@ type SchemaDocument = Record<string, unknown>;
 interface MigrationStatus {
   target_sv: Sv;
   state: "building" | "failed";
-  progress?: { done: number; total: number };
+  progress?: { done: number; total: number };  // @later: in the first version the build is one transaction, with no progress before it commits
   item?: ItemId;                 // the corresponding schema_change (or @later migration_diff) item
 }
 ```
@@ -1642,7 +1642,7 @@ interface SchemaDraftResult extends CommonResult {
   /** applied: already in effect (a new slot, or a change that takes effect automatically under the slot policy). pending: a schema_change item was generated. */
   outcome: "applied" | "pending";
   sv?: Sv;                                   // outcome: applied and already switched: the new version (changes that only touch the catalog, and a new slot, switch on the spot)
-  migration?: MigrationStatus;               // outcome: applied and a new physical table must be built in the background: sv is not given before the switch; progress is here and in notices
+  migration?: MigrationStatus;               // @later: in the first version a draft that rebuilds the physical table of a table that has been written to is never applied (those changes have auto false); after a confirmation, the migration's state is in ResolveReceipt.schema and the item's detail
   item?: { id: ItemId; item_ver: ItemVer };  // outcome: pending. This receipt already gives the whole content of the item, so it counts as read
   superseded_draft?: DraftId;                // the older draft superseded by this submission
   replayed?: true;
@@ -1663,7 +1663,7 @@ interface SchemaChange {
   /** Whether a write that carries the old sv and writes to this field is still accepted. Always false for an entry with as_never_written: after the switch, writes to this table that carry the old sv are rejected for the whole table. */
   compatible_with_old_writes: boolean;
   destructive: boolean;          // loses data (dropping a table or field, nulling out after a constraint is tightened, and so on). false on a table never written, where there are no values to lose
-  auto: boolean;                 // can take effect automatically under the slot policy (the class this change belongs to is in auto_apply)
+  auto: boolean;                 // this change can take effect without confirmation: its class is in the slot policy's auto_apply, and it rebuilds no physical table of a table that has been written to
   /** This entry is compiled as "never written" (appears only on such entries, the value is always true, the class is always metadata): it holds only while the table has never been written.
    *  If the table has been written by the time of confirmation, the whole draft reports draft_outdated (table_written); after the switch, writes to this table that carry the old sv are always rejected (changed_fields gives "*"). */
   as_never_written?: true;
@@ -1704,7 +1704,7 @@ interface SchemaImpact {
   trial?: { rows: number; failed: number; samples: Array<{ target: TargetRef; error: ValidationDetailCode }> };
   /** Derivation rules whose group key comes from a free-text field. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
-  estimated_seconds?: number;
+  estimated_seconds?: number;   // when a written table is rebuilt: about how many seconds the tenant pauses during the migration, estimated on the data as of the draft's submission (by the confirmation there may be more)
   sources_to_reextract?: number; // @later
 }
 ```
@@ -1903,7 +1903,7 @@ type Notice =
   | { code: "schema_updated"; slot: SlotName; from: Sv; to: Sv; changed: string[] }                  // the sv this connection last read is behind. changed: the targets of every switch between from and to,
                                                                                                      // compatible ones included, written as "table" or "table.field", using current names (a dropped one uses its name before the drop); changes to the slot itself
                                                                                                      // (rename, time zone change) are written as the slot's current name. Deduplicated and sorted by name
-  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }
+  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later: not given in the first version; a caller learns a migration is open from draft_outdated (migrating) and the migration in catalog and the item's detail
   | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // a deletion that is due has not yet been physically erased
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```

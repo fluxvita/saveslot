@@ -149,7 +149,7 @@ The text of `premise_changed` says only which premise, which field, and how it c
 
 - `ledger has 2 pending items, the oldest open for 9 days (saveslot_pending shows them)`
 - `the schema of ledger was updated from v1 to v2; changed: budgets, expenses.payee (saveslot_catalog shows it)`: `schema_updated` gives only the targets changed (a table or "table.field", contract-types section 7), not what changed, so only the targets are listed; the slot's name and the targets are inside the boundary; at most 10 are listed, the rest written as "and N more"; with no target, no "changed" list
-- `ledger is migrating to v2: 120 / 2300 done (saveslot_pending pi_… shows it)`
+- `ledger is migrating to v2: 120 / 2300 done (saveslot_pending pi_… shows it)` (`migration_progress`, not given in the first version)
 - `ledger has a deletion that is due but not yet physically erased (pi_…)`
 
 **Wording: two kinds of text.** The text shown to the model over MCP falls into two kinds, with different rules:
@@ -390,7 +390,7 @@ pi_9B… awaiting confirmation · budgets promo · erases a recorded change poin
   Not in effect; the value in effect is unchanged. Choices: confirm / reject
 ```
 
-A confirmed `schema_change` item writes its progress during migration: "Migrating to schema v2: 120 / 2300 done". A `deletion` item that is past its deadline without having been physically erased writes "Past due, not yet physically erased, will be retried".
+A confirmed `schema_change` item writes its progress during migration: "Migrating to schema v2: 120 / 2300 done" (the first version has no progress, and writes only the version it migrates to). A `deletion` item that is past its deadline without having been physically erased writes "Past due, not yet physically erased, will be retried".
 
 **The receipt of `saveslot_write`**
 
@@ -492,7 +492,7 @@ Deleted 1 source; 1 row affected; 1 derived value recomputed
 expenses r_01JC… whole row deleted: date, category come only from this sentence
 ```
 
-**`saveslot_resolve`**: the first line gives the item, the way it was resolved, and the result. `take_previous` then writes which writes were reverted: for each write its operation number, its writer and the fields it lost, consistent with what "take_previous would undo" lists in the item detail. When a write was triggered, it continues in the way of the write receipt. When an item that is already resolved is sent again with the same way, the first line writes "This item was already resolved on … with confirm; nothing was changed this time". The `confirm` of a `schema_change` writes "Switched to schema v2" or "Migrating to schema v2 (progress can be seen with saveslot_pending pi_…)", and `reject` writes "Not switched; the slot stays as it is". The `cancel` of a `deletion` writes what was restored, which items were restored, and which stayed unchanged because of writes made during the grace period (a re-judged candidate, `rejudged`, does not appear in the first version and is not written).
+**`saveslot_resolve`**: the first line gives the item, the way it was resolved, and the result. `take_previous` then writes which writes were reverted: for each write its operation number, its writer and the fields it lost, consistent with what "take_previous would undo" lists in the item detail. When a write was triggered, it continues in the way of the write receipt. When an item that is already resolved is sent again with the same way, the first line writes "This item was already resolved on … with confirm; nothing was changed this time". The `confirm` of a `schema_change` writes "Switched to schema v2"; when the same confirmation is sent again, it writes "Migrating to schema v2 (saveslot_pending pi_… shows its state)" if the migration has not switched yet, and "Migrating to schema v2 failed; the old version stays current" if the migration has failed ([data model](03-data-model/08-schema-migration.md), "Failure and crash"); `reject` writes "Not switched; the slot stays as it is". The `cancel` of a `deletion` writes what was restored, which items were restored, and which stayed unchanged because of writes made during the grace period (a re-judged candidate, `rejudged`, does not appear in the first version and is not written).
 
 ## 7. The text of errors
 
@@ -511,7 +511,7 @@ The text is rendered from the `code`, the `reason` and the accompanying fields o
 | `too_large` | `admission`: "The effect is about N rows; split it into batches of at most K rows"; `evidence_segment` / `request`: gives the limit and the actual size, and suggests a file_ref with an excerpt instead; `ops`: "At most 1,000 ops in one write; split it into several writes"; `evidence_segments`: "At most 1,000 evidence segments in one write; split it into several writes, or merge the segments that refer to the same source"; `result_budget`: gives a way to shrink it (such as "use tables to name fewer tables"); `premise_entries`: "At most 16 premises can be declared in one op; list only the records really used"; `premise_fan_in`: "r_… is already pointed at by 1000 premises and cannot be declared as a premise again" |
 | `sql_rejected` | Points out which node / function in which line is not on the allowlist (the allowlist is in data-model ["Restricted SQL"](03-data-model/11-restricted-sql.md)); does not expose physical names; `unknown_name`: a table outside the credential's scope gets the same sentence as one that does not exist, and no name outside the scope appears in the error; `FOR SYSTEM_TIME` points to `saveslot_history` |
 | `sql_timeout` | Suggests adding conditions or narrowing the time range |
-| `draft_outdated` | `base_version`: gives the current version, "Fetch the latest document with saveslot_catalog level=schema, and change it again"; `migrating`: "ledger is migrating to v2 (progress 120 / 2300); submit after it completes"; `table_written`: "budgets has been written to since the draft was submitted, and the changes in this draft that were compiled as 'never written' can no longer be confirmed; reject it, or submit a new draft" |
+| `draft_outdated` | `base_version`: gives the current version, "Fetch the latest document with saveslot_catalog level=schema, and change it again"; `migrating`: "ledger is migrating to v2; submit after it completes" (the first version gives no progress); `table_written`: "budgets has been written to since the draft was submitted, and the changes in this draft that were compiled as 'never written' can no longer be confirmed; reject it, or submit a new draft" |
 | `field_unmatched` | "f3 duration does not appear; to rename it, pass back the id, and to delete it, list it in drop_fields" |
 | `confirmation_mismatch` | "The content of pi_… has changed (…); tell the user the new content before deciding", with the new version and the new content |
 | `item_closed` | Says the current state: "pi_… was resolved at … with keep_effective" / "pi_… was superseded by #63 (that field has been changed)" / "The period in which this deletion could be cancelled has passed" (for one already executed: "This deletion was executed at …, and cannot be cancelled") |
