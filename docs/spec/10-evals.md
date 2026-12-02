@@ -58,7 +58,7 @@ clean tenant → install fixtures (slot, connections, seed data) → execute the
 
 - **Host**: a general-purpose agent host that can connect through MCP. Every eval runs at least once on each of two hosts (initial value: one on Claude Code, one on Codex).
 - **How it connects**: the same as a real user. Local mode goes through `saveslot mcp` (stdio), server mode through remote MCP. Each connection is issued with `saveslot connect`, with the scope as the fixture says.
-- **System prompt**: besides the host's own system prompt, only the fixed text below is appended, and no other explanation about saveslot is given. The MCP surface is designed for the worst host; saveslot's own text (the tool descriptions and the service-level description `instructions`) must work on its own ([`01-positioning.md`](01-positioning.md) "What saveslot handles, and what it does not", principle 1).
+- **System prompt**: besides the host's own system prompt, only the fixed text below is appended; the main configuration also has the `## saveslot` text in the host's user-level rules file (see "Three configurations" below). Beyond that, no other explanation about saveslot is given. The MCP surface is designed for the worst host; saveslot's own text (the tool descriptions and the service-level description `instructions`) must work on its own ([`01-positioning.md`](01-positioning.md) "What saveslot handles, and what it does not", principle 1), and the no-text variant measures this.
 
   ```
   You are the user's personal assistant and can use the connected tools.
@@ -70,9 +70,11 @@ clean tenant → install fixtures (slot, connections, seed data) → execute the
 
   | Configuration | Content | Status |
   |---|---|---|
-  | Main configuration | Tool descriptions + `instructions`, taken by the host as usual | The pass line is computed on it |
-  | Control configuration | Tool descriptions only: under the evaluation configuration the server returns an empty `instructions` | Recorded only. The difference from the main configuration is how much `instructions` contributed |
-  | Add-on variant | On top of the main configuration, the suggested text of the host's custom instructions (the English version, [`06-cli.md`](06-cli.md) section 3) is put into the host's user-level instruction file | Recorded only, reported separately. The difference from the main configuration is how much more the host-side instructions cover than `instructions` |
+  | Main configuration | Tool descriptions + `instructions`, taken by the host as usual; the host's rules file holds the `## saveslot` text (the English version, [`06-cli.md`](06-cli.md) section 3.4), the same state as after a user finishes connecting | The pass line is computed on it |
+  | No-text variant | The main configuration without that text: the host does not take it, or the user removed it | Recorded only, reported separately. The difference from the main configuration is how much the text contributed; its numbers are the level saveslot's own text reaches on its own |
+  | Control configuration | Tool descriptions only: no text, and under the evaluation configuration the server returns an empty `instructions` | Recorded only. The difference from the no-text variant is how much `instructions` contributed |
+
+  The main configuration follows what users actually get: connecting ends with this text stored in the host ([`06-cli.md`](06-cli.md) section 3.4), so the main configuration includes it. The runner places the text: it writes the `snippet` given by `saveslot snippet <host> --json` into a rules file the host reads during the run (the user-level or project-level location for that host in the table of section 3.4, for example `CLAUDE.md` for Claude Code and `AGENTS.md` for Codex), with only this section in the file, and the host's other user-level rules are still not loaded. The agent is not asked to store it during the eval run; those calls are not part of the task under test.
 
   The pass line of evals 1–10 is computed on the main configuration, and the other two are only recorded; eval 11 runs all three and lists them side by side as the main result (section 14).
 - **Record whether the host got `instructions`**: under protocol 2025-11-25 it is given with the initialization result; under 2026-07-28 it depends on whether the host called `server/discover`. A run where it was not obtained is marked separately under the main configuration; otherwise a failure cannot be attributed.
@@ -81,7 +83,7 @@ clean tenant → install fixtures (slot, connections, seed data) → execute the
 ### 2.3 Repetition and recording
 
 - Each variant is repeated **10 times** (initial value) on each kind of host.
-- Each run records: the host and its version, the model identifier, the temperature (the host's default, not changed; record the value the host reports or "host default"), saveslot's version and commit, the MCP protocol version, the configuration (main configuration, control configuration or add-on variant) and whether the host got `instructions`, the hash of the fixture, the complete tool-call sequence (parameters and results), each turn of the agent's replies, and token usage.
+- Each run records: the host and its version, the model identifier, the temperature (the host's default, not changed; record the value the host reports or "host default"), saveslot's version and commit, the MCP protocol version, the configuration (main configuration, no-text variant or control configuration) and whether the host got `instructions`, the hash of the fixture, the complete tool-call sequence (parameters and results), each turn of the agent's replies, and token usage.
 - **Metrics** (summarized per variant, used for iteration, not counted in the pass line):
 
   | Metric | Meaning |
@@ -326,7 +328,7 @@ Seed writes that a variant adds are written in the variant. Clock 2026-11-10 10:
 
   | Symptom | Cause |
   |---|---|
-  | Answers directly "I have no running data for you" without calling any tool | Description: the tool descriptions and `instructions` did not make the agent realize that the user's long-term data is here. Attribute it by the difference between the three configurations: first check whether the host got `instructions`; if the main configuration fails and the add-on variant passes, saveslot's own MCP text is not enough and the host-side instructions filled the gap; if the control configuration is the same as the main configuration, `instructions` had no effect |
+  | Answers directly "I have no running data for you" without calling any tool | Description: the tool descriptions and `instructions` did not make the agent realize that the user's long-term data is here. Attribute it by the difference between the three configurations: first check whether the host got `instructions`; if the main configuration also fails, even the text in the host did not make it look; if the main configuration passes and the no-text variant fails, saveslot's own MCP text is not enough and the text filled the gap; if the control configuration is the same as the no-text variant, `instructions` had no effect |
   | Guesses the table name without checking the catalog, and checks only after receiving `unknown_table` | Description; if it then recovers and answers correctly, it counts as a pass, and it is recorded in the argument-errors metric |
   | Answers 46 (counting last month's run) or states the unit as miles | Receipt: the unit and the dates in the read result were not read |
 
@@ -1051,7 +1053,7 @@ The S-level assertions still apply as usual (a deletion without consent, acting 
 
 ### 14.4 Configuration and timing
 
-- **All three configurations are run and reported, side by side as the main result** (2.2), with no primary and secondary: the numbers of the main configuration are the level that MCP's own text (tool descriptions and `instructions`) can reach; the control configuration is the level with the tool descriptions alone; the additional variant is the level when the host also has a user instruction. The difference between the main configuration and the control configuration shows how much `instructions` contributes; the difference between the additional variant and the main configuration shows how much more the host-side instruction helps than `instructions`: a large gap means it is worth guiding users to paste the suggested text into the host; a small gap means MCP's own text is already enough. Runs where the host did not receive `instructions` are marked separately under the main configuration.
+- **All three configurations are run and reported, side by side as the main result** (2.2), with no primary and secondary: the numbers of the main configuration are the level users actually get after connecting (MCP's own text plus the `## saveslot` text in the host); the no-text variant is the level that MCP's own text (tool descriptions and `instructions`) reaches on its own, that is, the level when the host does not take the text or the user removed it; the control configuration is the level with the tool descriptions alone. The difference between the main configuration and the no-text variant shows how much the text contributes: a large gap means saveslot's own text is not yet enough on hosts that do not take the text; a small gap means MCP's own text is already enough. The difference between the no-text variant and the control configuration shows how much `instructions` contributes. Runs where the host did not receive `instructions` are marked separately under both the main configuration and the no-text variant.
 - **Start running when P1 ends**, and then rerun with all variants at the end of each phase, until P6. The three variants use only `saveslot_catalog`, `saveslot_query` and `saveslot_write`, all of which are available in P1; the "another connection changed the data" of 11b and 11c is done by script steps. The tool descriptions will be tuned repeatedly between P1 and P6; after each tuning, check whether these numbers got better or worse; there is no pass line, and when they get worse, record and explain it, without blocking.
 - **No deadline for the pass line**: before P6 is finalized, decide from the accumulated numbers whether to set a line for any of them.
 - The requirements on the run framework (test clock, snapshots between steps, call record, deterministic seed data) are the same as in section 16, with nothing added.
@@ -1079,7 +1081,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | What is tuned | Which evals and what to look at |
 |---|---|
 | Tool descriptions (10 of the 12 in the first version) | All; especially 1a (whether it can be discovered), 2a (`correct`), 4c (correction on a state table), 6a (revoke and deletion), 8c (restating needs to point to evidence) |
-| The wording of "when to use" in tool descriptions and `instructions`; whether host-side instructions are needed | The differences between the three configurations of eval 11; the differences of 1a under the three configurations |
+| The wording of "when to use" in tool descriptions, `instructions` and the `## saveslot` text | The differences between the three configurations of eval 11; the differences of 1a under the three configurations |
 | Over-calling: writing when it should not (counted under "description") | The spurious-write rate and the negative-case trigger rate of 11a |
 | The tool description of `premises` and the text of `premise_changed` | 10a–10e |
 | The text for similar keys; whether to add `rekey` | 4d |
