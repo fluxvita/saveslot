@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type {
+  CompiledBaseTable,
   CompiledDerivedTable,
   CompiledSchema,
   DraftId,
@@ -12,10 +13,11 @@ import type {
   PartitionId,
   Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { baseTableDdl } from "../apply/index.ts";
 import { filledBySwitch, fillWrites } from "../derive/index.ts";
 import type { NewEvent } from "../log/index.ts";
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
-import type { ReadTx } from "../store/ports.ts";
+import type { ReadTx, Tx } from "../store/ports.ts";
 import { randomCrockford } from "./ids.ts";
 
 /** An error of `schema_draft`, by contract error code (04-contract-types §9). */
@@ -166,16 +168,47 @@ export class FillFailed extends Error {
  * FillFailed when a rule fails on the data: the caller's to report. `recomputed` is each partition
  * as computed here, for applyEvents to take in place of evaluating it again: nothing the operation
  * appends before these writes changes a base table, so apply would compute the same rows.
+ *
+ * A base table new in `to` has no rows, and no physical table until the switch is applied: a rule
+ * reading it reads it empty, from its physical tables made under a savepoint for the fill and
+ * rolled back after it (a migration's trial has applied the switch already, and has them).
  */
 export async function switchFill(
-  tx: ReadTx,
+  tx: Tx,
   from: CompiledSchema,
+  to: CompiledSchema,
+  switchedSeq: number,
+): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
+  const filled = filledBySwitch(from, to);
+  const absent: CompiledBaseTable[] = [];
+  if (filled.length > 0)
+    for (const t of to.tables) {
+      if (t.kind !== "base") continue;
+      const r = await tx.query<{ t: string | null }>("SELECT to_regclass($1)::text AS t", [
+        `public.${t.physical.table}`,
+      ]);
+      if (r.rows[0]?.t == null) absent.push(t);
+    }
+  if (absent.length === 0) return fillOf(tx, filled, to, switchedSeq);
+  await tx.query("SAVEPOINT switch_fill");
+  try {
+    await tx.exec(absent.map((t) => baseTableDdl(t)).join("\n"));
+    return await fillOf(tx, filled, to, switchedSeq);
+  } finally {
+    await tx.query("ROLLBACK TO SAVEPOINT switch_fill");
+    await tx.query("RELEASE SAVEPOINT switch_fill");
+  }
+}
+
+async function fillOf(
+  tx: ReadTx,
+  filled: readonly CompiledDerivedTable[],
   to: CompiledSchema,
   switchedSeq: number,
 ): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
   const out: NewEvent[] = [];
   const recomputed = new Map<PartitionId, RecomputedPartition>();
-  for (const t of filledBySwitch(from, to)) {
+  for (const t of filled) {
     let writes: Awaited<ReturnType<typeof fillWrites>>;
     try {
       writes = await fillWrites({

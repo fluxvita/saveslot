@@ -295,6 +295,67 @@ describe("a derived table added on a slot with data", () => {
   );
 });
 
+describe("a derived table reading a base table the same draft adds", () => {
+  // The new base table has no rows, and its physical table is made only when the switch applies:
+  // the fill reads it empty (06-derived «schema 切换时怎么填»).
+  const NOTES = {
+    name: "notes",
+    kind: "base",
+    description: "free notes",
+    time: { type: "none" },
+    fields: [{ name: "text", type: "text", description: "the note" }],
+  };
+  const noteCount = {
+    name: "note_count",
+    kind: "derived",
+    description: "how many notes",
+    rule: { sql: "SELECT count(text) AS n FROM notes", time_dependency: "none" },
+    fields: [{ name: "n", description: "how many" }],
+  };
+  const counted = async () =>
+    (await query(s.store, ctx("r"), { table: "note_count" })).rows.map((x: Any) => x.values);
+  const note = (sv: number, text: string) =>
+    w({ sv, ops: [{ intent: "insert", table: "notes", set: { text } }] });
+
+  it(
+    "submitted: applies at once, the new table read empty",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      const r = await draft(adding(NOTES, noteCount));
+      expect(r).toMatchObject({
+        outcome: "applied",
+        sv: 2,
+        changes: [{ change: "add_table" }, { change: "add_derived_table" }],
+      });
+      expect(r.impact.derived_changed).toEqual([{ table: "note_count", rows: 0 }]);
+      expect(await counted()).toEqual([]);
+      await note(2, "first");
+      expect(await counted()).toEqual([{ n: "1" }]);
+      await replayedClean();
+    },
+    T,
+  );
+
+  it(
+    "confirmed: the confirmation fills it in the switch, the new table read empty",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      const plans = { ...daily("plans"), id: await tableId("plans") };
+      const d = await draft(adding(NOTES, noteCount, plans));
+      expect(d).toMatchObject({ outcome: "pending" });
+      expect(await confirm(d)).toMatchObject({ status: "resolved" });
+      expect(await counted()).toEqual([]);
+      await note(2, "first");
+      expect(await counted()).toEqual([{ n: "1" }]);
+      expect(
+        (await query(s.store, ctx("r"), { table: "plans" })).rows.map((x: Any) => x.values),
+      ).toEqual([{ d: "2026-11-01", total: "5" }]);
+      await replayedClean();
+    },
+    T,
+  );
+});
+
 describe("a derived table added by a draft that rebuilds a written table", () => {
   // A field added to `runs`, which has rows: the confirmation starts a migration, and the derived
   // table is filled in the migration's switch, on the rebuilt table (08 «构建与切换（一个写事务）»).
