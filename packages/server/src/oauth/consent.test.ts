@@ -305,7 +305,26 @@ describe("signed in", () => {
       expect(entities(name as string)).toBe("Example <Agent>");
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(html).toContain('name="scope" value="saveslot.write" checked');
-      expect(html).not.toContain("saveslot.delete");
+    },
+    T,
+  );
+
+  it(
+    "a client asking for no scope: all four offered and ticked, making schemas and deleting marked",
+    async () => {
+      const { html } = await shown(await get(query(), "s-user"));
+      expect(html).toContain('name="scope" value="saveslot.write" checked');
+      expect(html).toContain('name="scope" value="saveslot.schema" checked');
+      expect(html).toContain('name="scope" value="saveslot.delete" checked');
+      expect(html.match(/ checked/g)).toHaveLength(4);
+      // The mark to think twice stays on making schemas and deleting only.
+      const label = (scope: string) =>
+        new RegExp(
+          `<label class="scope"><input type="checkbox" name="scope" value="${scope}"[^]*?</label>`,
+        ).exec(html)?.[0] ?? "";
+      expect(label("saveslot.write")).not.toContain('class="risk"');
+      expect(label("saveslot.schema")).toContain('class="risk"');
+      expect(label("saveslot.delete")).toContain('class="risk"');
     },
     T,
   );
@@ -643,15 +662,21 @@ describe("the answer", () => {
   );
 
   it.each([
-    ["without saveslot.read", "form_token=TOKEN&decision=allow&scope=saveslot.write&name=n"],
+    [
+      "without saveslot.read",
+      "form_token=TOKEN&decision=allow&scope=saveslot.write&name=n",
+      undefined,
+    ],
+    // A request with no scope is offered every one, so this one asks for reading and writing only.
     [
       "a scope the request did not offer",
       "form_token=TOKEN&decision=allow&scope=saveslot.read&scope=saveslot.delete&name=n",
+      "saveslot.read saveslot.write",
     ],
   ])(
     "scopes tampered %s: refused, no code",
-    async (_, body) => {
-      const q = query();
+    async (_, body, scope) => {
+      const q = query({ scope });
       const a = await shown(await get(q, "s-user"));
       const r = await post(q, "s-user", body.replace("TOKEN", encodeURIComponent(a.token)));
       expect(r.status).toBe(400);
