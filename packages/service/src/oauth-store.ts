@@ -450,9 +450,18 @@ export async function voidLoginGrants(
        RETURNING id`,
     [...params, at],
   );
-  let credentials = 0;
-  for (const { id } of voided.rows) credentials += await deleteIssued(tx, id);
-  return { grants: voided.rows.length, credentials };
+  if (voided.rows.length === 0) return { grants: 0, credentials: 0 };
+  // Two statements for all of them, however many (a parameter is not an array here: the IDs go as
+  // a JSON array). After the marking, so that a credential whose write it waited for is seen.
+  const ids = JSON.stringify(voided.rows.map((r) => r.id));
+  const any = "ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
+  await tx.query(`DELETE FROM oauth_refresh_tokens WHERE grant_id = ${any}`, [ids]);
+  const gone = await tx.query<{ n: number }>(
+    `WITH gone AS (DELETE FROM credentials WHERE grant_id = ${any} RETURNING 1)
+       SELECT count(*)::int AS n FROM gone`,
+    [ids],
+  );
+  return { grants: voided.rows.length, credentials: Number(gone.rows[0]?.n ?? 0) };
 }
 
 /**
