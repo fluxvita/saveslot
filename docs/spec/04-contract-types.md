@@ -1103,7 +1103,7 @@ interface AwaitingImpact {
   overwritten?: Array<{ field: FieldName; valid?: Interval; value: Value; seq: Seq; actor: Actor }>;  // the segments that will be overwritten
   filled_gaps?: Array<{ valid?: Interval; revoked_by?: Seq }>;                                         // the intervals without a value that will be filled (listed here only)
   reverted?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;                        // later writes whose result as read will change after confirmation, whether or not they are in the revert record (write-and-read, "Undoing a write"); fields: the fields whose result will change, "*" is a revoke; one entry means at least part of it will change
-  referrers?: Array<TargetRef & { field: FieldName }>;                                                 // rows that still reference this row, one entry per reference field
+  referrers?: Array<TargetRef & { field: FieldName }>;                                                 // rows that still reference this row, one entry per reference field; listed by the item's version's definition, without a referrer whose table or ref field that version no longer has
 }
 
 interface FlaggedDetail extends ItemBase {

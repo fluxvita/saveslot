@@ -200,8 +200,11 @@ export interface Naming<A, V = unknown, I = Record<string, unknown>> {
    * caller cannot see (its rows are not listed). Absent: no referrer is listed.
    */
   readonly table?: (id: string) => string | undefined;
-  /** A field of a table of the item's slot, by their IDs, as the caller names it. */
-  readonly fieldOf?: (table: string, field: string) => string;
+  /**
+   * A field of a table of the item's slot, by their IDs, as the caller names it; undefined for one
+   * the version read no longer has (a switch dropped it): a referrer by it is not listed.
+   */
+  readonly fieldOf?: (table: string, field: string) => string | undefined;
 }
 
 const actorAt = <A, V, I>(e: ItemEntries, n: Naming<A, V, I>, op: number) =>
@@ -264,7 +267,8 @@ export function impactOut<A, V, I>(e: ItemEntries, n: Naming<A, V, I>, blocks: r
     }));
   const reverted = revertedOut(e, n, blocks);
   // High impact ②: the rows still referring to the target, by the ref field that does, those in
-  // tables the caller can see.
+  // tables the caller can see and by fields the version read still has (a switch that dropped the
+  // referrer's table or its ref field leaves it out, 04-contract-types `AwaitingImpact`).
   const seen = new Set<string>();
   const referrers = blocks
     .filter((b) => b["kind"] === "referencing_row")
@@ -274,12 +278,14 @@ export function impactOut<A, V, I>(e: ItemEntries, n: Naming<A, V, I>, blocks: r
       const field = b["field"] as string;
       const key = `${id} ${field}`;
       if (table === undefined || seen.has(key)) return [];
+      const name = n.fieldOf === undefined ? field : n.fieldOf(b["table"] as string, field);
+      if (name === undefined) return [];
       seen.add(key);
       return [
         {
           table,
           ...(b["entity"] !== undefined ? { entity: id as EntityId } : { row: id as RowId }),
-          field: n.fieldOf?.(b["table"] as string, field) ?? field,
+          field: name,
         },
       ];
     });
