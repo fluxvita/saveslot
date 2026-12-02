@@ -1,5 +1,17 @@
 # @fluxvita/saveslot-server
 
+## 0.2.1
+
+### Patch Changes
+
+- e53f057: The authorization page can show apps the deployment knows by their name and icon. A new setting, `SAVESLOT_KNOWN_APPS`, names a JSON file listing apps, each a name, an icon and its hosts. When a request comes from one of those hosts (a client document's address, or the `https` address a self-registered app returns to), the page says "**Cursor** wants access to your saveslot" with the icon, prefills that name for the connection, and no longer says "an app calling itself". Loopback and app-scheme returns are never matched. A file that cannot be read, or an entry out of rule, refuses to start the server. Without the setting the page is unchanged.
+- 2c65bf4: Polished the OAuth authorization hand-off page shown after approving or denying an `https` client: added status badges, the handheld `OK` screen state on approval, a destination-host progress row, styled button fallbacks, and a 2-second delayed reveal for the "Continue" button so users are not prompted to click while the automatic redirect is already under way.
+- 554207e: MCP: `saveslot_history` advertises a flat input schema, with no `oneOf` by `mode` at its top level. A host that clamps a call's arguments to the schema read each mode's branch as closed and removed every argument but `mode`, so every call failed before it reached the server. Which parameters go with which mode is still said in their descriptions, and the server still refuses a wrong pairing with `invalid_argument` (`missing` or `mode_mismatch`).
+- 6206f87: A 401 from `/mcp` names the MCP endpoint's own protected resource metadata (`/.well-known/oauth-protected-resource/mcp`, whose `resource` is the `/mcp` address) instead of the root one, so a client that compares the metadata's `resource` with the address it was given, path included, goes on to authorize.
+- 1174b26: The authorization, verification and error pages show the SaveSlot mark as the browser tab's icon, written in the page, so nothing more is loaded.
+- @fluxvita/saveslot-contract@0.2.1
+  - @fluxvita/saveslot-service@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes
