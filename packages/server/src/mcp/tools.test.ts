@@ -120,29 +120,40 @@ group("each tool's parameters are its operation's", () => {
     },
   );
 
-  it("history: each mode with its own parameters only (05 §2)", async () => {
+  // Every alternative at the top of an input schema is kept out, for every tool: a host connector
+  // that clamps the arguments to the schema before the call reads each branch's `properties` as
+  // closed and drops every argument a branch does not list (#315: a `oneOf` by `mode` on history
+  // left only `mode`, and `table` was then missing). Which parameters go together is said in the
+  // parameters' descriptions, and the operation refuses what does not (05 §2).
+  it.each(TOOLS.map((t) => [t.name, t] as const))(
+    "%s: no oneOf, anyOf, allOf, if or not at the top of the input schema",
+    (_, tool) => {
+      const { inputSchema } = describe(tool, new Set(TOOLS.map((t) => t.name)));
+      const composed = ["oneOf", "anyOf", "allOf", "if", "then", "else", "not"].filter((k) =>
+        Object.hasOwn(inputSchema, k),
+      );
+      expect(composed).toEqual([]);
+    },
+  );
+
+  it("history: one flat table of parameters; which mode takes which is left to the operation (05 §2)", async () => {
     const tool = TOOLS.find((t) => t.name === "saveslot_history");
     if (tool === undefined) throw new Error("no saveslot_history");
     const { inputSchema } = describe(tool, new Set());
+    expect(inputSchema.required).toEqual(["table"]);
     const schema = fromJsonSchema(inputSchema as unknown as JsonSchemaType);
     const ok = async (v: unknown) => (await schema["~standard"].validate(v)).issues === undefined;
     const r = `r_${"1".repeat(26)}`;
+    // The call a clamping host refused (#315).
+    expect(await ok({ mode: "timeline", table: "personal_finance.expenses" })).toBe(true);
     expect(await ok({ table: "t", row: r, expand_sources: true })).toBe(true);
-    expect(await ok({ table: "t", row: r, since: 3 })).toBe(false);
-    expect(await ok({ table: "t", row: r, until: 3 })).toBe(false);
-    expect(await ok({ mode: "as_of", table: "t", row: r })).toBe(false);
     expect(await ok({ mode: "as_of", table: "t", row: r, as_of: { task: "x" } })).toBe(true);
-    expect(await ok({ mode: "as_of", table: "t", row: r, as_of: 3, until: 4 })).toBe(false);
-    // `changes`: `since` required; with no target it is the whole table.
     expect(await ok({ mode: "changes", table: "t", since: "my_last_read" })).toBe(true);
-    expect(
-      await ok({ mode: "changes", table: "t", row: r, since: 3, until: "2026-11-01T00:00:00Z" }),
-    ).toBe(true);
-    expect(await ok({ mode: "changes", table: "t" })).toBe(false);
-    expect(await ok({ mode: "changes", table: "t", since: 3, as_of: 3 })).toBe(false);
-    expect(await ok({ mode: "changes", table: "t", since: 3, expand_sources: true })).toBe(false);
-    expect(await ok({ mode: "changes", table: "t", since: 3, valid_at: "2026-11-01" })).toBe(false);
+    // The schema still holds each parameter's own type, the modes, and nothing else.
+    expect(await ok({ mode: "changes" })).toBe(false);
     expect(await ok({ mode: "composition", table: "t" })).toBe(false);
+    expect(await ok({ mode: "as_of", table: "t", row: r, as_of: 0 })).toBe(false);
+    expect(await ok({ table: "t", row: r, position: 1 })).toBe(false);
   });
 
   it("a parameter that is not the tool's is refused by the schema", async () => {

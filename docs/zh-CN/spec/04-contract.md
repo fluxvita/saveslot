@@ -456,7 +456,7 @@
 
 ### `history`
 
-四种模式，参数按模式区分（JSON Schema 写成 `oneOf`）；模式与参数配错报 `invalid_argument`（`mode_mismatch`），`example` 给该模式完整的示例。
+四种模式，参数按模式区分（MCP 的 `inputSchema` 怎么写见 surfaces 第 2 节）；模式与参数配错报 `invalid_argument`（`mode_mismatch`），`example` 给该模式完整的示例。
 
 | `mode` | 回答什么 |
 |---|---|

@@ -51,8 +51,6 @@ export interface Tool {
   readonly params: Readonly<Record<string, Param>>;
   /** The operation's parameters MCP does not expose (05 §2), with why. */
   readonly withheld: Readonly<Record<string, string>>;
-  /** Alternatives the arguments must match exactly one of (`history` by `mode`: 05 §2). */
-  readonly oneOf?: readonly JsonSchema[];
   /** A field inside the arguments MCP does not expose (05 §2), as the path to it, if one is there. */
   readonly refuse?: (args: Readonly<Record<string, unknown>>) => string | undefined;
   readonly annotations: {
@@ -351,28 +349,10 @@ export const TOOLS: readonly Tool[] = [
       external_key: "a read takes no source key (04-contract-types §1.5)",
       key: "05 §9.1 gives history no derived-row target",
     },
-    oneOf: [
-      {
-        properties: { mode: { const: "timeline" } },
-        not: {
-          anyOf: ["as_of", "valid_at", "detail", "since", "until"].map((p) => ({ required: [p] })),
-        },
-      },
-      {
-        properties: { mode: { const: "as_of" } },
-        required: ["mode", "as_of"],
-        not: { anyOf: ["expand_sources", "since", "until"].map((p) => ({ required: [p] })) },
-      },
-      {
-        properties: { mode: { const: "changes" } },
-        required: ["mode", "since"],
-        not: {
-          anyOf: ["expand_sources", "as_of", "valid_at", "detail"].map((p) => ({
-            required: [p],
-          })),
-        },
-      },
-    ],
+    // Which parameters go with which `mode` is said in each parameter's description, and the
+    // operation refuses a mode with the wrong ones (`mode_mismatch`) or without its own
+    // (`missing`): not a top-level `oneOf` by mode, which a host that clamps the arguments to the
+    // schema reads as closed branches and strips every other argument against (05 §2).
     annotations: { readOnlyHint: true, openWorldHint: false },
     examples: [
       { table: "ledger.expenses", row: `r_${"1".repeat(26)}` },
@@ -622,7 +602,6 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
       type: "object" as const,
       properties,
       ...(required.length > 0 ? { required } : {}),
-      ...(tool.oneOf !== undefined ? { oneOf: [...tool.oneOf] } : {}),
       additionalProperties: false,
     },
     annotations: tool.annotations,

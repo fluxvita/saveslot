@@ -52,7 +52,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 |---|---|---|
 | `write` 的 op 级 `acknowledge` | **不暴露** | 高影响按写入结果判断，模型在写入之前看不到会被覆盖的段；一律走"待确认 → `saveslot_resolve`"，回执把被覆盖的段写清楚，方便模型转述给用户后再确认 |
 | 证据段上的 `level` | **不暴露**，级别只由证据 `kind` 推出 | 级别只在字面命中时参与裁决，覆盖它在 MCP 侧几乎没有作用 |
-| `history`、`sources` 的模式 | `history` 的 `inputSchema` 用 `oneOf` 按 `mode` 区分；不支持 `oneOf` 的客户端退化成扁平的可选参数表。`sources` 的 `mode` 是一个平的参数，`q`、`id` 是可选参数，哪个模式用哪个写在各参数的说明里 | 模式与参数配错是最常见的参数错误；配错时报错给出该模式完整的示例。`sources` 的三种模式各只多一两个参数，平的参数表已经说得清 |
+| `history`、`sources` 的模式 | 两者的 `inputSchema` 都是平的参数表：`mode` 是一个平的参数，各模式的参数都是可选参数（`history` 只有 `table` 必填），哪个模式必须带、只能带哪个参数写在各参数的说明里（9.1）；配错由服务器拒绝。任何工具的 `inputSchema` 顶层都不用 `oneOf`、`anyOf`、`allOf`、`if`、`not` | 模式与参数配错是最常见的参数错误；配错时报 `invalid_argument`（缺了该模式的参数是 `missing`，带了别的模式的参数是 `mode_mismatch`，后者给出该模式完整的示例）。顶层的多选一不能用：有的宿主在调用前按 schema 裁剪参数，把每个分支的 `properties` 当作封闭的，删掉分支里没列的参数，`table` 也会被删掉 |
 | `sql` 的 `cursor` | 不暴露；按结果预算截断，提示缩小条件 | 聚合结果翻页的意义不大 |
 | `deletion_preview` 的 `{confirm}`（按已有的 `dc_` 重出预览） | **不暴露** | 它是给"拿到别人生成的 `dc_`"的调用方用的；Agent 的 `dc_` 是自己预览得到的，要再看一遍就重新预览 |
 | 写操作的 `idempotency_key` | **暴露**，可选 | 重放文本让模型"确实是新的一条就带 idempotency_key 重新提交"，需要这个参数 |
