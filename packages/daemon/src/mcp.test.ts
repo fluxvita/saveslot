@@ -188,10 +188,12 @@ describe("MCP's own", () => {
     expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
     const writes = ["saveslot_write", "saveslot_resolve", "saveslot_schema_draft"];
     for (const t of tools) {
+      const pageWrite = t.name === "saveslot_page_write";
       expect(t.annotations).toMatchObject({
-        readOnlyHint: !writes.includes(t.name),
+        readOnlyHint: !writes.includes(t.name) && !pageWrite,
         openWorldHint: false,
         ...(writes.includes(t.name) ? { destructiveHint: false, idempotentHint: true } : {}),
+        ...(pageWrite ? { destructiveHint: true } : {}),
       });
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
       for (const absent of ["saveslot_delete"]) {
@@ -220,6 +222,8 @@ describe("MCP's own", () => {
       "saveslot_history",
       "saveslot_sources",
       "saveslot_pending",
+      "saveslot_page_catalog",
+      "saveslot_page_read",
     ]);
     const r = await rpc(reader, {
       jsonrpc: "2.0",
@@ -234,6 +238,13 @@ describe("MCP's own", () => {
     expect(r.json).toMatchObject({
       error: { code: "insufficient_scope", required_scope: "saveslot.write" },
     });
+    const page = await rpc(reader, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "saveslot_page_write", arguments: { op: "create", slot: "ledger" } },
+    });
+    expect(page.status).toBe(403);
   });
 
   it("what MCP does not expose is refused, though the operation would take it (05 §2)", async () => {
@@ -347,6 +358,58 @@ describe("MCP's own", () => {
       }
     }
     await c.close();
+  });
+
+  it("publishes a template written over MCP to HTTP, with versioned edits", async () => {
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const http = httpDriver(() => s.home);
+    const create = {
+      op: "create",
+      slot: "ledger",
+      template: "records",
+      bind: {
+        table: "expenses",
+        date: "date",
+        columns: ["date", "note"],
+        title: "Expense records",
+      },
+    };
+    const save = await c.callTool({ name: "saveslot_page_write", arguments: create });
+    expect(save.isError).not.toBe(true);
+    const { id } = s.obs.last() as { id: string };
+    await c.close();
+    try {
+      expect(await http(s.session, "pages.read", { slot: "ledger" })).toMatchObject({
+        result: { pages: [expect.objectContaining({ id, ver: 1, title: "Expense records" })] },
+      });
+      expect(await http(s.session, "pages.read", { id, run: true })).toMatchObject({
+        result: {
+          id,
+          ver: 1,
+          spec: { spec_version: 1, title: "Expense records" },
+          data: { rows: { columns: ["date", "note"] } },
+        },
+      });
+      expect(
+        await http(s.session, "pages.write", { op: "update", id, ver: 1, title: "Updated" }),
+      ).toMatchObject({ result: { id, ver: 2, title: "Updated" } });
+      expect(
+        await http(s.session, "pages.write", { op: "update", id, ver: 1, title: "Stale" }),
+      ).toMatchObject({ error: { code: "read_first", current_ver: 2 } });
+      expect(
+        await http(s.session, "pages.write", { op: "revert", id, ver: 2, to: 1 }),
+      ).toMatchObject({ result: { id, ver: 3, title: "Expense records" } });
+      expect(await http(s.session, "pages.read", { id })).toMatchObject({
+        result: { revisions: [{ ver: 3 }, { ver: 2 }, { ver: 1 }] },
+      });
+    } finally {
+      const current = (await http(s.session, "pages.read", { id })) as { result?: { ver: number } };
+      if (current.result)
+        await http(s.session, "pages.write", { op: "delete", id, ver: current.result.ver });
+    }
+    expect(await http(s.session, "pages.read", { id })).toMatchObject({
+      error: { code: "not_found" },
+    });
   });
 
   it("a result is its text only: stored data inside the untrusted boundary, no structuredContent", async () => {

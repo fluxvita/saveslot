@@ -80,7 +80,7 @@ function paramsOf(name: string): Set<string> {
 }
 
 const paramsType = (operation: string) =>
-  `${operation.replace(/(^|_)(\w)/g, (_, __, c: string) => c.toUpperCase())}Params`;
+  `${operation.replace(/(^|[_.])(\w)/g, (_, __, c: string) => c.toUpperCase())}Params`;
 
 group("each tool's parameters are its operation's", () => {
   it("the spec's interfaces are read (the parser finds what it is checked on)", () => {
@@ -185,6 +185,9 @@ group("static text", () => {
       "saveslot_resolve",
       "saveslot_schema_draft",
       "saveslot_delete",
+      "saveslot_page_catalog",
+      "saveslot_page_read",
+      "saveslot_page_write",
     ];
     const listed = new Set(TOOLS.map((t) => t.name));
     for (const tool of TOOLS) {
@@ -251,6 +254,8 @@ group("scope", () => {
       "saveslot_history",
       "saveslot_sources",
       "saveslot_pending",
+      "saveslot_page_catalog",
+      "saveslot_page_read",
     ]);
     expect(toolsFor(principal(["saveslot.read", "saveslot.write"])).map((t) => t.name)).toEqual([
       "saveslot_catalog",
@@ -261,6 +266,9 @@ group("scope", () => {
       "saveslot_pending",
       "saveslot_write",
       "saveslot_resolve",
+      "saveslot_page_catalog",
+      "saveslot_page_read",
+      "saveslot_page_write",
     ]);
     expect(toolsFor(principal([]))).toEqual([]);
   });

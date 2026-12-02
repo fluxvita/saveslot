@@ -66,6 +66,10 @@ export const OPERATIONS = {
   "log.end": { scope: "user_session" },
   // Streams NDJSON, not a JSON result: `runExport`, not `runOperation`.
   export: { scope: "user_session" },
+  // Pages (experiment; pages/ops.ts).
+  "pages.catalog": { scope: "saveslot.read" },
+  "pages.read": { scope: "saveslot.read" },
+  "pages.write": { scope: "saveslot.write" },
 } as const satisfies Readonly<Record<string, OperationRule>>;
 export type Operation = keyof typeof OPERATIONS;
 

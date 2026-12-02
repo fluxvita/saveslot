@@ -11,4 +11,7 @@ export type ToolName =
   | "saveslot_write"
   | "saveslot_resolve"
   | "saveslot_schema_draft"
-  | "saveslot_delete";
+  | "saveslot_delete"
+  | "saveslot_page_catalog"
+  | "saveslot_page_read"
+  | "saveslot_page_write";

@@ -167,7 +167,7 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 type Obj = Record<string, unknown>;
 
 /** What each part of a path is, checked for its form before it goes anywhere. */
-type Part = "slot" | "table" | "id" | "source" | "draft" | "any";
+type Part = "slot" | "table" | "id" | "source" | "draft" | "page" | "any";
 const PART_FORM: Readonly<Record<Exclude<Part, "any">, RegExp>> = {
   // Names in this version are ASCII letters, digits and underscores (08-open-questions).
   slot: /^[A-Za-z0-9_]{1,64}$/,
@@ -178,6 +178,8 @@ const PART_FORM: Readonly<Record<Exclude<Part, "any">, RegExp>> = {
   source: /^s_[0-9A-HJKMNP-TV-Z]{16}$/,
   // A schema draft (`d_`): 04-contract-types §1.1.
   draft: /^d_[0-9A-HJKMNP-TV-Z]{16}$/,
+  // A page (experiment): pages/ops.ts.
+  page: /^pg_[0-9a-f]{16}$/,
 };
 
 /** A table name with its slot, `slot.table`, each part of a name's form. */
@@ -272,6 +274,22 @@ const ROUTES: readonly Route[] = [
     body: true,
     params: ([slot], _, b) => withPath(b, "slot", slot as string),
   }),
+  // Pages (experiment).
+  route("GET", "/v1/pages/catalog", "pages_catalog", {
+    operation: "pages.catalog",
+    params: () => ({}),
+  }),
+  route("GET", "/v1/pages", "pages", { operation: "pages.read" }),
+  route("GET", "/v1/pages/{}", "page", {
+    operation: "pages.read",
+    parts: ["page"],
+    params: ([id], q) => ({
+      ...q,
+      id,
+      ...(q["run"] === "true" ? { run: true } : q["run"] === "false" ? { run: false } : {}),
+    }),
+  }),
+  route("POST", "/v1/pages", "pages_write", { operation: "pages.write", body: true }),
   route("POST", "/v1/query", "query", { operation: "query", body: true }),
   route("POST", "/v1/history", "history", { operation: "history", body: true }),
   route("POST", "/v1/sql", "sql", { operation: "sql", body: true }),

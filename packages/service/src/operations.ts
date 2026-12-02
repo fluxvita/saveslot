@@ -44,6 +44,7 @@ import {
   RetryOnLostConnection,
 } from "./contract-error.ts";
 import type { CursorKeys } from "./cursor.ts";
+import { pagesCatalog, pagesRead, pagesWrite } from "./pages/ops.ts";
 
 type Obj = Readonly<Record<string, unknown>>;
 
@@ -298,6 +299,8 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "reads.list",
   "log.verify",
   "log.end",
+  "pages.catalog",
+  "pages.read",
 ]);
 
 export async function runOperation(o: {
@@ -345,6 +348,12 @@ export async function runOperation(o: {
           return catalog(store, ctx, params, fit);
         case "query":
           return query(store, ctx, params, fit);
+        case "pages.catalog":
+          return pagesCatalog();
+        case "pages.read":
+          return pagesRead(store, ctx, params);
+        case "pages.write":
+          return pagesWrite(store, ctx, params);
         case "history":
           return history(store, ctx, params, fit);
         case "sql":

@@ -1859,6 +1859,42 @@ Example:
 
 ---
 
+### 5.5 Pages (local experiment)
+
+A page belongs to one slot. The catalog returns templates, blocks, their fields and limits. The list returns metadata for visible pages. Reading with `id` returns a Page Spec (`spec_version: 1`), its current revision number `ver`, and recent revisions. Only callers with visibility of the entire slot may read or write its pages. With `run: true`, opening a page runs its queries in that slot under the caller's permissions and returns columns and rows or an error for each named query.
+
+```ts
+interface PagesCatalogParams extends CommonParams {}
+
+interface PagesReadParams extends CommonParams {
+  slot?: string;
+  id?: string;
+  run?: boolean;
+}
+
+interface PagesWriteParams extends CommonParams {
+  op: "create" | "update" | "delete" | "revert";
+  slot?: string;
+  template?: "trend" | "month" | "records" | "calendar" | "breakdown";
+  bind?: Record<string, unknown>;
+  spec?: Record<string, unknown>;
+  id?: string;
+  ver?: number;
+  title?: string;
+  summary?: string;
+  set_blocks?: Record<string, unknown>[];
+  remove_blocks?: string[];
+  move_blocks?: string[];
+  set_queries?: Record<string, unknown>;
+  remove_queries?: string[];
+  to?: number;
+  note?: string;
+  dry_run?: boolean;
+}
+```
+
+Create with `slot` and `template` plus `bind`, or with `slot` and a full `spec`. Update with `id`, the current `ver` and a full `spec` or a partial edit. Deleting requires `id` and the current `ver`. Reverting also takes the destination revision `to`. Use `dry_run: true` to preview a create or update. Before saving, the service validates blocks, queries and column bindings. Queries are read-only SQL on the page's slot. Validation failures include a path for each issue, and a stale `ver` returns `read_first`. Page writes do not take an idempotency key.
+
 ## 6. Extraction jobs (`@later`)
 
 `extract_claim` and `extract_submit` are not part of the first version. The shapes of the requests and results are in the JSON in section 10 of [`04-contract.md`](04-contract.md); the types are added to this document when they enter implementation.

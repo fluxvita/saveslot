@@ -107,6 +107,9 @@ export const httpDriver =
       "reads.list": { method: "GET", path: "/v1/reads" },
       "log.verify": { method: "GET", path: "/v1/log/verify" },
       "log.end": { method: "GET", path: "/v1/log/end" },
+      "pages.catalog": { method: "GET", path: "/v1/pages/catalog" },
+      "pages.read": { method: "GET", path: id !== undefined ? `/v1/pages/${id}` : "/v1/pages" },
+      "pages.write": { method: "POST", path: "/v1/pages", body: true },
       // A stream, not a JSON answer: the cases that use it read the body themselves.
       export: { method: "GET", path: "/v1/export" },
     };
@@ -117,6 +120,7 @@ export const httpDriver =
       "connections.update",
       "connections.revoke",
       "sources",
+      "pages.read",
     ].includes(operation);
     const { slot_id: _slot, ...withoutSlot } = rest;
     // The sources' mode is the route's: a list, a search (by `q`), or one by its ID.

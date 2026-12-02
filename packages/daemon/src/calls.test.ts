@@ -362,6 +362,8 @@ describe("the operations run once more on a lost connection", () => {
     "reads.list": {},
     "log.verify": {},
     "log.end": {},
+    "pages.catalog": {},
+    "pages.read": {},
   };
 
   it("each has a case here, and none appends to the log", async () => {

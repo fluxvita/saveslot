@@ -563,6 +563,116 @@ export const TOOLS: readonly Tool[] = [
       },
     ],
   },
+  // Pages (experiment): a page of a slot, made of preset blocks bound to read-only queries.
+  {
+    name: "saveslot_page_catalog",
+    operation: "pages.catalog",
+    scope: "saveslot.read",
+    title: "See how to make a page",
+    description: [
+      "How to make a page of a slot (a dashboard or report the user opens in SaveSlot): the page templates, the block types and their fields.",
+      "Read it before saveslot_page_write. A page holds no values: its queries run when it is opened, so it stays current.",
+    ],
+    params: { task },
+    withheld: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    examples: [{}],
+  },
+  {
+    name: "saveslot_page_read",
+    operation: "pages.read",
+    scope: "saveslot.read",
+    title: "Read pages",
+    description: [
+      "Without id: the pages of the user's slots (or of one slot). With id: one page, its spec, `ver` and revisions; `run: true` also runs its queries and gives their results, to check what the page shows.",
+      "Read a page before changing it, and send its `ver` back with the change.",
+    ],
+    params: {
+      slot: { schema: str, text: ["Only the pages of this slot, by name."] },
+      id: { schema: str, text: ["A page's id (pg_…)."] },
+      run: { schema: bool, text: ["With id: run the page's queries and give their results."] },
+      task,
+    },
+    withheld: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    examples: [{}, { slot: "ledger" }, { id: `pg_${"1".repeat(16)}`, run: true }],
+  },
+  {
+    name: "saveslot_page_write",
+    operation: "pages.write",
+    scope: "saveslot.write",
+    title: "Make or change a page",
+    description: [
+      "Makes, changes, deletes or reverts a page of a slot. Do not write HTML: pick a template, or write a spec of preset blocks (saveslot_page_catalog has both).",
+      "create: {slot, template, bind} (the table and fields from saveslot_catalog), or {slot, spec}.",
+      "update: {id, ver, …} with set_blocks, remove_blocks, move_blocks, set_queries, remove_queries, title, summary, or a whole spec.",
+      "delete: {id, ver}. revert: {id, ver, to}.",
+      "Before anything is kept, the spec is checked and every query runs; when that fails nothing changes and the error lists each problem with its path: fix those and send again.",
+      "dry_run: true checks without keeping. Tell the user the page is in SaveSlot under Pages.",
+    ],
+    params: {
+      op: {
+        schema: { enum: ["create", "update", "delete", "revert"] },
+        text: ["What to do."],
+        required: true,
+      },
+      slot: { schema: str, text: ["create: the slot, by name."] },
+      template: {
+        schema: { enum: ["trend", "month", "records", "calendar", "breakdown"] },
+        text: ["create: a page template (saveslot_page_catalog says what each is for)."],
+      },
+      bind: {
+        schema: { type: "object" },
+        text: [
+          "create with template: {table, date?, value?, agg?, category?, columns?, label?, days?, title?, lang?}: names from saveslot_catalog.",
+        ],
+      },
+      spec: {
+        schema: { type: "object" },
+        text: [
+          "A whole Page Spec: {spec_version: 1, title, summary?, queries: {name: {sql}}, blocks: [...]}.",
+        ],
+      },
+      id: { schema: str, text: ["update, delete, revert: the page's id."] },
+      ver: {
+        schema: { type: "integer", minimum: 1 },
+        text: ["update, delete, revert: the `ver` you read."],
+      },
+      title: { schema: str, text: ["update: a new title."] },
+      summary: { schema: str, text: ["update: a new summary line."] },
+      set_blocks: {
+        schema: { type: "array", items: { type: "object" } },
+        text: [
+          "update: blocks to add or replace, matched by id; a new one may say `after` (a block id).",
+        ],
+      },
+      remove_blocks: { schema: names, text: ["update: block ids to remove."] },
+      move_blocks: { schema: names, text: ["update: block ids in their new order."] },
+      set_queries: {
+        schema: { type: "object" },
+        text: ["update: queries to add or replace, {name: {sql, note?}}."],
+      },
+      remove_queries: { schema: names, text: ["update: query names to remove."] },
+      to: {
+        schema: { type: "integer", minimum: 1 },
+        text: ["revert: the revision's ver to go back to."],
+      },
+      note: { schema: str, text: ["Why, for the page's revisions."] },
+      dry_run: { schema: bool, text: ["Check only; keep nothing."] },
+      task,
+    },
+    withheld: {},
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    examples: [
+      {
+        op: "create",
+        slot: "ledger",
+        template: "records",
+        bind: { table: "expenses", date: "date", columns: ["date", "note"] },
+        dry_run: true,
+      },
+    ],
+  },
 ];
 
 /** Whether `principal` may call `tool`: its scope, or any of its `anyOf`. */

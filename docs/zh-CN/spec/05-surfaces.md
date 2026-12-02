@@ -34,6 +34,9 @@
 | `saveslot_schema_draft` | 写 | `schema_draft` | `saveslot.schema` | 开 |
 | `saveslot_delete` | 写（破坏性） | `delete` | `saveslot.delete` | 开 |
 | `saveslot_extract_claim`、`saveslot_extract_submit` | 写 | `extract_claim`、`extract_submit` | `saveslot.read` + `saveslot.write` | 后续 |
+| `saveslot_page_catalog` | 读 | `pages.catalog` | `saveslot.read` | 本地实验 |
+| `saveslot_page_read` | 读 | `pages.read` | `saveslot.read` | 本地实验 |
+| `saveslot_page_write` | 写 | `pages.write` | `saveslot.write` | 本地实验 |
 
 - **工具数**：第一版 10 个，完整设计 12 个。"≤ 15"是软目标（references-mcp 第二节：工具定义随每次请求占上下文、相近工具越多越容易选错），最终按多步任务 eval 调整。
 - **不进 MCP**：契约里的管理类操作（连接实例、slot 策略、读取审计、日志校验、对拍、导出）——低频、面向人或运维，走 HTTP / CLI。
@@ -539,6 +542,9 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `saveslot_write` | 记录或更正数据 | Record or correct data |
 | `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
 | `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
+| `saveslot_page_catalog` | 查看如何制作页面 | See how to make a page |
+| `saveslot_page_read` | 读取页面 | Read pages |
+| `saveslot_page_write` | 制作或修改页面 | Make or change a page |
 
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
@@ -931,6 +937,10 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/deletions` | `delete` | 请求体 `{confirm}` | `saveslot.delete` | 202（宽限期、物理删除、备份失效是后续状态） |
 | `POST /v1/claims`、`POST /v1/claims/{lease}/results`（后续） | `extract_claim`、`extract_submit`（`lease` 在路径里，请求体不重复） | 请求体 | `saveslot.read` + `saveslot.write` | 200 |
 | `GET /v1/jobs`、`GET /v1/jobs/{id}`（后续） | 作业 | — | `saveslot.read` | 200 |
+| `GET /v1/pages/catalog` | `pages.catalog`（本地实验） | — | `saveslot.read` | 200 |
+| `GET /v1/pages` | `pages.read`（本地实验） | `slot` | `saveslot.read` | 200 |
+| `GET /v1/pages/{id}` | `pages.read`（本地实验） | `run`、`slot` | `saveslot.read` | 200 |
+| `POST /v1/pages` | `pages.write`（本地实验） | 请求体 | `saveslot.write` | 200 |
 
 同步的终态一律 200，用 `status` 区分；202 只用于删除（以及后续的转作业）。标"后续"的端点在第一版返回 `not_in_this_version`。
 

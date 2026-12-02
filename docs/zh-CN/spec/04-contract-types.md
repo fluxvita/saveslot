@@ -1863,6 +1863,42 @@ interface DeleteResult extends CommonResult {
 
 ---
 
+### 5.5 页面（本地实验）
+
+页面由一个 slot 持有。目录返回模板、区块、字段约束和限制；列表只返回调用者能看到的页面摘要。带 `id` 读取时返回 Page Spec（`spec_version: 1`）、当前修订号 `ver` 和最近的修订记录。只有对整个 slot 可见的调用者能读写它的页面。带 `run: true` 打开页面时，按调用者权限在该 slot 内执行查询，按查询名返回列、行或错误。
+
+```ts
+interface PagesCatalogParams extends CommonParams {}
+
+interface PagesReadParams extends CommonParams {
+  slot?: string;
+  id?: string;
+  run?: boolean;
+}
+
+interface PagesWriteParams extends CommonParams {
+  op: "create" | "update" | "delete" | "revert";
+  slot?: string;
+  template?: "trend" | "month" | "records" | "calendar" | "breakdown";
+  bind?: Record<string, unknown>;
+  spec?: Record<string, unknown>;
+  id?: string;
+  ver?: number;
+  title?: string;
+  summary?: string;
+  set_blocks?: Record<string, unknown>[];
+  remove_blocks?: string[];
+  move_blocks?: string[];
+  set_queries?: Record<string, unknown>;
+  remove_queries?: string[];
+  to?: number;
+  note?: string;
+  dry_run?: boolean;
+}
+```
+
+创建时给出 `slot` 和 `template`、`bind`，或给出 `slot` 和完整 `spec`。更新时给出 `id`、当前 `ver` 以及完整 `spec` 或局部修改。删除需要 `id`、当前 `ver`，回退额外需要目标修订号 `to`。创建与更新可以用 `dry_run: true` 预演。保存前验证区块、查询和字段绑定，只接受归属 slot 的只读 SQL。检查不通过时返回带路径的问题；过期的 `ver` 返回 `read_first`。页面写入没有请求幂等键。
+
 ## 6. 抽取作业（`@later`）
 
 `extract_claim` 与 `extract_submit` 不进第一版。请求与结果的形状见 [`04-contract.md`](04-contract.md) 第 10 节里的 JSON；进入实现时在本文补类型。

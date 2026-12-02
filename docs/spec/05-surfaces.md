@@ -34,6 +34,9 @@ All names carry the `saveslot_` prefix; reads and writes are separate, deletion 
 | `saveslot_schema_draft` | Write | `schema_draft` | `saveslot.schema` | Yes |
 | `saveslot_delete` | Write (destructive) | `delete` | `saveslot.delete` | Yes |
 | `saveslot_extract_claim`, `saveslot_extract_submit` | Write | `extract_claim`, `extract_submit` | `saveslot.read` + `saveslot.write` | Later |
+| `saveslot_page_catalog` | Read | `pages.catalog` | `saveslot.read` | Local experiment |
+| `saveslot_page_read` | Read | `pages.read` | `saveslot.read` | Local experiment |
+| `saveslot_page_write` | Write | `pages.write` | `saveslot.write` | Local experiment |
 
 - **Number of tools**: 10 in the first version, 12 in the complete design. "≤ 15" is a soft target (references-mcp section 2: tool definitions take up context with every request, and the more similar tools there are, the easier it is to pick the wrong one); the final number is adjusted by the multi-step task eval.
 - **Not in MCP**: the administrative operations of the contract (connections, slot policy, read audit, log verification, replay comparison, export). They are low-frequency and meant for people or operators, and go through HTTP / CLI.
@@ -539,6 +542,9 @@ Each tool has a `title`: the name a host shows a person, saying in plain words w
 | `saveslot_write` | 记录或更正数据 | Record or correct data |
 | `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
 | `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
+| `saveslot_page_catalog` | 查看如何制作页面 | See how to make a page |
+| `saveslot_page_read` | 读取页面 | Read pages |
+| `saveslot_page_write` | 制作或修改页面 | Make or change a page |
 
 | Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
@@ -931,6 +937,10 @@ Iterate on the number of calls, parameter errors and token usage.
 | `POST /v1/deletions` | `delete` | Request body `{confirm}` | `saveslot.delete` | 202 (grace period, physical erasure and backup invalidation are later states) |
 | `POST /v1/claims`, `POST /v1/claims/{lease}/results` (later) | `extract_claim`, `extract_submit` (the `lease` is in the path and is not repeated in the request body) | Request body | `saveslot.read` + `saveslot.write` | 200 |
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` (later) | Jobs | — | `saveslot.read` | 200 |
+| `GET /v1/pages/catalog` | `pages.catalog` (local experiment) | — | `saveslot.read` | 200 |
+| `GET /v1/pages` | `pages.read` (local experiment) | `slot` | `saveslot.read` | 200 |
+| `GET /v1/pages/{id}` | `pages.read` (local experiment) | `run`, `slot` | `saveslot.read` | 200 |
+| `POST /v1/pages` | `pages.write` (local experiment) | Request body | `saveslot.write` | 200 |
 
 A synchronous final state is always 200, distinguished by `status`; 202 is used only for deletion (and, later, for turning into a job). Endpoints marked "later" return `not_in_this_version` in the first version.
 

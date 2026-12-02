@@ -830,5 +830,174 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "saveslot_page_catalog",
+    "title": "See how to make a page",
+    "description": "How to make a page of a slot (a dashboard or report the user opens in SaveSlot): the page templates, the block types and their fields. Read it before saveslot_page_write. A page holds no values: its queries run when it is opened, so it stays current.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "See how to make a page",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "saveslot_page_read",
+    "title": "Read pages",
+    "description": "Without id: the pages of the user's slots (or of one slot). With id: one page, its spec, `ver` and revisions; `run: true` also runs its queries and gives their results, to check what the page shows. Read a page before changing it, and send its `ver` back with the change.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Only the pages of this slot, by name."
+        },
+        "id": {
+          "type": "string",
+          "description": "A page's id (pg_…)."
+        },
+        "run": {
+          "type": "boolean",
+          "description": "With id: run the page's queries and give their results."
+        },
+        "task": {
+          "type": "string",
+          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read pages",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "saveslot_page_write",
+    "title": "Make or change a page",
+    "description": "Makes, changes, deletes or reverts a page of a slot. Do not write HTML: pick a template, or write a spec of preset blocks (saveslot_page_catalog has both). create: {slot, template, bind} (the table and fields from saveslot_catalog), or {slot, spec}. update: {id, ver, …} with set_blocks, remove_blocks, move_blocks, set_queries, remove_queries, title, summary, or a whole spec. delete: {id, ver}. revert: {id, ver, to}. Before anything is kept, the spec is checked and every query runs; when that fails nothing changes and the error lists each problem with its path: fix those and send again. dry_run: true checks without keeping. Tell the user the page is in SaveSlot under Pages.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "create",
+            "update",
+            "delete",
+            "revert"
+          ],
+          "description": "What to do."
+        },
+        "slot": {
+          "type": "string",
+          "description": "create: the slot, by name."
+        },
+        "template": {
+          "enum": [
+            "trend",
+            "month",
+            "records",
+            "calendar",
+            "breakdown"
+          ],
+          "description": "create: a page template (saveslot_page_catalog says what each is for)."
+        },
+        "bind": {
+          "type": "object",
+          "description": "create with template: {table, date?, value?, agg?, category?, columns?, label?, days?, title?, lang?}: names from saveslot_catalog."
+        },
+        "spec": {
+          "type": "object",
+          "description": "A whole Page Spec: {spec_version: 1, title, summary?, queries: {name: {sql}}, blocks: [...]}."
+        },
+        "id": {
+          "type": "string",
+          "description": "update, delete, revert: the page's id."
+        },
+        "ver": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "update, delete, revert: the `ver` you read."
+        },
+        "title": {
+          "type": "string",
+          "description": "update: a new title."
+        },
+        "summary": {
+          "type": "string",
+          "description": "update: a new summary line."
+        },
+        "set_blocks": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "update: blocks to add or replace, matched by id; a new one may say `after` (a block id)."
+        },
+        "remove_blocks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "update: block ids to remove."
+        },
+        "move_blocks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "update: block ids in their new order."
+        },
+        "set_queries": {
+          "type": "object",
+          "description": "update: queries to add or replace, {name: {sql, note?}}."
+        },
+        "remove_queries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "update: query names to remove."
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "revert: the revision's ver to go back to."
+        },
+        "note": {
+          "type": "string",
+          "description": "Why, for the page's revisions."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Check only; keep nothing."
+        },
+        "task": {
+          "type": "string",
+          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Make or change a page",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
   }
 ]

@@ -638,5 +638,57 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "saveslot_page_catalog",
+    "title": "See how to make a page",
+    "description": "How to make a page of a slot (a dashboard or report the user opens in SaveSlot): the page templates, the block types and their fields. Read it before saveslot_page_write. A page holds no values: its queries run when it is opened, so it stays current.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "See how to make a page",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "saveslot_page_read",
+    "title": "Read pages",
+    "description": "Without id: the pages of the user's slots (or of one slot). With id: one page, its spec, `ver` and revisions; `run: true` also runs its queries and gives their results, to check what the page shows. Read a page before changing it, and send its `ver` back with the change.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "Only the pages of this slot, by name."
+        },
+        "id": {
+          "type": "string",
+          "description": "A page's id (pg_…)."
+        },
+        "run": {
+          "type": "boolean",
+          "description": "With id: run the page's queries and give their results."
+        },
+        "task": {
+          "type": "string",
+          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read pages",
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
   }
 ]
