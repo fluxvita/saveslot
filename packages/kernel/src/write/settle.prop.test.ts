@@ -109,21 +109,22 @@ function merged(xs: readonly Stretch[]): Stretch[] {
 const plain = (v: { exists: boolean; gaps: IntervalSet; fields: object }) =>
   JSON.parse(JSON.stringify({ exists: v.exists, gaps: v.gaps, fields: v.fields })) as unknown;
 
-/** The version-table cells of a settled row/entity, keyed as write-base.ts compares them. */
-const cellKeys = (s: Settled): string =>
-  JSON.stringify(
-    s.cells
-      .map((c) =>
-        JSON.stringify([
-          c.field,
-          c.valid?.from ?? null,
-          c.valid?.to ?? null,
-          c.by === null ? null : [c.by.event, c.by.target, c.by.k],
-          c.noValue === true,
-          c.revoked === true,
-        ]),
-      )
-      .sort(),
+/**
+ * The version-table cells of a settled row/entity, keyed by a cell's identity as write-base.ts
+ * keys it (`cellKey`: field, business interval, giver, no-value): a key not open before is a cell
+ * this step opens.
+ */
+const cellKeys = (s: Settled): Set<string> =>
+  new Set(
+    s.cells.map((c) =>
+      JSON.stringify([
+        c.field,
+        c.valid?.from ?? null,
+        c.valid?.to ?? null,
+        c.by === null ? null : [c.by.event, c.by.target, c.by.k],
+        c.noValue === true,
+      ]),
+    ),
   );
 
 const both = [
@@ -142,7 +143,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
           const { table, steps } = judged(schema, ops, decisions);
           seen.samples++;
           const sample = { registered: false, revoked: false, gaps: false, uncovered: false };
-          let prevCells: string | undefined;
+          let prevCells: Set<string> | undefined;
           steps.forEach((step, n) => {
             const items = settleItems(step.state);
             if (items.some((x) => x.reverted.length > 0)) sample.registered = true;
@@ -152,13 +153,16 @@ describe.each(both)("%s table", (_, schema, isState) => {
               items,
             );
             const nowCells = cellKeys(settled);
-            if (n > 0) {
+            if (prevCells !== undefined) {
+              // A new version is a cell this step opens (04-contract §2 `ver`; 02-architecture §8
+              // «版本表»): `ver` is the latest `rec_from` among the open cells.
+              const before = prevCells;
               expect({
                 step: n,
                 gives: givesVersion(steps[n - 1]?.state, step),
               }).toEqual({
                 step: n,
-                gives: nowCells !== prevCells,
+                gives: [...nowCells].some((k) => !before.has(k)),
               });
             }
             prevCells = nowCells;

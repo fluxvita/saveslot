@@ -27,6 +27,14 @@ const GROUPED_EVENT: TableShape = {
   groups: [["f2", "f3"]],
 };
 
+const PLAIN_EVENT: TableShape = {
+  kind: "event",
+  fields: ["f2", "f3"],
+  valued: ["f2"],
+  required: ["f2"],
+  groups: [],
+};
+
 const d = (md: string) => `2026-${md}` as BizPoint;
 const span = (from: string, to?: string) => ({
   from: { mode: "given" as const, value: d(from) },
@@ -394,5 +402,177 @@ describe("givesVersion and cellsOf", () => {
     expect(gives[2]).toBe(true);
     expect(gives[4]).toBe(true);
     expect(gives[6]).toBe(false);
+  });
+
+  it("state table: a revoke reaching past every field item leaves no existence cell where none lies under it", () => {
+    // Two stretches with a gap between them, then one revoke over all of it and beyond: the entity
+    // has no value anywhere, and the revoke's existence cells lie only where a field item does.
+    const write = (op: number, seen: number, from: string, to: string) => ({
+      kind: "write" as const,
+      op,
+      index: 0,
+      event: op + 1,
+      ruleset: 1,
+      seen,
+      seenExplicit: true,
+      now: d("11-20"),
+      valid: span(from, to),
+      fields: { f1: { value: "café", explicit: true }, f2: { value: "1", explicit: true } },
+    });
+    const steps = run(STATE, [
+      write(10, 0, "10-01", "10-15"),
+      write(20, 10, "11-01", "11-15"),
+      {
+        kind: "revoke",
+        op: 30,
+        index: 0,
+        event: 31,
+        ruleset: 1,
+        seen: 20,
+        seenExplicit: true,
+        now: d("11-20"),
+        valid: span("09-01", "12-01"),
+      },
+    ]);
+    const cells = JSON.parse(cellsOf(steps[2]?.state as RowState)) as Record<
+      string,
+      [string | null, string | null, string][]
+    >;
+    expect(cells["existence"]?.map(([from, to]) => [from, to])).toEqual([
+      [d("10-01"), d("10-15")],
+      [d("11-01"), d("11-15")],
+    ]);
+  });
+
+  it("event table: re-giving a no_value cell gives a version", () => {
+    // f3 is written, taken back (a no_value write-back given by op 30), and taken back again with
+    // the later writes (a no_value write-back given by op 45): only the giver of f3's cell changes.
+    const steps = run(PLAIN_EVENT, [
+      {
+        kind: "write",
+        op: 10,
+        index: 0,
+        event: 11,
+        ruleset: 1,
+        seen: 0,
+        seenExplicit: true,
+        now: d("11-05"),
+        fields: { f2: { value: "a", explicit: true } },
+      },
+      {
+        kind: "write",
+        op: 20,
+        index: 0,
+        event: 21,
+        ruleset: 1,
+        seen: 10,
+        seenExplicit: true,
+        now: d("11-05"),
+        fields: { f3: { value: "1", explicit: true } },
+      },
+      {
+        kind: "undo",
+        op: 30,
+        index: 0,
+        event: 31,
+        ruleset: 1,
+        seen: 20,
+        seenExplicit: true,
+        target: 20,
+        includeLater: false,
+      },
+      {
+        kind: "undo",
+        op: 40,
+        index: 0,
+        event: 41,
+        ruleset: 1,
+        seen: 30,
+        seenExplicit: true,
+        target: 20,
+        includeLater: true,
+      },
+      { kind: "confirm", op: 45, index: 0, event: 46, ruleset: 1, target: 41 },
+    ]);
+    expect(steps[2]?.gives).toBe(true);
+    expect(steps[4]?.gives).toBe(true);
+  });
+
+  it("state table: an optional field given no_value where the entity has no value gives no version", () => {
+    // Op 30 writes optional f3 on [12-01, ..); op 40 (confirmed at 45) takes back op 20, so the
+    // entity has no value there; undoing op 30 gives f3 a no_value write-back on that stretch,
+    // where only the required fields have cells.
+    const steps = run(STATE, [
+      {
+        kind: "write",
+        op: 10,
+        index: 0,
+        event: 11,
+        ruleset: 1,
+        seen: 0,
+        seenExplicit: true,
+        now: d("11-05"),
+        valid: span("10-01", "11-01"),
+        fields: { f1: { value: "café", explicit: true }, f2: { value: "1", explicit: true } },
+      },
+      {
+        kind: "write",
+        op: 20,
+        index: 0,
+        event: 21,
+        ruleset: 1,
+        seen: 10,
+        seenExplicit: true,
+        now: d("11-05"),
+        valid: span("12-01"),
+        fields: { f1: { value: "café", explicit: true }, f2: { value: "2", explicit: true } },
+      },
+      {
+        kind: "write",
+        op: 30,
+        index: 0,
+        event: 31,
+        ruleset: 1,
+        seen: 20,
+        seenExplicit: true,
+        now: d("11-05"),
+        valid: span("12-01"),
+        fields: { f3: { value: "w", explicit: true } },
+      },
+      {
+        kind: "undo",
+        op: 40,
+        index: 0,
+        event: 41,
+        ruleset: 1,
+        seen: 30,
+        seenExplicit: true,
+        target: 20,
+        includeLater: false,
+        acknowledge: true,
+      },
+      { kind: "confirm", op: 45, index: 0, event: 46, ruleset: 1, target: 41 },
+      {
+        kind: "undo",
+        op: 50,
+        index: 0,
+        event: 51,
+        ruleset: 1,
+        seen: 45,
+        seenExplicit: true,
+        target: 30,
+        includeLater: false,
+      },
+    ]);
+    expect(
+      steps[5]?.state.items.some(
+        (x) =>
+          x.event === 51 &&
+          x.target === ("f3" as FieldId) &&
+          x.status === "applied" &&
+          x.content.kind === "no_value",
+      ),
+    ).toBe(true);
+    expect(steps[5]?.gives).toBe(false);
   });
 });
