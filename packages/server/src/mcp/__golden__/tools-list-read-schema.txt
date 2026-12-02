@@ -7,6 +7,7 @@
       "type": "object",
       "properties": {
         "level": {
+          "type": "string",
           "enum": [
             "list",
             "table",
@@ -71,6 +72,7 @@
                 "type": "string"
               },
               "op": {
+                "type": "string",
                 "enum": [
                   "=",
                   "!=",
@@ -102,6 +104,7 @@
                 "type": "string"
               },
               "dir": {
+                "type": "string",
                 "enum": [
                   "asc",
                   "desc"
@@ -160,6 +163,7 @@
           "description": "`true` also returns revoked rows (marked as revoked). Default: they are not returned."
         },
         "detail": {
+          "type": "string",
           "enum": [
             "concise"
           ],
@@ -250,6 +254,7 @@
       "type": "object",
       "properties": {
         "mode": {
+          "type": "string",
           "enum": [
             "timeline",
             "as_of",
@@ -342,6 +347,7 @@
           "description": "Only with `changes`: where to stop looking, included: an operation number or a moment. Default: the latest."
         },
         "detail": {
+          "type": "string",
           "enum": [
             "concise"
           ],
@@ -382,6 +388,7 @@
       "type": "object",
       "properties": {
         "mode": {
+          "type": "string",
           "enum": [
             "list",
             "search",
@@ -394,6 +401,7 @@
           "description": "Only the source data of this slot."
         },
         "kind": {
+          "type": "string",
           "enum": [
             "user_message",
             "agent_note",
@@ -459,6 +467,7 @@
           "description": "Only the items of this slot."
         },
         "type": {
+          "type": "string",
           "enum": [
             "conflict",
             "awaiting_confirmation",
@@ -469,6 +478,7 @@
           "description": "Only one type: `conflict` or `awaiting_confirmation`. Also `schema_change`."
         },
         "status": {
+          "type": "string",
           "enum": [
             "open",
             "resolved",
@@ -513,6 +523,7 @@
           "description": "The item ID (`pi_…`), from a receipt or saveslot_pending."
         },
         "decision": {
+          "type": "string",
           "enum": [
             "keep_effective",
             "take_candidate",
@@ -541,6 +552,7 @@
             "type": "object",
             "properties": {
               "kind": {
+                "type": "string",
                 "enum": [
                   "user_message",
                   "agent_note",

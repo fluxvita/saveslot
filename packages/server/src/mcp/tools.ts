@@ -85,7 +85,7 @@ const fileRefOnly = (what: string) => `${what} \`file_ref\` only.`;
 const SEGMENT: JsonSchema = {
   type: "object",
   properties: {
-    kind: { enum: ["user_message", "agent_note", "tool_result", "file_ref"] },
+    kind: { type: "string", enum: ["user_message", "agent_note", "tool_result", "file_ref"] },
     text: {
       ...str,
       description:
@@ -144,7 +144,7 @@ const PREMISE: JsonSchema = {
 const WRITE_OP: JsonSchema = {
   type: "object",
   properties: {
-    intent: { enum: ["insert", "update", "correct", "revoke"] },
+    intent: { type: "string", enum: ["insert", "update", "correct", "revoke"] },
     table: str,
     row: str,
     entity: str,
@@ -185,7 +185,10 @@ export const TOOLS: readonly Tool[] = [
     title: CATALOG.title,
     description: CATALOG.description,
     params: {
-      level: { schema: { enum: ["list", "table", "schema"] }, text: CATALOG.params.level },
+      level: {
+        schema: { type: "string", enum: ["list", "table", "schema"] },
+        text: CATALOG.params.level,
+      },
       slot: { schema: str, text: CATALOG.params.slot },
       tables: {
         schema: { ...names, minItems: 1, maxItems: 10 },
@@ -214,7 +217,7 @@ export const TOOLS: readonly Tool[] = [
           type: "array",
           items: {
             type: "object",
-            properties: { field: str, op: { enum: WHERE_OPS }, value: {} },
+            properties: { field: str, op: { type: "string", enum: WHERE_OPS }, value: {} },
             required: ["field", "op"],
             additionalProperties: false,
           },
@@ -226,7 +229,7 @@ export const TOOLS: readonly Tool[] = [
           type: "array",
           items: {
             type: "object",
-            properties: { field: str, dir: { enum: ["asc", "desc"] } },
+            properties: { field: str, dir: { type: "string", enum: ["asc", "desc"] } },
             required: ["field"],
             additionalProperties: false,
           },
@@ -248,7 +251,7 @@ export const TOOLS: readonly Tool[] = [
       coalesce: { schema: bool, text: QUERY.params.coalesce },
       at: { schema: str, text: QUERY.params.at },
       include_revoked: { schema: bool, text: QUERY.params.include_revoked },
-      detail: { schema: { enum: ["concise"] }, text: COMMON.detail },
+      detail: { schema: { type: "string", enum: ["concise"] }, text: COMMON.detail },
       limit: { schema: limit(200), text: COMMON.limit },
       cursor,
       task,
@@ -307,7 +310,10 @@ export const TOOLS: readonly Tool[] = [
     title: HISTORY.title,
     description: HISTORY.description,
     params: {
-      mode: { schema: { enum: ["timeline", "as_of", "changes"] }, text: HISTORY.params.mode },
+      mode: {
+        schema: { type: "string", enum: ["timeline", "as_of", "changes"] },
+        text: HISTORY.params.mode,
+      },
       table: { schema: str, text: HISTORY.params.table, required: true },
       row: { schema: str, text: HISTORY.params.row },
       entity: { schema: str, text: HISTORY.params.entity },
@@ -347,7 +353,7 @@ export const TOOLS: readonly Tool[] = [
         },
         text: HISTORY.params.until,
       },
-      detail: { schema: { enum: ["concise"] }, text: COMMON.detail },
+      detail: { schema: { type: "string", enum: ["concise"] }, text: COMMON.detail },
       limit: { schema: limit(200), text: COMMON.limit },
       cursor,
       task,
@@ -375,10 +381,13 @@ export const TOOLS: readonly Tool[] = [
     title: SOURCES.title,
     description: SOURCES.description,
     params: {
-      mode: { schema: { enum: ["list", "search", "get"] }, text: SOURCES.params.mode },
+      mode: {
+        schema: { type: "string", enum: ["list", "search", "get"] },
+        text: SOURCES.params.mode,
+      },
       slot: { schema: str, text: SOURCES.params.slot },
       kind: {
-        schema: { enum: [...SOURCE_KINDS] },
+        schema: { type: "string", enum: [...SOURCE_KINDS] },
         text: SOURCES.params.kind,
       },
       from: { schema: str, text: SOURCES.params.from },
@@ -411,12 +420,13 @@ export const TOOLS: readonly Tool[] = [
       slot: { schema: str, text: PENDING.params.slot },
       type: {
         schema: {
+          type: "string",
           enum: ["conflict", "awaiting_confirmation", "flagged", "schema_change", "deletion"],
         },
         text: PENDING.params.type,
       },
       status: {
-        schema: { enum: ["open", "resolved", "superseded", "all"] },
+        schema: { type: "string", enum: ["open", "resolved", "superseded", "all"] },
         text: PENDING.params.status,
       },
       limit: { schema: limit(200), text: COMMON.limit },
@@ -490,6 +500,7 @@ export const TOOLS: readonly Tool[] = [
         schema: {
           // This version's items are conflicts, changes awaiting confirmation and schema changes;
           // the other decisions come with flagged items (P2) and deletions (P3).
+          type: "string",
           enum: ["keep_effective", "take_candidate", "take_previous", "confirm", "reject"],
         },
         text: RESOLVE.params.decision,

@@ -230,6 +230,38 @@ group("static text", () => {
     }
   });
 
+  it("every enum states its type, nested ones included", () => {
+    // Some hosts and directories read a parameter's type, not its values: a bare `enum` is flagged
+    // or read as untyped. Every `enum` anywhere in a tool's inputSchema says `type`, and the values
+    // are of that type.
+    const listed = new Set(TOOLS.map((t) => t.name));
+    const untyped: string[] = [];
+    const walk = (node: unknown, path: string): void => {
+      if (Array.isArray(node)) {
+        for (const [i, x] of node.entries()) walk(x, `${path}[${i}]`);
+        return;
+      }
+      if (node === null || typeof node !== "object") return;
+      const o = node as Record<string, unknown>;
+      if ("enum" in o) {
+        const values = o["enum"] as unknown[];
+        const ok =
+          o["type"] === "string" && values.length > 0 && values.every((v) => typeof v === "string");
+        if (!ok) untyped.push(path);
+      }
+      for (const [k, v] of Object.entries(o)) walk(v, `${path}.${k}`);
+    };
+    let enums = 0;
+    for (const tool of TOOLS) {
+      const schema = describe(tool, listed).inputSchema;
+      walk(schema, tool.name);
+      enums += JSON.stringify(schema).split('"enum":').length - 1;
+    }
+    // The walk saw them: a schema with no enum at all would pass trivially.
+    expect(enums).toBeGreaterThan(10);
+    expect(untyped).toEqual([]);
+  });
+
   it("the titles are the ones 05 §8 lists, in the English column", () => {
     const spec = readFileSync(
       new URL("../../../../docs/zh-CN/spec/05-surfaces.md", import.meta.url),
