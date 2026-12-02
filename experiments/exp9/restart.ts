@@ -95,13 +95,26 @@ for (const n of counts) {
   const walFsyncs: number[] = [];
   for (let r = 0; r < rounds; r++) {
     const w = child(["write", dir, join(parent, "home.json")], (o) => o["writing"] === true);
-    await w.done;
+    const wLines = await w.done;
+    if (!wLines.some((o) => o["writing"] === true)) {
+      if (w.c.exitCode === null && w.c.signalCode === null)
+        await new Promise((res) => w.c.once("exit", res));
+      throw new Error(
+        `round ${r}: the writing child exited (${w.c.exitCode ?? w.c.signalCode}) before reporting writing`,
+      );
+    }
     await new Promise((res) => setTimeout(res, 300));
+    if (w.c.exitCode !== null || w.c.signalCode !== null) {
+      throw new Error(
+        `round ${r}: the writing child exited (${w.c.exitCode ?? w.c.signalCode}) before SIGKILL`,
+      );
+    }
     w.c.kill("SIGKILL");
     await new Promise((res) => w.c.once("exit", res));
     const o = child(["open", dir, join(parent, "home.json")], (x) => "ready_ms" in x);
     const [res] = (await o.done).filter((x) => "ready_ms" in x);
-    if (o.c.exitCode === null) await new Promise((res) => o.c.once("exit", res));
+    if (o.c.exitCode === null && o.c.signalCode === null)
+      await new Promise((res) => o.c.once("exit", res));
     if (!res) throw new Error(`round ${r}: the reopening child reported nothing`);
     ready.push(res["ready_ms"] as number);
     toCatalog.push(res["catalog_ms"] as number);

@@ -80,6 +80,7 @@ export async function measure(run: Run, point: number, buildMs: number[]) {
   const dir = h.dir;
   const out: Record<string, unknown> = {
     shape: shape.name,
+    unit: shape.unit,
     point,
     rows: run.rows,
     at: new Date().toISOString(),
@@ -128,6 +129,8 @@ export async function measure(run: Run, point: number, buildMs: number[]) {
   out["dir_bytes"] = dirBytes(dir);
   out["pg_wal_bytes"] = dirBytes(join(dir, "pgdata", "pg_wal"));
   out["relations"] = await step("relation_sizes", () => relationSizes(h));
+  // `rows` includes both build rows and the write probes above, matching `dir_bytes` and `events`.
+  out["rows"] = run.rows;
   out["bytes_per_row"] = (out["dir_bytes"] as number) / run.rows;
   out["events_per_row"] = (out["events"] as number) / run.rows;
   // Cold start to the first catalog, 5 times (in process; the OS page cache is not dropped).

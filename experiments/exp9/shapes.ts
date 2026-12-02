@@ -104,13 +104,13 @@ export interface Receipt {
   }[];
 }
 
-/** What the runner needs of a shape. Units are rows (C, C-state: segments) or events (A, B). */
+/** What the runner needs of a shape. Units are rows (C, C-state: segments), events (A) or days (B). */
 export interface Shape {
   readonly name: string;
   readonly documents: readonly Obj[];
-  readonly unit: "rows" | "events";
-  /** The next build request, of at most `n` units of work; and how many rows it adds. */
-  build(n: number): { params: Obj; rows: number };
+  readonly unit: "rows" | "events" | "days";
+  /** The next build request, of at most `n` units of work; how many base rows and units it adds. */
+  build(n: number): { params: Obj; rows: number; units: number };
   /** Called with every request written and its receipt, in order. */
   seen(params: Obj, r: Receipt): void;
   /** A request inserting `n` new rows (the write probes). */
@@ -185,7 +185,7 @@ export class ShapeC implements Shape {
   }
   build(n: number) {
     const k = Math.min(1000, n);
-    return { params: this.insert(k), rows: k };
+    return { params: this.insert(k), rows: k, units: k };
   }
   seen(params: Obj, r: Receipt) {
     this.#sample.seen(params, r);
@@ -289,7 +289,7 @@ export class ShapeCState implements Shape {
     const ops: Op[] = [];
     for (let i = 0; i < k; i++) ops.push(this.#op((this.#next + i) % this.#entities));
     this.#next = (this.#next + k) % this.#entities;
-    return { params: req(1, "levels", ops), rows: k };
+    return { params: req(1, "levels", ops), rows: k, units: k };
   }
   seen(params: Obj, r: Receipt) {
     const ops = params["ops"] as Op[];
@@ -442,6 +442,7 @@ export class ShapeA implements Shape {
     return {
       params: req(1, "batch", ops),
       rows: ops.filter((o) => o["intent"] === "insert").length,
+      units: ops.length,
     };
   }
   seen(params: Obj, r: Receipt) {
@@ -563,7 +564,7 @@ export const BODY = {
 export class ShapeB implements Shape {
   readonly name = "B";
   readonly documents = [BODY];
-  readonly unit = "rows" as const;
+  readonly unit = "days" as const;
   readonly #r: () => number;
   readonly #sample = new Sample(10);
   #day = 0;
@@ -593,8 +594,8 @@ export class ShapeB implements Shape {
     const ops = [this.#daily(d)];
     const a = Math.floor(this.#r() * 3);
     for (let i = 0; i < a; i++) ops.push(this.#activity(d));
-    // B counts days, not rows: its points are days of sync.
-    return { params: req(1, `sync ${d}`, ops), rows: 1 };
+    // B counts points in days of sync (units: 1), while rows counts the actual base rows inserted.
+    return { params: req(1, `sync ${d}`, ops), rows: ops.length, units: 1 };
   }
   seen(params: Obj, r: Receipt) {
     this.#sample.seen(params, r);

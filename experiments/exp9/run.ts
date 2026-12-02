@@ -5,7 +5,7 @@
 //        [--max-hours h]   stop growing after h hours, measure where it got to, end the run
 //        [--replay false]  no replay from empty at any point
 //
-// Points count rows (C), segments (C-state) or events (A, B). One store grows through the points
+// Points count rows (C), segments (C-state), events (A) or days (B). One store grows through the points
 // in order; at each point the measurements run, then it grows on. Before growing to the next
 // point, the free disk space after the growth (estimated from the bytes per unit so far, plus
 // 20 %) must stay at or above --min-free-gib, or the run stops there. The replay from empty runs
@@ -74,7 +74,9 @@ async function put(params: Record<string, unknown>): Promise<number> {
 }
 const run: Run = { h, clock, shape, parent, minFree, replay, put, rows: 0 };
 
-const units = async () => (shape.unit === "rows" ? run.rows : await eventCount(h));
+let days = 0;
+const units = async () =>
+  shape.unit === "rows" ? run.rows : shape.unit === "days" ? days : await eventCount(h);
 let buildMs: number[] = [];
 let sinceCorrect = 0;
 for (const point of points) {
@@ -96,9 +98,10 @@ for (const point of points) {
   let requests = 0;
   while (u < point) {
     if (maxMs > 0 && performance.now() - started > maxMs) break;
-    const { params, rows: added } = shape.build(point - u);
+    const { params, rows: added, units: addedUnits } = shape.build(point - u);
     const ms = await put(params);
     run.rows += added;
+    if (shape.unit === "days") days += addedUnits;
     sinceCorrect += added;
     requests++;
     buildMs.push(ms);
@@ -109,7 +112,14 @@ for (const point of points) {
       }
       sinceCorrect = 0;
     }
-    u = shape.unit === "rows" ? run.rows : requests % 20 === 0 ? await eventCount(h) : u + added;
+    u =
+      shape.unit === "rows"
+        ? run.rows
+        : shape.unit === "days"
+          ? days
+          : requests % 20 === 0
+            ? await eventCount(h)
+            : u + addedUnits;
     if (shape.unit === "events" && u >= point) u = await eventCount(h);
     if (requests % 100 === 0)
       say({
