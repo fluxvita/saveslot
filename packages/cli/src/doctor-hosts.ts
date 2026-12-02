@@ -83,7 +83,7 @@ export async function doctorHosts(o: {
     }
     const exe = await onPath(info.exe, o.env["PATH"]);
     if (exe === undefined) continue;
-    const e = await hostEntry(exe, o.env, o.timeoutMs);
+    const e = await hostEntry(exe, o.env, o.timeoutMs, undefined, info.lookup);
     if (e.kind !== "yes") {
       out.push(
         e.kind === "no"

@@ -430,12 +430,12 @@ export const TEXTS = {
 
   // connect, connections, snippet (06 §3.2, §3.4, §4.9)
   connectArgs: s(
-    "give the host: saveslot connect claude-code|codex|cursor|claude-desktop|vscode|generic|http --name <name>",
+    "give the host: saveslot connect claude-code|codex|antigravity|opencode|cursor|claude-desktop|vscode|generic|http --name <name>",
   ),
   nameMissing: s('give the connection instance a name: --name "<device> · <host>"'),
   slotsBad: s("--slots takes slot names, comma separated: --slots health,ledger"),
   applyNotHere: s(
-    "--apply runs a host's add command: claude-code and codex have one; for vscode, run the command connect prints yourself; for the others, paste what it prints",
+    "--apply runs a host's add command: claude-code, codex, antigravity and opencode have one; for vscode, run the command connect prints yourself; for the others, paste what it prints",
   ),
   scopeBad: s("--scope takes scope names, comma separated: +schema, -write, or read,write,schema"),
   scopeMixed: s(
@@ -998,14 +998,14 @@ export const TEXTS = {
   setupUsage: (templates: readonly string[]) =>
     s(
       [
-        "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex]… [--scope <scopes>] [--yes]",
+        "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex|antigravity]… [--scope <scopes>] [--yes]",
         "",
         "  Sets saveslot up in one go: initialises it, starts the service, makes a slot when there is none,",
         "  and connects the hosts found on this machine, asking once before it changes any host.",
         "",
         `  --template <template>  a slot from a template (repeatable): ${templates.join(", ")}`,
         "  --timezone <zone>      the time zone of the slots --template makes (an IANA name)",
-        "  --host <host>          a host to connect (repeatable): claude-code, codex",
+        "  --host <host>          a host to connect (repeatable): claude-code, codex, antigravity",
         "  --scope <scopes>       the connections' scopes (default: saveslot.read saveslot.write saveslot.schema)",
         "  --yes                  ask nothing: what is not given is not done (no --template: no slot;",
         "                         no --host: no host connected)",
