@@ -177,6 +177,9 @@ const timeline = {
   ],
 } satisfies TimelineResult;
 
+/** A result type without its `sv`, each member of a union on its own. */
+type WithoutSv<T> = T extends unknown ? Omit<T, "sv"> : never;
+
 // 04-contract-types §4.8, the conflict item detail example.
 const conflictDetail = {
   id: "pi_7C2E…",
@@ -216,7 +219,10 @@ const conflictDetail = {
       fields: ["amount"],
     },
   ],
-} satisfies PendingDetailResult;
+} satisfies WithoutSv<PendingDetailResult>;
+// Every item has its schema version (`ItemBase.sv`); the example above is compared as the spec
+// gives it, and checked against the type with its `sv`.
+({ sv: 1, ...conflictDetail }) satisfies PendingDetailResult;
 
 // 04-contract-types §5.2, `take_candidate` triggering a write.
 const resolveWithWrite = {
