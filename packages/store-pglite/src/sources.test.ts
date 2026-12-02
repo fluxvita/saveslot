@@ -404,6 +404,8 @@ describe("the read record", () => {
       expect(found.sources).toHaveLength(1);
       await list({ mode: "list", task: "weekly-review" });
       await list({ mode: "get", id: found.sources[0]?.id, task: "weekly-review" });
+      // Without it, the context's: none here, so null (not "", which would read as a task).
+      await list({ mode: "list" });
       expect(await refusal(() => list({ mode: "list", task: "" }))).toMatchObject({
         reason: "malformed",
         param: "task",
@@ -423,12 +425,15 @@ describe("the read record", () => {
         }),
       );
       const rows = await s.store.read((tx) =>
-        tx.query<{ task: string | null }>("SELECT task FROM read_log WHERE operation = 'sources'"),
+        tx.query<{ task: string | null }>(
+          "SELECT task FROM read_log WHERE operation = 'sources' ORDER BY n",
+        ),
       );
       expect(rows.rows.map((r) => r.task)).toEqual([
         "weekly-review",
         "weekly-review",
         "weekly-review",
+        null,
       ]);
     },
     T,
