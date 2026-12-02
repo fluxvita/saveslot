@@ -101,6 +101,8 @@ One write request, one write triggered by `resolve`, one deletion confirmation a
 | System ruling (later) | A derived refresh, a schema migration (including values filled in by the constant `backfill` at a switch: the version table gets one more version with the intent `schema_switch`, and the `ver` of the row does not change) |
 | A deletion confirmation or a cancellation of a deletion that changed this row / entity: it encodes the operation number of this deletion confirmation or cancellation | Renumbering after an offline event is accepted by the primary node (multiple nodes, later) |
 
+On event tables and timeless tables, an operation in the left column that has taken effect but only closes the row's cells and opens none does not change `ver` ([`../04-contract.md`](../04-contract.md) section 2, `ver`), for example undoing a revoke when the row still does not exist after the restore.
+
 #### How identifiers are written
 
 Identifiers are all opaque strings assigned by saveslot; they contain no readable name, and a deleted one is not reused. The random part is written in Crockford Base32.
