@@ -415,6 +415,7 @@ My long-term records (things that change over time: spending, workouts, budgets,
 - When I ask about my own records, numbers or history, check saveslot first (`saveslot_catalog`, then `saveslot_query` or `saveslot_sql`) rather than answering from memory.
 - When I state a new fact that belongs in one of its tables, or correct an earlier one, save it with `saveslot_write` and include my exact words as evidence.
 - If a receipt says something is pending confirmation, or a deletion is involved, show me the details and wait for my go-ahead.
+- Revoke only the records I name one by one, after I confirm the list. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, offer to revoke the entries I name, and point me to my saveslot account settings.
 - Before creating a slot or changing its tables or fields (`saveslot_schema_draft`), show me the draft and wait for my go-ahead.
 ```
 
@@ -424,10 +425,11 @@ My long-term records (things that change over time: spending, workouts, budgets,
 - 我问到自己的记录、数字或过去的情况时，先查 saveslot（`saveslot_catalog`，再 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。
 - 我说出一件属于其中某张表的新事实、或更正之前说过的，用 `saveslot_write` 记下，并把我的原话作为证据带上。
 - 回执说有内容待确认、或涉及删除时，先把详情给我看，等我同意再继续。
+- 只撤销我逐条点名、并确认过清单的记录。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，提出可以撤销我点名的那几条，并让我去 saveslot 的账户设置里处理。
 - 新建 slot、或改它的表和字段（`saveslot_schema_draft`）之前，先把草稿给我看，等我同意再提交。
 ```
 
-The text contains no user data and does not list slot names (those are given by `instructions`, and change with the data). It matches, one for one, the kinds of rule in `instructions` that get the user's agreement (pending confirmation, deletion, creating a slot and changing its structure): tool descriptions do not carry these (05 section 4.3, "The division of labor between `instructions` and tool descriptions"), and on hosts that do not pass `instructions` on, this is the only place they come from.
+The text contains no user data and does not list slot names (those are given by `instructions`, and change with the data). It matches, one for one, the kinds of rule in `instructions` that get the user's agreement (pending confirmation, deletion, revoking records, creating a slot and changing its structure): tool descriptions do not carry these (05 section 4.3, "The division of labor between `instructions` and tool descriptions"), and on hosts that do not pass `instructions` on, this is the only place they come from.
 
 **`saveslot snippet [<host>] [--lang en|zh-CN]`**: prints the text and where that host takes it; without a host it prints the text and the table below. `<host>` is one of `claude-code`, `codex`, `vscode`, `cursor`, `gemini`, `antigravity`, `claude-desktop` and `chatgpt` (the rows of the table below; `gemini`, `antigravity` and `chatgpt` are taken by `snippet` only, `connect` has no such hosts), and anything else is a usage error. It is not a contract operation and does not connect to the saveslot service. It is not called `instructions`: that word already means the service-level description of MCP.
 
