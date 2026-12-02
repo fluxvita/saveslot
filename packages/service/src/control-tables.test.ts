@@ -21,6 +21,7 @@ import {
   TableFormatError,
   type TableGroup,
   type UpgradeStep,
+  upgradeTableGroup,
   upgradeTables,
 } from "./control-tables.ts";
 import { EXTERNAL_FORMAT, initExternalLogin, openExternalLogin } from "./external-identity.ts";
@@ -306,6 +307,74 @@ describe("upgrading the control database's groups of tables", () => {
   );
 });
 
+describe("steps another process did meanwhile", () => {
+  /** `db`, with `before` run as another process would, ahead of its first write. */
+  const otherFirst = (db: TenantStore, before: string) => {
+    let first = true;
+    return {
+      read: db.read.bind(db),
+      write: async <T>(fn: Parameters<TenantStore["write"]>[0]) => {
+        if (first) {
+          first = false;
+          await db.write((tx) => tx.exec(before));
+        }
+        return db.write(fn) as Promise<T>;
+      },
+    } as TenantStore;
+  };
+
+  it(
+    "are not told: all of a group's done by another, nothing is told; the first done by another, the upgrade is told from the second",
+    async () => {
+      const { db } = await made();
+      const two = (g: TableGroup) => ({
+        current: OWN[g].format + 2,
+        steps: [recording(g, OWN[g].format), recording(g, OWN[g].format + 1)],
+      });
+      const f = tableFormats({ accounts: two("accounts"), external: two("external") });
+      const told: ControlUpgradeEvent[] = [];
+      // The local accounts: both steps done by another before this one's first.
+      await upgradeTableGroup(
+        otherFirst(
+          db,
+          `UPDATE control_meta SET value = '${ACCOUNTS_FORMAT + 2}' WHERE key = 'accounts_format'`,
+        ),
+        f.accounts,
+        { onEvent: (e) => told.push(e) },
+      );
+      expect(told).toEqual([]);
+      expect(await done(db)).toEqual([]);
+      // The external login: its first step done by another; this one does the second.
+      await upgradeTableGroup(
+        otherFirst(
+          db,
+          `UPDATE control_meta SET value = '${EXTERNAL_FORMAT + 1}' WHERE key = 'external_format'`,
+        ),
+        f.external,
+        { onEvent: (e) => told.push(e) },
+      );
+      const second = `${EXTERNAL_FORMAT + 1}->${EXTERNAL_FORMAT + 2}`;
+      expect(told).toEqual([
+        {
+          event: "control_upgrading",
+          tables: "external",
+          from: EXTERNAL_FORMAT + 1,
+          to: EXTERNAL_FORMAT + 2,
+        },
+        { event: "control_upgrade_step", tables: "external", step: second },
+        {
+          event: "control_upgraded",
+          tables: "external",
+          from: EXTERNAL_FORMAT + 1,
+          to: EXTERNAL_FORMAT + 2,
+        },
+      ]);
+      expect(await done(db)).toEqual([`external ${second}`]);
+    },
+    T,
+  );
+});
+
 describe.skipIf(TEST_BACKEND !== "postgres")(
   "upgrading the control database's groups from two connections at once",
   () => {
@@ -317,11 +386,22 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           const f = tableFormats(nextFormats());
           const [a, b] = await Promise.all([secondConnection(dir), secondConnection(dir)]);
           try {
+            const told: ControlUpgradeEvent[][] = [[], []];
             const results = await Promise.allSettled([
-              upgradeTables(a, inOrder(f)),
-              upgradeTables(b, inOrder(f)),
+              upgradeTables(a, inOrder(f), { onEvent: (e) => told[0]?.push(e) }),
+              upgradeTables(b, inOrder(f), { onEvent: (e) => told[1]?.push(e) }),
             ]);
             expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+            // Each group's one step was done by one of the two, and told by that one only.
+            for (const g of TABLE_GROUPS) {
+              const by = told.map((t) => t.filter((e) => e.tables === g).map((e) => e.event));
+              expect(by.flat().sort()).toEqual([
+                "control_upgrade_step",
+                "control_upgraded",
+                "control_upgrading",
+              ]);
+              expect(by.filter((x) => x.length > 0)).toHaveLength(1);
+            }
             expect((await done(db)).sort()).toEqual(
               TABLE_GROUPS.map((g) => `${g} ${OWN[g].format}->${OWN[g].format + 1}`).sort(),
             );

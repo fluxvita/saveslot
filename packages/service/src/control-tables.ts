@@ -231,30 +231,36 @@ export async function upgradeTableGroup(
   if (start.state === "unknown") throw refusalOf(t, start);
   if (start.state !== "old") return;
   const now = o.now ?? new Date().toISOString();
-  tell({ event: "control_upgrading", tables: t.tables, from: start.format, to: t.current });
+  // Told only for what this process does: a step another process did is not told, and a group
+  // whose steps were all done by another tells nothing. The group's upgrade is told begun at the
+  // first step this one runs, and done by whoever ran its last.
+  let began: number | undefined;
+  let didLast = false;
   for (const step of t.steps) {
     if (step.from < start.format || step.from >= t.current) continue;
     const name = `${step.from}->${step.from + 1}`;
-    let counts: Readonly<Record<string, number>> | undefined;
+    let r: "done" | Readonly<Record<string, number>> | undefined;
     try {
-      counts = await db
-        .write(async (tx) => {
-          await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
-          const s = await formatState(tx, t);
-          if (s.state !== "old" || s.format !== step.from) {
-            // Done by another meanwhile; anything else is not this step's to judge.
-            if (s.state === "current" || (s.state === "old" && s.format > step.from)) return "done";
-            throw refusalOf(t, s) ?? refusalOf(t, { state: "unknown" });
-          }
-          const r =
-            typeof step.run === "string" ? await tx.exec(step.run) : await step.run(tx, { now });
-          await tx.query("UPDATE control_meta SET value = $1 WHERE key = $2", [
-            String(step.from + 1),
-            t.key,
-          ]);
-          return typeof r === "object" && r !== null ? r : undefined;
-        })
-        .then((r) => (r === "done" ? undefined : r));
+      r = await db.write(async (tx) => {
+        await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
+        const s = await formatState(tx, t);
+        if (s.state !== "old" || s.format !== step.from) {
+          // Done by another meanwhile; anything else is not this step's to judge.
+          if (s.state === "current" || (s.state === "old" && s.format > step.from)) return "done";
+          throw refusalOf(t, s) ?? refusalOf(t, { state: "unknown" });
+        }
+        if (began === undefined) {
+          began = step.from;
+          tell({ event: "control_upgrading", tables: t.tables, from: step.from, to: t.current });
+        }
+        const counted =
+          typeof step.run === "string" ? await tx.exec(step.run) : await step.run(tx, { now });
+        await tx.query("UPDATE control_meta SET value = $1 WHERE key = $2", [
+          String(step.from + 1),
+          t.key,
+        ]);
+        return typeof counted === "object" && counted !== null ? counted : undefined;
+      });
     } catch (e) {
       if (e instanceof TableFormatError) throw e;
       const sqlState = sqlStateOf(e);
@@ -265,14 +271,17 @@ export async function upgradeTableGroup(
         { step: name, ...(sqlState !== undefined ? { sqlState } : {}) },
       );
     }
+    if (r === "done") continue;
+    didLast = step.from + 1 === t.current;
     tell({
       event: "control_upgrade_step",
       tables: t.tables,
       step: name,
-      ...(counts !== undefined ? { counts } : {}),
+      ...(r !== undefined ? { counts: r } : {}),
     });
   }
-  tell({ event: "control_upgraded", tables: t.tables, from: start.format, to: t.current });
+  if (didLast && began !== undefined)
+    tell({ event: "control_upgraded", tables: t.tables, from: began, to: t.current });
 }
 
 /** The groups in `TABLE_GROUPS`' order. */
