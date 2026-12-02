@@ -14,7 +14,7 @@
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
-**你所有 AI 智能体共用的开源数据库**
+**你的各个 AI 共用的开源数据库**
 
 让 Agent 把邮件、文档、对话和业务数据整理成结构化记录，用 SQL 查询；每次更新都保留版本历史，可以回滚
 
