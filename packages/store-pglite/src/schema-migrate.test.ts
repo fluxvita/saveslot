@@ -1166,3 +1166,330 @@ describe("a table compiled as never written, written between the confirmation an
     T,
   );
 });
+
+describe("a key field of external_key on a table written, its constraint tightened", () => {
+  const MEALS = (values: string[], backfill?: string) => ({
+    name: "meals",
+    kind: "base",
+    description: "a meal",
+    time: { type: "none" },
+    fields: [
+      {
+        name: "origin",
+        type: "enum",
+        values,
+        description: "the source",
+        ...(backfill !== undefined ? { backfill: { const: backfill } } : {}),
+      },
+      { name: "external_id", type: "text", description: "its ID there" },
+      { name: "energy", type: "integer", description: "kcal" },
+    ],
+    external_key: ["origin", "external_id"],
+  });
+  it(
+    "an enum value removed, backfilled into another in use: refused when compiled, not two rows on one key",
+    async () => {
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "food",
+          base_version: null,
+          timezone: "UTC",
+          tables: [MEALS(["a", "b"])],
+        },
+      });
+      for (const [o, e] of [
+        ["a", 100],
+        ["b", 200],
+      ] as const)
+        await write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: `meal ${o}` }],
+          ops: [
+            {
+              table: "meals",
+              intent: "update",
+              external_key: { origin: o, external_id: "x1" },
+              set: { energy: e },
+            },
+          ],
+        } as never);
+      const r: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "food", base_version: 1, timezone: "UTC", tables: [MEALS(["a"], "a")] },
+      }).catch((e: Any) => ({ code: e.code, detail: e.detail }));
+      expect(r).toMatchObject({
+        code: "not_in_this_version",
+        detail: { reason: "table_written", param: "tables/0/fields/0/values" },
+      });
+      expect(await one("SELECT key_values FROM external_keys ORDER BY key_values")).toEqual([
+        { key_values: '["a","x1"]' },
+        { key_values: '["b","x1"]' },
+      ]);
+    },
+    T,
+  );
+});
+
+describe("the same idempotency key with other content: the checks of step 1 first (04-write-and-read «判定顺序»)", () => {
+  const first = {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "an easy run" }],
+    idempotency_key: "k-reuse",
+    ops: [{ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } }],
+  };
+  const outcome = (p: Promise<unknown>) =>
+    p.then(
+      (r: Any) => ({ replayed: r.replayed }),
+      (e: Any) => ({ code: e.code, reason: e.detail?.reason }),
+    );
+  const again = async (params: unknown) => {
+    await write(s.store, ctx(), first as never);
+    return outcome(write(s.store, ctx(), params as never));
+  };
+  it(
+    "an unknown table: unknown_table, not idempotency_key_reuse",
+    async () => {
+      expect(
+        await again({ ...first, ops: [{ table: "nope", intent: "insert", set: {} }] }),
+      ).toEqual({ code: "unknown_table", reason: undefined });
+    },
+    T,
+  );
+  it(
+    "a value in a unit of another dimension: validation_failed",
+    async () => {
+      expect(
+        await again({
+          ...first,
+          ops: [{ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "kg" } } }],
+        }),
+      ).toEqual({ code: "validation_failed", reason: "write" });
+    },
+    T,
+  );
+  it(
+    "an sv the slot does not have: malformed",
+    async () => {
+      expect(await again({ ...first, sv: 9 })).toEqual({
+        code: "invalid_argument",
+        reason: "malformed",
+      });
+    },
+    T,
+  );
+  it(
+    "the same content with a malformed task (empty, not a string): malformed, not a replay",
+    async () => {
+      expect(await again({ ...first, task: "" })).toEqual({
+        code: "invalid_argument",
+        reason: "malformed",
+      });
+      expect(await outcome(write(s.store, ctx(), { ...first, task: 5 } as never))).toEqual({
+        code: "invalid_argument",
+        reason: "malformed",
+      });
+    },
+    T,
+  );
+  it(
+    "a write with no key, sent again with an idempotency_key that is not a string (a number, null, an object): malformed, not a replay",
+    async () => {
+      const { idempotency_key: _, ...keyless } = first;
+      await write(s.store, ctx(), keyless as never);
+      for (const key of [5, null, { k: "v" }])
+        expect(
+          await write(s.store, ctx(), { ...keyless, idempotency_key: key } as never).then(
+            (r: Any) => ({ replayed: r.replayed }),
+            (e: Any) => ({ code: e.code, reason: e.detail?.reason, param: e.detail?.param }),
+          ),
+        ).toEqual({ code: "invalid_argument", reason: "malformed", param: "idempotency_key" });
+    },
+    T,
+  );
+  it(
+    "the same content: replayed; other valid content: idempotency_key_reuse",
+    async () => {
+      expect(await again(first)).toEqual({ replayed: true });
+      expect(
+        await outcome(
+          write(s.store, ctx(), {
+            ...first,
+            ops: [
+              { table: "runs", intent: "insert", set: { distance: { value: "6", unit: "km" } } },
+            ],
+          } as never),
+        ),
+      ).toEqual({ code: "invalid_argument", reason: "idempotency_key_reuse" });
+    },
+    T,
+  );
+});
+
+describe("a request sent again across a switch that dropped its field: its first receipt", () => {
+  /** A write of a run with a note, as sent: with `key` as its idempotency key, or none. */
+  const sent = (key?: string, more: Record<string, unknown> = {}) => ({
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "an easy run" }],
+    ...(key !== undefined ? { idempotency_key: key } : {}),
+    ops: [
+      {
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "5", unit: "km" }, note: "easy" },
+        ...more,
+      },
+    ],
+  });
+  const dropNote = () => confirmed([{ ...RUNS, fields: [RUNS.fields[0]], drop_fields: ["note"] }]);
+  const firstOf = (r: Any) => {
+    const { replayed: _, ...rest } = r;
+    return rest;
+  };
+
+  it(
+    "at an earlier sv after a switch that rebuilt its table: replayed as it was, its ver included",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "1", unit: "km" } } });
+      await confirmed([RUNS_M, BUDGET]);
+      const request = {
+        ...sent(),
+        ops: [{ ...sent().ops[0], set: { distance: { value: "5", unit: "km" } } }],
+      };
+      const first: Any = await write(s.store, ctx(), request as never);
+      expect(first.ops[0].ver).toBeDefined();
+      const again: Any = await write(s.store, ctx(), request as never);
+      // Warnings are not given on a replay (04-contract §14 «重放返回什么»): the rest as it was.
+      const { warnings, ...rest } = first;
+      expect(warnings).toBeDefined();
+      expect(again.warnings).toBeUndefined();
+      expect([again.replayed, firstOf(again)]).toEqual([true, rest]);
+      expect(again.ops[0].ver).toBe(first.ops[0].ver);
+    },
+    T,
+  );
+  it(
+    "its table dropped by a switch since: not replayed, refused as the current definition has it",
+    async () => {
+      await write(s.store, ctx(), sent("k-dropped") as never);
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [BUDGET],
+          drop_tables: ["runs"],
+        },
+      });
+      await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: d.item.item_ver,
+      } as never);
+      const r: Any = await write(s.store, ctx(), sent("k-dropped") as never).catch((e: Any) => ({
+        code: e.code,
+        param: e.detail?.param,
+      }));
+      expect(r.replayed).toBeUndefined();
+      expect(r).toEqual({ code: "schema_incompatible", param: "ops/0/table" });
+    },
+    T,
+  );
+  it(
+    "with an idempotency key: replayed as it was, the dropped field named",
+    async () => {
+      const first: Any = await write(s.store, ctx(), sent("k-resend") as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), sent("k-resend") as never);
+      expect(again.replayed).toBe(true);
+      expect(firstOf(again)).toEqual(first);
+      expect(again.ops[0].fields.note).toEqual({ result: "applied", after: "easy" });
+    },
+    T,
+  );
+  it(
+    "by its request key alone (the same request as sent): replayed as it was",
+    async () => {
+      const first: Any = await write(s.store, ctx(), sent() as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), sent() as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+    },
+    T,
+  );
+  it(
+    "from a connection that cannot see the slot: refused as before, no receipt of the original",
+    async () => {
+      await write(s.store, ctx(), sent("k-hidden") as never);
+      await dropNote();
+      const blind = createOpsContext({
+        tenant: TENANT,
+        actor: USER,
+        trigger: null,
+        task: "w",
+        visibility: { kind: "scoped", slots: [] },
+        idempotency_window: 600_000,
+        idempotency_key_window: 86_400_000,
+        now: now(),
+        confirmation: null,
+      });
+      const r: Any = await write(s.store, blind, sent("k-hidden") as never).catch((e: Any) => ({
+        code: e.code,
+        reason: e.detail?.reason,
+      }));
+      expect(r.replayed).toBeUndefined();
+      expect(r.code).toBe("unknown_table");
+    },
+    T,
+  );
+  it(
+    "with premises and an idempotency key: replayed (an explicit key is the key by itself)",
+    async () => {
+      const other: Any = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "10", unit: "km" } },
+      });
+      const premises = [{ table: "runs", row: other.ops[0].target.row, ver: other.ops[0].ver }];
+      const first: Any = await write(s.store, ctx(), sent("k-premise", { premises }) as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), sent("k-premise", { premises }) as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+    },
+    T,
+  );
+  it(
+    "from a connection that sees the slot but not the table written: refused as before",
+    async () => {
+      await write(s.store, ctx(), sent("k-table") as never);
+      await dropNote();
+      const [v] = await one<{ slot_id: string }>("SELECT slot_id FROM schema_versions LIMIT 1");
+      const slot = (v as { slot_id: string }).slot_id;
+      const budgetOnly = createOpsContext({
+        tenant: TENANT,
+        actor: USER,
+        trigger: null,
+        task: "w",
+        visibility: { kind: "scoped", slots: [{ slot, tables: [{ table: "t2" }] }] } as never,
+        idempotency_window: 600_000,
+        idempotency_key_window: 86_400_000,
+        now: now(),
+        confirmation: null,
+      });
+      const r: Any = await write(s.store, budgetOnly, sent("k-table") as never).catch((e: Any) => ({
+        code: e.code,
+      }));
+      expect(r.replayed).toBeUndefined();
+      expect(r.code).toBe("unknown_table");
+    },
+    T,
+  );
+  it(
+    "with a task named in the request: its key takes that task, replayed as it was",
+    async () => {
+      const first: Any = await write(s.store, ctx(), { ...sent(), task: "plan" } as never);
+      await dropNote();
+      const again: Any = await write(s.store, ctx(), { ...sent(), task: "plan" } as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, first]);
+    },
+    T,
+  );
+});
