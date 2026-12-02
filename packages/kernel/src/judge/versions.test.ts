@@ -404,6 +404,35 @@ describe("givesVersion and cellsOf", () => {
     expect(gives[6]).toBe(false);
   });
 
+  it("event table: undoing a revoke that takes the row out of the version table gives no version", () => {
+    // f2 is required and never applied, so the row does not exist. The revoke puts it in the
+    // version table as revoked; undoing it writes back a restore: the row neither exists nor is
+    // revoked, every cell closes and none opens, so the row's latest version stays the revoke's.
+    const write = (op: number, seen: number, field: string, source: string) => ({
+      kind: "write" as const,
+      op,
+      event: op + 1,
+      seen,
+      fields: { [field]: { value: "1", sources: [source], explicit: false } },
+      acknowledge: ["overwrite" as const],
+    });
+    const { steps } = judged(
+      EVENT,
+      [write(20, 10, "f3", "S6"), write(30, 20, "f2", "S3")] as never,
+      [
+        { after: 0, pick: 0, kind: "revoke", flag: 0, focus: false },
+        { after: 0, pick: 0, kind: "undo", flag: 0, focus: true },
+      ] as never,
+    );
+    expect(steps.map((x) => x.op.kind)).toEqual(["write", "revoke", "undo", "write"]);
+    expect(steps[2]?.judgement.record).toMatchObject({
+      items: [{ target: "existence", status: "applied", content: { kind: "restore" } }],
+    });
+    const gives = steps.map((x, n) => givesVersion(steps[n - 1]?.state, x));
+    expect(gives[1]).toBe(true);
+    expect(gives[2]).toBe(false);
+  });
+
   it("state table: a revoke reaching past every field item leaves no existence cell where none lies under it", () => {
     // Two stretches with a gap between them, then one revoke over all of it and beyond: the entity
     // has no value anywhere, and the revoke's existence cells lie only where a field item does.
