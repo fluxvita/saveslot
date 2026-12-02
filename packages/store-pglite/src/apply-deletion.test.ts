@@ -10,6 +10,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  history,
   query,
   type ReadTx,
   readEvents,
@@ -878,6 +879,81 @@ describe("a write with a ver read before a deletion that changed the row: refuse
         "lunch was 40",
       );
       expect(r.ops[0].fields.amount.result).toBe("applied");
+    },
+    T,
+  );
+});
+
+// A deletion that only closes cells (the only write of one stretch of a state entity deleted, the
+// other stretch as it was) changes the entity: its `ver` is the deletion's (04-contract §2 `ver`;
+// 03-deletion «重放规则»), on a read, a read as of then, and as a version of the entity a write
+// may carry.
+describe("a deletion that only closes a state entity's cells: its ver is the deletion's", () => {
+  it(
+    "query, history as of the deletion, and a write carrying it",
+    async () => {
+      const first = await w(
+        [
+          {
+            intent: "insert",
+            table: "budget",
+            set: { amount: "5000" },
+            valid_from: "2026-10-01",
+            valid_to: "2026-10-20",
+          },
+        ],
+        "5000 for October",
+      );
+      const e = first.ops[0].target.entity as string;
+      await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity: e,
+            ver: first.ops[0].ver,
+            set: { amount: "3000" },
+            valid_from: "2026-12-01",
+            valid_to: "2026-12-20",
+          },
+        ],
+        "3000 for December",
+      );
+      const made = await confirmDeletion(s.store, {
+        slot: await slotId(),
+        table: await compiled("budget"),
+        row: e,
+        sources: [await sourceOf("3000 for December")],
+        actor: USER,
+        now: now(),
+      });
+      const ver = `v${made.self}.0`;
+      const read = await query(s.store, ctx(), { table: "budget", valid_at: "2026-10-05" });
+      expect(read.rows.map((x: Any) => x.ver)).toEqual([ver]);
+      const asOf = await history(s.store, ctx(), {
+        table: "budget",
+        entity: e,
+        mode: "as_of",
+        as_of: made.self,
+        valid_at: "2026-10-05",
+      });
+      expect(asOf.rows.map((x: Any) => x.ver)).toEqual([`h${made.self}.0`]);
+      // The deletion's version is the entity's: a write carrying it is judged, not refused.
+      const r = await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity: e,
+            ver,
+            set: { amount: "4000" },
+            valid_from: "2026-12-05",
+            valid_to: "2026-12-10",
+          },
+        ],
+        "4000 for a week of December",
+      );
+      expect(r.ops[0].fields.amount[0].result).toBe("applied");
     },
     T,
   );
