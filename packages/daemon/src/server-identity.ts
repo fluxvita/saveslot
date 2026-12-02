@@ -87,6 +87,8 @@ export async function openIdentity(o: {
   readonly formKeys: DerivedKeys;
   /** The control database's groups of tables, checked by the caller before. */
   readonly formats: TableFormats;
+  /** The service's event log: the external login's sign-outs of unknown accounts, and failures. */
+  readonly log?: (event: string, fields: Readonly<Record<string, string>>) => void;
 }): Promise<IdentityProvider> {
   try {
     if (o.external !== undefined) {
@@ -98,6 +100,7 @@ export async function openIdentity(o: {
         cell: o.config.cellName,
         cells: new Set([o.config.cellName]),
         now: () => Date.parse(o.now()),
+        ...(o.log === undefined ? {} : { log: o.log }),
       });
     }
     return new LocalIdentity({

@@ -1,0 +1,27 @@
+{
+  "tag": "v0.2.1",
+  "tag_commit": "38f4754c2ca2248f20f0121a9ce90785b30a99b5",
+  "changed_since_tag": [
+    "packages/daemon/src/format-sample-paths.fixture.ts",
+    "packages/daemon/src/format-sample-server.test.ts",
+    "packages/daemon/src/format-sample.fixture.ts",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0-switch/control.sql",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0-switch/expected.json",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0-switch/made-from.json",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0-switch/tenant-tn_5ktf59evb2fqr4rj95dasger50.sql",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0-switch/tenant-tn_dy578xfpqsaaxy4zry57tmf1db.sql",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0/control.sql",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0/expected.json",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0/tenant-tn_4g0r6jp6qvjw4z5gd9qytcywmr.sql",
+    "packages/test-backend/fixtures/storage-format/5/server-0.1.0/tenant-tn_dee9va5mmdgn6s2jzma9nn3zna.sql",
+    "scripts/make-format-sample.ts"
+  ],
+  "uncommitted": false,
+  "storage_format": 5,
+  "table_formats": {
+    "control": 2,
+    "oauth": 3,
+    "accounts": 1,
+    "external": 1
+  }
+}

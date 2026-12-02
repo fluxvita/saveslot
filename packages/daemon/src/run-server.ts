@@ -76,6 +76,7 @@ import {
   importServerRequest,
   inOrder,
   LOGIN_FORM_PURPOSE,
+  LOGOUT_PATH,
   type OAuthDeps,
   type OAuthStore,
   openControlPlane,
@@ -509,6 +510,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // «句柄签名密钥»): a form one process gave is taken by another.
       formKeys: cursors.derive(LOGIN_FORM_PURPOSE),
       formats,
+      log: warn,
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
     // «各进程相同的配置»).
@@ -754,6 +756,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         if (identity.paths.has(path)) {
           const form = await readForm(req);
           if (form === "too_large") {
+            // The platform's sign-out reads 400 as a malformed request (05-surfaces §15
+            // «平台退出登录»): a body past the limit is one; another identity path answers 413.
+            if (path === LOGOUT_PATH) {
+              sendIdentityResponse(res, {
+                kind: "status",
+                status: 400,
+                json: { error: "invalid_request" },
+              });
+              return;
+            }
             res.writeHead(413, { "content-length": 0 });
             res.end();
             return;

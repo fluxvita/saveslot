@@ -59,9 +59,13 @@ export interface ControlDb {
 
 /**
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
- * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9).
+ * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
+ * `credentials` by the authorization a credential came from (voiding one deletes them by it).
  */
-export const CONTROL_FORMAT = 2;
+export const CONTROL_FORMAT = 3;
+
+/** The index format 3 adds: the same statement where the tables are made and where they upgrade. */
+const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (grant_id)";
 
 /** The oldest control format this version upgrades: 1, the first, made by 0.1.0. */
 export const OLDEST_CONTROL_FORMAT = 1;
@@ -74,6 +78,7 @@ export const OLDEST_CONTROL_FORMAT = 1;
 export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
+  { from: 2, run: CREDENTIALS_GRANT_INDEX },
 ];
 
 const DDL = `
@@ -101,6 +106,7 @@ CREATE TABLE credentials (
   grant_id text
 );
 CREATE INDEX credentials_principal ON credentials (tenant, principal);
+${CREDENTIALS_GRANT_INDEX};
 CREATE TABLE anchors (
   tenant text PRIMARY KEY,
   high_water bigint NOT NULL,

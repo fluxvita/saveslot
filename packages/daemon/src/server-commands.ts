@@ -340,12 +340,21 @@ async function initWith(
     // groups not made yet are made, of this version's format.
     const alone = await takeServerLock(db);
     const formats = tableFormats(io.tableFormats);
-    const upgraded: Extract<ControlUpgradeEvent, { event: "control_upgraded" }>[] = [];
+    // Each group upgraded, with its steps' counts (what each voided, deleted), said on the
+    // terminal as the steps' log lines have them: `server init` is the way a large database is
+    // upgraded (13-self-hosting).
+    const upgraded: {
+      readonly done: Extract<ControlUpgradeEvent, { event: "control_upgraded" }>;
+      readonly steps: Extract<ControlUpgradeEvent, { event: "control_upgrade_step" }>[];
+    }[] = [];
+    let steps: Extract<ControlUpgradeEvent, { event: "control_upgrade_step" }>[] = [];
     try {
       if (alone) {
         await upgradeTables(db, inOrder(formats), {
           onEvent: (e) => {
-            if (e.event === "control_upgraded") upgraded.push(e);
+            if (e.event === "control_upgrading") steps = [];
+            else if (e.event === "control_upgrade_step") steps.push(e);
+            else upgraded.push({ done: e, steps });
           },
         });
       } else await checkTableFormats(db, inOrder(formats));
@@ -366,7 +375,10 @@ async function initWith(
     } finally {
       if (alone) await releaseServerLock(db);
     }
-    for (const u of upgraded) io.out(TEXTS.server.controlUpgraded(u.tables, u.from, u.to));
+    for (const { done, steps } of upgraded) {
+      io.out(TEXTS.server.controlUpgraded(done.tables, done.from, done.to));
+      for (const s of steps) io.out(TEXTS.server.controlUpgradeStep(s.step, s.counts));
+    }
     io.out(made ? TEXTS.server.keyFileMade : TEXTS.server.keyFileKept);
     io.out(TEXTS.server.controlReady);
     if (external !== undefined) return 0;

@@ -389,6 +389,13 @@ export const TEXTS = {
     controlLost:
       "error: the connection to the control database (SAVESLOT_CONTROL_DATABASE_URL) went away, and the server lock with it; the server has stopped (start it again)",
     controlReady: "The control database's tables are in place",
+    /** One step of an upgrade, under its group's line: what it counted, named as its log line names it. */
+    controlUpgradeStep: (step: string, counts?: Readonly<Record<string, number>>) =>
+      counts === undefined || Object.keys(counts).length === 0
+        ? `  ${step}`
+        : `  ${step}: ${Object.entries(counts)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(", ")}`,
     controlUpgraded: (tables: keyof typeof TABLES, from: number, to: number) =>
       `Upgraded the control database's ${TABLES[tables]} tables from format ${from} to ${to}`,
     controlUpgradeNeedsAlone: (tables: keyof typeof TABLES) =>

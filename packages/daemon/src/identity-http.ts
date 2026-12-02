@@ -1,6 +1,7 @@
 // A Node HTTP request as an identity provider takes it, and its answer written back
 // (docs/zh-CN/spec/05-surfaces.md §15 «本地账户的登录页»; 02-architecture §12 «身份提供者»). A name
-// given more than once, in the query, the headers, the cookies or a form, counts by its first value.
+// given more than once, in the query, the headers, the cookies or a form, counts by its first value;
+// a form says which names it had more than once (the platform's sign-out takes exactly one token).
 // A cookie is set only through the service's `setCookieHeader`.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -44,11 +45,17 @@ function cookiePairs(headers: readonly [string, string][]): [string, string][] {
   return out;
 }
 
+/** A form read: each name's first value, and the names it had more than once. */
+export interface ReadForm {
+  readonly fields: Fields;
+  readonly repeated: ReadonlySet<string>;
+}
+
 /**
  * The form of a request whose body is `application/x-www-form-urlencoded`: undefined for another
  * type; `too_large` past `MAX_FORM_BYTES`, the rest left unread.
  */
-export async function readForm(req: IncomingMessage): Promise<Fields | "too_large" | undefined> {
+export async function readForm(req: IncomingMessage): Promise<ReadForm | "too_large" | undefined> {
   const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return undefined;
   const chunks: Buffer[] = [];
@@ -58,14 +65,18 @@ export async function readForm(req: IncomingMessage): Promise<Fields | "too_larg
     if (size > MAX_FORM_BYTES) return "too_large";
     chunks.push(c);
   }
-  return firstOf(new URLSearchParams(Buffer.concat(chunks).toString("utf8")));
+  const pairs = [...new URLSearchParams(Buffer.concat(chunks).toString("utf8"))];
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const [k] of pairs) (seen.has(k) ? repeated : seen).add(k);
+  return { fields: firstOf(pairs), repeated };
 }
 
 /** The request as an identity provider takes it; `remote` is the request's source. */
 export function identityRequest(
   req: IncomingMessage,
   remote: string,
-  form?: Fields,
+  form?: ReadForm,
 ): IdentityRequest {
   const url = new URL(req.url ?? "/", "http://local");
   const headers = headerPairs(req);
@@ -76,12 +87,26 @@ export function identityRequest(
     headers: firstOf(headers),
     cookies: firstOf(cookiePairs(headers)),
     remote,
-    ...(form !== undefined ? { form } : {}),
+    ...(form !== undefined ? { form: form.fields, formRepeated: form.repeated } : {}),
   };
 }
 
-/** Writes a provider's answer: a page, or a redirect (303: a form's POST is answered by a GET). */
+/**
+ * Writes a provider's answer: a page, a redirect (303: a form's POST is answered by a GET), or a
+ * status with its JSON body or none. None is cached.
+ */
 export function sendIdentityResponse(res: ServerResponse, r: IdentityResponse): void {
+  if (r.kind === "status") {
+    const body = r.json === undefined ? undefined : Buffer.from(JSON.stringify(r.json), "utf8");
+    res.writeHead(r.status, {
+      ...Object.fromEntries(r.headers ?? []),
+      "cache-control": "no-store",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      "content-length": body?.length ?? 0,
+    });
+    res.end(body);
+    return;
+  }
   const cookies = (r.cookies ?? []).map(setCookieHeader);
   const common = {
     ...Object.fromEntries(r.headers ?? []),

@@ -1,6 +1,7 @@
 // A Node request as an identity provider takes it, and its answer written back (05-surfaces §15
-// «本地账户的登录页»): a name given twice counts by its first value; a form is read only when it is
-// one, and only so far; cookies are set through `setCookieHeader`.
+// «本地账户的登录页»): a name given twice counts by its first value, and a form says which names
+// it had twice; a form is read only when it is one, and only so far; cookies are set through
+// `setCookieHeader`; a status answer is written with its JSON body or none.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -81,14 +82,29 @@ describe("identityRequest", () => {
 describe("readForm", () => {
   const FORM = ["Content-Type", "application/x-www-form-urlencoded; charset=utf-8"];
 
-  it("a urlencoded body, by its fields' first values", async () => {
+  it("a urlencoded body, by its fields' first values, and the names it had more than once", async () => {
     const f = await readForm(
       req({ method: "POST", raw: FORM, body: "name=alex&name=other&p=a%26b" }),
     );
-    expect(f === undefined || f === "too_large" ? f : [...f]).toEqual([
-      ["name", "alex"],
-      ["p", "a&b"],
-    ]);
+    expect(
+      f === undefined || f === "too_large"
+        ? f
+        : { fields: [...f.fields], repeated: [...f.repeated] },
+    ).toEqual({
+      fields: [
+        ["name", "alex"],
+        ["p", "a&b"],
+      ],
+      repeated: ["name"],
+    });
+  });
+
+  it("goes to the provider with the names it had more than once", async () => {
+    const f = await readForm(req({ method: "POST", raw: FORM, body: "t=1&t=2" }));
+    if (f === undefined || f === "too_large") throw new Error("not read");
+    const x = identityRequest(req({ method: "POST" }), "::1", f);
+    expect(x.form?.get("t")).toBe("1");
+    expect([...(x.formRepeated ?? [])]).toEqual(["t"]);
   });
 
   it("another type is not read", async () => {
@@ -157,6 +173,32 @@ describe("sendIdentityResponse", () => {
         cookies: [{ ...cookie, value: "a;b" }],
       }),
     ).toThrow("not a value a cookie can carry");
+  });
+
+  it("a status: no body, or its JSON; its headers; no caching", () => {
+    const empty = res();
+    sendIdentityResponse(empty.r, { kind: "status", status: 200 });
+    expect(empty.seen).toEqual({
+      status: 200,
+      headers: { "cache-control": "no-store", "content-length": 0 },
+      body: "",
+    });
+    const bad = res();
+    sendIdentityResponse(bad.r, {
+      kind: "status",
+      status: 400,
+      json: { error: "invalid_request" },
+    });
+    expect(bad.seen.status).toBe(400);
+    expect(JSON.parse(bad.seen.body)).toEqual({ error: "invalid_request" });
+    expect(bad.seen.headers).toMatchObject({
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "content-length": Buffer.byteLength(bad.seen.body),
+    });
+    const busy = res();
+    sendIdentityResponse(busy.r, { kind: "status", status: 503, headers: [["retry-after", "1"]] });
+    expect(busy.seen.headers).toMatchObject({ "retry-after": "1", "content-length": 0 });
   });
 
   it("a provider cannot unset no-store with a header of its own", () => {

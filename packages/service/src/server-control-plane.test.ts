@@ -146,7 +146,7 @@ describe("initControlPlane", () => {
 async function asFormat1(db: TenantStore): Promise<void> {
   await db.write((tx) =>
     tx.exec(
-      "ALTER TABLE tenants DROP COLUMN import_holder; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; UPDATE control_meta SET value = '1' WHERE key = 'format'",
     ),
   );
 }
@@ -169,7 +169,7 @@ const hasHolder = async (db: TenantStore): Promise<boolean> =>
 
 describe("the control database's upgrade (02-architecture §8 «控制面库的升级»)", () => {
   it(
-    "format 1 is refused as to be upgraded first, unless upgrading; upgraded, its rows are kept and it is format 2",
+    "format 1 is refused as to be upgraded first, unless upgrading; upgraded, its rows are kept and it is this version's format",
     async () => {
       const { db } = await database();
       await initControlPlane(db);
@@ -187,9 +187,10 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 2 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 3 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 2 },
+        { event: "control_upgrade_step", tables: "control", step: "2->3" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 3 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);

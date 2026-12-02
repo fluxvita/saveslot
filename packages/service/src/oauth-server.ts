@@ -223,6 +223,8 @@ export async function issueCode(
     readonly user: UserId;
     /** The login the consent was given under (`currentUser`'s `session`). */
     readonly login: string;
+    /** That login's platform session (`currentUser`'s `sid`; external login only). */
+    readonly loginSid?: string;
     readonly tenant: TenantId;
     readonly requestedScopes?: readonly Scope[];
     /** For a connection: the scopes ticked (checked by `consentScopes`) and the name. */
@@ -239,6 +241,7 @@ export async function issueCode(
     resource: o.resource,
     user: o.user,
     login: o.login,
+    ...(o.loginSid === undefined ? {} : { loginSid: o.loginSid }),
     tenant: o.tenant,
     ...(o.requestedScopes === undefined ? {} : { requestedScopes: o.requestedScopes }),
     scopes: o.scopes,

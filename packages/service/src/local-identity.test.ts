@@ -41,6 +41,7 @@ import {
   useScryptForTests,
   useScryptWaitForTests,
 } from "./local-passwords.ts";
+import { initOAuthTables } from "./oauth-store.ts";
 import {
   type ControlDb,
   initControlPlane,
@@ -75,6 +76,7 @@ beforeAll(async () => {
   db = await testBackend().open({ kind: "pglite", dir: join(root, "control") }, { create: true });
   cp = await initControlPlane(db);
   accounts = await initLocalAccounts(db);
+  await initOAuthTables(db);
 }, T);
 afterAll(async () => {
   await db?.close();
@@ -129,7 +131,8 @@ async function formToken(
     request({ path: "/account/login", query: new Map([["return_to", TO]]), remote, cookies }),
   );
   const m = page?.kind === "page" ? /name="form_token" value="([^"]+)"/.exec(page.html) : null;
-  const cookie = page?.cookies?.find((c) => c.name === FORM)?.value;
+  const cookie =
+    page?.kind === "page" ? page.cookies?.find((c) => c.name === FORM)?.value : undefined;
   if (m === null || cookie === undefined) throw new Error("no form token on the page");
   browsers.set(m[1] as string, cookie);
   return m[1] as string;
@@ -1178,6 +1181,52 @@ describe("the local accounts' login", () => {
   );
 
   it(
+    "voids on logout the user sessions that login issued, and not another login's",
+    async () => {
+      const a = await owner();
+      const p = id();
+      const signIn = async () =>
+        loginCookie(
+          await post(p, {
+            form_token: await formToken(p),
+            return_to: TO,
+            name: a.name,
+            password: PASSWORD,
+          }),
+        ) as string;
+      const sessionOf = async (cookie: string) =>
+        (await p.currentUser(request({ cookies: new Map([[LOGIN_COOKIE, cookie]]) })))
+          ?.session as string;
+      const [one, two] = [await signIn(), await signIn()];
+      const [l1, l2] = [await sessionOf(one), await sessionOf(two)];
+      const [g1, g2] = [await sessionGrant(a, l1), await sessionGrant(a, l2)];
+      await issue(a.user, l1, p, g1);
+      await issue(a.user, l2, p, g2);
+      expect(await sessionsOf(a.user)).toBe(2);
+      await p.handle(
+        request({
+          method: "POST",
+          path: "/account/logout",
+          cookies: new Map([[LOGIN_COOKIE, one]]),
+        }),
+      );
+      const grants = await db.read((tx) =>
+        tx.query<{ id: string; voided: boolean }>(
+          "SELECT id, voided_at IS NOT NULL AS voided FROM oauth_grants WHERE id IN ($1, $2)",
+          [g1, g2],
+        ),
+      );
+      expect(Object.fromEntries(grants.rows.map((r) => [r.id, r.voided]))).toEqual({
+        [g1]: true,
+        [g2]: false,
+      });
+      expect(await sessionsOf(a.user)).toBe(1);
+      expect(await sessionOf(two)).toBe(l2);
+    },
+    T,
+  );
+
+  it(
     "does not take a login of an account while it is disabled, and takes it again once enabled",
     async () => {
       const a = await account();
@@ -1280,7 +1329,7 @@ describe.runIf(TEST_BACKEND === "postgres")("a login written while the password 
 const LATER = "2026-11-21T10:00:00.000Z";
 
 /** An account with an active tenant (registered, its storage not made): what a session needs. */
-async function owner(): Promise<{ name: string; user: `u_${string}` }> {
+async function owner(): Promise<{ name: string; user: `u_${string}`; tenant: TenantId }> {
   const a = await account();
   const tenant = `tn_${randomCrockford(26)}` as TenantId;
   await cp.registerTenant({
@@ -1289,7 +1338,26 @@ async function owner(): Promise<{ name: string; user: `u_${string}` }> {
     ref: { kind: "postgres", cell: "cell_a", database: `db_${a.name}` },
   });
   await cp.activateTenant(tenant);
-  return a;
+  return { ...a, tenant };
+}
+
+/** A session grant of the user's, made under `login`, voided at `voidedAt` when given: its ID. */
+async function sessionGrant(
+  a: { user: string; tenant: TenantId },
+  login: string,
+  voidedAt?: string,
+): Promise<string> {
+  const grant = `g_${randomCrockford(16)}`;
+  await db.write((tx) =>
+    tx.query(
+      `INSERT INTO oauth_grants
+         (id, kind, principal, tenant, client_id, resource, created_at, voided_at, login)
+         VALUES ($1, 'session', $2, $3, 'https://app.example/client', 'https://saveslot.example/mcp',
+           $4, $5, $6)`,
+      [grant, a.user, a.tenant, NOW, voidedAt ?? null, login],
+    ),
+  );
+  return grant;
 }
 
 /** A web login of the user's, as the page writes one: its ID. */
@@ -1351,15 +1419,20 @@ describe("a user session issued by the local accounts", () => {
       const who = await p.currentUser(
         request({ cookies: new Map([[LOGIN_COOKIE, loginCookie(r) as string]]) }),
       );
-      const token = await issue(a.user, who?.session as string, p, "g_1");
+      const grant = await sessionGrant(a, who?.session as string);
+      const token = await issue(a.user, who?.session as string, p, grant);
       expect(await cp.credential(tokenHash(token))).toMatchObject({
         kind: "session",
         principal: a.user,
         expiresAt: LATER,
-        grant: "g_1",
+        grant,
       });
       await expect(
-        p.issueUserSession(a.user, { from: { assertion: true }, expiresAt: LATER, now: NOW }),
+        p.issueUserSession(a.user, {
+          from: { assertion: { sid: "sess_1", iat: 0 } },
+          expiresAt: LATER,
+          now: NOW,
+        }),
       ).rejects.toThrow("take no identity assertions");
       await expect(
         p.issueUserSession(a.user, {
@@ -1369,6 +1442,22 @@ describe("a user session issued by the local accounts", () => {
         }),
       ).rejects.toThrow("an instant as toISOString writes it");
       expect(await sessionsOf(a.user)).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "for a grant voided, or one that is not there, is not issued: the login has ended",
+    async () => {
+      const a = await owner();
+      const login = await webLogin(a.user);
+      const voided = await sessionGrant(a, login, NOW);
+      for (const grant of [voided, "g_none"]) {
+        await expect(issue(a.user, login, id(), grant)).rejects.toMatchObject({
+          code: "login_ended",
+        });
+      }
+      expect(await sessionsOf(a.user)).toBe(0);
     },
     T,
   );
@@ -1461,6 +1550,7 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
     user: string,
     from: { login: string } | { refresh: { grantedAt: string } },
     change: (on: LocalAccounts, db: ControlDb) => Promise<void>,
+    grant?: string,
   ): Promise<{ first: unknown; sessions: number }> {
     let reached!: () => void;
     const atInsert = new Promise<void>((resolve) => {
@@ -1492,6 +1582,7 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
         from,
         expiresAt: LATER,
         now: NOW,
+        ...(grant === undefined ? {} : { grant }),
       });
       await atInsert;
       const changing = change(LocalAccounts.over(second), second);
@@ -1555,6 +1646,28 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
         await second.write((tx) => tx.query("DELETE FROM web_logins WHERE id = $1", [login]));
       });
       expect(got).toEqual({ first: "waiting", sessions: 1 });
+    },
+    T,
+  );
+
+  it(
+    "makes the voiding of its grant wait, and the voiding then deletes it: no session of a voided grant",
+    async () => {
+      const a = await owner();
+      const login = await webLogin(a.user);
+      const grant = await sessionGrant(a, login);
+      const got = await whileIssuing(
+        a.user,
+        { login },
+        async (_, second) => {
+          await second.write(async (tx) => {
+            await tx.query("UPDATE oauth_grants SET voided_at = $2 WHERE id = $1", [grant, NOW]);
+            await tx.query("DELETE FROM credentials WHERE grant_id = $1", [grant]);
+          });
+        },
+        grant,
+      );
+      expect(got).toEqual({ first: "waiting", sessions: 0 });
     },
     T,
   );

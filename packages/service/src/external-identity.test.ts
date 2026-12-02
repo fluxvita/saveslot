@@ -20,9 +20,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
+import { upgradeTables } from "./control-tables.ts";
 import {
   GOOD_HEADER,
   goodClaims,
+  goodLogoutClaims,
+  LOGOUT_HEADER,
   OTHER_KEY,
   signAssertion,
   TEST_AUDIENCE,
@@ -30,20 +33,25 @@ import {
   TEST_KEY,
 } from "./external-assertion.fixture.ts";
 import {
+  ASSERTION_JTI,
+  accountLockKey,
   CALLBACK_PATH,
   disableExternalUser,
+  EXTERNAL_TABLES,
   ExternalIdentity,
   ExternalLoginError,
   ExternalLogins,
   enableExternalUser,
   initExternalLogin,
   LOGIN_MS,
+  LOGOUT_PATH,
   listExternalUsers,
   NEW_USERS_PER_SOURCE,
   NEW_USERS_PER_WIDE_SOURCE,
   openExternalLogin,
 } from "./external-identity.ts";
 import { type IdentityRequest, type IdentityResponse, UserSessionError } from "./identity.ts";
+import { initOAuthTables } from "./oauth-store.ts";
 import {
   type ControlDb,
   initControlPlane,
@@ -109,6 +117,7 @@ beforeAll(async () => {
   db = await testBackend().open({ kind: "pglite", dir: join(root, "control") }, { create: true });
   cp = await initControlPlane(db);
   logins = await initExternalLogin(db);
+  await initOAuthTables(db);
 }, T);
 afterAll(async () => {
   await db?.close();
@@ -129,9 +138,12 @@ function request(o: Partial<IdentityRequest>): IdentityRequest {
   };
 }
 
-const status = (r: IdentityResponse | undefined) => (r?.kind === "page" ? r.status : r?.kind);
+const status = (r: IdentityResponse | undefined) =>
+  r?.kind === "page" || r?.kind === "status" ? r.status : r?.kind;
 const cookieOf = (r: IdentityResponse | undefined, name: string) =>
-  r?.cookies?.find((c) => c.name === name)?.value;
+  r === undefined || r.kind === "status"
+    ? undefined
+    : r.cookies?.find((c) => c.name === name)?.value;
 
 /** Each state's secret, as the cookie of the browser it was given to holds it. */
 const secrets = new Map<string, string>();
@@ -212,7 +224,7 @@ describe("the external login's tables", () => {
         });
         await initExternalLogin(fresh);
         await fresh.write((tx) =>
-          tx.query("UPDATE control_meta SET value = '2' WHERE key = 'external_format'"),
+          tx.query("UPDATE control_meta SET value = '3' WHERE key = 'external_format'"),
         );
         await expect(openExternalLogin(fresh)).rejects.toMatchObject({
           code: "external_format_mismatch",
@@ -280,6 +292,7 @@ describe("the paths it answers", () => {
       const p = provider();
       const candidates = [
         CALLBACK_PATH,
+        LOGOUT_PATH,
         "/oauth/identity/",
         "/oauth/identity/callback/",
         "/oauth/token",
@@ -294,7 +307,7 @@ describe("the paths it answers", () => {
         }
       }
       expect([...p.paths].sort()).toEqual([...answered].sort());
-      expect([...p.paths]).toEqual([CALLBACK_PATH]);
+      expect([...p.paths].sort()).toEqual([CALLBACK_PATH, LOGOUT_PATH].sort());
     },
     T,
   );
@@ -309,7 +322,7 @@ describe("a login through the platform", () => {
       const url = new URL(r.kind === "redirect" ? r.location : "");
       expect(`${url.origin}${url.pathname}`).toBe("https://platform.example/login");
       expect([...url.searchParams.keys()].sort()).toEqual(["from", "state"]);
-      expect(r.cookies).toContainEqual(
+      expect(r.kind === "redirect" && r.cookies).toContainEqual(
         expect.objectContaining({ name: STATE, path: "/", secure: true, maxAgeSeconds: 600 }),
       );
       // The cookie holds a secret of its own, not the state the platform's addresses carry.
@@ -803,9 +816,16 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const LATER = "2026-11-21T10:00:00.000Z";
 
 /** A user session from `from` at the provider's clock. */
-type From = { login: string } | { assertion: true } | { refresh: { grantedAt: string } };
+type From =
+  | { login: string }
+  | { assertion: { sid: string; iat: number } }
+  | { refresh: { grantedAt: string } };
+/** The source of a session from an assertion just taken: the fixture's session, issued now. */
+const fromAssertion = (sid = "sess_1") => ({
+  assertion: { sid, iat: Math.floor(clock / 1000) },
+});
 const issue = (p: ExternalIdentity, user: UserId, from: From) =>
-  p.issueUserSession(user, { from, expiresAt: LATER, now: iso(clock), grant: "g_1" });
+  p.issueUserSession(user, { from, expiresAt: LATER, now: iso(clock) });
 
 const sessionCode = async (q: Promise<unknown>) => {
   try {
@@ -842,14 +862,14 @@ describe("a user session issued by the external login", () => {
       expect(await issue(p, user, { login })).toMatch(/^sls_/);
       const accepted = await p.acceptAssertion(sessionFor(sub), "198.51.100.7");
       expect(accepted?.user).toBe(user);
-      expect(await issue(p, user, { assertion: true })).toMatch(/^sls_/);
+      expect(await issue(p, user, fromAssertion())).toMatch(/^sls_/);
       expect(await sessionsOf(user)).toBe(2);
       const other = await signedIn(p, account());
       expect(await sessionCode(issue(p, user, { login: other.login }))).toBe("login_ended");
       expect(await sessionCode(issue(p, user, { login: "nothing" }))).toBe("login_ended");
-      expect(
-        await sessionCode(issue(p, `u_${"0".repeat(26)}` as UserId, { assertion: true })),
-      ).toBe("login_ended");
+      expect(await sessionCode(issue(p, `u_${"0".repeat(26)}` as UserId, fromAssertion()))).toBe(
+        "login_ended",
+      );
       await expect(
         p.issueUserSession(user, { from: { login }, expiresAt: LATER, now: "yesterday" }),
       ).rejects.toThrow("an instant as toISOString writes it");
@@ -871,7 +891,7 @@ describe("a user session issued by the external login", () => {
       }
       await disableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
       expect(await sessionCode(issue(p, user, { login }))).toBe("account_inactive");
-      expect(await sessionCode(issue(p, user, { assertion: true }))).toBe("account_inactive");
+      expect(await sessionCode(issue(p, user, fromAssertion()))).toBe("account_inactive");
       expect(await sessionCode(issue(p, user, { login: "nothing" }))).toBe("account_inactive");
       await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
       expect(await issue(p, user, { login })).toMatch(/^sls_/);
@@ -899,6 +919,125 @@ describe("a user session issued by the external login", () => {
       await expect(issue(p, user, { refresh: { grantedAt: "yesterday" } })).rejects.toThrow(
         "an instant as toISOString writes it",
       );
+    },
+    T,
+  );
+});
+
+/** A platform session or account the platform signed out, recorded as a sign-out records it. */
+async function ended(kind: "sid" | "sub", value: string, endedAt: number, keepMs = 150_000) {
+  await db.write((tx) =>
+    tx.query(
+      `INSERT INTO external_ended (issuer, kind, value, ended_at, keep_until)
+         VALUES ($1, $2, $3, $4, $5)`,
+      [TEST_ISSUER, kind, value, iso(endedAt), iso(endedAt + keepMs)],
+    ),
+  );
+}
+
+let sids = 0;
+const sid = () => `sess-ended-${++sids}`;
+
+// Assertions the platform signed before a sign-out, arriving after it (02-architecture §12
+// «退出之后才到的声明»): a recorded platform session refuses its assertions; a recorded account
+// refuses those issued no later than its end and the clock skew allowed; a record past its keeping
+// refuses nothing. An account first seen is not made a user when its record is there.
+describe("assertions arriving after a sign-out", () => {
+  it(
+    "of a platform session signed out: no login from the callback, no session from the console",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      const s = sid();
+      await ended("sid", s, clock - 1000);
+      const state = await begin(p);
+      const r = await callback(p, {
+        state,
+        assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s })),
+      });
+      expect(status(r)).toBe(400);
+      expect(cookieOf(r, LOGIN)).toBeUndefined();
+      expect(await sessionCode(issue(p, user, fromAssertion(s)))).toBe("login_ended");
+      expect(await sessionsOf(user)).toBe(0);
+      // Another session of the account's is not touched.
+      expect(await issue(p, user, fromAssertion(sid()))).toMatch(/^sls_/);
+    },
+    T,
+  );
+
+  it(
+    "of an account signed out: refused when issued no later than its end and 30 s, taken after",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      await ended("sub", sub, clock - 30_000);
+      const at = Math.floor(clock / 1000);
+      const s = sid();
+      expect(await sessionCode(issue(p, user, { assertion: { sid: s, iat: at } }))).toBe(
+        "login_ended",
+      );
+      const state = await begin(p);
+      expect(
+        status(
+          await callback(p, {
+            state,
+            assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s })),
+          }),
+        ),
+      ).toBe(400);
+      // One second later than the end and the skew: taken.
+      clock += 1000;
+      try {
+        expect(await issue(p, user, fromAssertion(s))).toMatch(/^sls_/);
+        const again = await begin(p);
+        const r = await callback(p, {
+          state: again,
+          assertion: authorizeFor(again, sub, (c) => ({ ...c, sid: s })),
+        });
+        expect(cookieOf(r, LOGIN)).toBeDefined();
+      } finally {
+        clock -= 1000;
+      }
+    },
+    T,
+  );
+
+  it(
+    "a record past its keeping refuses nothing",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      const s = sid();
+      await ended("sid", s, clock - 200_000);
+      expect(await issue(p, user, fromAssertion(s))).toMatch(/^sls_/);
+    },
+    T,
+  );
+
+  it(
+    "of an account first seen: no user is made for it",
+    async () => {
+      const p = provider();
+      const sub = account();
+      await ended("sub", sub, clock);
+      expect(await p.acceptAssertion(sessionFor(sub), "198.51.100.20")).toBeUndefined();
+      const state = await begin(p);
+      expect(status(await callback(p, { state, assertion: authorizeFor(state, sub) }))).toBe(400);
+      const s = sid();
+      const other = account();
+      await ended("sid", s, clock);
+      expect(
+        await p.acceptAssertion(
+          sessionFor(other, (c) => ({ ...c, sid: s })),
+          "198.51.100.20",
+        ),
+      ).toBeUndefined();
+      const known = (await listExternalUsers(logins)).map((u) => u.subject);
+      expect(known).not.toContain(sub);
+      expect(known).not.toContain(other);
     },
     T,
   );
@@ -975,7 +1114,22 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
       expect(await whileIssuing(user, { login }, disable(sub))).toBe("waiting");
       const again = account();
       const { user: other } = await signedIn(p, again);
-      expect(await whileIssuing(other, { assertion: true }, disable(again))).toBe("waiting");
+      expect(await whileIssuing(other, fromAssertion(), disable(again))).toBe("waiting");
+    },
+    T,
+  );
+
+  it(
+    "from an assertion, makes a sign-out of the account wait: its lock is held shared",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { user } = await signedIn(p, sub);
+      const signOut = (second: ControlDb) =>
+        second.write((tx) =>
+          tx.query("SELECT pg_advisory_xact_lock($1)", [accountLockKey(TEST_ISSUER, sub)]),
+        );
+      expect(await whileIssuing(user, fromAssertion(sid()), signOut)).toBe("waiting");
     },
     T,
   );
@@ -1006,4 +1160,600 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
     },
     T,
   );
+});
+
+// The upgrade from format 1 (02-architecture §8 «控制面库的升级»): the ended sessions' table, the
+// jtis kept given the identity assertions' prefix, every web login deleted, `sid` then required.
+describe("the external login's tables upgraded from format 1", () => {
+  it(
+    "keeps the jtis under the assertions' prefix, deletes the web logins, and requires sid",
+    async () => {
+      const fresh = await testBackend().open(
+        { kind: "pglite", dir: join(root, "upgrade-from-1") },
+        { create: true },
+      );
+      try {
+        await initControlPlane(fresh);
+        await initExternalLogin(fresh);
+        // As format 1 left them.
+        await fresh.write((tx) =>
+          tx.exec(`DROP TABLE external_ended;
+            ALTER TABLE external_logins ALTER COLUMN sid DROP NOT NULL;
+            UPDATE control_meta SET value = '1' WHERE key = 'external_format';
+            INSERT INTO external_users (issuer, subject, user_id, state)
+              VALUES ('https://platform.example', 'acct_1', 'u_${"1".repeat(26)}', 'active');
+            INSERT INTO external_logins (id, cookie_hash, user_id, sid, name, expires_at)
+              VALUES ('l-1', 'h-1', 'u_${"1".repeat(26)}', NULL, NULL, '2099-01-01T00:00:00.000Z');
+            INSERT INTO external_jti (issuer, jti, expires_at)
+              VALUES ('https://platform.example', 'j-1', '2099-01-01T00:00:00.000Z');`),
+        );
+        const told: unknown[] = [];
+        await upgradeTables(fresh, [EXTERNAL_TABLES], { onEvent: (e) => told.push(e) });
+        expect(told).toContainEqual({
+          event: "control_upgrade_step",
+          tables: "external",
+          step: "1->2",
+          counts: { logins_deleted: 1 },
+        });
+        const rows = async (sql: string) =>
+          (await fresh.read((tx) => tx.query<Record<string, unknown>>(sql))).rows;
+        expect(await rows("SELECT jti FROM external_jti")).toEqual([
+          { jti: `${ASSERTION_JTI}j-1` },
+        ]);
+        expect(await rows("SELECT id FROM external_logins")).toEqual([]);
+        expect(await rows("SELECT count(*)::int AS n FROM external_ended")).toEqual([{ n: 0 }]);
+        await expect(
+          fresh.write((tx) =>
+            tx.query(
+              `INSERT INTO external_logins (id, cookie_hash, user_id, sid, expires_at)
+                 VALUES ('l-2', 'h-2', 'u_${"1".repeat(26)}', NULL, '2099-01-01T00:00:00.000Z')`,
+            ),
+          ),
+        ).rejects.toThrow();
+      } finally {
+        await fresh.close();
+      }
+    },
+    T,
+  );
+});
+
+// The platform's sign-out (05-surfaces §15 «平台退出登录»; 02-architecture §12 «退出登录»): a logout
+// token posted as a form; with `sid`, that platform session's web logins and user session grants
+// end, with `sub` only, all of the account's; either way the session or account is recorded so that
+// assertions arriving later make nothing. A token seen before does nothing; an account the server
+// does not know is recorded and logged, and no user is made; a failure of the database is a 503 to
+// retry.
+describe("the platform's sign-out", () => {
+  const logged: [string, Readonly<Record<string, string>>][] = [];
+  const signingOut = (l: ExternalLogins = logins) =>
+    new ExternalIdentity({
+      logins: l,
+      config,
+      control: cp,
+      backend,
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: () => clock,
+      makeTenantForTests: registerOnly,
+      log: (event, fields) => logged.push([event, fields]),
+    });
+
+  const post = (p: ExternalIdentity, form: [string, string][] | undefined, method = "POST") =>
+    p.handle(
+      request({
+        method,
+        path: LOGOUT_PATH,
+        ...(form === undefined
+          ? {}
+          : {
+              form: new Map(form),
+              formRepeated: new Set(
+                form.map(([k]) => k).filter((k, i, all) => all.indexOf(k) !== i),
+              ),
+            }),
+      }),
+    );
+  const logoutToken = (
+    o: { sub: string; sid?: string },
+    edit = (c: Record<string, unknown>) => c,
+  ) => signAssertion(LOGOUT_HEADER, edit(goodLogoutClaims(clock, o)));
+  const signOut = (p: ExternalIdentity, o: { sub: string; sid?: string }) =>
+    post(p, [["logout_token", logoutToken(o)]]);
+
+  const answer = (r: IdentityResponse | undefined) =>
+    r?.kind === "status" ? { status: r.status, body: r.json } : undefined;
+
+  /** A login of `sub` under platform session `sid`, and a user session grant made under it. */
+  async function loginWithGrant(p: ExternalIdentity, sub: string, s: string) {
+    const state = await begin(p);
+    const r = await callback(p, {
+      state,
+      assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s })),
+    });
+    const cookie = cookieOf(r, LOGIN);
+    const who = await current(p, cookie);
+    if (who === undefined) throw new Error("not signed in");
+    const grant = `g_${randomCrockford(16)}`;
+    const tenant = (await cp.tenantOf(who.user))?.id as TenantId;
+    await db.write((tx) =>
+      tx.query(
+        `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+             login, login_sid)
+           VALUES ($1, 'session', $2, $3, 'saveslot-cli', $4, $5, $6, $7)`,
+        [grant, who.user, tenant, TEST_AUDIENCE, iso(clock), who.session, s],
+      ),
+    );
+    await p.issueUserSession(who.user, {
+      from: { login: who.session },
+      grant,
+      expiresAt: LATER,
+      now: iso(clock),
+    });
+    return { user: who.user, cookie, grant };
+  }
+
+  const voided = async (grant: string) =>
+    (
+      await db.read((tx) =>
+        tx.query<{ voided: boolean; creds: number }>(
+          `SELECT voided_at IS NOT NULL AS voided,
+                  (SELECT count(*)::int FROM credentials WHERE grant_id = $1) AS creds
+             FROM oauth_grants WHERE id = $1`,
+          [grant],
+        ),
+      )
+    ).rows[0];
+
+  const endedRows = async (value: string) =>
+    (
+      await db.read((tx) =>
+        tx.query<{ kind: string; ended_at: string; keep_until: string }>(
+          "SELECT kind, ended_at, keep_until FROM external_ended WHERE issuer = $1 AND value = $2",
+          [TEST_ISSUER, value],
+        ),
+      )
+    ).rows;
+
+  it(
+    "of a platform session: that session's logins and user sessions end, not another's; it is recorded",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const [s1, s2] = [sid(), sid()];
+      const one = await loginWithGrant(p, sub, s1);
+      const two = await loginWithGrant(p, sub, s2);
+      expect(answer(await signOut(p, { sub, sid: s1 }))).toEqual({ status: 200, body: undefined });
+      expect(await current(p, one.cookie)).toBeUndefined();
+      expect((await current(p, two.cookie))?.user).toBe(one.user);
+      expect(await voided(one.grant)).toEqual({ voided: true, creds: 0 });
+      expect(await voided(two.grant)).toEqual({ voided: false, creds: 1 });
+      expect(await endedRows(s1)).toEqual([
+        { kind: "sid", ended_at: iso(clock), keep_until: iso(clock + 150_000) },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "of an account: all its logins and user sessions end, disabled or not; the account is recorded",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const one = await loginWithGrant(p, sub, sid());
+      const two = await loginWithGrant(p, sub, sid());
+      await disableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
+      expect(answer(await signOut(p, { sub }))).toEqual({ status: 200, body: undefined });
+      await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
+      expect(await current(p, one.cookie)).toBeUndefined();
+      expect(await current(p, two.cookie)).toBeUndefined();
+      expect(await voided(one.grant)).toEqual({ voided: true, creds: 0 });
+      expect(await voided(two.grant)).toEqual({ voided: true, creds: 0 });
+      expect((await endedRows(sub)).map((r) => r.kind)).toEqual(["sub"]);
+    },
+    T,
+  );
+
+  it(
+    "a token seen before does nothing; the same account again keeps the later end",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const token = logoutToken({ sub });
+      expect(answer(await post(p, [["logout_token", token]]))?.status).toBe(200);
+      // Signed in again after the account's end and the skew: the replayed token leaves it.
+      clock += 31_000;
+      try {
+        const again = await loginWithGrant(p, sub, sid());
+        expect(answer(await post(p, [["logout_token", token]]))?.status).toBe(200);
+        expect((await current(p, again.cookie))?.user).toBe(again.user);
+        expect(await voided(again.grant)).toEqual({ voided: false, creds: 1 });
+        // A new token for the account: its end moves to now.
+        expect(answer(await signOut(p, { sub }))?.status).toBe(200);
+        expect(await endedRows(sub)).toEqual([
+          { kind: "sub", ended_at: iso(clock), keep_until: iso(clock + 150_000) },
+        ]);
+        expect(await current(p, again.cookie)).toBeUndefined();
+      } finally {
+        clock -= 31_000;
+      }
+      // One that arrives with an older clock does not move the end back.
+      expect(answer(await signOut(p, { sub }))?.status).toBe(200);
+      expect((await endedRows(sub))[0]?.ended_at).toBe(iso(clock + 31_000));
+    },
+    T,
+  );
+
+  it(
+    "of an account the server does not know: recorded and logged with its issuer only, no user made",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      logged.length = 0;
+      const s = sid();
+      expect(answer(await signOut(p, { sub, sid: s }))?.status).toBe(200);
+      expect(logged).toEqual([["external_logout_unknown_account", { issuer: TEST_ISSUER }]]);
+      expect((await listExternalUsers(logins)).map((u) => u.subject)).not.toContain(sub);
+      expect((await endedRows(s)).map((r) => r.kind)).toEqual(["sid"]);
+    },
+    T,
+  );
+
+  it(
+    "takes only a POST with exactly one logout token that checks: 405, else 400 invalid_request",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const bad = { status: 400, body: { error: "invalid_request" } };
+      expect(answer(await post(p, undefined, "GET"))).toMatchObject({ status: 405 });
+      expect(answer(await post(p, undefined))).toEqual(bad);
+      expect(answer(await post(p, []))).toEqual(bad);
+      expect(answer(await post(p, [["logout_token", ""]]))).toEqual(bad);
+      const token = logoutToken({ sub });
+      expect(
+        answer(
+          await post(p, [
+            ["logout_token", token],
+            ["logout_token", token],
+          ]),
+        ),
+      ).toEqual(bad);
+      // An identity assertion is not a logout token; nor is a token without its event.
+      expect(answer(await post(p, [["logout_token", sessionFor(sub)]]))).toEqual(bad);
+      expect(
+        answer(await post(p, [["logout_token", logoutToken({ sub }, ({ events: _, ...c }) => c)]])),
+      ).toEqual(bad);
+      // Nothing of the refused ones was recorded.
+      expect(await endedRows(sub)).toEqual([]);
+      // Other fields are not read.
+      expect(
+        answer(
+          await post(p, [
+            ["logout_token", token],
+            ["other", "x"],
+          ]),
+        )?.status,
+      ).toBe(200);
+    },
+    T,
+  );
+
+  it(
+    "a database that fails answers 503 with Retry-After, and nothing is recorded",
+    async () => {
+      const failing: ControlDb = {
+        read: (fn) => db.read(fn),
+        write: () => Promise.reject(Object.assign(new Error("gone"), { sqlState: "08006" })),
+      };
+      const p = signingOut(ExternalLogins.over(failing));
+      const sub = account();
+      logged.length = 0;
+      const r = await signOut(p, { sub });
+      expect(r?.kind === "status" && r.status).toBe(503);
+      expect(r?.headers).toContainEqual(["retry-after", "1"]);
+      // Logged with its SQLSTATE: a failure that is not transient, which the platform would retry
+      // without end, can be told from one that is.
+      expect(logged).toEqual([["external_logout_failed", { error: "Error", sql_state: "08006" }]]);
+      expect(await endedRows(sub)).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a failure inside its transaction commits nothing, its jti included: the same token sent again takes effect",
+    async () => {
+      const p = signingOut();
+      const sub = account();
+      const s = sid();
+      const one = await loginWithGrant(p, sub, s);
+      // The statement that records the end fails, after the jti's insert in the same transaction.
+      const failing: ControlDb = {
+        read: (fn) => db.read(fn),
+        write: (fn) =>
+          db.write((tx) =>
+            fn({
+              exec: (sql) => tx.exec(sql),
+              query: (sql, params) =>
+                sql.includes("INSERT INTO external_ended")
+                  ? Promise.reject(
+                      Object.assign(new Error("could not serialize access"), { sqlState: "40001" }),
+                    )
+                  : tx.query(sql, params),
+            }),
+          ),
+      };
+      const jti = `logout-failed-midway-${sid()}`;
+      const token = logoutToken({ sub, sid: s }, (c) => ({ ...c, jti }));
+      const r = await post(signingOut(ExternalLogins.over(failing)), [["logout_token", token]]);
+      expect(r?.kind === "status" && r.status).toBe(503);
+      const kept = await db.read((tx) =>
+        tx.query("SELECT 1 FROM external_jti WHERE issuer = $1 AND jti LIKE $2", [
+          TEST_ISSUER,
+          `%${jti}`,
+        ]),
+      );
+      expect(kept.rows).toEqual([]);
+      expect((await current(p, one.cookie))?.user).toBe(one.user);
+      expect(await voided(one.grant)).toEqual({ voided: false, creds: 1 });
+      // Sent again, as the platform does after a 503: it takes effect.
+      expect(answer(await post(p, [["logout_token", token]]))?.status).toBe(200);
+      expect(await current(p, one.cookie)).toBeUndefined();
+      expect(await voided(one.grant)).toEqual({ voided: true, creds: 0 });
+    },
+    T,
+  );
+
+  it(
+    "a logout token and an identity assertion with the same jti do not use up each other's",
+    async () => {
+      const p = signingOut();
+      // An assertion's jti first, then a sign-out's of the same value: the sign-out takes effect.
+      const sub = account();
+      const s = sid();
+      const shared = `jti-of-both-kinds-${sid()}`;
+      const state = await begin(p);
+      const r = await callback(p, {
+        state,
+        assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s, jti: shared })),
+      });
+      const login = cookieOf(r, LOGIN);
+      expect(login).toBeDefined();
+      const out = logoutToken({ sub, sid: s }, (c) => ({ ...c, jti: shared }));
+      expect(answer(await post(p, [["logout_token", out]]))?.status).toBe(200);
+      expect(await current(p, login)).toBeUndefined();
+      // A sign-out's jti first, then an assertion's of the same value: the assertion is taken.
+      const other = account();
+      const first = `jti-of-both-kinds-${sid()}`;
+      const gone = logoutToken({ sub: account() }, (c) => ({ ...c, jti: first }));
+      expect(answer(await post(p, [["logout_token", gone]]))?.status).toBe(200);
+      const again = await begin(p);
+      const taken = await callback(p, {
+        state: again,
+        assertion: authorizeFor(again, other, (c) => ({ ...c, jti: first })),
+      });
+      expect(cookieOf(taken, LOGIN)).toBeDefined();
+    },
+    T,
+  );
+
+  // A sign-out and what it races, on two connections (02-architecture §12 «锁的次序», «退出之后才到的
+  // 声明»; the decision record's "how it is verified"): each side stopped inside its transaction at a
+  // statement, with the locks it took before it held. PGlite has one connection to a database.
+  describe.runIf(TEST_BACKEND === "postgres")("racing other writes", () => {
+    /** `on`, its write transactions held before the first statement that has `at`, until released. */
+    function pausing(on: ControlDb, at: string) {
+      let reached!: () => void;
+      const there = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const db: ControlDb = {
+        read: (fn) => on.read(fn),
+        write: (fn) =>
+          on.write((tx) =>
+            fn({
+              exec: (sql) => tx.exec(sql),
+              query: async (sql, params) => {
+                if (sql.includes(at)) {
+                  reached();
+                  await held;
+                }
+                return tx.query(sql, params);
+              },
+            }),
+          ),
+      };
+      return { db, there, release };
+    }
+
+    /** Whether `p` was still under way half a second in. */
+    const firstOf = (p: Promise<unknown>) =>
+      Promise.race([
+        p.then(
+          () => "done",
+          () => "done",
+        ),
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+      ]);
+
+    /** The statements each side stops before: just after its first lock, or with all of them. */
+    const SIGN_OUT_FIRST_LOCK = "FROM external_users WHERE issuer = $1 AND subject = $2";
+    const SIGN_OUT_LOCKED = "INSERT INTO external_ended";
+    const CALLBACK_LOCKED = "INSERT INTO external_logins";
+    const ISSUE_FIRST_LOCK = "SELECT state FROM external_users WHERE user_id = $1 FOR SHARE";
+
+    /** A sign-out of `o` on a second connection, stopped before `at`; then let go by `release`. */
+    async function signOutHeld(o: { sub: string; sid?: string }, at: string) {
+      const second = await secondConnection(join(root, "control"));
+      const p = pausing(second, at);
+      const answer = signOut(signingOut(ExternalLogins.over(p.db)), o);
+      await p.there;
+      return {
+        answer,
+        release: async () => {
+          p.release();
+          try {
+            return await answer;
+          } finally {
+            await second.close();
+          }
+        },
+      };
+    }
+
+    /** A user session grant of `user`'s under platform session `s`, as the console makes one. */
+    async function consoleGrant(user: UserId, s: string): Promise<string> {
+      const grant = `g_${randomCrockford(16)}`;
+      const tenant = (await cp.tenantOf(user))?.id as TenantId;
+      await db.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login_sid)
+             VALUES ($1, 'session', $2, $3, 'saveslot-console', $4, $5, $6)`,
+          [grant, user, tenant, TEST_AUDIENCE, iso(clock), s],
+        ),
+      );
+      return grant;
+    }
+
+    const issueUnder = (
+      p: ExternalIdentity,
+      user: UserId,
+      from: Parameters<ExternalIdentity["issueUserSession"]>[1]["from"],
+      grant: string,
+    ) => p.issueUserSession(user, { from, grant, expiresAt: LATER, now: iso(clock) });
+
+    it(
+      "a callback under way: the sign-out of its session waits, then ends the login it wrote",
+      async () => {
+        const sub = account();
+        await signedIn(provider(), sub);
+        const s = sid();
+        const c = pausing(db, CALLBACK_LOCKED);
+        const p = signingOut(ExternalLogins.over(c.db));
+        const state = await begin(p);
+        const calling = callback(p, {
+          state,
+          assertion: authorizeFor(state, sub, (x) => ({ ...x, sid: s })),
+        });
+        await c.there;
+        const second = await secondConnection(join(root, "control"));
+        try {
+          const out = signOut(signingOut(ExternalLogins.over(second)), { sub, sid: s });
+          expect(await firstOf(out)).toBe("waiting");
+          c.release();
+          const login = cookieOf(await calling, LOGIN);
+          expect(answer(await out)?.status).toBe(200);
+          expect(login).toBeDefined();
+          expect(await current(signingOut(), login)).toBeUndefined();
+        } finally {
+          c.release();
+          await second.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "an account never seen: its first callback and its first console session wait for a sign-out under way, and leave no login or session",
+      async () => {
+        const p = signingOut();
+        // The callback.
+        const sub = account();
+        const s = sid();
+        const out = await signOutHeld({ sub, sid: s }, SIGN_OUT_LOCKED);
+        const state = await begin(p);
+        const calling = callback(p, {
+          state,
+          assertion: authorizeFor(state, sub, (x) => ({ ...x, sid: s })),
+        });
+        expect(await firstOf(calling)).toBe("waiting");
+        expect(answer(await out.release())?.status).toBe(200);
+        const r = await calling;
+        expect(status(r)).toBe(400);
+        expect(cookieOf(r, LOGIN)).toBeUndefined();
+        // The console's session: the assertion taken (its user made), the session not issued.
+        const other = account();
+        const s2 = sid();
+        const out2 = await signOutHeld({ sub: other, sid: s2 }, SIGN_OUT_LOCKED);
+        const accepted = await p.acceptAssertion(
+          sessionFor(other, (x) => ({ ...x, sid: s2 })),
+          "198.51.100.30",
+        );
+        if (accepted === undefined)
+          throw new Error("the assertion was refused before the sign-out");
+        const grant = await consoleGrant(accepted.user, s2);
+        const issuing = issueUnder(p, accepted.user, fromAssertion(s2), grant);
+        expect(await firstOf(issuing)).toBe("waiting");
+        expect(answer(await out2.release())?.status).toBe(200);
+        expect(await sessionCode(issuing)).toBe("login_ended");
+        expect(await sessionsOf(accepted.user)).toBe(0);
+      },
+      T,
+    );
+
+    it(
+      "a sign-out and a console session each holding its first lock: no deadlock, no session left, either way round",
+      async () => {
+        const p = signingOut();
+        // The sign-out first.
+        const sub = account();
+        const { user } = await signedIn(p, sub);
+        const s = sid();
+        const grant = await consoleGrant(user, s);
+        const out = await signOutHeld({ sub, sid: s }, SIGN_OUT_FIRST_LOCK);
+        const issuing = issueUnder(p, user, fromAssertion(s), grant);
+        expect(await firstOf(issuing)).toBe("waiting");
+        expect(answer(await out.release())?.status).toBe(200);
+        expect(await sessionCode(issuing)).toBe("login_ended");
+        expect(await sessionsOf(user)).toBe(0);
+        // The session first.
+        const sub2 = account();
+        const two = await signedIn(p, sub2);
+        const s2 = sid();
+        const grant2 = await consoleGrant(two.user, s2);
+        const i = pausing(db, ISSUE_FIRST_LOCK);
+        const held = issueUnder(
+          signingOut(ExternalLogins.over(i.db)),
+          two.user,
+          fromAssertion(s2),
+          grant2,
+        );
+        await i.there;
+        const second = await secondConnection(join(root, "control"));
+        try {
+          const out2 = signOut(signingOut(ExternalLogins.over(second)), { sub: sub2, sid: s2 });
+          expect(await firstOf(out2)).toBe("waiting");
+          i.release();
+          expect(await held).toMatch(/^sls_/);
+          expect(answer(await out2)?.status).toBe(200);
+          expect(await sessionsOf(two.user)).toBe(0);
+        } finally {
+          i.release();
+          await second.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a session from a refresh waits for a sign-out holding the account's row, and is not issued",
+      async () => {
+        const p = signingOut();
+        const sub = account();
+        const { user } = await signedIn(p, sub);
+        const grant = await consoleGrant(user, sid());
+        const out = await signOutHeld({ sub }, SIGN_OUT_LOCKED);
+        const issuing = issueUnder(p, user, { refresh: { grantedAt: iso(clock - 60_000) } }, grant);
+        expect(await firstOf(issuing)).toBe("waiting");
+        expect(answer(await out.release())?.status).toBe(200);
+        expect(await sessionCode(issuing)).toBe("login_ended");
+        expect(await sessionsOf(user)).toBe(0);
+      },
+      T,
+    );
+  });
 });

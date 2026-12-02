@@ -8,12 +8,19 @@
 // - `iss` the configured issuer, `aud` this service's public origin;
 // - `exp` not passed, `exp − iat` at most `LIFETIME_MAX_S`, `iat` and `nbf` (when there) not ahead
 //   of the clock by more than `SKEW_S`;
-// - `sub` a string of 1 to 128 characters, no control character; `name`, when there, the same;
+// - not a logout token: no header `typ` `logout+jwt`, no `events` claim;
+// - `sub` and `sid` strings of 1 to 128 characters, no control character; `name`, when there, the
+//   same;
 // - `purpose` the one this use takes (`authorize` for the login's return, `session` for the
 //   console's exchange), and for `authorize`, `nonce` the state of this login.
 //
-// That `jti` was not used before is the caller's to check, after all of this: a forged assertion
-// must not use up another's `jti`. Internal to the package: not exported from it.
+// A logout token (the platform's back-channel sign-out) shares the checks up to `exp`, `iat`, `nbf`
+// and the shape of `jti`, then has its own: header `typ` `logout+jwt`; `events` exactly the
+// back-channel logout event, its value an object; `sub` required; `sid` optional; no `nonce`, no
+// `purpose`. So neither kind passes for the other.
+//
+// That `jti` was not used before is the caller's to check, after all of this: a forged token must
+// not use up another's `jti`. Internal to the package: not exported from it.
 
 import { createPublicKey, type JsonWebKey, type KeyObject, verify } from "node:crypto";
 
@@ -31,12 +38,26 @@ export type Purpose = "authorize" | "session";
 /** An assertion's claims, verified. */
 export interface Assertion {
   readonly subject: string;
-  readonly sid: string | undefined;
+  readonly sid: string;
   readonly jti: string;
   /** When it stops being valid, in seconds since the epoch: how long its `jti` is kept. */
   readonly exp: number;
+  /** When the platform issued it, in seconds since the epoch, by the platform's clock. */
+  readonly iat: number;
   readonly name: string | undefined;
 }
+
+/** A logout token's claims, verified: the account, and its one platform session when it names one. */
+export interface LogoutToken {
+  readonly subject: string;
+  readonly sid?: string;
+  readonly jti: string;
+  readonly exp: number;
+  readonly iat: number;
+}
+
+/** The one event a logout token carries (OpenID Connect Back-Channel Logout 1.0). */
+export const BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 
 /** Why an assertion was refused: for tests and logs, never shown to whoever sent it. */
 export type AssertionRefusal =
@@ -50,10 +71,16 @@ export type AssertionRefusal =
   | "lifetime"
   | "not_yet"
   | "sub"
+  | "sid"
   | "name"
   | "jti"
   | "purpose"
-  | "nonce";
+  | "nonce"
+  /** An assertion that is a logout token. */
+  | "logout"
+  /** A logout token without `typ` `logout+jwt`. */
+  | "typ"
+  | "events";
 
 /** The configured keys, by `kid`. */
 export type AssertionKeys = ReadonlyMap<string, KeyObject>;
@@ -106,21 +133,27 @@ const text = (v: unknown): v is string =>
 
 const seconds = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
 
-/** The assertion's claims, or why it is refused. */
-export function verifyAssertion(
-  token: string,
-  o: {
-    readonly keys: AssertionKeys;
-    readonly issuer: string;
-    readonly audience: string;
-    /** This clock, in milliseconds since the epoch. */
-    readonly now: number;
-    readonly purpose: Purpose;
-    /** For `authorize`: the state of the login it answers. */
-    readonly nonce?: string;
-  },
-): Assertion | { readonly refused: AssertionRefusal } {
-  const refused = (r: AssertionRefusal) => ({ refused: r }) as const;
+/** What the checks both kinds take found: the token's header, its claims and their times. */
+interface Common {
+  readonly header: Record<string, unknown>;
+  readonly claims: Record<string, unknown>;
+  readonly exp: number;
+  readonly iat: number;
+}
+
+interface Verifying {
+  readonly keys: AssertionKeys;
+  readonly issuer: string;
+  readonly audience: string;
+  /** This clock, in milliseconds since the epoch. */
+  readonly now: number;
+}
+
+type Refused = { readonly refused: AssertionRefusal };
+const refused = (r: AssertionRefusal): Refused => ({ refused: r });
+
+/** The checks an assertion and a logout token share, up to `exp`, `iat` and `nbf`. */
+function verifyCommon(token: string, o: Verifying): Common | Refused {
   if (token.length > ASSERTION_MAX) return refused("malformed");
   const parts = token.split(".");
   if (parts.length !== 3 || !parts.every((p) => PART.test(p))) return refused("malformed");
@@ -153,6 +186,24 @@ export function verifyAssertion(
   const nbf = own(claims, "nbf");
   if (nbf !== undefined && !seconds(nbf)) return refused("malformed");
   if (nbf !== undefined && nbf > now + SKEW_S) return refused("not_yet");
+  return { header, claims, exp, iat };
+}
+
+/** The assertion's claims, or why it is refused. */
+export function verifyAssertion(
+  token: string,
+  o: Verifying & {
+    readonly purpose: Purpose;
+    /** For `authorize`: the state of the login it answers. */
+    readonly nonce?: string;
+  },
+): Assertion | Refused {
+  const c = verifyCommon(token, o);
+  if ("refused" in c) return c;
+  const { header, claims, exp, iat } = c;
+  if (own(header, "typ") === "logout+jwt" || own(claims, "events") !== undefined) {
+    return refused("logout");
+  }
 
   const sub = own(claims, "sub");
   if (!text(sub)) return refused("sub");
@@ -160,8 +211,10 @@ export function verifyAssertion(
   if (name !== undefined && !text(name)) return refused("name");
   const jti = own(claims, "jti");
   if (!text(jti)) return refused("jti");
+  // Required: what a login issues is found by its platform session when the platform signs out
+  // (02-architecture §12 «身份提供者»).
   const sid = own(claims, "sid");
-  if (sid !== undefined && !text(sid)) return refused("malformed");
+  if (!text(sid)) return refused("sid");
 
   if (own(claims, "purpose") !== o.purpose) return refused("purpose");
   if (o.purpose === "authorize") {
@@ -170,5 +223,36 @@ export function verifyAssertion(
       return refused("nonce");
     }
   }
-  return { subject: sub, sid, jti, exp, name };
+  return { subject: sub, sid, jti, exp, iat, name };
+}
+
+/** The logout token's claims, or why it is refused (02-architecture §12 «退出令牌»). */
+export function verifyLogoutToken(token: string, o: Verifying): LogoutToken | Refused {
+  const c = verifyCommon(token, o);
+  if ("refused" in c) return c;
+  const { header, claims, exp, iat } = c;
+
+  const jti = own(claims, "jti");
+  if (!text(jti)) return refused("jti");
+  if (own(header, "typ") !== "logout+jwt") return refused("typ");
+  const events = own(claims, "events");
+  if (
+    typeof events !== "object" ||
+    events === null ||
+    Array.isArray(events) ||
+    Object.keys(events).length !== 1
+  ) {
+    return refused("events");
+  }
+  const event = own(events as Record<string, unknown>, BACKCHANNEL_LOGOUT_EVENT);
+  if (typeof event !== "object" || event === null || Array.isArray(event)) {
+    return refused("events");
+  }
+  const sub = own(claims, "sub");
+  if (!text(sub)) return refused("sub");
+  const sid = own(claims, "sid");
+  if (sid !== undefined && !text(sid)) return refused("sid");
+  if (own(claims, "nonce") !== undefined) return refused("nonce");
+  if (own(claims, "purpose") !== undefined) return refused("purpose");
+  return { subject: sub, ...(sid === undefined ? {} : { sid }), jti, exp, iat };
 }

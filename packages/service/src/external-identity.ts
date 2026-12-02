@@ -27,10 +27,31 @@
 //   refresh, for an account still active: the account's row in `external_users` locked, then the
 //   login's, the order a disable keeps too. A disabled account is `account_inactive` (enabled
 //   again, it is issued as before); nothing but a disable stops its refreshes.
+// - A platform session or account the platform signed out is kept in `external_ended` for a while
+//   (02-architecture §12 «退出之后才到的声明»): an assertion of that session, or of that account
+//   issued no later than its end and the clock skew allowed, makes no login and no session. The
+//   login's return and a session from an assertion check it in the transaction that writes, under
+//   the account's advisory lock taken shared (a sign-out takes it alone); an account first seen is
+//   checked before its user is made too, without the lock, so that none is made for nothing.
+// - `POST /oauth/identity/logout` takes the platform's back-channel sign-out (05-surfaces §15
+//   «平台退出登录»): a form with exactly one `logout_token`, verified before the database is
+//   touched. In one transaction, under the account's advisory lock taken alone: its `jti` recorded
+//   (one seen before ends it there, answered 200); the account's row locked when it has a user; the
+//   platform session (`sid`) or the account (`sub` only) recorded as ended; the user's web logins
+//   of that session, or all of them, deleted; and the authorization server's voiding by (user,
+//   sid) or (user, all). An account without a user is recorded and logged, and no user is made.
+//   A token that does not check is 400 `invalid_request`; a failure of the database, 503 with
+//   `Retry-After`, nothing committed.
 // - Every failure answers alike: what failed is not said.
 
 import { createHash, type JsonWebKey, randomBytes, timingSafeEqual } from "node:crypto";
-import { type ReadTx, randomCrockford, type StorageBackend } from "@fluxvita/saveslot-kernel";
+import {
+  type ReadTx,
+  randomCrockford,
+  type StorageBackend,
+  sqlStateOf,
+  type Tx,
+} from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
 import { Counts } from "./expiring.ts";
@@ -38,7 +59,11 @@ import {
   type Assertion,
   type AssertionKeys,
   assertionKeys,
+  LIFETIME_MAX_S,
+  type LogoutToken,
+  SKEW_S,
   verifyAssertion,
+  verifyLogoutToken,
 } from "./external-assertion.ts";
 import {
   type CurrentUser,
@@ -53,17 +78,60 @@ import {
   wideSourceKey,
   writeUserSession,
 } from "./identity.ts";
+import { voidLoginGrants } from "./oauth-store.ts";
 import { type ControlDb, isInstant, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, creatingBusy, ServerTenantError } from "./server-tenant.ts";
 
-/** `control_meta.external_format`: the external login's tables. */
-export const EXTERNAL_FORMAT = 1;
+/**
+ * `control_meta.external_format`: the external login's tables. 2 records the platform sessions and
+ * accounts that have ended (`external_ended`, 02-architecture §12 «退出之后才到的声明»), stores a
+ * `jti` with a prefix of its kind of token, and requires a login's platform session ID.
+ */
+export const EXTERNAL_FORMAT = 2;
+
+/** The oldest external login format this version upgrades. */
+export const OLDEST_EXTERNAL_FORMAT = 1;
+
+/** The `jti` prefixes of the two kinds of token the platform signs, kept apart in `external_jti`. */
+export const ASSERTION_JTI = "a:";
+export const LOGOUT_JTI = "l:";
+
+/** What format 2 makes: the same statements where the tables are made and where they upgrade. */
+const ENDED_TABLE = `CREATE TABLE external_ended (
+  issuer text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('sid', 'sub')),
+  value text NOT NULL,
+  ended_at text NOT NULL,
+  keep_until text NOT NULL,
+  PRIMARY KEY (issuer, kind, value)
+)`;
+const ENDED_INDEX = "CREATE INDEX external_ended_keep_until ON external_ended (keep_until)";
+const SID_REQUIRED = "ALTER TABLE external_logins ALTER COLUMN sid SET NOT NULL";
 
 /** The advisory lock the external login's initializations take turns on. */
 const INIT_LOCK = 0x5ab0e7a1;
 
-/** The steps of the external login's tables' upgrade, in order (02-architecture §8): none yet. */
-export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [];
+/**
+ * The steps of the external login's tables' upgrade, in order (02-architecture §8 «控制面库的升级»).
+ *
+ * 1 → 2, one transaction: `external_ended`; the `jti`s already kept, all of identity assertions,
+ * given that kind's prefix (not deleted: for two minutes they could still be replayed); every web
+ * login deleted, since one from before may lack its platform session ID, which then becomes
+ * required. Whoever was signing in signs in again.
+ */
+export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
+  {
+    from: 1,
+    run: async (tx) => {
+      await tx.query(ENDED_TABLE);
+      await tx.query(ENDED_INDEX);
+      await tx.query("UPDATE external_jti SET jti = $1 || jti", [ASSERTION_JTI]);
+      const logins = await tx.query("DELETE FROM external_logins RETURNING 1");
+      await tx.query(SID_REQUIRED);
+      return { logins_deleted: logins.rows.length };
+    },
+  },
+];
 
 /** The external login's tables as a group of the control database (02-architecture §8). */
 export const EXTERNAL_TABLES: TableFormat = {
@@ -71,7 +139,7 @@ export const EXTERNAL_TABLES: TableFormat = {
   key: "external_format",
   lock: String(INIT_LOCK),
   current: EXTERNAL_FORMAT,
-  oldest: EXTERNAL_FORMAT,
+  oldest: OLDEST_EXTERNAL_FORMAT,
   steps: EXTERNAL_UPGRADE_STEPS,
 };
 
@@ -86,6 +154,13 @@ const NEW_USERS_WINDOW_MS = 60 * 60_000;
 
 /** The path the platform sends a browser back to. */
 export const CALLBACK_PATH = "/oauth/identity/callback";
+/** The path the platform's server posts a sign-out to. */
+export const LOGOUT_PATH = "/oauth/identity/logout";
+/**
+ * How long an ended platform session or account is kept after its end: the longest an assertion
+ * is valid, and the clock skew allowed.
+ */
+export const ENDED_KEPT_MS = (LIFETIME_MAX_S + SKEW_S) * 1000;
 const STATE_COOKIE = "saveslot_identity_state";
 const LOGIN_COOKIE = "saveslot_identity_login";
 
@@ -119,7 +194,10 @@ CREATE TABLE external_jti (
 );
 CREATE INDEX external_logins_expires_at ON external_logins (expires_at);
 CREATE INDEX external_states_expires_at ON external_states (expires_at);
-CREATE INDEX external_jti_expires_at ON external_jti (expires_at);`;
+CREATE INDEX external_jti_expires_at ON external_jti (expires_at);
+${ENDED_TABLE};
+${ENDED_INDEX};
+${SID_REQUIRED};`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
 export type ExternalLoginErrorCode = "external_not_initialized" | "bad_config" | "unknown_user";
@@ -215,6 +293,43 @@ export async function openExternalLogin(
   return ExternalLogins.over(db);
 }
 
+/**
+ * The key of the transaction-level advisory lock of an account of the platform, (issuer, account
+ * ID): the first 8 bytes of a SHA-256 of the two, as a signed bigint. A sign-out takes it alone; the
+ * login's return and a session from an assertion take it shared (02-architecture §12 «锁的次序»).
+ * Two accounts whose keys meet only wait for each other.
+ */
+export function accountLockKey(issuer: string, subject: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([issuer, subject]))
+    .digest()
+    .readBigInt64BE(0)
+    .toString();
+}
+
+/**
+ * Whether the platform has signed out what an assertion came from, by `external_ended`'s records
+ * still kept at `now`: its platform session, or its account at an `iat` (seconds) no later than the
+ * account's end and `SKEW_S`. `iat` is the platform's clock, the skew the same one assertions are
+ * allowed; it covers the two processes' clocks too.
+ */
+async function signedOut(
+  tx: ReadTx,
+  issuer: string,
+  a: { readonly subject: string; readonly sid: string; readonly iat: number },
+  now: number,
+): Promise<boolean> {
+  const r = await tx.query<{ kind: "sid" | "sub"; ended_at: string }>(
+    `SELECT kind, ended_at FROM external_ended
+       WHERE issuer = $1 AND keep_until > $2
+         AND ((kind = 'sid' AND value = $3) OR (kind = 'sub' AND value = $4))`,
+    [issuer, iso(now), a.sid, a.subject],
+  );
+  return r.rows.some(
+    (x) => x.kind === "sid" || a.iat * 1000 <= Date.parse(x.ended_at) + SKEW_S * 1000,
+  );
+}
+
 const hashOf = (v: string): string => createHash("sha256").update(v).digest("hex");
 const iso = (ms: number): string => new Date(ms).toISOString();
 const random = (): string => randomBytes(32).toString("base64url");
@@ -223,10 +338,10 @@ const sameHash = (a: string, b: string): boolean =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** Why an assertion did not make a user: none is told to whoever sent it. */
-type ClaimRefusal = "replayed" | "disabled" | "limited" | "busy";
+type ClaimRefusal = "replayed" | "disabled" | "limited" | "busy" | "signed_out";
 
 export class ExternalIdentity implements IdentityProvider {
-  readonly paths: ReadonlySet<string> = new Set([CALLBACK_PATH]);
+  readonly paths: ReadonlySet<string> = new Set([CALLBACK_PATH, LOGOUT_PATH]);
   readonly #db: ControlDb;
   readonly #config: ExternalLoginConfig;
   readonly #keys: AssertionKeys;
@@ -237,6 +352,7 @@ export class ExternalIdentity implements IdentityProvider {
   readonly #newUsers: Counts;
   readonly #newUsersWide: Counts;
   readonly #makeTenant: (owner: UserId, now: string) => Promise<unknown>;
+  readonly #log: (event: string, fields: Readonly<Record<string, string>>) => void;
 
   constructor(o: {
     readonly logins: ExternalLogins;
@@ -248,6 +364,8 @@ export class ExternalIdentity implements IdentityProvider {
     /** The cells this deployment has. */
     readonly cells: ReadonlySet<string>;
     readonly now?: () => number;
+    /** The service's log: a sign-out of an account it does not know, a sign-out that failed. */
+    readonly log?: (event: string, fields: Readonly<Record<string, string>>) => void;
     /** Tests only: how many sources the count of new users holds at most. */
     readonly countCapForTests?: number;
     /** Tests only: makes a user's tenant in place of `createServerTenant`. */
@@ -262,6 +380,7 @@ export class ExternalIdentity implements IdentityProvider {
     this.#config = o.config;
     this.#keys = assertionKeys(o.config.keys);
     this.#now = o.now ?? Date.now;
+    this.#log = o.log ?? (() => {});
     this.#secure = o.config.audience.startsWith("https://");
     this.#stateCookie = this.#secure ? `__Host-${STATE_COOKIE}` : STATE_COOKIE;
     this.#loginCookie = this.#secure ? `__Host-${LOGIN_COOKIE}` : LOGIN_COOKIE;
@@ -288,8 +407,9 @@ export class ExternalIdentity implements IdentityProvider {
         name: string | null;
         subject: string;
         expires_at: string;
+        sid: string;
       }>(
-        `SELECT l.id, l.user_id, l.name, u.subject, l.expires_at FROM external_logins l
+        `SELECT l.id, l.user_id, l.name, u.subject, l.expires_at, l.sid FROM external_logins l
            JOIN external_users u ON u.user_id = l.user_id
            WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND u.state = 'active'`,
         [hashOf(cookie), iso(this.#now())],
@@ -302,6 +422,7 @@ export class ExternalIdentity implements IdentityProvider {
       session: row.id,
       name: row.name ?? row.subject,
       expiresAt: row.expires_at,
+      sid: row.sid,
     };
   }
 
@@ -330,9 +451,88 @@ export class ExternalIdentity implements IdentityProvider {
   }
 
   async handle(req: IdentityRequest): Promise<IdentityResponse | undefined> {
+    if (req.path === LOGOUT_PATH) {
+      if (req.method !== "POST")
+        return { kind: "status", status: 405, headers: [["allow", "POST"]] };
+      return this.#logout(req);
+    }
     if (req.path !== CALLBACK_PATH) return undefined;
     if (req.method !== "GET") return this.#failed(405);
     return this.#callback(req);
+  }
+
+  /** The platform's sign-out: see the head of this file. */
+  async #logout(req: IdentityRequest): Promise<IdentityResponse> {
+    const invalid: IdentityResponse = {
+      kind: "status",
+      status: 400,
+      json: { error: "invalid_request" },
+    };
+    const token = req.form?.get("logout_token");
+    if (token === undefined || token === "" || req.formRepeated?.has("logout_token")) {
+      return invalid;
+    }
+    const now = this.#now();
+    const t = verifyLogoutToken(token, {
+      keys: this.#keys,
+      issuer: this.#config.issuer,
+      audience: this.#config.audience,
+      now,
+    });
+    if ("refused" in t) return invalid;
+    let done: "seen" | "unknown" | "ended";
+    try {
+      done = await this.#db.write((tx) => this.#signOut(tx, t, now));
+    } catch (e) {
+      // Nothing committed: the platform sends it again, signed anew.
+      const sqlState = sqlStateOf(e);
+      this.#log("external_logout_failed", {
+        error: (e as Error).name,
+        ...(sqlState === undefined ? {} : { sql_state: sqlState }),
+      });
+      return { kind: "status", status: 503, headers: [["retry-after", "1"]] };
+    }
+    if (done === "unknown") {
+      this.#log("external_logout_unknown_account", { issuer: this.#config.issuer });
+    }
+    return { kind: "status", status: 200 };
+  }
+
+  /** One sign-out, in the transaction given (02-architecture §12 «退出登录»). */
+  async #signOut(tx: Tx, t: LogoutToken, now: number): Promise<"seen" | "unknown" | "ended"> {
+    const issuer = this.#config.issuer;
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [accountLockKey(issuer, t.subject)]);
+    const u = await tx.query<{ user_id: string }>(
+      "SELECT user_id FROM external_users WHERE issuer = $1 AND subject = $2 FOR UPDATE",
+      [issuer, t.subject],
+    );
+    const user = u.rows[0]?.user_id as UserId | undefined;
+    await tx.query("DELETE FROM external_jti WHERE expires_at <= $1", [iso(now)]);
+    const fresh = await tx.query(
+      `INSERT INTO external_jti (issuer, jti, expires_at) VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING RETURNING 1`,
+      [issuer, LOGOUT_JTI + t.jti, iso(t.exp * 1000)],
+    );
+    if (fresh.rows.length === 0) return "seen";
+    // Kept from now: an end and its keeping only move later.
+    await tx.query("DELETE FROM external_ended WHERE keep_until <= $1", [iso(now)]);
+    const [kind, value] = t.sid === undefined ? ["sub", t.subject] : ["sid", t.sid];
+    await tx.query(
+      `INSERT INTO external_ended (issuer, kind, value, ended_at, keep_until)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (issuer, kind, value) DO UPDATE SET
+           ended_at = GREATEST(external_ended.ended_at, EXCLUDED.ended_at),
+           keep_until = GREATEST(external_ended.keep_until, EXCLUDED.keep_until)`,
+      [issuer, kind, value, iso(now), iso(now + ENDED_KEPT_MS)],
+    );
+    if (user === undefined) return "unknown";
+    if (t.sid === undefined) {
+      await tx.query("DELETE FROM external_logins WHERE user_id = $1", [user]);
+    } else {
+      await tx.query("DELETE FROM external_logins WHERE user_id = $1 AND sid = $2", [user, t.sid]);
+    }
+    await voidLoginGrants(tx, user, t.sid === undefined ? { all: true } : { sid: t.sid }, iso(now));
+    return "ended";
   }
 
   /**
@@ -355,7 +555,8 @@ export class ExternalIdentity implements IdentityProvider {
   /**
    * A user session from a login (`currentUser`'s `session`), or from an assertion `acceptAssertion`
    * has just taken: the account's row locked, then the login's; none for an account not active or
-   * from a login that has expired.
+   * from a login that has expired. From an assertion, the account's advisory lock is taken shared
+   * first, and an assertion whose platform session or account was signed out since makes none.
    */
   async issueUserSession(
     user: UserId,
@@ -368,6 +569,19 @@ export class ExternalIdentity implements IdentityProvider {
     }
     return this.#db.write(async (tx) => {
       const ended = new UserSessionError("login_ended", "the login has ended");
+      let subject: string | undefined;
+      if ("assertion" in from) {
+        // An account's ID never changes for its user: read before its lock, which comes first.
+        const m = await tx.query<{ subject: string }>(
+          "SELECT subject FROM external_users WHERE user_id = $1 AND issuer = $2",
+          [user, this.#config.issuer],
+        );
+        subject = m.rows[0]?.subject;
+        if (subject === undefined) throw ended;
+        await tx.query("SELECT pg_advisory_xact_lock_shared($1)", [
+          accountLockKey(this.#config.issuer, subject),
+        ]);
+      }
       const u = await tx.query<{ state: string }>(
         "SELECT state FROM external_users WHERE user_id = $1 FOR SHARE",
         [user],
@@ -385,6 +599,18 @@ export class ExternalIdentity implements IdentityProvider {
         );
         if (l.rows.length === 0) throw ended;
       }
+      if (
+        "assertion" in from &&
+        subject !== undefined &&
+        (await signedOut(
+          tx,
+          this.#config.issuer,
+          { subject, ...from.assertion },
+          Date.parse(o.now),
+        ))
+      ) {
+        throw ended;
+      }
       return writeUserSession(tx, user, {
         expiresAt: o.expiresAt,
         ...(o.grant === undefined ? {} : { grant: o.grant }),
@@ -395,7 +621,7 @@ export class ExternalIdentity implements IdentityProvider {
   async acceptAssertion(
     assertion: string,
     remote: string,
-  ): Promise<{ user: UserId; session: string } | undefined> {
+  ): Promise<{ user: UserId; session: string; sid: string; iat: number } | undefined> {
     const a = verifyAssertion(assertion, this.#verifying("session"));
     if ("refused" in a) return undefined;
     const claimed = await this.#claim(a, remote);
@@ -404,7 +630,7 @@ export class ExternalIdentity implements IdentityProvider {
       throw new ServerTenantError("busy", "the account's tenant waited too long to be created");
     }
     if (typeof claimed === "string") return undefined;
-    return { user: claimed.user, session: random() };
+    return { user: claimed.user, session: random(), sid: a.sid, iat: a.iat };
   }
 
   async #callback(req: IdentityRequest): Promise<IdentityResponse> {
@@ -435,21 +661,26 @@ export class ExternalIdentity implements IdentityProvider {
     if (claimed === "busy") return this.#failed(503, [["retry-after", "1"]]);
     if (typeof claimed === "string") return this.#failed(400);
     const cookie = random();
-    await this.#db.write(async (tx) => {
+    const issuer = this.#config.issuer;
+    const written = await this.#db.write(async (tx) => {
+      // The order a session's issuing keeps: the account's advisory lock, then its row.
+      await tx.query("SELECT pg_advisory_xact_lock_shared($1)", [
+        accountLockKey(issuer, a.subject),
+      ]);
+      const u = await tx.query(
+        "SELECT 1 FROM external_users WHERE user_id = $1 AND state = 'active' FOR SHARE",
+        [claimed.user],
+      );
+      if (u.rows.length === 0 || (await signedOut(tx, issuer, a, now))) return false;
       await tx.query("DELETE FROM external_logins WHERE expires_at <= $1", [iso(now)]);
       await tx.query(
         `INSERT INTO external_logins (id, cookie_hash, user_id, sid, name, expires_at)
            VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          random(),
-          hashOf(cookie),
-          claimed.user,
-          a.sid ?? null,
-          a.name ?? null,
-          iso(now + LOGIN_MS),
-        ],
+        [random(), hashOf(cookie), claimed.user, a.sid, a.name ?? null, iso(now + LOGIN_MS)],
       );
+      return true;
     });
+    if (!written) return this.#failed(400);
     return {
       kind: "redirect",
       location: to,
@@ -483,7 +714,7 @@ export class ExternalIdentity implements IdentityProvider {
       const r = await tx.query(
         `INSERT INTO external_jti (issuer, jti, expires_at) VALUES ($1, $2, $3)
            ON CONFLICT DO NOTHING RETURNING 1`,
-        [issuer, a.jti, iso(a.exp * 1000)],
+        [issuer, ASSERTION_JTI + a.jti, iso(a.exp * 1000)],
       );
       return r.rows.length === 1;
     });
@@ -491,6 +722,9 @@ export class ExternalIdentity implements IdentityProvider {
 
     let row = await this.#mapping(a.subject);
     if (row === undefined) {
+      // Not made for an assertion its platform signed out already; the check that counts is the
+      // one under the lock, where a login or a session is written.
+      if (await this.#db.read((tx) => signedOut(tx, issuer, a, now))) return "signed_out";
       // Counted before the user is made, so assertions sent at once see each other's; taken back
       // when another assertion of the account made it first. A full table refuses a new source.
       // An IPv6 source's /48 is checked, and counted, before its /64.

@@ -287,6 +287,7 @@ export async function handleDeviceVerify(
       approved: decision[0] === "approve",
       user: who.user,
       login: who.session,
+      ...(who.sid === undefined ? {} : { loginSid: who.sid }),
       tenant: tenant.id,
       now,
     }));

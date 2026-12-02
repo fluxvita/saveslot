@@ -11,7 +11,7 @@ import { createOpsContext, createTenant, type TenantStore } from "@fluxvita/save
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
-import { TableFormatError } from "./control-tables.ts";
+import { TableFormatError, upgradeTables } from "./control-tables.ts";
 import { sessionsFrom } from "./oauth.fixture.ts";
 import { checkAudience } from "./oauth-audience.ts";
 import { CLI_CLIENT, ClientError, type FetchedDocument, type OAuthClient } from "./oauth-client.ts";
@@ -33,8 +33,11 @@ import {
   EXPIRED_CREDENTIAL_KEPT_SECONDS,
   initOAuthTables,
   OAUTH_FORMAT,
+  OAUTH_TABLES,
   OAuthStore,
   openOAuthStore,
+  SESSION_GRANT_KEPT_SECONDS,
+  voidLoginGrants,
 } from "./oauth-store.ts";
 import {
   ControlPlaneError,
@@ -298,7 +301,7 @@ describe("tables", () => {
   it.each([1, 2])(
     "a database of an earlier format (%i: before refresh tokens, before device codes): refused, not upgraded",
     async (earlier) => {
-      expect(OAUTH_FORMAT).toBe(3);
+      expect(OAUTH_FORMAT).toBe(4);
       await control.write((tx) =>
         tx.query("UPDATE control_meta SET value = $1 WHERE key = 'oauth_format'", [
           String(earlier),
@@ -1017,6 +1020,69 @@ describe("form tokens", () => {
   );
 
   it(
+    "sweep deletes a user session grant a day old with no credential and no refresh token, voided or not",
+    async () => {
+      const day = SESSION_GRANT_KEPT_SECONDS;
+      const grant = (id: string, kind: "session" | "connection", createdAt = NOW, voided = false) =>
+        store().putGrant({
+          id,
+          kind,
+          ...(kind === "session" ? { principal: USER } : {}),
+          tenant: TENANT,
+          clientId: "saveslot-cli",
+          resource: EXT,
+          createdAt,
+          ...(voided ? { voidedAt: later(5) } : {}),
+          login: "L-swept",
+        });
+      await grant("sw-bare", "session");
+      await grant("sw-voided", "session", NOW, true);
+      await grant("sw-credential", "session");
+      await grant("sw-refresh", "session");
+      await grant("sw-young", "session", later(10));
+      await grant("sw-connection", "connection");
+      await cp().putCredential({
+        hash: "f".repeat(64),
+        kind: "session",
+        principal: USER,
+        tenant: TENANT,
+        expiresAt: later(day * 10),
+        grant: "sw-credential",
+      });
+      await control.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at)
+             VALUES ('r-swept', 'sw-refresh', $1, $2)`,
+          [NOW, later(day * 10)],
+        ),
+      );
+      const left = async () =>
+        (
+          await control.read((tx) =>
+            tx.query<{ id: string }>(
+              "SELECT id FROM oauth_grants WHERE id LIKE 'sw-%' ORDER BY id",
+            ),
+          )
+        ).rows.map((r) => r.id);
+      const all = [
+        "sw-bare",
+        "sw-connection",
+        "sw-credential",
+        "sw-refresh",
+        "sw-voided",
+        "sw-young",
+      ];
+      await store().sweep(later(day - 1));
+      expect(await left()).toEqual(all);
+      await store().sweep(later(day));
+      expect(await left()).toEqual(["sw-connection", "sw-credential", "sw-refresh", "sw-young"]);
+      await store().sweep(later(day + 10));
+      expect(await left()).toEqual(["sw-connection", "sw-credential", "sw-refresh"]);
+    },
+    T,
+  );
+
+  it(
     "sweep deletes a credential of a grant a day after it expired; static tokens and grant-less sessions stay",
     async () => {
       const put = (hash: string, o: { expiresAt?: string; grant?: string; session?: boolean }) =>
@@ -1166,6 +1232,473 @@ describe("writes refused with the control plane's codes", () => {
       expect(await codeOf(store().putGrant({ ...grant, id: "g-2", tenant: other }))).toBe(
         "unknown_tenant",
       );
+    },
+    T,
+  );
+});
+
+// Where a grant came from (02-architecture §5 `oauth_grants`): copied from its code when it is made.
+describe("where a grant came from", () => {
+  it(
+    "a connection's grant: its code's login and platform session",
+    async () => {
+      logins.set(LOGIN, USER);
+      const c = await code({ loginSid: "sid-from-the-platform" });
+      await redeemCode(deps(), form(c), later(5));
+      expect(await store().grantOfCode(tokenHash(c))).toMatchObject({
+        kind: "connection",
+        login: LOGIN,
+        loginSid: "sid-from-the-platform",
+      });
+    },
+    T,
+  );
+
+  it(
+    "a code with no platform session (the local accounts): its grant has the login only",
+    async () => {
+      logins.set(LOGIN, USER);
+      const c = await code();
+      await redeemCode(deps(), form(c), later(5));
+      const g = await store().grantOfCode(tokenHash(c));
+      expect(g?.login).toBe(LOGIN);
+      expect(g).not.toHaveProperty("loginSid");
+    },
+    T,
+  );
+
+  it(
+    "a user session grant with no source is refused by the control database",
+    async () => {
+      await expect(
+        store().putGrant({
+          id: "g-without-a-source",
+          kind: "session",
+          principal: USER,
+          tenant: TENANT,
+          clientId: "saveslot-cli",
+          resource: EXT,
+          createdAt: NOW,
+        }),
+      ).rejects.toThrow();
+      // A connection's grant needs none.
+      await store().putGrant({
+        id: "g-of-a-connection",
+        kind: "connection",
+        tenant: TENANT,
+        clientId: ID,
+        resource: EXT,
+        createdAt: NOW,
+      });
+    },
+    T,
+  );
+});
+
+// What a sign-out voids (02-architecture «退出登录»): by (user, platform session), (user, web login)
+// or (user, all), the codes and device codes not yet redeemed are deleted and the user session
+// grants voided with their credentials and refresh tokens; a connection's grant, and anything of
+// another user's or another login's, stay.
+describe("voiding what a login issued", () => {
+  const OTHER = `u_${"2".repeat(26)}` as const;
+  /** Two logins of USER's (A under platform session S1, B under S2), and one of OTHER's under A, S1. */
+  async function world(k: string): Promise<void> {
+    await control.write(async (tx) => {
+      const codes: [string, string, string, string][] = [
+        [`c-a-${k}`, USER, `A-${k}`, `S1-${k}`],
+        [`c-b-${k}`, USER, `B-${k}`, `S2-${k}`],
+        [`c-o-${k}`, OTHER, `A-${k}`, `S1-${k}`],
+      ];
+      for (const [hash, user, login, sid] of codes) {
+        await tx.query(
+          `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
+               login, login_sid, tenant, scopes, expires_at)
+             VALUES ($1, $2, 'https://client.example/callback', $3, $4, $5, $6, $7, $8,
+               'saveslot.read', $9)`,
+          [hash, ID, CHALLENGE, EXT, user, login, sid, TENANT, later(60)],
+        );
+      }
+      const devices: [string, string | null, string | null, string | null, string][] = [
+        [`d-a-${k}`, USER, `A-${k}`, `S1-${k}`, "approved"],
+        [`d-b-${k}`, USER, `B-${k}`, `S2-${k}`, "approved"],
+        [`d-p-${k}`, null, null, null, "pending"],
+      ];
+      for (const [hash, user, login, sid, state] of devices) {
+        await tx.query(
+          `INSERT INTO oauth_device_codes (device_hash, user_code, client_id, resource, state,
+               user_id, login, login_sid, tenant, expires_at, interval_s)
+             VALUES ($1, $1, 'saveslot-cli', $2, $3, $4, $5, $6, $7, $8, 5)`,
+          [hash, EXT, state, user, login, sid, user === null ? null : TENANT, later(60)],
+        );
+      }
+      const grants: [string, string, string, string, string][] = [
+        [`g-a-${k}`, "session", USER, `A-${k}`, `S1-${k}`],
+        [`g-b-${k}`, "session", USER, `B-${k}`, `S2-${k}`],
+        [`g-o-${k}`, "session", OTHER, `A-${k}`, `S1-${k}`],
+        [`g-c-${k}`, "connection", `c_${k}`, `A-${k}`, `S1-${k}`],
+      ];
+      for (const [id, kind, principal, login, sid] of grants) {
+        await tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login, login_sid)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [id, kind, principal, TENANT, ID, EXT, NOW, login, sid],
+        );
+        await tx.query(
+          `INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+          [`h-${id}`, kind, principal, TENANT, later(3600), id],
+        );
+        await tx.query(
+          `INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at)
+             VALUES ($1, $2, $3, $4)`,
+          [`r-${id}`, id, NOW, later(86_400)],
+        );
+      }
+    });
+  }
+
+  /** What is left of the world `k`: codes, device codes, grants not voided, credentials, refresh tokens. */
+  async function left(k: string): Promise<Record<string, string[]>> {
+    const of = async (sql: string) =>
+      (await control.read((tx) => tx.query<{ v: string }>(sql, [`%-${k}`]))).rows
+        .map((r) => r.v)
+        .sort();
+    return {
+      codes: await of("SELECT hash AS v FROM oauth_codes WHERE hash LIKE $1"),
+      devices: await of(
+        "SELECT device_hash AS v FROM oauth_device_codes WHERE device_hash LIKE $1",
+      ),
+      grants: await of("SELECT id AS v FROM oauth_grants WHERE id LIKE $1 AND voided_at IS NULL"),
+      credentials: await of("SELECT grant_id AS v FROM credentials WHERE grant_id LIKE $1"),
+      refresh: await of("SELECT grant_id AS v FROM oauth_refresh_tokens WHERE grant_id LIKE $1"),
+    };
+  }
+
+  it(
+    "by (user, web login): that login's codes and session grants; not another login's, not a connection's",
+    async () => {
+      await world("l");
+      const got = await control.write((tx) =>
+        voidLoginGrants(tx, USER, { login: "A-l" }, later(1)),
+      );
+      expect(got).toEqual({ grants: 1, credentials: 1 });
+      const kept = ["g-b-l", "g-c-l", "g-o-l"];
+      expect(await left("l")).toEqual({
+        codes: ["c-b-l", "c-o-l"],
+        devices: ["d-b-l", "d-p-l"],
+        grants: kept,
+        credentials: kept,
+        refresh: kept,
+      });
+      const voided = await store().grant("g-a-l");
+      expect(voided?.voidedAt).toBe(later(1));
+    },
+    T,
+  );
+
+  it(
+    "by (user, platform session): that session's",
+    async () => {
+      await world("s");
+      const got = await control.write((tx) => voidLoginGrants(tx, USER, { sid: "S2-s" }, later(1)));
+      expect(got).toEqual({ grants: 1, credentials: 1 });
+      const kept = ["g-a-s", "g-c-s", "g-o-s"];
+      expect(await left("s")).toEqual({
+        codes: ["c-a-s", "c-o-s"],
+        devices: ["d-a-s", "d-p-s"],
+        grants: kept,
+        credentials: kept,
+        refresh: kept,
+      });
+    },
+    T,
+  );
+
+  it(
+    "by (user, all): every login's of the user's, and nothing of another user's",
+    async () => {
+      await world("u");
+      const got = await control.write((tx) => voidLoginGrants(tx, USER, { all: true }, later(1)));
+      expect(got).toEqual({ grants: 2, credentials: 2 });
+      const kept = ["g-c-u", "g-o-u"];
+      expect(await left("u")).toEqual({
+        codes: ["c-o-u"],
+        devices: ["d-p-u"],
+        grants: kept,
+        credentials: kept,
+        refresh: kept,
+      });
+      // Again: nothing more to void.
+      expect(
+        await control.write((tx) => voidLoginGrants(tx, USER, { all: true }, later(2))),
+      ).toEqual({ grants: 0, credentials: 0 });
+    },
+    T,
+  );
+});
+
+// A code taken on a second connection while a sign-out voids its login, the take's transaction held
+// open with the code deleted and its grant inserted (as `takeCodeForGrant` does): the sign-out's
+// deletion of the code waits for it, and its voiding, which comes after, then finds the new grant.
+// Voiding first and deleting after would miss it. PGlite has one connection to a database.
+describe.runIf(TEST_BACKEND === "postgres")("a code taken while its login signs out", () => {
+  it(
+    "the grant the code was taken for is voided",
+    async () => {
+      await control.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
+               login, tenant, scopes, expires_at)
+             VALUES ('c-raced', $1, 'https://client.example/callback', $2, $3, $4, 'L-raced', $5,
+               'saveslot.read', $6)`,
+          [ID, CHALLENGE, EXT, USER, TENANT, later(60)],
+        ),
+      );
+      const second = await secondConnection(join(root, "control"));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let took!: () => void;
+      const taken = new Promise<void>((resolve) => {
+        took = resolve;
+      });
+      try {
+        const taking = second.write(async (tx) => {
+          await tx.query("DELETE FROM oauth_codes WHERE hash = 'c-raced'");
+          await tx.query(
+            `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+                 code_hash, login)
+               VALUES ('g-raced', 'session', $1, $2, 'saveslot-cli', $3, $4, 'c-raced', 'L-raced')`,
+            [USER, TENANT, EXT, NOW],
+          );
+          took();
+          await held;
+        });
+        await taken;
+        const voiding = control.write((tx) =>
+          voidLoginGrants(tx, USER, { login: "L-raced" }, later(1)),
+        );
+        const first = await Promise.race([
+          voiding.then(() => "voided"),
+          new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+        ]);
+        release();
+        await taking;
+        expect({ first, got: await voiding }).toEqual({
+          first: "waiting",
+          got: { grants: 1, credentials: 0 },
+        });
+        expect((await store().grant("g-raced"))?.voidedAt).toBe(later(1));
+      } finally {
+        release();
+        await second.close();
+      }
+    },
+    T,
+  );
+});
+
+// The sweep against a voiding on a second connection, the voiding held between marking its grant
+// and deleting the grant's credentials (02-architecture §12 «锁的次序»): the sweep locks the grants
+// it is to delete before their credentials, the order a voiding keeps, so the two do not deadlock.
+// PGlite has one connection to a database.
+describe.runIf(TEST_BACKEND === "postgres")("the sweep while a grant is voided", () => {
+  it(
+    "waits for the voiding and then deletes the grant: no deadlock",
+    async () => {
+      const day = SESSION_GRANT_KEPT_SECONDS;
+      const grant = "g-swept-under-a-voiding";
+      await store().putGrant({
+        id: grant,
+        kind: "session",
+        principal: USER,
+        tenant: TENANT,
+        clientId: "saveslot-cli",
+        resource: EXT,
+        createdAt: NOW,
+        login: "L-swept-under-a-voiding",
+      });
+      // Expired more than a day before the sweep: the sweep deletes it, and then the grant.
+      await cp().putCredential({
+        hash: "9".repeat(64),
+        kind: "session",
+        principal: USER,
+        tenant: TENANT,
+        expiresAt: later(1),
+        grant,
+      });
+      const second = await secondConnection(join(root, "control"));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let marked!: () => void;
+      const there = new Promise<void>((resolve) => {
+        marked = resolve;
+      });
+      try {
+        const voiding = second.write(async (tx) => {
+          await tx.query("UPDATE oauth_grants SET voided_at = $2 WHERE id = $1", [grant, NOW]);
+          marked();
+          await held;
+          await tx.query("DELETE FROM credentials WHERE grant_id = $1", [grant]);
+        });
+        await there;
+        const sweeping = store().sweep(later(day * 3));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        release();
+        const [v, s] = await Promise.allSettled([voiding, sweeping]);
+        expect([v.status, s.status]).toEqual(["fulfilled", "fulfilled"]);
+        expect(await store().grant(grant)).toBeUndefined();
+      } finally {
+        release();
+        await second.close();
+      }
+    },
+    T,
+  );
+});
+
+// A credential of a grant written while a second connection voids that grant, the voiding's
+// transaction held open (02-architecture «写凭证时核授权»): the write waits for it and then sees the
+// grant void, so no credential outlives its grant. PGlite has one connection to a database.
+describe.runIf(TEST_BACKEND === "postgres")(
+  "a credential written while its grant is voided",
+  () => {
+    it(
+      "waits for the voiding, and is then not written",
+      async () => {
+        const grant = "g-voided-under-a-write";
+        await store().putGrant({
+          id: grant,
+          kind: "connection",
+          tenant: TENANT,
+          clientId: ID,
+          resource: EXT,
+          createdAt: NOW,
+        });
+        const second = await secondConnection(join(root, "control"));
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let voided!: () => void;
+        const begun = new Promise<void>((resolve) => {
+          voided = resolve;
+        });
+        try {
+          const voiding = second.write(async (tx) => {
+            await tx.query("UPDATE oauth_grants SET voided_at = $2 WHERE id = $1", [grant, NOW]);
+            await tx.query("DELETE FROM credentials WHERE grant_id = $1", [grant]);
+            voided();
+            await held;
+          });
+          await begun;
+          const writing = store().putGrantCredential({
+            hash: tokenHash("slc_written-under-a-voiding"),
+            kind: "connection",
+            principal: USER,
+            tenant: TENANT,
+            grant,
+          });
+          const first = await Promise.race([
+            writing.then(() => "written"),
+            new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+          ]);
+          release();
+          await voiding;
+          expect({ first, written: await writing }).toEqual({ first: "waiting", written: false });
+          const left = await control.read((tx) =>
+            tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [grant]),
+          );
+          expect(left.rows).toEqual([]);
+        } finally {
+          release();
+          await second.close();
+        }
+      },
+      T,
+    );
+  },
+);
+
+// The upgrade from format 3 (02-architecture §8 «控制面库的升级»): every user session grant voided
+// with its tokens, a connection's kept, the codes in flight cleared, all counted.
+describe("the OAuth tables upgraded from format 3", () => {
+  it(
+    "voids the user session grants and their tokens, keeps a connection's, clears the codes; counted",
+    async () => {
+      const db = await testBackend().open(
+        { kind: "pglite", dir: join(root, "upgrade-from-3") },
+        { create: true },
+      );
+      try {
+        await initControlPlane(db);
+        await initOAuthTables(db);
+        // As format 3 left them: no source columns, indexes or constraint.
+        await db.write((tx) =>
+          tx.exec(`ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
+            DROP INDEX oauth_grants_login; DROP INDEX oauth_grants_login_sid;
+            ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid;
+            ALTER TABLE oauth_codes DROP COLUMN login_sid;
+            ALTER TABLE oauth_device_codes DROP COLUMN login_sid;
+            UPDATE control_meta SET value = '3' WHERE key = 'oauth_format';
+            INSERT INTO tenants (id, owner, cell, database, state)
+              VALUES ('${TENANT}', '${USER}', 'c1', 'd1', 'active');
+            INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at)
+              VALUES ('g-cli', 'session', '${USER}', '${TENANT}', 'saveslot-cli', '${EXT}', '${NOW}'),
+                     ('g-conn', 'connection', 'ci_1', '${TENANT}', '${ID}', '${EXT}', '${NOW}');
+            INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at)
+              VALUES ('r-cli', 'g-cli', '${NOW}', '${later(60)}'),
+                     ('r-conn', 'g-conn', '${NOW}', '${later(60)}');
+            INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
+              VALUES ('a-cli', 'session', '${USER}', '${TENANT}', '${later(60)}', 'g-cli'),
+                     ('a-static', 'session', '${USER}', '${TENANT}', NULL, NULL),
+                     ('a-conn', 'connection', 'ci_1', '${TENANT}', '${later(60)}', 'g-conn');
+            INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource,
+                user_id, login, tenant, scopes, expires_at)
+              VALUES ('c-1', '${ID}', 'https://client.example/callback', 'x', '${EXT}', '${USER}',
+                'l-1', '${TENANT}', '[]', '${later(60)}');
+            INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ('f-1', 'l-1 q', '${later(60)}');
+            INSERT INTO oauth_device_codes (device_hash, user_code, client_id, resource, state,
+                user_id, login, tenant, expires_at, interval_s)
+              VALUES ('d-1', 'BCDFGHJK', 'saveslot-cli', '${EXT}', 'approved', '${USER}', 'l-1',
+                '${TENANT}', '${later(60)}', 5);`),
+        );
+        const told: unknown[] = [];
+        await upgradeTables(db, [OAUTH_TABLES], { now: later(120), onEvent: (e) => told.push(e) });
+        expect(told).toContainEqual({
+          event: "control_upgrade_step",
+          tables: "oauth",
+          step: "3->4",
+          counts: {
+            grants_voided: 1,
+            refresh_tokens_deleted: 1,
+            credentials_deleted: 2,
+            codes_cleared: 1,
+            device_codes_cleared: 1,
+            form_tokens_cleared: 1,
+          },
+        });
+        const rows = async (sql: string) =>
+          (await db.read((tx) => tx.query<Record<string, unknown>>(sql))).rows;
+        expect(await rows("SELECT id, voided_at FROM oauth_grants ORDER BY id")).toEqual([
+          { id: "g-cli", voided_at: later(120) },
+          { id: "g-conn", voided_at: null },
+        ]);
+        expect(await rows("SELECT hash FROM oauth_refresh_tokens")).toEqual([{ hash: "r-conn" }]);
+        expect(await rows("SELECT hash FROM credentials")).toEqual([{ hash: "a-conn" }]);
+        expect(await rows("SELECT hash FROM oauth_codes")).toEqual([]);
+        expect(await rows("SELECT hash FROM web_forms")).toEqual([]);
+        expect(await rows("SELECT device_hash FROM oauth_device_codes")).toEqual([]);
+        expect(await rows("SELECT value FROM control_meta WHERE key = 'oauth_format'")).toEqual([
+          { value: String(OAUTH_FORMAT) },
+        ]);
+      } finally {
+        await db.close();
+      }
     },
     T,
   );
