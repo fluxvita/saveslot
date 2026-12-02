@@ -709,7 +709,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
             intent: "update",
             table: "budget",
             entity: e,
-            ver: read.rows[0].ver,
+            ver: (read.rows[0] as Any).ver,
             set: { amount: "4000" },
             valid_from: "2026-12-05",
             valid_to: "2026-12-10",
@@ -788,7 +788,15 @@ describe("a write with a ver read before a deletion that changed the row: refuse
         [null, `v${made.self}.0`],
       ]);
       const again = await w(
-        [{ intent: "update", table: "meals", row, ver: read.rows[0].ver, set: { note: "rice" } }],
+        [
+          {
+            intent: "update",
+            table: "meals",
+            row,
+            ver: (read.rows[0] as Any).ver,
+            set: { note: "rice" },
+          },
+        ],
         "it was rice",
       );
       expect(again.ops[0].fields.note.result).toBe("applied");
@@ -849,7 +857,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
               intent: "update",
               table: "lunches",
               row,
-              ver: between.rows[0].ver,
+              ver: (between.rows[0] as Any).ver,
               set: { amount: "40" },
             },
           ],
@@ -875,7 +883,15 @@ describe("a write with a ver read before a deletion that changed the row: refuse
       await deleteSource("lunches", row, "no, lunch was 35");
       const read = await query(s.store, ctx(), { table: "lunches" });
       const r = await w(
-        [{ intent: "update", table: "lunches", row, ver: read.rows[0].ver, set: { amount: "40" } }],
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: (read.rows[0] as Any).ver,
+            set: { amount: "40" },
+          },
+        ],
         "lunch was 40",
       );
       expect(r.ops[0].fields.amount.result).toBe("applied");
@@ -937,7 +953,7 @@ describe("a deletion that only closes a state entity's cells: its ver is the del
         as_of: made.self,
         valid_at: "2026-10-05",
       });
-      expect(asOf.rows.map((x: Any) => x.ver)).toEqual([`h${made.self}.0`]);
+      expect((asOf as Any).rows.map((x: Any) => x.ver)).toEqual([`h${made.self}.0`]);
       // The deletion's version is the entity's: a write carrying it is judged, not refused.
       const r = await w(
         [

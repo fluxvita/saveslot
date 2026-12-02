@@ -1,0 +1,52 @@
+// Which operations are a row's or entity's versions (01-objects «版本标记 `ver`»; 04-contract §2
+// `ver`), as SQL on its version table. One definition, used by every read that gives a `ver` and
+// by the write path's checks of one, so they never differ.
+//
+// A version is an operation that changed the row or entity (not a schema switch's backfill):
+// - one that opened a cell (its `rec_from`), but for a cell whose intent is `schema_switch`;
+// - a deletion confirmation or a cancellation that closed a cell (its `rec_to`): it changed the
+//   row or entity (03-deletion «重放规则», the `ver` row) even when it opened no cell, as when it
+//   deletes the only write of one stretch of a state entity.
+// Another operation that only closes cells gives no version: on an event or timeless table, an
+// undo of a revoke after which the row is neither present nor revoked takes it out of the version
+// table, and its `ver` stays the revoke's (04-contract §2 `ver`).
+
+/** Whether the cell `v` was closed by a deletion confirmation or a cancellation. */
+const closedByDeletion = (v: string): string =>
+  `(${v}.rec_to IS NOT NULL AND EXISTS (SELECT 1 FROM events d WHERE d.seq = ${v}.rec_to
+     AND d.type IN ('deletion.confirmed', 'deletion.cancelled')))`;
+
+/**
+ * SQL fragments for the versions of the cells of alias `v`, up to operation `upTo` (an SQL
+ * expression; every operation when absent):
+ * - `where`: the cell gives a version up to `upTo`;
+ * - `op`: the version it gives (the later of the two when it gives both); NULL when it gives none.
+ * `max(op)` over a row's cells filtered by `where` is its `ver`'s operation.
+ */
+export function versionOps(v: string, upTo?: string): { where: string; op: string } {
+  const { opened: o, closed: c } = versionOpsApart(v, upTo);
+  const opened = o.where;
+  const closed = c.where;
+  return {
+    where: `(${opened} OR ${closed})`,
+    op: `GREATEST(CASE WHEN ${opened} THEN ${v}.rec_from END, CASE WHEN ${closed} THEN ${v}.rec_to END)`,
+  };
+}
+
+/**
+ * The two kinds apart, for the set of a row's versions: `opened.where` selects the cells whose
+ * `rec_from` is a version, `closed.where` those whose `rec_to` is one (up to `upTo`, as above).
+ */
+export function versionOpsApart(
+  v: string,
+  upTo?: string,
+): { opened: { where: string }; closed: { where: string } } {
+  return {
+    opened: {
+      where: `(${v}.intent <> 'schema_switch'${upTo === undefined ? "" : ` AND ${v}.rec_from <= ${upTo}`})`,
+    },
+    closed: {
+      where: `(${closedByDeletion(v)}${upTo === undefined ? "" : ` AND ${v}.rec_to <= ${upTo}`})`,
+    },
+  };
+}
