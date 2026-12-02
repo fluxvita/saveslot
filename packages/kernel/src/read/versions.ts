@@ -24,6 +24,7 @@ import { segmentsOf as segmentsFrom } from "../delta/index.ts";
 import { compare, rationalOf } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import type { Condition, Literal, QueryPlan } from "./params.ts";
 import {
   correctSpansOf,
@@ -35,7 +36,6 @@ import {
   type SelectedRow,
   selectOf,
 } from "./select.ts";
-import { versionOps } from "../store/version-ops.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 const VER_AT = versionOps("v", "$2");

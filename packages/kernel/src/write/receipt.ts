@@ -70,6 +70,7 @@ function valueIn(v: FieldValue): ValueOut {
 
 import { slotVersions } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { namedAsWritten } from "./named-as-written.ts";
@@ -77,7 +78,6 @@ import { tableShape } from "./plan.ts";
 import { eventsAt, rowEvents } from "./reads.ts";
 import { decodeRecords, type StoredEvent } from "./record.ts";
 import { recordsInShape } from "./switched.ts";
-import { versionOps } from "../store/version-ops.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 const VER_AT = versionOps("v", "$2");

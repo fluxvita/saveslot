@@ -17,11 +17,11 @@ import { actorsNow } from "../pending/index.ts";
 import { decodeColumns as decode } from "../request/index.ts";
 import { column, INSTANT_TEXT, physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { containsPoint, pointWithin } from "../time/index.ts";
 import { afterKeysSql, type KeyValue, orderBySql, rowAfterSql, type SqlKey } from "./order-sql.ts";
 import type { Condition, Literal, QueryPlan } from "./params.ts";
 import { type Actor, ReadError } from "./types.ts";
-import { versionOps } from "../store/version-ops.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 const VER = versionOps("v");

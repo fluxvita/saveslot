@@ -624,7 +624,7 @@ describe("a deletion confirmed: the rows as its results say, the blocks it lists
 });
 
 // A write with the version read before a deletion confirmation or a cancellation that changed its
-// row or entity (07-scope-v1 «宽限期 24 小时、撤回»: judging a write does not read deletion events in
+// row or entity (07-scope-v1 §3.4: judging a write does not read deletion events in
 // this version): refused as not implemented, naming the deletion; read again, the write goes on.
 describe("a write with a ver read before a deletion that changed the row: refused, read again it goes on", () => {
   const refused = async (p: Promise<unknown>) => {

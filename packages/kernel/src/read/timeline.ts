@@ -17,6 +17,7 @@ import { get, has, isObj, type Obj } from "../request/index.ts";
 import { contentThrough, mapsBetween, slotVersions, versionAt } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { isCorrection } from "./correction.ts";
 import {
@@ -40,7 +41,6 @@ import {
   type TimelineField,
   type TimelineResult,
 } from "./types.ts";
-import { versionOps } from "../store/version-ops.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 const VER_AT = versionOps("v", "$2");

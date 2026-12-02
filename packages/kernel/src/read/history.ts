@@ -46,6 +46,7 @@ import {
 import { computedAtRead } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
 import { danglingOf, revokedTargets } from "./dangling.ts";
@@ -76,7 +77,6 @@ import {
   type Values,
 } from "./types.ts";
 import { readableCell, segmentsOf } from "./versions.ts";
-import { versionOps } from "../store/version-ops.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 const VER_AT = versionOps("v", "$2");

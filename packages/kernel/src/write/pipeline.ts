@@ -150,11 +150,11 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
+  deletionsSince,
   type Fallback,
   readUnderAnotherTask,
   rowEvents,
   rowTable,
-  deletionsSince,
   rowVersions,
   rowVersionsEver,
   type SeenSlot,

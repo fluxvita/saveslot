@@ -31,9 +31,9 @@ import type { NormalizedField } from "../request/index.ts";
 import { foldKey, type Match, matchKey } from "../request/keymatch/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { zonedText } from "../time/index.ts";
 import { convertedOrInconsistent } from "./switched.ts";
-import { versionOps } from "../store/version-ops.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 const VER = versionOps("v");

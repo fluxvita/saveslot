@@ -23,9 +23,9 @@ import {
   taskKnown,
   taskOfOperation,
 } from "../store/readable-content.ts";
+import { versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import type { StoredEvent } from "./record.ts";
-import { versionOpsApart } from "../store/version-ops.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 const { opened: OPENED, closed: CLOSED } = versionOpsApart("v");
