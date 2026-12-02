@@ -1180,6 +1180,52 @@ describe("the local accounts' login", () => {
   );
 
   it(
+    "voids on logout the user sessions that login issued, and not another login's",
+    async () => {
+      const a = await owner();
+      const p = id();
+      const signIn = async () =>
+        loginCookie(
+          await post(p, {
+            form_token: await formToken(p),
+            return_to: TO,
+            name: a.name,
+            password: PASSWORD,
+          }),
+        ) as string;
+      const sessionOf = async (cookie: string) =>
+        (await p.currentUser(request({ cookies: new Map([[LOGIN_COOKIE, cookie]]) })))
+          ?.session as string;
+      const [one, two] = [await signIn(), await signIn()];
+      const [l1, l2] = [await sessionOf(one), await sessionOf(two)];
+      const [g1, g2] = [await sessionGrant(a, l1), await sessionGrant(a, l2)];
+      await issue(a.user, l1, p, g1);
+      await issue(a.user, l2, p, g2);
+      expect(await sessionsOf(a.user)).toBe(2);
+      await p.handle(
+        request({
+          method: "POST",
+          path: "/account/logout",
+          cookies: new Map([[LOGIN_COOKIE, one]]),
+        }),
+      );
+      const grants = await db.read((tx) =>
+        tx.query<{ id: string; voided: boolean }>(
+          "SELECT id, voided_at IS NOT NULL AS voided FROM oauth_grants WHERE id IN ($1, $2)",
+          [g1, g2],
+        ),
+      );
+      expect(Object.fromEntries(grants.rows.map((r) => [r.id, r.voided]))).toEqual({
+        [g1]: true,
+        [g2]: false,
+      });
+      expect(await sessionsOf(a.user)).toBe(1);
+      expect(await sessionOf(two)).toBe(l2);
+    },
+    T,
+  );
+
+  it(
     "does not take a login of an account while it is disabled, and takes it again once enabled",
     async () => {
       const a = await account();

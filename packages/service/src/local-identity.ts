@@ -28,6 +28,9 @@
 //   changed or the account disabled since the check answers as a wrong password, and leaves nothing.
 // - A user session is issued from a web login only while the login lasts and the account is active:
 //   the account's row locked, then the login's, as every path that changes them does.
+// - A logout ends the login and voids what it issued (02-architecture «退出登录»): in one
+//   transaction, the account's row locked, the login deleted, then the authorization server's
+//   voiding by (user, login): its codes, device codes and user session grants.
 // - A name without an account, a wrong password and a disabled account fail alike, with one message;
 //   a name without an account is checked against a fixed hash so that the time taken is the same.
 
@@ -57,6 +60,7 @@ import {
   PasswordChecksBusy,
   verifyLocalPassword,
 } from "./local-passwords.ts";
+import { voidLoginGrants } from "./oauth-store.ts";
 import { type ControlDb, isInstant } from "./server-control-plane.ts";
 
 /** The login state's cookie. */
@@ -305,9 +309,19 @@ export class LocalIdentity implements IdentityProvider {
     if (this.#foreign(req)) return this.#refused(403);
     const cookie = req.cookies.get(LOGIN_COOKIE);
     if (cookie !== undefined) {
-      await this.#db.write((tx) =>
-        tx.query("DELETE FROM web_logins WHERE cookie_hash = $1", [hashOf(cookie)]),
-      );
+      const at = new Date(this.#now()).toISOString();
+      await this.#db.write(async (tx) => {
+        const l = await tx.query<{ id: string; user_id: string }>(
+          "SELECT id, user_id FROM web_logins WHERE cookie_hash = $1",
+          [hashOf(cookie)],
+        );
+        const login = l.rows[0];
+        if (login === undefined) return;
+        // The account's row before the login's, as a session's issuing locks them.
+        await tx.query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", [login.user_id]);
+        await tx.query("DELETE FROM web_logins WHERE id = $1", [login.id]);
+        await voidLoginGrants(tx, login.user_id as UserId, { login: login.id }, at);
+      });
     }
     return {
       kind: "redirect",

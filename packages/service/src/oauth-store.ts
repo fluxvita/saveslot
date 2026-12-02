@@ -399,6 +399,62 @@ function scopesOf(text: string): Scope[] {
   return v as Scope[];
 }
 
+/**
+ * The deletion of what a voided grant issued: its refresh tokens and its credentials, in statements
+ * after the one that marked it, so that a credential whose write the marking waited for is seen
+ * (02-architecture «写凭证时核授权»). How many credentials went.
+ */
+async function deleteIssued(tx: Tx, grant: string): Promise<number> {
+  await tx.query("DELETE FROM oauth_refresh_tokens WHERE grant_id = $1", [grant]);
+  const r = await tx.query<{ n: number }>(
+    `WITH gone AS (DELETE FROM credentials WHERE grant_id = $1 RETURNING 1)
+       SELECT count(*)::int AS n FROM gone`,
+    [grant],
+  );
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/** Which of a user's logins have ended: one platform session, one web login, or every one. */
+export type EndedLogins =
+  | { readonly sid: string }
+  | { readonly login: string }
+  | { readonly all: true };
+
+/**
+ * What a sign-out voids, in the caller's transaction (02-architecture «退出登录»): of `user`'s, the
+ * codes not yet redeemed and the device codes not yet taken that came from the logins `ended`, then
+ * the user session grants not voided that came from them, with their credentials and refresh
+ * tokens; how many grants were voided and how many credentials deleted. The codes go first: a code
+ * taken while this runs has its grant committed by the time their deletion is through, and the
+ * voiding after it finds that grant; the other way round, a grant made between the two would be
+ * left. A connection's grant is not voided: a connection is long-lived access the user gave an
+ * application, and does not end with a login.
+ */
+export async function voidLoginGrants(
+  tx: Tx,
+  user: UserId,
+  ended: EndedLogins,
+  at: string,
+): Promise<{ readonly grants: number; readonly credentials: number }> {
+  const [which, params]: [string, string[]] =
+    "sid" in ended
+      ? [" AND login_sid = $2", [user, ended.sid]]
+      : "login" in ended
+        ? [" AND login = $2", [user, ended.login]]
+        : ["", [user]];
+  await tx.query(`DELETE FROM oauth_codes WHERE user_id = $1${which}`, params);
+  await tx.query(`DELETE FROM oauth_device_codes WHERE user_id = $1${which}`, params);
+  const voided = await tx.query<{ id: string }>(
+    `UPDATE oauth_grants SET voided_at = $${params.length + 1}
+       WHERE principal = $1 AND kind = 'session' AND voided_at IS NULL${which}
+       RETURNING id`,
+    [...params, at],
+  );
+  let credentials = 0;
+  for (const { id } of voided.rows) credentials += await deleteIssued(tx, id);
+  return { grants: voided.rows.length, credentials };
+}
+
 /** The authorization server's tables, over the control database. */
 export class OAuthStore {
   readonly #db: ControlDb;
@@ -615,13 +671,7 @@ export class OAuthStore {
         id,
         at,
       ]);
-      await tx.query("DELETE FROM oauth_refresh_tokens WHERE grant_id = $1", [id]);
-      const r = await tx.query<{ n: number }>(
-        `WITH gone AS (DELETE FROM credentials WHERE grant_id = $1 RETURNING 1)
-           SELECT count(*)::int AS n FROM gone`,
-        [id],
-      );
-      return Number(r.rows[0]?.n ?? 0);
+      return deleteIssued(tx, id);
     });
   }
 

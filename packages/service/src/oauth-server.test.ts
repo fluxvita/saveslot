@@ -36,6 +36,7 @@ import {
   OAUTH_TABLES,
   OAuthStore,
   openOAuthStore,
+  voidLoginGrants,
 } from "./oauth-store.ts";
 import {
   ControlPlaneError,
@@ -1214,6 +1215,211 @@ describe("where a grant came from", () => {
         resource: EXT,
         createdAt: NOW,
       });
+    },
+    T,
+  );
+});
+
+// What a sign-out voids (02-architecture «退出登录»): by (user, platform session), (user, web login)
+// or (user, all), the codes and device codes not yet redeemed are deleted and the user session
+// grants voided with their credentials and refresh tokens; a connection's grant, and anything of
+// another user's or another login's, stay.
+describe("voiding what a login issued", () => {
+  const OTHER = `u_${"2".repeat(26)}` as const;
+  /** Two logins of USER's (A under platform session S1, B under S2), and one of OTHER's under A, S1. */
+  async function world(k: string): Promise<void> {
+    await control.write(async (tx) => {
+      const codes: [string, string, string, string][] = [
+        [`c-a-${k}`, USER, `A-${k}`, `S1-${k}`],
+        [`c-b-${k}`, USER, `B-${k}`, `S2-${k}`],
+        [`c-o-${k}`, OTHER, `A-${k}`, `S1-${k}`],
+      ];
+      for (const [hash, user, login, sid] of codes) {
+        await tx.query(
+          `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
+               login, login_sid, tenant, scopes, expires_at)
+             VALUES ($1, $2, 'https://client.example/callback', $3, $4, $5, $6, $7, $8,
+               'saveslot.read', $9)`,
+          [hash, ID, CHALLENGE, EXT, user, login, sid, TENANT, later(60)],
+        );
+      }
+      const devices: [string, string | null, string | null, string | null, string][] = [
+        [`d-a-${k}`, USER, `A-${k}`, `S1-${k}`, "approved"],
+        [`d-b-${k}`, USER, `B-${k}`, `S2-${k}`, "approved"],
+        [`d-p-${k}`, null, null, null, "pending"],
+      ];
+      for (const [hash, user, login, sid, state] of devices) {
+        await tx.query(
+          `INSERT INTO oauth_device_codes (device_hash, user_code, client_id, resource, state,
+               user_id, login, login_sid, tenant, expires_at, interval_s)
+             VALUES ($1, $1, 'saveslot-cli', $2, $3, $4, $5, $6, $7, $8, 5)`,
+          [hash, EXT, state, user, login, sid, user === null ? null : TENANT, later(60)],
+        );
+      }
+      const grants: [string, string, string, string, string][] = [
+        [`g-a-${k}`, "session", USER, `A-${k}`, `S1-${k}`],
+        [`g-b-${k}`, "session", USER, `B-${k}`, `S2-${k}`],
+        [`g-o-${k}`, "session", OTHER, `A-${k}`, `S1-${k}`],
+        [`g-c-${k}`, "connection", `c_${k}`, `A-${k}`, `S1-${k}`],
+      ];
+      for (const [id, kind, principal, login, sid] of grants) {
+        await tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login, login_sid)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [id, kind, principal, TENANT, ID, EXT, NOW, login, sid],
+        );
+        await tx.query(
+          `INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+          [`h-${id}`, kind, principal, TENANT, later(3600), id],
+        );
+        await tx.query(
+          `INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at)
+             VALUES ($1, $2, $3, $4)`,
+          [`r-${id}`, id, NOW, later(86_400)],
+        );
+      }
+    });
+  }
+
+  /** What is left of the world `k`: codes, device codes, grants not voided, credentials, refresh tokens. */
+  async function left(k: string): Promise<Record<string, string[]>> {
+    const of = async (sql: string) =>
+      (await control.read((tx) => tx.query<{ v: string }>(sql, [`%-${k}`]))).rows
+        .map((r) => r.v)
+        .sort();
+    return {
+      codes: await of("SELECT hash AS v FROM oauth_codes WHERE hash LIKE $1"),
+      devices: await of(
+        "SELECT device_hash AS v FROM oauth_device_codes WHERE device_hash LIKE $1",
+      ),
+      grants: await of("SELECT id AS v FROM oauth_grants WHERE id LIKE $1 AND voided_at IS NULL"),
+      credentials: await of("SELECT grant_id AS v FROM credentials WHERE grant_id LIKE $1"),
+      refresh: await of("SELECT grant_id AS v FROM oauth_refresh_tokens WHERE grant_id LIKE $1"),
+    };
+  }
+
+  it(
+    "by (user, web login): that login's codes and session grants; not another login's, not a connection's",
+    async () => {
+      await world("l");
+      const got = await control.write((tx) =>
+        voidLoginGrants(tx, USER, { login: "A-l" }, later(1)),
+      );
+      expect(got).toEqual({ grants: 1, credentials: 1 });
+      const kept = ["g-b-l", "g-c-l", "g-o-l"];
+      expect(await left("l")).toEqual({
+        codes: ["c-b-l", "c-o-l"],
+        devices: ["d-b-l", "d-p-l"],
+        grants: kept,
+        credentials: kept,
+        refresh: kept,
+      });
+      const voided = await store().grant("g-a-l");
+      expect(voided?.voidedAt).toBe(later(1));
+    },
+    T,
+  );
+
+  it(
+    "by (user, platform session): that session's",
+    async () => {
+      await world("s");
+      const got = await control.write((tx) => voidLoginGrants(tx, USER, { sid: "S2-s" }, later(1)));
+      expect(got).toEqual({ grants: 1, credentials: 1 });
+      const kept = ["g-a-s", "g-c-s", "g-o-s"];
+      expect(await left("s")).toEqual({
+        codes: ["c-a-s", "c-o-s"],
+        devices: ["d-a-s", "d-p-s"],
+        grants: kept,
+        credentials: kept,
+        refresh: kept,
+      });
+    },
+    T,
+  );
+
+  it(
+    "by (user, all): every login's of the user's, and nothing of another user's",
+    async () => {
+      await world("u");
+      const got = await control.write((tx) => voidLoginGrants(tx, USER, { all: true }, later(1)));
+      expect(got).toEqual({ grants: 2, credentials: 2 });
+      const kept = ["g-c-u", "g-o-u"];
+      expect(await left("u")).toEqual({
+        codes: ["c-o-u"],
+        devices: ["d-p-u"],
+        grants: kept,
+        credentials: kept,
+        refresh: kept,
+      });
+      // Again: nothing more to void.
+      expect(
+        await control.write((tx) => voidLoginGrants(tx, USER, { all: true }, later(2))),
+      ).toEqual({ grants: 0, credentials: 0 });
+    },
+    T,
+  );
+});
+
+// A code taken on a second connection while a sign-out voids its login, the take's transaction held
+// open with the code deleted and its grant inserted (as `takeCodeForGrant` does): the sign-out's
+// deletion of the code waits for it, and its voiding, which comes after, then finds the new grant.
+// Voiding first and deleting after would miss it. PGlite has one connection to a database.
+describe.runIf(TEST_BACKEND === "postgres")("a code taken while its login signs out", () => {
+  it(
+    "the grant the code was taken for is voided",
+    async () => {
+      await control.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
+               login, tenant, scopes, expires_at)
+             VALUES ('c-raced', $1, 'https://client.example/callback', $2, $3, $4, 'L-raced', $5,
+               'saveslot.read', $6)`,
+          [ID, CHALLENGE, EXT, USER, TENANT, later(60)],
+        ),
+      );
+      const second = await secondConnection(join(root, "control"));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let took!: () => void;
+      const taken = new Promise<void>((resolve) => {
+        took = resolve;
+      });
+      try {
+        const taking = second.write(async (tx) => {
+          await tx.query("DELETE FROM oauth_codes WHERE hash = 'c-raced'");
+          await tx.query(
+            `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+                 code_hash, login)
+               VALUES ('g-raced', 'session', $1, $2, 'saveslot-cli', $3, $4, 'c-raced', 'L-raced')`,
+            [USER, TENANT, EXT, NOW],
+          );
+          took();
+          await held;
+        });
+        await taken;
+        const voiding = control.write((tx) =>
+          voidLoginGrants(tx, USER, { login: "L-raced" }, later(1)),
+        );
+        const first = await Promise.race([
+          voiding.then(() => "voided"),
+          new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+        ]);
+        release();
+        await taking;
+        expect({ first, got: await voiding }).toEqual({
+          first: "waiting",
+          got: { grants: 1, credentials: 0 },
+        });
+        expect((await store().grant("g-raced"))?.voidedAt).toBe(later(1));
+      } finally {
+        release();
+        await second.close();
+      }
     },
     T,
   );
