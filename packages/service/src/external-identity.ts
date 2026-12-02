@@ -49,6 +49,7 @@ import {
   type ReadTx,
   randomCrockford,
   type StorageBackend,
+  sqlStateOf,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
@@ -484,7 +485,11 @@ export class ExternalIdentity implements IdentityProvider {
       done = await this.#db.write((tx) => this.#signOut(tx, t, now));
     } catch (e) {
       // Nothing committed: the platform sends it again, signed anew.
-      this.#log("external_logout_failed", { error: (e as Error).name });
+      const sqlState = sqlStateOf(e);
+      this.#log("external_logout_failed", {
+        error: (e as Error).name,
+        ...(sqlState === undefined ? {} : { sql_state: sqlState }),
+      });
       return { kind: "status", status: 503, headers: [["retry-after", "1"]] };
     }
     if (done === "unknown") {

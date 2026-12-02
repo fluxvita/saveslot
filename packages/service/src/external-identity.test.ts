@@ -1447,9 +1447,13 @@ describe("the platform's sign-out", () => {
       };
       const p = signingOut(ExternalLogins.over(failing));
       const sub = account();
+      logged.length = 0;
       const r = await signOut(p, { sub });
       expect(r?.kind === "status" && r.status).toBe(503);
       expect(r?.headers).toContainEqual(["retry-after", "1"]);
+      // Logged with its SQLSTATE: a failure that is not transient, which the platform would retry
+      // without end, can be told from one that is.
+      expect(logged).toEqual([["external_logout_failed", { error: "Error", sql_state: "08006" }]]);
       expect(await endedRows(sub)).toEqual([]);
     },
     T,
