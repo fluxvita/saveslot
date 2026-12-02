@@ -193,6 +193,11 @@ describe("a derived table added on a slot with data", () => {
         sv: 2,
         changes: [{ change: "add_derived_table" }, { change: "add_derived_table" }],
       });
+      // The rows each new table got at the switch (04-contract «schema_draft»).
+      expect(r.impact.derived_changed).toEqual([
+        { table: "daily", rows: 2 },
+        { table: "overall", rows: 1 },
+      ]);
       const events = await eventsAfter(before);
       expect(events.map((e) => e.type)).toEqual([
         "schema.draft_submitted",
@@ -227,6 +232,10 @@ describe("a derived table added on a slot with data", () => {
       ).toEqual([{ values: ["2026-11-01"] }, { values: ["2026-11-02"] }, { values: [] }]);
       // Apply took each partition the fill computed, not evaluated again.
       expect(recomputedTaken()).toBe(taken + 3);
+      // Sent again: the same receipt, counted from the switch's writes in the log.
+      const again = await draft(adding(daily("daily"), whole));
+      expect(again).toMatchObject({ replayed: true });
+      expect(again.impact).toEqual(r.impact);
 
       const read = await query(s.store, ctx("r"), { table: "daily" });
       expect(read.rows.map((x: Any) => [x.values.d, x.values.total]).sort()).toEqual([
@@ -255,7 +264,11 @@ describe("a derived table added on a slot with data", () => {
     "on a slot with no rows: switched, nothing to fill",
     async () => {
       const before = await tail();
-      expect(await draft(adding(daily("daily")))).toMatchObject({ outcome: "applied", sv: 2 });
+      expect(await draft(adding(daily("daily")))).toMatchObject({
+        outcome: "applied",
+        sv: 2,
+        impact: { derived_changed: [{ table: "daily", rows: 0 }] },
+      });
       expect((await eventsAfter(before)).map((e) => e.type)).not.toContain("write.derived");
       expect((await query(s.store, ctx("r"), { table: "daily" })).rows).toEqual([]);
       await run(2, "2026-11-01", 4);
@@ -294,6 +307,12 @@ describe("a base table made derived", () => {
       expect(d).toMatchObject({
         outcome: "pending",
         changes: [{ change: "change_table_kind", class: "metadata", auto: false }],
+        // As tried on submission; not logged, so read back it is empty (04-contract «schema_draft»).
+        impact: { derived_changed: [{ table: "plans", rows: 1 }] },
+      });
+      expect(await draft(adding(await madeDerived()))).toMatchObject({
+        replayed: true,
+        impact: { derived_changed: [] },
       });
       const before = await tail();
       const taken = recomputedTaken();

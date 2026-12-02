@@ -32,6 +32,7 @@ import type {
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
+import { filledBySwitch } from "../derive/index.ts";
 import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
 import { itemVer } from "../pending/index.ts";
 import { formerVersions, ruleTextsOf, visibleSlots } from "../read/index.ts";
@@ -74,7 +75,9 @@ export interface SchemaChangeReceipt {
   /** No `consumers`: not computed in this version. */
   readonly impact: {
     readonly rows_affected: 0;
-    readonly derived_changed: readonly never[];
+    /** The rows each derived table the switch fills gets (04-contract «schema_draft»): applied, as
+     *  filled; pending, as tried on submission, and empty when the receipt is read back. */
+    readonly derived_changed: readonly { readonly table: string; readonly rows: number }[];
     /** The pause its migration would hold the tenant for (read/migration-estimate.ts); none without one. */
     readonly estimated_seconds?: number;
   };
@@ -122,11 +125,22 @@ async function compiledOf(tx: ReadTx, slot: string, sv: number): Promise<Compile
   return JSON.parse(body) as CompiledSchema;
 }
 
-/** The receipt, from the events of the operation that submitted the draft (written and replayed alike). */
-async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<SchemaChangeReceipt> {
+/**
+ * The receipt, from the events of the operation that submitted the draft (written and replayed
+ * alike). `tried`: a pending draft's fill as tried on submission (rows per derived table ID), which
+ * is not logged; a pending draft read back gives an empty `derived_changed` (04-contract
+ * «schema_draft»: only in the receipt of that call).
+ */
+async function receiptOf(
+  tx: ReadTx,
+  op: number,
+  replayed: boolean,
+  tried?: ReadonlyMap<string, number>,
+): Promise<SchemaChangeReceipt> {
   const r = await tx.query<{ type: string; path: string; body: string | null }>(
     `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
-     WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created')`,
+     WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created', 'write.derived')
+     ORDER BY e.seq`,
     [op],
   );
   const block = (type: string, path: string) => {
@@ -163,6 +177,22 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
     ...compiled,
     tables: compiled.tables.filter((t) => added.has(t.id)),
   });
+  // Applied: the switch's `write.derived`, one per partition and so one row each (06 «schema
+  // 切换时怎么填»), counted from the log so a replay gives the same; pending: as tried.
+  let rows: ReadonlyMap<string, number> | undefined = tried;
+  if (item === undefined) {
+    const filled = new Map<string, number>();
+    for (const x of r.rows)
+      if (x.type === "write.derived" && x.path === "target" && x.body != null) {
+        const t = (JSON.parse(x.body) as { table: string }).table;
+        filled.set(t, (filled.get(t) ?? 0) + 1);
+      }
+    rows = filled;
+  }
+  const derivedChanged =
+    rows === undefined
+      ? []
+      : filledBySwitch(before, compiled).map((t) => ({ table: t.name, rows: rows.get(t.id) ?? 0 }));
   return {
     draft: submitted.draft_id,
     slot: before.name,
@@ -173,7 +203,7 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
     changes: changesByName(changes, compiled, before),
     impact: {
       rows_affected: 0,
-      derived_changed: [],
+      derived_changed: derivedChanged,
       ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
     },
     ...(item !== undefined
@@ -514,7 +544,9 @@ export async function draftChangeInTx(
     throw e;
   }
   if (input.effect !== undefined) input.effect.effect = { effect: "appended", seq: op.op };
-  return receiptOf(tx, next, false);
+  const tried = new Map<string, number>();
+  for (const w of fill.recomputed.values()) tried.set(w.table, (tried.get(w.table) ?? 0) + 1);
+  return receiptOf(tx, next, false, tried);
 }
 
 /** The findings of `backfill_required` for the checks of a draft, on the current version's tables. */
