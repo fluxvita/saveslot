@@ -1580,6 +1580,21 @@ describe("runServer: the identity provider", () => {
         });
         const twice = await logout(`logout_token=${token}&logout_token=${token}`);
         expect(twice.status).toBe(400);
+        // A body past the form limit is a malformed sign-out: 400, as the platform reads only 400,
+        // 200 and 503; another identity path answers it 413.
+        const huge = `logout_token=${token}&pad=${"a".repeat(16 * 1024)}`;
+        const tooLarge = await logout(huge);
+        expect([tooLarge.status, JSON.parse(tooLarge.body)]).toEqual([
+          400,
+          { error: "invalid_request" },
+        ]);
+        const callback = await send(s, {
+          method: "POST",
+          path: "/oauth/identity/callback",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: huge,
+        });
+        expect(callback.status).toBe(413);
         const ok = await logout(`logout_token=${token}`);
         expect([ok.status, ok.body, ok.headers["cache-control"]]).toEqual([200, "", "no-store"]);
         expect(warned).toContainEqual([
