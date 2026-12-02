@@ -837,9 +837,10 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     return {
       json: true,
       lead: [
-        // Changing a slot comes with 07-scope-v1 P4; then this line goes on: "To change the
-        // schema, edit the document and submit it without the tags." (05 §9 «这一版不出现的句子»)
-        t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
+        // For a credential that can submit a draft, how to change the schema (05 §5 «JSON 原文结果»).
+        who?.schema === true
+          ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON. To change the schema, edit this document and submit it without the tags.`
+          : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
       ],
     };
   }
