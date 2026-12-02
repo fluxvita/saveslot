@@ -58,6 +58,7 @@ import { SAMPLE_SLOT } from "./format-sample.fixture.ts";
 import {
   CellIdentityRefused,
   CellUnreachable,
+  ControlUpgradeFailed,
   ControlUpgradeNeedsAlone,
   cellBackend,
   cellDiscarder,
@@ -650,6 +651,55 @@ describe("runServer: servers one after another on one control database", () => {
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'oauth_format'"),
       );
       expect(f.rows[0]?.value).toBe(String(OAUTH_FORMAT + 1));
+    },
+    T,
+  );
+
+  it(
+    "a step of a group's upgrade that fails: the start refused, the group, the step and the SQLSTATE in the log, the group left as it was",
+    async () => {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const step = `${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`;
+      const e = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: tenants().backend,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing: {
+          tableFormats: {
+            oauth: {
+              current: OAUTH_FORMAT + 1,
+              steps: [{ from: OAUTH_FORMAT, run: "SELECT 1/0" }],
+            },
+          },
+        },
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ControlUpgradeFailed);
+      expect(e).toMatchObject({ tables: "oauth", step });
+      const failed = warned.filter(([event]) => event === "control_upgrade_failed");
+      expect(failed).toEqual([
+        [
+          "control_upgrade_failed",
+          {
+            tables: "oauth",
+            step,
+            sql_state: "22012",
+          },
+        ],
+      ]);
+      // Begun, not done: no step told, nothing upgraded.
+      expect(warned.map(([event]) => event).filter((x) => x.startsWith("control_upgrad"))).toEqual([
+        "control_upgrading",
+        "control_upgrade_failed",
+      ]);
+      const f = await c.store.read((tx) =>
+        tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'oauth_format'"),
+      );
+      expect(f.rows[0]?.value).toBe(String(OAUTH_FORMAT));
     },
     T,
   );
