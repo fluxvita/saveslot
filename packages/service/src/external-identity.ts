@@ -32,6 +32,7 @@
 import { createHash, type JsonWebKey, randomBytes, timingSafeEqual } from "node:crypto";
 import { type ReadTx, randomCrockford, type StorageBackend } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
+import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
 import { Counts } from "./expiring.ts";
 import {
   type Assertion,
@@ -60,6 +61,19 @@ export const EXTERNAL_FORMAT = 1;
 
 /** The advisory lock the external login's initializations take turns on. */
 const INIT_LOCK = 0x5ab0e7a1;
+
+/** The steps of the external login's tables' upgrade, in order (02-architecture §8): none yet. */
+export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [];
+
+/** The external login's tables as a group of the control database (02-architecture §8). */
+export const EXTERNAL_TABLES: TableFormat = {
+  tables: "external",
+  key: "external_format",
+  lock: String(INIT_LOCK),
+  current: EXTERNAL_FORMAT,
+  oldest: EXTERNAL_FORMAT,
+  steps: EXTERNAL_UPGRADE_STEPS,
+};
 
 /** How long a state, and a login made from it, last. */
 export const STATE_MS = 10 * 60_000;
@@ -108,11 +122,7 @@ CREATE INDEX external_states_expires_at ON external_states (expires_at);
 CREATE INDEX external_jti_expires_at ON external_jti (expires_at);`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
-export type ExternalLoginErrorCode =
-  | "external_format_mismatch"
-  | "external_not_initialized"
-  | "bad_config"
-  | "unknown_user";
+export type ExternalLoginErrorCode = "external_not_initialized" | "bad_config" | "unknown_user";
 
 export class ExternalLoginError extends Error {
   override readonly name = "ExternalLoginError";
@@ -153,7 +163,7 @@ export class ExternalLogins {
   }
 }
 
-async function externalFormat(tx: ReadTx): Promise<string | undefined> {
+async function externalFormat(tx: ReadTx, t: TableFormat): Promise<"absent" | "current"> {
   const there = await tx.query<{ t: string | null }>(
     "SELECT to_regclass('control_meta')::text AS t",
   );
@@ -163,17 +173,10 @@ async function externalFormat(tx: ReadTx): Promise<string | undefined> {
       "the control database has no tables: initialize the control plane first",
     );
   }
-  const f = await tx.query<{ value: string }>(
-    "SELECT value FROM control_meta WHERE key = 'external_format'",
-  );
-  const format = f.rows[0]?.value;
-  if (format !== undefined && format !== String(EXTERNAL_FORMAT)) {
-    throw new ExternalLoginError(
-      "external_format_mismatch",
-      `the external login's format is not ${EXTERNAL_FORMAT}`,
-    );
-  }
-  return format;
+  const s = await formatState(tx, t);
+  const refused = refusalOf(t, s);
+  if (refused !== undefined) throw refused;
+  return s.state === "absent" ? "absent" : "current";
 }
 
 /**
@@ -181,22 +184,31 @@ async function externalFormat(tx: ReadTx): Promise<string | undefined> {
  * records their format; on one that has them, checks the format and does nothing more, so that
  * running it again is safe, and two processes running it at once take turns.
  */
-export async function initExternalLogin(db: ControlDb): Promise<ExternalLogins> {
+export async function initExternalLogin(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<ExternalLogins> {
+  const t = o.format ?? EXTERNAL_TABLES;
   await db.write(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock($1)", [INIT_LOCK]);
-    if ((await externalFormat(tx)) !== undefined) return;
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
+    if ((await externalFormat(tx, t)) !== "absent") return;
     await tx.exec(DDL);
-    await tx.query("INSERT INTO control_meta (key, value) VALUES ('external_format', $1)", [
-      String(EXTERNAL_FORMAT),
+    await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
+      t.key,
+      String(t.current),
     ]);
   });
   return ExternalLogins.over(db);
 }
 
 /** The tables `initExternalLogin` made; their format checked first, nothing made. */
-export async function openExternalLogin(db: ControlDb): Promise<ExternalLogins> {
+export async function openExternalLogin(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<ExternalLogins> {
+  const t = o.format ?? EXTERNAL_TABLES;
   await db.read(async (tx) => {
-    if ((await externalFormat(tx)) === undefined) {
+    if ((await externalFormat(tx, t)) === "absent") {
       throw new ExternalLoginError("external_not_initialized", "the external login has no tables");
     }
   });

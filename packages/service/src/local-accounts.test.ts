@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
+import { TableFormatError } from "./control-tables.ts";
 import { UserSessionError, writeUserSession } from "./identity.ts";
 import {
   addLocalUser,
@@ -133,7 +134,7 @@ const code = async (p: Promise<unknown>) => {
   try {
     await p;
   } catch (e) {
-    if (e instanceof LocalAccountsError) return e.code;
+    if (e instanceof LocalAccountsError || e instanceof TableFormatError) return e.code;
     throw e;
   }
   return "no error";

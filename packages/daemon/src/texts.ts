@@ -36,6 +36,14 @@ const SETTABLE_KEYS = [...KEYS]
  * Why a process had the server lock only shared: a server running, or another start at the same
  * moment, the two not told apart (02-architecture §9 «取不到独占就等»).
  */
+/** The control database's groups of tables, as an error names them. */
+const TABLES = {
+  control: "control plane",
+  oauth: "remote authorization",
+  accounts: "local accounts",
+  external: "external login",
+} as const;
+
 const NOT_ALONE =
   "another saveslot server runs on this control database, or another saveslot server start was starting at the same moment.";
 
@@ -343,11 +351,8 @@ export const TEXTS = {
     initAccountFinished: (name: string, tenant: string) =>
       `Finished the account ${name}, which an earlier run left without its tenant · tenant ${tenant}`,
     initNoUser: "No account made: add one with saveslot server user add <name>",
-    startRefused: (
-      set: "control" | "oauth" | "accounts" | "external",
-      reason: "not_initialized" | "format",
-    ) =>
-      `error: the control database's ${{ control: "control plane", oauth: "authorization server", accounts: "local accounts", external: "external login" }[set]} tables ${
+    startRefused: (set: keyof typeof TABLES, reason: "not_initialized" | "format") =>
+      `error: the control database's ${TABLES[set]} tables ${
         reason === "format"
           ? "are of a format this saveslot does not know; nothing was changed"
           : "are not there; run saveslot server init first"
@@ -383,14 +388,17 @@ export const TEXTS = {
       "error: the control database (SAVESLOT_CONTROL_DATABASE_URL) could not be reached",
     controlLost:
       "error: the connection to the control database (SAVESLOT_CONTROL_DATABASE_URL) went away, and the server lock with it; the server has stopped (start it again)",
-    controlFormat:
-      "error: the control database's tables are of a format this saveslot does not know; nothing was changed",
     controlReady: "The control database's tables are in place",
-    controlUpgraded: (from: number, to: number) =>
-      `Upgraded the control database from format ${from} to ${to}`,
-    controlUpgradeNeedsAlone: `error: the control database is of an older format, upgraded only by a process that has the server lock alone, and this one did not: ${NOT_ALONE} With no other server running, try again; with other servers running, stop every server, then run saveslot server start or saveslot server init. Nothing was changed`,
-    controlUpgradeFailed: (step: string, sqlState: string | undefined) =>
-      `error: step ${step} of the control database's upgrade failed${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}; the database is left at the format of its last step done, and the next start goes on from there`,
+    controlUpgraded: (tables: keyof typeof TABLES, from: number, to: number) =>
+      `Upgraded the control database's ${TABLES[tables]} tables from format ${from} to ${to}`,
+    controlUpgradeNeedsAlone: (tables: keyof typeof TABLES) =>
+      `error: the control database's ${TABLES[tables]} tables are of an older format, upgraded only by a process that has the server lock alone, and this one did not: ${NOT_ALONE} With no other server running, try again; with other servers running, stop every server, then run saveslot server start or saveslot server init. Nothing was changed`,
+    controlUpgradeFailed: (
+      tables: keyof typeof TABLES,
+      step: string,
+      sqlState: string | undefined,
+    ) =>
+      `error: step ${step} of the upgrade of the control database's ${TABLES[tables]} tables failed${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}; they are left at the format of their last step done, the tables after them as they were, and the next start goes on from there`,
     cellUnreachable:
       "error: the database server of SAVESLOT_CELL_DATABASE_URL could not be reached to tell which it is",
     cellIdentityRefused: (sqlState: string | undefined) =>
@@ -425,8 +433,8 @@ export const TEXTS = {
       "error: a saveslot server is running on this control database; stop it first, then run saveslot server restore again. Nothing was done",
     restoreControlNotReady:
       "error: the control database has no tables of this saveslot, or tables of a format it does not know; nothing was done",
-    restoreControlOld:
-      "error: the control database is of an older format: run saveslot server start or saveslot server init first, which upgrade it. Nothing was done",
+    controlTablesOld: (tables: keyof typeof TABLES) =>
+      `error: the control database's ${TABLES[tables]} tables are of an older format: run saveslot server start or saveslot server init first, with no other server running, which upgrade them. Nothing was done`,
     /** A tenant's creation that waited past its turn (02-architecture §7 «连接»). */
     creatingBusy:
       "error: another tenant was being created by this process, and this one waited too long for its turn. Nothing more was done; run the command again in a moment: it finishes what was begun.",
