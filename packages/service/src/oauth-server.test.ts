@@ -1589,7 +1589,11 @@ describe("the OAuth tables upgraded from format 3", () => {
                 user_id, login, tenant, scopes, expires_at)
               VALUES ('c-1', '${ID}', 'https://client.example/callback', 'x', '${EXT}', '${USER}',
                 'l-1', '${TENANT}', '[]', '${later(60)}');
-            INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ('f-1', 'l-1 q', '${later(60)}');`),
+            INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ('f-1', 'l-1 q', '${later(60)}');
+            INSERT INTO oauth_device_codes (device_hash, user_code, client_id, resource, state,
+                user_id, login, tenant, expires_at, interval_s)
+              VALUES ('d-1', 'BCDFGHJK', 'saveslot-cli', '${EXT}', 'approved', '${USER}', 'l-1',
+                '${TENANT}', '${later(60)}', 5);`),
         );
         const told: unknown[] = [];
         await upgradeTables(db, [OAUTH_TABLES], { now: later(120), onEvent: (e) => told.push(e) });
@@ -1602,7 +1606,7 @@ describe("the OAuth tables upgraded from format 3", () => {
             refresh_tokens_deleted: 1,
             credentials_deleted: 2,
             codes_cleared: 1,
-            device_codes_cleared: 0,
+            device_codes_cleared: 1,
             form_tokens_cleared: 1,
           },
         });
@@ -1616,6 +1620,7 @@ describe("the OAuth tables upgraded from format 3", () => {
         expect(await rows("SELECT hash FROM credentials")).toEqual([{ hash: "a-conn" }]);
         expect(await rows("SELECT hash FROM oauth_codes")).toEqual([]);
         expect(await rows("SELECT hash FROM web_forms")).toEqual([]);
+        expect(await rows("SELECT device_hash FROM oauth_device_codes")).toEqual([]);
         expect(await rows("SELECT value FROM control_meta WHERE key = 'oauth_format'")).toEqual([
           { value: String(OAUTH_FORMAT) },
         ]);
