@@ -136,7 +136,7 @@ Agent 的宿主直接走远程 MCP，地址形如 `https://<域名>/mcp`。授�
 
 宿主怎么向服务器表明自己是谁，有两种做法。多数宿主在自己的域名下放一份说明（客户端 ID 元数据文档），授权页上显示的是这个域名。不放说明的宿主（Cursor 这类）走**动态注册**：先自动登记一下，拿到一个客户端 ID 再来授权。登记的名称是它自己填的，没人核实，所以这时授权页上能当作身份的只有"授权后回到哪里"（一个网址的域名、这台电脑，或者某个应用），名称放在引号里当作自述；权限的默认勾选和别的宿主一样，应用请求的都预先勾上，不想给的自己去掉。登记本身不在服务器里留任何记录。部署方可以用 `SAVESLOT_OAUTH_DCR=off` 关掉动态注册（第 13 章第 2 节）。部署方还可以用 `SAVESLOT_KNOWN_APPS` 给一份应用名单（名称、图标和它的域名）：请求来自名单上应用的域名时，授权页显示名单上的名称和图标，不再说"自称"。这样授权出来的连接实例能看到全部 slot（含以后新建的）。要一个只碰某几个 slot 的凭证（比如连接器），在命令行里用 `saveslot connect http --profile <名字> --slots …` 签发静态令牌。一次授权就是一个连接实例；之后在命令行里用 `saveslot connections list` 能看到它，改名、吊销照常。
 
-宿主那一侧的添加命令同样由 `saveslot connect <宿主> --profile cloud` 打印出来（自部署换成它的 profile）。这条命令里没有令牌，凭证由宿主自己走 OAuth 取得，所以加 `--apply` 时由 saveslot 代为执行。只有网页界面的宿主（Claude 网页端、ChatGPT 这类）没有命令可执行，要在它的界面里手动填地址：这一步 saveslot 消不掉。
+宿主那一侧的添加命令同样由 `saveslot connect <宿主> --profile cloud` 打印出来（自部署换成它的 profile）。这条命令里没有令牌，凭证由宿主自己走 OAuth 取得，所以加 `--apply` 时由 saveslot 代为执行（OpenCode 的和 VS Code 的一样只打印：它会不打招呼地覆盖同名条目）。Claude Code 接着由 saveslot 在同一个终端里运行它的登录命令，在浏览器里打开授权页；SSH 里打不开浏览器时，它打印的地址就显示在终端里。只有网页界面的宿主（Claude 网页端、ChatGPT 这类）没有命令可执行，要在它的界面里手动填地址：这一步 saveslot 消不掉。
 
 ### 没有 Agent 的程序：HTTP
 
@@ -357,7 +357,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 出了问题，先跑 `saveslot doctor`。它逐项检查：服务在运行、套接字和凭证文件的权限、数据目录不在同步盘里、单写者锁、版本一致、开机自启的任务（它要运行的程序还在，用的 Node 版本受支持）、各宿主里 saveslot 的条目（用宿主自己的查看命令，不读它的配置文件）。设计里还有一项"有没有逾期没物理删除的删除"，0.2.0 还没有隐私删除，不列这一项。每项结果是"通过 / 不通过 / 提醒"。下面几项只给提醒、不算不通过：系统时钟比日志末端落后 5 分钟以上；某个宿主里的 saveslot 条目看不出指向的是这一个 saveslot 的路径（宿主可能换了写法，提醒里给出移除那一条的命令）；某个宿主里的 Agent 还没有经 saveslot 读过任何东西（如果已经让它记过而没有记上，多半是宿主没有允许它使用 saveslot 的工具，提醒里写着放行办法；刚接上还没用过时也会出现，用过一次就没有了）；**数据规模**，列出行数超过舒适线或实测线的表，以及事件总数、数据目录大小、最近一次打开数据的耗时，和实测范围对照（第 10 章第 5 节"关于数据量与日志的大小"）。
 
-**服务器模式的上手**：`saveslot setup --profile <名字>` 走同一条线，步骤换成——没登录就先 `saveslot login`（SSH 里没有浏览器时加 `--device`）；没有 slot 就按模板建；对选中的宿主执行远程形式的添加命令。这条路上没有令牌，凭证由宿主自己走 OAuth 取得，授权页上的那次"授权"就是那一次同意（第 2 节），所以这里不选权限。能自动接的只有 Claude Code 和 Codex，其余宿主用 `saveslot connect <宿主> --profile <名字>`。宿主里已经有一条 `saveslot`（比如本机那条）时不会被覆盖，setup 会给出移除它的命令。它不切换当前使用的 profile，最后会提示 `saveslot profile use <名字>`。自部署还需要先在服务器上用 `saveslot server init` 初始化、`saveslot server user add` 建账户。
+**服务器模式的上手**：`saveslot setup --profile <名字>` 走同一条线，步骤换成——没登录就先 `saveslot login`（SSH 里没有浏览器时加 `--device`）；没有 slot 就按模板建；对选中的宿主执行远程形式的添加命令。这条路上没有令牌，凭证由宿主自己走 OAuth 取得，授权页上的那次"授权"就是那一次同意（第 2 节），所以这里不选权限。能自动接的只有 Claude Code、Codex 和 Antigravity，Claude Code 加完紧接着运行它的登录命令；其余宿主用 `saveslot connect <宿主> --profile <名字>`。宿主里已经有一条 `saveslot`（比如本机那条）时不会被覆盖，setup 会给出移除它的命令。它不切换当前使用的 profile，最后会提示 `saveslot profile use <名字>`。自部署还需要先在服务器上用 `saveslot server init` 初始化、`saveslot server user add` 建账户。
 
 规格：[`../spec/06-cli.md`](../spec/06-cli.md) 第 3 节。
 

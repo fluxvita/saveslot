@@ -32,13 +32,16 @@ import {
   hostEntry,
   hostVersion,
   issueAndAdd,
+  LOGIN_TIMEOUT_MS,
   mcpUrl,
   onPath,
   parseScopes,
   remoteAddCommand,
+  remoteLoginCommand,
   removeCommand,
   revokeQuietly,
   runHostCommand,
+  runInteractiveHostCommand,
   SETUP_HOSTS,
   type SetupHost,
   writes,
@@ -533,7 +536,7 @@ async function steps(
       continue;
     }
     const base = baseName(i.hostname, host);
-    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
     halt();
     if (there.kind === "unknown") {
       byHost.set(host, {
@@ -726,7 +729,7 @@ async function serverSteps(
       byHost.set(host, { host, state: "not_found", why: [[words(TEXTS.hostNotFound)]] });
       continue;
     }
-    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+    const there = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
     halt();
     if (there.kind === "unknown") {
       byHost.set(host, {
@@ -768,11 +771,16 @@ async function serverSteps(
   record();
 
   if (todo.length > 0) {
-    // No token in them: each host signs in itself when first used.
-    i.sayErr([
-      [words(TEXTS.remoteSignsIn)],
-      ...todo.map((d) => t`  ${shellLine(remoteRun(d.host, d.exe, url))}`),
-    ]);
+    // No token in them: each host signs in itself via OAuth (and interactively runs its login
+    // subcommand when it has one).
+    const interactive = i.stdinTerminal && i.stderrTerminal;
+    const shownCommands: Line[] = [];
+    for (const d of todo) {
+      shownCommands.push(t`  ${shellLine(remoteRun(d.host, d.exe, url))}`);
+      const login = interactive ? remoteLoginCommand(d.host) : undefined;
+      if (login !== undefined) shownCommands.push(t`  ${shellLine([d.exe, ...login.slice(1)])}`);
+    }
+    i.sayErr([[words(TEXTS.remoteSignsIn)], ...shownCommands]);
     if (!i.yes) {
       const a = await asked(i, stop, TEXTS.runThese(todo.length));
       if (!/^(|y|yes)$/i.test(a.trim()))
@@ -810,7 +818,7 @@ async function addRemote(
     i.sayErr([t`${words(display as Static)}: ${words(appliedWhy(ran))}`]);
     return { host, state: "failed", reason: appliedReason(ran), why: [[words(appliedWhy(ran))]] };
   }
-  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
   if (after.kind !== "yes") {
     return {
       host,
@@ -819,10 +827,28 @@ async function addRemote(
       why: [[words(TEXTS.entryNotSeen)], t`  ${shellLine(removeCommand(host) as string[])}`],
     };
   }
+  const login = remoteLoginCommand(host);
+  const why: Line[] = entryHolds(after.out, url) ? [] : [[words(TEXTS.addressNotSeenAfter)]];
+  if (login !== undefined) {
+    const loginRun = [exe, ...login.slice(1)];
+    if (i.stdinTerminal && i.stderrTerminal) {
+      if (!i.json) i.sayErr([t`${words(display as Static)}: ${words(TEXTS.remoteLoginOpening)}`]);
+      const loggedIn = await runInteractiveHostCommand(
+        loginRun,
+        i.env,
+        i.hostTimeoutMs ?? LOGIN_TIMEOUT_MS,
+        stop,
+        i.json ? (chunk) => i.passOn.err(chunk.toString("utf8")) : undefined,
+      );
+      if (loggedIn.kind !== "done") {
+        why.push([words(TEXTS.remoteLoginFollowUp)], t`  ${shellLine(loginRun)}`);
+      }
+    }
+  }
   return {
     host,
     state: "done",
-    ...(entryHolds(after.out, url) ? {} : { why: [[words(TEXTS.addressNotSeenAfter)]] }),
+    ...(why.length > 0 ? { why } : {}),
   };
 }
 
@@ -1044,7 +1070,7 @@ async function addHost(
   }
   // Looked up again: no entry before, the command done, an entry now: added. Its output is never
   // shown; the path in it only adds a line when it is not seen (hosts write it their own ways).
-  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop);
+  const after = await hostEntry(exe, i.env, i.lookupTimeoutMs, stop, HOST_INFO[host].lookup);
   if (after.kind !== "yes" && stop.aborted) {
     // Asked to stop while it looked: the command did succeed, so the instance is kept (the host
     // may be using it); only the entry was not checked.

@@ -328,3 +328,77 @@ describe("entryHolds: the path with no path character either side, escapes taken
     expect(entryHolds(`${ESC}]8;;file://${P}${bel}${P}${ESC}]8;;${bel}`, P)).toBe(true);
   });
 });
+
+describe("setup: local antigravity (agy mcp list and agy mcp add)", () => {
+  it("discovers agy, checks mcp list, runs agy mcp add --env, and verifies the full path", async () => {
+    const agyState = mkdtempSync(join(root, "agy-local-"));
+    writeFileSync(
+      join(hosts, "agy"),
+      `#!/bin/sh
+case "$1" in --version) echo "1.5.18"; exit 0 ;; esac
+if [ "$2" = list ]; then
+  printf '%s\\n' 'NAME              TYPE   STATUS   COMMAND/URL'
+  [ -f "${agyState}/entry" ] && /bin/cat "${agyState}/entry"
+  exit 0
+fi
+if [ "$2" = add ]; then
+  printf '%s\\0' "$@" > "${agyState}/args"
+  printf '%s\\n' "saveslot          stdio  enabled  ${entry} mcp" > "${agyState}/entry"
+  exit 0
+fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+    answer = (req, res) => {
+      const path = (req.url ?? "").split("?")[0];
+      if (req.method === "GET" && path === "/v1/slots")
+        return json(res, 200, { level: "list", total: 1, slots: [{ slot: "health", tables: [] }] });
+      if (req.method === "GET" && path === "/v1/connections")
+        return json(res, 200, { connections: [], total: 0 });
+      if (req.method === "POST" && path === "/v1/connections") {
+        return json(res, 200, {
+          id: ID,
+          name: "t · Antigravity",
+          scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+          via: "token",
+          created_at: "2026-12-02T08:00:00Z",
+          token: NEW,
+        });
+      }
+      json(res, 404, { error: { code: "not_found", message: "no route" } });
+    };
+    let out = "";
+    let err = "";
+    const code = await run(
+      ["--home", home, "setup", "--yes", "--host", "antigravity", "--json"],
+      { PATH: hosts },
+      {
+        out: (s) => {
+          out += s;
+        },
+        err: (s) => {
+          err += s;
+        },
+        stdoutIsTTY: false,
+        stderrIsTTY: false,
+        entry,
+        hostname: "t",
+        platform: "darwin",
+        watchSignals: () => () => {},
+      },
+      services,
+    );
+    expect(code).toBe(0);
+    const body = JSON.parse(out);
+    expect(body.hosts).toEqual([
+      {
+        host: "antigravity",
+        state: "done",
+        connection: { id: ID, name: "t · Antigravity", state: "live" },
+      },
+    ]);
+    expect(out).not.toContain(NEW);
+    expect(err).not.toContain(NEW);
+  });
+});

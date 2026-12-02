@@ -976,7 +976,37 @@ describe("runHostCommand and onPath", () => {
     });
     expect(await hostEntry(script("has-not", "exit 1"), {})).toEqual({ kind: "no" });
     expect(await hostEntry(script("hangs", "/bin/sleep 30"), {}, 300)).toEqual({ kind: "unknown" });
+    const agyList = script(
+      "agy-list",
+      [
+        'printf "%s\\n" "NAME              TYPE   STATUS   COMMAND/URL"',
+        'printf "%s\\n" "saveslot-old      stdio  enabled  /usr/local/bin/saveslot mcp"',
+        'printf "%s\\n" "my-saveslot       http   enabled  https://api.saveslot.ai/mcp"',
+        'printf "%s\\n" "other             stdio  enabled  npx saveslot mcp"',
+        'if [ -n "$HAS_EXACT" ]; then printf "%s\\n" "saveslot          stdio  enabled  /usr/local/bin/saveslot mcp"; fi',
+      ].join("\n"),
+    );
+    expect(await hostEntry(agyList, {}, 5000, undefined, "list")).toEqual({ kind: "no" });
+    expect(await hostEntry(agyList, { HAS_EXACT: "1" }, 5000, undefined, "list")).toEqual({
+      kind: "yes",
+      out: "saveslot          stdio  enabled  /usr/local/bin/saveslot mcp",
+    });
   }, 15_000);
+
+  it("opencode local connect prints the command with notes, and --apply is refused (2)", async () => {
+    service();
+    const r = await cli(["connect", "opencode", "--name", "laptop · OpenCode"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(
+      `  opencode mcp add --global --env SAVESLOT_TOKEN=${NEW} saveslot -- ${entry} mcp\n`,
+    );
+    expect(r.out).toContain(TEXTS.opencodeReplaces);
+    expect(r.out).toContain(TEXTS.opencodeFileMode);
+
+    const applied = await cli(["connect", "opencode", "--name", "laptop · OpenCode", "--apply"]);
+    expect(applied.code).toBe(2);
+    expect(applied.err).toContain(TEXTS.applyNotHere);
+  });
 
   it("much on both pipes: read and dropped, no stall", async () => {
     const host = script(

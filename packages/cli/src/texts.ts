@@ -21,6 +21,8 @@ export const gap = (n: number): Static => s(" ".repeat(Math.max(0, Math.trunc(n)
 const HOST_NAMES: ReadonlyMap<string, string> = new Map([
   ["claude-code", "Claude Code"],
   ["codex", "Codex"],
+  ["antigravity", "Antigravity"],
+  ["opencode", "OpenCode"],
   ["cursor", "Cursor"],
   ["claude-desktop", "Claude Desktop"],
   ["vscode", "VS Code"],
@@ -88,10 +90,10 @@ export const TEXTS = {
       "                            the whole log as NDJSON; --encrypt: an age file under a passphrase",
       "  import <file>… [--passphrase-file p] [--yes]",
       "                            an export, loaded into an empty saveslot",
-      "  setup [--template t]… [--host claude-code|codex]… [--scope …] [--timezone z] [--yes]",
+      "  setup [--template t]… [--host claude-code|codex|antigravity]… [--scope …] [--timezone z] [--yes]",
       "                            first use: init, start, a slot, and the hosts found",
       "  connect <host> --name <name> [--scope +schema | -write | read,write…] [--slots <slot>,…] [--apply]",
-      "        hosts: claude-code, codex, cursor, claude-desktop, vscode, generic, http",
+      "        hosts: claude-code, codex, antigravity, opencode, cursor, claude-desktop, vscode, generic, http",
       "  connections list          the connection instances, revoked ones too",
       "  connections revoke <name or ci_…> [--yes]",
       "  connections rename <name or ci_…> <new name>",
@@ -444,12 +446,12 @@ export const TEXTS = {
 
   // connect, connections, snippet (06 §3.2, §3.4, §4.9)
   connectArgs: s(
-    "give the host: saveslot connect claude-code|codex|cursor|claude-desktop|vscode|generic|http --name <name>",
+    "give the host: saveslot connect claude-code|codex|antigravity|opencode|cursor|claude-desktop|vscode|generic|http --name <name>",
   ),
   nameMissing: s('give the connection instance a name: --name "<device> · <host>"'),
   slotsBad: s("--slots takes slot names, comma separated: --slots health,ledger"),
   applyNotHere: s(
-    "--apply runs a host's add command: claude-code and codex have one; for vscode, run the command connect prints yourself; for the others, paste what it prints",
+    "--apply runs a host's add command: claude-code, codex and antigravity have one; for vscode and opencode, run the command connect prints yourself; for the others, paste what it prints",
   ),
   scopeBad: s("--scope takes scope names, comma separated: +schema, -write, or read,write,schema"),
   scopeMixed: s(
@@ -503,6 +505,15 @@ export const TEXTS = {
   vscodeFileMode: s(
     'note: it writes the token into VS Code\'s user mcp.json, which other users of this computer can read. Make the file yours only afterwards: chmod 600 "$HOME/Library/Application Support/Code/User/mcp.json" on macOS, chmod 600 ~/.config/Code/User/mcp.json on Linux.',
   ),
+  opencodeReplaces: s(
+    "note: opencode mcp add replaces an entry named saveslot in OpenCode without asking.",
+  ),
+  opencodeFileMode: s(
+    "note: OpenCode writes the token into ~/.config/opencode/opencode.json (0644) and logs the command arguments to ~/.local/share/opencode/log/opencode.log (0644), which other users of this computer can read. Make both files yours only afterwards (chmod 600).",
+  ),
+  antigravityFileMode: s(
+    "note: agy mcp add writes the token into ~/.gemini/config/mcp_config.json (0644), which other users of this computer can read. Make the file yours only afterwards: chmod 600 ~/.gemini/config/mcp_config.json.",
+  ),
   pasteHttp: s("Send the token as Authorization: Bearer <token> on the socket:"),
   pasteGeneric: s("An MCP client's server entry:"),
   socketWord: s("socket"),
@@ -511,6 +522,9 @@ export const TEXTS = {
   remoteSignsIn: s(
     "No token here: the host signs in itself. It opens the server's authorization page, where you name this connection and choose its scopes; it sees every slot.",
   ),
+  remoteLoginStep: s("Then open SaveSlot's authorization page in your browser:"),
+  remoteLoginOpening: s("opening SaveSlot in your browser to authorize — press Authorize there"),
+  remoteLoginFollowUp: s("To authorize in your browser, run:"),
   cursorServerFallback: (profile: string) =>
     s(
       `If this server turned dynamic client registration off, Cursor cannot sign in: issue it a static token instead, saveslot connect http --profile ${profile} --name <name>, and add it to the entry as the header Authorization: Bearer <token>.`,
@@ -546,7 +560,7 @@ export const TEXTS = {
   doneSignedIn: s("signed in"),
   setupServerAfter: (profile: string) =>
     s(
-      `Each host asks you to authorize it on first use. To run saveslot's other commands with this server: saveslot profile use ${profile}`,
+      `Any host not yet authorized will ask you to authorize it on first use. To run saveslot's other commands with this server: saveslot profile use ${profile}`,
     ),
   profileArgs: s("give the profile: saveslot profile use <profile>"),
   profileListArgs: s("profile list takes no arguments"),
@@ -1009,14 +1023,14 @@ export const TEXTS = {
   setupUsage: (templates: readonly string[]) =>
     s(
       [
-        "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex]… [--scope <scopes>] [--yes]",
+        "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex|antigravity]… [--scope <scopes>] [--yes]",
         "",
         "  Sets saveslot up in one go: initialises it, starts the service, makes a slot when there is none,",
         "  and connects the hosts found on this machine, asking once before it changes any host.",
         "",
         `  --template <template>  a slot from a template (repeatable): ${templates.join(", ")}`,
         "  --timezone <zone>      the time zone of the slots --template makes (an IANA name)",
-        "  --host <host>          a host to connect (repeatable): claude-code, codex",
+        "  --host <host>          a host to connect (repeatable): claude-code, codex, antigravity",
         "  --scope <scopes>       the connections' scopes (default: saveslot.read saveslot.write saveslot.schema)",
         "  --yes                  ask nothing: what is not given is not done (no --template: no slot;",
         "                         no --host: no host connected)",
