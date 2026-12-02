@@ -117,7 +117,7 @@ export const COMMON = {
 export const CATALOG = {
   title: "See what this user has recorded (start here)",
   description: [
-    "See what this user has recorded (which slots, tables and fields exist): start here when looking up their own records.",
+    "See which slots, tables and fields this user's saveslot has.",
     "Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since.",
     'Start with the default `list` for the overview, then `level: "table"` for the fields, units, relations and data overview of a few tables.',
     "Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases.",
@@ -139,7 +139,7 @@ export const CATALOG = {
 export const QUERY = {
   title: "Look up this user's records",
   description: [
-    "Look up this user's records in a table, filtered by conditions, order, count, or business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on.",
+    "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on.",
     "Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row.",
     "It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on).",
     { text: "For aggregates and joins, use saveslot_sql.", needs: "saveslot_sql" },
@@ -189,7 +189,7 @@ export const QUERY = {
 export const SQL = {
   title: "Summarize or compare this user's records (read-only SQL)",
   description: [
-    "Summarize, join or aggregate this user's records with one read-only SQL SELECT (for totals, comparisons and time windows). Tables and fields by name.",
+    "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name.",
     'NOW() is not taken: for "today" write saveslot_today() (saveslot_now() for the moment), which go by `at`.',
     "The result has no `ver`.",
     { text: "To change a row, read it first with saveslot_query.", needs: "saveslot_query" },
@@ -217,7 +217,7 @@ export const SQL = {
 export const HISTORY = {
   title: "See how this user's record changed and its past values",
   description: [
-    "See how this user's record came to be as it is, or what it was earlier: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`).",
+    "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`).",
     "Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo.",
     {
       text: "Which records a change was based on is in `timeline` too.",
@@ -259,9 +259,9 @@ export const HISTORY = {
 export const SOURCES = {
   title: "Find what this user originally said (sources)",
   description: [
-    "Find or read what this user originally said and other recorded sources (user words, tool results and file references), and what each produced.",
+    "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
     {
-      text: 'Previewing the effect before a deletion (`mode: "deletion_preview"`) is also here; a preview deletes nothing.',
+      text: 'And preview what a deletion would remove (`mode: "deletion_preview"`); a preview deletes nothing.',
       later: "P3",
     },
   ],
@@ -286,7 +286,7 @@ export const SOURCES = {
 export const PENDING = {
   title: "See what is waiting for this user's decision",
   description: [
-    "See what changes or conflicts are waiting for this user's decision (pending items: conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version.",
+    "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version.",
     "Use it when a receipt or a read names a pending item, or the user asks what is waiting for them.",
     { text: "Records flagged as possible duplicates are pending items too.", later: "P2" },
     { text: "Deletions that can still be undone are pending items too.", later: "P3" },
@@ -408,9 +408,9 @@ export const WRITE_OP_FIELDS = {
 } as const satisfies Record<string, Text>;
 
 export const RESOLVE = {
-  title: "Confirm or resolve a pending change for this user",
+  title: "Apply this user's decision on something waiting for them",
   description: [
-    "Apply this user's decision to one pending item (a conflict, or a change awaiting confirmation).",
+    "Resolve one pending item (a conflict, or a change awaiting confirmation).",
     { text: "Flagged records are resolved here too.", later: "P2" },
     { text: "Cancelling a deletion is done here too.", later: "P3" },
     "Schema changes awaiting confirmation are resolved here too.",
@@ -448,7 +448,7 @@ export const RESOLVE = {
 
 /** `idempotency_key` of the write tools (05 §9.1). */
 export const SCHEMA_DRAFT = {
-  title: "Start tracking a new topic or change its structure",
+  title: "Start a new topic, or change an existing one's structure",
   description: [
     "Create a new slot from a schema document (its tables, their fields and units), or change an existing slot's.",
     // One of the two stated exceptions to "descriptions say what a tool does" (05 §4.3, §9): this tool's
@@ -561,7 +561,7 @@ export const INSTRUCTIONS = {
   ],
   /** The line before the slot list (05 §9 «slot 清单» 1). */
   slotsLead:
-    "This user's slots (names only, not descriptions; may not be the latest; see the current list and tables with saveslot_catalog):",
+    "This user's slots (names only, not descriptions; see their tables with saveslot_catalog):",
   /** In place of the list when the credential sees no slot (05 §9 «slot 清单» 4). */
   noSlots: {
     schema:

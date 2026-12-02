@@ -442,8 +442,11 @@ describe("instructions length limits across every combination of scopes (05-surf
     for (const { scopes, listed } of scopeCombinations()) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(listed, TWO, { scoped });
-        const opening = text.split("\n").slice(0, 2).join("\n");
+        const lines = text.split("\n");
         const label = `${scopes.join("+") || "none"} scoped=${String(scoped)}`;
+        expect(lines[0], label).toMatch(/^saveslot is this user's long-term record:/);
+        expect(lines[1], label).toMatch(/^When to read:/);
+        const opening = lines.slice(0, 2).join("\n");
         expect(Array.from(opening).length, label).toBeLessThanOrEqual(512);
         expect(opening.length, label).toBeLessThanOrEqual(512);
       }

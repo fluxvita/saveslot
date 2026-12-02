@@ -118,7 +118,7 @@ for (const era of ["legacy", "modern"] as const satisfies readonly Era[]) {
       await c.close();
       expect(
         instructions.endsWith(
-          "This user's slots (names only, not descriptions; may not be the latest; see the current list and tables with saveslot_catalog):\nhealth: 1 table",
+          "This user's slots (names only, not descriptions; see their tables with saveslot_catalog):\nhealth: 1 table",
         ),
       ).toBe(true);
       // Outside its range, not there at all, or not a name: the same answer.
