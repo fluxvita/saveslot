@@ -710,8 +710,8 @@
 
 - **scope 的默认值**：
   - `connections.issue`（含本机 `saveslot setup` 与 `saveslot connect`）没给 scope 时，默认 `saveslot.read saveslot.write saveslot.schema`：能读写、能新建 slot，不能删除。
-  - 一次 OAuth 授权请求没有请求 scope 时，给 `saveslot.read saveslot.write`；授权页上可以另加 `saveslot.schema`。
-  - `saveslot.delete` 总要显式加上。
+  - 一次 OAuth 授权请求没有请求 scope 时，提供全部四个 scope（`saveslot.read saveslot.write saveslot.schema saveslot.delete`），授权页上都预选，用户去掉不给的；`saveslot.delete` 在删除上线之后才生效（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。
+  - `connections.issue` 上 `saveslot.delete` 总要显式加上。
 
 - **每个连接实例都必须有 `saveslot.read`**：写入要先读（`ver`、`sv`、事项详情），没有读权限的连接实例走不通任何流程。签发时不含 `saveslot.read` 报 `invalid_argument`（`missing_read_scope`）。只读的连接实例就是只有 `saveslot.read`。
 - **授权 = scope × slot 范围**：slot 范围是"全部"或"一个 slot 列表"，签发时定下（`connections.issue` 的 `slots`，不给 = 全部）。同一组 scope 对范围内的每个 slot 一样；要"A 可写、B 只读"就签发两个连接实例。slot 是凭证授权范围的最小单位；表级、字段级的数据权限是后续（open-questions「数据权限的表级、字段级」）。用户会话的范围恒为全部。

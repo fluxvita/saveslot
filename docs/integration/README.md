@@ -119,7 +119,7 @@ saveslot connect claude-code --profile cloud --apply
 
 `saveslot login` with nothing else signs in to the built-in `cloud` profile, which is the hosted service. For a server of your own, sign in with `saveslot login --server https://<domain> --profile <name>`, and use that profile name in place of `cloud` in the commands on this page.
 
-The host opens the authorization page: the name is filled in, the page lists the permissions the host requested (read and write when it requested none), and read and write are preselected; authorize once. `saveslot.schema` can be ticked only when the host requested it. The page does not choose slots: a credential got this way reaches every slot, including those created later. For a credential limited to some slots, issue one with `saveslot connect http --profile cloud --name "<name>" --slots …` (see [Credentials and permissions](#3-credentials-and-permissions)). For a host that only has a web interface, enter the address `https://<domain>/mcp` in its interface; A host that publishes no client ID metadata document goes through dynamic client registration: the authorization page shows where it returns to, only reading is ticked by default, and writing has to be ticked by the user; when the server has turned dynamic registration off, such a host uses a static token issued with `saveslot connect http` instead.
+The host opens the authorization page: the name is filled in, the page lists the permissions the host requested, all preselected (all four when it requested none), and the user unticks what they will not give; authorize once. Making slots and deleting are marked as the ones to think twice about; deleting takes effect only once deletion is available. The page does not choose slots: a credential got this way reaches every slot, including those created later. For a credential limited to some slots, issue one with `saveslot connect http --profile cloud --name "<name>" --slots …` (see [Credentials and permissions](#3-credentials-and-permissions)). For a host that only has a web interface, enter the address `https://<domain>/mcp` in its interface; A host that publishes no client ID metadata document goes through dynamic client registration: the authorization page shows where it returns to, and the permissions are preselected as above; when the server has turned dynamic registration off, such a host uses a static token issued with `saveslot connect http` instead.
 
 Sources: [guide chapter 11, sections 2 and 5](../guide/11-deployment.md#2-how-an-agent-connects); [spec `06-cli.md` §3](../spec/06-cli.md#3-the-getting-started-flow-local-from-zero-to-the-first-working-agent); [spec `05-surfaces.md` §1](../spec/05-surfaces.md#1-tools-and-the-operations-they-map-to).
 
@@ -233,11 +233,11 @@ Give every agent and every program its own credential (a connection), so that wh
 | Permission | Allows | Default from `setup` and `connect` | Default on the authorization page |
 |---|---|---|---|
 | `saveslot.read` | Every read operation | Required | Required |
-| `saveslot.write` | Writing, and resolving items that concern writes | Given | Preselected |
-| `saveslot.schema` | Creating slots, changing table structure | Given | Listed only when the host requested it; not preselected |
-| `saveslot.delete` | Deleting (0.2.0 has no deletion yet, so this permission has no use for now) | Not given | Listed only when the host requested it; not preselected |
+| `saveslot.write` | Writing, and resolving items that concern writes | Given | Listed and preselected when the host requested it or requested none |
+| `saveslot.schema` | Creating slots, changing table structure | Given | Listed and preselected when the host requested it or requested none; marked to think twice about |
+| `saveslot.delete` | Deleting (0.2.0 has no deletion yet, so this permission has no use for now) | Not given | Listed and preselected when the host requested it or requested none; marked to think twice about |
 
-The authorization page lists what the host requested, and read and write when it requested none.
+The authorization page lists what the host requested, all preselected, and all four when it requested none. The user unticks what they will not give.
 
 `--scope` adds to or removes from the default:
 

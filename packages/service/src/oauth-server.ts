@@ -56,8 +56,17 @@ export const ACCESS_TOKEN_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
 /** How long a CLI sign-in lasts at most, refreshed or not; a connection's grant has no limit. */
 export const CLI_SIGN_IN_SECONDS = 90 * 24 * 60 * 60;
-/** The scopes offered when a request asks for none (contract §12's default). */
-export const DEFAULT_SCOPES: readonly Scope[] = ["saveslot.read", "saveslot.write"];
+/**
+ * The scopes offered, all ticked, when a request asks for none (contract §12's default): every
+ * scope, as hosts that send no `scope` (ChatGPT among them) would otherwise get a connection that
+ * cannot make a slot. The user unticks what they will not give.
+ */
+export const DEFAULT_SCOPES: readonly Scope[] = [
+  "saveslot.read",
+  "saveslot.write",
+  "saveslot.schema",
+  "saveslot.delete",
+];
 
 const NAME_MAX = 100;
 

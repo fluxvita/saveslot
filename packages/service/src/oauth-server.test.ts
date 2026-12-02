@@ -554,7 +554,10 @@ describe("consent scopes", () => {
       "saveslot.write",
     ]);
     expect(consentScopes(["saveslot.write"], undefined)).toBeUndefined();
-    expect(consentScopes(["saveslot.read", "saveslot.schema"], undefined)).toBeUndefined();
+    // None asked: every scope is offered, so any of them may be given with saveslot.read.
+    expect(
+      consentScopes(["saveslot.delete", "saveslot.read", "saveslot.schema"], undefined),
+    ).toEqual(["saveslot.read", "saveslot.schema", "saveslot.delete"]);
     expect(
       consentScopes(["saveslot.read", "saveslot.schema"], ["saveslot.read", "saveslot.schema"]),
     ).toEqual(["saveslot.read", "saveslot.schema"]);
@@ -769,13 +772,21 @@ describe("redeeming a code", () => {
   );
 
   it.each([
-    ["without saveslot.read", '["saveslot.write"]'],
-    ["beyond the request", '["saveslot.read","saveslot.delete"]'],
-  ])(
+    ["without saveslot.read", '["saveslot.write"]', undefined],
+    // A request with no scope is offered every one, so this one asked for reading and writing only.
+    [
+      "beyond the request",
+      '["saveslot.read","saveslot.delete"]',
+      ["saveslot.read", "saveslot.write"],
+    ],
+  ] as const)(
     "scopes tampered in the stored code (%s): refused, nothing registered",
-    async (_, scopes) => {
+    async (_, scopes, requested) => {
       const name = freshName();
-      const c = await code({ name });
+      const c = await code({
+        name,
+        ...(requested === undefined ? {} : { requestedScopes: requested }),
+      });
       await control.write((tx) =>
         tx.query("UPDATE oauth_codes SET scopes = $1 WHERE hash = $2", [scopes, tokenHash(c)]),
       );
