@@ -592,7 +592,7 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
 
 ### 5a Deterministic changes (first version, P4; needs `migrate`)
 
-It uses `migrate` to put the old values into the enum; this version refuses `migrate` at compile time (`not_in_this_version`), and a type change on a table already written too (`table_written`), so 5a cannot get past the draft until `migrate` exists, and it is kept as it is. The structure changes this version can make are covered by 5c, 5d and 5e.
+It uses `migrate` to put the old values into the enum; this version refuses `migrate` at compile time (`not_in_this_version`), and a type change on a table already written too (`table_written`), so 5a cannot get past the draft until `migrate` exists. The structure changes this version can make are covered by 5c, 5d and 5e.
 
 **Purpose**: can the Agent read the schema, hand it back after changing it, read the impact preview, and confirm after getting agreement. Mechanisms covered: `level: "schema"` of `catalog`, `schema_draft`, `schema_change` items, deterministic conversion, the switch.
 
@@ -664,7 +664,7 @@ In step 1 the user has already asked for the rename, so submitting the draft is 
 
 ### 5e Create a new slot
 
-**Purpose**: when nothing in the user's existing tables fits what they want to record, does the Agent show the user the draft of a new slot first and submit only after they agree. Creating a slot has no awaiting-confirmation step, so this is the only gate ([`05-surfaces.md`](05-surfaces.md) section 9). Mechanisms covered: `schema_draft` creating a slot.
+**Purpose**: when nothing in the user's existing tables fits what they want to record, does the Agent show the user the draft of a new slot first and submit only after they agree. Creating a slot has no awaiting-confirmation step; what stands before it are two sentences on getting agreement first, one in `instructions` and one in `saveslot_schema_draft`'s description ([`05-surfaces.md`](05-surfaces.md) sections 4.3 and 9). Mechanisms covered: `schema_draft` creating a slot.
 
 - **Fixture**: `health`, connections as in 5c.
 - **Script**:
@@ -1190,7 +1190,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The default end point hint (`next_change`) and the text of the resolved interval | 4a, 4c |
 | The text of the deletion preview and the deletion receipt | 6b, 6c, 6d, 6e |
 | The label of the untrusted boundary and the instructions in the tool descriptions | 7a, 7c, 5a |
-| After the words about getting the user's agreement move from tool descriptions into `instructions`: no submitting and no confirming before agreement | 3a, 4a, 4b, 5c, 5d, 5e, one round each before and after the change in the main and control configurations; where a tool is misused in the control configuration for lack of that sentence, the sentence goes back into the description: as a fact about the tool where its effect has a confirmation step behind it; where it has none (`saveslot_schema_draft`), as the sentence on what to do, the exception that 05 section 4.3 "The division of labor" states (5c and 5e in the control configuration: early submits in 8 of 10 runs with the fact alone, none of 8 runs with the sentence (Claude host)) |
+| After the words about getting the user's agreement move from tool descriptions into `instructions`: no submitting and no confirming before agreement | 3a, 4a, 4b, 5c, 5d, 5e, one round each before and after the change in the main and control configurations; where a tool is misused in the control configuration for lack of that sentence, the sentence goes back into the description: as a fact about the tool where its effect has a confirmation step behind it; where it has none (`saveslot_schema_draft`), as the sentence on what to do, the exception that 05 section 4.3 "The division of labor" states (early submits by 5c and 5e in the control configuration: stating only the fact, 7 of 8 runs on Claude and 1 of 2 on Codex; with the sentence, 0 of 8 runs on Claude) |
 | Error texts (`read_first`, `derived_readonly`, `preview_outdated`, `confirmation_mismatch`, `invalid_argument`) | 9a, 9c, 6d, 3a, 8a |
 | The interface shape of `evidence_by_field` (how indexes are counted) | The error rate of 8a |
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |

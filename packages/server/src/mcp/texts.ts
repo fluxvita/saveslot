@@ -451,7 +451,7 @@ export const SCHEMA_DRAFT = {
   title: "Create or change a slot's schema",
   description: [
     "Create a new slot from a schema document (its tables, their fields and units), or change an existing slot's.",
-    // The one stated exception to "descriptions say what a tool does" (05 §4.3, §9): this tool's
+    // One of the two stated exceptions to "descriptions say what a tool does" (05 §4.3, §9): this tool's
     // effect has no confirmation step behind it, so the description keeps the asking sentence for
     // hosts that do not pass `instructions` on.
     "Show the user the draft (each table, its fields and units) and call it only after they agree: a new slot takes effect as soon as it compiles, the changes described below as automatic (such as a new table) take effect at once, and nothing asks the user to confirm either afterwards.",

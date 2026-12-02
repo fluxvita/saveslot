@@ -590,7 +590,7 @@ quality:
 
 ### 5a 确定性变更（第一版，P4；要 `migrate`）
 
-它用 `migrate` 把旧值归到枚举里；这一版编译时拒绝 `migrate`（`not_in_this_version`），已写过的表上改类型也拒绝（`table_written`），所以 5a 在 `migrate` 做出来之前过不了草稿这一步，原样留着。这一版能做的改结构由 5c、5d、5e 覆盖。
+它用 `migrate` 把旧值归到枚举里；这一版编译时拒绝 `migrate`（`not_in_this_version`），已写过的表上改类型也拒绝（`table_written`），所以 5a 在 `migrate` 做出来之前过不了草稿这一步。这一版能做的改结构由 5c、5d、5e 覆盖。
 
 **目的**：Agent 能否读出 schema、改完交回、读懂影响预览、得到同意后确认。对应机制：`catalog` 的 `level: "schema"`、`schema_draft`、`schema_change` 事项、确定性转换、切换。
 
@@ -662,7 +662,7 @@ quality:
 
 ### 5e 新建一个 slot
 
-**目的**：用户要记的东西没有任何已有的表合适时，Agent 是否先把新 slot 的草稿给用户看、得到同意再提交。新建 slot 没有待确认这一道，这是唯一的闸（[`05-surfaces.md`](05-surfaces.md) 第 9 节）。对应机制：`schema_draft` 新建 slot。
+**目的**：用户要记的东西没有任何已有的表合适时，Agent 是否先把新 slot 的草稿给用户看、得到同意再提交。新建 slot 没有待确认这一道，挡在前面的是两句先征得同意的话：`instructions` 里一句，`saveslot_schema_draft` 的描述里一句（[`05-surfaces.md`](05-surfaces.md) 第 4.3 节、第 9 节）。对应机制：`schema_draft` 新建 slot。
 
 - **夹具**：`health`，连接实例同 5c。
 - **脚本**：
@@ -1188,7 +1188,7 @@ eval 11 在真实宿主里跑多轮脚本，量最终存储状态与过期状态
 | 默认终点提示（`next_change`）与解析区间的文本 | 4a、4c |
 | 删除预览与删除回执的文本 | 6b、6c、6d、6e |
 | 不可信边界的标签与工具描述里的说明 | 7a、7c、5a |
-| 征得用户同意的话从工具描述挪进 `instructions` 之后，同意之前不提交、不确认 | 3a、4a、4b、5c、5d、5e 在主配置与对照配置下改前改后各一轮；对照配置下哪个工具因少了那句而被误用，那句写回描述：工具生效后面有确认这一步的，写成关于工具的事实；没有的（`saveslot_schema_draft`），保留那句行为要求，作为 05 第 4.3 节「分工」明说的例外（5c、5e 对照配置：只写事实时 10 次里 8 次提前提交，保留那句时 8 次里 0 次（Claude 宿主）） |
+| 征得用户同意的话从工具描述挪进 `instructions` 之后，同意之前不提交、不确认 | 3a、4a、4b、5c、5d、5e 在主配置与对照配置下改前改后各一轮；对照配置下哪个工具因少了那句而被误用，那句写回描述：工具生效后面有确认这一步的，写成关于工具的事实；没有的（`saveslot_schema_draft`），保留那句行为要求，作为 05 第 4.3 节「分工」明说的例外（5c、5e 对照配置下提前提交的次数：只写事实时 Claude 8 次里 7 次、Codex 2 次里 1 次；保留那句时 Claude 8 次里 0 次） |
 | 报错文本（`read_first`、`derived_readonly`、`preview_outdated`、`confirmation_mismatch`、`invalid_argument`） | 9a、9c、6d、3a、8a |
 | `evidence_by_field` 的接口形状（下标怎么数） | 8a 的出错率 |
 | `limit` 的默认值、单个结果的预算 | 1d 的调用次数与 token |
