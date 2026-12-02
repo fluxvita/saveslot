@@ -142,6 +142,24 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     expect(opening).toContain("When to read:");
   });
 
+  it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
+    const rule = "Revoke only records the user names one by one, after they confirm the list.";
+    const bulk =
+      "When they ask to remove everything, or many records at once, do not do it with saveslot_write";
+    for (const set of ["default", "readWrite", "every"] as const) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools(set), TWO, { scoped });
+        expect(text).toContain(rule);
+        expect(text).toContain(bulk);
+      }
+    }
+    for (const set of ["readOnly", "readSchema"] as const) {
+      const text = instructionsFor(tools(set), TWO, { scoped: false });
+      expect(text).not.toContain("Revoke only");
+      expect(text).not.toContain("bulk delete");
+    }
+  });
+
   it("the list in name order; a table, tables; a long name counted, not listed", () => {
     const list = slotList(
       [
