@@ -1361,12 +1361,18 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
       );
       return;
     case "slot_policy":
+      // A change (v = 2): the slot is there (not removed) and its policy at the version before;
+      // anything else is not this log's state, and apply stops (09 §5.4).
       await one(
         tx,
         seq,
-        "UPDATE slots SET policy_seq = $1, policy_version = $2 WHERE id = $3",
+        c.change
+          ? "UPDATE slots SET policy_seq = $1, policy_version = $2 WHERE id = $3 AND policy_version = $2 - 1"
+          : "UPDATE slots SET policy_seq = $1, policy_version = $2 WHERE id = $3",
         [c.seq, c.policy_version, c.id],
-        `no slot ${c.id}`,
+        c.change
+          ? `slot ${c.id} missing, or its policy not at version ${c.policy_version - 1}`
+          : `no slot ${c.id}`,
       );
       return;
     case "ddl":

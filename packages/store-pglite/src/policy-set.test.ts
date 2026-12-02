@@ -1,0 +1,528 @@
+// `policy.set` on PGlite (04-contract §17; 09 §5.4 `slot.policy_set` at v = 2; decision record
+// change-slot-policy.md §9): which drafts apply at once after the policy changed, that nothing
+// earlier is judged again, the same set appending nothing, the refusals, `policy.get` and the
+// catalog reading the new policy, and the log replayed from empty giving the same state. Who may call
+// it (a user session only) is the service's, tested with its wiring. Fictional IDs and names.
+
+import { createHash } from "node:crypto";
+import {
+  applyEvents,
+  catalog,
+  createOpsContext,
+  createTenant,
+  ImportRejected,
+  importIntoStaging,
+  KERNEL_TABLES,
+  policyGet,
+  policySet,
+  readEvents,
+  readTail,
+  removeSlot,
+  schemaDraft,
+  type Tx,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bodyOf, exportLinesOf, segmentOf } from "./testing/export-file.fixture.ts";
+import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"8".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+
+const NOTES = {
+  name: "notes",
+  kind: "base",
+  description: "timeless notes",
+  time: { type: "none" },
+  fields: [{ name: "b", type: "text", required: true, description: "the note" }],
+};
+/** Every class, in the order 09 §5.4 lists them. */
+const ALL = [
+  "add_table",
+  "add_derived_table",
+  "add_optional_field",
+  "description",
+  "rename_unused",
+  "loosen_constraint",
+  "duplicate_keys",
+  "restructure_unused",
+];
+const WITHOUT_OPTIONAL = ALL.filter((c) => c !== "add_optional_field");
+
+let s: ReusableStore;
+let minute = 0;
+const ctx = (task: string | null = null) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task,
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-30T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const rows = async (q: string, params: unknown[] = []) =>
+  (await s.store.read((tx) => tx.query(q, params as never))).rows as Record<string, unknown>[];
+const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+const set = (params: unknown): Promise<Any> => policySet(s.store, ctx(), params);
+const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
+  try {
+    await f();
+  } catch (e) {
+    const x = e as { code?: string; detail?: Record<string, unknown> };
+    if (x.code === undefined) throw e;
+    return { code: x.code, ...(x.detail ?? {}) };
+  }
+  return undefined;
+};
+
+let slotId: string;
+let tableId: string;
+/** The slot's notes table with an optional field `c` added: an `add_optional_field` change. */
+const withField = () => ({
+  slot: "ledger",
+  base_version: 1,
+  timezone: "Asia/Shanghai",
+  tables: [
+    {
+      ...NOTES,
+      id: tableId,
+      fields: [
+        { ...NOTES.fields[0], id: "f1" },
+        { name: "c", type: "text", description: "more" },
+      ],
+    },
+  ],
+});
+/** `ctx.policy_version` of the latest draft's head event. */
+const draftPolicyVersion = async () =>
+  JSON.parse(
+    (
+      await rows(
+        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'ctx'
+         WHERE e.type = 'schema.draft_submitted' ORDER BY e.seq DESC LIMIT 1`,
+      )
+    )[0]?.["body"] as string,
+  ).policy_version;
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-policy-set-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  await createTenant(s.store, ctx());
+  const d = (await schemaDraft(s.store, ctx("schema"), {
+    document: { slot: "ledger", base_version: null, timezone: "Asia/Shanghai", tables: [NOTES] },
+  })) as Any;
+  expect(d.outcome).toBe("applied");
+  slotId = (await rows("SELECT id FROM slots"))[0]?.["id"] as string;
+  tableId = (await rows("SELECT table_id FROM catalog"))[0]?.["table_id"] as string;
+}, T);
+
+describe("policy.set", () => {
+  it(
+    "add_optional_field taken out: such a draft waits for a confirmation, judged at version 2; put back: applied at once, at version 3",
+    async () => {
+      expect(await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL })).toMatchObject({
+        policy_version: 2,
+        auto_apply: WITHOUT_OPTIONAL,
+      });
+      const pending = (await schemaDraft(s.store, ctx("schema"), { document: withField() })) as Any;
+      expect(pending.outcome).toBe("pending");
+      expect(await draftPolicyVersion()).toBe(2);
+      // The item opened then stays pending, its policy version as recorded (not judged again).
+      const item = pending.item.id as string;
+      expect(await set({ slot: "ledger", auto_apply: ALL })).toMatchObject({ policy_version: 3 });
+      expect(await rows("SELECT state FROM pending_items WHERE id = $1", [item])).toEqual([
+        { state: "open" },
+      ]);
+      const created = JSON.parse(
+        (
+          await rows(
+            `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+             WHERE e.type = 'item.created' ORDER BY e.seq DESC LIMIT 1`,
+          )
+        )[0]?.["body"] as string,
+      );
+      expect(created.policy_version).toBe(2);
+      // The same draft submitted again (another task, so not a repeat of the same request, 04-contract
+      // `schema_draft`): judged by the new policy, applied at once.
+      const again = (await schemaDraft(s.store, ctx("schema again"), {
+        document: withField(),
+      })) as Any;
+      expect(again.outcome).toBe("applied");
+      expect(await draftPolicyVersion()).toBe(3);
+    },
+    T,
+  );
+
+  it(
+    "the new policy is what policy.get and the catalog's schema level read; one head event at v = 2",
+    async () => {
+      const before = await tail();
+      // The initial policy: every key but the two changed is written again as it is.
+      const initial = JSON.parse(
+        (
+          await rows(
+            `SELECT c.body FROM slots s JOIN content c ON c.seq = s.policy_seq AND c.path = 'policy'`,
+          )
+        )[0]?.["body"] as string,
+      );
+      await set({ slot: "ledger", auto_apply: ["description", "add_table"] });
+      const expected = { policy_version: 2, auto_apply: ["add_table", "description"] };
+      expect(await policyGet(s.store, ctx(), { slot: "ledger" })).toMatchObject(expected);
+      const c = (await catalog(s.store, ctx(), { level: "schema", slot: "ledger" })) as Any;
+      expect(c.policy).toMatchObject(expected);
+      const appended = await rows(
+        "SELECT seq, type, op, header FROM events WHERE seq > $1 ORDER BY seq",
+        [before],
+      );
+      expect(appended.map((e) => [e["type"], Number(e["op"]) === Number(e["seq"])])).toEqual([
+        ["slot.policy_set", true],
+      ]);
+      const header = JSON.parse(appended[0]?.["header"] as string);
+      expect([header.v, header.actor, "op" in header]).toEqual([2, USER, false]);
+      // The whole policy, the keys not changed copied over.
+      const body = (
+        await rows("SELECT path, body FROM content WHERE seq = $1 ORDER BY path", [
+          Number(appended[0]?.["seq"]),
+        ])
+      ).map((r) => [r["path"], JSON.parse(r["body"] as string)]);
+      expect(body).toEqual([
+        ["ctx", { now: expect.any(String), ruleset_version: expect.any(Number) }],
+        ["policy", { ...initial, policy_version: 2, auto_apply: ["add_table", "description"] }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "the same set as now: nothing appended, the policy as it is",
+    async () => {
+      const before = await tail();
+      expect(await set({ slot: "ledger", auto_apply: [...ALL].reverse() })).toMatchObject({
+        policy_version: 1,
+        auto_apply: ALL,
+      });
+      expect(await tail()).toBe(before);
+    },
+    T,
+  );
+
+  it(
+    "refused: an unknown or repeated class, a key this version does not change, a slot not there",
+    async () => {
+      const before = await tail();
+      expect(
+        await thrown(() => set({ slot: "ledger", auto_apply: ["add_table", "x"] })),
+      ).toMatchObject({
+        code: "invalid_argument",
+        param: "auto_apply",
+      });
+      expect(
+        await thrown(() => set({ slot: "ledger", auto_apply: ["add_table", "add_table"] })),
+      ).toMatchObject({ code: "invalid_argument", param: "auto_apply" });
+      for (const k of ["rank", "effective_value_rule", "high_impact", "user_session_only"]) {
+        expect(await thrown(() => set({ slot: "ledger", auto_apply: [], [k]: {} }))).toMatchObject({
+          code: "not_in_this_version",
+          param: k,
+        });
+      }
+      expect(await thrown(() => set({ slot: "nowhere", auto_apply: [] }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+        param: "slot",
+      });
+      // A slot is named, never given by its ID: the slot's own ID names no slot.
+      expect(await thrown(() => set({ slot: slotId, auto_apply: [] }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+        param: "slot",
+      });
+      expect(await tail()).toBe(before);
+    },
+    T,
+  );
+
+  it(
+    "a slot named like a slot ID is found by its name, by policy.get and policy.set alike; another slot's ID names no slot but the one named so",
+    async () => {
+      const named = async (slot: string, table: string) => {
+        const d = (await schemaDraft(s.store, ctx(`create ${slot}`), {
+          document: {
+            slot,
+            base_version: null,
+            timezone: "Asia/Shanghai",
+            tables: [{ ...NOTES, name: table }],
+          },
+        })) as Any;
+        expect(d.outcome).toBe("applied");
+        return d.slot_id as string;
+      };
+      const version = async (slot: string) =>
+        ((await policyGet(s.store, ctx(), { slot })) as Any).policy_version;
+
+      // Named in the form of a slot ID, no slot's ID: get and set reach that slot.
+      const idShaped = `sl_${"0".repeat(16)}`;
+      const first = await named(idShaped, "jottings");
+      expect(first).not.toBe(idShaped);
+      expect(await set({ slot: idShaped, auto_apply: [] })).toMatchObject({
+        slot: idShaped,
+        policy_version: 2,
+        auto_apply: [],
+      });
+      expect(await policyGet(s.store, ctx(), { slot: idShaped })).toMatchObject({
+        policy_version: 2,
+        auto_apply: [],
+      });
+
+      // Named what the ledger's ID is: the string is that slot's name for get and set alike, and the
+      // ledger is not changed.
+      const second = await named(slotId, "scribbles");
+      expect(second).not.toBe(slotId);
+      expect(await version(slotId)).toBe(1);
+      expect(await set({ slot: slotId, auto_apply: ["add_table"] })).toMatchObject({
+        slot: slotId,
+        policy_version: 2,
+        auto_apply: ["add_table"],
+      });
+      expect(await policyGet(s.store, ctx(), { slot: slotId })).toMatchObject({
+        policy_version: 2,
+        auto_apply: ["add_table"],
+      });
+      expect(await policyGet(s.store, ctx(), { slot: "ledger" })).toMatchObject({
+        policy_version: 1,
+        auto_apply: ALL,
+      });
+      // The policy event of the second set is on the slot named so.
+      const last = await rows(
+        "SELECT slot FROM events WHERE type = 'slot.policy_set' ORDER BY seq DESC LIMIT 1",
+      );
+      expect(last).toEqual([{ slot: second }]);
+    },
+    T,
+  );
+
+  it(
+    "a slot removed, or out of the caller's range: not_found, nothing appended",
+    async () => {
+      const scoped = createOpsContext({
+        ...JSON.parse(JSON.stringify(ctx())),
+        visibility: { kind: "scoped", slots: [] },
+      });
+      const before = await tail();
+      expect(
+        await thrown(() => policySet(s.store, scoped, { slot: "ledger", auto_apply: [] })),
+      ).toMatchObject({ code: "not_found", reason: "slot", param: "slot" });
+      expect(await tail()).toBe(before);
+      await removeSlot(s.store, ctx(), { slot_id: slotId } as never);
+      const removed = await tail();
+      expect(await thrown(() => set({ slot: "ledger", auto_apply: [] }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+        param: "slot",
+      });
+      expect(await tail()).toBe(removed);
+    },
+    T,
+  );
+
+  it(
+    "a slot whose policy only was changed is still empty: it can be removed",
+    async () => {
+      await set({ slot: "ledger", auto_apply: [] });
+      expect(await removeSlot(s.store, ctx(), { slot_id: slotId } as never)).toMatchObject({
+        slot_id: slotId,
+      });
+    },
+    T,
+  );
+});
+
+/** Sets the `policy_version` of the event at `seq`'s policy block, its checksum with it. */
+async function setPolicyVersion(tx: Tx, seq: number, version: number): Promise<void> {
+  const body = JSON.parse(
+    (
+      await tx.query<{ body: string }>(
+        "SELECT body FROM content WHERE seq = $1 AND path = 'policy'",
+        [seq],
+      )
+    ).rows[0]?.body as string,
+  );
+  body.policy_version = version;
+  const text = JSON.stringify(body);
+  await tx.query("UPDATE content SET body = $2, checksum = $3 WHERE seq = $1 AND path = 'policy'", [
+    seq,
+    text,
+    createHash("sha256").update(text).digest("hex"),
+  ]);
+}
+
+describe("the log replayed", () => {
+  /** The log copied into an empty storage, `edit` applied to its content first, then applied. */
+  /** The log copied into an empty storage, `edit` made to the copy, then applied there. */
+  async function replayed(edit?: (tx: Tx) => Promise<void>) {
+    const replica = await openReusable("saveslot-policy-set-replica-");
+    try {
+      const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+      const content = await s.store.read((tx) =>
+        tx.query("SELECT * FROM content ORDER BY seq, path"),
+      );
+      const result = await replica.store
+        .write(async (tx) => {
+          const insert = async (table: string, rs: readonly Record<string, unknown>[]) => {
+            for (const e of rs) {
+              const cols = Object.keys(e);
+              await tx.query(
+                `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
+                Object.values(e) as never,
+              );
+            }
+          };
+          await insert("events", events.rows as never);
+          await insert("content", content.rows as never);
+          await edit?.(tx);
+          const end = Number(
+            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")).rows[0]?.n,
+          );
+          await applyEvents(tx, await readEvents(tx, 1, end));
+          return "applied";
+        })
+        .catch((e: { reason?: string }) => e.reason ?? String(e));
+      const kept = new Set(
+        KERNEL_TABLES.filter((t) => t.class !== "materialized").map((t) => t.name),
+      );
+      const state = async (store: typeof s.store) => {
+        const all = await store.read(snapshot);
+        return Object.fromEntries(Object.entries(all).filter(([name]) => !kept.has(name)));
+      };
+      return {
+        result,
+        same:
+          result === "applied" &&
+          JSON.stringify(await state(replica.store)) === JSON.stringify(await state(s.store)),
+      };
+    } finally {
+      await replica.close();
+    }
+  }
+
+  it(
+    "from empty: the same state as live",
+    async () => {
+      await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
+      await set({ slot: "ledger", auto_apply: ALL });
+      expect(await replayed()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+
+  it(
+    "a change whose version does not follow the slot's: apply stops (inconsistent)",
+    async () => {
+      await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
+      const at = await tail();
+      expect((await replayed((tx) => setPolicyVersion(tx, at, 9))).result).toBe("inconsistent");
+    },
+    T,
+  );
+
+  it(
+    "a change after the slot was removed: apply stops (inconsistent)",
+    async () => {
+      await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
+      const at = await tail();
+      await removeSlot(s.store, ctx(), { slot_id: slotId } as never);
+      // The same change again at the log's end, at the version after it: the slot is gone.
+      const result = (
+        await replayed(async (tx) => {
+          const end = Number(
+            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")).rows[0]?.n,
+          );
+          const e = (
+            await tx.query<Record<string, unknown>>("SELECT * FROM events WHERE seq = $1", [at])
+          ).rows[0] as Record<string, unknown>;
+          const header = { ...JSON.parse(e["header"] as string), seq: end + 1 };
+          await tx.query(
+            `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+             VALUES ($1, $2, $3, $4, $5, $6, $1, $7)`,
+            [
+              end + 1,
+              JSON.stringify(header),
+              "h",
+              e["type"],
+              e["actor"],
+              e["at"],
+              e["slot"],
+            ] as never,
+          );
+          await tx.query(
+            `INSERT INTO content (seq, path, body, checksum)
+             SELECT $1, path, body, checksum FROM content WHERE seq = $2`,
+            [end + 1, at],
+          );
+          await setPolicyVersion(tx, end + 1, 3);
+        })
+      ).result;
+      expect(result).toBe("inconsistent");
+    },
+    T,
+  );
+});
+
+// An export holding a change of the policy goes into an empty storage: the import checks each line's
+// header with the same table (`isEventHeader`) before it replays the events with `parseEvent`; a `v`
+// that FORMAT_VERSIONS does not list for the type is refused there, as a format it does not know.
+describe("export and import", () => {
+  async function imported(edit?: (h: Record<string, unknown>) => void) {
+    await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
+    const lines = await s.store.read((tx) => exportLinesOf(tx));
+    const last = lines.at(-1) as { h: Record<string, unknown> };
+    expect([last.h["type"], last.h["v"]]).toEqual(["slot.policy_set", 2]);
+    edit?.(last.h);
+    const staging = await openReusable("saveslot-policy-set-staging-");
+    try {
+      return await importIntoStaging({
+        staging: staging.store,
+        body: bodyOf(segmentOf(lines, { tenant: TENANT }), 999),
+      }).then(
+        () => "imported",
+        (e: unknown) => {
+          if (!(e instanceof ImportRejected)) throw e;
+          return { reason: e.reason, seq: e.seq };
+        },
+      );
+    } finally {
+      await staging.close();
+    }
+  }
+
+  it(
+    "a change of the policy (v = 2) is imported",
+    async () => {
+      expect(await imported()).toBe("imported");
+    },
+    T,
+  );
+
+  it(
+    "the same event at v = 3 is refused where the line is read",
+    async () => {
+      const r = await imported((h) => {
+        h["v"] = 3;
+      });
+      // The import checks each line's header first (`isEventHeader`, the same table): a version it
+      // does not know is a format it does not know, refused before anything is replayed.
+      expect(r).toEqual({ reason: "unsupported_format", seq: await tail() });
+    },
+    T,
+  );
+});

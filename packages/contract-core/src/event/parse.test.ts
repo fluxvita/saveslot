@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FORMAT_VERSIONS } from "./header.ts";
 import { CHECKED_SHAPES, type ParseResult, parseEvent } from "./parse.ts";
 import { VOCABULARY } from "./vocabulary.ts";
 
@@ -586,5 +587,74 @@ describe("parseEvent: every shape has a checker", () => {
       { as: "o", x: 1 },
     ])
       expect(parse(withRefs(bad))).toMatchObject({ ok: false, kind: "invalid" });
+  });
+});
+
+// The format versions by type (§1.6, FORMAT_VERSIONS): the one place where a type gains a version.
+// `slot.policy_set` is at 1 (a member of the slot-creating operation) and at 2 (a head event by a
+// user, `policy.set`); every other type at 1 only. Any other `v` is refused where the event is
+// parsed, so apply stops on it rather than reads it as another version.
+describe("parseEvent: format versions by type (§1.6)", () => {
+  const POLICY = {
+    policy_version: 2,
+    effective_value_rule: "keep_current",
+    rank: { user_stated: 3, agent_inferred: 2, miss: 1 },
+    auto_apply: ["add_table", "description"],
+    high_impact: [],
+    user_session_only: [],
+  };
+  const policyChange: Sample = {
+    header: { ...head("slot.policy_set", 12), v: 2, slot: SLOT_A },
+    blocks: { ctx, policy: POLICY },
+  };
+  const policyInitial: Sample = {
+    header: { ...head("slot.policy_set", 6), op: 4, slot: SLOT_A },
+    blocks: { policy: { ...POLICY, policy_version: 1 } },
+  };
+
+  it("slot.policy_set at v = 2: a head event by a user, with ctx", () => {
+    expect(parse(policyChange)).toEqual({ ok: true, type: "slot.policy_set" });
+    expect(parse(policyInitial)).toEqual({ ok: true, type: "slot.policy_set" });
+  });
+
+  it("slot.policy_set at v = 2: refused as a member, by a connection, or without ctx; v = 1 with ctx refused", () => {
+    expect(issues(parse(withHeader(policyChange, { op: 4 })))).toContain(
+      "header.op: on a head event",
+    );
+    expect(issues(parse(withHeader(policyChange, { actor: CONN })))).toContain(
+      "header.actor: not allowed for this type",
+    );
+    expect(issues(parse({ ...policyChange, blocks: { policy: POLICY } }))).toContain(
+      "ctx: required at v = 2",
+    );
+    expect(issues(parse(withBlock(policyInitial, "ctx", ctx)))).toContain("ctx: only at v = 2");
+  });
+
+  it("slot.policy_set at v = 3, and every other type at v = 2: unknown format version", () => {
+    expect(issues(parse(withHeader(policyChange, { v: 3 })))).toContain(
+      "header.v: unknown format version",
+    );
+    for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
+      expect(issues(parse(withHeader(s, { v: 2 })))).toContain("header.v: unknown format version");
+    // Every type but slot.policy_set has no version 2: the table says so.
+    expect(
+      Object.entries(FORMAT_VERSIONS)
+        .filter(([, vs]) => vs.includes(2))
+        .map(([t]) => t),
+    ).toEqual(["slot.policy_set"]);
+  });
+
+  it("a parser knowing slot.policy_set at v = 1 only (as before this version) refuses v = 2: it does not read it as 1", () => {
+    // The table is the only place a version is known: taken back to 1, the same event is refused
+    // where it is parsed, the way an earlier kernel refuses it.
+    const versions = FORMAT_VERSIONS as unknown as Record<string, readonly number[]>;
+    const kept = versions["slot.policy_set"] as readonly number[];
+    versions["slot.policy_set"] = [1];
+    try {
+      expect(issues(parse(policyChange))).toContain("header.v: unknown format version");
+    } finally {
+      versions["slot.policy_set"] = kept;
+    }
+    expect(parse(policyChange)).toEqual({ ok: true, type: "slot.policy_set" });
   });
 });

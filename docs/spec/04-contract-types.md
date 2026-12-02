@@ -41,7 +41,7 @@ This document writes out the complete design. Parameters, values and operations 
 | Flags | `stale`, `pending_extraction`; `applied_by_rule` of `possibly_affected` |
 | Warnings | `job_items_appended` |
 | Hints | `job_failed` |
-| Operations | `extract_claim`, `extract_submit`, `policy.set` |
+| Operations | `extract_claim`, `extract_submit` |
 | Errors | `lease_expired`, `referenced` |
 | Slot policy | arbitration by source level during a conflict (the first version has only `keep_current`); extra high-impact tables / fields; the switch "a kind of handling accepts confirmation only from a user session" |
 | Profile | In the first version the table profile of `catalog` has only the row count, the valid-time range and the size hint `scale` (the `profile` at the `table` level); there is no "time of the most recent write". A field's value examples (`examples`, the latest K distinct values) and `described_by` are not provided in the first version |
@@ -53,7 +53,7 @@ This document writes out the complete design. Parameters, values and operations 
 | Privacy deletion | `deletion_preview`, `delete`, canceling a deletion (`cancel` on a `deletion` item); the fields and flags that exist only because of them (`pending_deletion`, `dangling_ref`), the item type `deletion`, the handle `dc_`, and the `deletion` field of `sources` | 4.7, 5.4; `Marks` (section 3), the rows of the `ErrorCode` table that concern deletion (`preview_outdated`, `pending_deletion_source`, `pending_deletion_target`, `executed` of `handle_expired`, and so on) |
 | A migration that rebuilds a physical table | adding a field, removing a field, tightening a constraint, changing precision, and changing a unit on a table that has been written to; the progress of the migration (`migration`, `migration_progress`) | 5.3 (`SchemaChange`, `SchemaImpact`, `MigrationStatus`); `draft_outdated` and the `table_written` and `migrate_failed` of `not_in_this_version` |
 | Comparison | `log.reconcile` | the `log.reconcile` part of 8.4 |
-| Changing the slot policy | `policy.set` (it is already after the first version, and is also in the table above) | 8.2 |
+| Changing the slot policy | `policy.set` | 8.2 |
 
 ---
 
@@ -1976,7 +1976,7 @@ interface SlotPolicy {
   effective_value_rule: "keep_current" | "by_rank" /* @later */;
   /** The rank table of source levels. The first version only records it and does not use it. */
   rank: { user_stated: number; agent_inferred: number; miss: number };
-  /** Which schema changes take effect directly without confirmation. The default policy has all eight on; a slot's policy is the full text written when it was created, and for a slot whose policy has no restructure_unused, this kind of change needs confirmation. */
+  /** Which schema changes take effect directly without confirmation, in the order 09 §5.4 lists them, none twice. The default policy has all eight on; a slot's policy is the full text of its current one in the log (written when the slot is created, changed by a user session with policy.set), and for a slot whose policy has no restructure_unused, this kind of change needs confirmation. */
   auto_apply: Array<"add_table" | "add_derived_table" | "add_optional_field" | "description"
                     | "rename_unused" | "loosen_constraint" | "duplicate_keys" | "restructure_unused">;
   /** Tables / fields additionally counted as high-impact. @later */
@@ -1986,7 +1986,12 @@ interface SlotPolicy {
   set_by: Actor; set_at: Instant; seq: Seq;
 }
 
-interface PolicySetParams extends Omit<SlotPolicy, "policy_version" | "set_by" | "set_at" | "seq"> {}   // @later
+/** Changes auto_apply only: the whole set after the change, not a delta (contract §17 policy.set). Another policy key reports not_in_this_version. */
+interface PolicySetParams {
+  slot: SlotName;               // by name only
+  auto_apply: SlotPolicy["auto_apply"];
+}
+// Result: SlotPolicy (the current policy after the change; the current one when the set is the same)
 ```
 
 ### 8.3 `reads.list`
@@ -2254,5 +2259,6 @@ Which operations return which error codes:
 | `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` that does not exist: `slot`) |
 | `slots.remove` | `not_found` (`slot`) |
 | `policy.get` | `not_found` (`slot`) |
+| `policy.set` | `not_found` (`slot`), `invalid_argument` (`auto_apply`: an unknown or repeated category), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |
 | `log.reconcile` | `rate_limited` (`busy`: the same tenant already has one running) |
 | `import` | `invalid_argument` (`tenant_not_empty`), `import_rejected`, `rate_limited` (`busy`: this tenant already has an import in progress), `too_large` (`import_line`) |

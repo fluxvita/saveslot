@@ -241,13 +241,13 @@ Which event types can be head events:
 | `deletion.executed` | Physical erasure at expiry; the tombstone added for a placeholder pending-deletion entry at import |
 | `schema.draft_submitted` | Submitting a schema draft |
 | `schema.switched`, `schema.migration_failed` | A background migration reaches the switch or fails |
-| `slot.policy_set` | Changing the slot policy (the initial policy at slot creation belongs to the operation of `schema.draft_submitted`). **Acting as a head event is a reserved shape that the first version does not produce**: in the first version it appears only as a member of the operation that creates a slot |
+| `slot.policy_set` | The slot policy. `v` = 1: the initial policy at slot creation, belonging to the operation of `schema.draft_submitted`; `v` = 2: a change of the policy (the contract's `policy.set`), a head event produced by a user session |
 | `principal.registered`, `principal.renamed`, `principal.revoked` | Principal management |
 | `tenant.genesis`, `tenant.restored`, `tenant.imported` | Creating a tenant, restore, import into an empty tenant |
 
 `premise.changed` (§5.10) is not a head event: it appears only as a member of these kinds of operation: a write, a resolve, a deletion confirmation, a deletion cancellation, and a schema switch (when the new version deletes a field that a premise declaration declares).
 
-The head events that carry the metadata block `ctx` (§5.1): **all head events initiated by a caller** (`write.head`, `item.resolved`, `deletion.confirmed`, `deletion.cancelled`, `schema.draft_submitted`, the three `principal.*`; `slot.policy_set` too when it later acts as a head event), and the `deletion.confirmed`, `deletion.cancelled` and `principal.revoked` that `system` produces. The other system-generated head events (`tenant.genesis`, `tenant.restored`, `deletion.executed`, `schema.switched`, `schema.migration_failed`) do not carry it. Although `tenant.imported` is initiated by a user session, like the genesis event it is an event that establishes the state of a tenant, does no judgement, has no slot, and does not carry it either. Those that carry a request key additionally have a `request_key` block.
+The head events that carry the metadata block `ctx` (§5.1): **all head events initiated by a caller** (`write.head`, `item.resolved`, `deletion.confirmed`, `deletion.cancelled`, `schema.draft_submitted`, the three `principal.*`, `slot.policy_set` at `v` = 2, `slot.removed`), and the `deletion.confirmed`, `deletion.cancelled` and `principal.revoked` that `system` produces. The other system-generated head events (`tenant.genesis`, `tenant.restored`, `deletion.executed`, `schema.switched`, `schema.migration_failed`) do not carry it. Although `tenant.imported` is initiated by a user session, like the genesis event it is an event that establishes the state of a tenant, does no judgement, has no slot, and does not carry it either. Those that carry a request key additionally have a `request_key` block.
 
 ### 4.2 Writes
 
@@ -410,9 +410,9 @@ The shape of `ctx`:
 | key | meaning |
 |---|---|
 | `now` | The current moment in the call context (taken at the entry point, possibly earlier than the event header's `at`) |
-| `today` | The date of `now` in the slot's time zone. Omitted for operations that have no slot (`principal.*`) and for a `slot.removed` that makes no judgement |
+| `today` | The date of `now` in the slot's time zone. Omitted for operations that have no slot (`principal.*`) and for a `slot.removed` or a `slot.policy_set` at `v` = 2, which make no judgement |
 | `ruleset_version` | The rule version used when this operation made its mechanical judgement (the kernel's integer version number). An operation that makes no judgement still records the kernel's version at that time. A version the kernel does not recognize: `apply` stops (§1.6) |
-| `policy_version` | The slot's policy version when this operation made its judgement. Omitted for operations that have no slot (`principal.*`) and for `slot.removed`; the `schema.draft_submitted` that creates a slot records the version of the initial policy in the same operation |
+| `policy_version` | The slot's policy version when this operation made its judgement. Omitted for operations that have no slot (`principal.*`) and for `slot.removed` and `slot.policy_set` at `v` = 2; the `schema.draft_submitted` that creates a slot records the version of the initial policy in the same operation |
 | `literal_checker` | The version of the literal match checker (including the synonym table version). Only `write.head` has it. A version the kernel does not recognize: `apply` stops (§1.6) |
 
 When a deletion is replayed, each earlier write is recomputed with the `ruleset_version` and `policy_version` recorded in its own head event.
@@ -517,10 +517,14 @@ All three are head events and carry the `ctx` of §5.1 (there is no slot, so it 
 
 #### `slot.policy_set`
 
-Produced as a member of the `schema.draft_submitted` operation when a slot is created (the initial policy); afterwards, when the policy is changed, it is a head event (the first version has no operation that changes the policy and produces only the initial one).
+Two shapes, told apart by `v` (§1.6):
+
+- **`v` = 1**: produced as a member of the `schema.draft_submitted` operation when a slot is created, the initial policy, `policy_version` 1. No `ctx`.
+- **`v` = 2**: a change of the policy (the contract's `policy.set`), a head event: no `op`; `actor` is the user principal that made the change; the event header's `slot` is the slot. It carries the `ctx` of §5.1 with only `now` and `ruleset_version` (no judgement is made, as for `slot.removed`); no `task`, `request_key` or `idempotency`: `policy.set` records no event when the set is the current one, so the same request sent again gives the same result. `policy` is the whole new policy: `auto_apply` the new set, the other keys copied from the current policy as they are, `policy_version` the current one plus 1.
 
 | path | kind | content |
 |---|---|---|
+| `ctx` | meta | At `v` = 2 only: `{"now": …, "ruleset_version": …}` (§5.1) |
 | `policy` | meta | see below |
 
 ```json
@@ -537,14 +541,35 @@ Produced as a member of the `schema.draft_submitted` operation when a slot is cr
 
 | key | meaning |
 |---|---|
-| `policy_version` | The policy version of this slot, increased by 1 with each `slot.policy_set` |
+| `policy_version` | The policy version of this slot: 1 at first, increased by 1 with each `slot.policy_set` at `v` = 2 |
 | `effective_value_rule` | The rule for the value in effect during a conflict. The first version has only `keep_current` |
 | `rank` | The rank table of source levels: on a literal match the rank of the declared level is taken, on a miss `miss` is taken. In the first version it is recorded but not used |
-| `auto_apply` | Which categories of schema change may take effect automatically without confirmation. Values: `add_table`, `add_derived_table`, `add_optional_field`, `description`, `rename_unused`, `loosen_constraint`, `duplicate_keys`, `restructure_unused` (what each means is in the table in [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md) "Kinds of change and means of migration"; changing aliases, `change_aliases`, falls under `description`; structure changes on a table that was never written and is not in use, and field changes on such a table that would otherwise need confirmation (including adding a required field and changing the time field), fall under `restructure_unused`). The default policy when a slot is created has all eight on, as in the example above. The values are written in this event at slot creation: a slot whose `auto_apply` in the log does not contain `restructure_unused` does not enjoy this category, and the first version has no operation that changes the policy |
-| `high_impact` | Tables or fields the policy additionally designates as high-impact: `[{"table": <table ID>, "fields": [<field ID>]}]`. Always empty in the first version; **non-empty is a reserved shape and does not belong to `v` = 1**, and when it is enabled the `v` of `slot.policy_set` is increased by one |
+| `auto_apply` | Which categories of schema change may take effect automatically without confirmation. Values: `add_table`, `add_derived_table`, `add_optional_field`, `description`, `rename_unused`, `loosen_constraint`, `duplicate_keys`, `restructure_unused` (what each means is in the table in [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md) "Kinds of change and means of migration"; changing aliases, `change_aliases`, falls under `description`; structure changes on a table that was never written and is not in use, and field changes on such a table that would otherwise need confirmation (including adding a required field and changing the time field), fall under `restructure_unused`). The default policy when a slot is created has all eight on, as in the example above. The values are written in this event at slot creation, and can later be changed by `policy.set` (this event at `v` = 2): a slot whose `auto_apply` in the log does not contain `restructure_unused` does not enjoy this category until a change of the policy adds it. Written in the order §5.4 lists them above, so a set is always the same bytes |
+| `high_impact` | Tables or fields the policy additionally designates as high-impact: `[{"table": <table ID>, "fields": [<field ID>]}]`. Always empty in the first version; **non-empty is a reserved shape and does not belong to `v` = 1 or 2**, and when it is enabled the `v` of `slot.policy_set` is increased by one again |
 | `user_session_only` | Decisions accepted only when confirmed by a user session: `[{"type": <item kind>, "decision": <decision>}]`. Always empty in the first version; non-empty is a reserved shape, as above |
 
-`apply`: updates the current policy pointer of `slots`.
+An example at `v` = 2 (a change of the policy, `add_optional_field` taken out):
+
+```json
+{
+  "header": {"seq": 57, "v": 2, "type": "slot.policy_set", "actor": "u_01JF3K8YQ2ZB5N6P7R8S9T0V1W",
+             "at": "2026-11-30T03:12:00.000Z", "prev_hash": "<the previous event's hash>", "slot": "sl_01JF3K9A2B3C4D5E"},
+  "blocks": {
+    "ctx": {"now": "2026-11-30T03:12:00.000Z", "ruleset_version": 1},
+    "policy": {
+      "policy_version": 2,
+      "effective_value_rule": "keep_current",
+      "rank": {"user_stated": 2, "agent_inferred": 1, "miss": 0},
+      "auto_apply": ["add_table", "add_derived_table", "description", "rename_unused",
+                     "loosen_constraint", "duplicate_keys", "restructure_unused"],
+      "high_impact": [],
+      "user_session_only": []
+    }
+  }
+}
+```
+
+`apply`: updates the current policy pointer of `slots`. At `v` = 2 it first checks that the slot exists (has not been removed) and that `policy.policy_version` is its current policy version plus 1; otherwise `apply` stops (inconsistent). `slot.policy_set` at any `v` is not a record: a slot whose policy only was changed can still be removed with `slots.remove`.
 
 #### `slot.removed`
 
@@ -1506,6 +1531,7 @@ The judgement is made online, once, at the time: comparing "the value now" with 
 | `write`, `resolve`, `schema_draft`, `delete`, cancelling a deletion | Yes (above) |
 | issuing, renaming, revoking a connection | Yes (`principal.*`) |
 | removing an empty slot | Yes (`slot.removed`); removing an already removed slot again: No |
+| changing a slot's policy | Yes (`slot.policy_set` at `v` = 2); the same as the current policy: No |
 | import into an empty tenant | Yes: the imported events are appended unchanged, followed by one `tenant.imported`, then one tombstone for each placeholder pending deletion (§5.2) |
 | a rejected request (validation failure, `read_first`, `insufficient_scope`, compile failure, a `resolve` whose table has been written to by the time of confirmation, …) | No. A rejected write produces no event and no deduplication is done |
 | a write whose fields are all no-ops | `write.head` and `source.recorded`; no `write.base` |
@@ -1951,7 +1977,7 @@ The first version produces none of the following. For each item, what is added w
 | Extraction jobs (re-extraction migrations, extraction of new fields) | New event types `schema.migration_result` (the translated result is cut into blocks by `items/<work item>/<field ID>`, with all the original text attached to the work item as provenance) and `schema.migration_abandoned` (not produced in the first version: a deterministic migration has no way out by manual abandonment); an optional block `pending_extraction` is added to `schema.switched`; the item kind `migration_diff` and its decisions; `reextract` is added to fields of `compiled`; an optional block `reextract/<k>` is added to `deletion.confirmed`; the data flag `pending_extraction` |
 | Large write jobs | New event types `job.accepted` (the request content cut into blocks by op), `job.completed`, `job.failed`; `job` is added to `trigger`; the data flag `stale` |
 | Cleanup of retired tables | A new event type `schema.retired_purged` (`actor: "system"`, `trigger: "retired_purge"`) that lists the physical tables cleaned up |
-| Slot policy changes, high impact specified by policy | `slot.policy_set` is produced by a user session as a head event (it has no `op` field and carries `ctx`, a new shape, `v` increased by one); `high_impact` and `user_session_only` start to have content; the cause code `policy_high_impact` |
+| High impact specified by policy | `high_impact` and `user_session_only` start to have content (the `v` of `slot.policy_set` increased once more); the cause code `policy_high_impact` |
 | Scope changes | A new event type `principal.scope_changed`; the slot scope changes together with it and no separate event is added |
 | The external authority level (`external_authority`) | An optional key is added to the `principal` block of `principal.registered`, recording whether this connection has been granted the right to declare this level (granting can only be done by a user session at issuance); the reserved value `external_authority` of `target.level` of source data is enabled |
 | Premises on derived rows | An optional key `partition` is added to the target of `ops/<i>/premises/<j>`; `premise.changed` is triggered by derived writes |

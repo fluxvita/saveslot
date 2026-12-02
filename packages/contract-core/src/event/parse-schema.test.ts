@@ -616,6 +616,11 @@ describe("parseEvent: the other schema blocks, value by value", () => {
       "policy.auto_apply: unique",
     ],
     [
+      "auto-apply classes out of the order of §5.4",
+      patched("slot.policy_set", "policy", { auto_apply: ["description", "add_table"] }),
+      "policy.auto_apply: not in the order of §5.4",
+    ],
+    [
       "a non-empty high_impact (reserved)",
       patched("slot.policy_set", "policy", { high_impact: [{ table: "t1", fields: ["f1"] }] }),
       "policy: high_impact",

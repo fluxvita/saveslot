@@ -16,10 +16,12 @@
 
 import {
   type EventType,
+  FORMAT_VERSIONS,
   GENESIS_PREV_HASH,
   type Hash,
   HEADER_RULES,
   type HeaderField,
+  type HeaderRule,
   type Instant,
   isEventInteger,
   isId,
@@ -33,6 +35,7 @@ import {
   type Seq,
   type SlotId,
   type Trigger,
+  VERSIONED_HEADER_RULES,
   VOCABULARY,
   type VocabularyEntry,
 } from "@fluxvita/saveslot-contract-core";
@@ -48,6 +51,8 @@ export interface LogTail {
 /** One event of an operation, as the caller gives it. */
 export interface NewEvent {
   readonly type: EventType;
+  /** The type's format version (09 §1.6, FORMAT_VERSIONS); 1 when absent. */
+  readonly v?: number;
   readonly slot?: SlotId;
   readonly trigger?: Trigger;
   readonly node_id?: NodeId;
@@ -164,10 +169,15 @@ function actorAllowed(rule: string, actor: string): boolean {
   }
 }
 
-/** Checks one event's header fields against §2.1 and HEADER_RULES. */
+/** Checks one event's header fields against §2.1 and the header rules of its type and version. */
 function checkHeader(e: NewEvent, i: number, actor: PrincipalId): void {
-  const rules = HEADER_RULES[e.type];
-  if (rules === undefined) throw new LogAppendError(`event ${i}: unknown type "${String(e.type)}"`);
+  const base = HEADER_RULES[e.type];
+  if (base === undefined) throw new LogAppendError(`event ${i}: unknown type "${String(e.type)}"`);
+  // The type's format version (§1.6): one FORMAT_VERSIONS lists, with that version's rules.
+  const v = e.v ?? 1;
+  if (!FORMAT_VERSIONS[e.type].includes(v))
+    throw new LogAppendError(`event ${i} (${e.type}): no format version ${v}`);
+  const rules: HeaderRule = VERSIONED_HEADER_RULES[e.type]?.[v] ?? base;
   const head = i === 0;
   const where = `event ${i} (${e.type})`;
   if (head) {
@@ -309,7 +319,7 @@ function prepareEvent(
   const blocks = prepareBlocks(e, i);
   const header: Record<string, JcsValue | undefined> = {
     seq: at.seq,
-    v: 1,
+    v: e.v ?? 1,
     type: e.type,
     actor: at.actor,
     at: at.at,

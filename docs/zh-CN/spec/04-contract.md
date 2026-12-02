@@ -6,7 +6,7 @@
 > **本文写规则与说明；参数、结果、错误的结构与全部枚举在 [`04-contract-types.md`](04-contract-types.md)，字段名与取值以它为准。**
 > 两份文档写的都是完整设计。第一版不实现的部分在类型文件里标 `@later`，清单见它的 0.2 节；范围以 [`07-scope-v1.md`](07-scope-v1.md) 为准。待定项统一记在 [`08-open-questions.md`](08-open-questions.md)。
 >
-> **"第一版"与 0.2.0**：本文的"第一版"指第一版的设计范围；0.2.0 是目前对外发布的版本，只提供第一版的一部分。0.2.0 尚未提供：隐私删除（`deletion_preview`、`delete`、撤回删除，以及只因它们而有的字段、标记、事项类型与错误）；需要重建物理表的迁移（在写入过的表上加字段、删字段、收紧约束、改精度、换单位）；`log.reconcile`。`policy.set`、字段上的 `migrate` 与表达式形式的 `backfill` 在第一版之后。尚未提供的操作与参数报 `not_in_this_version`。0.2.0 提供什么见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；本文与类型文件里讲这些的各节写的是设计。
+> **"第一版"与 0.2.0**：本文的"第一版"指第一版的设计范围；0.2.0 是目前对外发布的版本，只提供第一版的一部分。0.2.0 尚未提供：隐私删除（`deletion_preview`、`delete`、撤回删除，以及只因它们而有的字段、标记、事项类型与错误）；需要重建物理表的迁移（在写入过的表上加字段、删字段、收紧约束、改精度、换单位）；`log.reconcile`；修改 slot 策略（`policy.set`）。字段上的 `migrate` 与表达式形式的 `backfill` 在第一版之后。尚未提供的操作与参数报 `not_in_this_version`。0.2.0 提供什么见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；本文与类型文件里讲这些的各节写的是设计。
 
 ## 本文是什么
 
@@ -33,11 +33,11 @@
 | `schema_draft` | 写 | `saveslot.schema` | 提交 schema 草稿，返回编译结果与影响预览 | 做（无重新抽取） |
 | `delete` | 写（不可逆） | `saveslot.delete` | 执行一次已预览的删除 | 做 |
 | `extract_claim` / `extract_submit` | 写 | `saveslot.read` + `saveslot.write` | 领取、提交抽取工作项 | 后续 |
-| 管理类（第 17 节） | 读 / 写 | 用户会话¹ | 连接实例、移除空 slot、slot 策略、读取审计、日志校验、对拍、导出、导入到空租户 | 做（`policy.set` 后续） |
+| 管理类（第 17 节） | 读 / 写 | 用户会话¹ | 连接实例、移除空 slot、slot 策略（读与改 `auto_apply`）、读取审计、日志校验、对拍、导出、导入到空租户 | 做 |
 
 ¹ `policy.get` 例外：任何有 `saveslot.read` 的凭证都可以调用。
 
-"第一版"一列写的是第一版的设计范围。0.2.0 尚未提供其中的 `deletion_preview` 与 `delete`，以及管理类里的对拍 `log.reconcile`，这几项报 `not_in_this_version`；`policy.set` 在第一版之后。
+"第一版"一列写的是第一版的设计范围。0.2.0 尚未提供其中的 `deletion_preview` 与 `delete`，以及管理类里的对拍 `log.reconcile`，这几项报 `not_in_this_version`；0.2.0 也还没有 `policy.set`（开头一段）。
 
 ## 读与写怎么配合
 
@@ -552,7 +552,7 @@
   | `applied` | 新建 slot（编译通过即生效，`sv: 1`）；或全部改动按 slot 策略都可自动生效。返回新 `sv`；需要后台构建时带 `migration` |
   | `pending` | 生成 `schema_change` 事项，附 `id` 与 `item_ver`；本回执已给出它的全部内容，算读到 |
 
-- **一份草稿自动生效，当且仅当它的每一项改动所属的类别都在 slot 策略的 `auto_apply` 里**（types 5.3 的对应表）；否则整份草稿进待确认。默认策略八类全开。slot 的策略是建这个 slot 时写下的全文，不随内核里的默认策略变：策略里没有 `restructure_unused` 的 slot，这一类改动对它就是"要确认"；第一版也没有改策略的操作。
+- **一份草稿自动生效，当且仅当它的每一项改动所属的类别都在 slot 策略的 `auto_apply` 里**（types 5.3 的对应表）；否则整份草稿进待确认。默认策略八类全开。slot 的策略是日志里它当前的那份全文（建 slot 时写下，用户会话可用 `policy.set` 改），一份草稿按它提交时当前的策略判定；策略不随内核里的默认策略变：策略里没有 `restructure_unused` 的 slot，这一类改动对它就是"要确认"，直到用户会话用 `policy.set` 把它加进来。改策略不追溯：已经开着的 `schema_change` 事项照旧待确认，只有之后提交的草稿按新策略判（第 17 节 `policy.set`）。
 
 #### 从未被写入的表
 
@@ -668,7 +668,7 @@
 - **不存在与不可见报同一个错误**：可见范围外的东西对这个凭证与不存在完全相同（可见范围见第 12 节）。目录里不出现；`notices` 只按可见范围计算；名字解析只在可见范围内做（第 1 节）；冲突、同值、高影响、疑似重复的判定不因范围而变。
   - 按名字引用的（表名、字段名）：报该操作对不存在的名字本来报的那个——`query`、`history`、`write`、`catalog` 报 `unknown_table` / `unknown_field`，`sql` 报 `sql_rejected`（`unknown_name`）。
   - 按 ID 引用的（行、实体、事项、源数据、草稿、一次读取）：`not_found`，与 ID 不存在相同。写进参数里的行 ID 也一样：`ref` 字段的值指向不可见的行报 `validation_failed`（`ref_not_found`），前提指向不可见的行报 `not_found`；`ref_wrong_table`、`cross_slot` 只在目标可见时才报，否则"这个 ID 在别处存在"就从错误码里漏出去了。
-  - 按名字或 ID 指定 slot 的参数（`catalog` 的 `slot`、`sources` 与 `pending` 的 `slot` 过滤、`policy.get`、`connections.issue` 的 `slots`）：`not_found`（`slot`）。
+  - 按名字或 ID 指定 slot 的参数（`catalog` 的 `slot`、`sources` 与 `pending` 的 `slot` 过滤、`policy.get` 与 `policy.set` 的 `slot`、`connections.issue` 的 `slots`）：`not_found`（`slot`）。
 - **`nearest`**（`unknown_table` / `unknown_field` 附的最接近的名字）只从可见的名字里取。别名与请求里那个名字按 `keymatch@1` 的折叠（data-model「相近的键」）比较后相同的对象，其**名字**排在最前；其余按与请求里那个名字在 `keymatch@1` 折叠之后的编辑距离从小到大排，相同时按名字的 `C` 排序（按码点）；最多给 3 个。返回的是名字，不是别名文字，所以报错里不出现不可信文本。不带 slot 的表名，几个 slot 里同名的表算一个名字，它们的别名合在一起比较。例外是 `reads.list` 的 `table` 过滤：它认的是读取记录里出现过的表名，`nearest` 只按这些表名给，不借别名。
 
 | `code` | 什么时候 |
@@ -809,7 +809,7 @@
 | `connections.list` / `update` / `revoke` | 列出（含每个连接实例的 slot 范围；`include_revoked: true` 时已吊销与已停用的都列出）、改名、吊销。`update` 只能改名；吊销立即生效，重复吊销返回同一结果：吊销已吊销或已停用的连接实例不记事件，返回它的当前状态（已停用的仍是 `disabled`）。签发、改名、吊销都记为日志事件 |
 | `slots.remove` | 移除一个空的 slot。**只收 `slot_id`，不收名字**（`invalid_argument`，`param: "slot_id"`）：名字在 slot 移除后可以重用，按名字的移除一旦重发，会删掉后来同名新建的那个 slot；CLI 先把名字解析成 `slot_id`、在确认屏上显示，再按 ID 发。"空"按日志判：这个 slot 名下除结构（`schema.*`）与策略（`slot.policy_set`）外没有任何事件（结构变更事项的 `item.*` 也不算），在同一个写事务里判定并记下 `slot.removed`；不空报 `invalid_argument`（`slot_not_empty`）；判据与各事件类型的归类见 [`../process/decisions/remove-empty-slot.md`](../process/decisions/remove-empty-slot.md)，与表级的"从未被写入"并排见 data-model「schema 演进」。结构变更事项还开着时同样报 `slot_not_empty`，`details` 带原因与事项 ID。不存在的 `slot_id` 报 `not_found`（`slot`）。不收 `Idempotency-Key`：已移除的 slot 再移除一次，返回第一次的结果、不记事件。移除之后：名字可以重用，用同一个名字新建的是另一个 slot（另一个 `slot_id`），连接实例的 slot 范围、读取记录不会指到它；范围只剩已移除 slot 的连接实例什么都看不到（范围为空不等于不限 slot），`connections.list` 里它的 `slots` 是空数组；读取记录照旧保留，列出时查不到名字的写原始 `slot_id`，按名字过滤一个已移除的 slot 报 `not_found` |
 | `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
-| `policy.set`（后续） | 修改 slot 策略 |
+| `policy.set` | 修改 slot 策略的 `auto_apply`：八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`effective_value_rule`、`rank`、`high_impact`、`user_session_only` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。与当前集合相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4，`v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。不收 `Idempotency-Key`：参数是完整集合，重发同一个请求天然是同一个结果。不做版本前提 |
 | `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」） |
 | `log.verify` | 校验日志：事件总数、事件头链完整与否（或自哪一条起断裂）、内容校验和不符的位置、索引列与事件头不符的位置（不算断裂）、已按删除移除的数量、恢复留下的序号空档（不算断裂） |
 | `log.end` | 日志末端：最新一条事件的 `seq` 与记录时刻（日志为空时为 null）。只读、不带参数；`saveslot status` 用它对照本机时钟 |

@@ -18,6 +18,7 @@ import {
   history,
   type NewEvent,
   pending,
+  policySet,
   previewDeletion,
   query,
   type ReadTx,
@@ -2116,6 +2117,70 @@ describe("writes while a deletion is pending: entities, withheld revocations, un
         reason: "row",
         param: "ops/0",
       });
+    },
+    T,
+  );
+});
+
+describe("a deletion after the slot's policy changed", () => {
+  it(
+    "records the slot's policy version as it is now, in its ctx and in the item it opens",
+    async () => {
+      // The conflict cleared by a deletion above, after a change of the policy (version 2).
+      await policySet(s.store, ctx(), { slot: "home", auto_apply: ["add_table"] });
+      const r1 = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      const ver = r1.ops[0].ver;
+      await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: "2026-11-10",
+            valid_to: "2026-11-20",
+            set: { amount: "4000" },
+          },
+        ],
+        "4000 for ten days",
+      );
+      await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: "2026-09-01",
+            valid_to: "2026-12-01",
+            set: { amount: "3000" },
+          },
+        ],
+        "3000 from september",
+      );
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("4000 for ten days")],
+      });
+      const receipt = await confirm(binding);
+      const blocks = await s.store.read(async (tx) =>
+        (
+          await tx.query<{ type: string; path: string; body: string }>(
+            `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+             WHERE (e.seq = $1 OR e.op = $1) AND c.path IN ('ctx', 'target') ORDER BY e.seq, c.path`,
+            [receipt.seq],
+          )
+        ).rows.map((r) => [r.type, r.path, JSON.parse(r.body).policy_version]),
+      );
+      expect(blocks).toEqual(
+        expect.arrayContaining([
+          ["deletion.confirmed", "ctx", 2],
+          ["item.created", "target", 2],
+        ]),
+      );
     },
     T,
   );

@@ -218,6 +218,8 @@ export function itemEventsOf(input: {
   readonly listed: ReadonlySet<string>;
   readonly self: Seq;
   readonly newId: () => string;
+  /** The slot's policy version now, recorded by each item created (09 §5.8). */
+  readonly policyVersion: number;
 }): ItemEventsOut {
   const { layer, after, self } = input;
   // Members or candidates going back to their original item, one an earlier deletion superseded
@@ -296,7 +298,7 @@ export function itemEventsOf(input: {
           unit: unitOut(o.unit),
           origin_event: origin,
           ruleset_version: 1,
-          policy_version: 1,
+          policy_version: input.policyVersion,
         },
         ...contentsOf(t),
       } as never,

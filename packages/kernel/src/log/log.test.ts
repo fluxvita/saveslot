@@ -228,6 +228,37 @@ describe("building an operation", () => {
       refuse(undefined, w);
       refuse(tail, genesis());
     });
+    it("a format version its type does not have (09 §1.6, FORMAT_VERSIONS)", () => {
+      // write.head has only version 1; slot.policy_set has 1 and 2, not 3.
+      refuse(tail, { ...w, events: [{ ...head, v: 2 }, source, base] });
+      const policy = {
+        policy_version: 2,
+        effective_value_rule: "keep_current",
+        rank: { user_stated: 2, agent_inferred: 1, miss: 0 },
+        auto_apply: ["add_table"],
+        high_impact: [],
+        user_session_only: [],
+      };
+      const change = (v: number): NewOperation => ({
+        actor: USER,
+        now: t("04:10"),
+        events: [
+          {
+            type: "slot.policy_set",
+            v,
+            slot: SLOT,
+            blocks: { ctx: { now: t("04:10"), ruleset_version: 1 }, policy },
+          },
+        ],
+      });
+      refuse(tail, change(3));
+      expect(JSON.parse(buildOperation(tail, change(2)).events[0]?.header as string)).toMatchObject(
+        {
+          v: 2,
+          type: "slot.policy_set",
+        },
+      );
+    });
     it("a member event first, a head event as a member, an empty operation", () => {
       refuse(tail, { ...w, events: [base] });
       refuse(tail, { ...w, events: [head, head] });

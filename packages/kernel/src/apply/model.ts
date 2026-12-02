@@ -198,6 +198,8 @@ export type Change =
       readonly id: string;
       readonly seq: Seq;
       readonly policy_version: number;
+      /** A change of the policy (`policy.set`): the slot exists and is at the version before. */
+      readonly change: boolean;
     }
   /** Physical tables of a version, from its compiled definition. */
   | { readonly kind: "ddl"; readonly sql: string }
