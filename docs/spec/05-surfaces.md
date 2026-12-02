@@ -381,7 +381,7 @@ pi_7C… conflict · runs r_01JC… distance · opened 1 d ago · version iv_4f�
 
 When `previous` carries `partially_deleted`, the merge base line and the `take_previous` choice say "part of it has since been deleted and is left out; take_previous writes back what is there after the deletion", so that the missing fields do not read as "no value then". When a closed item's `effective` or `current`, or a flagged item's details, carry `partially_deleted`, that line says "part of it has since been deleted and is left out" too.
 
-The detail of an item awaiting confirmation must write out `impact` (the segments that would be overwritten / the gaps that would be filled / the writes that would be reverted / the rows that still reference the row), as much as the write receipt gives:
+The detail of an item awaiting confirmation must write out `impact` (the segments that would be overwritten / the gaps that would be filled / the writes that would be reverted / the rows that still reference the row), as much as the write receipt gives; the rows that still reference the row are listed by the definition of the item's version (`AwaitingImpact` in contract-types), so after a switch dropped a referrer's table or its ref field they are fewer than the receipt listed:
 
 ```
 pi_9B… awaiting confirmation · budgets promo · erases a recorded change point · opened 3 h ago · version iv_7e…
