@@ -123,6 +123,13 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     }
   });
 
+  it("first 512 characters hold the full overview and when-to-read paragraphs (05 §4.3, §9)", () => {
+    const text = instructionsFor(tools("every"), TWO, { scoped: false });
+    const opening = text.split("\n").slice(0, 2).join("\n");
+    expect(opening.length).toBeLessThanOrEqual(512);
+    expect(opening).toContain("When to read:");
+  });
+
   it("the list in name order; a table, tables; a long name counted, not listed", () => {
     const list = slotList(
       [
