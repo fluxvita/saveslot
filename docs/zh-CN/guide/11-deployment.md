@@ -97,7 +97,20 @@ Agent 调用工具后收到的是一段文本。它长什么样，前面有三�
 - **按凭证生成。** 只读的连接看到的说明里没有"什么时候写"，换成"这个连接是只读的"；范围外的 slot 不列；没有改 schema 权限的看不到 `track`。
 - **只列 slot 名和表数，不列表名。** 表名由 Agent 用 `saveslot_catalog` 去查（为什么见第 10 章第 6 节）。新建的 slot 不会另发通知，以 `saveslot_catalog` 为准。
 - **只写"在什么情况下用"。** 不写"每次对话都先调用"这类无条件的要求，并写明什么时候不用。写得太宽，Agent 会把随口一句话记下来；写得太窄，该记的会漏掉。两头各有多少，由评测来量（第 12 章 eval 11）。
-- **有的宿主不把服务级说明交给模型，或者不支持快捷入口。** 那样只剩工具描述，流程照样走得通，只是 Agent 主动用 saveslot 的时候可能少一些。想更稳，可以把一段建议文案放进宿主自己的指令文件（Claude Code 的 `CLAUDE.md`、Codex 的 `AGENTS.md`）：`saveslot snippet <宿主>` 打印文案和该放在哪。这一步是可选的，由你自己放；saveslot 不写这些文件，理由和第 5 节"不改宿主的配置文件"相同。
+- **宿主自己的长期记忆或规则文件让 Agent 每次对话都先看 saveslot。** 有的宿主不把服务级说明交给模型，或者不支持快捷入口；把一段短文案放进宿主自己的长期记忆或规则文件（自定义指令、长期记忆、`CLAUDE.md`、`AGENTS.md`、User Rules）里，不管宿主怎么处理 `instructions` 与工具描述，它都在每次对话的模型面前。文案里只说用户自己的事（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里、聊到时先调 `saveslot_catalog` 再答、说出新事实时记下，不列具体品类也不列 slot 清单（列表会过时）。接入流程以这段文案就位收尾：`saveslot connect <宿主>` 结束时会给出一段发给 Agent 的话（也可以用 `saveslot snippet <宿主> [--lang en|zh-CN]` 单独打印），让 Agent 先调 `saveslot_catalog` 验证连通，读回一次后不再多问、直接把 `## saveslot` 存进该宿主的记忆或规则文件，并在回复里说明写到了哪里；文件里已有这一节时只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾），保持只留一份、不动其余内容。文案就在用户自己发出的那条消息里，发之前已逐字看过；三件事要问用户：建新 slot 前先展示草稿、回执里有待确认项、涉及删除。这条让 Agent 改自己记忆或规则文件的指令只来自用户一侧，不来自服务端的 `instructions` 或工具结果。saveslot CLI 自身不直接改宿主的规则文件（理由见第 5 节）。
+
+各宿主把这类文案存在哪，以及哪些宿主有无法去掉的自带确认（未标注实测版本的确认与记忆行为均标明"未实测"）：
+
+| 宿主 | 存在哪（用户级；项目级） | Agent 能否自己写 | 宿主自带、无法去掉的确认 |
+|---|---|---|---|
+| Claude Code | `~/.claude/CLAUDE.md`；项目的 `./CLAUDE.md` 或 `./.claude/CLAUDE.md` | 能 | 首次调用 MCP 工具会询问是否允许（2.1.323 / 2.1.327 实测）；写工作区外的 `~/.claude/CLAUDE.md` 会触发文件编辑确认（未实测） |
+| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时在其下）；项目根往下各层的 `AGENTS.md` | 能 | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） |
+| VS Code（Copilot） | `~/.copilot/copilot-instructions.md`；项目的 `.github/copilot-instructions.md` 或 `AGENTS.md` | 能 | Agent 模式下调用 MCP 工具与写工作区外文件会弹出宿主确认（未实测） |
+| Cursor | 界面里的 User Rules；项目的 `AGENTS.md` 或 `.cursor/rules/*.mdc` | 用户级不能（仅界面）；项目级能 | User Rules 只能在设置界面手动粘贴；调用 MCP 工具的宿主确认（未实测） |
+| Gemini CLI | `~/.gemini/GEMINI.md`；工作区及上层的 `GEMINI.md` | 能 | 默认审批模式下，调用 MCP 工具与写工作区外文件会触发宿主确认（未实测） |
+| Antigravity CLI | `~/.gemini/AGENTS.md` 或 `~/.gemini/GEMINI.md`；启动目录到仓库根的 `AGENTS.md`、`GEMINI.md` 或 `.agents/rules/*.md` | 能 | 需要审批时，调用 MCP 工具或写工作区外文件会触发宿主确认（未实测） |
+| Claude 桌面端与网页端 | 设置 → Your Claude → Instructions（界面），或内置 Memory（未实测）；项目说明（界面） | Instructions 不能（仅界面）；开启 Memory 时可写记忆（未实测） | Instructions 只能在设置界面手动粘贴；每次新对话首次调用 MCP 工具会弹出工具权限确认（未实测） |
+| ChatGPT | 设置 → 个性化 → 自定义指令（界面），或 Saved Memories（未实测）；项目说明（界面） | 自定义指令不能（仅界面）；开启记忆时可写记忆（未实测） | 自定义指令只能在设置界面手动粘贴；写操作类 MCP 调用可能触发连接器确认（未实测） |
 - **第一版这些文字是英文的。** 它们是写给模型读的，模型照样用你的语言回答你。
 
 ### 本机模式怎么接
@@ -152,7 +165,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 逐项自检（服务、权限、同步盘、各宿主里的条目、数据规模） | `saveslot doctor` |
 | 建 slot | `saveslot slot create`；也可以让 Agent 经 `saveslot_schema_draft` 起草、你同意后建（默认签发的连接实例就能这样做） |
 | 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connections list / revoke` |
-| 打印建议放进宿主自定义指令的文案 | `saveslot snippet` |
+| 打印放进宿主长期记忆或规则文件的文案与接入收尾话术 | `saveslot snippet` |
 | 处理待处理事项 | `saveslot pending`、`saveslot pending show`、`saveslot pending resolve` |
 | 删除与撤回（0.2.0 尚未提供） | `saveslot delete`、`saveslot delete cancel` |
 | 查数据、看历史 | `saveslot query`、`saveslot history`、`saveslot sql`、`saveslot sources` |
@@ -259,7 +272,7 @@ $ saveslot setup
       执行以上 2 条命令？[Y/n]
       Claude Code：已签发 MacBook · Claude Code · 自检通过 · 已接入
       Codex：已签发 MacBook · Codex · 自检通过 · 已接入
-完成。在 Claude Code 里输入 /mcp__saveslot__overview（斜杠菜单里显示为 /saveslot:overview）；在任何宿主里也可以问一句"saveslot 里有什么"。
+完成。把 saveslot snippet <宿主> 给出的接入收尾话术发给每个宿主，验证连通并存下提醒文案（在 Claude Code 里也可以输入 /mcp__saveslot__overview，斜杠菜单里显示为 /saveslot:overview）。
 ```
 
 你要做的只有选择和一次同意：用哪个模板、接哪些宿主，每一项都有默认值；然后对"将要在宿主那一侧执行的命令"回答一次。这是接入的设计要求，以后新增的接入方式都按它检查：接入的每一步手动操作都会筛掉一部分人，而这些步骤里没有一步需要人的判断，人要判断的只有"接不接、给多大权限"。同意的对象是一份逐字列出的清单，这同时是安全上的好处。
@@ -275,7 +288,7 @@ $ saveslot setup
 
 ### 为什么不直接改宿主的配置文件
 
-saveslot 只执行宿主自己提供的添加命令（`claude mcp add`、`codex mcp add`），从不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 这类文件，也不往 `CLAUDE.md`、`AGENTS.md` 里写字。理由有四条：
+saveslot CLI 只执行宿主自己提供的添加命令（`claude mcp add`、`codex mcp add`），从不直接编辑 `~/.claude.json`、`~/.codex/config.toml` 这类文件，也不自己往 `CLAUDE.md`、`AGENTS.md` 里写字（提醒文案是在接入收尾时由用户发给宿主里的 Agent、由 Agent 自己存进它的记忆或规则文件，或由用户在仅靠界面配置的宿主里粘贴）。理由有四条：
 
 1. **格式和位置归宿主所有，而且在变。** 宿主自己的命令跟着宿主走；saveslot 自己写文件，就得追着每个宿主的每次改动。
 2. **那些文件里不只有 saveslot。** 里面有你别的 MCP 服务、别的密钥和设置。saveslot 写错了（宿主正在运行时并发改写、丢了注释、写了一半），坏掉的是和它无关的东西，你还很难知道是谁干的。指令文件更敏感：那是你亲手写的、直接决定模型怎么做事的文字。
@@ -289,7 +302,7 @@ saveslot 只执行宿主自己提供的添加命令（`claude mcp add`、`codex 
 `setup` 调用的就是下面这几条命令，评测和脚本继续用它们；想看清每一步，也可以自己一条条做：
 
 ```
-安装 → saveslot init → saveslot start → 建一个 slot → saveslot connect → 把打印出的命令贴进终端（或加 --apply）→ 在 Agent 里问一句 → saveslot reads 验证
+安装 → saveslot init → saveslot start → 建一个 slot → saveslot connect → 把打印出的命令贴进终端（或加 --apply）→ 在 Agent 里发出末尾给出的接入收尾话术 → saveslot reads 验证
 ```
 
 **① 安装。** 第一版发布为一个 npm 包 `@fluxvita/saveslot`，里面有命令行工具和 saveslot 服务（`npm install -g @fluxvita/saveslot`）。npm 是 JavaScript 生态的包管理器，安装这个包需要电脑上先有 Node 运行时。不需要另装数据库。Linux 上 Node 装在系统目录时，普通用户全局安装会因为没有写权限而失败，这时给 npm 设一个用户自己的安装目录（06-cli 第 3 节「安装的前提」）。
@@ -330,9 +343,9 @@ $ saveslot connect claude-code --name "MacBook · Claude Code"
 
 令牌只显示这一次，而且会留在几个地方：贴进终端的命令进了 shell 历史；宿主命令执行期间，它在进程参数里，本机其他用户用 `ps` 看得到；最后它住在宿主的配置文件里。只用本机的套接字文件时，这些对别的系统用户无害（他们连不上）。`setup` 不在终端上显示令牌，也不进 shell 历史。
 
-`connect` 还可以带 `--scope`（第 4 节）和 `--slots`（限定 slot 范围）。再接一个 Agent 就再执行一次，换个名字。末尾会提示一行"可选：saveslot snippet <宿主>"（第 2 节）。
+`connect` 还可以带 `--scope`（第 4 节）和 `--slots`（限定 slot 范围）。再接一个 Agent 就再执行一次，换个名字。末尾会直接给出该宿主的接入收尾话术与 `## saveslot` 文案（本机与服务器模式都有；中文版用 `saveslot snippet <宿主> --lang zh-CN`），发给 Agent 验证连通并把文案存好（第 2 节）。
 
-**⑥ 验证。** 在 Agent 里问一句"saveslot 里有哪些 slot"，然后：
+**⑥ 验证与存入提醒。** 在 Agent 里发出 `connect` 末尾给出的接入收尾话术（Agent 先调 `saveslot_catalog` 验证连通，再把 `## saveslot` 存进宿主记忆或规则文件），然后：
 
 ```
 $ saveslot reads --connection "MacBook · Claude Code" --since 10m

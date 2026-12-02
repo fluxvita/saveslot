@@ -43,10 +43,14 @@ beforeAll(async () => {
   mkdirSync(join(root, "bin"));
   mkdirSync(hostDir);
   writeFileSync(entry, "#!/bin/sh\n", { mode: 0o755 });
-  // A host that writes its arguments down (one per NUL) and succeeds.
-  writeFileSync(join(hostDir, "claude"), `#!/bin/sh\nprintf '%s\\0' "$@" > "${argsFile}"\n`, {
-    mode: 0o755,
-  });
+  // A host that writes its arguments down (one per NUL) and exits with HOST_EXIT (0 by default).
+  writeFileSync(
+    join(hostDir, "claude"),
+    `#!/bin/sh\nprintf '%s\\0' "$@" > "${argsFile}"\nexit "\${HOST_EXIT:-0}"\n`,
+    {
+      mode: 0o755,
+    },
+  );
   server = createServer((req: IncomingMessage, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -339,11 +343,13 @@ describe("connect --profile", () => {
     expect(r.out).toContain(
       `  claude mcp add saveslot --scope user --transport http ${origin}/mcp\n`,
     );
+    expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(r.out).toContain("## saveslot");
     expect(r.out).not.toMatch(/sl[st]_/);
     expect(seen).toEqual([]);
   });
 
-  it("--apply: the host's command run by its path, no token in it", async () => {
+  it("--apply: the host's command run by its path, no token in it; closing message only when it succeeds", async () => {
     const r = await cli(["connect", "claude-code", "--profile", "lab", "--apply"]);
     expect(r.code).toBe(0);
     expect(readFileSync(argsFile, "utf8").split("\0").slice(0, -1)).toEqual([
@@ -357,6 +363,16 @@ describe("connect --profile", () => {
       `${origin}/mcp`,
     ]);
     expect(r.out).toContain(`${join(hostDir, "claude")} mcp add saveslot`);
+    expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(r.out).toContain("## saveslot");
+
+    const failed = await cli(["connect", "claude-code", "--profile", "lab", "--apply"], {
+      env: { HOST_EXIT: "3" },
+    });
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain(TEXTS.applyFailedOut);
+    expect(failed.out).not.toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(failed.out).not.toContain("## saveslot");
   });
 
   it("--json: host, server, url and the command; applied with --apply; none for cursor", async () => {
@@ -461,5 +477,13 @@ describe("connect --profile", () => {
     expect(r.out).toContain(`  SAVESLOT_TOKEN=${ISSUED_TOKEN}\n`);
     expect(r.out).toContain(`  ${TEXTS.serverWord} ${origin}\n`);
     expect(r.out).not.toContain(TEXTS.socketWord);
+    expect(r.out).not.toContain("Next, send this");
+    expect(r.out).not.toContain("## saveslot");
+
+    const generic = await cli(["connect", "generic", "--profile", "lab"]);
+    expect(generic.code).toBe(0);
+    expect(generic.out).toContain(JSON.stringify({ url: `${origin}/mcp` }, null, 2));
+    expect(generic.out).not.toContain("Next, send this");
+    expect(generic.out).not.toContain("## saveslot");
   });
 });

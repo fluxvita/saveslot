@@ -198,6 +198,8 @@ describe("connect --apply: the host's own command, run without a shell", () => {
     expect(r.out).toContain(
       `  ${hosts}/claude mcp add saveslot --scope user -e ${TEXTS.tokenArg} -- '${entry}' mcp\n`,
     );
+    expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(r.out).toContain("## saveslot");
     expect(r.err).toBe("");
   });
 
@@ -234,6 +236,8 @@ describe("connect --apply: the host's own command, run without a shell", () => {
     expect(r.out).toContain(
       `  ${hosts}/codex mcp add saveslot --env SAVESLOT_TOKEN=${token} -- '${entry}' mcp\n`,
     );
+    expect(r.out).not.toContain(TEXTS.connectFinishLead("codex"));
+    expect(r.out).not.toContain("## saveslot");
     expect(r.err).toBe(`${TEXTS.applyExit(3)}\n${TEXTS.applyKept}\n${TEXTS.tokenOnce}\n`);
     expect(await catalogWith(token)).toBe("ok");
   });
@@ -312,21 +316,72 @@ describe("snippet: no service asked", () => {
     expect(
       out.startsWith(`${TEXTS.snippetPlace.get("claude-code")?.before}\n\n## saveslot\n`),
     ).toBe(true);
+    expect(out).toContain("numbers, plans, habits, progress, what happened before");
+    expect(out).toContain("saveslot_catalog");
     expect(out).toContain("saveslot_write");
+    expect(out).toContain("show me the draft first");
+    expect(out).toContain("without asking");
+    expect(out).toContain("up to the next heading of the same or higher level");
+    expect(out).toContain("only one copy remains");
+    expect(out).not.toContain("spending");
+    expect(out).not.toContain("workouts");
+    expect(out).not.toContain("budgets");
     const zh = await saveslot(["snippet", "codex", "--lang", "zh-CN"]);
-    expect(zh.out).toContain("我的长期记录");
+    expect(zh.out).toContain("我自己的事情（数字、计划、习惯、进展、以前发生过的事）");
+    expect(zh.out).toContain("saveslot_catalog");
+    expect(zh.out).toContain("不要再问我");
+    expect(zh.out).toContain("到下一个同级或更高级标题之前");
+    expect(zh.out).toContain("保持只留一份");
+    expect(zh.out).not.toContain("支出");
+    expect(zh.out).not.toContain("运动");
+    expect(zh.out).not.toContain("预算");
     const all = await saveslot(["snippet"]);
     expect(all.out).toContain(TEXTS.snippetPlaces);
     for (const p of TEXTS.snippetPlace.values()) expect(all.out).toContain(p.row);
-    // Each host by itself, Gemini CLI and Antigravity CLI each with its own place.
+    // Each host by itself, in both languages, Gemini CLI and Antigravity CLI each with its own place.
     expect([...TEXTS.snippetPlace.keys()]).toEqual(
       expect.arrayContaining(["gemini", "antigravity"]),
     );
+    // Antigravity targets the single shared file ~/.gemini/GEMINI.md so storing via both gemini
+    // and antigravity cannot leave two copies in front of the model.
+    const antigravityPlace = TEXTS.snippetPlace.get("antigravity");
+    expect(antigravityPlace?.connectEn).toContain("~/.gemini/GEMINI.md");
+    expect(antigravityPlace?.connectEn).not.toContain("AGENTS.md");
+    expect(antigravityPlace?.connectZh).toContain("~/.gemini/GEMINI.md");
+    expect(antigravityPlace?.connectZh).not.toContain("AGENTS.md");
+    const enSnippet = (TEXTS.snippet.get("en") ?? []).join("\n");
+    const zhSnippet = (TEXTS.snippet.get("zh-CN") ?? []).join("\n");
     for (const [host, p] of TEXTS.snippetPlace) {
       const r = await saveslot(["snippet", host]);
       expect(r.code, host).toBe(0);
       expect(r.out.startsWith(`${p.before}\n\n## saveslot\n`), host).toBe(true);
+      expect(r.out, host).toContain(p.connectEn);
+      const rZh = await saveslot(["snippet", host, "--lang", "zh-CN"]);
+      expect(rZh.code, `${host} zh-CN`).toBe(0);
+      expect(rZh.out.startsWith(`${p.before}\n\n## saveslot\n`), `${host} zh-CN`).toBe(true);
+      expect(rZh.out, `${host} zh-CN`).toContain(p.connectZh);
+      const rJson = await saveslot(["snippet", host, "--json"]);
+      expect(rJson.code, `${host} json`).toBe(0);
+      const parsed = JSON.parse(rJson.out) as { host?: string; snippet?: string; prompt?: string };
+      expect(parsed.host).toBe(host);
+      expect(parsed.snippet).toBe(enSnippet);
+      expect(parsed.prompt).toBe(`${p.connectEn}\n\n${enSnippet}`);
+      const rZhJson = await saveslot(["snippet", host, "--lang", "zh-CN", "--json"]);
+      expect(rZhJson.code, `${host} zh-CN json`).toBe(0);
+      const parsedZh = JSON.parse(rZhJson.out) as {
+        host?: string;
+        snippet?: string;
+        prompt?: string;
+      };
+      expect(parsedZh.host).toBe(host);
+      expect(parsedZh.snippet).toBe(zhSnippet);
+      expect(parsedZh.prompt).toBe(`${p.connectZh}\n\n${zhSnippet}`);
     }
+    const allJson = await saveslot(["snippet", "--json"]);
+    expect(allJson.code).toBe(0);
+    expect(JSON.parse(allJson.out)).toEqual({
+      snippet: (TEXTS.snippet.get("en") ?? []).join("\n"),
+    });
     expect((await saveslot(["snippet", "generic"])).code).toBe(2);
     expect((await saveslot(["snippet", "--lang", "fr"])).code).toBe(2);
   });

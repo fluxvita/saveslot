@@ -170,7 +170,7 @@
 | MCP 文本渲染、不可信边界、标记必出现在文本、工具结果只有文本（不给 `structuredContent`） | surfaces §3–§7 | 做 | — | 标记是结构化字段，渲染器测试保证（architecture §6） | — | P1 |
 | MCP 的服务级说明 `instructions`：按凭证的 scope 生成，写适用条件，末尾列出 slot 名与每个 slot 的表数（不列表名） | surfaces §9、§11 | 做 | — | MCP 只能保证 Agent"能"读写；适用条件放在 MCP 自己的文本里才随接入自动到位 | — | P1 |
 | MCP prompts：`overview`、`pending`、`track`（代码里的固定模板，不读任何已存数据） | surfaces §10 | 做 | — | 人能直接点到的入口，补"第一版没有 App"；固定模板、代价小，P1 的上手流程要用；属于增强，缺了流程照样走通 | — | P1 |
-| 宿主自定义指令的建议文案（`saveslot snippet` 打印文案与各宿主的放置位置，由用户自己放） | 06-cli 第 3 节；surfaces §10 | 做 | — | 可选增强；评测的附加变体用它 | — | P1（初稿）、P6（定稿） |
+| 宿主的长期记忆或规则文案（`saveslot connect` / `saveslot snippet` 打印文案、各宿主放置位置与接入收尾话术；接入完成一次读回后由 Agent 存入，仅界面配置的宿主由用户粘贴） | 06-cli 第 3 节；surfaces §10 | 做 | — | 接入收尾把文案放进宿主，无论宿主怎么处理 `instructions` 都在模型面前；评测的附加变体也用它 | — | P1（初稿）、P6（定稿） |
 | elicitation、resources、宿主插件 / hook | surfaces §10 | 后续 | 确认记录的 `via` 字段已留位 | 缺了流程照样走通 | — | — |
 | HTTP 端点 | surfaces §14、§15 | 简化 | 开与已实现操作对应的端点 + 管理类（连接实例、`reads`、`log/verify`、`log/reconcile`、`export`、`import`、`policy`）；`/v1/claims*` 随抽取 | — | — | P1–P5 |
 | CLI | 06-cli.md | 做 | — | 签发凭证、导出、导入、校验、对拍、人工处理事项都走它 | — | P1–P6 |

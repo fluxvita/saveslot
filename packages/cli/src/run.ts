@@ -63,6 +63,7 @@ import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import {
   alreadyLines,
   appliedLines,
+  connectFinish,
   connectionLine,
   connectionsList,
   hostSetup,
@@ -73,8 +74,8 @@ import {
   selfcheckLine,
   setupShowable,
   slotRemovedLines,
-  snippetHint,
   snippetLines,
+  snippetPrompt,
 } from "./render/connections.ts";
 import { pendingDetail, pendingList, resolveResult } from "./render/pending.ts";
 import { policyShown } from "./render/policy.ts";
@@ -528,14 +529,18 @@ async function remoteConnect(
     apply && command !== undefined ? await onPath(command[0] as string, env["PATH"]) : undefined;
   if (apply && exe === undefined) throw new Failed(TEXTS.applyNotFound, 1);
   const json = { host, server, url, ...(command !== undefined ? { command } : {}) };
-  if (!apply) return { json, lines: remoteSetup(host, url, profile) };
+  if (!apply) return { json, lines: [...remoteSetup(host, url, profile), ...connectFinish(host)] };
   // As it ran: the host's executable by the absolute path found on PATH.
   const ran = [exe as string, ...(command as string[]).slice(1)];
   const applied = await runHostCommand(ran, env, io.hostTimeoutMs, () => {});
   const ok = applied.kind === "done";
   return {
     json: { ...json, applied: ok },
-    lines: [[words(ok ? TEXTS.appliedTo(host) : TEXTS.applyFailedOut)], t`  ${shellLine(ran)}`],
+    lines: [
+      [words(ok ? TEXTS.appliedTo(host) : TEXTS.applyFailedOut)],
+      t`  ${shellLine(ran)}`,
+      ...(ok ? connectFinish(host) : []),
+    ],
     exit: ok ? 0 : 1,
   };
 }
@@ -662,7 +667,11 @@ async function connectCommand(
   if (!apply) {
     return {
       json: { ...issued, selfcheck },
-      lines: [...head, ...hostSetup(host, token, entry, socketOf(o), server), ...snippetHint(host)],
+      lines: [
+        ...head,
+        ...hostSetup(host, token, entry, socketOf(o), server),
+        ...connectFinish(host),
+      ],
       errLines: [...notes, [words(TEXTS.tokenOnce)]],
       unwritten: lost,
     };
@@ -672,7 +681,11 @@ async function connectCommand(
   const why = appliedWhy(ran);
   return {
     json: { ...issued, selfcheck, applied: ok },
-    lines: [...head, ...appliedLines(host, token, entry, exe as string, ok), ...snippetHint(host)],
+    lines: [
+      ...head,
+      ...appliedLines(host, token, entry, exe as string, ok),
+      ...(ok ? connectFinish(host) : []),
+    ],
     // Run, the host has the token, and the output has it only with --json; failed, the output is
     // where it is.
     errLines: ok
@@ -1063,7 +1076,15 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
       if (lang !== "en" && lang !== "zh-CN") throw new UsageError(TEXTS.langBad);
       const lines = snippetLines(host, lang);
       const snippet = (TEXTS.snippet.get(lang) ?? []).join("\n");
-      return { json: { snippet, ...(host !== undefined ? { host } : {}) }, lines };
+      const prompt = host !== undefined ? snippetPrompt(host, lang) : undefined;
+      return {
+        json: {
+          snippet,
+          ...(host !== undefined ? { host } : {}),
+          ...(prompt !== undefined ? { prompt } : {}),
+        },
+        lines,
+      };
     }),
   ],
   ["pending", pendingListCommand],

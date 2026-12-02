@@ -162,7 +162,12 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
       `  claude mcp add saveslot --scope user -e SAVESLOT_TOKEN=${NEW} -- ${entry} mcp\n`,
     );
     expect(r.out).toContain(`${TEXTS.selfcheckPassed} 1 ${TEXTS.selfcheckSlots}`);
-    expect(r.out).toContain(TEXTS.snippetHint("claude-code"));
+    expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(r.out).toContain("~/.claude/CLAUDE.md");
+    expect(r.out).toContain("## saveslot");
+    expect(r.out).toContain("saveslot_catalog");
+    expect(r.out).toContain("only one copy remains");
+    expect(r.out).not.toContain("optional: saveslot snippet");
     // The default instance can create slots: no hint of how to let it.
     expect(r.out).not.toContain(TEXTS.noSchemaHint(true));
     expect(r.out).not.toContain("cannot create a slot");
@@ -226,10 +231,17 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     const g = generic.out.slice(generic.out.indexOf("{"), generic.out.lastIndexOf("}") + 1);
     expect(JSON.parse(g)).toEqual({ command: entry, args: ["mcp"], env: { SAVESLOT_TOKEN: NEW } });
     expect(generic.out).not.toContain("snippet");
+    expect(generic.out).not.toContain("Next, send this");
+    expect(generic.out).not.toContain("## saveslot");
+    expect(generic.out).not.toContain("saveslot_catalog");
     const http = await cli(["connect", "http", "--name", "h"], { entry: null });
     expect(http.code).toBe(0);
     expect(http.out).toContain(`  SAVESLOT_TOKEN=${NEW}\n`);
     expect(http.out).toContain(`  ${TEXTS.socketWord} ${join(home, "run", "saveslot.sock")}`);
+    expect(http.out).not.toContain("snippet");
+    expect(http.out).not.toContain("Next, send this");
+    expect(http.out).not.toContain("## saveslot");
+    expect(http.out).not.toContain("saveslot_catalog");
     for (const r of [cursor, generic, http]) {
       expect(occurrences(r.out, NEW)).toBe(1);
       expect(r.err).toBe(`${TEXTS.tokenOnce}\n`);
@@ -287,7 +299,9 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(r.out).toContain(TEXTS.vscodeAgentMode);
     expect(r.out).toContain(TEXTS.vscodeReplaces);
     expect(r.out).toContain(TEXTS.vscodeFileMode);
-    expect(r.out).toContain(TEXTS.snippetHint("vscode"));
+    expect(r.out).toContain(TEXTS.connectFinishLead("vscode"));
+    expect(r.out).toContain("~/.copilot/copilot-instructions.md");
+    expect(r.out).toContain("## saveslot");
     expect(occurrences(r.out, NEW)).toBe(1);
     expect(r.err).toBe(`${TEXTS.tokenOnce}\n`);
   });

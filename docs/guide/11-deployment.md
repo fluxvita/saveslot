@@ -97,7 +97,20 @@ A few points to know:
 - **Generated per credential.** For a read-only connection, the description has no "when to write" and says "this connection is read-only" instead; slots outside the range are not listed; a connection without the schema-change permission does not see `track`.
 - **Only slot names and table counts are listed, not table names.** The agent looks up table names with `saveslot_catalog` (for why, see chapter 10, section 6). No separate notification is sent when a new slot is created; `saveslot_catalog` is the reference.
 - **It says only "in what situations to use it".** It does not contain unconditional requirements such as "call it first in every conversation", and it states when not to use it. If written too broadly, the agent will record an offhand remark; if too narrowly, things that should be recorded will be missed. How much there is on each side is measured by evals (chapter 12, eval 11).
-- **Some hosts do not hand the service-level description to the model, or do not support shortcuts.** Then only the tool descriptions remain; the flow still works, but the agent may use saveslot on its own initiative less often. For more reliability, you can put a suggested piece of text into the host's own instruction file (`CLAUDE.md` for Claude Code, `AGENTS.md` for Codex): `saveslot snippet <host>` prints the text and where to put it. This step is optional and you do it yourself; saveslot does not write these files, for the same reason as "not editing the host's configuration files" in section 5.
+- **A short text in the host's own long-term memory or rules file makes the agent look in saveslot first in every conversation.** Some hosts do not hand the service-level description to the model, or do not support shortcuts; keeping one short text in the host's own memory or rules file (custom instructions, a memory, `CLAUDE.md`, `AGENTS.md`, User Rules) puts it before the model in every conversation, whatever the host does with `instructions` and tool descriptions. The text states only that the user's own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot, to call `saveslot_catalog` before answering when one comes up, and to record new facts—with no list of categories and no list of slots (lists go out of date). Connecting ends with this text in place: `saveslot connect <host>` prints a ready-to-send message at the end (also available from `saveslot snippet <host> [--lang en|zh-CN]`) telling the agent to verify with `saveslot_catalog` and, once a read comes back, store the `## saveslot` text in its host's memory or rules file without asking and say in its reply where it stored it; if a `## saveslot` section is already there, it replaces only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains and nothing else in the file is touched. The text is inside the message the user sends, so the user sees it word for word before sending; three things ask the user first: the draft before a slot is created, items awaiting confirmation, and deletion. This instruction comes only from the user's side, never from the server's `instructions` or tool results. The saveslot CLI itself never edits the host's rules files directly (see section 5).
+
+Where each host keeps such a text, and which hosts ask for a confirmation of their own that cannot be removed (confirmation and memory behaviors without a tested version are marked "not verified"):
+
+| Host | Where it lives (user level; project level) | Can the agent write it | Host confirmation that cannot be removed |
+|---|---|---|---|
+| Claude Code | `~/.claude/CLAUDE.md`; a project's `./CLAUDE.md` or `./.claude/CLAUDE.md` | Yes | First MCP tool call asks whether to allow saveslot's tools (tested with 2.1.323 / 2.1.327); writing `~/.claude/CLAUDE.md` outside the workspace triggers a file-edit confirmation (not verified) |
+| Codex | `~/.codex/AGENTS.md` (or in `$CODEX_HOME` when set); `AGENTS.md` from the project root down | Yes | Under default sandbox and approval policies, writing `~/.codex/AGENTS.md` outside the workspace triggers the host's approval prompt (not verified) |
+| VS Code (Copilot) | `~/.copilot/copilot-instructions.md`; `.github/copilot-instructions.md` or `AGENTS.md` | Yes | In Agent mode, calling MCP tools and editing files outside the workspace prompt for the host's confirmation (not verified) |
+| Cursor | User Rules in the settings UI; a project's `AGENTS.md` or `.cursor/rules/*.mdc` | User level: no (UI only); project level: yes | User Rules must be pasted by the user in Cursor's settings; host confirmation on MCP tool calls (not verified) |
+| Gemini CLI | `~/.gemini/GEMINI.md`; `GEMINI.md` in the workspace and above | Yes | Under default approval mode, calling MCP tools and editing files outside the workspace trigger the host's confirmation (not verified) |
+| Antigravity CLI | `~/.gemini/AGENTS.md` or `~/.gemini/GEMINI.md`; `AGENTS.md`, `GEMINI.md` or `.agents/rules/*.md` from the launch directory up to the repository root | Yes | Calling MCP tools or editing files outside the workspace triggers the host's confirmation when approval is required (not verified) |
+| Claude (desktop and web) | Settings → Your Claude → Instructions (UI), or built-in Memory (not verified); project instructions (UI) | Instructions: no (UI only); Memory: yes when enabled (not verified) | Instructions must be pasted by the user in Settings; first MCP tool call in a conversation asks for tool permission (not verified) |
+| ChatGPT | Settings → Personalization → Custom Instructions (UI), or Saved Memories (not verified); project instructions (UI) | Custom instructions: no (UI only); Memory: yes when enabled (not verified) | Custom instructions must be pasted by the user in Settings; write/action MCP calls may prompt for connector confirmation (not verified) |
 - **In the first version these texts are in English.** They are written for the model to read, and the model still answers you in your language.
 
 ### Connecting in local mode
@@ -152,7 +165,7 @@ What people do with the command line:
 | Check item by item (service, permissions, synced folders, entries in each host, data scale) | `saveslot doctor` |
 | Create a slot | `saveslot slot create`; or let an agent draft it through `saveslot_schema_draft` and create it once you agree (a connection issued by default can do this) |
 | Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connections list / revoke` |
-| Print the text suggested for the host's custom instructions | `saveslot snippet` |
+| Print the text for the host's long-term memory or rules file and the connecting message | `saveslot snippet` |
 | Handle pending items | `saveslot pending`, `saveslot pending show`, `saveslot pending resolve` |
 | Delete and cancel (not provided yet in 0.2.0) | `saveslot delete`, `saveslot delete cancel` |
 | Query data, see history | `saveslot query`, `saveslot history`, `saveslot sql`, `saveslot sources` |
@@ -259,7 +272,7 @@ $ saveslot setup
       Run the 2 commands above? [Y/n]
       Claude Code: issued MacBook · Claude Code · self-check passed · attached
       Codex: issued MacBook · Codex · self-check passed · attached
-Done. In Claude Code, type /mcp__saveslot__overview (shown in the slash menu as /saveslot:overview); in any host you can also ask "what is in saveslot".
+Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).
 ```
 
 All you have to do is make choices and agree once: which template, which hosts, each with a default; then answer once about "the commands that will be run on the host's side". This is a design requirement for integration, and every integration method added later is checked against it: every manual step in connecting filters out some people, and none of these steps needs a person's judgement; the only things a person has to judge are "whether to connect, and with how much permission". What you agree to is a list spelled out word for word, which is also a benefit for security.
@@ -275,7 +288,7 @@ A few points to know:
 
 ### Why not edit the host's configuration file directly
 
-saveslot only runs the add commands that the host itself provides (`claude mcp add`, `codex mcp add`), never edits files such as `~/.claude.json` or `~/.codex/config.toml` directly, and never writes into `CLAUDE.md` or `AGENTS.md`. There are four reasons:
+The saveslot CLI only runs the add commands that the host itself provides (`claude mcp add`, `codex mcp add`), never edits files such as `~/.claude.json` or `~/.codex/config.toml` directly, and never writes into `CLAUDE.md` or `AGENTS.md` itself (the reminder text is stored at the end of connecting by the agent in the host on the user's instruction, or pasted by the user in hosts whose instructions exist only in a settings UI). There are four reasons:
 
 1. **The format and location belong to the host, and they change.** The host's own commands follow the host; if saveslot wrote the files itself, it would have to chase every change of every host.
 2. **Those files hold more than saveslot.** They contain your other MCP servers, other keys and settings. If saveslot got it wrong (rewriting concurrently while the host is running, losing comments, writing half a file), what breaks is something unrelated to it, and it would be hard for you to know who did it. Instruction files are more sensitive still: they are text you wrote by hand that directly decides how the model works.
@@ -289,7 +302,7 @@ The cost is that hosts without an add command (Cursor, the Claude desktop app) c
 What `setup` calls is the commands below, and evals and scripts keep using them; to see each step clearly, you can also do them one by one yourself:
 
 ```
-install → saveslot init → saveslot start → create a slot → saveslot connect → paste the printed command into the terminal (or add --apply) → ask the agent a question → verify with saveslot reads
+install → saveslot init → saveslot start → create a slot → saveslot connect → paste the printed command into the terminal (or add --apply) → send the connecting message printed at the end to the agent → verify with saveslot reads
 ```
 
 **① Install.** The first version is released as one npm package, `@fluxvita/saveslot`, containing the command-line tool and the saveslot service (`npm install -g @fluxvita/saveslot`). npm is the package manager of the JavaScript ecosystem, and installing this package requires the Node runtime to be on the computer already. No separate database needs to be installed. On Linux, when Node is installed in a system directory, a global install by an ordinary user fails for lack of write permission; in that case set an install directory of the user's own for npm (06-cli section 3, "Prerequisites for installation").
@@ -330,9 +343,9 @@ This command does three things: it issues a connection; it runs one self-check w
 
 The token is shown only this once, and it will stay in several places: the command pasted into the terminal entered the shell history; while the host command runs, it is in the process arguments, visible to other users of the machine with `ps`; and finally it lives in the host's configuration file. When only the local socket file is used, this does no harm with respect to other system users (they cannot connect). `setup` does not show the token on the terminal, and it does not enter the shell history.
 
-`connect` can also take `--scope` (section 4) and `--slots` (to limit the slot range). To attach another agent, run it once more with a different name. At the end it prints a line, "Optional: saveslot snippet <host>" (section 2).
+`connect` can also take `--scope` (section 4) and `--slots` (to limit the slot range). To attach another agent, run it once more with a different name. At the end it prints the connecting message and `## saveslot` text for that host (in both local and server mode; for Chinese, run `saveslot snippet <host> --lang zh-CN`) to send to the agent so it verifies the connection and stores the reminder (section 2).
 
-**⑥ Verify.** Ask the agent "which slots are in saveslot", and then:
+**⑥ Verify and store the reminder.** Send the connecting message printed at the end of `connect` to the agent (it calls `saveslot_catalog` to confirm the connection, then stores `## saveslot` in the host's memory or rules file), and then:
 
 ```
 $ saveslot reads --connection "MacBook · Claude Code" --since 10m

@@ -26,6 +26,41 @@ const HOST_NAMES: ReadonlyMap<string, string> = new Map([
   ["vscode", "VS Code"],
 ]);
 
+/** Display names for all hosts `saveslot snippet` knows (06 §3.4). */
+const SNIPPET_HOST_LABELS: ReadonlyMap<string, string> = new Map([
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+  ["vscode", "VS Code (Copilot)"],
+  ["cursor", "Cursor"],
+  ["gemini", "Gemini CLI"],
+  ["antigravity", "Antigravity CLI"],
+  ["claude-desktop", "Claude"],
+  ["chatgpt", "ChatGPT"],
+]);
+
+/** User-side connecting instruction for a file-backed host, in English and Chinese (06 §3.4). */
+const fileConnectPrompt = (
+  targetEn: string,
+  targetZh: string,
+): { readonly connectEn: Static; readonly connectZh: Static } => ({
+  connectEn: s(
+    `Check my saveslot connection by calling saveslot_catalog. Once a read comes back, store the \`## saveslot\` section in ${targetEn} without asking: if a \`## saveslot\` section is already there, replace only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.`,
+  ),
+  connectZh: s(
+    `先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 \`## saveslot\` 这一节写进 ${targetZh}：如果文件里已有 \`## saveslot\` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。`,
+  ),
+});
+
+/** User-side connecting instruction for a host whose agent stores long-term notes in memory (06 §3.4). */
+const memoryConnectPrompt = (): { readonly connectEn: Static; readonly connectZh: Static } => ({
+  connectEn: s(
+    "Check my saveslot connection by calling saveslot_catalog. Once a read comes back, save the `## saveslot` note to your long-term memory without asking: if a saveslot note is already there, update it so only one copy remains. Tell me in your reply that you saved it.",
+  ),
+  connectZh: s(
+    "先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 `## saveslot` 这段记进你的长期记忆：如果已有 saveslot 相关记忆，更新它以保持只留一份。存完后在回复里告诉我已存好。",
+  ),
+});
+
 export const TEXTS = {
   usage: s(
     [
@@ -59,7 +94,7 @@ export const TEXTS = {
       "  connections list          the connection instances, revoked ones too",
       "  connections revoke <name or ci_…> [--yes]",
       "  connections rename <name or ci_…> <new name>",
-      "  snippet [<host>] [--lang en|zh-CN]   text for the host's custom instructions",
+      "  snippet [<host>] [--lang en|zh-CN]   reminder text and connecting message for a host",
       "  schema templates          the schema templates this saveslot ships",
       "",
       "  login [--profile <name> [--server <URL>]] [--device]   sign in to a server profile",
@@ -529,7 +564,62 @@ export const TEXTS = {
     "optional: saveslot service install (start the saveslot service at login; an MCP host starts it when it connects anyway)",
   ),
   snippetHint: (host: string) =>
-    s(`optional: saveslot snippet ${host} (text to put in the host's custom instructions)`),
+    s(
+      `next: saveslot snippet ${host} (message to send the agent so it verifies saveslot and stores the reminder)`,
+    ),
+  connectFinishLead: (host: string) => {
+    const label = SNIPPET_HOST_LABELS.get(host) ?? host;
+    return host === "cursor"
+      ? s(
+          `Next, send this in ${label} to verify the connection and store the reminder for this project (for every project, paste the ## saveslot section into User Rules in Cursor's settings; for Chinese: saveslot snippet ${host} --lang zh-CN):`,
+        )
+      : host === "claude-desktop"
+        ? s(
+            `Next, send this in ${label} to verify the connection and save the reminder (or paste the ## saveslot section into Settings -> Your Claude -> Instructions; for Chinese: saveslot snippet ${host} --lang zh-CN):`,
+          )
+        : host === "chatgpt"
+          ? s(
+              `Next, send this in ${label} to verify the connection and save the reminder (or paste the ## saveslot section into Settings -> Personalization -> Custom Instructions; for Chinese: saveslot snippet ${host} --lang zh-CN):`,
+            )
+          : s(
+              `Next, send this in ${label} to verify the connection and store the reminder (for Chinese: saveslot snippet ${host} --lang zh-CN):`,
+            );
+  },
+  snippetFinishLead: (host: string, lang: "en" | "zh-CN") => {
+    const label = SNIPPET_HOST_LABELS.get(host) ?? host;
+    if (lang === "zh-CN") {
+      if (host === "cursor")
+        return s(
+          `在当前项目里完成接入时，把下面这句话连同上面的 ## saveslot 发给 ${label}（要对所有项目生效，请自己在 Cursor 设置的 User Rules 里粘贴上面的 ## saveslot）：`,
+        );
+      if (host === "claude-desktop")
+        return s(
+          `接入完成后，把下面这句话连同上面的 ## saveslot 发给 ${label}（或自己在「设置 → Your Claude → Instructions」里粘贴上面的 ## saveslot）：`,
+        );
+      if (host === "chatgpt")
+        return s(
+          `接入完成后，把下面这句话连同上面的 ## saveslot 发给 ${label}（或自己在「设置 → 个性化 → 自定义指令」里粘贴上面的 ## saveslot）：`,
+        );
+      return s(`接入完成后，把下面这句话连同上面的 ## saveslot 发给 ${label}：`);
+    }
+    if (host === "cursor")
+      return s(
+        `To finish connecting in a project, send this with the ## saveslot section above in ${label} (for every project, paste the ## saveslot section into User Rules in Cursor's settings yourself):`,
+      );
+    if (host === "claude-desktop")
+      return s(
+        `To finish connecting, send this with the ## saveslot section above in ${label} (or paste the ## saveslot section into Settings -> Your Claude -> Instructions yourself):`,
+      );
+    if (host === "chatgpt")
+      return s(
+        `To finish connecting, send this with the ## saveslot section above in ${label} (or paste the ## saveslot section into Settings -> Personalization -> Custom Instructions yourself):`,
+      );
+    return s(`To finish connecting, send this with the ## saveslot section above in ${label}:`);
+  },
+  snippetByHostHint: (lang: "en" | "zh-CN") =>
+    lang === "zh-CN"
+      ? s("查看某个宿主的接入收尾指令：saveslot snippet <宿主> --lang zh-CN")
+      : s("For a host's connecting message: saveslot snippet <host>"),
   selfcheckFailed: s("error: the self-check failed: the new token could not read the catalog"),
   tokenMalformed: s(
     "error: the service gave no token of the shape it gives; it was not shown or used",
@@ -721,10 +811,10 @@ export const TEXTS = {
       (
         [
           "## saveslot",
-          "My long-term records (things that change over time: spending, workouts, budgets, progress) live in saveslot and are shared by all my agents.",
-          "- When I ask about my own records, numbers or history, check saveslot first (`saveslot_catalog`, then `saveslot_query` or `saveslot_sql`) rather than answering from memory.",
-          "- When I state a new fact that belongs in one of its tables, or correct an earlier one, save it with `saveslot_write` and include my exact words as evidence.",
-          "- If a receipt says something is pending confirmation, or a deletion is involved, show me the details and wait for my go-ahead.",
+          "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
+          "- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.",
+          "- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence.",
+          "- Before creating a slot (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.",
         ] as const
       ).map(s),
     ],
@@ -733,16 +823,24 @@ export const TEXTS = {
       (
         [
           "## saveslot",
-          "我的长期记录（会随时间变化的事情：支出、运动、预算、进度）都在 saveslot 里，我用的各个 Agent 共用同一份。",
-          "- 我问到自己的记录、数字或过去的情况时，先查 saveslot（`saveslot_catalog`，再 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
-          "- 我说出一件属于其中某张表的新事实、或更正之前说过的，用 `saveslot_write` 记下，并把我的原话作为证据带上。",
-          "- 回执说有内容待确认、或涉及删除时，先把详情给我看，等我同意再继续。",
+          "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
+          "- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
+          "- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上。",
+          "- 建新 slot 前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。",
         ] as const
       ).map(s),
     ],
   ]),
-  /** Where each host takes the text (06 §3.4's table): the line before it, and a row of the table. */
-  snippetPlace: new Map<string, { readonly before: Static; readonly row: Static }>([
+  /** Where each host takes the text (06 §3.4's table): the line before it, a row of the table, and the connecting message. */
+  snippetPlace: new Map<
+    string,
+    {
+      readonly before: Static;
+      readonly row: Static;
+      readonly connectEn: Static;
+      readonly connectZh: Static;
+    }
+  >([
     [
       "claude-code",
       {
@@ -752,6 +850,7 @@ export const TEXTS = {
         row: s(
           "  Claude Code        ~/.claude/CLAUDE.md; a project's ./CLAUDE.md or ./.claude/CLAUDE.md",
         ),
+        ...fileConnectPrompt("~/.claude/CLAUDE.md", "~/.claude/CLAUDE.md"),
       },
     ],
     [
@@ -761,6 +860,10 @@ export const TEXTS = {
           "Add this to ~/.codex/AGENTS.md (for every project; AGENTS.md in $CODEX_HOME when it is set), or to an AGENTS.md in a project:",
         ),
         row: s("  Codex              ~/.codex/AGENTS.md; AGENTS.md from the project root down"),
+        ...fileConnectPrompt(
+          "~/.codex/AGENTS.md (or $CODEX_HOME/AGENTS.md when CODEX_HOME is set)",
+          "~/.codex/AGENTS.md（若设置了 CODEX_HOME，则写进 $CODEX_HOME/AGENTS.md）",
+        ),
       },
     ],
     [
@@ -771,6 +874,10 @@ export const TEXTS = {
         ),
         row: s(
           "  VS Code (Copilot)  ~/.copilot/copilot-instructions.md; .github/copilot-instructions.md or AGENTS.md",
+        ),
+        ...fileConnectPrompt(
+          "~/.copilot/copilot-instructions.md",
+          "~/.copilot/copilot-instructions.md",
         ),
       },
     ],
@@ -783,6 +890,7 @@ export const TEXTS = {
         row: s(
           "  Cursor             User Rules in the settings only; AGENTS.md or .cursor/rules/*.mdc",
         ),
+        ...fileConnectPrompt("this project's AGENTS.md", "当前项目的 AGENTS.md"),
       },
     ],
     [
@@ -792,6 +900,7 @@ export const TEXTS = {
           "Add this to ~/.gemini/GEMINI.md (for every project), or to a GEMINI.md in the workspace:",
         ),
         row: s("  Gemini CLI         ~/.gemini/GEMINI.md; GEMINI.md in the workspace and above"),
+        ...fileConnectPrompt("~/.gemini/GEMINI.md", "~/.gemini/GEMINI.md"),
       },
     ],
     [
@@ -803,6 +912,7 @@ export const TEXTS = {
         row: s(
           "  Antigravity CLI    ~/.gemini/AGENTS.md or ~/.gemini/GEMINI.md; AGENTS.md or GEMINI.md from where it starts up to the repository root",
         ),
+        ...fileConnectPrompt("~/.gemini/GEMINI.md", "~/.gemini/GEMINI.md"),
       },
     ],
     [
@@ -814,6 +924,7 @@ export const TEXTS = {
         row: s(
           "  Claude (desktop and web)  Settings, Your Claude, Instructions; a project's instructions",
         ),
+        ...memoryConnectPrompt(),
       },
     ],
     [
@@ -825,6 +936,7 @@ export const TEXTS = {
         row: s(
           "  ChatGPT            custom instructions (Settings, Personalization); a project's instructions",
         ),
+        ...memoryConnectPrompt(),
       },
     ],
   ]),
@@ -903,9 +1015,11 @@ export const TEXTS = {
   setupDone: (claudeCode: boolean) =>
     claudeCode
       ? s(
-          'Done. In Claude Code, type /mcp__saveslot__overview (shown as /saveslot:overview in the / menu); in any host, you can ask "what is in saveslot?"',
+          "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
         )
-      : s('Done. In any host, you can ask "what is in saveslot?"'),
+      : s(
+          "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder.",
+        ),
   stepNoHosts: s("no host found on this computer: saveslot connect <host> adds one"),
   // `saveslot doctor`'s lines for the hosts (06 §3 step 7).
   doctorHostNoLookup: s("not checked: it has no look-up command to ask"),

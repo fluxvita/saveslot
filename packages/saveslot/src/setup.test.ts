@@ -343,7 +343,7 @@ describe("setup on a terminal, from nothing", () => {
     expect(r.out).toContain(TEXTS.autostartHint);
     // Claude Code is among the hosts: the closing line gives its command (06 §3.2).
     expect(r.out).toContain(
-      'Done. In Claude Code, type /mcp__saveslot__overview (shown as /saveslot:overview in the / menu); in any host, you can ask "what is in saveslot?"',
+      "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder (in Claude Code you can also type /mcp__saveslot__overview, shown as /saveslot:overview in the / menu).",
     );
   });
 
@@ -442,7 +442,9 @@ describe("setup without a terminal", () => {
     expect((await connections(home)).map((c) => c.name)).toEqual(["testhost · Codex"]);
     expect(existsSync(join(hosts, "claude.entry"))).toBe(false);
     // Claude Code is not among the hosts: the closing line does not name it (06 §3.2).
-    expect(r.out).toContain(`Done. In any host, you can ask "what is in saveslot?"`);
+    expect(r.out).toContain(
+      "Done. Send each host the connecting message from saveslot snippet <host> to verify the connection and store the reminder.",
+    );
     expect(r.out).not.toContain("Claude Code");
   });
 
@@ -457,7 +459,7 @@ describe("setup without a terminal", () => {
     });
     expect(r.code).toBe(0);
     expect(r.out).toContain("Codex: added");
-    expect(r.out).toContain("Done. In Claude Code, type /mcp__saveslot__overview");
+    expect(r.out).toContain("/mcp__saveslot__overview");
   });
 
   it("--scope -schema: the instance cannot create slots, and the summary says how to let it", async () => {

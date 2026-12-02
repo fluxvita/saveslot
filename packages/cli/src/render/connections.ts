@@ -181,11 +181,23 @@ export function setupShowable(
   return lines.every((line) => line.every((p) => p.kind === "own"));
 }
 
-/** The closing hint of `connect`, for a host `snippet` knows. */
-export function snippetHint(host: Host): Line[] {
-  return (SNIPPET_HOSTS as readonly string[]).includes(host)
-    ? [[words(TEXTS.snippetHint(host))]]
-    : [];
+/**
+ * The closing step of `connect`, for a host `snippet` knows (06 §3.2, §3.4): the ready-to-send
+ * message telling the agent to verify with `saveslot_catalog` and store the `## saveslot` snippet
+ * in the host's memory or rules file without asking, followed by the snippet itself.
+ */
+export function connectFinish(host: Host): Line[] {
+  if (!(SNIPPET_HOSTS as readonly string[]).includes(host)) return [];
+  const place = TEXTS.snippetPlace.get(host);
+  const body = TEXTS.snippet.get("en");
+  if (place === undefined || body === undefined) return [];
+  return [
+    [],
+    [words(TEXTS.connectFinishLead(host))],
+    t`  ${words(place.connectEn)}`,
+    [],
+    ...body.map((l) => t`  ${words(l)}`),
+  ];
 }
 
 /** `saveslot connections list` (06 §4.9): name, ID, scopes, range, when issued, revoked or not. */
@@ -239,17 +251,44 @@ export const alreadyLines = (c: Connection): Line[] => [
   t`${untrusted(String(c.name))} (${id(String(c.id))}) ${words(c.state === "disabled" ? TEXTS.alreadyDisabled : TEXTS.alreadyRevoked)}`,
 ];
 
-/** `saveslot snippet` (06 §3.4): with a host, where it goes and the text; without, the text and the table. */
+/**
+ * The full message a user sends an agent in `host` to finish connecting (06 §3.4): the instruction
+ * to verify and store the snippet, followed by the snippet itself, in `lang`.
+ */
+export function snippetPrompt(host: string, lang: "en" | "zh-CN"): string | undefined {
+  const place = TEXTS.snippetPlace.get(host);
+  const body = TEXTS.snippet.get(lang);
+  if (place === undefined || body === undefined) return undefined;
+  const lead = lang === "zh-CN" ? place.connectZh : place.connectEn;
+  return `${lead}\n\n${body.join("\n")}`;
+}
+
+/**
+ * `saveslot snippet` (06 §3.4): with a host, where it goes, the text, and the message to send the
+ * agent; without, the text and the table of places.
+ */
 export function snippetLines(host: string | undefined, lang: "en" | "zh-CN"): Line[] {
   const body = (TEXTS.snippet.get(lang) ?? []).map((l) => [words(l)]);
   if (host !== undefined) {
     const place = TEXTS.snippetPlace.get(host);
-    if (place !== undefined) return [[words(place.before)], [], ...body];
+    if (place !== undefined) {
+      const prompt = lang === "zh-CN" ? place.connectZh : place.connectEn;
+      return [
+        [words(place.before)],
+        [],
+        ...body,
+        [],
+        [words(TEXTS.snippetFinishLead(host, lang))],
+        t`  ${words(prompt)}`,
+      ];
+    }
   }
   return [
     ...body,
     [],
     [words(TEXTS.snippetPlaces)],
     ...[...TEXTS.snippetPlace.values()].map((p) => [words(p.row)]),
+    [],
+    [words(TEXTS.snippetByHostHint(lang))],
   ];
 }
