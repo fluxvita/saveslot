@@ -37,11 +37,14 @@ describe("migrationErrorClass", () => {
     expect(migrationErrorClass(fromDb(state))).toBe("retry");
   });
 
-  it("the store's connection gone or a newer format: retried, whatever the SQLSTATE", () => {
+  it("the store's connection gone, a newer format or the tenant sealed: retried, whatever the SQLSTATE", () => {
     expect(migrationErrorClass(Object.assign(new Error("gone"), { code: "connection_lost" }))).toBe(
       "retry",
     );
     expect(migrationErrorClass(Object.assign(new Error("newer"), { code: "format_too_new" }))).toBe(
+      "retry",
+    );
+    expect(migrationErrorClass(Object.assign(new Error("sealed"), { code: "tenant_sealed" }))).toBe(
       "retry",
     );
   });

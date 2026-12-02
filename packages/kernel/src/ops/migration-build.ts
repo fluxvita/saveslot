@@ -173,13 +173,18 @@ class MigrationFailed extends Error {
   }
 }
 
-/** Errors of the store that are not the build failing: the next opening takes it up again. */
+/**
+ * Errors of the store that are not the build failing: the next opening takes it up again. A write
+ * refused because an import seals the tenant (`tenant_sealed`, 02-architecture §7 «锁与格式核对»)
+ * says nothing of the data either.
+ */
 const NOT_THE_BUILD = new Set([
   "connection_failed",
   "connection_lost",
   "commit_unknown",
   "format_too_new",
   "stopping",
+  "tenant_sealed",
 ]);
 /**
  * SQLSTATE classes of the database that are not the build failing: the connection (08), resources
@@ -517,8 +522,8 @@ export async function migrationStep(
 }
 
 /**
- * The store's own errors that give a build's count back: the connection, or a newer storage format.
- * The service stopping keeps it: local mode has no statement timeout, so a build that looks hung is
+ * The store's own errors that give a build's count back: the connection, a newer storage format, or
+ * the tenant sealed by an import (which replaces its database anyway). The service stopping keeps it: local mode has no statement timeout, so a build that looks hung is
  * stopped by the user, and not counting that would never reach the limit (08 «失败与崩溃»).
  */
 const GIVEN_BACK = new Set([
@@ -526,6 +531,7 @@ const GIVEN_BACK = new Set([
   "connection_lost",
   "commit_unknown",
   "format_too_new",
+  "tenant_sealed",
 ]);
 
 /** How many builds of one migration may be counted before it fails (08 «失败与崩溃»). */

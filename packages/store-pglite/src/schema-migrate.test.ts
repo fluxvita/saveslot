@@ -866,6 +866,66 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
     },
     T,
   );
+  // A write refused because an import in another process sealed the tenant (02-architecture §7
+  // «锁与格式核对»): only PostgreSQL seals, so the refusal is the store's error as it raises it.
+  const sealedRefusal = () =>
+    Object.assign(new Error("the tenant is sealed by an import in progress"), {
+      code: "tenant_sealed",
+    });
+  const sealedFrom = (n: number) => {
+    let writes = 0;
+    return new Proxy(s.store, {
+      get(t, k) {
+        const v = Reflect.get(t, k, t);
+        if (k !== "write") return typeof v === "function" ? v.bind(t) : v;
+        return (fn: (tx: unknown) => Promise<unknown>) =>
+          ++writes >= n ? Promise.reject(sealedRefusal()) : t.write(fn as never);
+      },
+    });
+  };
+  it(
+    "a tenant sealed before opening: the migration deferred, nothing counted, the tenant serving reads; taken up once the seal is gone",
+    async () => {
+      await startMetres(`m_${"X".repeat(16)}`);
+      const r = await resumeMigrations(sealedFrom(1), { now: now() });
+      expect(r.map((x: Any) => [x.outcome, x.sqlState])).toEqual([["deferred", undefined]]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      expect(await one("SELECT task FROM task_cursors")).toEqual([]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5", unit: "km" },
+      ]);
+      expect((await resumeMigrations(s.store, { now: now() })).map((x: Any) => x.outcome)).toEqual([
+        "switched",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a tenant sealed between the count and the build: deferred, no failure recorded, the count given back",
+    async () => {
+      await startMetres(`m_${"W".repeat(16)}`);
+      // The count lands; the build and anything after it is refused, the count given back too.
+      let writes = 0;
+      const sealedAfterCount = new Proxy(s.store, {
+        get(t, k) {
+          const v = Reflect.get(t, k, t);
+          if (k !== "write") return typeof v === "function" ? v.bind(t) : v;
+          return (fn: (tx: unknown) => Promise<unknown>) =>
+            ++writes === 2 ? Promise.reject(sealedRefusal()) : t.write(fn as never);
+        },
+      });
+      const r = await resumeMigrations(sealedAfterCount, { now: now() });
+      expect(r.map((x: Any) => x.outcome)).toEqual(["deferred"]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      expect(await one("SELECT task FROM task_cursors")).toEqual([]);
+      expect((await resumeMigrations(s.store, { now: now() })).map((x: Any) => x.outcome)).toEqual([
+        "switched",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
 });
 
 describe("two slots' migrations started together", () => {
