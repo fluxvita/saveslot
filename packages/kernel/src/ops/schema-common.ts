@@ -184,10 +184,16 @@ export async function switchFill(
   if (filled.length > 0)
     for (const t of to.tables) {
       if (t.kind !== "base") continue;
-      const r = await tx.query<{ t: string | null }>("SELECT to_regclass($1)::text AS t", [
-        `public.${t.physical.table}`,
-      ]);
-      if (r.rows[0]?.t == null) absent.push(t);
+      // The catalog read with this statement's snapshot, not `to_regclass`: that answers from the
+      // connection's catalog cache, which can still say "absent" after another process made it.
+      const r = await tx.query<{ ok: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = $1
+         ) AS ok`,
+        [t.physical.table],
+      );
+      if (r.rows[0]?.ok !== true) absent.push(t);
     }
   if (absent.length === 0) return fillOf(tx, filled, to, switchedSeq);
   await tx.query("SAVEPOINT switch_fill");
