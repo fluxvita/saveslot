@@ -1,5 +1,10 @@
 {
   "storage_format": 5,
+  "table_formats": {
+    "control": 1,
+    "oauth": 3,
+    "accounts": 1
+  },
   "tenants": [
     {
       "name": "sample_one",

@@ -13,15 +13,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   addLocalUser,
-  CONTROL_FORMAT,
   CursorKeys,
   initControlPlane,
   initLocalAccounts,
   initOAuthTables,
   scratchDatabaseOf,
+  TABLE_GROUPS,
   type TenantId,
   type TenantPoolOptions,
   TenantReconciler,
+  tableFormats,
   writeUserSession,
 } from "@fluxvita/saveslot-service";
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
@@ -30,8 +31,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cellFromEnv, sqlOn } from "../../store-postgres/src/testing/server.fixture.ts";
 import { databaseOf, TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import {
-  CURRENT_CONTROL_FORMAT,
   CURRENT_FORMAT,
+  CURRENT_TABLE_FORMATS,
   dumpDatabase,
   dumpScript,
   expectedOf,
@@ -152,6 +153,7 @@ async function makeSample(out: string): Promise<ServerSampleExpected> {
     tenants.push({ name, tenant, database: entry.ref.database, session, expected });
   }
   await server.close();
+  const table_formats = await tableFormatsIn(store);
   await store.close();
 
   const c = cell();
@@ -166,13 +168,23 @@ async function makeSample(out: string): Promise<ServerSampleExpected> {
   for (const t of tenants) {
     dumpDatabase(from, databaseOf(d.dirOf(t.database)), join(out, `tenant-${t.database}.sql`));
   }
-  const sample: ServerSampleExpected = {
-    storage_format: CURRENT_FORMAT,
-    control_format: CURRENT_CONTROL_FORMAT,
-    tenants,
-  };
+  const sample: ServerSampleExpected = { storage_format: CURRENT_FORMAT, table_formats, tenants };
   writeFileSync(join(out, "expected.json"), `${JSON.stringify(sample, null, 2)}\n`);
   return sample;
+}
+
+/** The format of each group of the control database's tables in `store`, as `control_meta` has it. */
+async function tableFormatsIn(store: Store): Promise<ServerSampleExpected["table_formats"]> {
+  const formats = tableFormats();
+  const r = await store.read((tx) =>
+    tx.query<{ key: string; value: string }>("SELECT key, value FROM control_meta"),
+  );
+  const out: Partial<Record<(typeof TABLE_GROUPS)[number], number>> = {};
+  for (const g of TABLE_GROUPS) {
+    const v = r.rows.find((x) => x.key === formats[g].key)?.value;
+    if (v !== undefined) out[g] = Number(v);
+  }
+  return out;
 }
 
 /** Restores a dump into the database that stands for `dir`, made here. */
@@ -201,6 +213,8 @@ async function readSample(dir: string): Promise<void> {
   }
   const store = await testBackend().open({ kind: "pglite", dir: d.control });
   open.push(store);
+  // The formats the sample records are those its control database holds.
+  expect(await tableFormatsIn(store)).toEqual(sample.table_formats);
   const server = await serve(store, d.backend);
   for (const t of sample.tenants) {
     // The session issued when the sample was made is still taken.
@@ -213,11 +227,14 @@ async function readSample(dir: string): Promise<void> {
     expect(now.storage_format).toBe(sample.storage_format);
   }
   await server.close();
-  // The control database, of the sample's format, was upgraded to this version's when it started.
-  const control = await store.read((tx) =>
-    tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
+  // Every group of the control database's tables the sample holds was upgraded to this version's
+  // format when it started; a group it has no tables of is still not there (02-architecture §8).
+  const now = tableFormats();
+  expect(await tableFormatsIn(store)).toEqual(
+    Object.fromEntries(
+      Object.keys(sample.table_formats).map((g) => [g, now[g as keyof typeof now].current]),
+    ),
   );
-  expect(control.rows[0]?.value).toBe(String(CONTROL_FORMAT));
   // K12: each tenant's log replayed into an empty database gives the tables the sample holds.
   const reconciler = new TenantReconciler({
     scratch: {
@@ -244,9 +261,12 @@ async function readSample(dir: string): Promise<void> {
   await store.close();
 }
 
-// The control format this file writes into a sample is the service's: filed by it, upgraded to it.
-it("the control format a sample is filed under is the service's", () => {
-  expect(CURRENT_CONTROL_FORMAT).toBe(CONTROL_FORMAT);
+// The formats the sample tools take as this version's are the service's.
+it("the control database's formats the sample tools know are the service's", () => {
+  const formats = tableFormats();
+  expect(CURRENT_TABLE_FORMATS).toEqual(
+    Object.fromEntries(TABLE_GROUPS.map((g) => [g, formats[g].current])),
+  );
 });
 
 describe.skipIf(!ON_POSTGRES)("a sample of the current storage format, server mode", () => {
@@ -278,18 +298,30 @@ describe.skipIf(!ON_POSTGRES)("a sample of the current storage format, server mo
 
 // None is kept until the first release's sample is added; then every format's is read.
 const KEPT = sampledFormats("server");
+
+// Every format this version upgrades, of every group of the control database's tables, has a kept
+// sample holding it, which the upgrade is tested from (02-architecture §8 «控制面库的升级»).
+it("each format a group of the control database's tables is upgraded from has a kept sample", () => {
+  const formats = tableFormats();
+  const missing: string[] = [];
+  for (const g of TABLE_GROUPS) {
+    for (let f = formats[g].oldest; f < formats[g].current; f++) {
+      if (!KEPT.some((k) => k.tableFormats?.[g] === f)) missing.push(`${g} ${f}`);
+    }
+  }
+  expect(missing, "no server sample holds these tables' formats").toEqual([]);
+});
 describe.skipIf(!ON_POSTGRES || KEPT.length === 0)(
   "the samples kept in the repository, server mode",
   () => {
     it.each(KEPT)(
       "$name: opens with this version, with the values it was dumped with",
-      async ({ format, name, controlFormat }) => {
+      async ({ format, name }) => {
         const dir = join(REPO, SAMPLES_DIR, name);
         const sample = JSON.parse(
           readFileSync(join(dir, "expected.json"), "utf8"),
         ) as ServerSampleExpected;
         expect(sample.storage_format).toBe(format);
-        expect(sample.control_format ?? 1).toBe(controlFormat ?? 1);
         await readSample(dir);
       },
       T,

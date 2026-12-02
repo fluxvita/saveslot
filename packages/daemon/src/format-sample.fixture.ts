@@ -11,18 +11,18 @@
 // another table's `duplicate_keys` changed, then a write the new keys flag.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CURRENT_CONTROL_FORMAT,
   CURRENT_FORMAT,
+  CURRENT_TABLE_FORMATS,
   REPO,
   SAMPLES_DIR,
   serverSampleName,
 } from "./format-sample-paths.fixture.ts";
 import { httpRequest, type Target } from "./http-driver.fixture.ts";
 
-export { CURRENT_CONTROL_FORMAT, CURRENT_FORMAT, REPO, SAMPLES_DIR, serverSampleName };
+export { CURRENT_FORMAT, CURRENT_TABLE_FORMATS, REPO, SAMPLES_DIR, serverSampleName };
 
 /** The sample's slot: an event table, a state table, a timeless one by source key, a reference. */
 export const SAMPLE_SLOT = {
@@ -405,34 +405,39 @@ export function unpackLocalSample(sample: string, to: string): SampleExpected {
 export const SAMPLE_VARIANTS = ["", "-switch"] as const;
 
 /**
- * The samples of `mode` in the repository, each as `<format>/<mode>` or `<format>/<mode>-switch`
- * (its directory under SAMPLES_DIR), with its format; a server sample of a control database past
- * format 1 as `<format>/server-control-<control format>`, with that control format.
+ * The samples of `mode` in the repository, with each one's storage format and its directory under
+ * SAMPLES_DIR: `<format>/local` or `<format>/local-switch`; a server sample `<format>/server-<version>`
+ * (the release it was made from) or `…-switch`, with the formats of the control database's groups
+ * of tables it holds, as its `expected.json` records them.
  */
-export function sampledFormats(
-  mode: "local" | "server",
-): { format: number; name: string; controlFormat?: number }[] {
+export function sampledFormats(mode: "local" | "server"): {
+  format: number;
+  name: string;
+  tableFormats?: ServerSampleExpected["table_formats"];
+}[] {
   const dir = join(REPO, SAMPLES_DIR);
   if (!existsSync(dir)) return [];
-  const out: { format: number; name: string; controlFormat?: number }[] = [];
-  const bases: { base: string; controlFormat?: number }[] =
-    mode === "local"
-      ? [{ base: "local" }]
-      : [
-          { base: "server" },
-          ...Array.from({ length: Math.max(0, CURRENT_CONTROL_FORMAT - 1) }, (_, i) => ({
-            base: serverSampleName(i + 2),
-            controlFormat: i + 2,
-          })),
-        ];
+  const out: {
+    format: number;
+    name: string;
+    tableFormats?: ServerSampleExpected["table_formats"];
+  }[] = [];
   for (let f = 1; f <= CURRENT_FORMAT; f++) {
-    for (const { base, controlFormat } of bases) {
+    if (mode === "local") {
       for (const v of SAMPLE_VARIANTS) {
-        const name = `${f}/${base}${v}`;
-        if (existsSync(join(dir, name, "expected.json"))) {
-          out.push({ format: f, name, ...(controlFormat !== undefined ? { controlFormat } : {}) });
-        }
+        const name = `${f}/local${v}`;
+        if (existsSync(join(dir, name, "expected.json"))) out.push({ format: f, name });
       }
+      continue;
+    }
+    if (!existsSync(join(dir, String(f)))) continue;
+    for (const d of readdirSync(join(dir, String(f))).sort()) {
+      const name = `${f}/${d}`;
+      if (!d.startsWith("server-") || !existsSync(join(dir, name, "expected.json"))) continue;
+      const e = JSON.parse(
+        readFileSync(join(dir, name, "expected.json"), "utf8"),
+      ) as ServerSampleExpected;
+      out.push({ format: f, name, tableFormats: e.table_formats });
     }
   }
   return out;
@@ -444,8 +449,11 @@ export const SAMPLE_SWITCHED = process.env["SAVESLOT_FORMAT_SAMPLE_SWITCH"] === 
 /** What a server sample holds beside its dumps: each tenant's user, credentials and values. */
 export interface ServerSampleExpected {
   readonly storage_format: number;
-  /** The control database's format it was made with; absent: 1, made before the field. */
-  readonly control_format?: number;
+  /**
+   * The format of each group of the control database's tables the sample holds, as its
+   * `control_meta` records them; a group it has no tables of is left out.
+   */
+  readonly table_formats: Readonly<Partial<Record<keyof typeof CURRENT_TABLE_FORMATS, number>>>;
   readonly tenants: readonly {
     /** The local account's name. */
     readonly name: string;
