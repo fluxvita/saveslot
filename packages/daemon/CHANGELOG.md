@@ -1,5 +1,21 @@
 # @fluxvita/saveslot-daemon
 
+## 0.2.1
+
+### Patch Changes
+
+- 3324024: `saveslot <command> --help` prints that command's own usage lines and the options, instead of every command; `saveslot --help` still prints them all, and now lists the `server …` commands too. `saveslot config set` of a key this version does not use (such as `http.loopback`) says it cannot be set and names the keys that can, instead of telling you to remove it from the file; `saveslot config --help` names every key `config set` takes, now including `upgrade.backup`.
+- e53f057: The authorization page can show apps the deployment knows by their name and icon. A new setting, `SAVESLOT_KNOWN_APPS`, names a JSON file listing apps, each a name, an icon and its hosts. When a request comes from one of those hosts (a client document's address, or the `https` address a self-registered app returns to), the page says "**Cursor** wants access to your saveslot" with the icon, prefills that name for the connection, and no longer says "an app calling itself". Loopback and app-scheme returns are never matched. A file that cannot be read, or an entry out of rule, refuses to start the server. Without the setting the page is unchanged.
+- Updated dependencies [e53f057]
+- Updated dependencies [2c65bf4]
+- Updated dependencies [554207e]
+- Updated dependencies [6206f87]
+- Updated dependencies [1174b26]
+  - @fluxvita/saveslot-server@0.2.1
+  - @fluxvita/saveslot-service@0.2.1
+  - @fluxvita/saveslot-store-pglite@0.2.1
+  - @fluxvita/saveslot-store-postgres@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes
