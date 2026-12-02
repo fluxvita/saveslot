@@ -350,9 +350,10 @@ describe("givesVersion and cellsOf", () => {
 
   it("event table: a restore on a row that neither exists nor is revoked gives no version", () => {
     // f2 is required and never applied: the row only ever has cells while revoked. Op 33 revokes it
-    // (a revoked row with cells), op 53 takes the previous back on f2's candidate (a restore: the
-    // row leaves the version table), op 63 does so again on the next candidate (a restore on a row
-    // with no cells before or after: nothing changes).
+    // (a revoked row with cells: a new version), op 53 takes the previous back on f2's candidate (a
+    // restore: the row leaves the version table, its cells close and none opens, so no new
+    // version), op 63 does so again on the next candidate (a restore on a row with no cells before
+    // or after: nothing changes).
     const write = (op: number, seen: number, field: string, value: string, source: string) => ({
       kind: "write" as const,
       op,
@@ -400,7 +401,7 @@ describe("givesVersion and cellsOf", () => {
     ]);
     const gives = steps.map((x, n) => givesVersion(steps[n - 1]?.state, x));
     expect(gives[2]).toBe(true);
-    expect(gives[4]).toBe(true);
+    expect(gives[4]).toBe(false);
     expect(gives[6]).toBe(false);
   });
 
