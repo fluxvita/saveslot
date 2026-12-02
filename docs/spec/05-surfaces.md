@@ -533,19 +533,19 @@ The text is rendered from the `code`, the `reason` and the accompanying fields o
 
 ## 8. Annotations
 
-Each tool has a `title`: the name a host shows a person, saying in plain words what the tool does rather than giving its identifier. In `tools/list` it is both at the tool's top level and in `annotations.title`: MCP's display order is `title`, then `annotations.title`, then `name`, and some hosts read only the annotations. Like the tool descriptions it is static text for the host, in English in the first version (section 9, "Language"):
+Each tool has a `title`: the name a host shows a person; many hosts also give it to the model, so it is written for both readers: it says in plain words what the tool does, with no identifier, and reads naturally in the tool list a person sees. In `tools/list` it is both at the tool's top level and in `annotations.title`: MCP's display order is `title`, then `annotations.title`, then `name`, and some hosts read only the annotations. Titles do not say "slot": it is the project's own word, which a person may not recognize in a tool list or a confirmation, and from which a model given only names and titles cannot tell that these are this user's records; titles say "this user's records" and "a new kind of thing" directly, and the word slot is left to the descriptions, `instructions` and the CLI. Titles are in the third person ("this user's"), and `saveslot_catalog`'s says "(start here)", because they are written for the model: on a host that gives the model only names and titles, only the titles can tell it that these tools hold this user's own records and which to use first; a person who reads "this user" in a confirmation takes it as themselves, and it still reads naturally. Like the tool descriptions it is static text for the host, in English in the first version (section 9, "Language"):
 
 | Tool | `title` (the Chinese is the authoritative content) | English |
 |---|---|---|
-| `saveslot_catalog` | 查看有哪些 slot 和表 | Browse slots and tables |
-| `saveslot_query` | 读记录 | Read records |
-| `saveslot_sql` | 用只读 SQL 查询 | Run a read-only SQL query |
-| `saveslot_history` | 看来历和过去的值 | See history and past values |
-| `saveslot_sources` | 读来源数据 | Read source data |
-| `saveslot_pending` | 列出待处理事项 | List pending items |
-| `saveslot_write` | 记录或更正数据 | Record or correct data |
-| `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
-| `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
+| `saveslot_catalog` | 查看用户记了什么（从这里开始） | See what this user has recorded (start here) |
+| `saveslot_query` | 查用户的记录 | Look up this user's records |
+| `saveslot_sql` | 汇总或比较用户的记录（只读 SQL） | Summarize or compare this user's records (read-only SQL) |
+| `saveslot_history` | 看用户某条记录的改动和过去的值 | See how this user's record changed and its past values |
+| `saveslot_sources` | 查用户原话和来源证据 | Find what this user originally said (sources) |
+| `saveslot_pending` | 查看等用户决定或确认的事项 | See what is waiting for this user's decision |
+| `saveslot_write` | 记下、更新或更正用户的记录 | Save, update or correct this user's records |
+| `saveslot_resolve` | 按用户的决定处理等他决定的事项 | Apply this user's decision on something waiting for them |
+| `saveslot_schema_draft` | 开始记录一类新事情，或调整已有记录的结构 | Track a new kind of thing, or restructure an existing one |
 
 Each tool states all three of `readOnlyHint`, `destructiveHint` and `openWorldHint`, the read tools' `destructiveHint: false` too: some hosts require each value to be explicit. Every tool that changes data has `destructiveHint: true`: hosts count any operation that can overwrite, correct or revoke a current value as destructive, and being able to undo it does not change that; the history and reverts saveslot keeps are a separate protection, not expressed through this annotation.
 
@@ -596,7 +596,7 @@ health: 2 tables
 ledger: 2 tables
 ```
 
-The first 512 characters are what saveslot is and when to read, standing on their own; the paragraphs on when to write, creating a slot, changing a slot's structure and confirming come after them, by scope. The whole text (with the slot list) is at most 4,096 characters, checked by a test with the fullest combination of scopes. "Answer from what you find" is written only here, and the description of `saveslot_query` does not repeat it.
+The self-contained opening (the first two paragraphs: what saveslot is and when to read; 4.3 rule 7) stays within 512 characters under every combination of scopes; the paragraphs on when to write, creating a slot, changing a slot's structure and confirming come after them, by scope. The full `instructions` (slot list included) stays within 4,096 characters under every combination of scopes; this counts every paragraph written in this section, including the [with saveslot.delete] one that does not appear in this version yet, and the cap on the slot list (item 3 below) is set by that longest combination. Tests check both, over every combination of scopes and both slot ranges. "Answer from what you find" is written only here, and the description of `saveslot_query` does not repeat it.
 
 **The slot list** (the last paragraph):
 

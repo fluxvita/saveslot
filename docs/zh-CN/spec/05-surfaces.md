@@ -533,19 +533,19 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 ## 8. 注解
 
-每个工具带一个 `title`：宿主展示给人看的名字，用平常的话说这个工具做什么，不用标识符。`tools/list` 里它既在工具顶层，也在 `annotations.title`：MCP 规定的展示顺序是 `title`、`annotations.title`、`name`，有的宿主只读注解。它和工具描述一样是给宿主的静态文本，第一版用英文（第 9 节「语言」）：
+每个工具带一个 `title`：宿主展示给人看的名字，不少宿主也把它交给模型读，所以写法同时面向两类读者：用平常的话说这个工具做什么，不用标识符，在人看到的工具列表里读着自然。`tools/list` 里它既在工具顶层，也在 `annotations.title`：MCP 规定的展示顺序是 `title`、`annotations.title`、`name`，有的宿主只读注解。标题不说 slot：这是项目自己的叫法，人在工具列表和确认框里未必认得，只拿到名字和标题的模型也读不出里面是这位用户的记录；标题直接说"用户的记录""一类新事情"，slot 这个叫法留给描述、`instructions` 与 CLI。标题用第三人称（"用户的"），`saveslot_catalog` 带"从这里开始"，是写给模型的：在只把名字和标题交给模型的宿主上，只有标题能告诉它这些工具里是这位用户自己的记录、该先用哪个；人在确认框里读到"用户"，指的就是自己，读着也通。它和工具描述一样是给宿主的静态文本，第一版用英文（第 9 节「语言」）：
 
 | 工具 | `title`（中文为内容的权威版本） | 英文 |
 |---|---|---|
-| `saveslot_catalog` | 查看有哪些 slot 和表 | Browse slots and tables |
-| `saveslot_query` | 读记录 | Read records |
-| `saveslot_sql` | 用只读 SQL 查询 | Run a read-only SQL query |
-| `saveslot_history` | 看来历和过去的值 | See history and past values |
-| `saveslot_sources` | 读来源数据 | Read source data |
-| `saveslot_pending` | 列出待处理事项 | List pending items |
-| `saveslot_write` | 记录或更正数据 | Record or correct data |
-| `saveslot_resolve` | 处理一项待处理事项 | Resolve a pending item |
-| `saveslot_schema_draft` | 新建或修改 slot 的结构 | Create or change a slot's schema |
+| `saveslot_catalog` | 查看用户记了什么（从这里开始） | See what this user has recorded (start here) |
+| `saveslot_query` | 查用户的记录 | Look up this user's records |
+| `saveslot_sql` | 汇总或比较用户的记录（只读 SQL） | Summarize or compare this user's records (read-only SQL) |
+| `saveslot_history` | 看用户某条记录的改动和过去的值 | See how this user's record changed and its past values |
+| `saveslot_sources` | 查用户原话和来源证据 | Find what this user originally said (sources) |
+| `saveslot_pending` | 查看等用户决定或确认的事项 | See what is waiting for this user's decision |
+| `saveslot_write` | 记下、更新或更正用户的记录 | Save, update or correct this user's records |
+| `saveslot_resolve` | 按用户的决定处理等他决定的事项 | Apply this user's decision on something waiting for them |
+| `saveslot_schema_draft` | 开始记录一类新事情，或调整已有记录的结构 | Track a new kind of thing, or restructure an existing one |
 
 每个工具都显式给出 `readOnlyHint`、`destructiveHint`、`openWorldHint` 三个值，读工具的 `destructiveHint: false` 也写出来：有的宿主要求每个值都显式。会改数据的工具一律标 `destructiveHint: true`：宿主把能覆盖、更正或撤销当前值的操作都算破坏性，能回退本身不改变这一点；saveslot 保留的历史与回退是另一层保护，不靠这个注解表达。
 
@@ -596,7 +596,7 @@ health: 2 张表
 ledger: 2 张表
 ```
 
-前 512 个字符是 saveslot 是什么与什么时候读，自成一体；什么时候写、建 slot、改 slot 结构与确认的几段排在其后，随 scope 出现。全文（含 slot 清单）不超过 4,096 个字符，由测试按 scope 最全的组合核对。"回答以查到的为准"只写在这里，`saveslot_query` 的描述不重复它。
+开头自成一体的前两段（saveslot 是什么、什么时候读；4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符；什么时候写、建 slot、改 slot 结构与确认的几段排在其后，随 scope 出现。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；按本节写下的全部段落算，含这一版还不出现的〔有 saveslot.delete〕那段，slot 清单的上限（下面第 3 条）按这个最长的组合定。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。"回答以查到的为准"只写在这里，`saveslot_query` 的描述不重复它。
 
 **slot 清单**（最后一段）：
 
