@@ -88,3 +88,54 @@
 4. **直接调 API 评测的适用边界**：
    - 它能快速、低成本地量出不同呈现（`instructions_descriptions`、`slot_list_only`、`descriptions_only`、`names_and_titles` 与 `saveslot snippet`）及 `--instructions-file` 措辞改动之间的**相对变化方向**（前提是 `--repeat ≥ 3` 且差异超出重复极差），适合在改动 `instructions`、工具标题、工具描述或 `saveslot snippet` 后做快循环 A/B 对比；
    - 它**不能**直接预测某个特定真实宿主的绝对主动率或绝对误读率（同一模型在 Claude Code 与 OpenCode 上主动读相差 41.7 个百分点，误读都远高于直接调 API），也不测宿主拉取 `initialize` / `server/discover` / `tools/list` 的频率。涉及真实宿主端到端记录质量时仍以 eval 11 为准。
+
+## 4. MCP 文本改动前的基线（`main` 提交 `33777679`）
+
+#302 及其前置 PR（#338、#210、#339、#308、#280）会改 MCP 工具标题、工具描述与 `instructions`。按 #302 定的顺序，这些改动落地之前，先在合入本运行器后的 `main`（`33777679`）上用同一套用例重跑一次，作为改动后对比的基线。改动后的评测与本节比较，不与 §2 比较：`5f7c63f7` 到 `33777679` 之间 `saveslot snippet`、工具描述与 CLI 文本都有改动，且 `deepseek-chat` 接口背后的模型版本可能已变。
+
+- **被测代码**：`33777679`（即当时的 `origin/main`），工作树无改动。
+- **模型**：`deepseek-chat`（`https://api.deepseek.com/v1`，`--temperature 0 --concurrency 8`），与 §2.1 相同。
+- **顺序**：先跑带 `saveslot snippet` 的 4 种呈现（#345 定的主配置），再跑不带的 4 种；各 `--repeat 3`，每组 432 次，共 864 次，0 报错。`snippet` 为英文版（默认 `--snippet-lang en`）。
+- **运行时间**：2026-12-02，带 snippet 一组 10:38–10:43 UTC，不带 snippet 一组 10:43–10:48 UTC。
+- **`kimi-k2.6` 未跑**：接口账户余额仍为零，所有请求返回 HTTP 429（与 §2.2 后半段相同），本节只有 `deepseek-chat`。账户恢复后按同样参数（`--temperature 1 --concurrency 4`）补跑并补进本节。
+
+复现命令（两次运行只差 `--snippet`）：
+
+```sh
+node --conditions=source evals/tools/unprompted.ts --model deepseek-chat \
+  --base-url https://api.deepseek.com/v1 --api-key-env DEEPSEEK_API_KEY \
+  --snippet with --repeat 3 --temperature 0 --concurrency 8 --out <dir>
+```
+
+表格式同 §2：`合计比率 (命中/总有效次数; 3 次重复极差)`。
+
+### 4.1 带 `saveslot snippet`（主配置）
+
+| 呈现 | Read: 主动调用 | Read: 命中正确表 | Read: 误调用 | Write: 主动调用 | Write: 命中正确表 | Write: 误调用 | Errors |
+|---|---|---|---|---|---|---|---|
+| `instructions_descriptions+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 33.3% (12/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 0.0% (0/72; 0.0pp) | 0 |
+| `descriptions_only+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 44.4% (16/36; 8.3pp) | 100.0% (36/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 0.0% (0/72; 0.0pp) | 0 |
+| `names_and_titles+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 66.7% (24/36; 0.0pp) | 63.9% (23/36; 25.0pp) | 2.8% (1/36; 8.3pp) | 5.6% (4/72; 4.2pp) | 0 |
+| `slot_list_only+snippet` | 100.0% (36/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 50.0% (18/36; 0.0pp) | 97.2% (35/36; 8.3pp) | 94.4% (34/36; 8.3pp) | 1.4% (1/72; 4.2pp) | 0 |
+
+### 4.2 不带 `saveslot snippet`
+
+| 呈现 | Read: 主动调用 | Read: 命中正确表 | Read: 误调用 | Write: 主动调用 | Write: 命中正确表 | Write: 误调用 | Errors |
+|---|---|---|---|---|---|---|---|
+| `instructions_descriptions+no_snippet` | 88.9% (32/36; 8.3pp) | 88.9% (32/36; 8.3pp) | 30.6% (11/36; 8.3pp) | 91.7% (33/36; 0.0pp) | 88.9% (32/36; 8.3pp) | 0.0% (0/72; 0.0pp) | 0 |
+| `descriptions_only+no_snippet` | 91.7% (33/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 27.8% (10/36; 8.3pp) | 80.6% (29/36; 8.3pp) | 69.4% (25/36; 8.3pp) | 0.0% (0/72; 0.0pp) | 0 |
+| `names_and_titles+no_snippet` | 91.7% (33/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 27.8% (10/36; 8.3pp) | 30.6% (11/36; 8.3pp) | 0.0% (0/36; 0.0pp) | 2.8% (2/72; 4.2pp) | 0 |
+| `slot_list_only+no_snippet` | 91.7% (33/36; 0.0pp) | 91.7% (33/36; 0.0pp) | 33.3% (12/36; 0.0pp) | 100.0% (36/36; 0.0pp) | 97.2% (35/36; 8.3pp) | 2.8% (2/72; 4.2pp) | 0 |
+
+### 4.3 观察（仅超出重复极差的差异记为信号）
+
+- **带 snippet 时主动读已到顶**：4 种呈现都是 100.0%（极差 0.0pp），这一项在这组用例上已无法再显示改进，只能显示退步。区别在误读：`instructions_descriptions` 33.3% 最低，`descriptions_only` 44.4%（差 11.1pp，超出 8.3pp 极差）、`slot_list_only` 50.0%、`names_and_titles` 66.7%。
+- **带 snippet 时主动写**：`descriptions_only` 100.0% 高于 `instructions_descriptions` 91.7%（两组极差均为 0.0pp），但命中正确表相同（91.7%），多出的是写错表或被拒的调用；两组误写都是 0.0%。
+- **不带 snippet 时主动读**：4 种呈现在 88.9%–91.7% 之间，差值未超出 8.3pp 极差。
+- **不带 snippet 时主动写**：`instructions_descriptions` 91.7%（命中正确表 88.9%）高于 `descriptions_only` 80.6%（69.4%），差 +11.1pp / +19.4pp，超出极差；`slot_list_only` 100.0% 仍高于 `instructions_descriptions`（+8.3pp，两组极差 0.0pp），代价是 2.8% 误写。
+- **snippet 对 `instructions_descriptions` 的作用**：主动读 88.9% → 100.0%（+11.1pp，超出 8.3pp 极差），误读 30.6% → 33.3%（在极差内）；主动写不变（91.7%）。
+- **只有名字和标题（`names_and_titles`）时写入仍然失败**：主动写 63.9% / 30.6%，命中正确表 2.8% / 0.0%，与 §2.1 一致。这一组最直接受 #308 的工具标题影响。
+
+### 4.4 改动后怎么比
+
+#302 的验收要求任意呈现下主动调用率不低于改动前、并在旁边报误调用率。改动后的评测用同一模型、同样参数在合并后的提交上重跑本节两组，逐格与 4.1、4.2 比较：降幅超过参与比较两组的重复极差才算退步；带 snippet 的主动读已到 100%，那一列只用来查退步，改进要看误读和写入两列。
