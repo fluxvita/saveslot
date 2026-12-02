@@ -527,7 +527,7 @@
 2. 事项已关闭：已解决、处理方式相同 → 返回原结果，`replayed: true`；已解决、处理方式不同，或已被取代 → `item_closed`（附已有结果，或取代的原因）。所以过了很久用旧 `item_ver` 重发同一处理方式，也按重放返回。
 3. 事项不是 `deletion`、也不是 `schema_change`，而它的目标受一项仍待执行的删除影响（data-model「删除 · 撤回与宽限期」）→ `invalid_argument`（`pending_deletion_target`），附相关的删除与最晚的到期时刻；不核对绑定的内容，不产生事件。
 4. 按第 6 节核对绑定的内容；对不上 → `confirmation_mismatch`，附 `current`：该事项此刻的详情（含新的 `item_ver`），与同一时刻查看详情所得相同，算读到（第 2 节）。
-5. `schema_change` 的 `confirm`：在同一个事务里重新判断。草稿里凡按"从未被写入"编译的改动（只对从未被写入的表放开的结构改动，以及归入 `restructure_unused` 的各项，见 `schema_draft` 一节），所在的表在确认时已被写入，一律报 `draft_outdated`（`table_written`）；草稿带 `migrate` 时（`migrate` 在第一版之后，第一版里草稿带它报 `not_in_this_version`，见 `schema_draft` 一节），对试跑之后的新写入（迁移期间带旧 `sv` 的写入）重新求值，有失败的报 `draft_outdated`（`migrate_failed`）；草稿改 slot 名（`rename_slot`）而新名此时已被另一个 slot 用着（不分 ASCII 大小写），报 `draft_outdated`（`name_taken`，data-model「确认时重新判断」）；草稿收紧约束而没给 `backfill`，旧版其间写进了违反新约束的值，报 `draft_outdated`（`backfill_required`，明细同 `schema_draft` 的 `backfill_required`）。四种都不产生任何事件，事项保持未决；调用方 `reject` 这份草稿，或提交新草稿取代它（`backfill_required` 时带上 `backfill`）。`base_version` 不再核对：待确认的草稿所基于的版本就是确认时的当前版本——其间的任何切换都出自一份新草稿，而新草稿提交时先取代了它（它的事项随之关闭，再确认报 `item_closed`）。
+5. `schema_change` 的 `confirm`：在同一个事务里重新判断。草稿里凡按"从未被写入"编译的改动（只对从未被写入的表放开的结构改动，以及归入 `restructure_unused` 的各项，见 `schema_draft` 一节），所在的表在确认时已被写入，一律报 `draft_outdated`（`table_written`）；草稿带 `migrate` 时（`migrate` 在第一版之后，第一版里草稿带它报 `not_in_this_version`，见 `schema_draft` 一节），对试跑之后的新写入（迁移期间带旧 `sv` 的写入）重新求值，有失败的报 `draft_outdated`（`migrate_failed`）；草稿改 slot 名（`rename_slot`）而新名此时已被另一个 slot 用着（不分 ASCII 大小写），报 `draft_outdated`（`name_taken`，data-model「确认时重新判断」）；草稿收紧约束而没给 `backfill`，旧版其间写进了违反新约束的值，报 `draft_outdated`（`backfill_required`，明细同 `schema_draft` 的 `backfill_required`）；切换要按新规则填的派生表（新加的、改了规则的、依赖方重编的，data-model「schema 切换时怎么填」）在当前基础数据上求值出错（64 位整数溢出、结果超出字段类型的范围这类只因数据而起的错误），报 `draft_outdated`（`rule_eval_failed`）。五种都不产生任何事件，事项保持未决；调用方 `reject` 这份草稿，或提交新草稿取代它（`backfill_required` 时带上 `backfill`；`rule_eval_failed` 时改规则，或先改掉那几条数据再确认）。`base_version` 不再核对：待确认的草稿所基于的版本就是确认时的当前版本——其间的任何切换都出自一份新草稿，而新草稿提交时先取代了它（它的事项随之关闭，再确认报 `item_closed`）。
 
 - **触发的写入同样过 `ref` 目标的校验**（data-model「写入 ref 字段时」）：采纳候选、回到合并基、确认待确认写入（含确认一次撤回）时，这次将要生效的 `ref` 值按处理时的状态校验，不过报 `validation_failed`（`ref_not_found` / `ref_wrong_table`），明细不带 `op`、带 `table` 与 `field`；不产生任何事件，事项保持未决。
 - `take_candidate` 在事项有多个候选时必须给 `candidate`（详情里候选的 `index`；下标在事项生命周期内不复用），否则 `invalid_argument`（`candidate_required`，附候选 `candidate_choices`：每个候选的下标、所在写入的操作号与写入者）。
@@ -544,6 +544,7 @@
 
 - 参数是 schema 文档（data-model「schema 文档格式」）；新建 slot 时 `base_version: null`。新提交的草稿取代该 slot 尚未确认的旧草稿（旧草稿的 `schema_change` 事项标已被取代，原因 `draft_replaced`）。
 - **一次调用同时返回编译结果与影响预览**：回填了 ID 与推断结果的文档、逐项改动（改动码 `change`、类别、对旧版写入是否兼容、是否破坏性、是否可自动生效）、影响（受影响行数、派生值变化、按旧名字使用它的调用方、`migrate` / `backfill` 的试跑结果）。**0.2.0 不计算使用方，一律按在用处理（进待确认）**：改已有 slot 的回执不给 `consumers`（给空列表就成了"没有使用方"的结论），"没人在用"也一律按在用处理。所以改名（`rename_unused`）一律要确认，`restructure_unused` 这一类也不会自动生效，这些改动都进待确认。
+- **派生值变化（`impact.derived_changed`）只在这次调用的回执里给**：草稿新增派生表、或改了派生规则（规则版本变了）的，逐张给出这张表在切换时填进多少行。编译时本来就要在当前数据上试跑新加的、改了的规则（求值出错报 `validation_failed`，data-model「派生表」），行数就取这次试跑：当场生效的，就是切换时填进的行数；进待确认的，是提交那一刻的数，确认时按确认那一刻的数据重新填，行数可能不同。之后读这个 `schema_change` 事项的详情不重算，详情里的 `derived_changed` 是空列表，不表示没有派生值变化；要看行数，看提交时的回执。没有这类派生表的草稿给空列表。
 - 草稿与当前版本相比没有任何改动，报 `invalid_argument`（`no_change`，`param` 为 `document`），不产生任何事件、不占版本号。只相对于当前版本判：与待确认的那份内容完全相同的草稿（不在幂等窗口内，或换了 `task`）照常取代它、拿新的版本号。
 - 改已有 slot 时的报错次序：slot 找不到或不在范围 → `base_version` 的写法 → 草稿过时（`draft_outdated`，`base_version`）→ 迁移进行中（`draft_outdated`，`migrating`，带 `current_sv` 与 `migration`）→ 其余。
 
@@ -564,7 +565,7 @@
 #### 不收的改动（第一版与 0.2.0）
 
 - **0.2.0 尚未提供的改动**：需要重建物理表的迁移。在写入过的表上加字段、删字段、收紧约束、改精度、同量纲换单位这类改动，草稿可以提交、可以预览；0.2.0 里会自动生效的草稿在提交时就报 `not_in_this_version`（`reason` 是 `table_written`），要确认的草稿在确认时报 `not_in_this_version`，草稿留着。表从未被写入时这些改动照常生效（新表是空的，不需要迁移）。`migrate` 与表达式形式的 `backfill` 见下面最后一条。
-- **0.2.0 尚未提供的改动：派生表**。在已有的 slot 上新增派生表、改已有派生表的规则或字段，以及把基础表改成派生表（表从未被写入时也一样），草稿里出现时整份报 `not_in_this_version`（`reason` 是 `not_implemented`），`param` 指到那张表（`tables/<i>`），不产生任何事件。草稿里原样列出、没有改动的派生表照常收。新建 slot 时的派生表不受影响。
+- **0.2.0 尚未提供的改动：派生表**。在已有的 slot 上新增派生表、改已有派生表的规则或字段，以及把基础表改成派生表（表从未被写入时也一样），草稿里出现时整份报 `not_in_this_version`（`reason` 是 `not_implemented`），`param` 指到那张表（`tables/<i>`），不产生任何事件。改到被派生规则读的字段（改类型、换量纲、改单位、改精度；依赖方规则要重编）同样整份报 `not_in_this_version`（`not_implemented`），`param` 指到那个键。草稿里原样列出、没有改动的派生表照常收。新建 slot 时的派生表不受影响。
 - **第一版不支持的键或改动**：`reextract`、`extends`、`compatibility`、`derived` 改 `base`；在写入过的表上改时间类型、增删改 `entity_key`、改 `granularity`、`base` 改 `derived`、`ref` 互转与改目标、换一组来源键（`change_external_key`）、改来源键字段的类型或收紧它的约束。写入过的表上仍可以加来源键（键字段须是同一份草稿新增的字段）或去掉它，都要确认。草稿里出现时整份报 `not_in_this_version`，`param` 指到那个键，不产生任何事件；因为表已被写入而不支持的，`reason` 是 `table_written`。
 - **第一版建 slot 时不收的派生规则**：用到 `saveslot_date` 的、分组键是 `decimal` / `quantity` 且小数位上界可能超出推断精度的（算法见 [`03-data-model/11-restricted-sql.md`](03-data-model/11-restricted-sql.md)「小数分组键」）。都报 `not_in_this_version`，`param` 指到那张派生表的规则（`tables/<i>/rule`），不产生任何事件。派生规则读读时计算的派生表，第一版同样报 `not_in_this_version`，`param` 是 `tables/<i>/rule/sql`。
 - 字段上的 `migrate` 与表达式形式的 `backfill` 在第一版之后：第一版里草稿带它们，在任何表上都报 `not_in_this_version`（`param` 指到那个键），常量形式的 `backfill` 照做。设计上它们只能引用本字段的旧值与常量，只对带值的位置求值，空值原样带过去。
@@ -684,7 +685,7 @@
 | `too_large` | 证据段或请求超上限；超出写入准入阈值（第一版不报，见第 5.4 节「写入准入」）；不可分页的结果超出外化面的结果预算；一个 op 的前提超过 16 条，或前提目标已被 1,000 条有效声明指向 |
 | `sql_rejected` | 受限 SQL 校验不过（含引用了不存在或不可见的表、类型或单位不合、超出上限），或执行时求值出错（`runtime`） |
 | `sql_timeout` | 受限 SQL 执行超时 |
-| `draft_outdated` | 草稿的 `base_version` 不是当前版本，或迁移进行中；确认时草稿所改结构的那张表已被写入（`table_written`），`migrate` 对试跑之后的新写入求值失败（`migrate_failed`），草稿要改成的 slot 名已被另一个 slot 用着（`name_taken`），或草稿收紧的约束被其间写入的值违反而没给 `backfill`（`backfill_required`） |
+| `draft_outdated` | 草稿的 `base_version` 不是当前版本，或迁移进行中；确认时草稿所改结构的那张表已被写入（`table_written`），`migrate` 对试跑之后的新写入求值失败（`migrate_failed`），草稿要改成的 slot 名已被另一个 slot 用着（`name_taken`），草稿收紧的约束被其间写入的值违反而没给 `backfill`（`backfill_required`），或切换要填的派生表在当前数据上求值出错（`rule_eval_failed`） |
 | `field_unmatched` | 草稿里有已有字段没匹配到、也没列入删除 |
 | `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver` |
 | `item_closed` | 事项已用不同处理方式解决、已被取代，或 `deletion` 的宽限期已过（同一处理方式重发是重放，不报错） |

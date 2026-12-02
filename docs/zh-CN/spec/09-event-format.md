@@ -338,14 +338,16 @@
 2. `schema.superseded`：这个 slot 有一份尚未确认的旧草稿时，一条（连同旧草稿的 `schema_change` 事项的 `item.superseded`）。
 3. `schema.compiled`。
 4. 之后分两种：
-   - 自动生效（新建 slot，或按 slot 策略可自动生效）：`schema.confirmed` → 建 slot 时一条 `slot.policy_set`（初始策略）→ **不需要重建任何物理表**（`rebuilt_tables` 为空：只改目录的变更）或建 slot 时直接 `schema.switched`（其后至多一条 `premise.changed`，见本节末），否则 `schema.migration_started`。判据是物理形状变没变，与改动类别无关：加一个可选字段属于"只改元数据"类别，但要重建物理表，走 `schema.migration_started`。**新增一张表不算重建**：新表是空的，没有旧写入要转换，建表在切换的事务里完成，直接 `schema.switched`（`rebuilt_tables` 为空）。**从未被写入的表改结构同理**：这张表换一张新的物理表（编译后定义里的 `physical.since` 是本版），但日志里没有以它为目标的 `write.base`，没有旧写入要转换，同样在切换的事务里建表、直接 `schema.switched`，不列入 `rebuilt_tables`。
+   - 自动生效（新建 slot，或按 slot 策略可自动生效）：`schema.confirmed` → 建 slot 时一条 `slot.policy_set`（初始策略）→ **不需要重建任何物理表**（`rebuilt_tables` 为空：只改目录的变更）或建 slot 时直接 `schema.switched`（其后是这次切换填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末），否则 `schema.migration_started`。判据是物理形状变没变，与改动类别无关：加一个可选字段属于"只改元数据"类别，但要重建物理表，走 `schema.migration_started`。**新增一张表不算重建**：新表是空的，没有旧写入要转换，建表在切换的事务里完成，直接 `schema.switched`（`rebuilt_tables` 为空）。**从未被写入的表改结构同理**：这张表换一张新的物理表（编译后定义里的 `physical.since` 是本版），但日志里没有以它为目标的 `write.base`，没有旧写入要转换，同样在切换的事务里建表、直接 `schema.switched`，不列入 `rebuilt_tables`。
    - 待确认：`item.created`（`schema_change` 事项）。
 
-**确认或拒绝**（`resolve`）：`item.resolved`（头）→ `schema.confirmed` 或 `schema.rejected` → 确认时接着是 `schema.switched`（不需要重建物理表；其后至多一条 `premise.changed`，见本节末）或 `schema.migration_started`。草稿里凡按"从未被写入"编译的改动（`class` 因此记 `metadata`、可以不给 `migrate` 的那些），所在的表在确认时已被写入的，`resolve` 一律被拒（`draft_outdated`，`table_written`），不产生任何事件，事项保持未决。确认时不按写入过的表重新编译：`schema.compiled` 里记下的、确认方看到的判定就是要执行的判定。
+**确认或拒绝**（`resolve`）：`item.resolved`（头）→ `schema.confirmed` 或 `schema.rejected` → 确认时接着是 `schema.switched`（不需要重建物理表；其后是填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末）或 `schema.migration_started`。草稿里凡按"从未被写入"编译的改动（`class` 因此记 `metadata`、可以不给 `migrate` 的那些），所在的表在确认时已被写入的，`resolve` 一律被拒（`draft_outdated`，`table_written`），不产生任何事件，事项保持未决。确认时不按写入过的表重新编译：`schema.compiled` 里记下的、确认方看到的判定就是要执行的判定。
 
-**后台迁移结束**：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头）。
+**后台迁移结束**：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 填派生表的 `write.derived`（见下）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头）。
 
-**切换时的前提**：任何一次切换（不需要重建物理表的，以及后台迁移结束的）之后，新版删除了某条前提声明所声明的字段（含随表删除的字段）时，在 `schema.switched` 与它的 `item.superseded` 之后至多一条 `premise.changed`（§5.10）；没有这样的声明时不产生。
+**切换时的派生表**：任何一次切换（提交即自动生效的、确认的、后台迁移结束的）里，`schema.switched` 之后紧跟这次切换填派生表的 `write.derived`，排在因切换被取代的事项的 `item.superseded` 与 `premise.changed` 之前。规则版本变了的每张派生表（新加的、改了规则的、因依赖方重编而规则版本加 1 的、从未被写入的基础表改成的）按新规则在当前基础数据上求值，每个有行的分区一条；之后按派生依赖刷新读这些表的下游派生表，下游只为结果变了的分区记。次序先按派生依赖的拓扑序，同一张表内按 `partition_id`。`write.derived` 的 `actor` 是这次操作头事件的 `actor`（提交方、确认方，或后台迁移结束时的 `system`），`read_pos` 是 `schema.switched`。规则版本没变的派生表不记。建 slot 时基础表是空的，没有这些事件。读时计算的派生表（`time_dependency` 为 `now`）不填、不记。依据见 [`../process/decisions/derived-tables-on-an-existing-slot.md`](../process/decisions/derived-tables-on-an-existing-slot.md)。
+
+**切换时的前提**：任何一次切换（不需要重建物理表的，以及后台迁移结束的）之后，新版删除了某条前提声明所声明的字段（含随表删除的字段）时，在 `schema.switched`、填派生表的 `write.derived` 与它的 `item.superseded` 之后至多一条 `premise.changed`（§5.10）；没有这样的声明时不产生。
 
 后台构建新版表的过程不产生事件。
 
@@ -666,7 +668,7 @@
 
 | path | 种类 | 内容 |
 |---|---|---|
-| `target` | 元 | `{"draft_id": "d_…", "from_version": <整数>, "to_version": <整数>, "migration_id": "m_…", "rebuilt_tables": ["t1","t2"]}`。建 slot 时没有 `from_version`；没有经过迁移时没有 `migration_id`。`rebuilt_tables` 只列按日志重建了物理表、要核对的**基础表**；新增的表与从未被写入而改了结构的表虽然新建了物理表，但没有旧写入要转换，不列入。派生表每次切换都按新定义重建，不列在这里，也没有 `tables/<表ID>` 块（它们的核对靠各自派生写入的校验和） |
+| `target` | 元 | `{"draft_id": "d_…", "from_version": <整数>, "to_version": <整数>, "migration_id": "m_…", "rebuilt_tables": ["t1","t2"]}`。建 slot 时没有 `from_version`；没有经过迁移时没有 `migration_id`。`rebuilt_tables` 只列按日志重建了物理表、要核对的**基础表**；新增的表与从未被写入而改了结构的表虽然新建了物理表，但没有旧写入要转换，不列入。派生表不列在这里，也没有 `tables/<表ID>` 块：规则版本变了的派生表由切换里随后的 `write.derived` 填，核对靠各自的校验和（§4.5「切换时的派生表」） |
 | `tables/<表ID>` | 数 | `{"rows": <整数>, "checksum": <哈希>}`：该新版表建好后的逻辑行数与结果校验和（算法见 §5.13）。每张重建的表一块。来源：该表全部行的全部贡献 |
 | `backfill_rows/<表ID>/<字段ID>/<n>` | 元 | 事件类表、无时间表：这次切换的常量 `backfill` 给这个字段补了值的行，行 ID 列表。全部行 ID 按升序连续切分，每块至多 10,000 个，`n` 从 0 起。没有补值时不出现 |
 | `backfill/<表ID>/<字段ID>/<n>` | 数 | 状态类表：补了值的一段，`{"entity": <实体 ID>, "valid": {…}, "deps": […]}`，一段一块，`n` 从 0 起。区间由别的贡献决定（补的是实体存在、该字段为空或有值而违反新约束的那些段；实体存在的区间由写入与撤销决定，切换不重算）。`deps` 是给出这段区间两端的贡献：按 §3.5"给出挡点的贡献"的口径，该时刻是其区间端点的全部贡献，两侧都算，已被盖住的也算（这个字段与"存在"上的贡献；有值 ↔ 无值的边界另含算"有值"的字段上的），不沿它们自己的 `deps` 递归 | `deps`（§3.5；只在其中一项被删除时清除，被重述不清除） |
@@ -674,7 +676,7 @@
 - `tables/<表ID>` 用来核对，不用来生成：重放到本事件时，`apply` 按 `compiled` 里的定义把旧版的每条写入转换成新版形状、建好 `rebuilt_tables` 里的表，再与这一块比较；块已被删除时跳过核对。逐条转换是逐项的：旧写入在一个字段上的每一项变成新版同一字段上的一项，带值的项按 `migrate` 求值（更早一次切换补出的贡献同样转换，仍记在那次切换上），值为空（`"value": null`）、`no_value`、`uncovered` 的项不求值、原样带过去；状态、区间、来源、是否被回掉不变（[`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「确定性转换怎么重放」）。
 - 该表有任何一行的任何贡献被隐私删除时，这一块列入那次删除的位置列表。
 - **补值位置照记录，删除不改**：之后的删除不重述切换补值，也不追补常量。删除让某处字段变空时，它就是空的（`kept_fields_cleared`），即使那个字段是必填的。状态类表的补值段，`deps` 里的贡献被删时这一块列入那次删除的位置列表（§3.5），那一段补值随之不再存在；`deps` 里的贡献只是被重述时不列入，那一段补值照旧。
-- `apply`：建新版物理表（重放时；`compiled` 里 `physical.since` 等于本版的表都要建）；改 `slots` 的当前版本；旧版标为已退役；按新定义重建派生表；`counts` 按新版表重建；键索引 `external_keys` 按新版表重建（去掉了来源键的表，条目清空）。重建时保留"已让出"与"冻结"（连同冻结集合）：让出了键的已撤销行上仍留着键字段的值，按值重建会与持有者同键。前提的声明与状态不因切换而变：出处项的（事件、字段 ID、下标）在转换前后相同，`premise_edges` 不转换；没有字段被删时切换不产生 `premise.changed`，有时见 §5.10。常量 `backfill` 补出的值**照 `backfill_rows/*` 与 `backfill/*` 的记录**登记为本事件的贡献（`base_sources` 里事件 `seq` 是本事件、另带行或实体 ID、种类是 schema 常量；版本表里出处是本事件、意图 `schema_switch`），不按重放到这里时的状态现算补在哪。`backfill/<表ID>/<字段ID>/<n>` 已被移除的那一段不登记：那一段补值不再存在。**实体或行在重放到这里时不存在，两种表的处理不同**：
+- `apply`：建新版物理表（重放时；`compiled` 里 `physical.since` 等于本版的表都要建）；改 `slots` 的当前版本；旧版标为已退役；规则版本变了的派生表建空的新物理表（由随后的 `write.derived` 填），原有的分组映射全部不再被持有（由随后的 `write.derived` 重新登记，§5.7），规则版本没变的沿用原来的物理表与映射；`counts` 按新版表重建；键索引 `external_keys` 按新版表重建（去掉了来源键的表，条目清空）。重建时保留"已让出"与"冻结"（连同冻结集合）：让出了键的已撤销行上仍留着键字段的值，按值重建会与持有者同键。前提的声明与状态不因切换而变：出处项的（事件、字段 ID、下标）在转换前后相同，`premise_edges` 不转换；没有字段被删时切换不产生 `premise.changed`，有时见 §5.10。常量 `backfill` 补出的值**照 `backfill_rows/*` 与 `backfill/*` 的记录**登记为本事件的贡献（`base_sources` 里事件 `seq` 是本事件、另带行或实体 ID、种类是 schema 常量；版本表里出处是本事件、意图 `schema_switch`），不按重放到这里时的状态现算补在哪。`backfill/<表ID>/<字段ID>/<n>` 已被移除的那一段不登记：那一段补值不再存在。**实体或行在重放到这里时不存在，两种表的处理不同**：
   - 事件类表、无时间表：`backfill_rows/<表ID>/<字段ID>/<n>` 列出的行在重放到这里时不存在的，照记录登记进来源表（这一项贡献照样存在），业务表上没有这一行就不写；这一行之后由删除结果整行给出（§5.9「列哪些」里"存在"的给出者变了的行）。
   - 状态类表：`backfill/<表ID>/<字段ID>/<n>` 照记录登记、照记录落账，与实体在重放到这里时存不存在无关。实体当时不存在（创建它的贡献的区间块已被清掉、在原事件处没落账），就在业务表上建这一段，只含这个字段（同 §5.7 `write.base` 写到不存在的行或实体时"只含这次写入给出的字段"）；其余字段由之后的删除结果给出（被重述的项给出的段照「列哪些」列出，列出的实体都带 `results/<k>/existence`）。补值不改行或实体的 `ver`。之后的事件不引用这项贡献：值落回它时来源写 `schema_const` 条目（§5.7）。
 
@@ -1105,9 +1107,11 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - `read_pos`：刷新时读到的日志位置：本操作里派生刷新开始之前最后一条事件的 `seq`。同一次操作的各条 `write.derived` 相同（整批刷新在同一个位置上算出）。
 - `reads`：读了哪些基础表，不重复，按表 ID 的字符串顺序（`t10` 在 `t2` 之前）。第一版只记到表一级；更细的读集将来作为新增的可选键加入，不改已有事件。
 - `emptied`：`true` 表示这个分组刷新后没有行了，派生行删除。这时没有结果，所以没有 `checksum`，也没有 `key`；`emptied` 为 `false` 时必有 `checksum`（被列入删除的位置列表时按 §1.1 仍算有）。
-- `key` 只在两种情况下有：这个 `partition_id` 第一次出现（登记"分组键值 → `partition_id`"的映射）；上一次登记映射的 `key` 块已被列入某次删除的位置列表，而这个分组又有了行（重新登记）。
-- 分组因删除而变空时，登记映射的 `key` 块列入位置列表。
-- 分组变空（`emptied`）之后同一分组键又有了行，沿用原来的 `partition_id`，不论变空是因为撤销还是删除；映射的 `key` 块还在时这条派生写入不再带 `key`。
+- `key` 只在三种情况下有：这个 `partition_id` 第一次出现（登记"分组键值 → `partition_id`"的映射）；持有映射的 `key` 块已被列入某次删除的位置列表，而这个分组又有了行（重新登记）；**这条 `write.derived` 所在的操作含 `schema.switched`**（切换里填派生表与随后刷新的下游，排在 `schema.switched` 之后，§4.5），一律带 `key`，不论这个分区以前登记过没有（重新登记）。判据是事件所在的操作，重放时不用别的状态就能判断。
+- **映射由最近一次登记它的 `key` 块持有**，持有映射的那一块被列入删除的位置列表时清映射。规则改过之后，落进一个分组的基础行变了：`schema.switched` 让规则版本变了的派生表原有的映射全部不再被持有（§5.5），同一操作里随后的 `write.derived` 为新规则下有行的分区重新登记，映射改由新规则下的那组贡献持有；新规则下没有行的分区不再有映射，之后同一分组键值又有了行时分配新的 `partition_id`。
+- **`key` 块什么时候列入位置列表**：持有映射的那一块，在分组因删除而变空时列入；不持有映射的（被切换取代的那些），与同一条 `write.derived` 的 `checksum` 同时列入，即读集（`reads` 里的表上、`read_pos` 及之前）里有贡献被删除时列入，删除不必按旧规则去求分组。不持有映射的块被列入，映射不变。
+- 分组变空（`emptied`）之后同一分组键又有了行，沿用原来的 `partition_id`，不论变空是因为撤销还是删除；持有映射的 `key` 块还在、所在的操作又不含 `schema.switched` 时，这条派生写入不再带 `key`。
+- **切换里沿用 `partition_id`**：新规则下某个分组的分组键值与这张表在切换之前的映射里某个分区相同（JCS 相同）时，沿用那个 `partition_id`，否则分配新的。分组键的含义变了（按周改按月）而值碰巧相同时也沿用：派生行的版本变成切换那次操作的操作号。
 - `checksum` 用来核对，不用来生成；读集里有贡献被删除时列入位置列表，之后按时刻还原该派生值时跳过核对。
 - 删除确认与撤回删除里，受影响的行所落的每个分区都有一条，结果没变也有（§4.4）。
 - `apply`：按 `rule_version` 的规则在当前基础数据上重算这个分区，写进派生表；有 `checksum` 就核对；维护 `partitions`、`derived_reads`。派生行的版本是本操作号。线上写入可以采用同一事务、同一状态下派生刷新对这个分区的重算结果，不再重算一遍；重放一律重算。
@@ -1496,7 +1500,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 #### `premise.changed`
 
-一次操作让某些前提声明变了状态时，记下这些变化：由"没变"转为"已变"（打标记）、由"已变"转回"没变"（撤标记），以及删除时的改指。**不是头事件**，带 `op`；事件头的 `slot`、`actor`、`at` 同所属操作。一次操作至多一条，只在有变化时产生；在操作里排在全部 `write.base` 与事项事件之后、`write.derived` 之前（§4.2–§4.4）。产生它的操作只有五种：写入、`resolve` 触发的写入、删除确认、撤回删除，以及 schema 切换（只在新版删除了某条声明所声明的字段时；见本节末）。
+一次操作让某些前提声明变了状态时，记下这些变化：由"没变"转为"已变"（打标记）、由"已变"转回"没变"（撤标记），以及删除时的改指。**不是头事件**，带 `op`；事件头的 `slot`、`actor`、`at` 同所属操作。一次操作至多一条，只在有变化时产生；在操作里排在全部 `write.base` 与事项事件之后、`write.derived` 之前（§4.2–§4.4）；schema 切换里例外，排在填派生表的 `write.derived` 与 `item.superseded` 之后（§4.5）。产生它的操作只有五种：写入、`resolve` 触发的写入、删除确认、撤回删除，以及 schema 切换（只在新版删除了某条声明所声明的字段时；见本节末）。
 
 判定在线上、在当时做一次：比较"现在的值"与"所见版本上的值"要读历史版本，而内容被物理删除之后重放读不到当时的值。所以变化写进事件，`apply` 照做，不自己比较（判据与检测步骤见 [`03-data-model/02-integrity-and-records.md`](03-data-model/02-integrity-and-records.md)「写入的前提」）。
 
@@ -1553,7 +1557,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空）；`slot.removed`（删去物理表与计数） |
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
-| 派生表、分组映射、派生读集 | `write.derived`；`schema.switched`（按新规则重建） |
+| 派生表、分组映射、派生读集 | `write.derived`（含切换里填表的那些）；`schema.switched`（规则版本变了的派生表换空的新物理表） |
 | 待处理事项及其条目 | `item.*`；`deletion.confirmed` / `deletion.cancelled`（`deletion` 事项本身、`superseded_items`、`restored_items`） |
 | 数据标记 `disputed`、`awaiting`、`flagged` | 未决事项的 `target` 与 `scope_valid` |
 | 键索引 `external_keys`（来源键 → 行，状态"在"、"冻结"及冻结它的删除 ID 集合，"已让出"的行） | `schema.compiled` 的 `compiled`（表的 `external_key`）；`write.base` 的键字段项；`write.head` 的 `ops/<i>/target.key_from`（同一操作里键字段项在时）；`deletion.confirmed` 的 `positions`（冻结）与 `results/*`；`deletion.cancelled`（解冻）；`deletion.executed`（重算持有者）；`schema.switched`（按新版表重建） |
