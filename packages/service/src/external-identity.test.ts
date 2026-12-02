@@ -1503,6 +1503,39 @@ describe("the platform's sign-out", () => {
     T,
   );
 
+  it(
+    "a logout token and an identity assertion with the same jti do not use up each other's",
+    async () => {
+      const p = signingOut();
+      // An assertion's jti first, then a sign-out's of the same value: the sign-out takes effect.
+      const sub = account();
+      const s = sid();
+      const shared = `jti-of-both-kinds-${sid()}`;
+      const state = await begin(p);
+      const r = await callback(p, {
+        state,
+        assertion: authorizeFor(state, sub, (c) => ({ ...c, sid: s, jti: shared })),
+      });
+      const login = cookieOf(r, LOGIN);
+      expect(login).toBeDefined();
+      const out = logoutToken({ sub, sid: s }, (c) => ({ ...c, jti: shared }));
+      expect(answer(await post(p, [["logout_token", out]]))?.status).toBe(200);
+      expect(await current(p, login)).toBeUndefined();
+      // A sign-out's jti first, then an assertion's of the same value: the assertion is taken.
+      const other = account();
+      const first = `jti-of-both-kinds-${sid()}`;
+      const gone = logoutToken({ sub: account() }, (c) => ({ ...c, jti: first }));
+      expect(answer(await post(p, [["logout_token", gone]]))?.status).toBe(200);
+      const again = await begin(p);
+      const taken = await callback(p, {
+        state: again,
+        assertion: authorizeFor(again, other, (c) => ({ ...c, jti: first })),
+      });
+      expect(cookieOf(taken, LOGIN)).toBeDefined();
+    },
+    T,
+  );
+
   // A sign-out and what it races, on two connections (02-architecture §12 «锁的次序», «退出之后才到的
   // 声明»; the decision record's "how it is verified"): each side stopped inside its transaction at a
   // statement, with the locks it took before it held. PGlite has one connection to a database.
