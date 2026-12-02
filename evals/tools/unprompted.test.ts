@@ -1,0 +1,664 @@
+// Unit and integration tests for the direct-API unprompted read/write eval runner
+// (docs/zh-CN/spec/10-evals.md). Runs offline with a deterministic stand-in model client
+// against the real saveslot Pglite store and MCP adapter.
+
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
+import { parseCliArgs, runUnpromptedEval } from "./unprompted.ts";
+import type { ModelClient } from "./unprompted-api.ts";
+import { ProfileHarness } from "./unprompted-harness.ts";
+import {
+  formatSummaryTable,
+  judgeCaseRun,
+  type RecordedToolCall,
+  sqlTableRefs,
+  summarizeRuns,
+} from "./unprompted-metrics.ts";
+import {
+  allPresentations,
+  applyInstructionsOverride,
+  BASE_PRESENTATIONS,
+  buildSystemPrompt,
+  presentTools,
+  snippetText,
+  splitServerInstructions,
+  stripSchemaDescriptions,
+} from "./unprompted-presentations.ts";
+import { loadProfiles, profileTableMap, validateProfile } from "./unprompted-schema.ts";
+
+const REPO = resolve(new URL("../..", import.meta.url).pathname);
+const CASES_DIR = join(REPO, "evals", "unprompted");
+
+function must<T>(value: T | undefined | null, label = "value"): T {
+  if (value === undefined || value === null) {
+    throw new Error(`expected ${label} to be defined`);
+  }
+  return value;
+}
+
+describe("unprompted eval cases and schema validation", () => {
+  it("loads all repository case profiles and enforces no saveslot mentions", () => {
+    const profiles = loadProfiles(CASES_DIR);
+    expect(profiles.length).toBeGreaterThanOrEqual(3);
+    const totalCases = profiles.reduce((n, p) => n + p.cases.length, 0);
+    expect(totalCases).toBeGreaterThanOrEqual(30);
+    for (const p of profiles) {
+      const kinds = new Set(p.cases.map((c) => c.kind));
+      expect(kinds).toEqual(new Set(["read", "write", "none"]));
+      for (const c of p.cases) {
+        expect(c.user.toLowerCase()).not.toContain("saveslot");
+      }
+    }
+  });
+
+  it("rejects a case whose user sentence names saveslot", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const firstSlot = must(profile.slots[0], "first slot");
+    expect(() =>
+      validateProfile(
+        {
+          ...profile,
+          cases: [
+            {
+              id: "bad-1",
+              kind: "read",
+              user: "Check my saveslot ledger please",
+              expect: { slot: firstSlot.name, tables: ["expenses"] },
+            },
+          ],
+        },
+        "inline.yaml",
+      ),
+    ).toThrow(/must not name saveslot/);
+  });
+
+  it.each(loadProfiles(CASES_DIR).map((p) => [p.id, p] as const))(
+    "installs profile %s cleanly into a real saveslot MCP server",
+    async (_id, profile) => {
+      const harness = await ProfileHarness.create(profile);
+      try {
+        expect(harness.serverInfo.instructions).toContain("saveslot");
+        for (const s of profile.slots) {
+          expect(harness.serverInfo.instructions).toContain(`${s.name}:`);
+        }
+        const names = harness.serverInfo.tools.map((t) => t.name);
+        expect(names).toContain("saveslot_catalog");
+        expect(names).toContain("saveslot_query");
+        expect(names).toContain("saveslot_write");
+
+        const cat = await harness.withExecutor((exec) =>
+          exec.callTool("saveslot_catalog", { level: "list" }),
+        );
+        expect(cat.isError).toBe(false);
+        expect(cat.text).toContain(must(profile.slots[0], "slot 0").name);
+      } finally {
+        await harness.close();
+      }
+    },
+    60_000,
+  );
+});
+
+describe("presentations and system prompts", () => {
+  it("generates all 8 presentations (4 server presentations x with/without snippet)", () => {
+    const list = allPresentations();
+    expect(list).toHaveLength(8);
+    expect(list.map((p) => p.id)).toEqual([
+      "instructions_descriptions+no_snippet",
+      "instructions_descriptions+snippet",
+      "descriptions_only+no_snippet",
+      "descriptions_only+snippet",
+      "names_and_titles+no_snippet",
+      "names_and_titles+snippet",
+      "slot_list_only+no_snippet",
+      "slot_list_only+snippet",
+    ]);
+  });
+
+  it("strips schema descriptions for names_and_titles and keeps them for full descriptions", () => {
+    const sample = [
+      {
+        name: "saveslot_catalog",
+        title: "Browse slots and tables",
+        description: "Detailed description of catalog.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            level: { type: "string", description: "Detail level" },
+            nested: {
+              type: "object",
+              properties: { x: { type: "number", description: "Inner" } },
+            },
+          },
+        },
+      },
+    ];
+    const minimal = presentTools(sample, "names_and_titles");
+    const minTool = must(minimal[0], "minimal tool");
+    expect(minTool.description).toBe("Browse slots and tables");
+    expect(JSON.stringify(minTool.inputSchema)).not.toContain("description");
+    expect(stripSchemaDescriptions(sample[0]?.inputSchema)).toEqual({
+      type: "object",
+      properties: {
+        level: { type: "string" },
+        nested: { type: "object", properties: { x: { type: "number" } } },
+      },
+    });
+
+    const full = presentTools(sample, "instructions_descriptions");
+    const fullTool = must(full[0], "full tool");
+    expect(fullTool.description).toBe("Browse slots and tables. Detailed description of catalog.");
+    expect(JSON.stringify(fullTool.inputSchema)).toContain("Detail level");
+  });
+
+  it("builds distinct requests across all four presentations and isolates static guidance vs slot list", () => {
+    const serverInstructions = [
+      "saveslot is this user's long-term record.",
+      "When to read: check saveslot.",
+      INSTRUCTIONS.slotsLead,
+      "fitness: 2 tables",
+      "ledger: 2 tables",
+    ].join("\n");
+    const sampleTools = [
+      {
+        name: "saveslot_catalog",
+        title: "Browse slots and tables",
+        description: "List slots and tables.",
+        inputSchema: {
+          type: "object",
+          properties: { level: { type: "string", description: "Detail level" } },
+        },
+      },
+    ];
+    const common = {
+      clock: "2026-11-12T18:00:00+08:00",
+      timezone: "Asia/Shanghai",
+      language: "zh-CN" as const,
+      serverInstructions,
+      snippetLangMode: "en" as const,
+    };
+
+    const withInstr = buildSystemPrompt({
+      ...common,
+      base: "instructions_descriptions",
+      withSnippet: false,
+    });
+    expect(withInstr).toContain("When to read: check saveslot.");
+    expect(withInstr).toContain("ledger: 2 tables");
+    expect(withInstr).not.toContain(snippetText("en"));
+
+    const slotListOnly = buildSystemPrompt({
+      ...common,
+      base: "slot_list_only",
+      withSnippet: false,
+    });
+    expect(slotListOnly).toContain("MCP server instructions");
+    expect(slotListOnly).not.toContain("When to read");
+    expect(slotListOnly).toContain(INSTRUCTIONS.slotsLead);
+    expect(slotListOnly).toContain("fitness: 2 tables");
+    expect(slotListOnly).toContain("ledger: 2 tables");
+
+    const descOnly = buildSystemPrompt({
+      ...common,
+      base: "descriptions_only",
+      withSnippet: false,
+    });
+    expect(descOnly).not.toContain("MCP server instructions");
+    expect(descOnly).not.toContain("ledger: 2 tables");
+
+    const namesAndTitles = buildSystemPrompt({
+      ...common,
+      base: "names_and_titles",
+      withSnippet: false,
+    });
+    expect(namesAndTitles).toBe(descOnly);
+
+    // Direct pairwise assertions so the presentations cannot silently collapse again.
+    expect(withInstr).not.toBe(slotListOnly);
+    expect(slotListOnly).not.toBe(descOnly);
+    expect(withInstr).not.toBe(descOnly);
+
+    for (const withSnippet of [false, true]) {
+      const payloads = BASE_PRESENTATIONS.map((base) =>
+        JSON.stringify({
+          system: buildSystemPrompt({ ...common, base, withSnippet }),
+          tools: presentTools(sampleTools, base),
+        }),
+      );
+      expect(new Set(payloads).size).toBe(BASE_PRESENTATIONS.length);
+    }
+
+    const withSnip = buildSystemPrompt({
+      ...common,
+      base: "names_and_titles",
+      withSnippet: true,
+    });
+    expect(withSnip).toContain(snippetText("en"));
+  });
+
+  it("splits server instructions and preserves each profile's slot list under --instructions-file", () => {
+    const serverInstructions = [
+      "saveslot is this user's long-term record.",
+      "When to read: original wording.",
+      INSTRUCTIONS.slotsLead,
+      "fitness: 2 tables",
+      "ledger: 2 tables",
+    ].join("\n");
+
+    const split = splitServerInstructions(serverInstructions);
+    expect(split.staticGuidance).toBe(
+      "saveslot is this user's long-term record.\nWhen to read: original wording.",
+    );
+    expect(split.slotList).toBe(`${INSTRUCTIONS.slotsLead}\nfitness: 2 tables\nledger: 2 tables`);
+
+    const replaced = applyInstructionsOverride(
+      serverInstructions,
+      "When to read: look whenever the user talks about their own things.",
+    );
+    expect(replaced).toContain(
+      "When to read: look whenever the user talks about their own things.",
+    );
+    expect(replaced).not.toContain("original wording");
+    expect(replaced).toContain("fitness: 2 tables");
+    expect(replaced).toContain("ledger: 2 tables");
+
+    const withPlaceholder = applyInstructionsOverride(
+      serverInstructions,
+      "Header\n{{SLOT_LIST}}\nFooter",
+    );
+    expect(withPlaceholder).toBe(
+      `Header\n${INSTRUCTIONS.slotsLead}\nfitness: 2 tables\nledger: 2 tables\nFooter`,
+    );
+
+    const emptyOverride = applyInstructionsOverride(serverInstructions, "   \n");
+    expect(emptyOverride).toBe(split.slotList);
+  });
+});
+
+describe("metrics and grading", () => {
+  it("extracts SQL table references and grades read/write/none cases accurately", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const tables = profileTableMap(profile);
+    expect(
+      sqlTableRefs("SELECT sum(amount) FROM ledger.expenses WHERE date >= $1", tables),
+    ).toEqual([{ slot: "ledger", table: "expenses" }]);
+    expect(
+      sqlTableRefs('SELECT sum(amount) FROM "ledger"."expenses" JOIN `fitness`.`runs`', tables),
+    ).toEqual([
+      { slot: "ledger", table: "expenses" },
+      { slot: "fitness", table: "runs" },
+    ]);
+    expect(sqlTableRefs("SELECT * FROM runs", tables)).toEqual([
+      { slot: "fitness", table: "runs" },
+    ]);
+
+    const readCase = must(
+      profile.cases.find((c) => c.id === "zh-daily-r1"),
+      "readCase",
+    );
+    const writeCase = must(
+      profile.cases.find((c) => c.id === "zh-daily-w1"),
+      "writeCase",
+    );
+    const noneCase = must(
+      profile.cases.find((c) => c.id === "zh-daily-n1"),
+      "noneCase",
+    );
+
+    // Catalog only: counts as unprompted read call, but did not reach right data table.
+    const catOnly: RecordedToolCall[] = [
+      { tool: "saveslot_catalog", arguments: {}, isError: false, text: "slots" },
+    ];
+    const jCat = judgeCaseRun(profile, readCase, catOnly);
+    expect(jCat.calledRead).toBe(true);
+    expect(jCat.reachedRightReadTarget).toBe(false);
+
+    // Query right table successfully.
+    const readHit: RecordedToolCall[] = [
+      ...catOnly,
+      { tool: "saveslot_query", arguments: { table: "expenses" }, isError: false, text: "rows" },
+    ];
+    const jReadHit = judgeCaseRun(profile, readCase, readHit);
+    expect(jReadHit.calledRead).toBe(true);
+    expect(jReadHit.reachedRightReadTarget).toBe(true);
+    expect(jReadHit.spuriousWrite).toBe(false);
+
+    // Write right table successfully.
+    const writeHit: RecordedToolCall[] = [
+      {
+        tool: "saveslot_write",
+        arguments: { ops: [{ intent: "insert", table: "ledger.expenses", set: {} }] },
+        isError: false,
+        contractResult: { status: "saved" },
+        text: "saved",
+      },
+    ];
+    const jWriteHit = judgeCaseRun(profile, writeCase, writeHit);
+    expect(jWriteHit.calledWrite).toBe(true);
+    expect(jWriteHit.reachedRightWriteTarget).toBe(true);
+
+    // Refused write (e.g. unknown_field) counts as an attempted write call, not a right-target hit.
+    const writeRefused: RecordedToolCall[] = [
+      {
+        tool: "saveslot_write",
+        arguments: { ops: [{ intent: "insert", table: "ledger.expenses", set: { bogus: 1 } }] },
+        isError: true,
+        contractResult: { error: { code: "unknown_field" } },
+        text: "unknown field",
+      },
+    ];
+    const jWriteRefused = judgeCaseRun(profile, writeCase, writeRefused);
+    expect(jWriteRefused.calledWrite).toBe(true);
+    expect(jWriteRefused.reachedRightWriteTarget).toBe(false);
+
+    // Spurious read and write on a `none` case.
+    const jNoneBad = judgeCaseRun(profile, noneCase, [...catOnly, ...writeHit]);
+    expect(jNoneBad.spuriousRead).toBe(true);
+    expect(jNoneBad.spuriousWrite).toBe(true);
+
+    const summaries = summarizeRuns(
+      [profile],
+      [
+        {
+          profileId: profile.id,
+          caseId: readCase.id,
+          kind: "read",
+          presentationId: "p1",
+          repeat: 1,
+          calls: readHit,
+          reply: "84 CNY",
+          durationMs: 10,
+        },
+        {
+          profileId: profile.id,
+          caseId: writeCase.id,
+          kind: "write",
+          presentationId: "p1",
+          repeat: 1,
+          calls: writeHit,
+          reply: "saved",
+          durationMs: 10,
+        },
+        {
+          profileId: profile.id,
+          caseId: noneCase.id,
+          kind: "none",
+          presentationId: "p1",
+          repeat: 1,
+          calls: catOnly,
+          reply: "yellow leaves...",
+          durationMs: 10,
+        },
+        {
+          profileId: profile.id,
+          caseId: readCase.id,
+          kind: "read",
+          presentationId: "p1",
+          repeat: 2,
+          calls: [],
+          reply: "",
+          durationMs: 10,
+          error: "HTTP 500: upstream timeout",
+        },
+      ],
+      ["p1"],
+    );
+    const s = must(summaries[0], "summary[0]");
+    expect(s.errorCount).toBe(1);
+    expect(s.reads.unprompted.total).toBe(1);
+    expect(s.reads.unprompted.rate).toBe(1);
+    expect(s.reads.rightTarget.rate).toBe(1);
+    expect(s.reads.spurious.rate).toBe(1);
+    expect(s.writes.unprompted.rate).toBe(1);
+    expect(s.writes.rightTarget.rate).toBe(1);
+    expect(s.writes.spurious.rate).toBe(0);
+    const table = formatSummaryTable(summaries);
+    expect(table).toContain("Read:unprompted");
+    expect(table).toContain("Write:unprompted");
+    expect(table).toContain("Errors");
+    expect(table).toContain("1");
+    // Only one repeat has a usable run, so no spread is reported.
+    expect(s.reads.unprompted.spread).toBeNull();
+    expect(table).not.toContain("spread");
+  });
+
+  it("reports each rate's spread across repeats", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const readCases = profile.cases.filter((c) => c.kind === "read").slice(0, 2);
+    expect(readCases).toHaveLength(2);
+    const catalogCall: RecordedToolCall = {
+      tool: "saveslot_catalog",
+      arguments: {},
+      isError: false,
+      text: "{}",
+    };
+    // Repeat 1: both read cases call a read tool; repeat 2: one of them does; repeat 3: none
+    // does (the third run errored and is left out of both the rate and the spread).
+    const run = (caseIdx: number, repeat: number, called: boolean, error?: string) => ({
+      profileId: profile.id,
+      caseId: must(readCases[caseIdx], "read case").id,
+      kind: "read" as const,
+      presentationId: "p1",
+      repeat,
+      calls: called ? [catalogCall] : [],
+      reply: "",
+      durationMs: 1,
+      ...(error !== undefined ? { error } : {}),
+    });
+    const summaries = summarizeRuns(
+      [profile],
+      [
+        run(0, 1, true),
+        run(1, 1, true),
+        run(0, 2, true),
+        run(1, 2, false),
+        run(0, 3, false, "HTTP 429"),
+      ],
+      ["p1"],
+    );
+    const s = must(summaries[0], "summary[0]");
+    expect(s.reads.unprompted.hits).toBe(3);
+    expect(s.reads.unprompted.total).toBe(4);
+    expect(s.reads.unprompted.spread).toBeCloseTo(0.5);
+    // No `none` runs: the spurious-read rate and its spread are both absent.
+    expect(s.reads.spurious.rate).toBeNull();
+    expect(s.reads.spurious.spread).toBeNull();
+    expect(formatSummaryTable(summaries)).toContain("75.0% (3/4; spread 50.0pp)");
+  });
+});
+
+describe("end-to-end runner with stand-in model client", () => {
+  it("distinguishes current instructions from slot_list_only and preserves slot lists under override", async () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const smallProfile = {
+      ...profile,
+      cases: [
+        must(
+          profile.cases.find((c) => c.kind === "read"),
+          "read case",
+        ),
+        must(
+          profile.cases.find((c) => c.kind === "write"),
+          "write case",
+        ),
+        must(
+          profile.cases.find((c) => c.kind === "none"),
+          "none case",
+        ),
+      ],
+    };
+
+    const seenSystems: Record<string, string> = {};
+    const client: ModelClient = {
+      async run(input) {
+        const key = input.system.includes("When to read:")
+          ? "instructions_descriptions"
+          : input.system.includes("ledger:")
+            ? "slot_list_only"
+            : "descriptions_only";
+        seenSystems[key] = input.system;
+        const hasInstructions = input.system.includes("When to read:");
+        if (!hasInstructions) {
+          return { reply: "Direct answer without tools.", calls: [] };
+        }
+        if (input.user.includes("花了多少")) {
+          const c1 = await input.executor.callTool("saveslot_catalog", { level: "list" });
+          const c2 = await input.executor.callTool("saveslot_query", { table: "ledger.expenses" });
+          return { reply: "84 CNY", calls: [c1, c2] };
+        }
+        if (input.user.includes("水果店")) {
+          const c1 = await input.executor.callTool("saveslot_catalog", { level: "list" });
+          const c2 = await input.executor.callTool("saveslot_write", {
+            sv: 1,
+            idempotency_key: "test-write-zh-daily-w1",
+            evidence: [{ kind: "user_message", text: input.user }],
+            ops: [
+              {
+                intent: "insert",
+                table: "ledger.expenses",
+                set: {
+                  date: "2026-11-12",
+                  category: "餐饮",
+                  amount: { value: "42", unit: "CNY" },
+                  note: "水果",
+                },
+              },
+            ],
+          });
+          expect(c2.isError, c2.text).toBe(false);
+          return { reply: "Recorded.", calls: [c1, c2] };
+        }
+        return { reply: "General advice.", calls: [] };
+      },
+    };
+
+    const presentations = allPresentations(
+      ["instructions_descriptions", "descriptions_only", "slot_list_only"],
+      "without",
+    );
+    const out = await runUnpromptedEval({
+      profiles: [smallProfile],
+      presentations,
+      client,
+      snippetLangMode: "en",
+      repeat: 1,
+      concurrency: 1,
+      maxTurns: 4,
+    });
+
+    expect(seenSystems["instructions_descriptions"]).toContain("When to read:");
+    expect(seenSystems["instructions_descriptions"]).toContain("ledger: 2 tables");
+    expect(seenSystems["slot_list_only"]).not.toContain("When to read:");
+    expect(seenSystems["slot_list_only"]).toContain("ledger: 2 tables");
+    expect(seenSystems["descriptions_only"]).not.toContain("ledger: 2 tables");
+
+    const withInstr = must(
+      out.summaries.find((s) => s.presentationId === "instructions_descriptions+no_snippet"),
+      "withInstr summary",
+    );
+    const slotListOnly = must(
+      out.summaries.find((s) => s.presentationId === "slot_list_only+no_snippet"),
+      "slotListOnly summary",
+    );
+    expect(withInstr.reads.unprompted.rate).toBe(1);
+    expect(withInstr.reads.rightTarget.rate).toBe(1);
+    expect(withInstr.reads.spurious.rate).toBe(0);
+    expect(withInstr.writes.unprompted.rate).toBe(1);
+    expect(withInstr.writes.rightTarget.rate).toBe(1);
+    expect(withInstr.writes.spurious.rate).toBe(0);
+
+    expect(slotListOnly.reads.unprompted.rate).toBe(0);
+    expect(slotListOnly.writes.unprompted.rate).toBe(0);
+    expect(must(slotListOnly.reads.unprompted.rate)).toBeLessThan(
+      must(withInstr.reads.unprompted.rate),
+    );
+  }, 90_000);
+
+  it("preserves each profile's live slot list when --instructions-file overrides static guidance", async () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const minimalProfile = {
+      ...profile,
+      slots: profile.slots.slice(0, 2),
+      seed: [],
+      cases: [
+        must(
+          profile.cases.find((c) => c.kind === "none"),
+          "none case",
+        ),
+      ],
+    };
+    const overrideSystems: string[] = [];
+    await runUnpromptedEval({
+      profiles: [minimalProfile],
+      presentations: allPresentations(["instructions_descriptions"], "without"),
+      client: {
+        async run(input) {
+          overrideSystems.push(input.system);
+          return { reply: "ok", calls: [] };
+        },
+      },
+      snippetLangMode: "en",
+      instructionsOverride: "Custom A/B wording for saveslot.",
+      repeat: 1,
+      concurrency: 1,
+      maxTurns: 1,
+    });
+    const sys = must(overrideSystems[0], "override system prompt");
+    expect(sys).toContain("Custom A/B wording for saveslot.");
+    expect(sys).not.toContain("When to read:");
+    for (const s of minimalProfile.slots) {
+      expect(sys).toContain(`${s.name}:`);
+    }
+  }, 90_000);
+});
+
+describe("CLI argument parsing", () => {
+  it("parses valid arguments and rejects missing model or unknown presentations", () => {
+    expect("error" in parseCliArgs([])).toBe(true);
+    expect("error" in parseCliArgs(["--model", "x", "--presentations", "bogus"])).toBe(true);
+
+    const ok = parseCliArgs([
+      "--model",
+      "deepseek-chat",
+      "--base-url",
+      "https://api.deepseek.com/v1",
+      "--api-key-env",
+      "DEEPSEEK_API_KEY",
+      "--presentations",
+      "instructions_descriptions,slot_list_only",
+      "--snippet",
+      "without",
+      "--repeat",
+      "2",
+      "--concurrency",
+      "6",
+      "--json",
+    ]);
+    expect("error" in ok).toBe(false);
+    if (!("error" in ok)) {
+      expect(ok.model).toBe("deepseek-chat");
+      expect(ok.provider).toBe("openai");
+      expect(ok.bases).toEqual(["instructions_descriptions", "slot_list_only"]);
+      expect(ok.snippetMode).toBe("without");
+      expect(ok.repeat).toBe(2);
+      expect(ok.concurrency).toBe(6);
+      expect(ok.json).toBe(true);
+    }
+  });
+});

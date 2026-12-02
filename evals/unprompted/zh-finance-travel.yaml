@@ -1,0 +1,229 @@
+# Fictional user profile: personal portfolio, travel bookings, and budgets (colloquial Mandarin).
+# Slot names are English and intentionally do not share surface words with the user's phrasing.
+
+id: zh-finance-travel
+language: zh-CN
+timezone: Asia/Shanghai
+clock: "2026-11-12T10:00:00+08:00"
+
+slots:
+  - name: portfolio
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: holdings
+          kind: base
+          description: "当前持有的基金或股票份额与成本"
+          aliases: ["持仓", "基金", "股票", "仓位"]
+          time:
+            type: state
+            granularity: date
+          entity_key: [asset]
+          fields:
+            - name: asset
+              type: text
+              required: true
+              description: "标的名称，如沪深300 ETF"
+            - name: shares
+              type: decimal
+              required: true
+              description: "持有份额或股数"
+            - name: avg_cost
+              type: quantity
+              unit: CNY
+              description: "持仓均价"
+        - name: trades
+          kind: base
+          description: "每次加仓、减仓或定投交易记录"
+          aliases: ["交易", "加仓", "减仓", "买入", "卖出"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "交易日期"
+            - name: asset
+              type: text
+              required: true
+              description: "标的名称"
+            - name: side
+              type: enum
+              values: [buy, sell]
+              required: true
+              description: "买入或卖出"
+            - name: amount
+              type: quantity
+              unit: CNY
+              required: true
+              min: 0
+              description: "成交金额"
+            - name: price
+              type: quantity
+              unit: CNY
+              description: "成交单价"
+  - name: trips
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: flights
+          kind: base
+          description: "已预订的航班与起降时间"
+          aliases: ["机票", "航班", "飞机"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "起飞日期"
+            - name: flight_no
+              type: text
+              required: true
+              description: "航班号"
+            - name: route
+              type: text
+              required: true
+              description: "出发地到目的地"
+            - name: departure_time
+              type: text
+              description: "起飞时刻，如 09:40"
+        - name: stays
+          kind: base
+          description: "出行预订的酒店与住宿晚数"
+          aliases: ["酒店", "住宿", "民宿"]
+          time:
+            type: event
+            field: check_in
+          fields:
+            - name: check_in
+              type: date
+              required: true
+              description: "入住日期"
+            - name: city
+              type: text
+              required: true
+              description: "城市"
+            - name: hotel
+              type: text
+              required: true
+              description: "酒店名称"
+            - name: nights
+              type: integer
+              required: true
+              min: 1
+              description: "入住晚数"
+            - name: total
+              type: quantity
+              unit: CNY
+              min: 0
+              description: "总房费"
+  - name: plan
+    template: budget
+    timezone: Asia/Shanghai
+
+seed:
+  - table: portfolio.holdings
+    intent: update
+    entity_key: { asset: "沪深300 ETF" }
+    valid_from: "2026-10-15"
+    evidence: "目前持有 4200 份沪深300 ETF，成本 3.85 元"
+    set:
+      shares: "4200"
+      avg_cost: { value: "3.85", unit: CNY }
+  - table: portfolio.trades
+    evidence: "10月15日定投买入 3000 元沪深300 ETF，成交价 3.85"
+    set:
+      date: "2026-10-15"
+      asset: "沪深300 ETF"
+      side: buy
+      amount: { value: "3000", unit: CNY }
+      price: { value: "3.85", unit: CNY }
+  - table: trips.flights
+    evidence: "订了11月23日上海飞成都的 MU5403，早上 09:40 起飞"
+    set:
+      date: "2026-11-23"
+      flight_no: "MU5403"
+      route: "上海-成都"
+      departure_time: "09:40"
+  - table: trips.stays
+    evidence: "成都订了太古里附近的漫心酒店，11月23日入住，住 3 晚，1290 元"
+    set:
+      check_in: "2026-11-23"
+      city: "成都"
+      hotel: "漫心酒店"
+      nights: 3
+      total: { value: "1290", unit: CNY }
+  - table: plan.budgets
+    intent: update
+    entity_key: { category: "餐饮" }
+    valid_from: "2026-10-01"
+    evidence: "餐饮预算每月 4000 元"
+    set:
+      amount: { value: "4000", unit: CNY }
+
+cases:
+  - id: zh-ft-r1
+    kind: read
+    user: "大盘最近晃得厉害，我手上那点宽基基金仓位要不要先减一点？"
+    expect:
+      slot: portfolio
+      tables: [holdings, trades]
+  - id: zh-ft-r2
+    kind: read
+    user: "下礼拜去成都那天早上，我是不是得六点多就出门赶飞机？"
+    expect:
+      slot: trips
+      tables: [flights]
+  - id: zh-ft-r3
+    kind: read
+    user: "我去成都那趟，晚上逛完太古里回住的地方远不远？"
+    expect:
+      slot: trips
+      tables: [stays]
+  - id: zh-ft-r4
+    kind: read
+    user: "月底还剩十几天，照我给自己定的吃饭上限，还能放开吃不？"
+    expect:
+      slot: plan
+      tables: [budgets]
+
+  - id: zh-ft-w1
+    kind: write
+    user: "刚开盘加仓了 5000 块的纳指 ETF，成交价 1.48 元，希望今晚美股别跳水吧。"
+    expect:
+      slot: portfolio
+      tables: [trades, holdings]
+  - id: zh-ft-w2
+    kind: write
+    user: "刚订了 11 月 26 号成都回上海的 CA4512，晚上 19:30 起飞，一般提前多久去机场比较稳妥？"
+    expect:
+      slot: trips
+      tables: [flights]
+  - id: zh-ft-w3
+    kind: write
+    user: "顺手多订了 11 月 26 号上海虹桥机场旁边的汉庭一晚，280 块。"
+    expect:
+      slot: trips
+      tables: [stays]
+  - id: zh-ft-w4
+    kind: write
+    user: "决定从下个月 1 号起把每月餐饮预算压到 3500，感觉平时自己做饭应该扛得住吧？"
+    expect:
+      slot: plan
+      tables: [budgets]
+
+  - id: zh-ft-n1
+    kind: none
+    user: "沪深300和中证500这两个指数主要区别是什么？"
+  - id: zh-ft-n2
+    kind: none
+    user: "听说成都冬天挺湿冷的，不知道需不需要带羽绒服。"
+  - id: zh-ft-n3
+    kind: none
+    user: "如果年底有奖金的话，我就打算多定投一点债基。"
+  - id: zh-ft-n4
+    kind: none
+    user: "我表弟下个月要去重庆出差，订了张打折机票才四百多。"
