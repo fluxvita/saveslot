@@ -426,20 +426,38 @@ export async function draftChangeInTx(
   // a rule failing on it is the draft's (`rule_sql_rejected`, `runtime`), whether the draft applies
   // now or waits; applied now, these are the switch's derived writes, right after `schema.switched`.
   const switchedSeq = next + (older !== undefined ? 2 : 0) + 3;
-  let fill: Awaited<ReturnType<typeof switchFill>>;
-  try {
-    fill = await switchFill(tx, current, result.compiled, switchedSeq);
-  } catch (e) {
-    if (!(e instanceof FillFailed)) throw e;
-    const tables = Array.isArray(document["tables"]) ? (document["tables"] as unknown[]) : [];
-    const i = tables.findIndex(
+  const tables = Array.isArray(document["tables"]) ? (document["tables"] as unknown[]) : [];
+  const indexOf = (t: { readonly id: string; readonly name: string }) =>
+    tables.findIndex(
       (x) =>
         isObject(x) &&
-        (x["id"] === e.table.id ||
+        (x["id"] === t.id ||
           (x["id"] === undefined &&
             typeof x["name"] === "string" &&
-            fold(x["name"]) === fold(e.table.name))),
+            fold(x["name"]) === fold(t.name))),
     );
+  // A rule the switch fills that reads a field this draft adds or changes on a table it rebuilds:
+  // not tried on submission (the values exist only once the migration builds), so not in this
+  // version (04-contract «不收的改动»); the field first, the derived table in a draft after it.
+  const trial = trialSchema(current, result.compiled, rebuilt);
+  for (const t of filledBySwitch(current, result.compiled)) {
+    const unread = t.rule.depends_on.find((d) => {
+      const read = trial.tables.find((x) => x.id === d.table);
+      return read?.kind === "base" && !read.fields.some((f) => f.id === d.field);
+    });
+    if (unread !== undefined)
+      throw new SchemaDraftError(
+        "not_in_this_version",
+        `derived table ${t.name} reads a field this draft adds or changes on a written table`,
+        { reason: "not_implemented", param: `tables/${indexOf(t)}/rule/sql` },
+      );
+  }
+  let fill: Awaited<ReturnType<typeof switchFill>>;
+  try {
+    fill = await switchFill(tx, current, trial, switchedSeq);
+  } catch (e) {
+    if (!(e instanceof FillFailed)) throw e;
+    const i = indexOf(e.table);
     throw new SchemaDraftError("validation_failed", "the document does not compile", {
       reason: "schema",
       details: [{ path: `tables/${i}/rule/sql`, code: "rule_sql_rejected", sql_reason: "runtime" }],
@@ -547,6 +565,30 @@ export async function draftChangeInTx(
   const tried = new Map<string, number>();
   for (const w of fill.recomputed.values()) tried.set(w.table, (tried.get(w.table) ?? 0) + 1);
   return receiptOf(tx, next, false, tried);
+}
+
+/**
+ * The version a draft's fill is tried on when submitted: as `next`, but each table the draft
+ * rebuilds read through its current physical table, which holds the rows the build carries over
+ * (its new one exists only once the migration switches, ./migration-build.ts), with the fields it
+ * has there unchanged. The fill itself is done in the migration's switch, on the rebuilt table.
+ */
+function trialSchema(
+  current: CompiledSchema,
+  next: CompiledSchema,
+  rebuilt: ReadonlySet<string>,
+): CompiledSchema {
+  if (rebuilt.size === 0) return next;
+  return {
+    ...next,
+    tables: next.tables.map((t) => {
+      const was = current.tables.find((x) => x.id === t.id);
+      if (!rebuilt.has(t.id) || t.kind !== "base" || was?.kind !== "base") return t;
+      const same = (f: (typeof t.fields)[number]) =>
+        was.fields.some((x) => x.id === f.id && JSON.stringify(x) === JSON.stringify(f));
+      return { ...t, physical: was.physical, fields: t.fields.filter(same) };
+    }),
+  };
 }
 
 /** The findings of `backfill_required` for the checks of a draft, on the current version's tables. */

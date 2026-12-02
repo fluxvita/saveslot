@@ -295,6 +295,104 @@ describe("a derived table added on a slot with data", () => {
   );
 });
 
+describe("a derived table added by a draft that rebuilds a written table", () => {
+  // A field added to `runs`, which has rows: the confirmation starts a migration, and the derived
+  // table is filled in the migration's switch, on the rebuilt table (08 «构建与切换（一个写事务）»).
+  const withNote = {
+    ...RUNS,
+    fields: [...RUNS.fields, { name: "note", type: "text", description: "a note" }],
+  };
+
+  it(
+    "filled in the migration's switch, right after schema.switched, read as of it",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      await run(1, "2026-11-02", 7);
+      const d = await draft(adding(withNote, daily("daily")));
+      expect(d).toMatchObject({
+        outcome: "pending",
+        impact: { derived_changed: [{ table: "daily", rows: 2 }] },
+      });
+      const before = await tail();
+      const taken = recomputedTaken();
+      expect(await confirm(d)).toMatchObject({ schema: { switched: true, sv: 2 } });
+      const events = await eventsAfter(before);
+      const switched = events.find((e) => e.type === "schema.switched");
+      expect(switched?.target).toMatchObject({ rebuilt_tables: [await tableId("runs")] });
+      const after = events.filter((e) => e.op === switched?.op).map((e) => e.type);
+      expect(after).toEqual(["schema.switched", "write.derived", "write.derived"]);
+      const dailyId = await tableId("daily");
+      for (const e of events.filter((x) => x.type === "write.derived"))
+        expect(e.target).toMatchObject({ table: dailyId, read_pos: switched?.seq });
+      // Apply took the partitions the trial computed on the rebuilt table.
+      expect(recomputedTaken()).toBe(taken + 2);
+      expect(
+        (await query(s.store, ctx("r"), { table: "daily" })).rows
+          .map((x: Any) => [x.values.d, x.values.total])
+          .sort(),
+      ).toEqual([
+        ["2026-11-01", "5"],
+        ["2026-11-02", "7"],
+      ]);
+      await replayedClean();
+    },
+    T,
+  );
+
+  it(
+    "its rule reading the field the draft adds: not in this version, nothing logged",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      const before = await tail();
+      const byNote = {
+        name: "bynote",
+        kind: "derived",
+        description: "runs by note",
+        rule: {
+          sql: "SELECT note AS n, count(*) AS c FROM runs GROUP BY note",
+          time_dependency: "none",
+        },
+        fields: [
+          { name: "n", description: "the note" },
+          { name: "c", description: "how many" },
+        ],
+      };
+      expect(await draft(adding(withNote, byNote))).toEqual({
+        code: "not_in_this_version",
+        reason: "not_implemented",
+        param: "tables/1/rule/sql",
+      });
+      expect(await tail()).toBe(before);
+    },
+    T,
+  );
+
+  it(
+    "its rule failing on data written while it waits: the build fails (build_failed), version 1 stays",
+    async () => {
+      await run(1, "2026-11-01", 5);
+      const d = await draft(adding(withNote, squared("daily")));
+      expect(d).toMatchObject({ outcome: "pending" });
+      await run(1, "2026-11-02", BIG);
+      const r = await confirm(d);
+      expect(r).toMatchObject({ schema: { switched: false } });
+      expect(await rows("SELECT sv, state FROM schema_versions ORDER BY sv")).toEqual([
+        { sv: 1, state: "current" },
+        { sv: 2, state: "failed" },
+      ]);
+      const failed = (await eventsAfter(0)).find((e) => e.type === "schema.migration_failed");
+      expect(failed?.target).toMatchObject({ reason: "build_failed" });
+      expect(
+        (await eventsAfter(0)).filter(
+          (e) => e.type === "schema.switched" && e.target?.to_version === 2,
+        ),
+      ).toEqual([]);
+      await replayedClean();
+    },
+    T,
+  );
+});
+
 describe("a base table made derived", () => {
   const madeDerived = async (rule = daily) => ({ ...rule("plans"), id: await tableId("plans") });
 
