@@ -49,26 +49,4 @@ slot_046: 1 table
 slot_047: 2 tables
 slot_048: 0 tables
 slot_049: 1 table
-slot_050: 2 tables
-slot_051: 0 tables
-slot_052: 1 table
-slot_053: 2 tables
-slot_054: 0 tables
-slot_055: 1 table
-slot_056: 2 tables
-slot_057: 0 tables
-slot_058: 1 table
-slot_059: 2 tables
-slot_060: 0 tables
-slot_061: 1 table
-slot_062: 2 tables
-slot_063: 0 tables
-slot_064: 1 table
-slot_065: 2 tables
-slot_066: 0 tables
-slot_067: 1 table
-slot_068: 2 tables
-slot_069: 0 tables
-slot_070: 1 table
-slot_071: 2 tables
-49 more slots are not listed; see them with saveslot_catalog.
+71 more slots are not listed; see them with saveslot_catalog.
