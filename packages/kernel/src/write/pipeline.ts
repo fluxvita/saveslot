@@ -3236,8 +3236,14 @@ async function replayBeforeResolving(
   const raw = input.params;
   const ops = get(raw, "ops");
   if (!Array.isArray(ops)) return undefined;
-  const given = get(raw, "idempotency_key");
-  const explicit = typeof given === "string" ? given : undefined;
+  // The key as normalizing checks it (step 1): a malformed one (not a string included) is left to be
+  // refused there, never looked up as if the request had none.
+  let explicit: string | undefined;
+  try {
+    explicit = tag(raw, "idempotency_key");
+  } catch {
+    return undefined;
+  }
   if (explicit === undefined && ops.some((o) => isObj(o) && get(o, "premises") !== undefined))
     return undefined;
   // The task as normalizing checks it (step 1): a malformed one is left to be refused there.

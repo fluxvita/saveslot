@@ -1291,6 +1291,21 @@ describe("the same idempotency key with other content: the checks of step 1 firs
     T,
   );
   it(
+    "a write with no key, sent again with an idempotency_key that is not a string (a number, null, an object): malformed, not a replay",
+    async () => {
+      const { idempotency_key: _, ...keyless } = first;
+      await write(s.store, ctx(), keyless as never);
+      for (const key of [5, null, { k: "v" }])
+        expect(
+          await write(s.store, ctx(), { ...keyless, idempotency_key: key } as never).then(
+            (r: Any) => ({ replayed: r.replayed }),
+            (e: Any) => ({ code: e.code, reason: e.detail?.reason, param: e.detail?.param }),
+          ),
+        ).toEqual({ code: "invalid_argument", reason: "malformed", param: "idempotency_key" });
+    },
+    T,
+  );
+  it(
     "the same content: replayed; other valid content: idempotency_key_reuse",
     async () => {
       expect(await again(first)).toEqual({ replayed: true });
