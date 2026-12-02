@@ -117,7 +117,7 @@ export function compileTable(t: DocTable, doc: DocSlot, ids: Ids, sv = 1): Compi
 }
 
 /** A derived table's rule compiled, or why not. */
-function compileRule(
+export function compileRule(
   t: DocDerivedTable,
   doc: DocSlot,
   bases: readonly CompiledBaseTable[],
@@ -147,7 +147,7 @@ function compileRule(
 }
 
 /** The first error over all rules by kind: not_in_this_version, not_implemented, then every detail. */
-function ruleError(results: readonly DerivedRuleResult[]): CompileError | undefined {
+export function ruleError(results: readonly DerivedRuleResult[]): CompileError | undefined {
   const errors = results.flatMap((r) => (r.ok ? [] : [r.error]));
   const notInVersion = errors.find((e) => e.code === "not_in_this_version");
   if (notInVersion !== undefined) return { code: "not_in_this_version", param: notInVersion.param };

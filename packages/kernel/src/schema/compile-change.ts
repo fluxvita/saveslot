@@ -29,8 +29,12 @@
 // anew and empty whatever its physical shape; on a table written, `not_in_this_version`
 // (`table_written`); with a derived rule reading the table, `not_in_this_version`
 // (`not_implemented`: the rule would be compiled again). A table no longer a state table, or made
-// one, that a table the draft does not list references is `still_referenced`. Not here either: a
-// derived table in the draft, a time zone change, the time field. The external key: added,
+// one, that a table the draft does not list references is `still_referenced`. A derived table:
+// a new one (`add_derived_table`, its rule compiled against the base tables as the version has
+// them, filled by the switch: 06-derived «schema 切换时怎么填»); a base table never written made
+// derived (`change_table_kind`, as on a table never written; written, `table_written`); other
+// descriptions or aliases of the slot's own (`change_description`, `change_aliases`). Not here: a
+// derived table's rule or fields changed, a time zone change, the time field. The external key: added,
 // dropped or changed on a table never written as the structure is; on a table written, dropped
 // touches the catalog only, added on a field it has is `external_key_existing_field`, added on a
 // field the draft adds is not in this version yet (it builds the table from the log), changed is
@@ -61,12 +65,21 @@ import type {
   CompiledUnit,
   FieldId,
   FieldValue,
+  RuleId,
   SchemaChangeCode,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { SCHEMA_CHANGE_CODES } from "@fluxvita/saveslot-contract-core";
+import type { DerivedRuleResult } from "../rules/index.ts";
 import { convertValue, type NumberShape } from "../values/index.ts";
-import { compiledWarnings, compileField, compileTable, type Ids } from "./compile.ts";
+import {
+  compiledWarnings,
+  compileField,
+  compileRule,
+  compileTable,
+  type Ids,
+  ruleError,
+} from "./compile.ts";
 import { isObject, readDocument, unsupportedKey } from "./document.ts";
 import { derivedTableDocument } from "./document-of.ts";
 import type {
@@ -154,6 +167,11 @@ interface Extras {
     readonly fieldIds: readonly (string | undefined)[];
     /** By field position: a constant `backfill` as written (`{"const": …}`), when given. */
     readonly backfills: readonly ({ readonly raw: unknown } | undefined)[];
+    /**
+     * A derived table as the draft lists it: `add` a new one, `kind` a base table it makes derived
+     * (`id` the table's), `meta` the current derived table with other descriptions or aliases only.
+     */
+    readonly derived?: "add" | "kind" | "meta";
   }[];
   /** `backfill_both_forms`: a `backfill` with its constant and its expression form both given. */
   readonly bothForms: readonly string[];
@@ -267,9 +285,11 @@ function extract(
         tables.push({ dropFields: [], fieldIds: [], backfills: [] });
         continue;
       }
-      // A derived table in a change: its rule, fields and inferred keys are compiled by a later
-      // version of this compiler. A new one is `add_derived_table`; a base table written as derived
-      // is `change_table_kind`.
+      // A derived table in a change (07 «改动分类与迁移手段», the derived rows; 06-derived «schema 切换
+      // 时怎么填»): a new one is `add_derived_table`; a base table written as derived is
+      // `change_table_kind`; the slot's own with other descriptions or aliases only is
+      // `change_description` / `change_aliases`. Any other change to a derived table (its rule, its
+      // fields) is not compiled by this version.
       if (t["kind"] === "derived") {
         // By ID, else by name among the tables no ID of the draft claims (as base tables match).
         const claimed = new Set(
@@ -292,26 +312,64 @@ function extract(
             code: "validation_failed",
             details: [{ path: `${at}/name`, code: "name_renamed_away" }],
           };
-        // Unchanged, as the catalog gives it: as if not listed. A stand-in of the document's form
-        // keeps the positions of the tables after it.
-        if (was?.kind === "derived" && sameDerived(t, was, current, ruleTexts.get(was.id))) {
-          list[i] = {
-            name: was.name,
-            kind: "derived",
-            description: was.description,
-            rule: { sql: ruleTexts.get(was.id), time_dependency: was.rule.time_dependency },
-            fields: was.fields.map((f) => ({ name: f.name, description: f.description })),
-          };
-          tables.push({ dropFields: [], fieldIds: [], backfills: [] });
+        if ("id" in t && was === undefined) return malformed(`${at}/id`);
+        if (was === undefined) {
+          tables.push({ dropFields: [], fieldIds: [], backfills: [], derived: "add" });
           continue;
         }
-        const what =
-          was === undefined
-            ? "add_derived_table"
-            : was.kind === "base"
-              ? "change_table_kind"
-              : "a change to a derived table";
-        return { code: "not_implemented", what, param: at };
+        if (was.kind === "base") {
+          delete t["id"];
+          tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [], derived: "kind" });
+          continue;
+        }
+        const text = ruleTexts.get(was.id);
+        // Unchanged, as the catalog gives it: as if not listed. A stand-in of the document's form
+        // keeps the positions of the tables after it.
+        const standIn = (from: Obj) => ({
+          name: was.name,
+          kind: "derived",
+          description: from["description"],
+          ...(Array.isArray(from["aliases"]) && from["aliases"].length > 0
+            ? { aliases: from["aliases"] }
+            : {}),
+          rule: { sql: text, time_dependency: was.rule.time_dependency },
+          fields: was.fields.map((f, j) => {
+            const g = (Array.isArray(from["fields"]) ? from["fields"][j] : undefined) as
+              | Obj
+              | undefined;
+            return {
+              name: f.name,
+              description: g?.["description"],
+              ...(Array.isArray(g?.["aliases"]) && (g["aliases"] as unknown[]).length > 0
+                ? { aliases: g["aliases"] }
+                : {}),
+            };
+          }),
+        });
+        if (sameDerived(t, was, current, text)) {
+          list[i] = standIn(t);
+          tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [] });
+          continue;
+        }
+        // Other descriptions or aliases only: the same table once they are the catalog's.
+        const asCatalog = structuredClone(t);
+        const said = (o: Obj, w: { description: string; aliases?: readonly string[] }) => {
+          o["description"] = w.description;
+          if (w.aliases !== undefined && w.aliases.length > 0) o["aliases"] = [...w.aliases];
+          else delete o["aliases"];
+        };
+        said(asCatalog, was);
+        if (Array.isArray(asCatalog["fields"]))
+          for (const [j, f] of asCatalog["fields"].entries()) {
+            const w = was.fields[j];
+            if (isObject(f) && w !== undefined) said(f, w);
+          }
+        if (sameDerived(asCatalog, was, current, text)) {
+          list[i] = standIn(t);
+          tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [], derived: "meta" });
+          continue;
+        }
+        return { code: "not_implemented", what: "a change to a derived table", param: at };
       }
       const extra: {
         id?: string;
@@ -662,6 +720,16 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   const bySub = new Map(
     matches.flatMap((m) => (m.current !== undefined ? [[m.current.id, m] as const] : [])),
   );
+  // The derived tables the draft lists, as it writes them (extract): new ones, base tables made
+  // derived and the slot's own (unchanged or with other descriptions only), by table ID.
+  const derivedListed = new Map<string, DocDerivedTable>();
+  const derivedAdded: DocDerivedTable[] = [];
+  for (const [i, t] of doc.tables.entries()) {
+    if (t.kind !== "derived") continue;
+    const e = extras.tables[i];
+    if (e?.derived === "add") derivedAdded.push(t);
+    else if (e?.id !== undefined) derivedListed.set(e.id, t);
+  }
   const merged: DocSlot = {
     slot: extras.renameTo ?? doc.slot,
     timezone: doc.timezone,
@@ -670,6 +738,8 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         if (dropped.has(t.id)) return [];
         const m = bySub.get(t.id);
         if (m !== undefined) return [m.doc];
+        const d = derivedListed.get(t.id);
+        if (d !== undefined) return [d];
         const path = `${UNLISTED}/${k}`;
         return [
           t.kind === "base"
@@ -677,7 +747,11 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
             : docDerivedOf(t, path),
         ];
       }),
-      ...matches.filter((m) => m.current === undefined).map((m) => m.doc),
+      ...doc.tables.filter(
+        (t, i) =>
+          (t.kind === "base" && matches.some((m) => m.doc === t && m.current === undefined)) ||
+          extras.tables[i]?.derived === "add",
+      ),
     ],
   };
   const others = existingSlotNames.filter((n) => fold(n) !== fold(current.name));
@@ -1419,14 +1493,82 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     });
   }
 
-  // New base tables: numbered from the tenant's next free number, built in the next version.
+  // Derived tables the draft lists other than unchanged (extract): a base table made derived is
+  // restructured as on a table never written (07 «从未被写入的表上改结构»: written, it is not
+  // supported; read by a rule, the rule would be compiled again, not in this version); the slot's
+  // own with other descriptions or aliases changes the catalog only.
+  const madeDerived = new Map<string, DocDerivedTable>();
+  const describedDerived = new Map<string, Record<string, unknown>>();
+  for (const [i, t] of doc.tables.entries()) {
+    const e = extras.tables[i];
+    if (t.kind !== "derived" || e?.id === undefined) continue;
+    const c = currentById.get(e.id) as CompiledTable;
+    if (e.derived === "kind") {
+      const param = `${t.path}/kind`;
+      if (!input.neverWritten(c.id as TableId))
+        return fail({
+          code: "not_in_this_version",
+          reason: "table_written",
+          what: "change_table_kind",
+          param,
+        });
+      if (readsTable(c.id)) return notYet("a derived rule reading a table made derived", param);
+      madeDerived.set(c.id, t);
+      asNeverWritten({ table: c.id as TableId }, "change_table_kind");
+    } else if (e.derived === "meta" && c.kind === "derived") {
+      const tid: ChangeTarget = { table: c.id as TableId };
+      const next: Record<string, unknown> = { ...c };
+      if (t.description !== c.description) {
+        next["description"] = t.description;
+        record(tid, "change_description", "metadata", {
+          compatible: true,
+          autoClass: "description",
+        });
+      }
+      if (!same(aliasesOf(t.aliases), aliasesOf(c.aliases))) {
+        if (aliasesOf(t.aliases).length > 0) next["aliases"] = [...aliasesOf(t.aliases)];
+        else delete next["aliases"];
+        record(tid, "change_aliases", "metadata", { compatible: true, autoClass: "description" });
+      }
+      next["fields"] = c.fields.map((cf, j) => {
+        const f = t.fields[j];
+        if (f === undefined) return cf;
+        const target: ChangeTarget = { table: c.id as TableId, field: cf.id };
+        const nf: Record<string, unknown> = { ...cf };
+        if (f.description !== cf.description) {
+          nf["description"] = f.description;
+          record(target, "change_description", "metadata", {
+            compatible: true,
+            autoClass: "description",
+          });
+        }
+        if (!same(aliasesOf(f.aliases), aliasesOf(cf.aliases))) {
+          if (aliasesOf(f.aliases).length > 0) nf["aliases"] = [...aliasesOf(f.aliases)];
+          else delete nf["aliases"];
+          record(target, "change_aliases", "metadata", {
+            compatible: true,
+            autoClass: "description",
+          });
+        }
+        return nf;
+      });
+      describedDerived.set(c.id, next);
+    }
+  }
+
+  // New tables: numbered from the tenant's next free number in the draft's order, built in the
+  // next version.
   const sv = input.targetVersion;
   if (!Number.isSafeInteger(sv) || sv <= current.sv) throw new Error(`not a next version: ${sv}`);
   const fresh = matches.filter((m) => m.current === undefined);
-  if (nextTableNumber + fresh.length - 1 > 999_999_999) throw new Error("table IDs exhausted");
+  const newDocs = doc.tables.filter(
+    (t) => fresh.some((m) => m.doc === t) || derivedAdded.includes(t as DocDerivedTable),
+  );
+  if (nextTableNumber + newDocs.length - 1 > 999_999_999) throw new Error("table IDs exhausted");
   const tableIds = new Map<DocTable | DocDerivedTable, TableId>();
   for (const m of matches) if (m.current !== undefined) tableIds.set(m.doc, m.current.id);
-  for (const [i, m] of fresh.entries()) tableIds.set(m.doc, `t${nextTableNumber + i}`);
+  for (const [i, t] of newDocs.entries()) tableIds.set(t, `t${nextTableNumber + i}`);
+  for (const [id, t] of madeDerived) tableIds.set(t, id as TableId);
   for (const t of merged.tables) {
     if (tableIds.has(t)) continue;
     // A table the draft does not list, as a document: its ID, for a new table's `ref`.
@@ -1536,6 +1678,58 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     record({ table: t.id }, "add_table", "create", { compatible: true, autoClass: "add_table" });
   }
 
+  // Derived tables new in the version (06-derived «schema 切换时怎么填»): each rule compiled against
+  // the base tables as the version has them, numbered from the tenant's next free rule number in
+  // the draft's order; a physical table of this version, filled by the switch. A table made derived
+  // keeps its ID; its fields are the rule's outputs, `f1`… by position as every derived table's
+  // (rules/rsql/evaluate.ts reads them so): never written, no value was ever under its old IDs.
+  const toCompile = doc.tables.filter(
+    (t): t is DocDerivedTable =>
+      t.kind === "derived" && (derivedAdded.includes(t) || [...madeDerived.values()].includes(t)),
+  );
+  const compiledDerived = new Map<string, CompiledDerivedTable>();
+  if (toCompile.length > 0) {
+    const bases = [
+      ...current.tables.flatMap((t): CompiledBaseTable[] =>
+        t.kind === "base" && !dropped.has(t.id) && !madeDerived.has(t.id)
+          ? [(patched.get(t.id) as CompiledBaseTable | undefined) ?? t]
+          : [],
+      ),
+      ...compiledFresh,
+    ];
+    const rules = toCompile.map((t) => compileRule(t, merged, bases));
+    const stop = ruleError(rules);
+    if (stop !== undefined) return fail(stop as ChangeError);
+    if (input.nextRuleNumber === undefined)
+      throw new Error("a derived table without nextRuleNumber");
+    for (const [k, t] of toCompile.entries()) {
+      const r = rules[k] as DerivedRuleResult & { ok: true };
+      const id = tableIds.get(t) as TableId;
+      const was = currentById.get(id);
+      const ruleId = `r${input.nextRuleNumber + k}` as RuleId;
+      compiledDerived.set(id, {
+        id,
+        name: t.name,
+        kind: "derived",
+        description: t.description as string,
+        ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
+        physical: { table: `d_${id}_v${sv}` },
+        rule: { id: ruleId, version: 1, ...r.rule },
+        fields: r.fields.map((f, i) => ({
+          ...f,
+          id: `f${i + 1}`,
+          description: t.fields[i]?.description as string,
+          ...(t.fields[i]?.aliases?.length ? { aliases: [...(t.fields[i]?.aliases ?? [])] } : {}),
+        })) as unknown as CompiledDerivedTable["fields"],
+      } as CompiledDerivedTable);
+      if (was === undefined)
+        record({ table: id }, "add_derived_table", "create", {
+          compatible: true,
+          autoClass: "add_derived_table",
+        });
+    }
+  }
+
   // Kept tables keep their physical tables: `since` says which version built them, which an omitted
   // `since` no longer would (it means this version).
   // A table rebuilt gets a physical table of this version (`since` left out: this version).
@@ -1549,9 +1743,22 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     sv,
     tables: [
       ...current.tables.flatMap((t): CompiledTable[] =>
-        dropped.has(t.id) ? [] : [carry(patched.get(t.id) ?? t)],
+        dropped.has(t.id)
+          ? []
+          : [
+              compiledDerived.get(t.id) ??
+                carry(
+                  (patched.get(t.id) ??
+                    (describedDerived.get(t.id) as CompiledTable | undefined) ??
+                    t) as CompiledTable,
+                ),
+            ],
       ),
-      ...compiledFresh,
+      ...newDocs.flatMap((d): CompiledTable[] => {
+        const id = tableIds.get(d) as TableId;
+        const c = compiledDerived.get(id) ?? compiledFresh.find((x) => x.id === id);
+        return c === undefined ? [] : [c];
+      }),
     ],
   };
 

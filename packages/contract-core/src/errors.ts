@@ -102,6 +102,7 @@ export const DOMAIN_ERROR_REASONS = {
     "migrate_failed",
     "name_taken",
     "backfill_required",
+    "rule_eval_failed",
   ],
   field_unmatched: [],
   confirmation_mismatch: ["changed", "restored"],

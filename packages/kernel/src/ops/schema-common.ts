@@ -3,13 +3,21 @@
 
 import { createHash } from "node:crypto";
 import type {
+  CompiledBaseTable,
+  CompiledDerivedTable,
   CompiledSchema,
   DraftId,
   KernelErrorCode,
   KernelErrorDetail,
   KernelErrorReason,
+  PartitionId,
+  Seq,
 } from "@fluxvita/saveslot-contract-core";
-import type { ReadTx } from "../store/ports.ts";
+import { baseTableDdl } from "../apply/index.ts";
+import { filledBySwitch, fillWrites } from "../derive/index.ts";
+import type { NewEvent } from "../log/index.ts";
+import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
+import type { ReadTx, Tx } from "../store/ports.ts";
 import { randomCrockford } from "./ids.ts";
 
 /** An error of `schema_draft`, by contract error code (04-contract-types §9). */
@@ -140,4 +148,97 @@ export function tablesToBuild(
       return was !== undefined && was.physical.table !== t.physical.table && written.has(t.id);
     })
     .map((t) => t.id);
+}
+
+/** A rule of a derived table a switch fills failed on the data (RuleEvaluationError). */
+export class FillFailed extends Error {
+  override readonly name = "FillFailed";
+  readonly table: CompiledDerivedTable;
+  constructor(table: CompiledDerivedTable) {
+    super(`derived table ${table.id}: its rule failed on the data`);
+    this.table = table;
+  }
+}
+
+/**
+ * The `write.derived` events with which a switch from `from` to `to` fills derived tables
+ * (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»): appended right after the
+ * `schema.switched` whose `seq` is `switchedSeq`, in the same operation. Computed before anything is
+ * appended, on the base data as it is (the switch keeps the base tables they read). Throws
+ * FillFailed when a rule fails on the data: the caller's to report. `recomputed` is each partition
+ * as computed here, for applyEvents to take in place of evaluating it again: nothing the operation
+ * appends before these writes changes a base table, so apply would compute the same rows.
+ *
+ * A base table new in `to` has no rows, and no physical table until the switch is applied: a rule
+ * reading it reads it empty, from its physical tables made under a savepoint for the fill and
+ * rolled back after it (a migration's trial has applied the switch already, and has them).
+ */
+export async function switchFill(
+  tx: Tx,
+  from: CompiledSchema,
+  to: CompiledSchema,
+  switchedSeq: number,
+): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
+  const filled = filledBySwitch(from, to);
+  const absent: CompiledBaseTable[] = [];
+  if (filled.length > 0)
+    for (const t of to.tables) {
+      if (t.kind !== "base") continue;
+      // The catalog read with this statement's snapshot, not `to_regclass`: that answers from the
+      // connection's catalog cache, which can still say "absent" after another process made it.
+      const r = await tx.query<{ ok: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relname = $1
+         ) AS ok`,
+        [t.physical.table],
+      );
+      if (r.rows[0]?.ok !== true) absent.push(t);
+    }
+  if (absent.length === 0) return fillOf(tx, filled, to, switchedSeq);
+  await tx.query("SAVEPOINT switch_fill");
+  try {
+    await tx.exec(absent.map((t) => baseTableDdl(t)).join("\n"));
+    return await fillOf(tx, filled, to, switchedSeq);
+  } finally {
+    await tx.query("ROLLBACK TO SAVEPOINT switch_fill");
+    await tx.query("RELEASE SAVEPOINT switch_fill");
+  }
+}
+
+async function fillOf(
+  tx: ReadTx,
+  filled: readonly CompiledDerivedTable[],
+  to: CompiledSchema,
+  switchedSeq: number,
+): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
+  const out: NewEvent[] = [];
+  const recomputed = new Map<PartitionId, RecomputedPartition>();
+  for (const t of filled) {
+    let writes: Awaited<ReturnType<typeof fillWrites>>;
+    try {
+      writes = await fillWrites({
+        query: async (sql, params) => tx.query<Record<string, unknown>>(sql, params as never),
+        schema: to,
+        tables: [t],
+        newPartitionId: () => `p_${randomCrockford(16)}` as PartitionId,
+        readPos: switchedSeq as Seq,
+        recomputed,
+      });
+    } catch (e) {
+      if (e instanceof RuleEvaluationError) throw new FillFailed(t);
+      throw e;
+    }
+    for (const w of writes)
+      out.push({
+        type: "write.derived",
+        slot: to.slot,
+        blocks: {
+          target: w.target as never,
+          ...(w.key !== undefined ? { key: w.key as never } : {}),
+          ...(w.checksum !== undefined ? { checksum: w.checksum as never } : {}),
+        },
+      });
+  }
+  return { events: out, recomputed };
 }

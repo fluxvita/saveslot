@@ -229,6 +229,11 @@ export interface CompileChangeInput {
    */
   readonly nextFieldNumber?: (table: string) => number;
   /**
+   * The tenant's next free rule number (rule IDs are never reused). Read only when the draft adds a
+   * derived table or makes a base table derived.
+   */
+  readonly nextRuleNumber?: number;
+  /**
    * A constant `backfill` as the canonical value of field `f` (the caller's normalization of
    * values), or the finding against it at `path`. Called only for a constant the draft gives.
    */

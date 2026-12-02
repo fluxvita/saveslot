@@ -10,10 +10,14 @@
 //    (./migration-positions.ts);
 // 2. a trial switch under a savepoint: the operation appended with the `tables/<t>` blocks cleared
 //    (a block not there is not checked), applied, each rebuilt table's rows counted and checksummed
-//    (09 §5.13), then rolled back to the savepoint;
-// 3. the switch: the same operation with the counts and checksums, appended and applied; `apply`
-//    rebuilds by the same code (apply/rebuild.ts, by row) and checks them, so building and replaying
-//    from empty are one piece of code.
+//    (09 §5.13), and the derived tables the switch fills computed on the rebuilt tables
+//    (06-derived «schema 切换时怎么填»; a rule failing on the data fails the build), then rolled
+//    back to the savepoint;
+// 3. the switch: the same operation with the counts and checksums, and the fill's `write.derived`
+//    right after `schema.switched`, appended and applied; `apply` rebuilds by the same code
+//    (apply/rebuild.ts, by row) and checks them, so building and replaying from empty are one piece
+//    of code. It takes the partitions the trial computed: the rebuilt tables they were computed on
+//    are the ones it builds, by the same code and checked against the same counts.
 //
 // A build that fails is not recorded in its own transaction: a statement that fails marks the
 // transaction failed for good, and it rolls back whole. It is thrown out, and the failure is
@@ -56,7 +60,7 @@ import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { backfillBlocks } from "./migration-positions.ts";
 import { brokenBy } from "./schema-change.ts";
 import { tightenedWithout } from "./schema-checks.ts";
-import { tablesToBuild, writtenTables } from "./schema-common.ts";
+import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
 import { itemsSuperseded, premisesDropped } from "./schema-resolve.ts";
 
 /**
@@ -391,7 +395,10 @@ async function buildAndSwitch(
   const premises = await premisesDropped(tx, from.compiled, to.compiled, switchedSeq);
   if (premises !== undefined)
     followers.push({ type: "premise.changed", slot: m.slot, blocks: premises as never } as never);
-  const events = (checks: Record<string, JsonValue>): NewEvent[] => [
+  const events = (
+    checks: Record<string, JsonValue>,
+    fill: readonly NewEvent[] = [],
+  ): NewEvent[] => [
     {
       type: "schema.switched",
       slot: m.slot,
@@ -408,6 +415,7 @@ async function buildAndSwitch(
         ...fills,
       },
     } as never,
+    ...fill,
     ...followers,
   ];
 
@@ -442,6 +450,16 @@ async function buildAndSwitch(
     const next = to.compiled.tables.find((x) => x.id === t);
     if (next?.kind === "base") checks[`tables/${t}`] = await tableChecksum(tx, next);
   }
+  let fill: Awaited<ReturnType<typeof switchFill>>;
+  try {
+    fill = await switchFill(tx, from.compiled, to.compiled, switchedSeq);
+  } catch (e) {
+    if (!(e instanceof FillFailed)) throw e;
+    throw new MigrationFailed(
+      "build_failed",
+      `derived table ${e.table.id}: its rule fails on the rebuilt data`,
+    );
+  }
   await tx.query("ROLLBACK TO SAVEPOINT migration_trial");
   await tx.query("RELEASE SAVEPOINT migration_trial");
   if (testing?.checks !== undefined) checks = testing.checks(checks);
@@ -450,10 +468,10 @@ async function buildAndSwitch(
   const op = await appendOperation(tx, {
     actor: "system" as never,
     now: now as never,
-    events: events(checks),
+    events: events(checks, fill.events),
   });
   await inject("switch");
-  await applyEvents(tx, eventsOf(op));
+  await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed });
   await clearCount(tx, m.id);
   return { outcome: "switched", migration: m.id, to: m.to };
 }

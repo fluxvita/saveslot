@@ -1717,26 +1717,11 @@ describe("what is not compiled yet is named by its change code", () => {
     ]);
   });
 
-  it("a time zone, a derived table", () => {
+  it("a time zone", () => {
     expect(what(run(listing([], (d) => (d.timezone = "UTC"))))).toEqual([
       "change_timezone",
       "timezone",
     ]);
-    expect(
-      what(
-        run(
-          listing([], (d) => {
-            d.tables.push({
-              name: "totals",
-              kind: "derived",
-              description: "d",
-              rule: { sql: "SELECT 1", time_dependency: "none" },
-              fields: [],
-            });
-          }),
-        ),
-      ),
-    ).toEqual(["add_derived_table", "tables/0"]);
   });
 });
 
@@ -2344,9 +2329,6 @@ describe("findings between two tables, and what a drop list names", () => {
 
     it.each([
       ["its rule text", (t: Doc) => (t.rule.sql = `${SQL} `)],
-      ["its description", (t: Doc) => (t.description = "how many keys")],
-      ["a field's description", (t: Doc) => (t.fields[0].description = "a key")],
-      ["its aliases", (t: Doc) => (t.aliases = ["counts"])],
       ["its time dependency", (t: Doc) => (t.rule.time_dependency = "bucketed")],
       ["a field's inferred type", (t: Doc) => (t.fields[1].type = "decimal")],
       ["a filled key of its rule", (t: Doc) => (t.rule.version = 2)],
@@ -2359,6 +2341,31 @@ describe("findings between two tables, and what a drop list names", () => {
         what: "a change to a derived table",
         param: "tables/4",
       });
+    });
+
+    it("other descriptions and aliases only: change_description and change_aliases, automatic", () => {
+      const v1 = withTotals();
+      const doc = documentOf(v1, 1, (id) => texts.get(id));
+      const totals = (doc["tables"] as Doc[]).find((t) => t.name === "totals");
+      totals.description = "how many keys";
+      totals.aliases = ["counts"];
+      totals.fields[0].description = "a key";
+      const r = ok(run(doc, { current: v1, ruleTexts: texts }));
+      expect(r.changes.map((c) => [c.target, c.change, c.auto])).toEqual([
+        [{ table: "t5" }, "change_description", true],
+        [{ table: "t5" }, "change_aliases", true],
+        [{ table: "t5", field: "f1" }, "change_description", true],
+      ]);
+      expect(r.outcome).toBe("applied");
+      const t = r.compiled.tables.find((x) => x.id === "t5");
+      expect(t).toMatchObject({ description: "how many keys", aliases: ["counts"] });
+      expect(t?.fields[0]?.description).toBe("a key");
+      // Its rule and physical table are kept: the switch fills nothing.
+      const was = v1.tables.find((x) => x.id === "t5");
+      expect(t?.kind === "derived" && was?.kind === "derived" && t.rule).toEqual(
+        was?.kind === "derived" && was.rule,
+      );
+      expect(t?.physical).toEqual({ table: was?.physical.table, since: 1 });
     });
 
     it("the catalog's document of any table, submitted as it is, changes nothing", () => {
@@ -2401,6 +2408,136 @@ describe("findings between two tables, and what a drop list names", () => {
       expect(detailsOf(draftOn((x) => (x.drop_tables = ["settings"]), []))).toEqual([
         "drop_tables/0 still_referenced",
       ]);
+    });
+  });
+});
+
+describe("derived tables on a slot with data (06-derived «schema 切换时怎么填»)", () => {
+  beforeAll(() => loadRsql());
+  const BY_DAY = "SELECT date AS d, sum(pieces) AS n FROM expenses GROUP BY date";
+  const derived = (name: string, sql: string) => ({
+    name,
+    kind: "derived",
+    description: "pieces by day",
+    rule: { sql, time_dependency: "bucketed" },
+    fields: [
+      { name: "d", description: "the day" },
+      { name: "n", description: "how many" },
+    ],
+  });
+
+  it("a new derived table on a written slot: add_derived_table, automatic, built in the version", () => {
+    const r = ok(
+      run(
+        listing([], (d) => d.tables.push(derived("daily", BY_DAY))),
+        { nextRuleNumber: 3 },
+      ),
+    );
+    expect(r.outcome).toBe("applied");
+    expect(r.changes.map((c) => [c.target, c.change, c.class, c.auto])).toEqual([
+      [{ table: "t7" }, "add_derived_table", "create", true],
+    ]);
+    const t = r.compiled.tables.find((x) => x.name === "daily");
+    expect(t).toMatchObject({
+      id: "t7",
+      kind: "derived",
+      physical: { table: "d_t7_v2" },
+      rule: { id: "r3", version: 1 },
+    });
+    expect(t?.fields.map((f) => f.id)).toEqual(["f1", "f2"]);
+    // The tables kept keep their physical tables.
+    expect(r.compiled.tables.find((x) => x.name === "expenses")?.physical).toEqual({
+      table: "t_t1_v1",
+      since: 1,
+    });
+  });
+
+  it("new base and derived tables are numbered in the draft's order", () => {
+    const r = ok(
+      run(
+        listing([], (d) => {
+          d.tables.push(derived("daily", BY_DAY));
+          d.tables.push({
+            name: "notes",
+            kind: "base",
+            description: "notes",
+            time: { type: "none" },
+            fields: [{ name: "text", type: "text", description: "the text" }],
+          });
+        }),
+        { nextRuleNumber: 3 },
+      ),
+    );
+    expect(r.compiled.tables.slice(-2).map((t) => [t.name, t.id])).toEqual([
+      ["daily", "t7"],
+      ["notes", "t8"],
+    ]);
+  });
+
+  it("a new derived table whose rule does not check: rule_sql_rejected at its rule", () => {
+    const e = err(
+      run(
+        listing([], (d) =>
+          d.tables.push(
+            derived("daily", "SELECT date AS d, sum(nothing) AS n FROM expenses GROUP BY date"),
+          ),
+        ),
+        { nextRuleNumber: 3 },
+      ),
+    );
+    expect(e).toMatchObject({ code: "validation_failed" });
+    if (e.code !== "validation_failed") throw new Error();
+    expect(e.details.map((x) => [x.path, x.code])).toEqual([
+      ["tables/0/rule/sql", "rule_sql_rejected"],
+    ]);
+  });
+
+  const madeDerived = (d: Doc) => {
+    d.tables.push({
+      ...derived("rooms", "SELECT date AS d, sum(pieces) AS n FROM expenses GROUP BY date"),
+      id: "t3",
+    });
+  };
+
+  it("a base table never written made derived: change_table_kind as on a table never written", () => {
+    const r = ok(run(listing([], madeDerived), { nextRuleNumber: 3, neverWritten: () => true }));
+    expect(r.changes).toEqual([
+      {
+        target: { table: "t3" },
+        change: "change_table_kind",
+        class: "metadata",
+        compatible_with_old_writes: false,
+        destructive: false,
+        auto: false,
+        as_never_written: true,
+      },
+    ]);
+    const t = r.compiled.tables.find((x) => x.id === "t3");
+    expect(t).toMatchObject({
+      kind: "derived",
+      physical: { table: "d_t3_v2" },
+      rule: { id: "r3" },
+    });
+    // Its fields: the rule's outputs by position, as every derived table's.
+    expect(t?.fields.map((f) => f.id)).toEqual(["f1", "f2"]);
+    // Automatic with restructure_unused and nobody using it.
+    expect(
+      ok(
+        run(listing([], madeDerived), {
+          nextRuleNumber: 3,
+          neverWritten: () => true,
+          unused: () => true,
+        }),
+      ).outcome,
+    ).toBe("applied");
+  });
+
+  it("a base table written made derived: not_in_this_version, table_written", () => {
+    expect(err(run(listing([], madeDerived), { nextRuleNumber: 3 }))).toEqual({
+      code: "not_in_this_version",
+      reason: "table_written",
+      what: "change_table_kind",
+      param: "tables/0/kind",
     });
   });
 });
