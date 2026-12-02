@@ -12,9 +12,9 @@
 //
 // Before anything is logged: a constraint tightened without a `backfill` is counted on the current
 // version's table (07 «收紧约束»), any position in effect breaking it refusing the draft
-// (`validation_failed`, `backfill_required`); and a draft that would apply at once and rebuilds a
-// table is refused (`not_in_this_version`): building and switching to such a version are not in
-// this version yet, and it is no change that waits for anyone.
+// (`validation_failed`, `backfill_required`). A change that rebuilds a written table is not `auto`
+// whatever the slot's policy (07 «什么自动、什么不自动»): its migration holds the tenant, which
+// only a confirmation sets off, so such a draft always waits.
 //
 // The version number is the slot's next one not used by any version in the log (09 §5.5: a number
 // taken by a draft is not used again, rejected and superseded ones included), so `sv` may skip.
@@ -34,6 +34,7 @@ import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../ap
 import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
 import { itemVer } from "../pending/index.ts";
 import { formerVersions, ruleTextsOf, visibleSlots } from "../read/index.ts";
+import { rebuildEstimate } from "../read/migration-estimate.ts";
 import { restoreCount } from "../read/select.ts";
 import { RULESET_VERSION } from "../rules/index.ts";
 import {
@@ -67,7 +68,12 @@ export interface SchemaChangeReceipt {
   readonly document: Readonly<Record<string, unknown>>;
   readonly changes: readonly SchemaChange[];
   /** No `consumers`: not computed in this version. */
-  readonly impact: { readonly rows_affected: 0; readonly derived_changed: readonly never[] };
+  readonly impact: {
+    readonly rows_affected: 0;
+    readonly derived_changed: readonly never[];
+    /** The pause its migration would hold the tenant for (read/migration-estimate.ts); none without one. */
+    readonly estimated_seconds?: number;
+  };
   readonly outcome: "applied" | "pending";
   /** `applied`: the version switched to. */
   readonly sv?: number;
@@ -80,6 +86,26 @@ export interface SchemaChangeReceipt {
 }
 
 const newItemId = (): `pi_${string}` => `pi_${randomCrockford(16)}`;
+
+/**
+ * The changes that make a table's physical table anew (schema/compile-change.ts `rebuilt`): fields
+ * added or dropped, a unit or a precision changed, a constraint tightened, the external key
+ * changed. The others (renames, descriptions, aliases, key groups, a constraint loosened) touch the
+ * catalog only.
+ */
+const REBUILDING = new Set<string>([
+  "add_optional_field",
+  "add_required_field",
+  "drop_field",
+  "change_type",
+  "change_dimension",
+  "change_unit",
+  "change_precision",
+  "tighten_constraint",
+  "add_external_key",
+  "drop_external_key",
+  "change_external_key",
+]);
 
 async function compiledOf(tx: ReadTx, slot: string, sv: number): Promise<CompiledSchema> {
   const r = await tx.query<{ body: string | null }>(
@@ -121,6 +147,8 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
   )
     throw new SchemaDraftError("internal", "the draft is not in the log as written");
   const before = await compiledOf(tx, compiled.slot, submitted.base_version);
+  // As of the draft's operation, so the same draft read again gives the same.
+  const seconds = await rebuildEstimate(tx, before, compiled, op);
   // From the logged definition, so a replay gives the same: the warnings of the tables it adds.
   const added = new Set(
     changes.flatMap((c) =>
@@ -139,7 +167,11 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
     // On the version the slot is at, as it was submitted: changed and submitted again as it is.
     document: filledDocument(document, compiled, submitted.base_version),
     changes: changesByName(changes, compiled, before),
-    impact: { rows_affected: 0, derived_changed: [] },
+    impact: {
+      rows_affected: 0,
+      derived_changed: [],
+      ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
+    },
     ...(item !== undefined
       ? {
           outcome: "pending" as const,
@@ -306,17 +338,28 @@ export async function draftChangeInTx(
       reason: "schema",
       details: broken,
     });
-  // A draft that would apply at once and rebuilds a table: the build and the switch come later, so
-  // it is refused rather than left waiting (it is no change that waits for anyone).
-  if (result.outcome === "applied" && tablesToBuild(current, result.compiled, written).length > 0)
-    throw new SchemaDraftError(
-      "not_in_this_version",
-      "a change rebuilding tables is not applied yet",
-      {
-        reason: "not_implemented",
-        param: "document",
-      },
-    );
+  // A change that rebuilds a written table is never applied at once, whatever the policy: its
+  // migration holds the tenant (08 «构建与切换（一个写事务）»), which only a confirmation may set off
+  // (07 «什么自动、什么不自动»). Each change on such a table is not `auto`, and the draft waits.
+  // By item (04-contract-types `SchemaChange.auto`): a rename or a description on the same table
+  // needs no rebuild and stays `auto`.
+  const rebuilt = new Set<string>(tablesToBuild(current, result.compiled, written));
+  const changes =
+    rebuilt.size === 0
+      ? result.changes
+      : result.changes.map((c) =>
+          "table" in c.target &&
+          rebuilt.has(c.target.table as string) &&
+          REBUILDING.has(c.change) &&
+          c.auto
+            ? { ...c, auto: false }
+            : c,
+        );
+  const decided = {
+    ...result,
+    changes,
+    outcome: changes.every((c) => c.auto) ? ("applied" as const) : ("pending" as const),
+  };
 
   // The slot's draft still awaiting confirmation, if any: its item.
   const open = await tx.query<{ id: string; body: string | null }>(
@@ -374,13 +417,13 @@ export async function draftChangeInTx(
       target: {
         draft_id: draft,
         target_version: result.targetVersion,
-        outcome: result.outcome,
+        outcome: decided.outcome,
       },
       compiled: result.compiled as unknown as JsonValue,
-      changes: result.changes as unknown as JsonValue,
+      changes: decided.changes as unknown as JsonValue,
     },
   });
-  if (result.outcome === "applied")
+  if (decided.outcome === "applied")
     events.push(
       {
         type: "schema.confirmed",

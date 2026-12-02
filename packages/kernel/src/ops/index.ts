@@ -14,6 +14,13 @@ export * from "./import.ts";
 export * from "./import-event.ts";
 export * from "./import-finish.ts";
 export * from "./log.ts";
+export {
+  type MigrationStepResult,
+  type MigrationStepTesting,
+  migrationStanding,
+  migrationStep,
+  resumeMigrations,
+} from "./migration-build.ts";
 export * from "./notices.ts";
 export * from "./open-tenant.ts";
 export * from "./policy.ts";

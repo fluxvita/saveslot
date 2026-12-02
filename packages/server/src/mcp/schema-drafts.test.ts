@@ -38,6 +38,15 @@ describe("schema drafts as text (golden)", () => {
 describe("schema drafts as text: what the samples do not show", () => {
   const created = (SAMPLES["schema-draft-created"] as { result: R }).result;
 
+  it("a change rebuilding a written table: the impact says how long confirming pauses saveslot, about", () => {
+    const pending = (SAMPLES["schema-draft-change-pending"] as { result: R }).result;
+    const impact = { ...(pending["impact"] as R), estimated_seconds: 12 };
+    expect(text({ tool: "saveslot_schema_draft", result: { ...pending, impact } })).toContain(
+      "confirming pauses saveslot for about 12 s while the tables are rebuilt (estimated on the data as of the draft)",
+    );
+    expect(text({ tool: "saveslot_schema_draft", result: pending })).not.toContain("pauses");
+  });
+
   it("a change this version does not make is shown as written, inside the boundary", () => {
     const changes = [{ target: { table: "meals" }, change: "drop_field", class: "destructive" }];
     expect(text({ tool: "saveslot_schema_draft", result: { ...created, changes } })).toContain(

@@ -25,16 +25,27 @@ import type { OpsContext } from "./context.ts";
 import { createOpsContext } from "./context.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
+import { migrationOfItem, migrationStanding, migrationStep } from "./migration-build.ts";
 import { resolveSchemaChangeInTx } from "./schema-resolve.ts";
 
 const PREFIX = { row: "r_", entity: "e_", source: "s_", item: "pi_", partition: "p_" } as const;
 const LENGTH = { row: 26, entity: 26, source: 16, item: 16, partition: 16 } as const;
+
+/**
+ * What the host is told of a confirmation's migration, for its log (08-schema-migration «失败与崩溃»:
+ * the detail is in the service log).
+ */
+export interface ResolveHooks {
+  /** The build right after the confirmation failed: what failed, IDs and the kind, no value. */
+  readonly onMigrationFailed?: (migration: string, detail: string) => void;
+}
 
 /** Resolves the pending item `params` names (a `ResolveParams` as the caller sent it). */
 export async function resolve(
   store: TenantStore,
   ctx: OpsContext,
   params: unknown,
+  hooks: ResolveHooks = {},
 ): Promise<ResolveReceipt> {
   // The reads so far are written first, in a transaction of their own (as for `write`).
   await flushReads(store, createOpsContext({ ...ctx, actor: "system", trigger: "flushReads" }));
@@ -95,9 +106,47 @@ export async function resolve(
         throw new WriteError(e.code, e.message, { ...e.detail, current: result });
       }
     });
-    return slot.effect !== undefined ? noteEffect(result, slot.effect) : result;
+    const done = await afterConfirmation(store, ctx, result, hooks);
+    return slot.effect !== undefined ? noteEffect(done, slot.effect) : done;
   } catch (e) {
     if (mismatchRead !== undefined) await keepRead(store, mismatchRead);
     throw e;
   }
+}
+
+/**
+ * A confirmation whose migration builds (it started one, or a step after it did not finish): its
+ * build and switch, in write transactions of their own right after (08-schema-migration «构建与切换
+ * （一个写事务）», «失败与崩溃»), the same request sent again included; and the receipt as the
+ * migration's row has it then (04-contract-types `ResolveReceipt.schema`: switched to the version,
+ * or the migration failed). Any other result is returned as it is.
+ */
+async function afterConfirmation(
+  store: TenantStore,
+  ctx: OpsContext,
+  result: ResolveReceipt,
+  hooks: ResolveHooks,
+): Promise<ResolveReceipt> {
+  if (
+    result.type !== "schema_change" ||
+    result.decision !== "confirm" ||
+    result.schema?.migration?.state !== "building"
+  )
+    return result;
+  const id = await store.read((tx) => migrationOfItem(tx, result.id));
+  if (id === undefined) return result;
+  const built = await migrationStep(store, { id, now: ctx.now });
+  if (built.outcome === "failed" && built.detail !== undefined)
+    hooks.onMigrationFailed?.(id, built.detail);
+  const step = await migrationStanding(store, id);
+  if (step.outcome === "switched") return { ...result, schema: { switched: true, sv: step.to } };
+  if (step.outcome === "failed")
+    return {
+      ...result,
+      schema: {
+        switched: false,
+        migration: { target_sv: step.to, state: "failed", item: result.id },
+      },
+    };
+  return result;
 }

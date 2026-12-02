@@ -317,6 +317,28 @@ describe("pending (06 §5.1)", () => {
     expect(text).not.toContain("undefined");
   });
 
+  it("a schema change's detail: the pause its migration would hold saveslot for, when it rebuilds a written table", () => {
+    const detail = (impact: Record<string, unknown>) =>
+      render(
+        pendingDetail(
+          {
+            ...AWAITING,
+            type: "schema_change",
+            draft: "d_70X6PV5TZ2VJ1N8J",
+            target_sv: 2,
+            changes: [],
+            impact,
+          } as never,
+          NOW,
+        ),
+        terminal,
+      ).split("\n");
+    expect(detail({ rows_affected: 0, derived_changed: [], estimated_seconds: 12 })).toContain(
+      "  confirming pauses saveslot for about 12 s while the tables are rebuilt (estimated on the data when the draft was submitted)",
+    );
+    expect(detail({ rows_affected: 0, derived_changed: [] }).join("\n")).not.toContain("pauses");
+  });
+
   it("a schema decision: the version switched to, the slot's new name, or not switched", () => {
     const schema = (s: Record<string, unknown>, decision = "confirm") =>
       render(
@@ -338,6 +360,16 @@ describe("pending (06 §5.1)", () => {
     expect(schema({ switched: false }, "reject").slice(1)).toEqual([
       "  not switched: the slot stays as it is",
     ]);
+    // A confirmation whose migration failed, or is still building (a crash left it).
+    expect(
+      schema({
+        switched: false,
+        migration: { target_sv: 3, state: "failed", item: "pi_8VEZWJ3J7BMKMXTV" },
+      }).slice(1),
+    ).toEqual(["  not switched: the migration to schema v3 failed; the slot stays as it is"]);
+    expect(
+      schema({ switched: false, migration: { target_sv: 3, state: "building" } }).slice(1),
+    ).toEqual(["  not switched yet: the migration to schema v3 is building"]);
     // A name not of a name's shape stays inside the boundary.
     expect(schema({ switched: true, sv: 3, slot: "x\u001b[2J" })).toContain(
       "  slot renamed to 「x\\x1b[2J」",

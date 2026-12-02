@@ -20,9 +20,10 @@
 //   renaming the slot is refused (`draft_outdated`, `name_taken`) when another slot took the name
 //   meanwhile. A draft whose version rebuilds a table written: its tightened constraints are counted
 //   again on the writes since (`draft_outdated`, `backfill_required`, positions in the draft as
-//   submitted), then the confirmation is refused (`not_in_this_version`): the migration it begins is
-//   not in this version yet. Tables never written get their new physical tables empty in the switch,
-//   with no migration. Nothing is logged when refused.
+//   submitted). Then the confirmation starts the migration: `schema.migration_started` in place of
+//   the switch, whose build and switch follow in a write transaction of their own
+//   (./migration-build.ts); the receipt gives how it ended, a repeat too. Tables never written get
+//   their new physical tables empty in the switch, with no migration. Nothing is logged when refused.
 //   Events: `item.resolved` (head; `confirmation` the hash of the draft's `compiled` block) → the
 //   request's `api_call` when it has a note → `schema.confirmed` (`by: resolve`) →
 //   `schema.switched` (nothing rebuilt) → an
@@ -74,6 +75,7 @@ import {
   WriteError,
   type WriteInput,
 } from "../write/index.ts";
+import { randomCrockford } from "./ids.ts";
 import { brokenBy } from "./schema-change.ts";
 import { draftPath, tightenedWithout } from "./schema-checks.ts";
 import { tablesToBuild, writtenTables } from "./schema-common.ts";
@@ -181,25 +183,70 @@ async function outdatedOnConfirm(
 
 /**
  * The open items the switch supersedes (01-objects «schema 切换»; 09 §4.5 «迁移结束», §6.6
- * `schema_switched`): those whose target changed incompatibly, by the rule a write at the earlier
- * version is refused by. This version switches to no incompatible change but a dropped table: the
- * items on a table the new version drops. By item ID.
+ * `schema_switched`): those on a field whose change in this switch a write at the earlier version
+ * is refused by (`compatible_with_old_writes: false`, 07 «原则»: a renaming or a unit of the same
+ * dimension is not one), and every item on a table the new version drops. A conflict or awaiting
+ * item is on the fields of its unit (`item.created`'s `target.unit`; a unit on existence is on no
+ * field); a flagged item, on the fields of the table's key groups. By item ID.
  */
-async function itemsSuperseded(
+export async function itemsSuperseded(
   tx: ReadTx,
   before: CompiledSchema,
   after: CompiledSchema,
+  changes: readonly {
+    readonly target: Readonly<Record<string, unknown>>;
+    readonly compatible_with_old_writes?: boolean;
+  }[] = [],
 ): Promise<string[]> {
-  const dropped = before.tables
+  const dropped: string[] = before.tables
     .filter((t) => !after.tables.some((x) => x.id === t.id))
     .map((t) => t.id);
-  if (dropped.length === 0) return [];
-  const r = await tx.query<{ id: string }>(
-    `SELECT id FROM pending_items WHERE state = 'open' AND slot_id = $1 AND target_table = ANY($2)
-     ORDER BY id`,
-    [before.slot, dropped] as never,
+  // The fields of each kept table that changed incompatibly.
+  const changed = new Map<string, Set<string>>();
+  for (const c of changes) {
+    const table = c.target["table"];
+    const field = c.target["field"];
+    if (c.compatible_with_old_writes !== false || typeof table !== "string") continue;
+    if (dropped.includes(table) || typeof field !== "string") continue;
+    const set = changed.get(table) ?? new Set<string>();
+    changed.set(table, set);
+    set.add(field);
+  }
+  const tables = [...dropped, ...changed.keys()];
+  if (tables.length === 0) return [];
+  const r = await tx.query<{ id: string; type: string; target_table: string }>(
+    `SELECT p.id, p.type, p.target_table FROM pending_items p
+     WHERE p.state = 'open' AND p.slot_id = $1 AND p.target_table = ANY($2)
+     ORDER BY p.id`,
+    [before.slot, tables] as never,
   );
-  return r.rows.map((x) => x.id);
+  // Each item's unit, from its item.created, read once for all of them.
+  const units = new Map<string, string[]>();
+  const ids = r.rows.filter((x) => x.type !== "flagged").map((x) => x.id);
+  if (ids.length > 0) {
+    const u = await tx.query<{ item: string; unit: string | null }>(
+      `SELECT c.body::jsonb ->> 'item' AS item, c.body::jsonb ->> 'unit' AS unit
+       FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+       WHERE e.type = 'item.created' AND e.slot = $1 AND c.body IS NOT NULL
+         AND c.body::jsonb ->> 'item' = ANY($2)`,
+      [before.slot, ids] as never,
+    );
+    for (const x of u.rows)
+      if (!units.has(x.item))
+        units.set(x.item, x.unit === null ? [] : (JSON.parse(x.unit) as string[]));
+  }
+  return r.rows
+    .filter((x) => {
+      if (dropped.includes(x.target_table)) return true;
+      const fields = changed.get(x.target_table) as Set<string>;
+      if (x.type === "flagged") {
+        const t = before.tables.find((y) => y.id === x.target_table);
+        const groups = t?.kind === "base" ? (t.duplicate_keys ?? []) : [];
+        return groups.some((g) => g.some((f) => fields.has(f)));
+      }
+      return (units.get(x.id) ?? []).some((f) => fields.has(f));
+    })
+    .map((x) => x.id);
 }
 
 /**
@@ -208,7 +255,7 @@ async function itemsSuperseded(
  * target. A declaration of several fields changes when one of them goes; a whole-row declaration
  * changes with its table. Already "changed" ones stay as they are.
  */
-async function premisesDropped(
+export async function premisesDropped(
   tx: ReadTx,
   before: CompiledSchema,
   after: CompiledSchema,
@@ -281,7 +328,8 @@ async function readSchemaResolution(
 ): Promise<ResolveReceipt> {
   const r = await tx.query<{ type: string; body: string | null }>(
     `SELECT e.type, c.body FROM events e LEFT JOIN content c ON c.seq = e.seq AND c.path = 'target'
-     WHERE e.op = $1 AND e.type IN ('item.resolved', 'schema.switched') ORDER BY e.seq`,
+     WHERE e.op = $1 AND e.type IN ('item.resolved', 'schema.switched', 'schema.migration_started')
+     ORDER BY e.seq`,
     [op],
   );
   const head = r.rows.find((x) => x.type === "item.resolved");
@@ -289,8 +337,22 @@ async function readSchemaResolution(
     throw new WriteError("internal", "the operation is not a decision", { reason: "inconsistent" });
   const t = JSON.parse(head.body) as { item: ItemId; decision: "confirm" | "reject" };
   const switched = r.rows.find((x) => x.type === "schema.switched");
-  const to =
+  // A confirmation that started a migration: the switch is the migration's, in a later operation;
+  // the receipt says how it stands now (switched, building or failed), a repeat included.
+  const started = r.rows.find((x) => x.type === "schema.migration_started");
+  let migrating: { readonly target_sv: number; readonly state: "building" | "failed" } | undefined;
+  let to =
     switched?.body == null ? undefined : (JSON.parse(switched.body) as { to_version: number });
+  if (to === undefined && started?.body != null) {
+    const m = JSON.parse(started.body) as { migration_id: string; to_version: number };
+    const st = (
+      await tx.query<{ state: string }>("SELECT state FROM migrations WHERE id = $1", [
+        m.migration_id,
+      ])
+    ).rows[0]?.state;
+    if (st === "switched") to = { to_version: m.to_version };
+    else migrating = { target_sv: m.to_version, state: st === "failed" ? "failed" : "building" };
+  }
   // A switch renaming the slot: its name in the version switched to, as compiled; never the slot's
   // name now, which a later rename changes (a repeat gives the original receipt).
   let renamed: string | undefined;
@@ -321,7 +383,9 @@ async function readSchemaResolution(
             sv: to.to_version,
             ...(renamed !== undefined ? { slot: renamed } : {}),
           }
-        : { switched: false },
+        : migrating !== undefined
+          ? { switched: false, migration: { ...migrating, item: t.item } }
+          : { switched: false },
     ...(replayed ? { replayed: true as const } : {}),
   };
   // Its effect for the call records (log/effect.ts), handed back explicitly: this decision's own
@@ -396,6 +460,9 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       reason: "inconsistent",
     });
   const confirm = req.decision === "confirm";
+  // A version rebuilding a written table: the confirmation starts its migration, and the build and
+  // switch follow in a write transaction of their own (./migration-build.ts).
+  let migration: string | undefined;
   if (confirm) {
     // Never reached: a newer draft supersedes this one before any switch (see the header).
     if (draft.baseVersion !== slot.sv)
@@ -405,8 +472,8 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     const outdated = await outdatedOnConfirm(tx, draft, slot);
     if (outdated !== undefined) throw outdated;
     // A version rebuilding tables: constraints it tightens without a `backfill` are counted again,
-    // since the earlier version took writes while the draft waited (07 «确认时重新判断»). Then the
-    // migration it begins is not applied yet: the confirmation is refused, nothing logged.
+    // since the earlier version took writes while the draft waited (07 «确认时重新判断»); the build
+    // counts them once more (./migration-build.ts). Then the confirmation starts its migration.
     // Only tables written are built from the log; one never written gets its new physical table
     // empty in the switch (08 «物理做法»), and the draft switches at once.
     const written = await writtenTables(
@@ -430,10 +497,7 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
             details: broken,
           },
         );
-      throw new WriteError("not_in_this_version", "a change rebuilding tables is not applied yet", {
-        reason: "not_implemented",
-        param: "id",
-      });
+      migration = `m_${randomCrockford(16)}`;
     }
   }
 
@@ -511,7 +575,27 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     } as never,
   };
   const after: NewEvent[] = [];
-  if (confirm) {
+  if (confirm && migration !== undefined) {
+    after.push(
+      {
+        type: "schema.confirmed",
+        slot: slot.slot,
+        blocks: { target: { draft_id: draft.id, target_version: draft.sv, by: "resolve" } },
+      },
+      {
+        type: "schema.migration_started",
+        slot: slot.slot,
+        blocks: {
+          target: {
+            migration_id: migration,
+            draft_id: draft.id,
+            from_version: slot.sv,
+            to_version: draft.sv,
+          },
+        },
+      },
+    );
+  } else if (confirm) {
     const switchedSeq = op + 1 + sources.length + 1;
     after.push(
       {

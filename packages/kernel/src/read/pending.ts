@@ -59,6 +59,7 @@ import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
 import { taskOf } from "./history.ts";
 import { type Piece, piecesOver, rowCellsAsOf, rowOf } from "./item-state.ts";
+import { rebuildEstimate } from "./migration-estimate.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import type { KeySpec } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
@@ -794,14 +795,15 @@ async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
 /**
  * A `schema_change` item's contents (04-contract-types §4.8 `SchemaChangeDetail`): its draft, the
  * version the draft compiles to, the changes by names, and the impact as estimated when the draft
- * was submitted. Usage is not computed in this version: no `consumers` (as the receipt). No
- * `migration`: nothing is migrated in this version.
+ * was submitted (with the pause its migration would hold the tenant for, `estimated_seconds`,
+ * ./migration-estimate.ts). Usage is not computed in this version: no `consumers` (as the receipt).
+ * `migration` once confirmed, while its migration builds or after it failed.
  */
 async function schemaChangeOf(tx: ReadTx, item: string) {
   // The item's draft, as its item.created names it; the draft's compiled definition and changes,
   // and the version it was written on, from the operation that submitted it (09 §4.5).
-  const r = await tx.query<{ type: string; path: string; body: string | null }>(
-    `SELECT e.type, c.path, c.body FROM events i
+  const r = await tx.query<{ type: string; path: string; body: string | null; op: unknown }>(
+    `SELECT e.type, c.path, c.body, i.op FROM events i
      JOIN content t ON t.seq = i.seq AND t.path = 'target'
      JOIN events e ON e.op = i.op AND e.type IN ('schema.draft_submitted', 'schema.compiled')
      JOIN content c ON c.seq = e.seq AND c.path IN ('target', 'compiled', 'changes')
@@ -827,11 +829,33 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
   const base = before.rows[0]?.body;
   if (base == null)
     throw new ReadError("internal", `no version ${submitted.base_version} of ${compiled.slot}`);
+  const earlier = JSON.parse(base) as CompiledSchema;
+  const seconds = await rebuildEstimate(tx, earlier, compiled, Number(r.rows[0]?.op));
+  // Its migration, once confirmed: building or failed (none once switched, nor for a draft that
+  // rebuilds nothing).
+  const m = (
+    await tx.query<{ state: string }>("SELECT state FROM migrations WHERE draft_id = $1", [
+      submitted.draft_id,
+    ])
+  ).rows[0]?.state;
   return {
     draft: submitted.draft_id,
     target_sv: compiled.sv,
-    changes: changesByName(changes, compiled, JSON.parse(base) as CompiledSchema),
-    impact: { rows_affected: 0, derived_changed: [] as never[] },
+    changes: changesByName(changes, compiled, earlier),
+    impact: {
+      rows_affected: 0,
+      derived_changed: [] as never[],
+      ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
+    },
+    ...(m === "started" || m === "failed"
+      ? {
+          migration: {
+            target_sv: compiled.sv,
+            state: m === "failed" ? ("failed" as const) : ("building" as const),
+            item: item as never,
+          },
+        }
+      : {}),
   };
 }
 

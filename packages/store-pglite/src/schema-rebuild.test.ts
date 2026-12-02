@@ -204,27 +204,78 @@ describe("a constraint tightened without a backfill (07 «收紧约束»)", () =
 
 describe("building and switching come later", () => {
   it(
-    "a draft that would apply at once and rebuilds a table: not_in_this_version, nothing logged",
+    "adding an optional field to a written table waits for confirmation, whatever the policy; confirmed, it is built and switched",
     async () => {
-      // Written, so the table is rebuilt from the log (one never written switches at once:
-      // ./schema-never-written.test.ts).
       await write(s.store, ctx(), {
         sv: 1,
         ops: [{ intent: "insert", table: "items", set: { kind: "a" } }],
       });
-      const before = await tail();
+      const d = await draft(
+        items(1, (f) => f.push({ name: "tip", type: "integer", description: "a tip" })),
+      );
+      // An automatic class by the default policy, but it rebuilds a written table: not `auto`.
+      expect(d).toMatchObject({ outcome: "pending" });
+      expect(d.changes.map((c: Any) => [c.change, c.auto])).toEqual([
+        ["add_optional_field", false],
+      ]);
       expect(
-        await answer(() =>
-          draft(items(1, (f) => f.push({ name: "tip", type: "integer", description: "a tip" }))),
-        ),
-      ).toEqual({ code: "not_in_this_version", reason: "not_implemented", param: "document" });
-      expect(await tail()).toBe(before);
+        await resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        }),
+      ).toMatchObject({ status: "resolved", schema: { switched: true, sv: 2 } });
     },
     T,
   );
 
   it(
-    "confirming a draft that rebuilds a table: not_in_this_version, nothing logged, the item open",
+    "on a written table, a field added and the description changed: only the field is not auto",
+    async () => {
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "items", set: { kind: "a" } }],
+      });
+      const d = await draft(
+        items(1, (f) => f.push({ name: "tip", type: "integer", description: "a tip" }), {
+          description: "things bought, by kind",
+        }),
+      );
+      expect(d).toMatchObject({ outcome: "pending" });
+      expect(
+        d.changes
+          .map((c: Any) => [c.change, c.auto])
+          .sort((a: Any, b: Any) => (a[0] < b[0] ? -1 : 1)),
+      ).toEqual([
+        ["add_optional_field", false],
+        ["change_description", true],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "adding an optional field to a table never written applies at once, as before",
+    async () => {
+      const d = await draft({
+        slot: "ledger",
+        base_version: 1,
+        timezone: "Asia/Shanghai",
+        tables: [
+          {
+            ...PLANS,
+            fields: [...PLANS.fields, { name: "tip", type: "integer", description: "a tip" }],
+          },
+        ],
+      });
+      expect(d).toMatchObject({ outcome: "applied", sv: 2 });
+      expect(d.changes.map((c: Any) => [c.change, c.auto])).toEqual([["add_optional_field", true]]);
+    },
+    T,
+  );
+
+  it(
+    "confirming a draft that rebuilds a table: the migration builds and switches at once",
     async () => {
       // Written, with a value the draft keeps: rebuilt from the log.
       await write(s.store, ctx(), {
@@ -233,28 +284,53 @@ describe("building and switching come later", () => {
       });
       const d = await draft(items(1, (f) => (f[1].values = ["a"])));
       expect(d).toMatchObject({ outcome: "pending" });
-      const before = await tail();
-      const decide = () =>
-        answer(() =>
-          resolve(s.store, ctx(), {
-            id: d.item.id,
-            decision: "confirm",
-            item_ver: d.item.item_ver,
-          }),
-        );
-      expect(await decide()).toEqual({
-        code: "not_in_this_version",
-        reason: "not_implemented",
-        param: "id",
+      expect(
+        await resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        }),
+      ).toMatchObject({ status: "resolved", schema: { switched: true, sv: 2 } });
+      const types = await s.store.read(async (tx) =>
+        (
+          await tx.query<{ type: string }>(
+            "SELECT type FROM events WHERE type LIKE 'schema.%' ORDER BY seq",
+          )
+        ).rows.map((x) => x.type),
+      );
+      expect(types.slice(-3)).toEqual([
+        "schema.confirmed",
+        "schema.migration_started",
+        "schema.switched",
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "confirming a draft whose tightened constraint a value written while it waits breaks: draft_outdated, nothing logged",
+    async () => {
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "items", set: { kind: "a" } }],
       });
-      expect(await tail()).toBe(before);
+      const d = await draft(items(1, (f) => (f[1].values = ["a"])));
+      expect(d).toMatchObject({ outcome: "pending" });
       // A value the draft takes away written while it waits: counted again on confirming.
       const w = await write(s.store, ctx(), {
         sv: 1,
         ops: [{ intent: "insert", table: "items", set: { kind: "b" } }],
       });
       const later = await tail();
-      expect(await decide()).toEqual({
+      expect(
+        await answer(() =>
+          resolve(s.store, ctx(), {
+            id: d.item.id,
+            decision: "confirm",
+            item_ver: d.item.item_ver,
+          }),
+        ),
+      ).toEqual({
         code: "draft_outdated",
         reason: "backfill_required",
         current_sv: 1,

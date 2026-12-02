@@ -110,8 +110,20 @@ export interface ResolveReceipt {
     readonly actor: Actor;
     readonly fields: readonly string[];
   }[];
-  /** A `schema_change` decision: whether the slot switched, and to which version. */
-  readonly schema?: { readonly switched: boolean; readonly sv?: number; readonly slot?: string };
+  /**
+   * A `schema_change` decision: whether the slot switched, and to which version; a confirmation
+   * whose migration failed has `migration` (04-contract-types `MigrationStatus`).
+   */
+  readonly schema?: {
+    readonly switched: boolean;
+    readonly sv?: number;
+    readonly slot?: string;
+    readonly migration?: {
+      readonly target_sv: number;
+      readonly state: "building" | "failed";
+      readonly item?: ItemId;
+    };
+  };
   readonly replayed?: true;
   readonly warnings?: readonly ResolveWarning[];
 }

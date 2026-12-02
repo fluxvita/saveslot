@@ -1,0 +1,1108 @@
+// A migration that rebuilds tables, built and switched in one write transaction
+// (03-data-model/08-schema-migration.md «物理做法»: «构建与切换（一个写事务）», «失败与崩溃»;
+// 09-event-format §5.5; the decision record `schema-migration-one-transaction.md`): after a crash
+// that left it started, on opening (`resumeMigrations`, what the host calls before the tenant
+// serves); a write with the earlier `sv` between the confirmation and the build, carried over; a
+// build that fails, recorded, the earlier version still current and no table left. Each checked
+// by replaying the log from empty. Fictional names.
+
+import {
+  createOpsContext,
+  createTenant,
+  migrationStep,
+  pending,
+  query,
+  reconcileLog,
+  resolve,
+  resumeMigrations,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"4".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+
+const RUNS = {
+  name: "runs",
+  kind: "base",
+  description: "one row per run",
+  time: { type: "none" },
+  fields: [
+    {
+      name: "distance",
+      type: "quantity",
+      required: true,
+      description: "how far",
+      unit: "km",
+      scale: 3,
+    },
+    { name: "note", type: "text", description: "how it went" },
+  ],
+};
+const BUDGET = {
+  name: "budget",
+  kind: "base",
+  description: "the monthly budget over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "amount", type: "decimal", required: true, description: "how much", scale: 2 },
+    { name: "note", type: "text", description: "why" },
+  ],
+};
+/** Version 2: the distance in metres. */
+const RUNS_M = { ...RUNS, fields: [{ ...RUNS.fields[0], unit: "m" }, RUNS.fields[1]] };
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let minute = 0;
+const now = () => `2026-11-10T08:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+let n = 0;
+const w = (op: Record<string, unknown>, sv = 1): Promise<Any> =>
+  write(s.store, ctx(), {
+    sv,
+    evidence: [{ kind: "user_message", text: `said ${++n}` }],
+    idempotency_key: `k-${n}`,
+    ops: [op],
+  });
+const runs = (): Promise<Any[]> =>
+  query(s.store, ctx(), { table: "runs" } as never).then((r: Any) => r.rows);
+const replaysTheSame = async () => {
+  await scratch.reset();
+  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+  expect(r.mismatches).toEqual([]);
+};
+const one = <R>(sql: string, params: unknown[] = []) =>
+  s.store.read(async (tx) => (await tx.query<Any>(sql, params as never)).rows as R[]);
+
+/** Version 2 (the distance in `unit`, metres unless given) drafted on version 1 and pending: its slot ID. */
+async function draftMetres(unit = "m"): Promise<string> {
+  const table = { ...RUNS_M, fields: [{ ...RUNS_M.fields[0], unit }, RUNS_M.fields[1]] };
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: 1, timezone: "UTC", tables: [table] },
+  });
+  const [x] = await one<{ slot_id: string }>(
+    "SELECT slot_id FROM schema_versions WHERE sv = 2 AND state = 'pending'",
+  );
+  return (x as { slot_id: string }).slot_id;
+}
+/** The confirmation that starts migration `id` to version 2, as a crash right after it leaves it. */
+const confirmOnly = (slot: string, id: string) =>
+  s.store.write((tx) =>
+    startMigrationForTests(tx, { slot, from: 1, to: 2, id, actor: USER, now: now() }),
+  );
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-schema-migrate-");
+  scratch = await openReusable("saveslot-schema-migrate-scratch-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [RUNS, BUDGET] },
+  });
+}, T);
+
+describe("a migration started and not over, taken up on opening", () => {
+  it(
+    "a crash after the confirmation, a write with the earlier sv before the build: built and switched on opening, the write converted",
+    async () => {
+      await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "5.123", unit: "km" } },
+      });
+      const slot = await draftMetres();
+      await confirmOnly(slot, `m_${"1".repeat(16)}`);
+      // Still at version 1: a write carrying it lands in the earlier version's table.
+      const late = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "2.5", unit: "km" } },
+      });
+      expect(late.ops[0].fields.distance.result).toBe("applied");
+      const r = await resumeMigrations(s.store, { now: now() });
+      expect(r.map((x: Any) => [x.outcome, x.to])).toEqual([["switched", 2]]);
+      expect(
+        (await runs())
+          .map((x: Any) => x.values.distance)
+          .sort((a: Any, b: Any) => Number(a.value) - Number(b.value)),
+      ).toEqual([
+        { value: "2500", unit: "m" },
+        { value: "5123", unit: "m" },
+      ]);
+      // Nothing left to take up.
+      expect(await resumeMigrations(s.store, { now: now() })).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a build that fails (a value past the new unit's digits, in centimetres): recorded, the earlier version current, no table left; not taken up again",
+    async () => {
+      await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "99999999999999.999", unit: "km" } },
+      });
+      const slot = await draftMetres("cm");
+      await confirmOnly(slot, `m_${"2".repeat(16)}`);
+      const r = await resumeMigrations(s.store, { now: now() });
+      expect(r.map((x: Any) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+      expect(
+        await one("SELECT sv, state FROM schema_versions WHERE slot_id = $1 ORDER BY sv", [slot]),
+      ).toEqual([
+        { sv: 1, state: "current" },
+        { sv: 2, state: "failed" },
+      ]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "failed" }]);
+      expect(await one("SELECT tablename FROM pg_tables WHERE tablename LIKE 't_t1_v2%'")).toEqual(
+        [],
+      );
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "99999999999999.999", unit: "km" },
+      ]);
+      expect(await resumeMigrations(s.store, { now: now() })).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+describe("confirmed through resolve: built and switched at once", () => {
+  it(
+    "items on a dropped field are superseded at the switch; one on a field converted to another unit of its dimension stays open",
+    async () => {
+      const r1 = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "5", unit: "km" }, note: "easy" },
+      });
+      const row = r1.ops[0].target.row as string;
+      const ver = r1.ops[0].ver as string;
+      // Two conflicts on the row: one on the note, one on the distance (writes from the same ver).
+      await w({ table: "runs", intent: "update", row, ver, set: { note: "hard" } });
+      const onNote = (
+        await w({ table: "runs", intent: "update", row, ver, set: { note: "tired" } })
+      ).pending?.[0]?.id as string;
+      await w({
+        table: "runs",
+        intent: "update",
+        row,
+        ver,
+        set: { distance: { value: "6", unit: "km" } },
+      });
+      const onDistance = (
+        await w({
+          table: "runs",
+          intent: "update",
+          row,
+          ver,
+          set: { distance: { value: "7", unit: "km" } },
+        })
+      ).pending?.[0]?.id as string;
+      expect([onNote, onDistance].every((x) => typeof x === "string")).toBe(true);
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [{ ...RUNS_M, fields: [RUNS_M.fields[0]], drop_fields: ["note"] }],
+        },
+      });
+      expect(d.outcome).toBe("pending");
+      const done: Any = await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: d.item.item_ver,
+      } as never);
+      expect(done.schema).toEqual({ switched: true, sv: 2 });
+      const state = async (id: string) => ((await pending(s.store, ctx(), { id })) as Any).status;
+      expect(await state(onNote)).toBe("superseded");
+      expect(await state(onDistance)).toBe("open");
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a candidate value that does not fit the new unit (a 16-digit km, 19 digits in m): the build fails, the earlier version current",
+    async () => {
+      const r1 = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "5", unit: "km" } },
+      });
+      const row = r1.ops[0].target.row as string;
+      const ver = r1.ops[0].ver as string;
+      // Two writes from the same ver: the second a candidate, never in a cell.
+      await w({
+        table: "runs",
+        intent: "update",
+        row,
+        ver,
+        set: { distance: { value: "6", unit: "km" } },
+      });
+      const c: Any = await w({
+        table: "runs",
+        intent: "update",
+        row,
+        ver,
+        set: { distance: { value: "1000000000000000", unit: "km" } },
+      });
+      expect(c.pending?.[0]?.id).toBeDefined();
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M, BUDGET] },
+      });
+      const told: [string, string][] = [];
+      const done: Any = await resolve(
+        s.store,
+        ctx(),
+        { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
+        { onMigrationFailed: (m, detail) => told.push([m, detail]) },
+      );
+      expect(done.schema).toEqual({
+        switched: false,
+        migration: { target_sv: 2, state: "failed", item: d.item.id },
+      });
+      // The host is told what failed: the table, row, field and kind, not the value.
+      expect(told).toHaveLength(1);
+      expect(told[0]?.[1]).toMatch(
+        new RegExp(`table t1, row ${row}: field f1 .*\\(out_of_range\\)`),
+      );
+      expect(told[0]?.[1]).not.toContain("1000000000000000");
+      expect(
+        await one(
+          "SELECT sv, state FROM schema_versions WHERE slot_id = (SELECT slot_id FROM schema_versions WHERE sv = 2) ORDER BY sv",
+        ),
+      ).toEqual([
+        { sv: 1, state: "current" },
+        { sv: 2, state: "failed" },
+      ]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "6", unit: "km" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a rejected candidate's value that does not fit, the build taken up on opening: failed, the detail names table, row, field and kind, not the value",
+    async () => {
+      const r1 = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "5", unit: "km" } },
+      });
+      const row = r1.ops[0].target.row as string;
+      const ver = r1.ops[0].ver as string;
+      await w({
+        table: "runs",
+        intent: "update",
+        row,
+        ver,
+        set: { distance: { value: "6", unit: "km" } },
+      });
+      const c: Any = await w({
+        table: "runs",
+        intent: "update",
+        row,
+        ver,
+        set: { distance: { value: "1234567890123456", unit: "km" } },
+      });
+      const item = c.pending?.[0];
+      // The candidate rejected: its item over, its value still in the log.
+      await resolve(s.store, ctx(), {
+        id: item.id,
+        decision: "keep_effective",
+        item_ver: item.item_ver,
+      } as never);
+      const slot = await draftMetres();
+      await confirmOnly(slot, `m_${"V".repeat(16)}`);
+      const r: Any[] = await resumeMigrations(s.store, { now: now() });
+      expect(r.map((x) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+      expect(r[0].detail).toMatch(
+        new RegExp(`table t1, row ${row}: field f1 .*\\(out_of_range\\)`),
+      );
+      expect(r[0].detail).toMatch(
+        new RegExp(`operation ${c.seq} \\(event \\d+, sources s_\\w+\\)`),
+      );
+      expect(r[0].detail).not.toContain("1234567890123456");
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "6", unit: "km" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "the confirmation sent again: the receipt gives how the migration ended, a switch or a failure",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
+      });
+      const confirm = () =>
+        resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+          idempotency_key: "confirm-1",
+        } as never) as Promise<Any>;
+      expect((await confirm()).schema).toEqual({ switched: true, sv: 2 });
+      const again = await confirm();
+      expect([again.replayed, again.schema]).toEqual([true, { switched: true, sv: 2 }]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a confirmation whose build meets a retried error: the call ends with it; sent again, the build runs once more, and a build not over reads building",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
+      });
+      // The store, with its third write transaction of a call (the confirmation, the build's count,
+      // the build)
+      // replaced: thrown with a retried SQLSTATE, or left undone as if still running elsewhere.
+      let writes = 0;
+      let builds = 0;
+      const second = (how: "oom" | "undone" | "run") =>
+        new Proxy(s.store, {
+          get(t, k) {
+            const v = Reflect.get(t, k, t);
+            if (k !== "write") return typeof v === "function" ? v.bind(t) : v;
+            return (fn: (tx: unknown) => Promise<unknown>) => {
+              if (++writes !== 3 || how === "run") return t.write(fn as never);
+              builds++;
+              if (how === "oom")
+                return Promise.reject(
+                  Object.assign(new Error("out of memory"), { sqlState: "53200" }),
+                );
+              return Promise.resolve({ outcome: "none" });
+            };
+          },
+        });
+      const confirm = (how: "oom" | "undone" | "run") => {
+        writes = 0;
+        return resolve(second(how), ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+          idempotency_key: "confirm-3",
+        } as never) as Promise<Any>;
+      };
+      // The confirmation is recorded; the build after it meets out of memory, and the call ends with it.
+      expect(await confirm("oom").catch((e: Any) => ({ sqlState: e.sqlState }))).toEqual({
+        sqlState: "53200",
+      });
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      // Sent again: replayed, and the build runs once more; not over, the receipt reads building.
+      const building: Any = await confirm("undone");
+      expect(builds).toBe(2);
+      expect([building.replayed, building.schema]).toEqual([
+        true,
+        { switched: false, migration: { target_sv: 2, state: "building", item: d.item.id } },
+      ]);
+      // Sent again once more, the build goes through: switched.
+      const done: Any = await confirm("run");
+      expect([done.replayed, done.schema]).toEqual([true, { switched: true, sv: 2 }]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a confirmation whose build fails: the receipt says the migration failed, and so does the same confirmation sent again",
+    async () => {
+      await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "99999999999999.999", unit: "km" } },
+      });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [{ ...RUNS_M, fields: [{ ...RUNS_M.fields[0], unit: "cm" }, RUNS_M.fields[1]] }],
+        },
+      });
+      const confirm = () =>
+        resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+          idempotency_key: "confirm-2",
+        } as never) as Promise<Any>;
+      const failed = {
+        switched: false,
+        migration: { target_sv: 2, state: "failed", item: d.item.id },
+      };
+      expect((await confirm()).schema).toEqual(failed);
+      expect((await confirm()).schema).toEqual(failed);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+/** Drafts `tables` on version 1 and confirms it; returns the confirmation's receipt. */
+async function confirmed(tables: unknown[]): Promise<Any> {
+  const d: Any = await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: 1, timezone: "UTC", tables },
+  });
+  expect(d.outcome).toBe("pending");
+  return resolve(s.store, ctx(), {
+    id: d.item.id,
+    decision: "confirm",
+    item_ver: d.item.item_ver,
+  } as never);
+}
+const budget = (): Promise<Any[]> =>
+  query(s.store, ctx(), { table: "budget", valid_during: ["2026-01-01", null] } as never).then(
+    (r: Any) => r.rows,
+  );
+
+describe("each kind of change on a written table, confirmed: the new table as worked out by hand, and replayed the same", () => {
+  /** Two runs: 5.123 km "easy", 10 km with no note. */
+  async function twoRuns() {
+    await w({
+      table: "runs",
+      intent: "insert",
+      set: { distance: { value: "5.123", unit: "km" }, note: "easy" },
+    });
+    await w({ table: "runs", intent: "insert", set: { distance: { value: "10", unit: "km" } } });
+  }
+  const runRows = async () =>
+    (await runs())
+      .map((x: Any) => x.values)
+      .sort((a: Any, b: Any) => Number(a.distance.value) - Number(b.distance.value));
+
+  it(
+    "an optional field added: every row has it empty",
+    async () => {
+      await twoRuns();
+      const r = await confirmed([
+        {
+          ...RUNS,
+          fields: [...RUNS.fields, { name: "shoe", type: "text", description: "which shoe" }],
+        },
+      ]);
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect(await runRows()).toEqual([
+        { distance: { value: "5.123", unit: "km" }, note: "easy", shoe: null },
+        { distance: { value: "10", unit: "km" }, note: null, shoe: null },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a required field added with a constant: every row filled",
+    async () => {
+      await twoRuns();
+      const r = await confirmed([
+        {
+          ...RUNS,
+          fields: [
+            ...RUNS.fields,
+            {
+              name: "who",
+              type: "text",
+              required: true,
+              description: "whose",
+              backfill: { const: "me" },
+            },
+          ],
+        },
+      ]);
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect((await runRows()).map((x: Any) => x.who)).toEqual(["me", "me"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a field dropped: gone from every row",
+    async () => {
+      await twoRuns();
+      const r = await confirmed([{ ...RUNS, fields: [RUNS.fields[0]], drop_fields: ["note"] }]);
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect(await runRows()).toEqual([
+        { distance: { value: "5.123", unit: "km" } },
+        { distance: { value: "10", unit: "km" } },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a unit changed within its dimension: every value converted",
+    async () => {
+      await twoRuns();
+      const r = await confirmed([RUNS_M]);
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect((await runRows()).map((x: Any) => x.distance)).toEqual([
+        { value: "5123", unit: "m" },
+        { value: "10000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a precision cut: every value rounded",
+    async () => {
+      await twoRuns();
+      const r = await confirmed([
+        { ...RUNS, fields: [{ ...RUNS.fields[0], scale: 1 }, RUNS.fields[1]] },
+      ]);
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect((await runRows()).map((x: Any) => x.distance)).toEqual([
+        { value: "5.1", unit: "km" },
+        { value: "10", unit: "km" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a state table's constraint tightened with a constant: the stretch breaking it filled, the rest kept",
+    async () => {
+      const b = await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "100" },
+      });
+      await w({
+        table: "budget",
+        intent: "update",
+        entity: b.ops[0].target.entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-01",
+        set: { amount: "90.5" },
+      });
+      const r = await confirmed([
+        {
+          ...BUDGET,
+          fields: [{ ...BUDGET.fields[0], min: 95, backfill: { const: "95" } }, BUDGET.fields[1]],
+        },
+      ]);
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect((await budget()).map((x: Any) => [x.valid_from, x.valid_to, x.values.amount])).toEqual(
+        [
+          ["2026-10-01", "2026-11-01", "100"],
+          ["2026-11-01", null, "95"],
+        ],
+      );
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "two migrations in turn, each confirmed: metres, then whole metres",
+    async () => {
+      await twoRuns();
+      expect((await confirmed([RUNS_M])).schema).toEqual({ switched: true, sv: 2 });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 2,
+          timezone: "UTC",
+          tables: [{ ...RUNS_M, fields: [{ ...RUNS_M.fields[0], scale: 0 }, RUNS_M.fields[1]] }],
+        },
+      });
+      const r: Any = await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: d.item.item_ver,
+      } as never);
+      expect(r.schema).toEqual({ switched: true, sv: 3 });
+      expect((await runRows()).map((x: Any) => x.distance)).toEqual([
+        { value: "5123", unit: "m" },
+        { value: "10000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a build that fails: recorded in a write transaction of its own, the earlier version current", () => {
+  const startMetres = async (id: string) => {
+    await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+    const slot = await draftMetres();
+    await confirmOnly(slot, id);
+    return slot;
+  };
+  const leftAsItWas = async (slot: string) => {
+    expect(
+      await one("SELECT sv, state FROM schema_versions WHERE slot_id = $1 ORDER BY sv", [slot]),
+    ).toEqual([
+      { sv: 1, state: "current" },
+      { sv: 2, state: "failed" },
+    ]);
+    expect(await one("SELECT tablename FROM pg_tables WHERE tablename LIKE 't_t1_v2%'")).toEqual(
+      [],
+    );
+    expect((await runs()).map((x: Any) => x.values.distance)).toEqual([{ value: "5", unit: "km" }]);
+    expect(await resumeMigrations(s.store, { now: now() })).toEqual([]);
+    // The tenant still takes writes, at the earlier version.
+    const w2: Any = await w({
+      table: "runs",
+      intent: "insert",
+      set: { distance: { value: "6", unit: "km" } },
+    });
+    expect(w2.ops[0].fields.distance.result).toBe("applied");
+  };
+
+  for (const point of ["versions", "positions", "trial", "switch"] as const)
+    it(
+      `a statement of the build failing (division by zero) at ${point}: build_failed`,
+      async () => {
+        const slot = await startMetres(`m_${"5".repeat(15)}${point.length}`);
+        const r = await resumeMigrations(s.store, {
+          now: now(),
+          testing: { at: (p) => (p === point ? "SELECT 1/0" : undefined) },
+        });
+        expect(r.map((x: Any) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+        await leftAsItWas(slot);
+        await replaysTheSame();
+      },
+      T,
+    );
+  it(
+    "a rebuilt table that does not match its check (tampered): verify_failed",
+    async () => {
+      const slot = await startMetres(`m_${"6".repeat(16)}`);
+      const r = await resumeMigrations(s.store, {
+        now: now(),
+        testing: {
+          checks: (c) =>
+            Object.fromEntries(
+              Object.entries(c).map(([k, v]) => [k, { ...(v as Any), rows: (v as Any).rows + 1 }]),
+            ),
+        },
+      });
+      expect(r.map((x: Any) => [x.outcome, x.reason])).toEqual([["failed", "verify_failed"]]);
+      await leftAsItWas(slot);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "an error that is not the build failing (a statement timeout): deferred, the migration still started, taken up later",
+    async () => {
+      await startMetres(`m_${"7".repeat(16)}`);
+      const timeout = "DO $$ BEGIN RAISE EXCEPTION 'timed out' USING ERRCODE = '57014'; END $$";
+      const r = await resumeMigrations(s.store, {
+        now: now(),
+        testing: { at: (p) => (p === "positions" ? timeout : undefined) },
+      });
+      expect(r.map((x: Any) => [x.outcome, x.sqlState])).toEqual([["deferred", "57014"]]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      // The tenant serves on its earlier version meanwhile.
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5", unit: "km" },
+      ]);
+      const later = await resumeMigrations(s.store, { now: now() });
+      expect(later.map((x: Any) => x.outcome)).toEqual(["switched"]);
+      // Counted once before; cleared with the switch.
+      expect(await one("SELECT task FROM task_cursors")).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a retried error that keeps coming back (out of memory): deferred twice, the third time the build fails",
+    async () => {
+      const slot = await startMetres(`m_${"8".repeat(16)}`);
+      const oom = "DO $$ BEGIN RAISE EXCEPTION 'out of memory' USING ERRCODE = '53200'; END $$";
+      const attempt = () =>
+        resumeMigrations(s.store, {
+          now: now(),
+          testing: { at: (p) => (p === "trial" ? oom : undefined) },
+        });
+      expect((await attempt()).map((x: Any) => [x.outcome, x.sqlState])).toEqual([
+        ["deferred", "53200"],
+      ]);
+      expect((await attempt()).map((x: Any) => [x.outcome, x.sqlState])).toEqual([
+        ["deferred", "53200"],
+      ]);
+      expect((await attempt()).map((x: Any) => [x.outcome, x.reason])).toEqual([
+        ["failed", "build_failed"],
+      ]);
+      expect(await one("SELECT task FROM task_cursors")).toEqual([]);
+      await leftAsItWas(slot);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "the store's own error carrying the server's SQLSTATE (connection_lost, 57P01), three times: not counted, the migration still started",
+    async () => {
+      await startMetres(`m_${"9".repeat(16)}`);
+      // The build's write transaction (each step's second, after the count) ends as the server
+      // shuts down; the count is given back.
+      const failingOver = () => {
+        let writes = 0;
+        return new Proxy(s.store, {
+          get(t, k) {
+            const v = Reflect.get(t, k, t);
+            if (k !== "write") return typeof v === "function" ? v.bind(t) : v;
+            return (fn: (tx: unknown) => Promise<unknown>) =>
+              ++writes === 2
+                ? Promise.reject(
+                    Object.assign(
+                      new Error("terminating connection due to administrator command"),
+                      {
+                        code: "connection_lost",
+                        sqlState: "57P01",
+                      },
+                    ),
+                  )
+                : t.write(fn as never);
+          },
+        });
+      };
+      for (let i = 0; i < 3; i++)
+        expect(
+          (await resumeMigrations(failingOver(), { now: now() })).map((x: Any) => [
+            x.outcome,
+            x.sqlState,
+          ]),
+        ).toEqual([["deferred", "57P01"]]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      expect(await one("SELECT task FROM task_cursors")).toEqual([]);
+      expect((await resumeMigrations(s.store, { now: now() })).map((x: Any) => x.outcome)).toEqual([
+        "switched",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a build the process does not come back from, three times: counted each time; the fourth opening records the failure and serves",
+    async () => {
+      const slot = await startMetres(`m_${"C".repeat(16)}`);
+      // A crash in the build: the count is written, and nothing after it lands.
+      const crashing = () => {
+        let writes = 0;
+        return new Proxy(s.store, {
+          get(t, k) {
+            const v = Reflect.get(t, k, t);
+            if (k !== "write") return typeof v === "function" ? v.bind(t) : v;
+            return (fn: (tx: unknown) => Promise<unknown>) =>
+              ++writes === 1
+                ? t.write(fn as never)
+                : Promise.reject(Object.assign(new Error("gone"), { code: "connection_lost" }));
+          },
+        });
+      };
+      for (let i = 1; i <= 3; i++) {
+        await resumeMigrations(crashing(), { now: now() });
+        expect(await one("SELECT cursor FROM task_cursors")).toEqual([{ cursor: String(i) }]);
+      }
+      // The fourth opening builds no more: the failure, the count cleared, the tenant serving.
+      expect(
+        (await resumeMigrations(s.store, { now: now() })).map((x: Any) => [x.outcome, x.reason]),
+      ).toEqual([["failed", "build_failed"]]);
+      expect(await one("SELECT task FROM task_cursors")).toEqual([]);
+      await leftAsItWas(slot);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a build that ends with the service stopping: retried, and its count kept",
+    async () => {
+      await startMetres(`m_${"S".repeat(16)}`);
+      // The build's write transaction (each step's second, after the count) ends as the service stops.
+      const stopping = () => {
+        let writes = 0;
+        return new Proxy(s.store, {
+          get(t, k) {
+            const v = Reflect.get(t, k, t);
+            if (k !== "write") return typeof v === "function" ? v.bind(t) : v;
+            return (fn: (tx: unknown) => Promise<unknown>) =>
+              ++writes === 2
+                ? Promise.reject(Object.assign(new Error("stopping"), { code: "stopping" }))
+                : t.write(fn as never);
+          },
+        });
+      };
+      expect(
+        (await resumeMigrations(stopping(), { now: now() })).map((x: Any) => x.outcome),
+      ).toEqual(["deferred"]);
+      expect(await one("SELECT cursor FROM task_cursors")).toEqual([{ cursor: "1" }]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+    },
+    T,
+  );
+});
+
+describe("two slots' migrations started together", () => {
+  it(
+    "each step builds the migration it is given, in either order",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const a = await draftMetres();
+      // A second slot with a table of its own, written.
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "work",
+          base_version: null,
+          timezone: "UTC",
+          tables: [{ ...RUNS, name: "laps", description: "laps" }],
+        },
+      });
+      await w({ table: "laps", intent: "insert", set: { distance: { value: "2", unit: "km" } } });
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "work",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [{ ...RUNS_M, name: "laps", description: "laps" }],
+        },
+      });
+      const [b] = await one<{ slot_id: string }>(
+        "SELECT slot_id FROM schema_versions WHERE sv = 2 AND state = 'pending' AND slot_id <> $1",
+        [a],
+      );
+      const idA = `m_${"A".repeat(16)}`;
+      const idB = `m_${"B".repeat(16)}`;
+      await confirmOnly(a, idA);
+      await confirmOnly((b as { slot_id: string }).slot_id, idB);
+      // B first, then A: each one its own.
+      expect(await migrationStep(s.store, { id: idB, now: now() })).toMatchObject({
+        outcome: "switched",
+        migration: idB,
+        to: 2,
+      });
+      expect(await one("SELECT id, state FROM migrations ORDER BY id")).toEqual([
+        { id: idA, state: "started" },
+        { id: idB, state: "switched" },
+      ]);
+      expect(await migrationStep(s.store, { id: idA, now: now() })).toMatchObject({
+        outcome: "switched",
+        migration: idA,
+      });
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a confirmation whose build did not run", () => {
+  it(
+    "the confirmation sent again builds and switches it",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const slot = await draftMetres();
+      // The confirmation logged, its build not run (a crash between the two).
+      await confirmOnly(slot, `m_${"9".repeat(16)}`);
+      const item = (
+        await one<{ id: string }>("SELECT id FROM pending_items WHERE type = 'schema_change'")
+      )[0] as { id: string };
+      const d: Any = await pending(s.store, ctx(), { id: item.id });
+      expect(d.migration).toEqual({ target_sv: 2, state: "building", item: item.id });
+      const again: Any = await resolve(s.store, ctx(), {
+        id: item.id,
+        decision: "confirm",
+        item_ver: d.item_ver,
+      } as never);
+      expect(again.schema).toEqual({ switched: true, sv: 2 });
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a write sent while a migration builds", () => {
+  it(
+    "queues behind the build and lands after the switch, in the new version's table",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const slot = await draftMetres();
+      await confirmOnly(slot, `m_${"Q".repeat(16)}`);
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let paused = () => {};
+      const reached = new Promise<void>((r) => {
+        paused = r;
+      });
+      const building = resumeMigrations(s.store, {
+        now: now(),
+        testing: {
+          pause: async (p) => {
+            if (p !== "trial") return;
+            paused();
+            await gate;
+          },
+        },
+      });
+      await reached;
+      // Sent while the build holds the tenant's writer: it waits.
+      let landed = false;
+      const late = w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "2", unit: "km" } },
+      }).then((r: Any) => {
+        landed = true;
+        return r;
+      });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(landed).toBe(false);
+      release();
+      expect((await building).map((x: Any) => x.outcome)).toEqual(["switched"]);
+      const r: Any = await late;
+      const [sw] = await one<{ seq: unknown }>(
+        "SELECT seq FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+      );
+      expect(Number(r.seq)).toBeGreaterThan(Number((sw as { seq: unknown }).seq));
+      expect(
+        (await runs())
+          .map((x: Any) => x.values.distance)
+          .sort((a: Any, b: Any) => Number(a.value) - Number(b.value)),
+      ).toEqual([
+        { value: "2000", unit: "m" },
+        { value: "5000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a constraint tightened without a backfill, broken by a write between the confirmation and the build", () => {
+  it(
+    "the build counts the positions again and fails (build_failed), the earlier version current",
+    async () => {
+      await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-09-01",
+        set: { amount: "100" },
+      });
+      // Version 2: the amount at least 95, no backfill; nothing breaks it at the draft.
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [
+            RUNS,
+            { ...BUDGET, fields: [{ ...BUDGET.fields[0], min: 95 }, BUDGET.fields[1]] },
+          ],
+        },
+      });
+      expect(d.outcome).toBe("pending");
+      const [v] = await one<{ slot_id: string }>(
+        "SELECT slot_id FROM schema_versions WHERE sv = 2 AND state = 'pending'",
+      );
+      await confirmOnly((v as { slot_id: string }).slot_id, `m_${"T".repeat(16)}`);
+      // Written at the earlier version before the build: valid there, breaks the new bound.
+      await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "10" },
+      });
+      const r = await resumeMigrations(s.store, { now: now() });
+      expect(r.map((x: Any) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+      expect(await one("SELECT sv, state FROM schema_versions ORDER BY sv")).toEqual([
+        { sv: 1, state: "current" },
+        { sv: 2, state: "failed" },
+      ]);
+      expect((await budget()).map((x: Any) => x.values.amount).sort()).toEqual(["10", "100"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a table compiled as never written, written between the confirmation and the build", () => {
+  it(
+    "the build finds it written and fails (build_failed), the earlier version current",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      // One draft: the runs in metres (written, rebuilt), and the budget's note dropped (never
+      // written: compiled as such, nothing to lose).
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [
+            RUNS_M,
+            {
+              ...BUDGET,
+              fields: [BUDGET.fields[0]],
+              drop_fields: ["note"],
+            },
+          ],
+        },
+      });
+      expect(d.outcome).toBe("pending");
+      expect(d.changes.some((c: Any) => c.as_never_written === true)).toBe(true);
+      const [v] = await one<{ slot_id: string }>(
+        "SELECT slot_id FROM schema_versions WHERE sv = 2 AND state = 'pending'",
+      );
+      await confirmOnly((v as { slot_id: string }).slot_id, `m_${"N".repeat(16)}`);
+      // Written at the earlier version before the build.
+      await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "12.5", note: "kept" },
+      });
+      const r = await resumeMigrations(s.store, { now: now() });
+      expect(r.map((x: Any) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "failed" }]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5", unit: "km" },
+      ]);
+      expect((await budget()).map((x: Any) => [x.values.amount, x.values.note])).toEqual([
+        ["12.5", "kept"],
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});

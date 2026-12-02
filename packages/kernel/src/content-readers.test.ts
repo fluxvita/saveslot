@@ -223,7 +223,14 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { compiledOf: 1, receiptOf: 1, draftChangeInTx: 2 },
     },
     "ops/schema-common.ts": { why: META, readers: { numbering: 1 } },
-    "ops/schema-resolve.ts": { why: META, readers: { draftOf: 5, readSchemaResolution: 3 } },
+    "ops/migration-build.ts": {
+      why: META,
+      readers: { versionOf: 2, standing: 1, migrationOfItem: 1 },
+    },
+    "ops/schema-resolve.ts": {
+      why: META,
+      readers: { draftOf: 5, readSchemaResolution: 3, itemsSuperseded: 1 },
+    },
     "ops/schema.ts": { why: META, readers: { replay: 1, schemaDraft: 1 } },
     "ops/slots.ts": { why: META, readers: { assertEmpty: 1, removed: 1 } },
     "pending/closing.ts": { why: META, readers: { closingOf: 1, noteOf: 2 } },

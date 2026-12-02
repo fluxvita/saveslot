@@ -244,6 +244,12 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     out.push(
       t`  impact (an estimate made when the draft was submitted): ${untrusted(JSON.stringify(x["impact"] ?? {}))}`,
     );
+    // A migration's pause (08 «构建与切换（一个写事务）»): reads and writes of the tenant wait for it.
+    const seconds = obj(x["impact"])["estimated_seconds"];
+    if (typeof seconds === "number")
+      out.push(
+        t`  confirming pauses saveslot for about ${num(seconds)} s while the tables are rebuilt (estimated on the data when the draft was submitted)`,
+      );
   }
   if (type === "deletion") {
     const totals = obj(x["totals"]);
@@ -384,7 +390,15 @@ export function resolveResult(r: ResolveResult): Line[] {
     if (sc["switched"] === true) {
       out.push(t`  switched to schema v${count(sc["sv"])}`);
       if (sc["slot"] !== undefined) out.push(t`  slot renamed to ${name(String(sc["slot"]))}`);
-    } else out.push(t`  not switched: the slot stays as it is`);
+    } else if (obj(sc["migration"])["state"] === "failed")
+      out.push(
+        t`  not switched: the migration to schema v${count(obj(sc["migration"])["target_sv"])} failed; the slot stays as it is`,
+      );
+    else if (obj(sc["migration"])["state"] === "building")
+      out.push(
+        t`  not switched yet: the migration to schema v${count(obj(sc["migration"])["target_sv"])} is building`,
+      );
+    else out.push(t`  not switched: the slot stays as it is`);
   }
   return [...out, ...warningsAndNotices(r)];
 }

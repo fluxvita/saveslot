@@ -371,6 +371,11 @@ export function planSchema(
       ];
     }
     // §5.5: build the version's new physical tables, point the slot at it.
+    case "schema.migration_failed": {
+      // The migration failed: the earlier version stays current (09 §5.5).
+      const t = block("target");
+      return [{ kind: "migration_fail", id: t["migration_id"] as string, slot: slot as string }];
+    }
     case "schema.switched": {
       const t = block("target");
       if ("from_version" in t) return planSwitchFrom(seq, op, slot, t, present, input);

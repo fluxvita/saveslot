@@ -362,7 +362,12 @@ export async function runOperation(o: {
           return noted(await write(store, ctx, params));
         case "resolve":
           await checkDecisionScope({ store, call: o.call });
-          return noted(await resolve(store, ctx, params));
+          return noted(
+            await resolve(store, ctx, params, {
+              onMigrationFailed: (migration, detail) =>
+                o.warn("migration_failed", { migration, detail }),
+            }),
+          );
         case "schema_draft":
           return noted(await schemaDraft(store, ctx, params));
         case "reads.list":

@@ -46,9 +46,12 @@ export function world() {
   };
   let ids = 0;
   const storeOf = new WeakMap<object, Conn>();
-  // What the pool's opening reads: a log of one event.
+  // What the pool's opening reads: a log of one event, and no migration left started.
   const tx = {
-    query: async () => ({ rows: [{ seq: 1, header_hash: "h", at: "2026-11-20T10:00:00.000Z" }] }),
+    query: async (sql: string) =>
+      /\bFROM migrations\b/.test(sql)
+        ? { rows: [] }
+        : { rows: [{ seq: 1, header_hash: "h", at: "2026-11-20T10:00:00.000Z" }] },
   };
   /** The database the directory names for a tenant, when not its own ID. */
   const databases = new Map<string, string>();
