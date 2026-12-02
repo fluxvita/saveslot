@@ -1489,6 +1489,67 @@ describe.runIf(TEST_BACKEND === "postgres")("a code taken while its login signs 
   );
 });
 
+// The sweep against a voiding on a second connection, the voiding held between marking its grant
+// and deleting the grant's credentials (02-architecture §12 «锁的次序»): the sweep locks the grants
+// it is to delete before their credentials, the order a voiding keeps, so the two do not deadlock.
+// PGlite has one connection to a database.
+describe.runIf(TEST_BACKEND === "postgres")("the sweep while a grant is voided", () => {
+  it(
+    "waits for the voiding and then deletes the grant: no deadlock",
+    async () => {
+      const day = SESSION_GRANT_KEPT_SECONDS;
+      const grant = "g-swept-under-a-voiding";
+      await store().putGrant({
+        id: grant,
+        kind: "session",
+        principal: USER,
+        tenant: TENANT,
+        clientId: "saveslot-cli",
+        resource: EXT,
+        createdAt: NOW,
+        login: "L-swept-under-a-voiding",
+      });
+      // Expired more than a day before the sweep: the sweep deletes it, and then the grant.
+      await cp().putCredential({
+        hash: "9".repeat(64),
+        kind: "session",
+        principal: USER,
+        tenant: TENANT,
+        expiresAt: later(1),
+        grant,
+      });
+      const second = await secondConnection(join(root, "control"));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let marked!: () => void;
+      const there = new Promise<void>((resolve) => {
+        marked = resolve;
+      });
+      try {
+        const voiding = second.write(async (tx) => {
+          await tx.query("UPDATE oauth_grants SET voided_at = $2 WHERE id = $1", [grant, NOW]);
+          marked();
+          await held;
+          await tx.query("DELETE FROM credentials WHERE grant_id = $1", [grant]);
+        });
+        await there;
+        const sweeping = store().sweep(later(day * 3));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        release();
+        const [v, s] = await Promise.allSettled([voiding, sweeping]);
+        expect([v.status, s.status]).toEqual(["fulfilled", "fulfilled"]);
+        expect(await store().grant(grant)).toBeUndefined();
+      } finally {
+        release();
+        await second.close();
+      }
+    },
+    T,
+  );
+});
+
 // A credential of a grant written while a second connection voids that grant, the voiding's
 // transaction held open (02-architecture «写凭证时核授权»): the write waits for it and then sees the
 // grant void, so no credential outlives its grant. PGlite has one connection to a database.

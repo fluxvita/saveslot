@@ -1015,7 +1015,27 @@ export class OAuthStore {
    * issued without a grant and a connection's grants are never touched.
    */
   async sweep(now: string): Promise<number> {
+    const credentialsBefore = new Date(
+      Date.parse(now) - EXPIRED_CREDENTIAL_KEPT_SECONDS * 1000,
+    ).toISOString();
+    const grantsBefore = new Date(
+      Date.parse(now) - SESSION_GRANT_KEPT_SECONDS * 1000,
+    ).toISOString();
     return this.#db.write(async (tx) => {
+      // The grants this sweep is to delete, locked before any of their credentials and refresh
+      // tokens is: the order a voiding keeps (the grant, then what it issued), so a sweep and a
+      // voiding of the same grant wait for each other in turn rather than deadlock
+      // (02-architecture «锁的次序»).
+      await tx.query(
+        `SELECT g.id FROM oauth_grants g
+           WHERE g.kind = 'session' AND g.created_at <= $1
+             AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.grant_id = g.id
+               AND (c.expires_at IS NULL OR c.expires_at > $2))
+             AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id
+               AND t.expires_at > $3)
+           ORDER BY g.id FOR UPDATE`,
+        [grantsBefore, credentialsBefore, now],
+      );
       let n = 0;
       for (const table of [
         "oauth_codes",
@@ -1036,7 +1056,7 @@ export class OAuthStore {
              WHERE grant_id IS NOT NULL AND expires_at IS NOT NULL AND expires_at <= $1
              RETURNING 1)
            SELECT count(*)::int AS n FROM gone`,
-        [new Date(Date.parse(now) - EXPIRED_CREDENTIAL_KEPT_SECONDS * 1000).toISOString()],
+        [credentialsBefore],
       );
       n += Number(r.rows[0]?.n ?? 0);
       // Nothing is issued from such a grant again: a refresh needs its refresh token, and a code or
@@ -1048,7 +1068,7 @@ export class OAuthStore {
                AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id)
              RETURNING 1)
            SELECT count(*)::int AS n FROM gone`,
-        [new Date(Date.parse(now) - SESSION_GRANT_KEPT_SECONDS * 1000).toISOString()],
+        [grantsBefore],
       );
       n += Number(g.rows[0]?.n ?? 0);
       return n;
