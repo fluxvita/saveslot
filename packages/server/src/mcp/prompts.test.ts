@@ -154,9 +154,11 @@ describe("instructions: the text of each kind of credential (golden)", () => {
       }
     }
     for (const set of ["readOnly", "readSchema"] as const) {
-      const text = instructionsFor(tools(set), TWO, { scoped: false });
-      expect(text).not.toContain("Revoke only");
-      expect(text).not.toContain("bulk delete");
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools(set), TWO, { scoped });
+        expect(text).not.toContain("Revoke only");
+        expect(text).not.toContain("bulk delete");
+      }
     }
   });
 
