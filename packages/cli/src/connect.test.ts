@@ -1454,6 +1454,29 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     ]);
   });
 
+  it("a class the command line does not know in the policy as it is: kept, and shown as it is", async () => {
+    // A server of a later version may list a class this command line does not know: the set after
+    // the change starts from the policy as it is, all of it, so the change does not take it out.
+    serve([...ALL, "rename_used"]);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--deny", "description"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      [
+        "/v1/slots/home/policy",
+        { auto_apply: [...ALL.filter((c) => c !== "description"), "rename_used"] },
+      ],
+    ]);
+    // Only the class that changes has a line on the confirmation screen.
+    expect((asked[0] ?? "").split("\n").filter((l) => l.includes("rename_used"))).toEqual([]);
+    // --allow and --deny still take only the classes it knows.
+    const unknown = await cli(["policy", "set", "home", "--deny", "rename_used", "--yes"]);
+    expect(unknown.code).toBe(2);
+  });
+
   it("a slot of no such name or ID: refused (4)", async () => {
     serve(ALL);
     const r = await cli(["policy", "set", "work", "--deny", "description", "--yes"]);
