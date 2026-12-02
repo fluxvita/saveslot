@@ -99,7 +99,7 @@ const WARNINGS = {
   pending_deletion_on_target: (w) =>
     t`${opPrefix(w)}the target has a deletion that can still be undone (${idOf(w["item"])}): saveslot pending show ${idOf(w["item"])}`,
   clock_behind_log: (w) =>
-    t`this computer's clock is ${behindBy(w["behind_seconds"])} behind the log's end; the time recorded is the log's end. Check the system clock`,
+    t`the service's clock is ${behindBy(w["behind_seconds"])} behind the log's end; the time recorded is the log's end`,
   premise_ver_fallback: (w) =>
     t`${opPrefix(w)}premise ${count(w["premise"])} has no ver; ${idOf(w["ver"])} was used, ${originOf(w)}`,
   premise_already_changed: (w) =>

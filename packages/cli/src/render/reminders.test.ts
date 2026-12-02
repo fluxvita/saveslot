@@ -172,7 +172,9 @@ describe("warnings and notices (06 §6.1)", () => {
     expect(text(WARNINGS.unit_converted)).toBe(
       `${TEXTS.warning}: op 0: distance converted to the field's unit: 5 mi → 8.04672 km`,
     );
-    expect(text(WARNINGS.clock_behind_log)).toContain("clock is 10 min behind the log's end");
+    expect(text(WARNINGS.clock_behind_log)).toBe(
+      `${TEXTS.warning}: the service's clock is 10 min behind the log's end; the time recorded is the log's end`,
+    );
     expect(text(WARNINGS.sv_fallback)).toContain(
       "schema v3 was used, the one the receipt of #41 gave",
     );
