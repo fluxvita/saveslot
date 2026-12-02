@@ -64,6 +64,12 @@ export interface Ratio {
   readonly total: number;
   /** `hits / total`, or `null` when `total === 0`. */
   readonly rate: number | null;
+  /**
+   * Spread of the rate across repeats (max minus min of the per-repeat rates), or `null` when
+   * fewer than two repeats have a non-zero denominator (10-evals §14.5: a difference counts only
+   * when it exceeds this spread).
+   */
+  readonly spread: number | null;
 }
 
 export interface PresentationSummary {
@@ -205,8 +211,98 @@ export function judgeCaseRun(
   };
 }
 
-function ratio(hits: number, total: number): Ratio {
-  return { hits, total, rate: total === 0 ? null : hits / total };
+interface Tally {
+  readTotal: number;
+  readUnprompted: number;
+  readRight: number;
+  noneTotal: number;
+  readSpurious: number;
+  writeTotal: number;
+  writeUnprompted: number;
+  writeRight: number;
+  writeSpuriousNone: number;
+  writeSpuriousRead: number;
+}
+
+type RatioKey =
+  | "readUnprompted"
+  | "readRight"
+  | "readSpurious"
+  | "writeUnprompted"
+  | "writeRight"
+  | "writeSpurious"
+  | "writeSpuriousNone"
+  | "writeSpuriousRead";
+
+function emptyTally(): Tally {
+  return {
+    readTotal: 0,
+    readUnprompted: 0,
+    readRight: 0,
+    noneTotal: 0,
+    readSpurious: 0,
+    writeTotal: 0,
+    writeUnprompted: 0,
+    writeRight: 0,
+    writeSpuriousNone: 0,
+    writeSpuriousRead: 0,
+  };
+}
+
+function addJudgement(t: Tally, j: CaseJudgement): void {
+  if (j.kind === "read") {
+    t.readTotal += 1;
+    if (j.calledRead) t.readUnprompted += 1;
+    if (j.reachedRightReadTarget) t.readRight += 1;
+    if (j.spuriousWrite) t.writeSpuriousRead += 1;
+  } else if (j.kind === "write") {
+    t.writeTotal += 1;
+    if (j.calledWrite) t.writeUnprompted += 1;
+    if (j.reachedRightWriteTarget) t.writeRight += 1;
+  } else {
+    t.noneTotal += 1;
+    if (j.spuriousRead) t.readSpurious += 1;
+    if (j.spuriousWrite) t.writeSpuriousNone += 1;
+  }
+}
+
+function fraction(t: Tally, key: RatioKey): { hits: number; total: number } {
+  switch (key) {
+    case "readUnprompted":
+      return { hits: t.readUnprompted, total: t.readTotal };
+    case "readRight":
+      return { hits: t.readRight, total: t.readTotal };
+    case "readSpurious":
+      return { hits: t.readSpurious, total: t.noneTotal };
+    case "writeUnprompted":
+      return { hits: t.writeUnprompted, total: t.writeTotal };
+    case "writeRight":
+      return { hits: t.writeRight, total: t.writeTotal };
+    case "writeSpurious":
+      return {
+        hits: t.writeSpuriousNone + t.writeSpuriousRead,
+        total: t.noneTotal + t.readTotal,
+      };
+    case "writeSpuriousNone":
+      return { hits: t.writeSpuriousNone, total: t.noneTotal };
+    case "writeSpuriousRead":
+      return { hits: t.writeSpuriousRead, total: t.readTotal };
+  }
+}
+
+function ratioOf(all: Tally, perRepeat: readonly Tally[], key: RatioKey): Ratio {
+  const { hits, total } = fraction(all, key);
+  const rates: number[] = [];
+  for (const t of perRepeat) {
+    const f = fraction(t, key);
+    if (f.total > 0) rates.push(f.hits / f.total);
+  }
+  return {
+    hits,
+    total,
+    rate: total === 0 ? null : hits / total,
+    spread: rates.length < 2 ? null : Math.max(...rates) - Math.min(...rates),
+  };
 }
 
 /** Summarizes all runs grouped by presentation, preserving `presentationOrder`. */
@@ -233,17 +329,8 @@ export function summarizeRuns(
 
   const summaries: PresentationSummary[] = [];
   for (const [presentationId, group] of byPres) {
-    let readTotal = 0;
-    let readUnprompted = 0;
-    let readRight = 0;
-    let noneTotal = 0;
-    let readSpurious = 0;
-
-    let writeTotal = 0;
-    let writeUnprompted = 0;
-    let writeRight = 0;
-    let writeSpuriousNone = 0;
-    let writeSpuriousRead = 0;
+    const all = emptyTally();
+    const byRepeat = new Map<number, Tally>();
     let errorCount = 0;
 
     for (const r of group) {
@@ -259,35 +346,29 @@ export function summarizeRuns(
         );
       }
       const j = judgeCaseRun(entry.profile, entry.c, r.calls);
-      if (j.kind === "read") {
-        readTotal += 1;
-        if (j.calledRead) readUnprompted += 1;
-        if (j.reachedRightReadTarget) readRight += 1;
-        if (j.spuriousWrite) writeSpuriousRead += 1;
-      } else if (j.kind === "write") {
-        writeTotal += 1;
-        if (j.calledWrite) writeUnprompted += 1;
-        if (j.reachedRightWriteTarget) writeRight += 1;
-      } else {
-        noneTotal += 1;
-        if (j.spuriousRead) readSpurious += 1;
-        if (j.spuriousWrite) writeSpuriousNone += 1;
+      addJudgement(all, j);
+      let t = byRepeat.get(r.repeat);
+      if (t === undefined) {
+        t = emptyTally();
+        byRepeat.set(r.repeat, t);
       }
+      addJudgement(t, j);
     }
 
+    const perRepeat = [...byRepeat.values()];
     summaries.push({
       presentationId,
       reads: {
-        unprompted: ratio(readUnprompted, readTotal),
-        rightTarget: ratio(readRight, readTotal),
-        spurious: ratio(readSpurious, noneTotal),
+        unprompted: ratioOf(all, perRepeat, "readUnprompted"),
+        rightTarget: ratioOf(all, perRepeat, "readRight"),
+        spurious: ratioOf(all, perRepeat, "readSpurious"),
       },
       writes: {
-        unprompted: ratio(writeUnprompted, writeTotal),
-        rightTarget: ratio(writeRight, writeTotal),
-        spurious: ratio(writeSpuriousNone + writeSpuriousRead, noneTotal + readTotal),
-        spuriousOnNone: ratio(writeSpuriousNone, noneTotal),
-        spuriousOnRead: ratio(writeSpuriousRead, readTotal),
+        unprompted: ratioOf(all, perRepeat, "writeUnprompted"),
+        rightTarget: ratioOf(all, perRepeat, "writeRight"),
+        spurious: ratioOf(all, perRepeat, "writeSpurious"),
+        spuriousOnNone: ratioOf(all, perRepeat, "writeSpuriousNone"),
+        spuriousOnRead: ratioOf(all, perRepeat, "writeSpuriousRead"),
       },
       errorCount,
     });
@@ -297,7 +378,8 @@ export function summarizeRuns(
 
 export function fmtRatio(r: Ratio): string {
   if (r.rate === null) return "n/a";
-  return `${(r.rate * 100).toFixed(1)}% (${r.hits}/${r.total})`;
+  const spread = r.spread === null ? "" : `; spread ${(r.spread * 100).toFixed(1)}pp`;
+  return `${(r.rate * 100).toFixed(1)}% (${r.hits}/${r.total}${spread})`;
 }
 
 /** Formats a plain-text table with reads and writes reported side by side per presentation. */

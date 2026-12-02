@@ -424,6 +424,56 @@ describe("metrics and grading", () => {
     expect(table).toContain("Write:unprompted");
     expect(table).toContain("Errors");
     expect(table).toContain("1");
+    // Only one repeat has a usable run, so no spread is reported.
+    expect(s.reads.unprompted.spread).toBeNull();
+    expect(table).not.toContain("spread");
+  });
+
+  it("reports each rate's spread across repeats", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const readCases = profile.cases.filter((c) => c.kind === "read").slice(0, 2);
+    expect(readCases).toHaveLength(2);
+    const catalogCall: RecordedToolCall = {
+      tool: "saveslot_catalog",
+      arguments: {},
+      isError: false,
+      text: "{}",
+    };
+    // Repeat 1: both read cases call a read tool; repeat 2: one of them does; repeat 3: none
+    // does (the third run errored and is left out of both the rate and the spread).
+    const run = (caseIdx: number, repeat: number, called: boolean, error?: string) => ({
+      profileId: profile.id,
+      caseId: must(readCases[caseIdx], "read case").id,
+      kind: "read" as const,
+      presentationId: "p1",
+      repeat,
+      calls: called ? [catalogCall] : [],
+      reply: "",
+      durationMs: 1,
+      ...(error !== undefined ? { error } : {}),
+    });
+    const summaries = summarizeRuns(
+      [profile],
+      [
+        run(0, 1, true),
+        run(1, 1, true),
+        run(0, 2, true),
+        run(1, 2, false),
+        run(0, 3, false, "HTTP 429"),
+      ],
+      ["p1"],
+    );
+    const s = must(summaries[0], "summary[0]");
+    expect(s.reads.unprompted.hits).toBe(3);
+    expect(s.reads.unprompted.total).toBe(4);
+    expect(s.reads.unprompted.spread).toBeCloseTo(0.5);
+    // No `none` runs: the spurious-read rate and its spread are both absent.
+    expect(s.reads.spurious.rate).toBeNull();
+    expect(s.reads.spurious.spread).toBeNull();
+    expect(formatSummaryTable(summaries)).toContain("75.0% (3/4; spread 50.0pp)");
   });
 });
 
