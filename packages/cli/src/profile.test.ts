@@ -144,7 +144,10 @@ async function deadOrigin(): Promise<string> {
   return at;
 }
 
-async function cli(argv: string[], o: { env?: Record<string, string>; json?: boolean } = {}) {
+async function cli(
+  argv: string[],
+  o: { env?: Record<string, string>; json?: boolean; tty?: boolean } = {},
+) {
   let out = "";
   let err = "";
   const code = await run(
@@ -159,7 +162,8 @@ async function cli(argv: string[], o: { env?: Record<string, string>; json?: boo
         err += s;
       },
       stdoutIsTTY: false,
-      stderrIsTTY: false,
+      stderrIsTTY: o.tty === true,
+      stdinIsTTY: o.tty === true,
       entry,
     },
   );
@@ -403,6 +407,84 @@ describe("connect --profile", () => {
       server: origin,
       url: `${origin}/mcp`,
     });
+  });
+
+  it("connect --profile --apply interactively runs login_command and reports authorized in --json", async () => {
+    const bin = mkdtempSync(join(root, "claude-login-"));
+    const ranLog = join(bin, "calls.log");
+    writeFileSync(
+      join(bin, "claude"),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "${ranLog}"
+if [ "$2" = login ]; then
+  echo "open https://auth.example/verify"
+  [ -n "$FAIL_LOGIN" ] && exit 1
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const ok = await cli(["connect", "claude-code", "--profile", "lab", "--apply"], {
+      env: { PATH: bin },
+      json: true,
+      tty: true,
+    });
+    expect(ok.code).toBe(0);
+    expect(JSON.parse(ok.out)).toMatchObject({
+      host: "claude-code",
+      applied: true,
+      authorized: true,
+      login_command: ["claude", "mcp", "login", "saveslot"],
+    });
+    // Under --json, child stdout is forwarded to stderr so stdout stays valid JSON.
+    expect(ok.err).toContain("open https://auth.example/verify");
+    expect(readFileSync(ranLog, "utf8")).toContain("mcp login saveslot");
+
+    const failed = await cli(["connect", "claude-code", "--profile", "lab", "--apply"], {
+      env: { PATH: bin, FAIL_LOGIN: "1" },
+      json: true,
+      tty: true,
+    });
+    expect(failed.code).toBe(0);
+    expect(JSON.parse(failed.out)).toMatchObject({
+      host: "claude-code",
+      applied: true,
+      authorized: false,
+    });
+
+    const nonInteractive = await cli(["connect", "claude-code", "--profile", "lab", "--apply"], {
+      env: { PATH: bin },
+      json: true,
+      tty: false,
+    });
+    expect(nonInteractive.code).toBe(0);
+    expect(JSON.parse(nonInteractive.out)).not.toHaveProperty("authorized");
+  });
+
+  it("opencode: prints remote add and auth commands, --apply is refused (2)", async () => {
+    const r = await cli(["connect", "opencode", "--profile", "lab"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.remoteSignsIn);
+    expect(r.out).toContain(`  opencode mcp add saveslot --url ${origin}/mcp --global\n`);
+    expect(r.out).toContain(TEXTS.remoteLoginStep);
+    expect(r.out).toContain("  opencode mcp auth saveslot\n");
+    expect(r.out).toContain(TEXTS.opencodeReplaces);
+    expect(r.out).not.toContain(TEXTS.opencodeFileMode);
+
+    const asJson = await cli(["connect", "opencode", "--profile", "lab"], { json: true });
+    expect(asJson.code).toBe(0);
+    expect(JSON.parse(asJson.out)).toEqual({
+      host: "opencode",
+      server: origin,
+      url: `${origin}/mcp`,
+      command: ["opencode", "mcp", "add", "saveslot", "--url", `${origin}/mcp`, "--global"],
+      login_command: ["opencode", "mcp", "auth", "saveslot"],
+    });
+
+    const applied = await cli(["connect", "opencode", "--profile", "lab", "--apply"]);
+    expect(applied.code).toBe(2);
+    expect(applied.err).toContain(TEXTS.applyNotHere);
+    expect(seen).toEqual([]);
   });
 
   it("cursor: it signs in itself, the entry holds the address only; a static token if the server turned registration off (06 §3.2)", async () => {

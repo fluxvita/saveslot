@@ -435,7 +435,7 @@ export const TEXTS = {
   nameMissing: s('give the connection instance a name: --name "<device> · <host>"'),
   slotsBad: s("--slots takes slot names, comma separated: --slots health,ledger"),
   applyNotHere: s(
-    "--apply runs a host's add command: claude-code, codex, antigravity and opencode have one; for vscode, run the command connect prints yourself; for the others, paste what it prints",
+    "--apply runs a host's add command: claude-code, codex and antigravity have one; for vscode and opencode, run the command connect prints yourself; for the others, paste what it prints",
   ),
   scopeBad: s("--scope takes scope names, comma separated: +schema, -write, or read,write,schema"),
   scopeMixed: s(
@@ -489,6 +489,15 @@ export const TEXTS = {
   vscodeFileMode: s(
     'note: it writes the token into VS Code\'s user mcp.json, which other users of this computer can read. Make the file yours only afterwards: chmod 600 "$HOME/Library/Application Support/Code/User/mcp.json" on macOS, chmod 600 ~/.config/Code/User/mcp.json on Linux.',
   ),
+  opencodeReplaces: s(
+    "note: opencode mcp add replaces an entry named saveslot in OpenCode without asking.",
+  ),
+  opencodeFileMode: s(
+    "note: OpenCode writes the token into ~/.config/opencode/opencode.json (0644) and logs the command arguments to ~/.local/share/opencode/log/opencode.log (0644), which other users of this computer can read. Make both files yours only afterwards (chmod 600).",
+  ),
+  antigravityFileMode: s(
+    "note: agy mcp add writes the token into ~/.gemini/config/mcp_config.json (0644), which other users of this computer can read. Make the file yours only afterwards: chmod 600 ~/.gemini/config/mcp_config.json.",
+  ),
   pasteHttp: s("Send the token as Authorization: Bearer <token> on the socket:"),
   pasteGeneric: s("An MCP client's server entry:"),
   socketWord: s("socket"),
@@ -535,7 +544,7 @@ export const TEXTS = {
   doneSignedIn: s("signed in"),
   setupServerAfter: (profile: string) =>
     s(
-      `Each host asks you to authorize it on first use. To run saveslot's other commands with this server: saveslot profile use ${profile}`,
+      `Any host not yet authorized will ask you to authorize it on first use. To run saveslot's other commands with this server: saveslot profile use ${profile}`,
     ),
   profileArgs: s("give the profile: saveslot profile use <profile>"),
   profileListArgs: s("profile list takes no arguments"),

@@ -79,6 +79,8 @@ export function hostSetup(
       [words(TEXTS.pasteCommand)],
       t`  ${shellLine(command)}`,
       ...(host === "vscode" ? vscodeNotes(true) : []),
+      ...(host === "opencode" ? opencodeNotes(true) : []),
+      ...(host === "antigravity" ? [[words(TEXTS.antigravityFileMode)]] : []),
     ];
   if (host === "http") {
     return [
@@ -105,6 +107,15 @@ const vscodeNotes = (token: boolean): Line[] => [
 ];
 
 /**
+ * Under OpenCode's command (06 §3.2): same-name overwrite, and when the token is in it, the 0644
+ * config and CLI log file written by OpenCode 2.4.1.
+ */
+const opencodeNotes = (token: boolean): Line[] => [
+  [words(TEXTS.opencodeReplaces)],
+  ...(token ? [[words(TEXTS.opencodeFileMode)]] : []),
+];
+
+/**
  * What a host connecting to a server is given (06 §3.2 «服务器模式»): its add command, an entry to
  * paste, or the address for its own screen; no token in any of them: the host signs in itself.
  * Cursor signs in by dynamic registration, which a server may turn off: it is also told how to
@@ -124,6 +135,7 @@ export function remoteSetup(host: Host, url: string, profile: string): Line[] {
       t`  ${shellLine(command)}`,
       ...(login !== undefined ? [[words(TEXTS.remoteLoginStep)], t`  ${shellLine(login)}`] : []),
       ...(host === "vscode" ? vscodeNotes(false) : []),
+      ...(host === "opencode" ? opencodeNotes(false) : []),
     ];
   const pasted = remotePasted(host, url);
   if (pasted !== undefined) {
