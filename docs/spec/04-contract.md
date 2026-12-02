@@ -455,7 +455,7 @@ For the structure of parameters and results and a JSON example of each operation
 
 ### `history`
 
-Four modes, with parameters distinguished by mode (written as `oneOf` in JSON Schema); a mismatch between mode and parameters reports `invalid_argument` (`mode_mismatch`), and `example` gives a complete example of that mode.
+Four modes, with parameters distinguished by mode (for how MCP's `inputSchema` writes them, see section 2 of 05-surfaces.md); a mismatch between mode and parameters reports `invalid_argument` (`mode_mismatch`), and `example` gives a complete example of that mode.
 
 | `mode` | What it answers |
 |---|---|

@@ -278,6 +278,53 @@ describe("MCP's own", () => {
     await c.close();
   });
 
+  it("history: a mode without its own parameter, or with another mode's, is refused by the server (05 §2)", async () => {
+    // The input schema no longer says which mode takes which (#315): the operation does.
+    const http = httpDriver(() => s.home);
+    expect(
+      await http(s.session, "write", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-20" } }],
+      }),
+    ).toMatchObject({ result: { status: "saved" } });
+    const read = (await http(s.session, "query", { table: "ledger.expenses", limit: 1 })) as {
+      result: { rows: { row: string }[] };
+    };
+    // A row that is there: the target is found first, then the mode's parameters are looked at.
+    const r = read.result.rows[0]?.row;
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const cases: [Record<string, unknown>, Record<string, unknown>][] = [
+      [
+        { mode: "as_of", table: "ledger.expenses", row: r },
+        { reason: "missing", param: "as_of" },
+      ],
+      [
+        { mode: "changes", table: "ledger.expenses" },
+        { reason: "missing", param: "since" },
+      ],
+      [
+        { mode: "timeline", table: "ledger.expenses", row: r, since: 1 },
+        { reason: "mode_mismatch", param: "since" },
+      ],
+      [
+        { mode: "changes", table: "ledger.expenses", since: 1, as_of: 1 },
+        { reason: "mode_mismatch", param: "as_of" },
+      ],
+    ];
+    for (const [args, error] of cases) {
+      const res = await c.callTool({ name: "saveslot_history", arguments: args });
+      expect(res.isError).toBe(true);
+      const text = textOnly(res);
+      expect(text).toContain("invalid_argument");
+      expect(text).toContain(String(error["param"]));
+      expect({ args, r: s.obs.last() }).toMatchObject({
+        args,
+        r: { error: { code: "invalid_argument", ...error } },
+      });
+    }
+    await c.close();
+  });
+
   it("every tool's examples are taken as they stand", async () => {
     // The examples name rows and items that need not exist: not found is fine; any other refusal
     // (of the arguments, of the values, of this version) is not.
