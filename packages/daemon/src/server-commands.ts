@@ -24,17 +24,22 @@
 
 import { parseArgs } from "node:util";
 import {
-  ControlPlaneError,
+  type ControlUpgradeEvent,
   CursorKeys,
+  checkTableFormats,
   creatingBusy,
   HandleKeyFileError,
   initControlPlane,
   initOAuthTables,
+  inOrder,
   LocalAccountsError,
   listLocalUsers,
   NAME_SHAPE,
   PASSWORD_MAX,
   PASSWORD_MIN,
+  TableFormatError,
+  tableFormats,
+  upgradeTables,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { daemonVersion } from "./main.ts";
@@ -63,6 +68,7 @@ import {
 import { KnownAppsRefused } from "./server-known-apps.ts";
 import { releaseServerLock, takeServerLock } from "./server-lock.ts";
 import { restoreTarget, type ServerRestoreIO, serverRestore } from "./server-restore-command.ts";
+import { sayFormatRefused } from "./server-table-formats.ts";
 import {
   accountRefused,
   addUser,
@@ -328,31 +334,39 @@ async function initWith(
     return 7;
   }
   try {
-    // The control database of an older format is upgraded only with no server running: the
-    // server lock taken alone, for the upgrade only (06-cli §4.1 `server init`).
+    // A group of the control database's tables of an older format is upgraded only with no server
+    // running: the server lock taken alone, for the upgrade only; without it, nothing is changed
+    // (02-architecture §8; 06-cli §4.1 `server init`). Every group made is upgraded, then the
+    // groups not made yet are made, of this version's format.
     const alone = await takeServerLock(db);
-    let upgraded: { from: number; to: number } | undefined;
+    const formats = tableFormats(io.tableFormats);
+    const upgraded: Extract<ControlUpgradeEvent, { event: "control_upgraded" }>[] = [];
     try {
-      await initControlPlane(db, {
-        upgrade: alone,
-        onEvent: (e) => {
-          if (e.event === "control_upgraded") upgraded = { from: e.from, to: e.to };
-        },
-      });
-      await initOAuthTables(db);
-      await initIdentityTables(db, external);
+      if (alone) {
+        await upgradeTables(db, inOrder(formats), {
+          onEvent: (e) => {
+            if (e.event === "control_upgraded") upgraded.push(e);
+          },
+        });
+      } else await checkTableFormats(db, inOrder(formats));
+      await initControlPlane(db, { format: formats.control });
+      await initOAuthTables(db, { format: formats.oauth });
+      await initIdentityTables(db, external, formats);
     } catch (e) {
-      if (!(e instanceof ControlPlaneError) && !(e instanceof IdentityTablesRefused)) throw e;
-      if (e instanceof ControlPlaneError && e.code === "control_format_old") {
-        io.err(TEXTS.server.controlUpgradeNeedsAlone);
-      } else if (e instanceof ControlPlaneError && e.code === "control_upgrade_failed") {
-        io.err(TEXTS.server.controlUpgradeFailed(e.step ?? "", e.sqlState));
-      } else io.err(TEXTS.server.controlFormat);
+      if (e instanceof TableFormatError) {
+        if (e.code.endsWith("_format_old")) {
+          io.err(TEXTS.server.controlUpgradeNeedsAlone(e.tables));
+          return 5;
+        }
+        return sayFormatRefused(e, io);
+      }
+      if (!(e instanceof IdentityTablesRefused)) throw e;
+      io.err(TEXTS.server.startRefused(e.set, e.reason));
       return 5;
     } finally {
       if (alone) await releaseServerLock(db);
     }
-    if (upgraded !== undefined) io.out(TEXTS.server.controlUpgraded(upgraded.from, upgraded.to));
+    for (const u of upgraded) io.out(TEXTS.server.controlUpgraded(u.tables, u.from, u.to));
     io.out(made ? TEXTS.server.keyFileMade : TEXTS.server.keyFileKept);
     io.out(TEXTS.server.controlReady);
     if (external !== undefined) return 0;
@@ -456,7 +470,7 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
       return 7;
     }
     if (e instanceof ControlUpgradeNeedsAlone) {
-      io.err(TEXTS.server.controlUpgradeNeedsAlone);
+      io.err(TEXTS.server.controlUpgradeNeedsAlone(e.tables));
       return 5;
     }
     if (e instanceof CellUnreachable) {
@@ -468,7 +482,7 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
       return 5;
     }
     if (e instanceof ControlUpgradeFailed) {
-      io.err(TEXTS.server.controlUpgradeFailed(e.step, e.sqlState));
+      io.err(TEXTS.server.controlUpgradeFailed(e.tables, e.step, e.sqlState));
       return 5;
     }
     if (e instanceof ServerConfigRefused) {

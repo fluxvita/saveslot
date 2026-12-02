@@ -8,6 +8,11 @@ import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
+import {
+  ACCOUNTS_FORMAT,
+  OAUTH_FORMAT,
+  type TableFormatOverrides,
+} from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_KEY } from "../../service/src/external-assertion.fixture.ts";
@@ -203,7 +208,9 @@ describe("saveslot server init: a control database of an older format (06-cli §
       await asFormat1(db.store);
       const r = await server(["init"], { env: env(keyFile), openControl: db.open });
       expect(r).toMatchObject({ code: 0, err: "" });
-      expect(r.out).toContain("Upgraded the control database from format 1 to 2");
+      expect(r.out).toContain(
+        "Upgraded the control database's control plane tables from format 1 to 2",
+      );
       expect(await formatOf(db.store)).toBe("2");
       const again = await server(["init"], { env: env(keyFile), openControl: db.open });
       expect(again.code).toBe(0);
@@ -244,6 +251,106 @@ describe("saveslot server init: a control database of an older format (06-cli §
           tx.query("SELECT pg_try_advisory_lock($1)", [SERVER_LOCK.toString()]),
         );
         expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      } finally {
+        await holder.close();
+      }
+    },
+    T,
+  );
+});
+
+// The control database's four groups of tables (02-architecture §8 «控制面库的升级»; 06-cli §4.1):
+// no group but the control plane's has an earlier format in this version, so each case puts a
+// made-up next format and its step in place of a group's own.
+describe("saveslot server: the control database's groups of tables, an older or unknown format", () => {
+  const meta = async (store: TenantStore, key: string) =>
+    (
+      await store.read((tx) =>
+        tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = $1", [key]),
+      )
+    ).rows[0]?.value;
+  const nextOAuth: TableFormatOverrides = {
+    oauth: {
+      current: OAUTH_FORMAT + 1,
+      steps: [{ from: OAUTH_FORMAT, run: "CREATE TABLE oauth_extra (id text PRIMARY KEY)" }],
+    },
+  };
+  const nextAccounts: TableFormatOverrides = {
+    accounts: {
+      current: ACCOUNTS_FORMAT + 1,
+      steps: [{ from: ACCOUNTS_FORMAT, run: "CREATE TABLE accounts_extra (id text PRIMARY KEY)" }],
+    },
+  };
+
+  it(
+    "server init, with no server running: every group made is upgraded, and said so; one of a format it does not know: 5, nothing changed",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      const r = await server(["init"], { ...io, tableFormats: nextOAuth });
+      expect(r).toMatchObject({ code: 0, err: "" });
+      expect(r.out).toContain(
+        `Upgraded the control database's authorization server tables from format ${OAUTH_FORMAT} to ${OAUTH_FORMAT + 1}`,
+      );
+      expect(await meta(db.store, "oauth_format")).toBe(String(OAUTH_FORMAT + 1));
+      // The local accounts of a format no version knows: refused before the older OAuth tables
+      // are touched.
+      await db.store.write(async (tx) => {
+        await tx.query("UPDATE control_meta SET value = '9' WHERE key = 'accounts_format'");
+        await tx.query("UPDATE control_meta SET value = $1 WHERE key = 'oauth_format'", [
+          String(OAUTH_FORMAT),
+        ]);
+      });
+      const refused = await server(["init"], { ...io, tableFormats: nextOAuth });
+      expect(refused.code).toBe(5);
+      expect(refused.err).toContain(TEXTS.server.startRefused("accounts", "format"));
+      expect(await meta(db.store, "oauth_format")).toBe(String(OAUTH_FORMAT));
+      expect(await meta(db.store, "accounts_format")).toBe("9");
+    },
+    T,
+  );
+
+  it(
+    "server user and server restore: a group of an older format is 5, named, and not upgraded",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      for (const argv of [
+        ["user", "list"],
+        ["restore", "--tenant", "tn_99999999999999999999999999"],
+      ]) {
+        const r = await server(argv, { ...io, tableFormats: nextAccounts });
+        expect(r.code).toBe(5);
+        expect(r.err).toContain(TEXTS.server.controlTablesOld("accounts"));
+        expect(await meta(db.store, "accounts_format")).toBe(String(ACCOUNTS_FORMAT));
+      }
+      // Of this version's format, the same command goes on.
+      expect((await server(["user", "list"], io)).code).toBe(0);
+    },
+    T,
+  );
+
+  // PGlite has one connection to a database: a server holding the lock exists on PostgreSQL only.
+  it.runIf(TEST_BACKEND === "postgres")(
+    "server init while a server holds the lock: a group of an older format is 5, named, nothing changed",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      const holder = await secondConnection(db.dir);
+      try {
+        await holder.write((tx) =>
+          tx.query("SELECT pg_try_advisory_lock($1)", [SERVER_LOCK.toString()]),
+        );
+        const r = await server(["init"], { ...io, tableFormats: nextOAuth });
+        expect(r.code).toBe(5);
+        expect(r.err).toContain(TEXTS.server.controlUpgradeNeedsAlone("oauth"));
+        expect(await meta(db.store, "oauth_format")).toBe(String(OAUTH_FORMAT));
       } finally {
         await holder.close();
       }
@@ -331,7 +438,7 @@ describe("saveslot server init: the identity provider's tables", () => {
 describe("saveslot server start: refused with the lock had only shared", () => {
   it("each refusal names both causes, a server running and another start at the same moment, and what to do for each", () => {
     for (const text of [
-      TEXTS.server.controlUpgradeNeedsAlone,
+      TEXTS.server.controlUpgradeNeedsAlone("control"),
       TEXTS.server.configNotRecorded,
       TEXTS.server.configDiffers([{ item: "allowed_origins" }]),
     ]) {

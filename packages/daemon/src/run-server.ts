@@ -66,6 +66,7 @@ import {
   CursorKeys,
   checkAudience,
   checkConfigFingerprint,
+  checkTableFormats,
   controlImportHolders,
   DCR_KEY_PURPOSE,
   type DiscardDatabase,
@@ -73,6 +74,7 @@ import {
   fingerprintOf,
   HOLD_KEEPALIVE,
   importServerRequest,
+  inOrder,
   LOGIN_FORM_PURPOSE,
   type OAuthDeps,
   type OAuthStore,
@@ -81,11 +83,15 @@ import {
   requestSource,
   serverCallers,
   stagingDiscarder,
+  TableFormatError,
+  type TableFormatOverrides,
+  type TableGroup,
   TenantPool,
   type TenantPoolOptions,
   TenantRateLimiter,
+  tableFormats,
   trustedProxies,
-  upgradeControlPlane,
+  upgradeTables,
 } from "@fluxvita/saveslot-service";
 import {
   type ControlDatabase,
@@ -105,16 +111,29 @@ import {
   shareServerLock,
 } from "./server-lock.ts";
 
+/** An upgrade's event as a log entry's fields: the group, the step or formats, and what it counted. */
+function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(e)) {
+    if (k === "event") continue;
+    if (k === "counts") {
+      for (const [c, n] of Object.entries(v as Readonly<Record<string, number>>))
+        out[c] = String(n);
+    } else out[k] = String(v);
+  }
+  return out;
+}
+
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
 
 /** How long closing waits for the tenants to close (step 3) before it goes on without them. */
 export const TENANTS_CLOSE_MS = 10_000;
 
-/** The control plane's or the authorization server's tables `start` found missing or of another format. */
+/** A group of the control database's tables `start` found missing, or of a format it does not know. */
 export class ServerStartRefused extends Error {
   override readonly name = "ServerStartRefused";
-  readonly set: "control" | "oauth";
+  readonly set: TableGroup;
   readonly reason: "not_initialized" | "format";
   constructor(set: ServerStartRefused["set"], reason: ServerStartRefused["reason"]) {
     super(
@@ -128,10 +147,12 @@ export class ServerStartRefused extends Error {
 /** A step of the control database's upgrade failed: the step and the SQLSTATE, no database text. */
 export class ControlUpgradeFailed extends Error {
   override readonly name = "ControlUpgradeFailed";
+  readonly tables: TableGroup;
   readonly step: string;
   readonly sqlState: string | undefined;
-  constructor(step: string, sqlState: string | undefined) {
-    super(`step ${step} of the control database's upgrade failed`);
+  constructor(tables: TableGroup, step: string, sqlState: string | undefined) {
+    super(`step ${step} of the control database's ${tables} tables' upgrade failed`);
+    this.tables = tables;
     this.step = step;
     this.sqlState = sqlState;
   }
@@ -210,8 +231,12 @@ export class ServerStartStopped extends Error {
  */
 export class ControlUpgradeNeedsAlone extends Error {
   override readonly name = "ControlUpgradeNeedsAlone";
-  constructor() {
-    super("the control database is of an older format, and other servers run on it");
+  readonly tables: TableGroup;
+  constructor(tables: TableGroup) {
+    super(
+      `the control database's ${tables} tables are of an older format, and other servers run on it`,
+    );
+    this.tables = tables;
   }
 }
 
@@ -253,6 +278,8 @@ export interface RunServerOptions {
     readonly tenantsCloseMs?: number;
     /** The cell backend's format and upgrade steps (the kernel's otherwise). */
     readonly formatUpgrade?: PostgresBackendOptions["formatUpgrade"];
+    /** A group of the control database's tables of another format, with other steps (02 §8). */
+    readonly tableFormats?: TableFormatOverrides;
     /** How long a use waits for a place among the open tenants (OPEN_WAIT_MS otherwise). */
     readonly openWaitMs?: number;
     /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
@@ -431,38 +458,43 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           });
         });
     }
-    // Each step of an upgrade in the server's log (06-cli §4.1 `server start`); only alone.
-    if (alone)
-      await upgradeControlPlane(db, (e: ControlUpgradeEvent) => {
-        const { event, ...fields } = e;
-        warn(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])));
-      }).catch((e: unknown) => {
-        const x = e as { code?: unknown; step?: string; sqlState?: string };
-        if (x.code === "control_upgrade_failed") {
-          warn("control_upgrade_failed", {
-            step: x.step ?? "",
-            ...(x.sqlState !== undefined ? { sql_state: x.sqlState } : {}),
-          });
-          throw new ControlUpgradeFailed(x.step ?? "", x.sqlState);
-        }
-        throw e;
-      });
-    const control = await openControlPlane(db).catch((e: unknown) => {
-      const code = (e as { code?: unknown }).code;
-      // Older, and other processes run: it is upgraded only with every process stopped.
-      if (code === "control_format_old") throw new ControlUpgradeNeedsAlone();
-      if (code === "control_not_initialized")
+    // Every group of the control database's tables made, upgraded only alone, each step in the
+    // server's log (02-architecture §8; 06-cli §4.1 `server start`); then every group checked
+    // before any is opened: an older one with others running refuses the start, nothing changed.
+    const formats = tableFormats(o.testing?.tableFormats);
+    try {
+      if (alone) {
+        await upgradeTables(db, inOrder(formats), {
+          onEvent: (e: ControlUpgradeEvent) => warn(e.event, upgradeFields(e)),
+        });
+      }
+      await checkTableFormats(db, inOrder(formats));
+    } catch (e) {
+      if (!(e instanceof TableFormatError)) throw e;
+      if (e.code === "control_upgrade_failed") {
+        warn("control_upgrade_failed", {
+          tables: e.tables,
+          step: e.step ?? "",
+          ...(e.sqlState !== undefined ? { sql_state: e.sqlState } : {}),
+        });
+        throw new ControlUpgradeFailed(e.tables, e.step ?? "", e.sqlState);
+      }
+      // Older, and other processes run: upgraded only with every process stopped.
+      if (e.code.endsWith("_format_old")) throw new ControlUpgradeNeedsAlone(e.tables);
+      throw new ServerStartRefused(e.tables, "format");
+    }
+    const control = await openControlPlane(db, { format: formats.control }).catch((e: unknown) => {
+      if ((e as { code?: unknown }).code === "control_not_initialized")
         throw new ServerStartRefused("control", "not_initialized");
-      if (code === "control_format_mismatch") throw new ServerStartRefused("control", "format");
       throw e;
     });
-    const oauth: OAuthStore = await openOAuthStore(db).catch((e: unknown) => {
-      const code = (e as { code?: unknown }).code;
-      if (code === "oauth_not_initialized")
-        throw new ServerStartRefused("oauth", "not_initialized");
-      if (code === "control_format_mismatch") throw new ServerStartRefused("oauth", "format");
-      throw e;
-    });
+    const oauth: OAuthStore = await openOAuthStore(db, { format: formats.oauth }).catch(
+      (e: unknown) => {
+        if ((e as { code?: unknown }).code === "oauth_not_initialized")
+          throw new ServerStartRefused("oauth", "not_initialized");
+        throw e;
+      },
+    );
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
     const backend = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
     const cursors = await CursorKeys.fromFile(config.handleKeyFile);
@@ -476,6 +508,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // The login form's keys, from the key file every process reads (02-architecture §5
       // «句柄签名密钥»): a form one process gave is taken by another.
       formKeys: cursors.derive(LOGIN_FORM_PURPOSE),
+      formats,
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
     // «各进程相同的配置»).

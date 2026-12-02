@@ -6,12 +6,13 @@
 //
 // They have a format of their own (`control_meta`'s `oauth_format`), made and checked by
 // `initOAuthTables` beside `initControlPlane`, so either can change without the other. Codes, refresh
-// tokens, device codes and form tokens are stored by their SHA-256 only, as credentials are. A format is not
-// upgraded: a database of another format is refused, and is made again.
+// tokens, device codes and form tokens are stored by their SHA-256 only, as credentials are. An older
+// format is upgraded as every group of the control database is (02-architecture §8, `upgradeTables`).
 
 import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
+import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 
 /**
@@ -100,6 +101,19 @@ CREATE TABLE web_forms (
  */
 const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
 
+/** The steps of the OAuth tables' upgrade, in order (02-architecture §8): none yet. */
+export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [];
+
+/** The OAuth tables as a group of the control database (02-architecture §8). */
+export const OAUTH_TABLES: TableFormat = {
+  tables: "oauth",
+  key: "oauth_format",
+  lock: INIT_LOCK.toString(),
+  current: OAUTH_FORMAT,
+  oldest: OAUTH_FORMAT,
+  steps: OAUTH_UPGRADE_STEPS,
+};
+
 /** How long past its expiry the sweep keeps a credential an authorization issued. */
 export const EXPIRED_CREDENTIAL_KEPT_SECONDS = 24 * 60 * 60;
 
@@ -108,57 +122,54 @@ const CACHE_LOCK = 0x5361_7665_4f41_4331n; // "SaveOAC1"
 
 /**
  * Makes the OAuth tables and records their format; on a database that has them, checks the format
- * and changes nothing (`saveslot server init`). Runs after `initControlPlane` (the tables refer to
- * `tenants`).
+ * and changes nothing (`saveslot server init`): an older one is `oauth_format_old`, to be upgraded
+ * first (`upgradeTables`), another `oauth_format_mismatch`. Runs after `initControlPlane` (the
+ * tables refer to `tenants`). `o.format`: the group's format, another for tests only.
  */
-export async function initOAuthTables(db: ControlDb): Promise<void> {
+export async function initOAuthTables(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<void> {
+  const t = o.format ?? OAUTH_TABLES;
   await db.write(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock($1)", [INIT_LOCK.toString()]);
-    const format = await formatOf(tx);
-    if (format === undefined) {
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
+    const s = await formatState(tx, t);
+    if (s.state === "absent") {
       await tx.exec(DDL);
-      await tx.query("INSERT INTO control_meta (key, value) VALUES ('oauth_format', $1)", [
-        String(OAUTH_FORMAT),
+      await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
+        t.key,
+        String(t.current),
       ]);
       return;
     }
-    checkFormat(format);
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
   });
 }
 
 /**
  * The store over the OAuth tables `initOAuthTables` made, their format checked; nothing is made
- * (`runServer`): none there is `oauth_not_initialized`, another format `control_format_mismatch`.
- * The only way to a store: no caller holds tables whose format was not checked.
+ * (`runServer`): none there is `oauth_not_initialized`, an older format `oauth_format_old`, another
+ * `oauth_format_mismatch`. The only way to a store: no caller holds tables whose format was not
+ * checked. `o.format`: the group's format, another for tests only.
  */
-export async function openOAuthStore(db: ControlDb): Promise<OAuthStore> {
+export async function openOAuthStore(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<OAuthStore> {
+  const t = o.format ?? OAUTH_TABLES;
   await db.read(async (tx) => {
-    const format = await formatOf(tx);
-    if (format === undefined) {
+    const s = await formatState(tx, t);
+    if (s.state === "absent") {
       throw new ControlPlaneError(
         "oauth_not_initialized",
         "the control database has no OAuth tables",
       );
     }
-    checkFormat(format);
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
   });
   return new OAuthStore(db, CHECKED);
-}
-
-async function formatOf(tx: Pick<Tx, "query">): Promise<string | undefined> {
-  const f = await tx.query<{ value: string }>(
-    "SELECT value FROM control_meta WHERE key = 'oauth_format'",
-  );
-  return f.rows[0]?.value;
-}
-
-function checkFormat(format: string): void {
-  if (format !== String(OAUTH_FORMAT)) {
-    throw new ControlPlaneError(
-      "control_format_mismatch",
-      `the control database's OAuth tables are of format ${format}, not ${OAUTH_FORMAT}`,
-    );
-  }
 }
 
 /** What only `openOAuthStore` holds: the store's constructor refuses anyone else. */

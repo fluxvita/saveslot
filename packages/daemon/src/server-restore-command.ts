@@ -23,13 +23,16 @@ import {
   restoreTenantFromBackup,
   type ServerControlPlane,
   ServerRestoreError,
+  TableFormatError,
   type TenantId,
+  tableFormats,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { cellBackend } from "./run-server.ts";
 import { logLine, type ServerCommandIO, type ServerRestoreIO } from "./server-command-io.ts";
 import type { ServerConfig } from "./server-config.ts";
 import { releaseServerLock, takeServerLock } from "./server-lock.ts";
+import { refuseFormats, sayFormatRefused } from "./server-table-formats.ts";
 import { openAccounts } from "./server-user-command.ts";
 import { TEXTS } from "./texts.ts";
 
@@ -113,6 +116,11 @@ async function restoreHeld(
 ): Promise<number> {
   let control: ServerControlPlane;
   let tenant: TenantId;
+  // Every group's format first, whatever the target: an older one is upgraded by `server start`
+  // or `server init`, not by a restore, though it holds the server lock alone (02-architecture §8).
+  const formats = tableFormats(io.tableFormats);
+  const refused = await refuseFormats(db, formats, io);
+  if (refused !== undefined) return refused;
   if ("user" in target) {
     const opened = await openAccounts(db, io);
     if (typeof opened === "number") return opened;
@@ -131,13 +139,10 @@ async function restoreHeld(
     tenant = entry.id;
   } else {
     try {
-      control = await openControlPlane(db);
+      control = await openControlPlane(db, { format: formats.control });
     } catch (e) {
-      if (isCode(e, "control_format_old")) {
-        io.err(TEXTS.server.restoreControlOld);
-        return 5;
-      }
-      if (!isCode(e, "control_not_initialized", "control_format_mismatch")) throw e;
+      if (e instanceof TableFormatError) return sayFormatRefused(e, io);
+      if (!isCode(e, "control_not_initialized")) throw e;
       io.err(TEXTS.server.restoreControlNotReady);
       return 5;
     }

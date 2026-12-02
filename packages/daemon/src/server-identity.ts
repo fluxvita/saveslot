@@ -18,6 +18,7 @@ import {
   openLocalAccounts,
   readExternalLoginConfig,
   type ServerControlPlane,
+  type TableFormats,
   type TenantPoolOptions,
 } from "@fluxvita/saveslot-service";
 import type { ControlDatabase } from "@fluxvita/saveslot-store-postgres";
@@ -31,15 +32,17 @@ export class ServerIdentityRefused extends Error {
   override readonly name = "ServerIdentityRefused";
 }
 
-/** The provider's tables in the control database are not there or of another format. */
+/**
+ * The provider's tables are not in the control database (their format refused is the service's
+ * `TableFormatError`).
+ */
 export class IdentityTablesRefused extends Error {
   override readonly name = "IdentityTablesRefused";
   readonly set: "accounts" | "external";
-  readonly reason: "not_initialized" | "format";
-  constructor(set: IdentityTablesRefused["set"], reason: IdentityTablesRefused["reason"]) {
-    super(`the ${set} tables are ${reason === "format" ? "of another format" : "not there"}`);
+  readonly reason = "not_initialized" as const;
+  constructor(set: IdentityTablesRefused["set"]) {
+    super(`the ${set} tables are not there`);
     this.set = set;
-    this.reason = reason;
   }
 }
 
@@ -62,10 +65,11 @@ export async function readIdentity(config: ServerConfig): Promise<ExternalLoginC
 export async function initIdentityTables(
   db: ControlDatabase,
   external: ExternalLoginConfig | undefined,
+  formats: TableFormats,
 ): Promise<void> {
   try {
-    if (external !== undefined) await initExternalLogin(db);
-    else await initLocalAccounts(db);
+    if (external !== undefined) await initExternalLogin(db, { format: formats.external });
+    else await initLocalAccounts(db, { format: formats.accounts });
   } catch (e) {
     throw refusal(e) ?? e;
   }
@@ -81,11 +85,13 @@ export async function openIdentity(o: {
   readonly now: () => string;
   /** The local accounts' login form keys (`CursorKeys.derive(LOGIN_FORM_PURPOSE)`). */
   readonly formKeys: DerivedKeys;
+  /** The control database's groups of tables, checked by the caller before. */
+  readonly formats: TableFormats;
 }): Promise<IdentityProvider> {
   try {
     if (o.external !== undefined) {
       return new ExternalIdentity({
-        logins: await openExternalLogin(o.db),
+        logins: await openExternalLogin(o.db, { format: o.formats.external }),
         config: o.external,
         control: o.control,
         backend: o.backend,
@@ -95,7 +101,7 @@ export async function openIdentity(o: {
       });
     }
     return new LocalIdentity({
-      accounts: await openLocalAccounts(o.db),
+      accounts: await openLocalAccounts(o.db, { format: o.formats.accounts }),
       loginMs: LOCAL_LOGIN_MS,
       origin: o.config.publicUrl,
       formKeys: o.formKeys,
@@ -110,13 +116,9 @@ function refusal(e: unknown): IdentityTablesRefused | undefined {
   if (!(e instanceof LocalAccountsError) && !(e instanceof ExternalLoginError)) return undefined;
   switch (e.code) {
     case "accounts_not_initialized":
-      return new IdentityTablesRefused("accounts", "not_initialized");
-    case "accounts_format_mismatch":
-      return new IdentityTablesRefused("accounts", "format");
+      return new IdentityTablesRefused("accounts");
     case "external_not_initialized":
-      return new IdentityTablesRefused("external", "not_initialized");
-    case "external_format_mismatch":
-      return new IdentityTablesRefused("external", "format");
+      return new IdentityTablesRefused("external");
     default:
       return undefined;
   }

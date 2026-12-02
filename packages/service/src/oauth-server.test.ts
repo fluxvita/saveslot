@@ -11,6 +11,7 @@ import { createOpsContext, createTenant, type TenantStore } from "@fluxvita/save
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
+import { TableFormatError } from "./control-tables.ts";
 import { sessionsFrom } from "./oauth.fixture.ts";
 import { checkAudience } from "./oauth-audience.ts";
 import { CLI_CLIENT, ClientError, type FetchedDocument, type OAuthClient } from "./oauth-client.ts";
@@ -252,8 +253,14 @@ describe("tables", () => {
         tx.query("UPDATE control_meta SET value = '99' WHERE key = 'oauth_format'"),
       );
       try {
-        await expect(openOAuthStore(control)).rejects.toThrow(ControlPlaneError);
-        await expect(initOAuthTables(control)).rejects.toThrow(ControlPlaneError);
+        await expect(openOAuthStore(control)).rejects.toMatchObject({
+          name: TableFormatError.name,
+          code: "oauth_format_mismatch",
+          tables: "oauth",
+        });
+        await expect(initOAuthTables(control)).rejects.toMatchObject({
+          code: "oauth_format_mismatch",
+        });
       } finally {
         await control.write((tx) =>
           tx.query("UPDATE control_meta SET value = $1 WHERE key = 'oauth_format'", [
@@ -299,8 +306,8 @@ describe("tables", () => {
       );
       try {
         await expect(openOAuthStore(control)).rejects.toMatchObject({
-          code: "control_format_mismatch",
-          message: expect.stringContaining(`format ${earlier}`),
+          code: "oauth_format_mismatch",
+          message: expect.stringContaining(`format "${earlier}"`),
         });
       } finally {
         await control.write((tx) =>

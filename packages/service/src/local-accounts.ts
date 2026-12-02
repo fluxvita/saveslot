@@ -21,6 +21,7 @@ import {
   type Tx,
 } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "./control-plane.ts";
+import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
 import {
   dummyHash,
   hashPassword,
@@ -36,6 +37,19 @@ export const ACCOUNTS_FORMAT = 1;
 
 /** The advisory lock the accounts' initializations take turns on (not the control plane's). */
 const INIT_LOCK = 0x5ab0acc7;
+
+/** The steps of the local accounts' tables' upgrade, in order (02-architecture §8): none yet. */
+export const ACCOUNTS_UPGRADE_STEPS: readonly UpgradeStep[] = [];
+
+/** The local accounts' tables as a group of the control database (02-architecture §8). */
+export const ACCOUNTS_TABLES: TableFormat = {
+  tables: "accounts",
+  key: "accounts_format",
+  lock: String(INIT_LOCK),
+  current: ACCOUNTS_FORMAT,
+  oldest: ACCOUNTS_FORMAT,
+  steps: ACCOUNTS_UPGRADE_STEPS,
+};
 
 const DDL = `
 CREATE TABLE accounts (
@@ -58,7 +72,6 @@ export { NAME_SHAPE, PASSWORD_MAX, PASSWORD_MIN } from "./local-passwords.ts";
 
 /** Why a local accounts operation was refused. Stable codes; messages carry no secrets. */
 export type LocalAccountsErrorCode =
-  | "accounts_format_mismatch"
   | "accounts_not_initialized"
   | "bad_name"
   | "bad_password"
@@ -92,7 +105,7 @@ export class LocalAccounts {
   }
 }
 
-async function accountsFormat(tx: ReadTx): Promise<string | undefined> {
+async function accountsFormat(tx: ReadTx, t: TableFormat): Promise<"absent" | "current"> {
   const there = await tx.query<{ t: string | null }>(
     "SELECT to_regclass('control_meta')::text AS t",
   );
@@ -102,17 +115,10 @@ async function accountsFormat(tx: ReadTx): Promise<string | undefined> {
       "the control database has no tables: initialize the control plane first",
     );
   }
-  const f = await tx.query<{ value: string }>(
-    "SELECT value FROM control_meta WHERE key = 'accounts_format'",
-  );
-  const format = f.rows[0]?.value;
-  if (format !== undefined && format !== String(ACCOUNTS_FORMAT)) {
-    throw new LocalAccountsError(
-      "accounts_format_mismatch",
-      `the local accounts' format is not ${ACCOUNTS_FORMAT}`,
-    );
-  }
-  return format;
+  const s = await formatState(tx, t);
+  const refused = refusalOf(t, s);
+  if (refused !== undefined) throw refused;
+  return s.state === "absent" ? "absent" : "current";
 }
 
 /**
@@ -120,22 +126,31 @@ async function accountsFormat(tx: ReadTx): Promise<string | undefined> {
  * their format; on one that has them, checks the format and does nothing more, so that running it
  * again is safe, and two processes running it at once take turns. Gives the accounts.
  */
-export async function initLocalAccounts(db: ControlDb): Promise<LocalAccounts> {
+export async function initLocalAccounts(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<LocalAccounts> {
+  const t = o.format ?? ACCOUNTS_TABLES;
   await db.write(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock($1)", [INIT_LOCK]);
-    if ((await accountsFormat(tx)) !== undefined) return;
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
+    if ((await accountsFormat(tx, t)) !== "absent") return;
     await tx.exec(DDL);
-    await tx.query("INSERT INTO control_meta (key, value) VALUES ('accounts_format', $1)", [
-      String(ACCOUNTS_FORMAT),
+    await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
+      t.key,
+      String(t.current),
     ]);
   });
   return LocalAccounts.over(db);
 }
 
 /** The local accounts `initLocalAccounts` made; their format checked first, nothing made. */
-export async function openLocalAccounts(db: ControlDb): Promise<LocalAccounts> {
+export async function openLocalAccounts(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<LocalAccounts> {
+  const format = o.format ?? ACCOUNTS_TABLES;
   await db.read(async (tx) => {
-    if ((await accountsFormat(tx)) === undefined) {
+    if ((await accountsFormat(tx, format)) === "absent") {
       throw new LocalAccountsError("accounts_not_initialized", "the local accounts have no tables");
     }
     const t = await tx.query<{ a: string | null; w: string | null }>(

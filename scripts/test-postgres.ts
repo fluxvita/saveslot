@@ -21,6 +21,8 @@ export const TESTED = [
   "packages/test-backend/src",
   // The server mode's control plane, whose database is PostgreSQL there.
   "packages/service/src/server-control-plane.test.ts",
+  // Its four groups of tables, checked and upgraded the one way (two connections at once there).
+  "packages/service/src/control-tables.test.ts",
   "packages/service/src/oauth-server.test.ts",
   "packages/service/src/oauth-refresh.test.ts",
   "packages/service/src/oauth-device.test.ts",

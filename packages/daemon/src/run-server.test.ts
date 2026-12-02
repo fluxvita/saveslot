@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { join } from "node:path";
 import {
+  ACCOUNTS_FORMAT,
   addLocalUser,
   CALL_RECORD_FIELDS,
   CLIENT_FETCH_BOUNDS,
@@ -23,9 +24,11 @@ import {
   initExternalLogin,
   initLocalAccounts,
   initOAuthTables,
+  OAUTH_FORMAT,
   openOAuthStore,
   type ServerControlPlane,
   stagingDatabaseOf,
+  type TableFormatOverrides,
   type TenantId,
   type TenantPoolOptions,
   tokenHash,
@@ -596,14 +599,57 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { from: "1", to: "2" }],
-        ["control_upgrade_step", { step: "1->2" }],
-        ["control_upgraded", { from: "1", to: "2" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "2" }],
+        ["control_upgrade_step", { tables: "control", step: "1->2" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "2" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
       );
       expect(f.rows[0]?.value).toBe("2");
+    },
+    T,
+  );
+
+  it(
+    "another group of an older format is upgraded at start too, its steps logged with the group and what they counted (02-architecture §8)",
+    async () => {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: tenants().backend,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing: {
+          tableFormats: {
+            oauth: {
+              current: OAUTH_FORMAT + 1,
+              steps: [{ from: OAUTH_FORMAT, run: async () => ({ grants_voided: 2 }) }],
+            },
+          },
+        },
+      });
+      await s.close();
+      const step = `${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`;
+      expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
+        [
+          "control_upgrading",
+          { tables: "oauth", from: String(OAUTH_FORMAT), to: String(OAUTH_FORMAT + 1) },
+        ],
+        ["control_upgrade_step", { tables: "oauth", step, grants_voided: "2" }],
+        [
+          "control_upgraded",
+          { tables: "oauth", from: String(OAUTH_FORMAT), to: String(OAUTH_FORMAT + 1) },
+        ],
+      ]);
+      const f = await c.store.read((tx) =>
+        tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'oauth_format'"),
+      );
+      expect(f.rows[0]?.value).toBe(String(OAUTH_FORMAT + 1));
     },
     T,
   );
@@ -2800,7 +2846,11 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
     const processOn = (
       c: Awaited<ReturnType<typeof controlDb>>,
       cfg: ServerConfig,
-      o: { warn?: (event: string) => void; sharedWaitMs?: number } = {},
+      o: {
+        warn?: (event: string) => void;
+        sharedWaitMs?: number;
+        tableFormats?: TableFormatOverrides;
+      } = {},
     ) =>
       runServer({
         config: cfg,
@@ -2808,7 +2858,10 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         openControl: () => secondConnection(c.dir),
         backend: tenants().backend,
         ...(o.warn !== undefined ? { warn: (event: string) => o.warn?.(event) } : {}),
-        ...(o.sharedWaitMs !== undefined ? { testing: { sharedWaitMs: o.sharedWaitMs } } : {}),
+        testing: {
+          ...(o.sharedWaitMs !== undefined ? { sharedWaitMs: o.sharedWaitMs } : {}),
+          ...(o.tableFormats !== undefined ? { tableFormats: o.tableFormats } : {}),
+        },
       });
     const restoreOn = async (c: Awaited<ReturnType<typeof controlDb>>, cfg: ServerConfig) =>
       serverRestore(
@@ -2992,6 +3045,39 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           expect(await readFormat()).toBe(String(was - 1));
         } finally {
           await setFormat(was);
+          await a.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a second server finding another group of an older format does not upgrade it: it does not start, the group named",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const a = await processOn(c, cfg);
+        const ran: string[] = [];
+        try {
+          const e = await processOn(c, cfg, {
+            tableFormats: {
+              accounts: {
+                current: ACCOUNTS_FORMAT + 1,
+                steps: [{ from: ACCOUNTS_FORMAT, run: async () => void ran.push("step") }],
+              },
+            },
+          }).catch((x: unknown) => x);
+          expect(e).toBeInstanceOf(ControlUpgradeNeedsAlone);
+          expect(e).toMatchObject({ tables: "accounts" });
+          expect(ran).toEqual([]);
+          const f = await c.store.read((tx) =>
+            tx.query<{ value: string }>(
+              "SELECT value FROM control_meta WHERE key = 'accounts_format'",
+            ),
+          );
+          expect(f.rows[0]?.value).toBe(String(ACCOUNTS_FORMAT));
+        } finally {
           await a.close();
         }
       },

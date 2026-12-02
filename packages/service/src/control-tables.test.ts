@@ -1,0 +1,337 @@
+// The control database's four groups of tables, checked and upgraded the one way (02-architecture
+// §8 «控制面库的升级»). No group but the control plane's has an earlier format in this version, so
+// each case puts a made-up next format and its step in place of a group's own, as a tenant
+// storage's injected format upgrade does: every step records itself in a table of the test's, so
+// that a step done twice, or one not done, shows. On either backend; the two connections at once
+// on PostgreSQL only (`pnpm test:postgres`).
+
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TenantStore } from "@fluxvita/saveslot-kernel";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
+import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
+import { inOrder, type TableFormatOverrides, tableFormats } from "./control-table-formats.ts";
+import {
+  type ControlUpgradeEvent,
+  checkTableFormats,
+  TABLE_GROUPS,
+  TableFormatError,
+  type TableGroup,
+  type UpgradeStep,
+  upgradeTables,
+} from "./control-tables.ts";
+import { EXTERNAL_FORMAT, initExternalLogin, openExternalLogin } from "./external-identity.ts";
+import { ACCOUNTS_FORMAT, initLocalAccounts, openLocalAccounts } from "./local-accounts.ts";
+import { initOAuthTables, OAUTH_FORMAT, openOAuthStore } from "./oauth-store.ts";
+import {
+  CONTROL_FORMAT,
+  CONTROL_UPGRADE_STEPS,
+  initControlPlane,
+  openControlPlane,
+} from "./server-control-plane.ts";
+
+const T = 120_000;
+const root = mkdtempSync(join(tmpdir(), "saveslot-control-tables-"));
+afterAll(() => rm(root, { recursive: true, force: true }), T);
+
+let n = 0;
+const open: TenantStore[] = [];
+afterEach(async () => {
+  for (const s of open.splice(0)) await s.close().catch(() => {});
+}, T);
+
+/** This version's format of each group, and its key in `control_meta`. */
+const OWN: Record<TableGroup, { readonly format: number; readonly key: string }> = {
+  control: { format: CONTROL_FORMAT, key: "format" },
+  oauth: { format: OAUTH_FORMAT, key: "oauth_format" },
+  accounts: { format: ACCOUNTS_FORMAT, key: "accounts_format" },
+  external: { format: EXTERNAL_FORMAT, key: "external_format" },
+};
+
+/** A control database with all four groups made, of this version's formats, and the steps' record. */
+async function made(): Promise<{ db: TenantStore; dir: string }> {
+  const dir = join(root, String(n++));
+  const db = await testBackend().open({ kind: "pglite", dir }, { create: true });
+  open.push(db);
+  await initControlPlane(db);
+  await initOAuthTables(db);
+  await initLocalAccounts(db);
+  await initExternalLogin(db);
+  await db.write((tx) =>
+    tx.exec("CREATE TABLE steps_done (tables text NOT NULL, step text NOT NULL)"),
+  );
+  return { db, dir };
+}
+
+/** A step from `from` that records itself, and fails while `failing` says so. */
+const recording = (
+  tables: TableGroup,
+  from: number,
+  o: { readonly failing?: () => boolean; readonly counts?: Record<string, number> } = {},
+): UpgradeStep => ({
+  from,
+  run: async (tx) => {
+    await tx.query("INSERT INTO steps_done (tables, step) VALUES ($1, $2)", [
+      tables,
+      `${from}->${from + 1}`,
+    ]);
+    if (o.failing?.() === true) throw Object.assign(new Error("gone"), { sqlState: "08006" });
+    return o.counts;
+  },
+});
+
+/** Each group one format past its own, its one step recording itself (`also` in place of some). */
+function nextFormats(also: TableFormatOverrides = {}): TableFormatOverrides {
+  const out: TableFormatOverrides = {};
+  for (const g of TABLE_GROUPS) {
+    const own = OWN[g].format;
+    out[g] = {
+      current: own + 1,
+      steps: [...(g === "control" ? CONTROL_UPGRADE_STEPS : []), recording(g, own)],
+      ...also[g],
+    };
+  }
+  return out;
+}
+
+const done = async (db: TenantStore) =>
+  (
+    await db.read((tx) =>
+      tx.query<{ tables: string; step: string }>("SELECT tables, step FROM steps_done"),
+    )
+  ).rows.map((r) => `${r.tables} ${r.step}`);
+
+const formatOf = async (db: TenantStore, g: TableGroup) =>
+  (
+    await db.read((tx) =>
+      tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = $1", [OWN[g].key]),
+    )
+  ).rows[0]?.value;
+
+const setFormat = (db: TenantStore, g: TableGroup, v: string) =>
+  db.write((tx) => tx.query("UPDATE control_meta SET value = $1 WHERE key = $2", [v, OWN[g].key]));
+
+describe("upgrading the control database's groups of tables", () => {
+  it(
+    "each group from the format before to its own, in order, each step told with its group and what it counted",
+    async () => {
+      const { db } = await made();
+      const f = tableFormats(
+        nextFormats({
+          oauth: {
+            current: OAUTH_FORMAT + 1,
+            steps: [recording("oauth", OAUTH_FORMAT, { counts: { grants_voided: 2 } })],
+          },
+        }),
+      );
+      // Older, each refused where it is opened, and by the check of them all.
+      await expect(openControlPlane(db, { format: f.control })).rejects.toMatchObject({
+        code: "control_format_old",
+      });
+      await expect(openOAuthStore(db, { format: f.oauth })).rejects.toMatchObject({
+        code: "oauth_format_old",
+      });
+      await expect(openLocalAccounts(db, { format: f.accounts })).rejects.toMatchObject({
+        code: "accounts_format_old",
+      });
+      await expect(openExternalLogin(db, { format: f.external })).rejects.toMatchObject({
+        code: "external_format_old",
+      });
+      await expect(checkTableFormats(db, inOrder(f))).rejects.toMatchObject({
+        code: "control_format_old",
+        tables: "control",
+      });
+      const told: ControlUpgradeEvent[] = [];
+      // Given in another order: upgraded in TABLE_GROUPS' all the same.
+      await upgradeTables(db, [...inOrder(f)].reverse(), { onEvent: (e) => told.push(e) });
+      expect(await done(db)).toEqual([
+        `control ${CONTROL_FORMAT}->${CONTROL_FORMAT + 1}`,
+        `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
+        `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
+        `external ${EXTERNAL_FORMAT}->${EXTERNAL_FORMAT + 1}`,
+      ]);
+      const step = (g: TableGroup) => `${OWN[g].format}->${OWN[g].format + 1}`;
+      expect(told).toEqual(
+        TABLE_GROUPS.flatMap((g) => [
+          { event: "control_upgrading", tables: g, from: OWN[g].format, to: OWN[g].format + 1 },
+          {
+            event: "control_upgrade_step",
+            tables: g,
+            step: step(g),
+            ...(g === "oauth" ? { counts: { grants_voided: 2 } } : {}),
+          },
+          { event: "control_upgraded", tables: g, from: OWN[g].format, to: OWN[g].format + 1 },
+        ]),
+      );
+      for (const g of TABLE_GROUPS) expect(await formatOf(db, g)).toBe(String(OWN[g].format + 1));
+      await checkTableFormats(db, inOrder(f));
+      await openControlPlane(db, { format: f.control });
+      await openOAuthStore(db, { format: f.oauth });
+      await openLocalAccounts(db, { format: f.accounts });
+      await openExternalLogin(db, { format: f.external });
+      // Nothing more to do: nothing done, nothing told.
+      told.length = 0;
+      await upgradeTables(db, inOrder(f), { onEvent: (e) => told.push(e) });
+      expect(told).toEqual([]);
+      expect(await done(db)).toHaveLength(4);
+    },
+    T,
+  );
+
+  it(
+    "a group not made is left out; one of a format this version does not know refuses them all, nothing changed",
+    async () => {
+      const { db } = await made();
+      await db.write((tx) =>
+        tx.exec("DELETE FROM control_meta WHERE key = 'external_format'; DROP TABLE external_jti"),
+      );
+      const f = tableFormats(nextFormats());
+      // The last group's format unknown: not even the first is upgraded.
+      await setFormat(db, "accounts", "x");
+      const e = await upgradeTables(db, inOrder(f)).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(TableFormatError);
+      expect(e).toMatchObject({ code: "accounts_format_mismatch", tables: "accounts" });
+      // Unknown first, though an earlier group is only older.
+      await expect(checkTableFormats(db, inOrder(f))).rejects.toMatchObject({
+        code: "accounts_format_mismatch",
+      });
+      expect(await done(db)).toEqual([]);
+      expect(await formatOf(db, "control")).toBe(String(CONTROL_FORMAT));
+      // Newer than this version's, or older than it upgrades: the same.
+      for (const v of [String(ACCOUNTS_FORMAT + 2), "0"]) {
+        await setFormat(db, "accounts", v);
+        await expect(upgradeTables(db, inOrder(f))).rejects.toMatchObject({
+          code: "accounts_format_mismatch",
+        });
+        expect(await done(db)).toEqual([]);
+      }
+      // Known again: every group made is upgraded, the external login (not made) left out.
+      await setFormat(db, "accounts", String(ACCOUNTS_FORMAT));
+      await upgradeTables(db, inOrder(f));
+      expect(await done(db)).toEqual([
+        `control ${CONTROL_FORMAT}->${CONTROL_FORMAT + 1}`,
+        `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
+        `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
+      ]);
+      expect(await formatOf(db, "external")).toBeUndefined();
+      const states = await checkTableFormats(db, inOrder(f));
+      expect(states.get("external")).toEqual({ state: "absent" });
+    },
+    T,
+  );
+
+  it(
+    "a step that fails stops it there: its group at the last step done, the groups after it as they were; the next run goes on, each step done once",
+    async () => {
+      const { db } = await made();
+      let failing = true;
+      // The local accounts two formats on: the second step fails, until it does not.
+      const f = tableFormats(
+        nextFormats({
+          accounts: {
+            current: ACCOUNTS_FORMAT + 2,
+            steps: [
+              recording("accounts", ACCOUNTS_FORMAT),
+              recording("accounts", ACCOUNTS_FORMAT + 1, { failing: () => failing }),
+            ],
+          },
+        }),
+      );
+      const told: ControlUpgradeEvent[] = [];
+      const e = await upgradeTables(db, inOrder(f), { onEvent: (x) => told.push(x) }).catch(
+        (x: unknown) => x,
+      );
+      const second = `${ACCOUNTS_FORMAT + 1}->${ACCOUNTS_FORMAT + 2}`;
+      expect(e).toBeInstanceOf(TableFormatError);
+      expect(e).toMatchObject({
+        code: "control_upgrade_failed",
+        tables: "accounts",
+        step: second,
+        sqlState: "08006",
+      });
+      expect((e as Error).message).not.toContain("gone");
+      // The failed step's own record rolled back with it.
+      expect(await done(db)).toEqual([
+        `control ${CONTROL_FORMAT}->${CONTROL_FORMAT + 1}`,
+        `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
+        `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
+      ]);
+      expect(await formatOf(db, "accounts")).toBe(String(ACCOUNTS_FORMAT + 1));
+      expect(await formatOf(db, "external")).toBe(String(EXTERNAL_FORMAT));
+      expect(told.filter((x) => x.event === "control_upgraded").map((x) => x.tables)).toEqual([
+        "control",
+        "oauth",
+      ]);
+      await expect(checkTableFormats(db, inOrder(f))).rejects.toMatchObject({
+        code: "accounts_format_old",
+      });
+      failing = false;
+      await upgradeTables(db, inOrder(f));
+      expect(await done(db)).toEqual([
+        `control ${CONTROL_FORMAT}->${CONTROL_FORMAT + 1}`,
+        `oauth ${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`,
+        `accounts ${ACCOUNTS_FORMAT}->${ACCOUNTS_FORMAT + 1}`,
+        `accounts ${second}`,
+        `external ${EXTERNAL_FORMAT}->${EXTERNAL_FORMAT + 1}`,
+      ]);
+      await checkTableFormats(db, inOrder(f));
+    },
+    T,
+  );
+
+  it(
+    "made anew, a group is of the format given; a step that is SQL runs as it is",
+    async () => {
+      const { db } = await made();
+      const f = tableFormats({
+        oauth: {
+          current: OAUTH_FORMAT + 1,
+          steps: [{ from: OAUTH_FORMAT, run: "CREATE TABLE oauth_extra (id text PRIMARY KEY)" }],
+        },
+      });
+      await upgradeTables(db, inOrder(f));
+      const t = await db.read((tx) =>
+        tx.query<{ t: string | null }>("SELECT to_regclass('oauth_extra')::text AS t"),
+      );
+      expect(t.rows[0]?.t).toBe("oauth_extra");
+      expect(await formatOf(db, "oauth")).toBe(String(OAUTH_FORMAT + 1));
+      // Every group but the OAuth tables is of its own format: nothing else was upgraded.
+      for (const g of ["control", "accounts", "external"] as const)
+        expect(await formatOf(db, g)).toBe(String(OWN[g].format));
+    },
+    T,
+  );
+});
+
+describe.skipIf(TEST_BACKEND !== "postgres")(
+  "upgrading the control database's groups from two connections at once",
+  () => {
+    it(
+      "each step done once, both succeed",
+      async () => {
+        for (let round = 0; round < 5; round++) {
+          const { db, dir } = await made();
+          const f = tableFormats(nextFormats());
+          const [a, b] = await Promise.all([secondConnection(dir), secondConnection(dir)]);
+          try {
+            const results = await Promise.allSettled([
+              upgradeTables(a, inOrder(f)),
+              upgradeTables(b, inOrder(f)),
+            ]);
+            expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+            expect((await done(db)).sort()).toEqual(
+              TABLE_GROUPS.map((g) => `${g} ${OWN[g].format}->${OWN[g].format + 1}`).sort(),
+            );
+          } finally {
+            await a.close();
+            await b.close();
+          }
+        }
+      },
+      T,
+    );
+  },
+);

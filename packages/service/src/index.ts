@@ -9,6 +9,8 @@ export * from "./config-fingerprint.ts";
 export * from "./contract-error.ts";
 export * from "./control-files.ts";
 export * from "./control-plane.ts";
+export * from "./control-table-formats.ts";
+export * from "./control-tables.ts";
 export * from "./credentials.ts";
 export * from "./cursor.ts";
 export * from "./external-config.ts";

@@ -41,6 +41,8 @@ import {
   openLocalAccounts,
   type ServerControlPlane,
   setLocalPassword,
+  TableFormatError,
+  tableFormats,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { cellBackend } from "./run-server.ts";
@@ -55,6 +57,7 @@ import {
   passwordFromFile,
   passwordFromTerminal,
 } from "./server-password.ts";
+import { refuseFormats, sayFormatRefused } from "./server-table-formats.ts";
 import { TEXTS } from "./texts.ts";
 
 export type UserTarget =
@@ -205,38 +208,28 @@ export async function readPassword(
  */
 export async function openAccounts(
   db: ControlDatabase,
-  io: Pick<ServerRestoreIO, "err">,
+  io: Pick<ServerRestoreIO, "err" | "tableFormats">,
 ): Promise<{ readonly control: ServerControlPlane; readonly accounts: LocalAccounts } | number> {
+  // Every group's format first: older ones are upgraded by `server start` or `server init`, with
+  // no server running, never here (02-architecture §8).
+  const formats = tableFormats(io.tableFormats);
+  const refused = await refuseFormats(db, formats, io);
+  if (refused !== undefined) return refused;
   let control: ServerControlPlane;
   try {
-    control = await openControlPlane(db);
+    control = await openControlPlane(db, { format: formats.control });
   } catch (e) {
-    if (!(e instanceof ControlPlaneError)) throw e;
-    // Older: upgraded by `server start` or `server init`, with no server running, not here.
-    if (e.code === "control_format_old") {
-      io.err(TEXTS.server.restoreControlOld);
-      return 5;
-    }
-    if (e.code !== "control_not_initialized" && e.code !== "control_format_mismatch") throw e;
-    io.err(
-      TEXTS.server.startRefused(
-        "control",
-        e.code === "control_format_mismatch" ? "format" : "not_initialized",
-      ),
-    );
+    if (e instanceof TableFormatError) return sayFormatRefused(e, io);
+    if (!(e instanceof ControlPlaneError) || e.code !== "control_not_initialized") throw e;
+    io.err(TEXTS.server.startRefused("control", "not_initialized"));
     return 5;
   }
   try {
-    return { control, accounts: await openLocalAccounts(db) };
+    return { control, accounts: await openLocalAccounts(db, { format: formats.accounts }) };
   } catch (e) {
-    if (!(e instanceof LocalAccountsError)) throw e;
-    if (e.code !== "accounts_not_initialized" && e.code !== "accounts_format_mismatch") throw e;
-    io.err(
-      TEXTS.server.startRefused(
-        "accounts",
-        e.code === "accounts_format_mismatch" ? "format" : "not_initialized",
-      ),
-    );
+    if (e instanceof TableFormatError) return sayFormatRefused(e, io);
+    if (!(e instanceof LocalAccountsError) || e.code !== "accounts_not_initialized") throw e;
+    io.err(TEXTS.server.startRefused("accounts", "not_initialized"));
     return 5;
   }
 }
@@ -394,7 +387,10 @@ async function externalUser(
     return 7;
   }
   try {
-    const logins = await openExternalLogin(db);
+    const formats = tableFormats(io.tableFormats);
+    const refused = await refuseFormats(db, formats, io);
+    if (refused !== undefined) return refused;
+    const logins = await openExternalLogin(db, { format: formats.external });
     if (target.sub === "disable") await disableExternalUser(logins, account);
     else await enableExternalUser(logins, account);
     io.out(
@@ -404,18 +400,14 @@ async function externalUser(
     );
     return 0;
   } catch (e) {
+    if (e instanceof TableFormatError) return sayFormatRefused(e, io);
     if (!(e instanceof ExternalLoginError)) throw e;
     if (e.code === "unknown_user") {
       io.err(TEXTS.server.externalUnknown(account.issuer, account.subject));
       return 4;
     }
-    if (e.code === "external_not_initialized" || e.code === "external_format_mismatch") {
-      io.err(
-        TEXTS.server.startRefused(
-          "external",
-          e.code === "external_format_mismatch" ? "format" : "not_initialized",
-        ),
-      );
+    if (e.code === "external_not_initialized") {
+      io.err(TEXTS.server.startRefused("external", "not_initialized"));
       return 5;
     }
     throw e;
