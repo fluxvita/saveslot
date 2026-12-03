@@ -553,7 +553,7 @@ When a required variable is missing or its value is malformed, the command does 
 
 | Command | Contract operation | Key parameters | Output highlights | Appears in |
 |---|---|---|---|---|
-| `saveslot slot list` | `catalog` (`level: list`) | — | slot → table names, a one-line description, derived tables marked "read-only" | P1 |
+| `saveslot slot list` | `catalog` (`level: list`) | — | slot (followed by its description when it has one) → table names, a one-line description, derived tables marked "read-only" | P1 |
 | `saveslot slot show <slot> [table…]` | `catalog` (`level: table`) | `--tables` | Fields, types, units, descriptions, the original text of rules, the data profile (the same text as MCP `saveslot_catalog`) | P1 |
 | `saveslot slot remove <slot name or sl_…>` | `slots.remove` | `--yes` | The removed slot's name and ID; the name can be reused afterwards. It first matches the ID exactly among all slots and matches by name only when there is none; the name is resolved to a `slot_id`, shown on the confirmation screen, and then sent by `slot_id` (names can be reused, and a retry sent by name might delete a new slot created under the same name). With no terminal to ask on and no `--yes` it is not run. A slot with records is refused (`slot_not_empty`) | P1 |
 | `saveslot schema templates` | None (lists the templates bundled with the CLI) | — | Template names and the tables they contain | P1 |

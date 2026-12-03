@@ -443,6 +443,7 @@ interface CatalogList extends CommonResult, PageResult {
   level: "list";
   slots: Array<{
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
+    description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
@@ -531,6 +532,7 @@ Example (`level: "list"`):
   "level": "list", "total": 3,
   "slots": [{
     "slot": "ledger", "slot_id": "sl_4KTZ…", "sv": 2, "timezone": "Asia/Shanghai",
+    "description": "Household spending and budgets; not investments",
     "tables": [
       { "table": "expenses", "kind": "base", "description": "One row per expense" },
       { "table": "budgets", "kind": "base", "description": "Monthly budget per category" },
@@ -1695,7 +1697,7 @@ type SchemaChangeCode =
   | "declare_extends"               // declares conformance to an official schema (class metadata)  @later
   // derived table
   | "change_rule"
-  // descriptions and aliases of tables, fields and derived fields
+  // descriptions (of the slot, tables, fields and derived fields) and aliases (of tables, fields and derived fields)
   | "change_description" | "change_aliases"
   // @later: when it appears in a draft, the whole draft reports not_in_this_version; it does not appear in results of the first version
   | "reextract";
@@ -1727,7 +1729,7 @@ The correspondence between change codes, classes and the automatic-effect catego
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`, `rename_field` | `metadata` | `rename_unused` (when no connection other than the submitter has used it in the last 30 days) |
-| `change_description`, `change_aliases` | `metadata` | `description` |
+| `change_description` (descriptions of the slot, a table, a field), `change_aliases` | `metadata` | `description` |
 | `change_duplicate_keys` | `metadata` | `duplicate_keys` |
 | `change_together` | `metadata` | — |
 | `change_time_field` | `metadata` | On a table never written: `restructure_unused`; otherwise — |
