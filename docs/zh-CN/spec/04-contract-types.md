@@ -1287,8 +1287,9 @@ interface PremiseRef {
 interface WriteResult extends CommonResult {
   /** saved：全部字段已生效（生成了 flagged 事项时也是）。pending：有字段成了候选或进了待确认。按来源键被跳过的 op 不影响它。 */
   status: "saved" | "pending" | "job" /* @later */;
-  /** 回执里的表名、字段名按请求的 sv 那一版给，与这个 sv 一致（同 03-data-model/07 写入解析名字的规则）。
-   *  重放（replayed）时同样按这一版，不换算成重放时的当前版本：两次都给出的部分与首次回执逐字节相同。 */
+  /** 回执里的表名、字段名按请求的 sv 那一版给，与这个 sv 一致（同 03-data-model/07 写入解析名字的规则）；
+   *  值照写入那一刻生效的版本给（落账的样子：quantity 自带单位，小数自带位数），换算与舍入由首次回执的 unit_converted、rounded 写明。
+   *  重放（replayed）时同样如此，不换算成重放时的当前版本：两次都给出的部分与首次回执逐字节相同。 */
   sv: Sv;
   /** 这次写入的写入号。请求里全部 op 都是按来源键的 unchanged / skipped 时不产生事件，不给。 */
   seq?: Seq;
