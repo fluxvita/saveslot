@@ -75,6 +75,18 @@ describe("the rewritten query", () => {
     expect(() => e.partition([])).toThrow("key of another length");
   });
 
+  it("a partition keeps every string constant of the rule as written", () => {
+    const e = evaluated(
+      "SELECT date_trunc('week', date::timestamp)::date AS w, count(*) AS n FROM runs WHERE feeling IS DISTINCT FROM '@@KEY0@@' GROUP BY 1",
+      ["w", "n"],
+      "bucketed",
+    );
+    const p = e.partition(["2026-11-02"]);
+    expect(p.sql).toContain("'@@KEY0@@'");
+    expect(p.sql.split("CAST($1 AS date)").length - 1).toBe(3);
+    expect(p.params).toEqual(["2026-11-02"]);
+  });
+
   it("only a bucket of the date time field reads through it: the field itself, or date_trunc of it by a unit", () => {
     const range = (sql: string, fields: readonly string[], td: "none" | "bucketed") => {
       const p = evaluated(sql, fields, td).partition(["2026-11-02"]).sql;

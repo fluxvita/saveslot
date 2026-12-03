@@ -813,6 +813,34 @@ const WEEKLY_FIELDS = [
 ];
 
 describe("fixed cases", () => {
+  it("a bucket rule with a string constant that looks like nothing special: partitions give the full result", async () => {
+    // The partition query is built from the rule's text, where a string constant is written as
+    // it is; whatever it holds must reach the database unchanged.
+    await load(tableOf("t1"), [
+      run("2024-01-01", "1", { f4: "@@KEY0@@" }),
+      run("2024-01-02", "1", { f4: "fine" }),
+      run("2024-01-08", "1"),
+    ]);
+    const e = evaluateRule(
+      derivedSchema(
+        rule(
+          "SELECT date_trunc('week', date::timestamp)::date AS w, count(*) AS n FROM runs WHERE feeling IS DISTINCT FROM '@@KEY0@@' GROUP BY 1",
+          ["w", "n"],
+          "bucketed",
+        ),
+      ),
+      "t9",
+    );
+    const full = await attempt("s_phys", e.all.sql);
+    if ("error" in full) throw new Error(full.error);
+    expect(sorted(byKey(e, full.rows)).map(([, d]) => [d.key[0], d.values["f2"]])).toEqual([
+      ["2024-01-01", "1"],
+      ["2024-01-08", "1"],
+    ]);
+    expect(e.partition(["2024-01-01"]).sql).toContain("'@@KEY0@@'");
+    expect(await partitionsAgree(e, full.rows, "string constant")).toBe(2);
+  });
+
   it("bucket keys read their bucket through the time field: month ends, a leap day, a new year, Monday weeks, quarters, no value", async () => {
     // Days on both sides of every boundary: a Sunday and the Monday after it, month ends (a leap
     // February), quarter ends, a year's last and first day; one revoked row on a boundary.

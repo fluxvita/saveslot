@@ -797,15 +797,17 @@ export function evaluateRule(
       // index on that field can serve it: a half-open range from the bucket's start, bounds
       // computed by the database from the key's value, or `IS NULL` for the group without a value.
       // The condition on the result below stays, so the rows read are exactly the group's in any
-      // case: a value that starts no bucket has no row in its group, bounded or not.
+      // case: a value that starts no bucket has no row in its group, bounded or not. The range
+      // places no value of its own: the key's parameter follows the call's values, which the
+      // body prints as the head does, so its number is known before the statement is printed.
+      const param = (i: number) => `CAST($${head.pre.length + i + 1} AS date)`;
       const ranges = buckets.flatMap((b, i) => {
         if (b === undefined) return [];
         const col = `"f_${b.field}"`;
-        const v = `@@KEY${i}@@`;
         return [
           values[i] === null
             ? `${col} IS NULL`
-            : `${col} >= ${v} AND ${col} < (${v} + interval '${b.length}')::date`,
+            : `${col} >= ${param(i)} AND ${col} < (${param(i)} + interval '${b.length}')::date`,
         ];
       });
       const bounded =
@@ -815,17 +817,15 @@ export function evaluateRule(
               (p) =>
                 `WITH ${p.logical(ranges.join(" AND "))} SELECT ${cols.join(", ")} FROM (${p.body()}) AS "r"`,
             );
-      const n = bounded.pre.length;
-      const text = bounded.text.replace(
-        /@@KEY([0-9]+)@@/g,
-        (_, i: string) => `CAST($${n + Number(i) + 1} AS date)`,
-      );
+      if (bounded.pre.length !== head.pre.length)
+        internal("a bounded partition places other values than the rule");
+      const n = head.pre.length;
       const conds = key.map((f, i) => {
         const t = KEY_TYPE[f.type] ?? internal(`key field ${f.id} of type ${f.type}`);
         return `"r"."${f.id}" IS NOT DISTINCT FROM CAST($${n + i + 1} AS ${t})`;
       });
       return {
-        sql: `${text} WHERE ${conds.join(" AND ")}`,
+        sql: `${bounded.text} WHERE ${conds.join(" AND ")}`,
         params: [...bounded.pre, ...values.map(keyParam)],
       };
     },
