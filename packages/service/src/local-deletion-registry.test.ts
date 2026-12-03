@@ -1,0 +1,92 @@
+// Opening the local tenant reconciles the deletion registry with the log (03-deletion «删除登记：恢复
+// 备份不让删除复活», the second table; 02-architecture §4 `openTenant` step 4): the log is the truth,
+// the registry is corrected, and a combination normal running cannot reach stops the tenant, naming
+// the deletion and both states. Fictional names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  confirmDeletion,
+  type DeletionEntry,
+  previewDeletion,
+  type StorageBackend,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, describe, expect, it } from "vitest";
+import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { type HomeLock, initLocalHome } from "./local-init.ts";
+import {
+  closeLocalTenant,
+  type LocalTenant,
+  localUserContext,
+  openLocalTenant,
+} from "./local-tenant.ts";
+
+const T = 120_000;
+const NOW = "2026-11-10T08:00:00.000Z";
+const root = mkdtempSync(join(tmpdir(), "saveslot-local-deletion-registry-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }), T);
+const backend: StorageBackend = testBackend();
+// The home's lock is the daemon's; no process here runs on this home.
+const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
+let homes = 0;
+
+const LUNCHES = {
+  name: "lunches",
+  kind: "base",
+  description: "one row per lunch",
+  time: { type: "none" },
+  fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+};
+
+async function opened(home: string): Promise<LocalTenant> {
+  const r = await openLocalTenant({ home, backend, now: () => NOW });
+  if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);
+  return r.tenant;
+}
+
+/** A home with one deletion confirmed; the tenant open. */
+async function confirmedOnce(): Promise<{ home: string; t: LocalTenant; entry: DeletionEntry }> {
+  const home = join(root, `h${++homes}`);
+  await initLocalHome({ home, backend, lock: noLock, now: NOW });
+  const t = await opened(home);
+  const ctx = () => localUserContext(t, { now: NOW });
+  await schemaDraft(t.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCHES] },
+  });
+  await write(t.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "lunch was 45" }],
+    ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+  });
+  const source = await t.store.read(
+    async (tx) =>
+      (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+        ?.source_id as string,
+  );
+  const { binding } = await previewDeletion(t.store, { sources: [source] });
+  await confirmDeletion(t.store, t.anchor, ctx(), { binding, handle: "dc_test" });
+  const [entry] = (await t.anchor.read(t.tenant)).deletions;
+  if (entry === undefined) throw new Error("the confirmation registered nothing");
+  return { home, t, entry };
+}
+
+describe("opening the local tenant reconciles the deletion registry with the log", () => {
+  it(
+    "an entry left at intent, the deletion confirmed in the log: pending",
+    async () => {
+      const { home, t, entry } = await confirmedOnce();
+      // As a crash after the tenant's transaction and before the registry's update leaves it.
+      await t.anchor.putDeletion(t.tenant, { ...entry, state: "intent" });
+      await closeLocalTenant(t);
+      const again = await opened(home);
+      expect((await again.anchor.read(again.tenant)).deletions).toEqual([
+        { ...entry, state: "pending" },
+      ]);
+      await closeLocalTenant(again);
+    },
+    T,
+  );
+});

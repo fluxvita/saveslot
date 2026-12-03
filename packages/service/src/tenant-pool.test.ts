@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendImportEvent,
+  confirmDeletion,
   createOpsContext,
   createTenant,
   importIntoStaging,
+  previewDeletion,
   type ReadEntry,
   readBufferOf,
   readTail,
@@ -1242,6 +1244,71 @@ describe("TenantPool: at most maxOpen tenants open", () => {
       await p.use(b.id, async () => {});
       expect([...k.live]).toEqual([db(b)]);
       await p.closeAll();
+    },
+    T,
+  );
+});
+
+describe("TenantPool: opening reconciles the deletion registry with the log", () => {
+  it(
+    "an entry left at intent in the control plane, the deletion confirmed in the log: pending",
+    async () => {
+      const u = owner();
+      const e = await tenantOf(u);
+      const p = pool();
+      const ctx = () =>
+        createOpsContext({
+          tenant: e.id,
+          actor: u,
+          trigger: null,
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: NOW,
+          confirmation: null,
+        });
+      await p.use(e.id, async (t) => {
+        await schemaDraft(t.store, ctx(), {
+          document: {
+            slot: "home",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "lunches",
+                kind: "base",
+                description: "one row per lunch",
+                time: { type: "none" },
+                fields: [
+                  { name: "amount", type: "text", required: true, description: "what it cost" },
+                ],
+              },
+            ],
+          },
+        });
+        await write(t.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "lunch was 45" }],
+          ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+        });
+        const source = await t.store.read(
+          async (tx) =>
+            (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+              ?.source_id as string,
+        );
+        const { binding } = await previewDeletion(t.store, { sources: [source] });
+        await confirmDeletion(t.store, t.anchor, ctx(), { binding, handle: "dc_test" });
+      });
+      await p.closeAll();
+      const [entry] = (await cp.anchors.read(e.id)).deletions;
+      if (entry === undefined) throw new Error("the confirmation registered nothing");
+      // As a crash after the tenant's transaction and before the registry's update leaves it.
+      await cp.anchors.putDeletion(e.id, { ...entry, state: "intent" });
+      const again = pool();
+      await again.use(e.id, async () => {});
+      expect((await cp.anchors.read(e.id)).deletions).toEqual([{ ...entry, state: "pending" }]);
+      await again.closeAll();
     },
     T,
   );
