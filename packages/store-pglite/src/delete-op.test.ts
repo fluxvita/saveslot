@@ -408,6 +408,88 @@ describe("a preview's sources: not visible, not there or pending deletion: not_f
 
 describe("a deletion previewed and confirmed", () => {
   it(
+    "what it does not delete, the receipt's own fields, and the receipt's rows cut at 200",
+    async () => {
+      // A file the user sent, and 201 lunches read from it.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          {
+            kind: "file_ref",
+            name: "receipts.pdf",
+            mime: "application/pdf",
+            size: 10,
+            sha256: "A".repeat(64),
+          },
+        ],
+        ops: Array.from({ length: 201 }, (_, i) => ({
+          intent: "insert",
+          table: "lunches",
+          set: { amount: String(i) },
+        })),
+      });
+      const file = await s.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ source_id: string }>(
+              "SELECT source_id FROM sources WHERE kind = 'file_ref'",
+            )
+          ).rows[0]?.source_id as string,
+      );
+      const notDeleted = [
+        { kind: "external_file", sources: [file] },
+        { kind: "schema_text" },
+        { kind: "retained_metadata" },
+        { kind: "connection_names" },
+        { kind: "operation_labels" },
+      ];
+      const { preview, binding } = await previewDeletion(s.store, { sources: [file] });
+      expect([preview.total, preview.rows.length]).toEqual([201, 201]);
+      expect(preview.not_deleted).toEqual(notDeleted);
+      const receipt = await confirm(binding);
+      expect(receipt).toMatchObject({
+        rows_total: 201,
+        derived: [],
+        derived_total: 0,
+        retained_metadata: ["event_headers", "row_existence", "actors_and_intents"],
+        not_deleted: notDeleted,
+      });
+      expect(receipt.rows).toHaveLength(200);
+      expect("total" in receipt).toBe(false);
+      // Replayed: the same, rebuilt from the event.
+      const again = await confirm(binding);
+      expect(again).toMatchObject({
+        replayed: true,
+        rows_total: 201,
+        derived: [],
+        derived_total: 0,
+        retained_metadata: receipt.retained_metadata,
+        not_deleted: notDeleted,
+      });
+      expect(again.rows).toHaveLength(200);
+    },
+    T,
+  );
+
+  it(
+    "a preview of words alone: the kinds no deletion removes, no external file",
+    async () => {
+      await lunch();
+      const { preview } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      expect(preview.not_deleted).toEqual([
+        { kind: "schema_text" },
+        { kind: "retained_metadata" },
+        { kind: "connection_names" },
+        { kind: "operation_labels" },
+      ]);
+      expect(preview.total).toBe(preview.rows.length);
+    },
+    T,
+  );
+
+  it(
     "its task and explicit idempotency key are recorded on its event; the key used for another request is refused",
     async () => {
       const head = (seq: number) =>

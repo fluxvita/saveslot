@@ -136,17 +136,65 @@ export interface SupersededItem {
 const LIST_LIMIT = 50;
 
 /** The preview (04-contract-types §4.7 `DeletionPreviewResult`): the lists this version works out; the handle is the service's. */
+/**
+ * What a deletion does not delete (04-contract «deletion_preview» `not_deleted`; 03-deletion
+ * «预览与回执要写明的内容»): the kinds no deletion ever removes, each time, and the external files
+ * the deleted sources refer to, when they do.
+ */
+export interface NotDeleted {
+  readonly kind:
+    | "external_file"
+    | "schema_text"
+    | "retained_metadata"
+    | "connection_names"
+    | "operation_labels";
+  readonly sources?: readonly string[];
+}
+
+/** The kinds of what no deletion removes, listed in every preview and receipt. */
+const NEVER_DELETED = [
+  "schema_text",
+  "retained_metadata",
+  "connection_names",
+  "operation_labels",
+] as const;
+
+/** What the deletion of sources `ids` (external IDs) does not delete. */
+async function notDeletedOf(tx: ReadTx, ids: readonly string[]): Promise<NotDeleted[]> {
+  const r = await tx.query<{ source_id: string }>(
+    "SELECT source_id FROM sources WHERE source_id = ANY($1) AND kind = 'file_ref' ORDER BY source_id",
+    [[...ids]] as never,
+  );
+  const files = r.rows.map((x) => x.source_id);
+  return [
+    ...(files.length > 0 ? [{ kind: "external_file" as const, sources: files }] : []),
+    ...NEVER_DELETED.map((kind) => ({ kind })),
+  ];
+}
+
+/** The longest `rows` of a receipt (04-contract-types `DeleteResult`); `rows_total` is all. */
+const RECEIPT_ROWS = 200;
+
+/**
+ * The metadata a deletion keeps (03-deletion «删除后保留的元数据»): the event headers, which row and
+ * whether it existed, who did what with which intent.
+ */
+const RETAINED_METADATA = ["event_headers", "row_existence", "actors_and_intents"] as const;
+
 export interface DeletionPreview {
   readonly slot: string;
   readonly kind: "privacy";
   readonly totals: { readonly sources: number; readonly rows: number; readonly derived: number };
   readonly rows: readonly PreviewRow[];
+  /** The number of `rows` (`PageResult.total`): all of them, as this version does not page. */
+  readonly total: number;
   readonly now_effective: readonly NowEffective[];
   readonly now_effective_total: number;
   readonly now_awaiting: readonly NowAwaiting[];
   readonly now_awaiting_total: number;
   readonly superseded: readonly SupersededItem[];
   readonly superseded_total: number;
+  readonly not_deleted: readonly NotDeleted[];
 }
 
 export interface PreviewOutcome {
@@ -155,7 +203,8 @@ export interface PreviewOutcome {
 }
 
 /** The receipt (04-contract-types §5.4 `DeleteResult`): the lists this version works out. */
-export interface DeletionReceipt extends Omit<DeletionPreview, "slot" | "rows" | "now_awaiting"> {
+export interface DeletionReceipt
+  extends Omit<DeletionPreview, "slot" | "rows" | "total" | "now_awaiting"> {
   readonly now_awaiting: readonly NowAwaitingOpened[];
   readonly deletion: {
     readonly id: string;
@@ -170,6 +219,13 @@ export interface DeletionReceipt extends Omit<DeletionPreview, "slot" | "rows" |
   readonly seq: Seq;
   readonly rows: readonly (PreviewRow & { readonly ver?: string })[];
   readonly rows_total: number;
+  /**
+   * The derived values the deletion changes: none, as a deletion reaching a table a derived table
+   * reads is refused in this version (`derived`).
+   */
+  readonly derived: readonly never[];
+  readonly derived_total: 0;
+  readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
   /** A replayed receipt rebuilt from the event: the rows' details are not (04-contract-types §5.4). */
   readonly omitted?: readonly ("rows" | "lists")[];
@@ -206,7 +262,12 @@ interface Writers {
   readonly who: ReadonlyMap<string, unknown>;
 }
 
-function previewOf(plan: DeletionPlan, writers: Writers, items = plan.items): DeletionPreview {
+function previewOf(
+  plan: DeletionPlan,
+  writers: Writers,
+  notDeleted: readonly NotDeleted[],
+  items = plan.items,
+): DeletionPreview {
   const rows = previewRows(plan);
   const nowEffective: NowEffective[] = [];
   const nowAwaiting: (NowAwaiting & { readonly opened: string })[] = [];
@@ -290,12 +351,14 @@ function previewOf(plan: DeletionPlan, writers: Writers, items = plan.items): De
     kind: "privacy",
     totals: { sources: plan.sources.length, rows: rows.length, derived: 0 },
     rows,
+    total: rows.length,
     now_effective: byFirst(nowEffective),
     now_effective_total: nowEffective.length,
     now_awaiting: byFirst(nowAwaiting).map(({ opened: _, ...x }) => x),
     now_awaiting_total: nowAwaiting.length,
     superseded: superseded.slice(0, LIST_LIMIT),
     superseded_total: superseded.length,
+    not_deleted: notDeleted,
   };
 }
 
@@ -309,7 +372,14 @@ async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome
     });
   }
   return {
-    preview: { ...previewOf(plan, await writersOf(tx, impactOps(plan.items))), slot: name },
+    preview: {
+      ...previewOf(
+        plan,
+        await writersOf(tx, impactOps(plan.items)),
+        await notDeletedOf(tx, plan.sourceIds),
+      ),
+      slot: name,
+    },
     binding: {
       deletion: `pi_${randomCrockford(16)}`,
       slot: plan.slot,
@@ -408,7 +478,7 @@ function receiptOf(
   /** The items opened, in the order of `now_awaiting` (the item events'). */
   opened: readonly string[] = [],
 ): DeletionReceipt {
-  const { slot: _slot, rows, now_awaiting, ...rest } = preview;
+  const { slot: _slot, rows, total: _total, now_awaiting, ...rest } = preview;
   return {
     deletion: {
       id: d.id,
@@ -424,12 +494,15 @@ function receiptOf(
       item: { id: opened[i] as string, item_ver: itemVerOf(opened[i] as string, d.seq, d.rc) },
       impact: x.impact,
     })),
-    rows: rows.map((r) => {
+    rows: rows.slice(0, RECEIPT_ROWS).map((r) => {
       const id = r.target.row ?? r.target.entity ?? "";
       const v = vers.get(id);
       return v !== undefined ? { ...r, ver: verOf(v as Seq, d.rc) } : r;
     }),
     rows_total: rows.length,
+    derived: [],
+    derived_total: 0,
+    retained_metadata: RETAINED_METADATA,
     ...(replayed ? { replayed: true as const } : {}),
   };
 }
@@ -733,7 +806,7 @@ export async function confirmDeletion(
         );
         const lists = await replayedItems(tx, input.binding.slot, was.seq, rc);
         const preview: DeletionPreview = {
-          ...replayedPreview(input.binding),
+          ...replayedPreview(input.binding, await notDeletedOf(tx, input.binding.sources)),
           totals: { sources: was.sources, rows: rows.length, derived: 0 },
           rows,
           superseded: lists.superseded.slice(0, LIST_LIMIT),
@@ -816,7 +889,12 @@ export async function confirmDeletion(
       );
       return {
         receipt: receiptOf(
-          previewOf(plan, await writersOf(tx, impactOps(items)), items),
+          previewOf(
+            plan,
+            await writersOf(tx, impactOps(items)),
+            await notDeletedOf(tx, input.binding.sources),
+            items,
+          ),
           { id, seq, dueAt, rc },
           vers,
           false,
@@ -916,17 +994,19 @@ export async function appendDeletion(
  * What a replayed request's receipt lists besides the deletion: the sources are pending deletion
  * now, so the plan is not worked out again; the receipt names the deletion and its event.
  */
-function replayedPreview(b: DeletionBinding): DeletionPreview {
+function replayedPreview(b: DeletionBinding, notDeleted: readonly NotDeleted[]): DeletionPreview {
   return {
     slot: b.slot,
     kind: "privacy",
     totals: { sources: b.sources.length, rows: 0, derived: 0 },
     rows: [],
+    total: 0,
     now_effective: [],
     now_effective_total: 0,
     now_awaiting: [],
     now_awaiting_total: 0,
     superseded: [],
     superseded_total: 0,
+    not_deleted: notDeleted,
   };
 }

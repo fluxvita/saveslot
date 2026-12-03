@@ -510,7 +510,7 @@ Not provided in 0.2.0 yet: `deletion_preview` (including the `dc_` handle) repor
 - **Only `rows[]` is paged**; the other lists each have at most 50 entries, with the total given in addition. `totals` is always the full amount; `dc_` is bound to the whole preview and does not change with paging.
 - **The deletion ID is pre-allocated at preview time** and bound in `dc_`. Recognizing that "this `dc_` has already been executed" relies on looking up the deletion table by this deletion ID, not on a content hash.
 - **When a preview expires**: after the preview, a write, a resolution or a deletion changed any of the rows / entities, items or source data the preview lists ("What the preview and the receipt must state" in the data model).
-- The order of judgement when producing the preview again by `{confirm}`: this `dc_` has already been executed → `handle_expired` (`executed`, with the deletion ID); the signature has expired or the restore count does not match → `handle_expired`; a write later than the preview within the scope of impact → `preview_outdated` (with the new preview).
+- The order of judgement when producing the preview again by `{confirm}`: this `dc_` has already been executed → `handle_expired` (`executed`, with the deletion ID); the signature has expired or the restore count does not match → `handle_expired`; a write later than the preview within the scope of impact → `preview_outdated` (with the new preview and a new `dc_`).
 
 ### `pending`
 
