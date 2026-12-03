@@ -442,6 +442,13 @@ export type Change =
    * partitions' rows gone from `partitions`, to be registered again by the switch's `write.derived`.
    */
   | { readonly kind: "partitions_clear"; readonly table_id: string }
+  /**
+   * A deletion's confirmation: the rows of derived physical tables no version reads any more (a
+   * rule changed, a derived table dropped) whose rule read an affected table, emptied: a derived
+   * value of a past moment is computed again, never read from them (08 «物理做法»), so they hold
+   * nothing but what may rest on deleted content (K11).
+   */
+  | { readonly kind: "derived_rows_clear"; readonly tables: readonly string[] }
   /** A derived partition registered: its group key as JCS (`partitions`). */
   | {
       readonly kind: "partition_insert";

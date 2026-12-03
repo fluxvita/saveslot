@@ -128,7 +128,8 @@ export async function refreshDerivedAround(
 
 /**
  * The derived blocks a deletion lists (09 §5.7 «key 块什么时候列入位置列表», `checksum`):
- * - the `key` block holding the mapping of each partition the deletion empties (`emptied`);
+ * - the `key` block holding the mapping of each partition the deletion empties (`emptied`), when
+ *   its own read set holds a contribution taken away;
  * - for each `write.derived` whose read set holds a contribution taken away (a deleted contribution
  *   on a table it reads, at or before its `read_pos`): its `checksum`, and its `key` unless that
  *   holds its partition's mapping (one a switch superseded, or a later registration).
@@ -141,6 +142,8 @@ export async function derivedPositions(
     readonly bases: readonly BaseCitations[];
     readonly deleted: ReadonlySet<string>;
     readonly emptied: readonly PartitionId[];
+    /** The derived tables the slot's current version stores (not computed at read time). */
+    readonly current: ReadonlySet<string>;
   },
 ): Promise<BlockAddress[]> {
   // The earliest contribution taken away on each base table.
@@ -163,28 +166,39 @@ export async function derivedPositions(
   // a mapping (a switch gives up those of a group its new rule has no rows for: §5.7 "新规则下没有
   // 行的分区不再有映射"; a mapping cleared at expiry has none).
   const holders = new Map<PartitionId, number>();
+  // The partitions whose derived table the current version no longer stores (the draft dropped
+  // it): their mappings stay in `partitions` until their blocks are removed, and no write of the
+  // current version registers them again.
+  const gone = new Set<PartitionId>();
   if (partitions.length > 0) {
-    const h = await tx.query<{ partition_id: string; derived_seq: unknown }>(
-      `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
+    const h = await tx.query<{ partition_id: string; derived_seq: unknown; table_id: string }>(
+      `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq, pt.derived_table_id AS table_id
        FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
        WHERE d.partition_id = ANY($1)
-         AND EXISTS (SELECT 1 FROM partitions pt
-                     WHERE pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL)
        ORDER BY d.partition_id, d.derived_seq DESC`,
       [partitions] as never,
     );
-    for (const x of h.rows) holders.set(x.partition_id as PartitionId, Number(x.derived_seq));
+    for (const x of h.rows) {
+      holders.set(x.partition_id as PartitionId, Number(x.derived_seq));
+      if (!input.current.has(x.table_id)) gone.add(x.partition_id as PartitionId);
+    }
   }
   const candidates = new Map<string, BlockAddress>();
   const add = (seq: number, path: string) =>
     candidates.set(`${seq} ${path}`, { seq: seq as Seq, path } as BlockAddress);
   for (const [seq, partition] of reached) {
     add(seq, "checksum");
-    if (holders.get(partition) !== seq) add(seq, "key");
+    // A key no longer holding its partition's mapping; and any key of a dropped derived table's
+    // partition: nothing registers it again, so it is not kept for a group with rows again.
+    if (holders.get(partition) !== seq || gone.has(partition)) add(seq, "key");
   }
+  // The holding key of a group the deletion empties, when the holding write's read set holds a
+  // contribution it takes away (03-deletion «由源数据派生出的内容»: "持有它的那一次的来源被删除、
+  // 且分组因删除变空时清除"): a holder registered from rows the deletion leaves is not listed.
   for (const partition of input.emptied) {
     const holder = holders.get(partition);
-    if (holder !== undefined) add(holder, "key");
+    if (holder !== undefined && reached.has(holder)) add(holder, "key");
   }
   if (candidates.size === 0) return [];
   // Only the blocks there and not removed, one event at a time (few: the derived writes reached).

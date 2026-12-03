@@ -99,6 +99,11 @@ export interface DeletionRow {
 
 export interface DeletionInput {
   readonly rows: readonly DeletionRow[];
+  /**
+   * The derived physical tables of retired versions, not the current version's, whose rule reads
+   * an affected table (a confirmation only): emptied with it.
+   */
+  readonly retiredDerived?: readonly string[];
 }
 
 const key = (event: Seq, target: string, k: number) => `${event}/${target}/${k}`;
@@ -432,6 +437,9 @@ export function planDeletionConfirmed(seq: Seq, present: Obj, input: DeletionInp
   }
   return [
     ...planRows(seq, present, input, listed, "deletion"),
+    ...(input.retiredDerived !== undefined && input.retiredDerived.length > 0
+      ? [{ kind: "derived_rows_clear", tables: input.retiredDerived } as Change]
+      : []),
     // The deleted sources read as pending deletion: no write refers to them as evidence any more
     // (03-deletion «撤回与宽限期»: `pending_deletion_source`).
     { kind: "sources_state", seqs: [...(t["sources"] as Seq[])], state: "pending_deletion" },

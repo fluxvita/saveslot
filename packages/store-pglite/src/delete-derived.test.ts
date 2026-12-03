@@ -167,6 +167,30 @@ const partitionOf = async (date: string) =>
     await rows("SELECT partition_id FROM partitions WHERE group_key = $1", [JSON.stringify([date])])
   )[0]?.["partition_id"] as string | undefined;
 
+const DRINKS = {
+  name: "drinks",
+  kind: "base",
+  description: "one row per drink",
+  time: { type: "event", field: "date" },
+  fields: [
+    { name: "date", type: "date", required: true, description: "the day" },
+    { name: "kcal", type: "integer", required: true, description: "energy" },
+  ],
+};
+/** A draft of `tables` (and `extra`, such as `drop_tables`) on version `base`, confirmed. */
+const switchTo = async (tables: unknown[], base: number, extra: Record<string, unknown> = {}) => {
+  const d = (await schemaDraft(s.store, ctx(), {
+    document: { slot: "diet", base_version: base, timezone: "UTC", tables, ...extra },
+  })) as Any;
+  if (d.outcome === "pending")
+    await resolve(s.store, ctx(), {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    } as never);
+  return d;
+};
+
 beforeAll(async () => {
   s = await openReusable("saveslot-delete-derived-");
   scratch = await openReusable("saveslot-delete-derived-scratch-");
@@ -435,6 +459,103 @@ describe("a deletion on a table a derived table reads", () => {
         handle: "dc_test",
       }).catch((x: unknown) => x);
       expect((e as Any).code).toBe("preview_outdated");
+    },
+    T,
+  );
+
+  it(
+    "the derived table dropped since: the blocks of its writes that read the deleted content are listed, its key with them",
+    async () => {
+      // Decided from the log's derived reads, not the current version (which no longer has it);
+      // its partitions are registered by nothing again, so a key holding a mapping is listed too.
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      await meal("2026-11-09", 700, "lunch 700 on the ninth");
+      const [w] = await writesOf((await partitionOf("2026-11-09")) as string);
+      await switchTo([], 1, { drop_tables: ["daily"] });
+      const { receipt } = await deleteSaid("lunch 700");
+      const listed = await derivedListed((receipt as Any).seq as number);
+      expect(listed).toContainEqual([w?.seq, "key"]);
+      expect(listed).toContainEqual([w?.seq, "checksum"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "the rule changed to read another table: the blocks its earlier writes on the deleted content's table are listed",
+    async () => {
+      await switchTo([MEALS, DRINKS, DAILY], 1);
+      await meal("2026-11-09", 700, "lunch 700 on the ninth");
+      const [w] = await writesOf((await partitionOf("2026-11-09")) as string);
+      await switchTo(
+        [
+          MEALS,
+          DRINKS,
+          {
+            ...DAILY,
+            rule: {
+              sql: "SELECT date, sum(kcal) AS total FROM drinks GROUP BY date",
+              time_dependency: "bucketed",
+            },
+          },
+        ],
+        2,
+      );
+      const { receipt } = await deleteSaid("lunch 700");
+      const listed = await derivedListed((receipt as Any).seq as number);
+      expect(listed).toContainEqual([w?.seq, "key"]);
+      expect(listed).toContainEqual([w?.seq, "checksum"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "the rule changed and switched: the earlier physical derived table, read by nothing, is emptied by the confirmation",
+    async () => {
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      await meal("2026-11-01", 700, "lunch 700 on the first");
+      await switchTo(
+        [
+          MEALS,
+          {
+            ...DAILY,
+            rule: {
+              sql: "SELECT date, sum(kcal) * 2 AS total FROM meals GROUP BY date",
+              time_dependency: "bucketed",
+            },
+          },
+        ],
+        1,
+      );
+      expect(JSON.stringify(await rows('SELECT * FROM "d_t2_v1"'))).toContain("1200");
+      await deleteSaid("lunch 700");
+      expect(await rows('SELECT * FROM "d_t2_v1"')).toEqual([]);
+      expect(await daily()).toEqual([["2026-11-01", "1000"]]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a group emptied whose holding key was registered from rows the deletion leaves: that key not listed",
+    async () => {
+      // 03-deletion «由源数据派生出的内容»: cleared when the holding write's sources are deleted and
+      // the group empties. Alpha registered the group, was revoked; beta filled it again (no key);
+      // beta's source deleted: the group empties, but alpha's key rests on nothing deleted.
+      const a = (await meal("2026-11-05", 500, "alpha 500 on the fifth")) as Any;
+      const fifth = (await partitionOf("2026-11-05")) as string;
+      const [holder] = await writesOf(fifth);
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "drop alpha" }],
+        ops: [{ intent: "revoke", table: "meals", row: a.ops[0].target.row, ver: a.ops[0].ver }],
+      });
+      await meal("2026-11-05", 300, "beta 300 on the fifth");
+      const { receipt } = await deleteSaid("beta 300");
+      const listed = await derivedListed((receipt as Any).seq as number);
+      expect(listed).not.toContainEqual([holder?.seq, "key"]);
+      await replaysTheSame();
     },
     T,
   );

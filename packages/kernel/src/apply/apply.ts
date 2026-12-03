@@ -36,6 +36,7 @@ import type { BlockState, PreparedOperation } from "../log/index.ts";
 import { readEvents } from "../log/log.ts";
 import {
   type DerivedRow,
+  derivedLayout,
   evaluateRule,
   evaluating,
   type RecomputedPartition,
@@ -616,7 +617,19 @@ async function readInputs(
       })),
     };
   }
-  if (p.type === "deletion.confirmed") return { deletion: await readDeletion(tx, ev, p) };
+  if (p.type === "deletion.confirmed") {
+    const deletion = await readDeletion(tx, ev, p);
+    return {
+      deletion: {
+        ...deletion,
+        retiredDerived: await retiredDerivedOf(
+          tx,
+          ev.header["slot"] as string,
+          new Set(deletion.rows.map((r) => r.table.id as string)),
+        ),
+      },
+    };
+  }
   if (p.type === "deletion.cancelled") return { cancellation: await readCancellation(tx, ev, p) };
   if (p.type === "write.derived") {
     const derived = await readDerived(tx, ev, p, opts.recomputed);
@@ -778,6 +791,37 @@ type FieldValueOf = DerivedRow["key"][number];
 
 /** A restatement that gives the item's content itself (09 §5.9 `restated/<k>`). */
 export { givesContent };
+
+/**
+ * The derived physical tables a deletion's confirmation empties (`derived_rows_clear`): those of
+ * the slot's retired versions that the current version does not use, whose rule reads one of
+ * `tables`, by name, sorted.
+ */
+async function retiredDerivedOf(
+  tx: ReadTx,
+  slot: string,
+  tables: ReadonlySet<string>,
+): Promise<string[]> {
+  if (tables.size === 0) return [];
+  const r = await tx.query<{ state: string; body: string | null }>(
+    `SELECT s.state, c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+     WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
+    [slot],
+  );
+  const inUse = new Set<string>();
+  const out = new Set<string>();
+  for (const x of r.rows) {
+    if (x.body == null) continue;
+    const c = JSON.parse(x.body) as CompiledSchema;
+    for (const t of c.tables) {
+      if (t.kind !== "derived") continue;
+      const name = derivedLayout(t).table;
+      if (x.state === "current") inUse.add(name);
+      else if (t.rule.depends_on.some((d) => tables.has(d.table))) out.add(name);
+    }
+  }
+  return [...out].filter((n) => !inUse.has(n)).sort();
+}
 
 /**
  * What a `deletion.confirmed` touches (./deletion.ts): every row with an item whose own block it
@@ -1809,6 +1853,13 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.table_id, c.delta],
         `no count of ${c.table_id}`,
       );
+      return;
+    case "derived_rows_clear":
+      for (const t of c.tables) {
+        if (!/^d_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}$/.test(t))
+          throw new Error(`not a derived physical table: ${JSON.stringify(t)}`);
+        await tx.query(`DELETE FROM "${t}"`);
+      }
       return;
     case "partitions_clear":
       await tx.query("DELETE FROM partitions WHERE derived_table_id = $1", [c.table_id]);

@@ -1077,11 +1077,21 @@ class NeedsTrial extends Error {
 }
 
 /** Whether a derived table of the plan's slot reads an affected row's table. */
-const touchesDerived = (plan: DeletionPlan): boolean =>
-  derivedReads(
-    plan.schema,
-    plan.rows.map((r) => r.table.id),
-  );
+/**
+ * Whether a derived table reads an affected row's table: one of the current version (it is
+ * refreshed), or one whose derived writes read it, as the log has them (`derived_reads`): a derived
+ * table dropped since, or one whose rule no longer reads that table, still has blocks the deletion
+ * lists.
+ */
+async function touchesDerived(tx: ReadTx, plan: DeletionPlan): Promise<boolean> {
+  const tables = [...new Set(plan.rows.map((r) => r.table.id as string))];
+  if (derivedReads(plan.schema, tables)) return true;
+  if (tables.length === 0) return false;
+  const r = await tx.query("SELECT 1 FROM derived_reads WHERE base_table_id = ANY($1) LIMIT 1", [
+    tables,
+  ] as never);
+  return r.rows.length > 0;
+}
 
 /**
  * `plan` with its derived side (03-deletion «结果怎么落进日志»; 09 §5.7): when a derived table reads
@@ -1093,7 +1103,7 @@ const touchesDerived = (plan: DeletionPlan): boolean =>
  * `preview_outdated`. Any other plan is returned as it is.
  */
 export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<DeletionPlan> {
-  if (!touchesDerived(plan)) return plan;
+  if (!(await touchesDerived(tx, plan))) return plan;
   const tail = await readTail(tx);
   // Who appends the trial: the tenant's user; when: the log's last time. Neither stays.
   const user = (
@@ -1125,6 +1135,9 @@ export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<Delet
     bases: plan.bases,
     deleted: plan.deleted,
     emptied: derived.filter((w) => w.target.emptied).map((w) => w.target.partition),
+    current: new Set(
+      plan.schema.tables.flatMap((t) => (t.kind === "derived" ? [t.id as string] : [])),
+    ),
   });
   const seen = new Set(plan.positions.map((p) => `${p.seq} ${p.path}`));
   const positions = [
@@ -1155,7 +1168,7 @@ async function withPlan<T>(
   try {
     return await store.read((tx) =>
       body(tx, async (p) => {
-        if (touchesDerived(p)) throw new NeedsTrial();
+        if (await touchesDerived(tx, p)) throw new NeedsTrial();
         return p;
       }),
     );
