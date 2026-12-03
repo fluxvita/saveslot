@@ -33,7 +33,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
-import { readEvents } from "../log/log.ts";
+import { readEvents, type StoredEvent } from "../log/log.ts";
 import {
   type DerivedRow,
   evaluateRule,
@@ -1200,7 +1200,7 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
     [rowId],
   );
   const written = await writtenInterval(tx, ev, p, table);
-  const keyFrom = await keyFromOf(tx, ev, p);
+  const keyFrom = await keyFromOf(tx, ev, p, table);
   return {
     table,
     items,
@@ -1216,20 +1216,56 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
 
 /**
  * The row a caller's op took its key from (the head's `ops/<i>/target.key_from`, 09 §5.7), if the
- * op is one giving a row its key by transfer. Only a caller's write has it: a revert's write-backs
- * and a decision's write never give a key.
+ * op is one giving a row its key by transfer. Only a caller's write giving a row without a key its
+ * key has it: one with a key field's item that did not create its row. A revert's write-backs, a
+ * decision's write and a write by key creating its row never do, and their head is not read.
  */
-async function keyFromOf(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<string | undefined> {
-  if (p.present["revert"] !== undefined) return undefined;
-  const index = (p.present["target"] as Obj)["op_index"];
-  if (typeof index !== "number") return undefined;
-  const op = Number(ev.header["op"]);
-  const stored = (await readEvents(tx, op, op))[0];
-  if (stored === undefined || stored.header["type"] !== "write.head") return undefined;
-  const t = parsed(stored).present[`ops/${index}/target`] as Obj | undefined;
+async function keyFromOf(
+  tx: ReadTx,
+  ev: ApplyEvent,
+  p: Parsed,
+  table: CompiledBaseTable,
+): Promise<string | undefined> {
+  const keyFields = table.time.type !== "state" ? table.external_key : undefined;
+  if (keyFields === undefined || p.present["revert"] !== undefined) return undefined;
+  const target = p.present["target"] as Obj;
+  const index = target["op_index"];
+  if (typeof index !== "number" || target["created"] === true) return undefined;
+  const givesKey = p.paths.some((path) => {
+    const m = /^fields\/([^/]+)\/\d+$/.exec(path);
+    return m !== null && (keyFields as readonly string[]).includes(m[1] as string);
+  });
+  if (!givesKey) return undefined;
+  const head = await headOf(tx, Number(ev.header["op"]));
+  const t = head?.present[`ops/${index}/target`] as Obj | undefined;
   const from = t?.["key_from"];
   return typeof from === "string" ? from : undefined;
 }
+
+/**
+ * The operation's `write.head`, parsed, if its first event is one: read once an operation in a
+ * transaction, however many of its `write.base` events ask (a request of N ops would otherwise read
+ * and parse a head growing with N, N times). The last operation asked is kept, by transaction, for
+ * one call of `applyEvents`: a head's blocks do not change while its own operation is applied.
+ */
+const heads = new WeakMap<
+  ReadTx,
+  { op: number; head: Parsed | undefined; stored: StoredEvent | undefined }
+>();
+async function headEventOf(
+  tx: ReadTx,
+  op: number,
+): Promise<{ head: Parsed | undefined; stored: StoredEvent | undefined }> {
+  const kept = heads.get(tx);
+  if (kept !== undefined && kept.op === op) return kept;
+  const stored = (await readEvents(tx, op as Seq, op as Seq))[0];
+  const head =
+    stored !== undefined && stored.header["type"] === "write.head" ? parsed(stored) : undefined;
+  const entry = { op, head, stored: head !== undefined ? stored : undefined };
+  heads.set(tx, entry);
+  return entry;
+}
+const headOf = async (tx: ReadTx, op: number) => (await headEventOf(tx, op)).head;
 
 /**
  * A caller's write or revoke on a state table (05-time «佐证端点»): its interval as written (the
@@ -1256,10 +1292,8 @@ async function writtenInterval(
   if (table.time.type !== "state" || p.present["revert"] !== undefined) return undefined;
   const index = (p.present["target"] as Obj)["op_index"];
   if (typeof index !== "number") return undefined;
-  const op = Number(ev.header["op"]);
-  const stored = (await readEvents(tx, op, op))[0];
-  if (stored === undefined || stored.header["type"] !== "write.head") return undefined;
-  const head = parsed(stored);
+  const { head, stored } = await headEventOf(tx, Number(ev.header["op"]));
+  if (head === undefined || stored === undefined) return undefined;
   const ctx = head.present["ctx"] as { now: string; today: string };
   const path = `ops/${index}/valid`;
   const block = stored.blocks.get(path);
@@ -1933,8 +1967,14 @@ export async function applyEvents(
   events: Iterable<ApplyEvent>,
   opts: ApplyOptions = {},
 ): Promise<void> {
-  for (const ev of events) {
-    const inputs = await readInputs(tx, ev, parsed(ev), opts);
-    for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
+  // A head read for this call's write.base events is kept for this call only (`headEventOf`).
+  heads.delete(tx);
+  try {
+    for (const ev of events) {
+      const inputs = await readInputs(tx, ev, parsed(ev), opts);
+      for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
+    }
+  } finally {
+    heads.delete(tx);
   }
 }
