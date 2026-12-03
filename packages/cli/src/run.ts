@@ -829,9 +829,10 @@ async function policySetCommand(
   if (allow.some((c) => deny.includes(c))) throw new UsageError(TEXTS.policySetBoth);
   const c = await client();
   const all = await allSlots(c);
-  // By name first, as `policy.set` resolves it: a name can look like another slot's ID. By ID only
-  // when no slot has that name (names are unique among the slots there are).
-  const found = all.find((x) => x.slot === which) ?? all.find((x) => x.slot_id === which);
+  // By ID first; by name only when no ID is it (names are unique among the slots there are, and a
+  // slot name does not have the shape of a slot ID). Sent by the name found: `policy.set` takes
+  // a name only.
+  const found = all.find((x) => x.slot_id === which) ?? all.find((x) => x.slot === which);
   if (found === undefined) throw new Failed(TEXTS.slotNotFound, 4);
   const current = await c.slots.policy({ slot: found.slot });
   const now = new Set<string>(current.auto_apply);

@@ -1,5 +1,7 @@
 // The codes and reasons the kernel's errors carry (contract-core, 04-contract-types §9).
+// A slot name refused for the shape of a slot ID (03-data-model/10 «名字»), for the outer layers.
 export {
+  hasSlotIdShape,
   KERNEL_OUTER_ERROR_REASONS,
   type KernelErrorCode,
   type KernelErrorDetail,

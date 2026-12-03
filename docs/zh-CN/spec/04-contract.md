@@ -51,7 +51,8 @@
 
 类型见 types 第 1 节。
 
-- **表**：限定名 `ledger.expenses`，或在可见范围内不重名时只写 `expenses`；有歧义时报 `invalid_argument`（`ambiguous_table`）并附候选。**slot** 参数接受名字或 `slot_id`。
+- **表**：限定名 `ledger.expenses`，或在可见范围内不重名时只写 `expenses`；有歧义时报 `invalid_argument`（`ambiguous_table`）并附候选。
+- **slot**：参数接受名字或 `slot_id`。按形状分：是 `slot_id` 的形状（`sl_` 加 16 位 Crockford base32 字符）就按 ID 找，不再按名字找；否则按名字找（不分 ASCII 大小写）。slot 名不得是这个形状（data-model「名字」），新建与改名时拒绝，所以两者不会混淆。这条规则之前就叫这种名字的 slot 照旧可用、数据不动，只是在收名字或 ID 的参数里那串字符按 ID 解析；`saveslot doctor` 列出这样的 slot，提醒改名。只收名字的参数（如 `policy.get`、`policy.set`）照旧按名字找。
 - **名字只在可见范围内解析**（可见范围见第 12 节）：不重名的判断、`ambiguous_table` 的候选、旧名解析都只看这个凭证可见的 slot 与表。旧名解析只对表名与字段名：slot 改名之后旧名不再解析，按旧名写的限定名与以 slot 名作参数的地方都与名字不存在相同（data-model「旧名字还认多久」）。范围外的名字不会出现在任何结果、报错、候选与提示里。
 - **名字按版本解析**：写入按请求带的 `sv` 解析名字（改名后带旧名的写入照常接受）；读取接受最近几个版本内的旧名，`warnings` 给 `renamed`（data-model「schema 文档格式」）。表与字段的别名（`aliases`）不是名字，不参与解析，见第 10 节 `catalog`。
 - **行**：事件类表、无时间表用 `row`；状态类表用 `entity` 或 `entity_key`（schema 声明的自然键）；派生表用 `key`（分组键，只读；saveslot 内部换成不透明的 `partition_id`）。除 `table` 外恰好给一个。事件类表、无时间表声明了来源键（来源系统里认出同一条记录的键，见 5.1「按来源键写入」）时，写入还可以用 `external_key` 定位（5.1）；读操作的参数不收 `external_key`，给了报 `invalid_argument`。结果里服务端总是给出 ID，有自然键 / 分组键 / 来源键时一并给出。

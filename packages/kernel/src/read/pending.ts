@@ -27,7 +27,7 @@ import type {
   RowId,
   SchemaChangeRecord,
 } from "@fluxvita/saveslot-contract-core";
-import { canonicalize } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, isId } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadId } from "../audit/index.ts";
 import {
   candidateImpactBlocks,
@@ -375,7 +375,10 @@ async function listOf(
   if (has(params, "slot")) {
     const v = get(params, "slot");
     if (typeof v !== "string" || v === "") throw invalid("malformed", "slot");
-    only = slots.find((s) => fold(s.name) === fold(v) || s.slot === v);
+    // A string of the shape of a slot ID is one, never a name (04-contract «slot»).
+    only = isId("slot", v)
+      ? slots.find((s) => s.slot === v)
+      : slots.find((s) => fold(s.name) === fold(v));
     if (only === undefined)
       throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   }

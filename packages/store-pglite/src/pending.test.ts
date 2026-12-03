@@ -1491,6 +1491,16 @@ describe("the list: totals, order and slots", () => {
       expect((await p({ slot: "ledger" })).items?.map((x) => (x as { slot: string }).slot)).toEqual(
         ["ledger"],
       );
+      // A name of a slot ID's shape, as a store from before such names were refused may hold
+      // (10 «名字»): ledger, listed first, named with ledger2's ID. That string is ledger2's ID,
+      // never ledger's name (04-contract «slot»); ledger is still found by its own ID.
+      await s.store.write((tx) =>
+        tx.query("UPDATE slots SET name = $1 WHERE id = $2", [OTHER_SLOT, SLOT]),
+      );
+      const slotsOf = async (slot: string) =>
+        (await p({ slot })).items?.map((x) => (x as { slot: string }).slot);
+      expect(await slotsOf(OTHER_SLOT)).toEqual(["ledger2"]);
+      expect(await slotsOf(SLOT)).toEqual([OTHER_SLOT]);
     },
     T,
   );

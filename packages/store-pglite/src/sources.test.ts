@@ -180,6 +180,30 @@ describe("a slot the caller sees only in part", () => {
   );
 });
 
+describe("the slot parameter", () => {
+  it(
+    "a string of a slot ID's shape is an ID, never a name, even of a slot so named from before (04-contract «slot»)",
+    async () => {
+      await said("noodles, 18", [
+        { intent: "insert", table: "ledger.lunch", set: { note: "noodles", amount: 18 } },
+      ]);
+      const id = (await list({ limit: 1 })).sources[0]?.id as string;
+      // A name such a store may hold from before these names were refused (10 «名字»), and no
+      // slot's ID.
+      const named = `sl_${"9".repeat(16)}`;
+      await s.store.write((tx) =>
+        tx.query("UPDATE slots SET name = $1 WHERE id = $2", [named, SLOT]),
+      );
+      expect(await refusal(() => list({ slot: named }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+      });
+      expect((await list({ slot: SLOT })).sources.map((x) => x.id)).toEqual([id]);
+    },
+    T,
+  );
+});
+
 describe("a correction's sources", () => {
   it(
     "the source a correct write took its value from is marked; the first one is not",

@@ -2714,7 +2714,7 @@ function detailGuide(x: R): Line[] {
   // A name not of a name's form and a reserved name are one code (03-data-model/10 «名字»).
   if (x["code"] === "reserved_name") {
     lines.push(
-      t`    a name is letters, digits and underscores, a letter first, at most 63; a field is not named valid, valid_from, valid_to, row_id or entity_id`,
+      t`    a name is letters, digits and underscores, a letter first, at most 63; a field is not named valid, valid_from, valid_to, row_id or entity_id; a slot is not named like a slot ID (sl_ and 16 letters or digits)`,
     );
   }
   // A ref field's value (03-data-model/04 «引用字段（ref）»).

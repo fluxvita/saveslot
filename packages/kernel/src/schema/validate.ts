@@ -16,7 +16,7 @@
 // - derived tables: 07 «文档结构 · 派生表» row (rule, field declarations); keys only base tables or
 //   base fields take: 04-contract «schema_draft» (key_not_applicable, external_key_table_kind)
 
-import { FIELD_TYPES } from "@fluxvita/saveslot-contract-core";
+import { FIELD_TYPES, hasSlotIdShape } from "@fluxvita/saveslot-contract-core";
 import { fold } from "../apply/index.ts";
 import type {
   DocDerivedTable,
@@ -429,7 +429,7 @@ export const FIELDS_MAX = 200;
 /** Every finding of the document, in document order. Empty when it compiles. */
 export function validate(doc: DocSlot, existingSlotNames: readonly string[]): SchemaDetail[] {
   const out = new Findings();
-  if (!NAME.test(doc.slot)) out.add("slot", "reserved_name");
+  if (!NAME.test(doc.slot) || hasSlotIdShape(doc.slot)) out.add("slot", "reserved_name");
   if (existingSlotNames.some((n) => fold(n) === fold(doc.slot))) out.add("slot", "duplicate_name");
   if (existingSlotNames.length >= SLOTS_MAX) {
     out.add("slot", "out_of_bounds", { max: String(SLOTS_MAX) });

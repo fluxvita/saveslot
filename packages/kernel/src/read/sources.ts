@@ -34,7 +34,7 @@
 //   source read); never the search text (04-write-and-read «读取记录里记什么形状»).
 
 import type { ItemId, SlotId, SourceId } from "@fluxvita/saveslot-contract-core";
-import { canonicalize, SOURCE_KINDS } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, isId, SOURCE_KINDS } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry } from "../audit/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import {
@@ -344,7 +344,10 @@ export async function sourcesInTx(
   const slot =
     slotName === undefined
       ? undefined
-      : slots.find((s) => s.slot === slotName || fold(s.name) === fold(slotName));
+      : // A string of the shape of a slot ID is one, never a name (04-contract «slot»).
+        isId("slot", slotName)
+        ? slots.find((s) => s.slot === slotName)
+        : slots.find((s) => fold(s.name) === fold(slotName));
   if (slotName !== undefined && slot === undefined) {
     throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   }

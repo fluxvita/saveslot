@@ -1847,6 +1847,14 @@ describe("errors, and the order they come in", () => {
     ]);
   });
 
+  it("a rename to a name of the shape of a slot ID, in any ASCII case: reserved_name", () => {
+    for (const name of ["sl_0123456789ABCDEF", "Sl_0123456789aBcDeF"]) {
+      expect(details(run(listing([], (d) => (d.rename_to = name))))).toEqual([
+        "slot reserved_name",
+      ]);
+    }
+  });
+
   it("a table renamed to the name a dropped table had is fine", () => {
     const r = ok(
       run(
