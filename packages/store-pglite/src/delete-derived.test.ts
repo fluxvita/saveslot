@@ -583,4 +583,40 @@ describe("a deletion on a table a derived table reads", () => {
     },
     T,
   );
+
+  it(
+    "SUM changed to AVG, the groups the same: a group the deletion empties lists the switch's holding key and the earlier key, each with its checksum",
+    async () => {
+      // The derived-table decision §3, last point: the new block holds the mapping and is listed as
+      // the group empties; the old one, superseded, is listed by its reads: the key value is left in
+      // neither.
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      await meal("2026-11-02", 300, "snack 300 on the second");
+      const second = (await partitionOf("2026-11-02")) as string;
+      const [before] = await writesOf(second);
+      await switchTo(
+        [
+          MEALS,
+          {
+            ...DAILY,
+            rule: {
+              sql: "SELECT date, avg(kcal) AS total FROM meals GROUP BY date",
+              time_dependency: "bucketed",
+            },
+          },
+        ],
+        1,
+      );
+      const after = (await writesOf(second)).at(-1);
+      expect(after).toMatchObject({ key: true });
+      const { receipt } = await deleteSaid("snack 300");
+      const listed = await derivedListed((receipt as Any).seq as number);
+      for (const w of [before, after]) {
+        expect(listed).toContainEqual([w?.seq, "key"]);
+        expect(listed).toContainEqual([w?.seq, "checksum"]);
+      }
+      await replaysTheSame();
+    },
+    T,
+  );
 });

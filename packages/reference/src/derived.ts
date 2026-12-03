@@ -83,7 +83,15 @@ export interface DerivedEntry {
  */
 export interface SwitchEntry {
   readonly seq: number;
+  /** Its operation: the derived writes of that operation follow it. */
+  readonly op: number;
   readonly switched: readonly string[];
+}
+
+/** A `deletion.confirmed`, with the `key` blocks it lists (their writes' seq). */
+export interface DeletionEntry {
+  readonly seq: number;
+  readonly keysListed: ReadonlySet<number>;
 }
 
 /** A partition's mapping: its key, and the `write.derived` whose `key` block holds it. */
@@ -99,7 +107,7 @@ export interface Mapping {
  * registers it anew (its own `key`).
  */
 export function mappingsOf(
-  entries: readonly (DerivedEntry | SwitchEntry)[],
+  entries: readonly (DerivedEntry | SwitchEntry | DeletionEntry)[],
   removed: ReadonlySet<number> = new Set(),
 ): Map<string, Map<string, Mapping>> {
   const out = new Map<string, Map<string, Mapping>>();
@@ -112,6 +120,7 @@ export function mappingsOf(
     return t;
   };
   for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
+    if ("keysListed" in e) continue;
     // A switch gives up every mapping of the tables whose rule it changes; the derived writes after
     // it in its operation register again those with rows.
     if ("switched" in e) {
@@ -140,27 +149,76 @@ export interface DerivedWritten {
 }
 
 /**
- * The derived blocks a deletion lists, as `<seq> <path>`. `takenAway`: the base write events whose
- * contributions it takes away, with their table; `holders`: each partition's holding `key` block
- * (`mappingsOf` before the deletion); `emptied`: the partitions it empties.
+ * The derived blocks a deletion lists, as `<seq> <path>`, read off 09 §5.7 and 03-deletion
+ * «由源数据派生出的内容» sentence by sentence:
+ *
+ * - `checksum`: "读集里有贡献被删除时列入" (§5.7 `checksum`): the write read, on a table in `reads`
+ *   at or before `read_pos`, a contribution taken away;
+ * - a `key` not holding its partition's mapping: "与同一条 write.derived 的 checksum 同时列入";
+ * - the `key` holding it: "在分组因删除而变空、并且它自己的读集里有贡献被删除时列入" — the 03-deletion
+ *   row's "持有它的那一次的来源被删除、且分组因删除变空时清除";
+ * - a dropped derived table's `key`, holding or not: "与 checksum 同时列入" (nothing registers its
+ *   partitions again).
+ *
+ * `takenAway`: the base write events whose contributions the deletion takes away, with their table;
+ * `holders`: each partition's holding `key` block (`mappingsOf` before the deletion); `emptied`:
+ * the partitions it empties; `current`: the derived tables the current version stores.
  */
 export function derivedBlocksListed(input: {
   readonly writes: readonly DerivedWritten[];
   readonly takenAway: readonly { readonly table: string; readonly seq: number }[];
   readonly holders: ReadonlyMap<string, number>;
   readonly emptied: readonly string[];
+  readonly current: ReadonlySet<string>;
 }): Set<string> {
+  const readsTakenAway = (w: DerivedWritten) =>
+    input.takenAway.some((c) => w.reads.includes(c.table) && c.seq <= w.readPos);
+  const holds = (w: DerivedWritten) => input.holders.get(w.partition) === w.seq;
+  const emptied = new Set(input.emptied);
   const out = new Set<string>();
-  const bySeq = new Map(input.writes.map((w) => [w.seq, w]));
-  for (const p of input.emptied) {
-    const h = input.holders.get(p);
-    if (h !== undefined && bySeq.get(h)?.hasKey === true) out.add(`${h} key`);
-  }
   for (const w of input.writes) {
-    const reached = input.takenAway.some((c) => w.reads.includes(c.table) && c.seq <= w.readPos);
-    if (!reached) continue;
-    if (w.hasChecksum) out.add(`${w.seq} checksum`);
-    if (w.hasKey && input.holders.get(w.partition) !== w.seq) out.add(`${w.seq} key`);
+    const reached = readsTakenAway(w);
+    if (w.hasChecksum && reached) out.add(`${w.seq} checksum`);
+    if (!w.hasKey) continue;
+    const dropped = !input.current.has(w.table);
+    if (holds(w) && !dropped) {
+      if (reached && emptied.has(w.partition)) out.add(`${w.seq} key`);
+    } else if (reached) out.add(`${w.seq} key`);
+  }
+  return out;
+}
+
+/**
+ * Whether each derived write is due a `key` block (09 §5.7 "key 只在三种情况下有"): its partition
+ * appears for the first time; the `key` block holding its partition's mapping is listed by a
+ * deletion and the group has rows again; its operation holds a `schema.switched`. A write that
+ * empties its partition has no `key`. By write seq.
+ */
+export function keysDue(
+  entries: readonly (DerivedEntry | SwitchEntry | DeletionEntry)[],
+): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  const seen = new Set<string>();
+  const holder = new Map<string, number>();
+  const listed = new Set<number>();
+  const switchOps = new Set<number>();
+  for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
+    if ("keysListed" in e) {
+      for (const k of e.keysListed) listed.add(k);
+      continue;
+    }
+    if ("switched" in e) {
+      switchOps.add(e.op);
+      continue;
+    }
+    const due =
+      !e.emptied &&
+      (!seen.has(e.partition) ||
+        switchOps.has(e.op) ||
+        (holder.has(e.partition) && listed.has(holder.get(e.partition) as number)));
+    out.set(e.seq, due);
+    seen.add(e.partition);
+    if (e.key !== undefined) holder.set(e.partition, e.seq);
   }
   return out;
 }
