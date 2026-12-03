@@ -4,7 +4,7 @@
 // control plane implementation of the service is meant to run it too.
 
 import { describe, expect, it } from "vitest";
-import type { AnchorStore, AnchorStoreErrorCode, DeletionEntry } from "./anchor.ts";
+import type { AnchorStore, AnchorStoreErrorCode, DeletionEntry, PrincipalEntry } from "./anchor.ts";
 
 export interface AnchorStoreSubject {
   /** A store with nothing in it. */
@@ -30,6 +30,17 @@ export function deletionEntry(n: number, patch: Partial<DeletionEntry> = {}): De
   };
 }
 
+/** A connection state entry; `n` makes the ID distinct. Revoked, two slots. */
+export function principalEntry(n: number, patch: Partial<PrincipalEntry> = {}): PrincipalEntry {
+  return {
+    principal: `ci_${String(n).padStart(26, "0")}`,
+    state: "revoked",
+    scopes: ["saveslot.read", "saveslot.write"],
+    slots: [`sl_${"A".repeat(26)}`, `sl_${"B".repeat(26)}`],
+    ...patch,
+  };
+}
+
 /** Expects the promise to reject with an AnchorStoreError of `code`. */
 async function refuses(p: Promise<unknown>, code: AnchorStoreErrorCode): Promise<void> {
   await expect(p).rejects.toMatchObject({ name: "AnchorStoreError", code });
@@ -42,7 +53,57 @@ export function anchorStoreConformance(
   describe(`anchor store conformance: ${name}`, () => {
     it("reads the empty anchor for a tenant never written", async () => {
       const { store } = await make();
-      expect(await store.read(TENANT)).toEqual({ deletions: [], highWater: 0, restoreCount: 0 });
+      expect(await store.read(TENANT)).toEqual({
+        deletions: [],
+        principals: [],
+        highWater: 0,
+        restoreCount: 0,
+      });
+    });
+
+    describe("putPrincipal", () => {
+      it("adds entries in order and replaces the one of a connection as a whole", async () => {
+        const { store } = await make();
+        await store.putPrincipal(TENANT, principalEntry(1));
+        await store.putPrincipal(TENANT, principalEntry(2, { state: "active", slots: [] }));
+        const replaced = principalEntry(1, { state: "active" });
+        const { slots: _, ...all } = replaced;
+        await store.putPrincipal(TENANT, all);
+        expect((await store.read(TENANT)).principals).toEqual([
+          all,
+          principalEntry(2, { state: "active", slots: [] }),
+        ]);
+        expect((await store.read(OTHER)).principals).toEqual([]);
+      });
+
+      it("keeps every state of the port, apart from the deletion entries", async () => {
+        const { store } = await make();
+        await store.putDeletion(TENANT, deletionEntry(1));
+        const states = ["active", "revoked", "disabled"] as const;
+        for (const [i, state] of states.entries())
+          await store.putPrincipal(TENANT, principalEntry(i, { state }));
+        const a = await store.read(TENANT);
+        expect(a.principals.map((e) => e.state)).toEqual(states);
+        expect(a.deletions).toEqual([deletionEntry(1)]);
+      });
+
+      it.each<[string, Partial<Record<keyof PrincipalEntry, unknown>> | "extra"]>([
+        ["an empty ID", { principal: "" }],
+        ["an unknown state", { state: "paused" }],
+        ["scopes not a list", { scopes: "saveslot.read" }],
+        ["a scope listed twice", { scopes: ["saveslot.read", "saveslot.read"] }],
+        ["slots not ascending", { slots: [`sl_${"B".repeat(26)}`, `sl_${"A".repeat(26)}`] }],
+        ["an empty slot ID", { slots: [""] }],
+        ["an extra key", "extra"],
+      ])("refuses an entry with %s and stores nothing", async (_, patch) => {
+        const { store } = await make();
+        const bad =
+          patch === "extra"
+            ? { ...principalEntry(1), name: "phone" }
+            : { ...principalEntry(1), ...patch };
+        await refuses(store.putPrincipal(TENANT, bad as PrincipalEntry), "invalid_entry");
+        expect((await store.read(TENANT)).principals).toEqual([]);
+      });
     });
 
     describe("putDeletion and removeDeletion", () => {
@@ -134,6 +195,7 @@ export function anchorStoreConformance(
           const { store } = await make();
           expect(await store.read(tenant)).toEqual({
             deletions: [],
+            principals: [],
             highWater: 0,
             restoreCount: 0,
           });
@@ -141,11 +203,13 @@ export function anchorStoreConformance(
           await store.putDeletion(tenant, deletionEntry(1));
           expect(await store.read(tenant)).toEqual({
             deletions: [deletionEntry(1)],
+            principals: [],
             highWater: 5,
             restoreCount: 0,
           });
           expect(await store.read(TENANT)).toEqual({
             deletions: [],
+            principals: [],
             highWater: 0,
             restoreCount: 0,
           });
@@ -167,10 +231,16 @@ export function anchorStoreConformance(
         await store.advanceHighWater(OTHER, 5);
         expect(await store.read(TENANT)).toEqual({
           deletions: [deletionEntry(1)],
+          principals: [],
           highWater: 0,
           restoreCount: 0,
         });
-        expect(await store.read(OTHER)).toEqual({ deletions: [], highWater: 5, restoreCount: 0 });
+        expect(await store.read(OTHER)).toEqual({
+          deletions: [],
+          principals: [],
+          highWater: 5,
+          restoreCount: 0,
+        });
       });
 
       it("returns copies: changing what was read or given changes nothing stored", async () => {
@@ -218,6 +288,7 @@ export function anchorStoreConformance(
         const a = await store.beginRestore(TENANT, "rs_1");
         expect(a).toEqual({
           deletions: [],
+          principals: [],
           highWater: 0,
           restoreCount: 1,
           restoreInProgress: "rs_1",
@@ -231,6 +302,7 @@ export function anchorStoreConformance(
         const again = await store.beginRestore(TENANT, "rs_2");
         expect(again).toEqual({
           deletions: [],
+          principals: [],
           highWater: 0,
           restoreCount: 1,
           restoreInProgress: "rs_1",
@@ -243,10 +315,20 @@ export function anchorStoreConformance(
         await store.advanceHighWater(TENANT, 50);
         await store.beginRestore(TENANT, "rs_1");
         await store.endRestore(TENANT, "rs_1", 40);
-        expect(await store.read(TENANT)).toEqual({ deletions: [], highWater: 50, restoreCount: 1 });
+        expect(await store.read(TENANT)).toEqual({
+          deletions: [],
+          principals: [],
+          highWater: 50,
+          restoreCount: 1,
+        });
         await store.beginRestore(TENANT, "rs_2");
         await store.endRestore(TENANT, "rs_2", 60);
-        expect(await store.read(TENANT)).toEqual({ deletions: [], highWater: 60, restoreCount: 2 });
+        expect(await store.read(TENANT)).toEqual({
+          deletions: [],
+          principals: [],
+          highWater: 60,
+          restoreCount: 2,
+        });
       });
 
       it("refuses to end a restore not in progress", async () => {
@@ -264,6 +346,7 @@ export function anchorStoreConformance(
         await store.beginImport(TENANT, "im_1");
         expect(await store.read(TENANT)).toEqual({
           deletions: [],
+          principals: [],
           highWater: 0,
           restoreCount: 0,
           importInProgress: "im_1",
@@ -279,6 +362,7 @@ export function anchorStoreConformance(
 
       it.each<[string, (s: AnchorStore) => Promise<unknown>]>([
         ["a deletion entry", (s) => s.putDeletion(TENANT, deletionEntry(1))],
+        ["a connection state", (s) => s.putPrincipal(TENANT, principalEntry(1))],
         [
           "a restore count",
           async (s) => {
@@ -308,6 +392,7 @@ export function anchorStoreConformance(
         });
         expect(await store.read(TENANT)).toEqual({
           deletions: [deletionEntry(1), deletionEntry(2, { state: "intent" })],
+          principals: [],
           highWater: 80,
           restoreCount: 4,
         });
@@ -318,7 +403,12 @@ export function anchorStoreConformance(
         await store.advanceHighWater(TENANT, 90);
         await store.beginImport(TENANT, "im_1");
         await store.endImport(TENANT, "im_1", { deletions: [], highWater: 80, restoreCount: 1 });
-        expect(await store.read(TENANT)).toEqual({ deletions: [], highWater: 90, restoreCount: 1 });
+        expect(await store.read(TENANT)).toEqual({
+          deletions: [],
+          principals: [],
+          highWater: 90,
+          restoreCount: 1,
+        });
       });
 
       it("refuses to end an import not in progress", async () => {
@@ -356,6 +446,7 @@ export function anchorStoreConformance(
         );
         expect(await store.read(TENANT)).toEqual({
           deletions: [],
+          principals: [],
           highWater: 0,
           restoreCount: 0,
           importInProgress: "im_1",
@@ -365,13 +456,23 @@ export function anchorStoreConformance(
       it("aborts: clears only the marker; nothing when none; refuses another import's", async () => {
         const { store } = await make();
         await store.abortImport(TENANT, "im_1");
-        expect(await store.read(TENANT)).toEqual({ deletions: [], highWater: 0, restoreCount: 0 });
+        expect(await store.read(TENANT)).toEqual({
+          deletions: [],
+          principals: [],
+          highWater: 0,
+          restoreCount: 0,
+        });
         await store.advanceHighWater(TENANT, 2);
         await store.beginImport(TENANT, "im_1");
         await refuses(store.abortImport(TENANT, "im_2"), "not_in_progress");
         await store.abortImport(TENANT, "im_1");
         await store.abortImport(TENANT, "im_1");
-        expect(await store.read(TENANT)).toEqual({ deletions: [], highWater: 2, restoreCount: 0 });
+        expect(await store.read(TENANT)).toEqual({
+          deletions: [],
+          principals: [],
+          highWater: 2,
+          restoreCount: 0,
+        });
       });
     });
 
@@ -379,12 +480,14 @@ export function anchorStoreConformance(
       const { store, reopen } = await make();
       if (reopen === undefined) return;
       await store.putDeletion(TENANT, deletionEntry(1));
+      await store.putPrincipal(TENANT, principalEntry(1));
       await store.advanceHighWater(TENANT, 7);
       await store.beginRestore(TENANT, "rs_1");
       await store.beginImport(OTHER, "im_1");
       const again = await reopen();
       expect(await again.read(TENANT)).toEqual({
         deletions: [deletionEntry(1)],
+        principals: [principalEntry(1)],
         highWater: 7,
         restoreCount: 1,
         restoreInProgress: "rs_1",

@@ -610,7 +610,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -628,7 +628,7 @@ describe("runServer: servers one after another on one control database", () => {
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
       );
-      expect(f.rows[0]?.value).toBe("4");
+      expect(f.rows[0]?.value).toBe(String(CONTROL_FORMAT));
     },
     T,
   );
@@ -3356,6 +3356,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         // The control database as format 1 left it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) => tx.query("DROP TABLE anchor_principals"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
@@ -3511,6 +3512,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) => tx.query("DROP TABLE anchor_principals"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
@@ -4549,6 +4551,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
       // Back to format 3, which has no generation yet: the start upgrades it to 4.
       await db.write(async (tx) => {
         await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
+        await tx.query("DROP TABLE anchor_principals");
         await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
       });
       // No handle key file: the start fails after the upgrade.

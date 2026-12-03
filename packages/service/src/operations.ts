@@ -630,7 +630,7 @@ export async function runOperation(o: {
             );
           }
           const c = noted(
-            await changeConnectionSlots(store, ctx, {
+            await changeConnectionSlots(store, o.tenant.anchor, ctx, {
               id: params["id"] as never,
               slots: slots as never,
             }),
