@@ -260,6 +260,16 @@ describe("a preview given again by its handle: the same, or why not (04-contract
   };
 
   it(
+    "a preview names its slot by name, as the contract's results do",
+    async () => {
+      await lunch();
+      const out = await previewDeletion(s.store, { sources: [await sourceId("no, lunch was 35")] });
+      expect(out.preview.slot).toBe("home");
+    },
+    T,
+  );
+
+  it(
     "nothing changed since: the same preview and the same binding",
     async () => {
       await lunch();
