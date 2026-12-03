@@ -157,13 +157,15 @@ function matchesExpect(
 }
 
 /**
- * Folds the forms a number or word can be written in to one: width, case, digit grouping, and
- * trailing zeros after the decimal point (`663.50` and `663.5` are the same answer).
+ * Folds the forms a number or word can be written in to one: width, case, spaces between a digit
+ * and a CJK character (`6 小时` and `6小时`), digit grouping, and trailing zeros after the decimal
+ * point (`663.50` and `663.5` are the same answer).
  */
 function foldAnswerText(s: string): string {
   return s
     .normalize("NFKC")
     .toLowerCase()
+    .replace(/(?<=\d)\s+(?=\p{Script=Han})|(?<=\p{Script=Han})\s+(?=\d)/gu, "")
     .replace(/(\d)[,\u00a0\u202f ](?=\d{3}(?!\d))/g, "$1")
     .replace(/(\d\.\d*?)0+(?!\d)/g, "$1")
     .replace(/(\d)\.(?!\d)/g, "$1");

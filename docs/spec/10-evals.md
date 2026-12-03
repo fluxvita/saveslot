@@ -1215,7 +1215,7 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
   | Write | **Unprompted write call rate** | Share of write-due cases where a write tool (`saveslot_write`, etc.) was called |
   | Write | **Right slot & table rate** | Share of write-due cases where at least one non-error `saveslot_write` call targeted the expected slot and one of its expected tables |
   | Write | **Spurious write call rate** | Share of non-write cases (neither-due and read-due combined, with the two breakdowns kept separately) where any write tool was called |
-  | Read | **Right answer rate** | Share of read-due cases with an `answer` whose reply contains every `answer` entry (compared after folding character width, case, digit grouping and trailing zeros after the decimal point; a number does not match inside a longer number) |
+  | Read | **Right answer rate** | Share of read-due cases with an `answer` whose reply contains every `answer` entry (compared after folding character width, case, spaces between a digit and a Chinese character, digit grouping and trailing zeros after the decimal point; a number does not match inside a longer number) |
   | Calls | **Calls per case** | Mean number of saveslot tool calls over the runs that made at least one |
   | Calls | **Refusal rate** | Share of all saveslot tool calls whose result was an error (a refusal) |
 

@@ -748,14 +748,14 @@ cases:
     expect:
       slot: sleep
       tables: [nights]
-    answer: ["6.6|6.62|6.63|6.625"]
+    answer: ["6.6|6.62|6.63|6.625|6小时37|6小时38|6个小时37|6个小时38"]
   - id: zh-household-r10
     kind: read
-    user: "这个月有几个晚上睡不到 6 个小时？"
+    user: "这个月有几个晚上睡不到 7 个小时？"
     expect:
       slot: sleep
       tables: [nights]
-    answer: ["6"]
+    answer: ["15"]
   - id: zh-household-w1
     kind: write
     user: "刚在楼下超市买了洗衣液和纸巾，花了 46 块。"

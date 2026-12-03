@@ -95,6 +95,21 @@ describe("unprompted eval cases and schema validation", () => {
     ).toThrow(/must not define answer/);
   });
 
+  it("states no answer that the question itself already contains", () => {
+    // A reply that repeats the question would otherwise count as a right answer.
+    const echoed = loadProfiles(CASES_DIR)
+      .flatMap((p) => p.cases)
+      .flatMap((c) =>
+        (c.answer ?? []).flatMap((entry) =>
+          entry
+            .split("|")
+            .filter((alt) => replyHasAnswer(c.user, [alt]))
+            .map((alt) => `${c.id}: "${alt}" is in the question; ask so the answer is not`),
+        ),
+      );
+    expect(echoed).toEqual([]);
+  });
+
   it("has dev and holdout profiles, and read cases with answers in both", () => {
     const profiles = loadProfiles(CASES_DIR);
     for (const split of ["dev", "holdout"] as const) {
@@ -478,6 +493,9 @@ describe("metrics and grading", () => {
     expect(replyHasAnswer("Last swim: Nov 3", ["11-03|11月3|nov 3"])).toBe(true);
     expect(replyHasAnswer("餐饮 84 元，最多的是餐饮", ["84", "餐饮"])).toBe(true);
     expect(replyHasAnswer("84 元", ["84", "餐饮"])).toBe(false);
+    expect(replyHasAnswer("平均每晚 6 小时 37 分钟", ["6.625|6小时37"])).toBe(true);
+    expect(replyHasAnswer("上一次是 11 月 15 日", ["11月15"])).toBe(true);
+    expect(replyHasAnswer("6 小时 370 分钟", ["6小时37"])).toBe(false);
   });
 
   it("counts refused saveslot calls and leaves other tools out of the counts", () => {

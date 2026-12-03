@@ -321,3 +321,4 @@ node --conditions=source evals/tools/unprompted.ts --model deepseek-chat \
 - Haiku 不带 `instructions` 时主动写只有 12/30：写入的触发靠的是 `instructions` 里那句话，工具描述没有替它说。
 - 「误读」里大多是与用户已有记录沾边的闲聊（「绿萝叶子发黄」时用户记着绿萝的养护，「二手电车值不值」时用户记着车辆保养）。读是只读的，这一项的高低要结合用例看，不直接当作错误。误写在所有组都是 0。
 - 第一次判分时 `zh-household-r9` 全部判错，原因是答案表写的四舍五入值（6.62）不对，实际平均是 6.625，模型答 6.63 或 6.625；已改正答案表，上表按改正后重判。
+- 上表之后又改了两道题，上表数字未按新题重跑：`zh-household-r10` 原问「睡不到 6 个小时」、答案也是 6，回复只要复述问题就算答对，改问「睡不到 7 个小时」（答案 15）；`zh-household-r9` 的答案加上「6 小时 37 / 38 分」的写法。比较时数字与汉字之间的空格也一并统一。测试 `states no answer that the question itself already contains` 拦住答案出现在问题里的用例。
