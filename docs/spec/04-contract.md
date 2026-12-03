@@ -791,6 +791,7 @@ For the shape of the error object, the fields each error code carries, and which
   - a handle reports `handle_expired` (`restored`). After an import, handles are also invalidated because the signing key and tenant ID differ, and the same error is reported;
   - `pi_` reports `not_found` when it does not exist in the restored log (data-model "After deletion · The deletion register").
 - The confirming user and credential are recorded in the confirmation record, not in the handle; the hash of the impact summary bound by `dc_` is written into the content block of the "deletion confirmed" event and is deleted at expiry along with the deleted content.
+- **Signed handles are not encrypted** (`dc_`, `cur_`): the signature only ensures a handle was not altered, and its holder can read what it binds: in a `dc_` the deletion ID, the source data IDs, the slot ID, the seq and the restore count; in a `cur_` the query position. These IDs are opaque and hold no content; a caller holding someone else's handle can read them, but when it does not see every target, the answer it gets with the handle is the same as with a handle the service never gave (`deletion_preview`, `delete`).
 
 ## 16. Outer errors
 
