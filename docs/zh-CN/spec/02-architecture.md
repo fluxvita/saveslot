@@ -945,6 +945,8 @@ interface AnchorStore {
   | `control_upgraded` | 控制面库一组表升级做完 |
   | `control_upgrade_failed` | 控制面库一组表升级的一步失败（步骤与 SQLSTATE） |
   | `control_database_lost` | 控制面库的连接断了（§9「一个部署多个进程」） |
+  | `control_database_reconnected` | 控制面库断开之后重新连上、取到共享的锁、代数没变，接着服务（`ms`：断开了多久，§7「控制面库断开」） |
+  | `control_database_given_up` | 控制面库断开之后放弃重连，进程停下（`why`：`unreachable`、`lock_taken`、`generation`、`starting`、`closing`；§7「控制面库断开」） |
   | `keepalive_refused` | 一条控制面库连接设不了 TCP keepalive（`connection`），退回服务器自己的 |
   | `config_fingerprint_changed` | 独占地启动时，各进程相同的配置变了（只带变了的项名，[`06-cli.md`](06-cli.md) §4.1） |
   | `call_record_failed` | 这一分钟丢掉了调用记录（上一节「调用记录」） |

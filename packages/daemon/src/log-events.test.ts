@@ -69,10 +69,7 @@ const STORE_EVENTS = {
 };
 
 /** Events coming with a change not merged yet: neither in the code nor in the spec until then. */
-const PENDING: Readonly<Record<string, string>> = {
-  control_database_reconnected: "#397",
-  control_database_given_up: "#397",
-};
+const PENDING: Readonly<Record<string, string>> = {};
 
 const matches = (text: string, re: RegExp): string[][] =>
   [...text.matchAll(re)].map((m) => m.slice(1).filter((x): x is string => x !== undefined));

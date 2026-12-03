@@ -944,6 +944,8 @@ The service process's operational log for the deployer: request lines and call r
   | `control_upgraded` | A control database group's upgrade done |
   | `control_upgrade_failed` | A step of a control database group's upgrade failed (the step and the SQLSTATE) |
   | `control_database_lost` | The control database's connection broke (§9 "More than one process a deployment") |
+  | `control_database_reconnected` | After a break of the control database, connected again, the lock taken shared and the generation unchanged: serving on (`ms`: how long the break lasted, §7 "Break of the control database") |
+  | `control_database_given_up` | After a break of the control database, reconnecting given up and the process stopping (`why`: `unreachable`, `lock_taken`, `generation`, `starting`, `closing`; §7 "Break of the control database") |
   | `keepalive_refused` | A control database connection could not set TCP keepalive (`connection`); the server's own is used |
   | `config_fingerprint_changed` | Starting alone, the settings every process shares changed (the changed items' names only; [`06-cli.md`](06-cli.md) §4.1) |
   | `call_record_failed` | Call records dropped this minute (the previous section, "Call records") |
