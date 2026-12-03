@@ -26,6 +26,7 @@
 | `saveslot_catalog` | 读 | `catalog` | `saveslot.read` | 开 |
 | `saveslot_query` | 读 | `query` | `saveslot.read` | 开 |
 | `saveslot_sql` | 读 | `sql`（不暴露 `cursor`） | `saveslot.read` | 开 |
+| `saveslot_lookup` | 读 | `lookup` | `saveslot.read` | 0.3.0 起 |
 | `saveslot_history` | 读 | `history` | `saveslot.read` | 开 |
 | `saveslot_sources` | 读 | `sources`；`mode: "deletion_preview"` + 参数 `deletion` → `deletion_preview`（`deletion` 的形状是 `{kind, sources}`） | `saveslot.read` | 开 |
 | `saveslot_pending` | 读 | `pending` | `saveslot.read` | 开 |
@@ -35,9 +36,9 @@
 | `saveslot_delete` | 写（破坏性） | `delete` | `saveslot.delete` | 开 |
 | `saveslot_extract_claim`、`saveslot_extract_submit` | 写 | `extract_claim`、`extract_submit` | `saveslot.read` + `saveslot.write` | 后续 |
 
-- **工具数**：第一版 10 个，完整设计 12 个。"≤ 15"是软目标（references-mcp 第二节：工具定义随每次请求占上下文、相近工具越多越容易选错），最终按多步任务 eval 调整。
+- **工具数**：第一版 10 个，0.3.0 起 11 个（加 `saveslot_lookup`），完整设计 13 个。"≤ 15"是软目标（references-mcp 第二节：工具定义随每次请求占上下文、相近工具越多越容易选错），最终按多步任务 eval 调整。
 - **不进 MCP**：契约里的管理类操作（连接实例、slot 策略、读取审计、日志校验、对拍、导出）——低频、面向人或运维，走 HTTP / CLI。
-- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以 6 个读工具总在。`saveslot_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
+- **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以读工具总在（0.3.0 起 7 个）。`saveslot_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
 - **slot 范围不改变工具列表**：凭证限定到某几个 slot 时，工具照 scope 给出；范围外的 slot 对这个凭证与不存在完全相同，任何结果、报错、候选与提示里都不出现范围外的名字（第 7 节；contract 第 12 节）。
 - **越权怎么报**：
   - 调用了不在自己工具列表里的工具（整个请求缺 scope）：MCP 端点在传输层返回 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="<所需 scope>"`（RFC 6750 第 3.1 节的质询）。一个请求里有多次工具调用时，质询给的是其中第一个被拒的调用所需的 scope；`saveslot_resolve` 有 write、schema、delete 任一个就能调用，它被拒时质询给 `saveslot.write`（RFC 6750 的 `scope` 列的是全部都需要的 scope，把三个都列上反而不对）。MCP 授权规范把这个响应当作重新授权（step-up）的信号；客户端是否自动发起重新授权取决于它的实现，不发起时调用方看到的就是一次 403。
@@ -138,6 +139,8 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `evidence_unreferenced` | `第 1 段证据没有被任何 op 引用：已存为源数据，但不是任何值的来源` |
 | `evidence_not_stored` | `这次请求没有留下任何记录，带的第 0、1 段证据也没有存下` |
 | `premise_ver_fallback` | `前提没带 ver，用了你最近一次读到的 v40.0（rd_…）`；取自写入回执时同 `ver_fallback` |
+| `period_not_applied` | `sleep.notes 没有日期，没按时段筛，给的是全部` |
+| `group_by_unavailable` | `health.workouts 这一版不能按日分组，只给了汇总` |
 | `premise_already_changed` | `声明的前提在你读取之后已变（#60）；这一行已带上"前提已变"` |
 | `external_key_skipped` | `第 3、7 个 op 被跳过：第 3 个对应的行已撤销（#58）；第 7 个的来源键有一项可撤回的删除（pi_…）` |
 | `external_key_resync` | `这些行来自外部系统；删除后若连接器再次同步同一条记录，它会重新出现。要彻底忘掉，先在来源系统里删除，或让连接器停止同步它` |
@@ -294,6 +297,25 @@ e_01JA… ver=v103.0 | 2026-10-01 至 2026-11-09（含）| 5000 CNY
 ```
 
 **`saveslot_sql`**：结果头部写汇总标记（"本结果涉及 2 行有争议；逐行查看可用 saveslot_query"）；列名一行（`quantity` 列带单位），之后每行一条；结果表整体包在一个不可信边界里。表里每个单元格按 JSON 写（字符串带引号，`null`、`true` / `false` 照写），单元格之间用 ` | ` 隔开：值里的竖线、换行、引号都在引号里转义，空值与字符串 `"null"` 分得开。一行宽到放不进结果预算时报 `too_large`（`result_budget`），`narrow_by: ["sql"]`：在语句里少选几列、选短的列或改成聚合。
+
+**`saveslot_lookup`**：按 `status` 三种写法，都不是报错。
+
+- `answered`：第一行写用了哪张表、按什么时段（换算后的两个日期与时区）；第二行起逐个写对上的词和它对上的是什么（"food → category = food"、"spending → 表的别名"）；之后是汇总（条数，各字段的合计、平均、最小、最大，带单位）、分组（每组一行）、最近几行（写法同 `saveslot_sql` 的结果表）；最后是 `queries` 里的语句与参数，每条一段。对上的词、取值、别名与行一起放在不可信边界里；语句里的名字是名字，参数里的值同样放进边界。汇总标记照 `saveslot_sql` 写在头部。条数为 0 时写"这段时间没有记录"，有 `latest` 时接着写"最近一条是 2026-10-02"。
+- `ambiguous`："对上了不止一张表"，之后每张一行：全称、说明、对上的词，以及再调一次时的参数（`about: "health.workouts"`）。
+- `no_match`："没有对上 <about> 的表"，之后列出 `closest`（每张一行，写法同上），或 `slots`（每个 slot 一行：名字、说明、表名；超出的写"另有 N 个 slot"）。
+
+```
+health.workouts · 2026-11-20 至 2026-12-03（Asia/Shanghai）
+对上：leg → muscle_group = legs；workout → 表名
+3 条 · duration 合计 165 min · 平均 55 min · 最短 40 min · 最长 70 min
+最近 3 行：
+"2026-12-02" | "legs" | "70"
+…
+SQL：SELECT count(*) AS count, sum(duration) AS duration_sum, … FROM health.workouts WHERE muscle_group IN ($1) AND date >= $2 AND date <= $3
+参数：["legs", "2026-11-20", "2026-12-03"]
+```
+
+结果超出预算时，先少显示行（截断点就是行的边界，`truncated` 写明显示了几行），汇总、对上的词与语句总在；仍放不下报 `too_large`（`result_budget`），`narrow_by: ["period", "rows"]`。
 
 **`saveslot_history`**
 
@@ -537,8 +559,9 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 | 工具 | `title`（中文为内容的权威版本） | 英文 |
 |---|---|---|
-| `saveslot_catalog` | 查看用户记了什么（从这里开始） | See what this user has recorded (start here) |
-| `saveslot_query` | 查用户的记录 | Look up this user's records |
+| `saveslot_lookup` | 从用户的记录里找答案（从这里开始） | Answer from this user's records (start here) |
+| `saveslot_catalog` | 查看用户记了什么 | See what this user has recorded |
+| `saveslot_query` | 逐行读用户的记录 | Read this user's records row by row |
 | `saveslot_sql` | 汇总或比较用户的记录（只读 SQL） | Summarize or compare this user's records (read-only SQL) |
 | `saveslot_history` | 看用户某条记录的改动和过去的值 | See how this user's record changed and its past values |
 | `saveslot_sources` | 查用户原话和来源证据 | Find what this user originally said (sources) |
@@ -551,7 +574,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 | 工具 | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| 6 个读工具 | true（只写审计记录，不改数据） | false | — | false |
+| 读工具（0.3.0 起 7 个） | true（只写审计记录，不改数据） | false | — | false |
 | `saveslot_write` | false | true（更新、更正会覆盖当前值，撤销会让记录不再出现在当前结果里；历史都保留、可以回退） | true（服务端幂等） | false |
 | `saveslot_resolve` | false | true（确认一项可能覆盖已记的值，或让改名、删表这样的结构变更生效） | true | false |
 | `saveslot_schema_draft` | false | true（改 slot 可能改名、删表，这类变更要用户确认后才生效；新建的 slot 提交即生效） | true | false |
@@ -572,7 +595,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 ```
 saveslot 是这位用户的长期记录：他用的各个 Agent 共用同一份，内容会随时间变化（如支出、运动、预算、进度），每个值都留着来源与历史。
-什么时候读：用户问到自己的记录、数字、进度或过去的情况，而答案可能在下面列出的 slot 里时，先查 saveslot 再回答；回答以查到的为准，不以对话里的印象为准。
+什么时候读：用户问到自己的记录、数字、进度或过去的情况，而答案可能在下面列出的 slot 里时，先用 saveslot_lookup 查再回答；回答以查到的为准，不以对话里的印象为准。
 [有 saveslot.write]
 什么时候写：用户说出一件属于某张表的新事实、要求记下某件事、或指出之前记错了时，用 saveslot_write，并把用户的原话放进 evidence。用户只是在提问、假设或闲聊时不写；他说了这样一件事、又顺带问了别的，照样写下再回答，不改成问他要不要记。没有合适的表时先告诉用户。用户的话缺了决定这条记录是什么的信息（哪一餐、几组），或者这句话自己前后对不上（同一件事两个不能同时成立的数）时，先问清再写，不先写一条不完整的再问。用户说的与已有记录不同不算矛盾，那正是他要改的：照做，回复里提一句。只撤销用户逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算用户点名。用户要删掉全部、或一次删掉许多条时，不用 saveslot_write 去做：告诉他没有批量删除，并提出可以撤销他点名的那几条。
 [有 saveslot.schema，slot 范围为全部；不论有没有 saveslot.write：建 slot 之前有两道闸，这一句和 saveslot_schema_draft 描述里先征得同意那句；能建的凭证都要拿到这一句]
@@ -596,7 +619,7 @@ health: 2 张表
 ledger: 2 张表
 ```
 
-开头自成一体的前两段（saveslot 是什么、什么时候读；4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符；什么时候写、建 slot、改 slot 结构与确认的几段排在其后，随 scope 出现。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；按本节写下的全部段落算，含这一版还不出现的〔有 saveslot.delete〕那段，slot 清单的上限（下面第 3 条）按这个最长的组合定。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。"回答以查到的为准"只写在这里，`saveslot_query` 的描述不重复它。
+开头自成一体的前两段（saveslot 是什么、什么时候读；4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符；什么时候写、建 slot、改 slot 结构与确认的几段排在其后，随 scope 出现。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；按本节写下的全部段落算，含这一版还不出现的〔有 saveslot.delete〕那段，slot 清单的上限（下面第 3 条）按这个最长的组合定。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。0.3.0 对 `instructions` 的各处改动（含读的那一句改为先用 `saveslot_lookup`）都加进来之后量一次，slot 清单的上限（下面第 3 条）按量得的结果定。"回答以查到的为准"只写在这里，`saveslot_query` 的描述不重复它。
 
 **slot 清单**（最后一段）：
 
@@ -619,7 +642,9 @@ ledger: 2 张表
 
 名字的字符集（`[A-Za-z][A-Za-z0-9_]{0,62}`，不以 `_` 开头）保证名字不能另起一行、不能伪造边界标签、不能带标点，清单"每行一个 slot"的结构破坏不了。挡不住的是：持有"`saveslot.schema` 且范围为全部"的凭证的一方，仍能建出几个按字母序排列后读起来像短语的 slot 名。它的作用有限：这种凭证默认不授予；名字本来就在每个读结果里不带边界地出现；被带偏时后果不可逆的只有删除，而删除有两段式与 24 小时撤回（architecture §10）。将来若放开非 ASCII 名字，清单只列符合现在这条字符集的名字，其余计入未列出的数量，这一条届时重新看。
 
-**`saveslot_catalog`**：查看这位用户的 saveslot 里有哪些 slot、表和字段。用户问到自己的记录、而你还不知道有哪些表，或者表名、字段名、单位拿不准时，先用它；这次对话里已经看过、之后也没收到 schema 更新的提示时，不用再查。先用默认的 `list` 看全貌，再用 `level: "table"` 看某几张表的字段、单位、关系与数据概况；〔有 saveslot.schema〕要改 schema 时用 `level: "schema"` 取完整文档，改完交给 `saveslot_schema_draft`。〔P2 起〕表与字段可能带别名，那是用户对它的叫法，用来把用户的说法对到表上；写请求时用名字，别名不能代替名字。不返回数据本身，查数据用 `saveslot_query` / `saveslot_sql`。
+**`saveslot_lookup`**：用用户的说法查他记下的东西，一次给出答案。`about` 写几个词（"food spending"、"sleep"、"睡眠"），时段放 `period`（如 `this month`、`last 14 days`、`2026-11`）。saveslot 按表名、字段名、别名与选项值找到一张表，返回条数与合计、平均、最小、最大，可按日、周、月分组，以及最近几行；同时写明用了哪张表、哪些字段和条件，以及它跑的 SQL：要改一点再问，把它交给 `saveslot_sql`。找到不止一张表时不猜，列出它们，`about` 写成其中一张的 `slot.table` 再调；找不到时列出这位用户记了的、最接近的几项。只读，不改任何东西。结果不带 `ver`：要改某一行，先用 `saveslot_query` 读它。
+
+**`saveslot_catalog`**：查看这位用户的 saveslot 里有哪些 slot、表和字段。要知道他都记了什么，或者表名、字段名、单位拿不准时用它；这次对话里已经看过、之后也没收到 schema 更新的提示时，不用再查。先用默认的 `list` 看全貌，再用 `level: "table"` 看某几张表的字段、单位、关系与数据概况；〔有 saveslot.schema〕要改 schema 时用 `level: "schema"` 取完整文档，改完交给 `saveslot_schema_draft`。〔P2 起〕表与字段可能带别名，那是用户对它的叫法，用来把用户的说法对到表上；写请求时用名字，别名不能代替名字。不返回数据本身：用用户的说法直接要答案用 `saveslot_lookup`，查数据用 `saveslot_query` / `saveslot_sql`。
 
 **`saveslot_query`**：按表、条件、排序、条数查数据，可按业务时间（`valid_at` / `valid_during`）；状态类表上问某天之后还有没有安排，带上从那天起的 `valid_during`。用户问到某张表里的记录（某一天、某段时间、某个类别）时用它；要改一条已有的记录时，也先用它读到那一行。返回每行的 `ver`，改这一行时带上它；结果里的标记说明这一行的状态（有争议、待确认、〔P2 起〕前提已变等）。标着待确认或有争议的行，标记里带事项 ID（`pi_…`）：提议或候选是什么、会改掉什么、可选的处理方式，由 `saveslot_pending` 按这个 ID 给出；事项处理之前，读到的仍是当前值，提议与候选都没有生效。汇总、跨表关联由 `saveslot_sql` 做；一行怎么变成现在这样由 `saveslot_history` 给出；用户的原话、工具结果、文件这些证据由 `saveslot_sources` 给出，这里只有表里的记录。
 
@@ -654,7 +679,7 @@ ledger: 2 张表
 
 ### 9.1 参数说明
 
-第一版 10 个工具的全部参数。"必填"一栏空着的是可选。第 2 节列出的不暴露的契约字段不在这里。
+0.3.0 的 11 个工具的全部参数。"必填"一栏空着的是可选。第 2 节列出的不暴露的契约字段不在这里。
 
 **每个工具都有的**
 
@@ -665,6 +690,15 @@ ledger: 2 张表
 | `cursor` | | 上一页结果里的 `next_cursor`，原样带回取下一页。不要自己构造；换了查询条件就不要再带 |
 | `detail` | | `concise`（默认）；〔P2 起〕或 `detailed`。只在 `saveslot_query`，以及 `saveslot_history` 的 `as_of` 上有。默认就够用；需要完整的来源与标记明细时才用 `detailed` |
 | `idempotency_key` | | 只在 4 个写工具上有。平时不用给：内容相同的重发会被自动识别为同一次。**确实又发生了一笔内容相同的记录时**，带一个新的值再写。同一个值配不同的内容会报错。`saveslot_schema_draft` 上另写一句：同一个任务里再交同一份文档得到第一次的回执；带了键时，同一个键配同一份文档同样得到那张回执，配另一份文档会报错 |
+
+**`saveslot_lookup`**
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `about` | 是 | 要什么，用用户的说法写几个词，如 `food spending`、`sleep`、`leg workout`、`睡眠`；也可以直接写 `ledger.expenses`。时段不写在这里，放 `period` |
+| `period` | | 时段：`today`、`yesterday`、`this week` / `month` / `year`、`last week` / `month` / `year`（上一个完整的周、月、年）、`last N days` / `weeks` / `months`（含今天）、`2026`、`2026-11`、`2026-11-03`、`2026-11-01..2026-11-15`（两端都含）。按用户的时区，一周从周一开始。不给是全部 |
+| `group_by` | | `day`、`week`、`month`、`year`：在汇总之外按时段分组 |
+| `rows` | | 最近几行，默认 5，0–50；0 是只要汇总 |
 
 **`saveslot_catalog`**
 
@@ -928,6 +962,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/slots/{slot}/tables` | `catalog`（`table`，多张表） | `tables`（必填，最多 10 张） | `saveslot.read` | 200 |
 | `POST /v1/query` | `query` | 请求体 | `saveslot.read` | 200 |
 | `POST /v1/sql` | `sql` | 请求体 | `saveslot.read` | 200 |
+| `POST /v1/lookup` | `lookup` | 请求体 | `saveslot.read` | 200 |
 | `POST /v1/history` | `history`（各模式，含表级 `changes`） | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources`（`list`；带 `q` 即 `search`） | `slot`、`kind`、`from`、`to`、`q`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources`（`get`） | — | `saveslot.read` | 200 |

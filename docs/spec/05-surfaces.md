@@ -26,6 +26,7 @@ All names carry the `saveslot_` prefix; reads and writes are separate, deletion 
 | `saveslot_catalog` | Read | `catalog` | `saveslot.read` | Yes |
 | `saveslot_query` | Read | `query` | `saveslot.read` | Yes |
 | `saveslot_sql` | Read | `sql` (`cursor` not exposed) | `saveslot.read` | Yes |
+| `saveslot_lookup` | Read | `lookup` | `saveslot.read` | From 0.3.0 |
 | `saveslot_history` | Read | `history` | `saveslot.read` | Yes |
 | `saveslot_sources` | Read | `sources`; `mode: "deletion_preview"` + parameter `deletion` → `deletion_preview` (the shape of `deletion` is `{kind, sources}`) | `saveslot.read` | Yes |
 | `saveslot_pending` | Read | `pending` | `saveslot.read` | Yes |
@@ -35,9 +36,9 @@ All names carry the `saveslot_` prefix; reads and writes are separate, deletion 
 | `saveslot_delete` | Write (destructive) | `delete` | `saveslot.delete` | Yes |
 | `saveslot_extract_claim`, `saveslot_extract_submit` | Write | `extract_claim`, `extract_submit` | `saveslot.read` + `saveslot.write` | Later |
 
-- **Number of tools**: 10 in the first version, 12 in the complete design. "≤ 15" is a soft target (references-mcp section 2: tool definitions take up context with every request, and the more similar tools there are, the easier it is to pick the wrong one); the final number is adjusted by the multi-step task eval.
+- **Number of tools**: 10 in the first version, 11 from 0.3.0 (with `saveslot_lookup` added), 13 in the complete design. "≤ 15" is a soft target (references-mcp section 2: tool definitions take up context with every request, and the more similar tools there are, the easier it is to pick the wrong one); the final number is adjusted by the multi-step task eval.
 - **Not in MCP**: the administrative operations of the contract (connections, slot policy, read audit, log verification, replay comparison, export). They are low-frequency and meant for people or operators, and go through HTTP / CLI.
-- **The tool list is trimmed by scope**: if the credential lacks the scope a tool requires, the tool is not in the list. Every connection has `saveslot.read` (contract section 12), so the 6 read tools are always there. Which ways of resolving `saveslot_resolve` can use is decided by the scope table in contract section 6. The server's `instructions` (section 9) and the prompts list (10.1) are generated from the same set of scopes.
+- **The tool list is trimmed by scope**: if the credential lacks the scope a tool requires, the tool is not in the list. Every connection has `saveslot.read` (contract section 12), so the read tools are always there (7 from 0.3.0). Which ways of resolving `saveslot_resolve` can use is decided by the scope table in contract section 6. The server's `instructions` (section 9) and the prompts list (10.1) are generated from the same set of scopes.
 - **The slot range does not change the tool list**: when a credential is limited to some slots, the tools are given according to scope; for this credential a slot outside the range is exactly the same as one that does not exist, and no name outside the range appears in any result, error, candidate or hint (section 7; contract section 12).
 - **How an overstep is reported**:
   - A tool that is not in the caller's tool list is called (the whole request lacks a scope): the MCP endpoint returns 403 at the transport layer, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<required scope>"` (the challenge of RFC 6750 section 3.1). When a request holds several tool calls, the challenge gives the scope of the first call refused; `saveslot_resolve` may be called with any of write, schema or delete, and when it is refused the challenge gives `saveslot.write` (RFC 6750's `scope` lists scopes that are all required, so listing all three would be wrong). The MCP authorization specification treats this response as the signal for re-authorization (step-up); whether a client starts re-authorization by itself depends on its implementation, and when it does not, the caller sees a plain 403.
@@ -138,6 +139,8 @@ The text of `premise_changed` says only which premise, which field, and how it c
 | `evidence_unreferenced` | `evidence segment 1 is cited by no op: stored as source data, but no value comes from it` |
 | `evidence_not_stored` | `this request left no record, and the evidence segments 0, 1 it carried were not stored either` |
 | `premise_ver_fallback` | `a premise without ver: the one you last read (v40.0, rd_…) was used`; when taken from a write receipt, same as `ver_fallback` |
+| `period_not_applied` | `sleep.notes has no date, so the period was not applied: all of it is given` |
+| `group_by_unavailable` | `health.workouts cannot be grouped by day in this version: only the summary is given` |
 | `premise_already_changed` | `a premise had changed since you read it (#60); the row carries "premise changed"` |
 | `external_key_skipped` | `ops 3, 7 skipped; op 3: its row was revoked (#58); op 7: the source key has a deletion that can still be cancelled (pi_…)` (rendered product text calls an external key a "source key") |
 | `external_key_resync` | `these rows come from an external system; after a deletion, if a connector syncs the same record again, it will appear again. To forget it for good, delete it in the source system first, or make the connector stop syncing it` |
@@ -294,6 +297,25 @@ e_01JA… ver=v103.0 | 2026-10-01 to 2026-11-09 (inclusive) | 5000 CNY
 ```
 
 **`saveslot_sql`**: the head of the result gives the summary mark ("Among the rows this result read: 2 disputed. To look at them row by row, use saveslot_query."); then one line of column names (a `quantity` column carries its unit), and after that one line per row; the result table as a whole is wrapped in a single untrusted boundary. Each cell in the table is written as JSON (strings quoted, `null` and `true` / `false` as they are), and cells are separated by ` | `: pipes, newlines and quotes inside a value are escaped within the quotes, so an empty value and the string `"null"` can be told apart. A row so wide that it does not fit into the result budget reports `too_large` (`result_budget`) with `narrow_by: ["sql"]`: select fewer columns, select shorter columns or turn it into an aggregate in the statement.
+
+**`saveslot_lookup`**: written in one of three ways by `status`, none of them an error.
+
+- `answered`: the first line says which table was used and for what period (the two dates after conversion, and the time zone); from the second line, each word that matched and what it matched ("food → category = food", "spending → a table alias"); then the summary (the count, and the sum, average, minimum and maximum of each field, with units), the groups (one line per group) and the latest rows (written as the result table of `saveslot_sql`); last, the statements and parameters in `queries`, one paragraph each. The matched words, values, aliases and rows are placed together inside the untrusted boundary; the names in a statement are names, and the values in the parameters are likewise put inside the boundary. The summary mark is written in the head as for `saveslot_sql`. When the count is 0 it writes "no records in this period", and when there is `latest` it goes on with "the latest one is 2026-10-02".
+- `ambiguous`: "more than one table matched", then one line per table: the full name, the description, the words that matched, and the parameter for calling again (`about: "health.workouts"`).
+- `no_match`: "no table matched <about>", then the list of `closest` (one line per table, written as above) or of `slots` (one line per slot: the name, the description, the table names; what is beyond is written as "N more slots").
+
+```
+health.workouts · 2026-11-20 to 2026-12-03 (Asia/Shanghai)
+Matched: leg → muscle_group = legs; workout → table name
+3 rows · duration total 165 min · average 55 min · shortest 40 min · longest 70 min
+Latest 3 rows:
+"2026-12-02" | "legs" | "70"
+…
+SQL: SELECT count(*) AS count, sum(duration) AS duration_sum, … FROM health.workouts WHERE muscle_group IN ($1) AND date >= $2 AND date <= $3
+Parameters: ["legs", "2026-11-20", "2026-12-03"]
+```
+
+When the result exceeds the budget, fewer rows are shown first (the truncation point is the row boundary, and `truncated` says how many rows are shown); the summary, the matched words and the statements are always there; if it still does not fit, it reports `too_large` (`result_budget`) with `narrow_by: ["period", "rows"]`.
 
 **`saveslot_history`**
 
@@ -537,8 +559,9 @@ Each tool has a `title`: the name a host shows a person; many hosts also give it
 
 | Tool | `title` (the Chinese is the authoritative content) | English |
 |---|---|---|
-| `saveslot_catalog` | 查看用户记了什么（从这里开始） | See what this user has recorded (start here) |
-| `saveslot_query` | 查用户的记录 | Look up this user's records |
+| `saveslot_lookup` | 从用户的记录里找答案（从这里开始） | Answer from this user's records (start here) |
+| `saveslot_catalog` | 查看用户记了什么 | See what this user has recorded |
+| `saveslot_query` | 逐行读用户的记录 | Read this user's records row by row |
 | `saveslot_sql` | 汇总或比较用户的记录（只读 SQL） | Summarize or compare this user's records (read-only SQL) |
 | `saveslot_history` | 看用户某条记录的改动和过去的值 | See how this user's record changed and its past values |
 | `saveslot_sources` | 查用户原话和来源证据 | Find what this user originally said (sources) |
@@ -551,7 +574,7 @@ Each tool states all three of `readOnlyHint`, `destructiveHint` and `openWorldHi
 
 | Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| The 6 read tools | true (writes only audit records, changes no data) | false | n/a | false |
+| The read tools (7 from 0.3.0) | true (writes only audit records, changes no data) | false | n/a | false |
 | `saveslot_write` | false | true (an update or a correction overwrites the current value, and a revoke takes a record out of current results; all history is kept and can be reverted) | true (idempotent on the server) | false |
 | `saveslot_resolve` | false | true (confirming an item can overwrite recorded values, or put a schema change such as a rename or a dropped table into effect) | true | false |
 | `saveslot_schema_draft` | false | true (a change to a slot can rename or drop tables, and such changes take effect only after the user confirms them; a new slot takes effect when submitted) | true | false |
@@ -572,7 +595,7 @@ A description says what the tool does, what it returns, what it does not do, and
 
 ```
 saveslot is this user's long-term record: all the agents they use share one copy, and it holds things that change over time (such as spending, workouts, budgets, progress), each value with its sources and history.
-When to read: when the user asks about their own records, numbers, progress or past, and the answer may be in one of the slots listed below, check saveslot before answering, and answer from what you find, not from your impression of the conversation.
+When to read: when the user asks about their own records, numbers, progress or past, and the answer may be in one of the slots listed below, use saveslot_lookup to look before answering, and answer from what you find, not from your impression of the conversation.
 [with saveslot.write]
 When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it, and say so in your reply. Revoke only records the user names one by one, after they confirm the list. A list of everything in a table is not the user naming entries. When they ask to remove everything, or many records at once, do not do it with saveslot_write: tell them there is no bulk delete, and offer to revoke the entries they name.
 [with saveslot.schema, slot range all; whether or not with saveslot.write: two gates stand before a slot is created, this sentence and the one in saveslot_schema_draft's description on getting agreement first; every credential that can create one must get this sentence]
@@ -596,7 +619,7 @@ health: 2 tables
 ledger: 2 tables
 ```
 
-The self-contained opening (the first two paragraphs: what saveslot is and when to read; 4.3 rule 7) stays within 512 characters under every combination of scopes; the paragraphs on when to write, creating a slot, changing a slot's structure and confirming come after them, by scope. The full `instructions` (slot list included) stays within 4,096 characters under every combination of scopes; this counts every paragraph written in this section, including the [with saveslot.delete] one that does not appear in this version yet, and the cap on the slot list (item 3 below) is set by that longest combination. Tests check both, over every combination of scopes and both slot ranges. "Answer from what you find" is written only here, and the description of `saveslot_query` does not repeat it.
+The self-contained opening (the first two paragraphs: what saveslot is and when to read; 4.3 rule 7) stays within 512 characters under every combination of scopes; the paragraphs on when to write, creating a slot, changing a slot's structure and confirming come after them, by scope. The full `instructions` (slot list included) stays within 4,096 characters under every combination of scopes; this counts every paragraph written in this section, including the [with saveslot.delete] one that does not appear in this version yet, and the cap on the slot list (item 3 below) is set by that longest combination. Tests check both, over every combination of scopes and both slot ranges. Once all the changes of 0.3.0 to `instructions` (including the read sentence changed to use `saveslot_lookup` first) are in, they are measured once, and the cap on the slot list (item 3 below) is set by the measured result. "Answer from what you find" is written only here, and the description of `saveslot_query` does not repeat it.
 
 **The slot list** (the last paragraph):
 
@@ -619,7 +642,9 @@ The self-contained opening (the first two paragraphs: what saveslot is and when 
 
 The character set of names (`[A-Za-z][A-Za-z0-9_]{0,62}`, not starting with `_`) guarantees that a name cannot start another line, cannot forge a boundary tag and cannot carry punctuation, so the structure of "one slot per line" in the list cannot be broken. What it does not stop is this: a party holding a credential with "`saveslot.schema` and a range of all slots" can still create several slots whose names, in alphabetical order, read like a phrase. Its effect is limited: this credential is not granted by default; names already appear in every read result without a boundary; and the only thing that cannot be reversed if the model is led astray is deletion, which has two steps and a 24-hour cancellation window (architecture §10). If non-ASCII names are allowed in the future, the list will show only names that fit the current character set and count the rest as not listed, and this item will be looked at again then.
 
-**`saveslot_catalog`**: See which slots, tables and fields this user's saveslot has. Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since. Start with the default `list` for the overview, then `level: "table"` for the fields, units, relations and data overview of a few tables; [with saveslot.schema] when you want to change a schema, use `level: "schema"` to get the full document, and when it is changed, hand it to `saveslot_schema_draft`. [from P2] Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases. It does not return the data itself; to read data, use `saveslot_query` / `saveslot_sql`.
+**`saveslot_lookup`**: Look up what this user has recorded, in their own words, and get the answer in one call. Write a few words in `about` ("food spending", "sleep", "睡眠") and put the period in `period` (such as `this month`, `last 14 days`, `2026-11`). saveslot finds one table by table names, field names, aliases and option values, and returns the count and the sum, average, minimum and maximum, optionally grouped by day, week or month, and the latest few rows; it also says which table, fields and conditions it used, and the SQL it ran: to change something and ask again, hand it to `saveslot_sql`. When more than one table fits it does not guess: it lists them, and you call again with `about` written as the `slot.table` of one of them; when nothing fits it lists the closest of what this user has recorded. Read-only; it changes nothing. The result has no `ver`: to change a row, read it with `saveslot_query` first.
+
+**`saveslot_catalog`**: See which slots, tables and fields this user's saveslot has. Use it to find out what this user has recorded, or when you are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since. Start with the default `list` for the overview, then `level: "table"` for the fields, units, relations and data overview of a few tables; [with saveslot.schema] when you want to change a schema, use `level: "schema"` to get the full document, and when it is changed, hand it to `saveslot_schema_draft`. [from P2] Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases. It does not return the data itself: to get an answer from the user's own words, use `saveslot_lookup`; to read data, use `saveslot_query` / `saveslot_sql`.
 
 **`saveslot_query`**: Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`); on a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, [from P2] premise changed, and so on). A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: `saveslot_pending` gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved; until the item is resolved, what you read is the current value, and neither the proposal nor the candidates have taken effect. Totals and joins across tables are for `saveslot_sql`; how a row came to be as it is, `saveslot_history`; the evidence (the user's words, tool results, files) is in `saveslot_sources`: here there are only the records of the tables.
 
@@ -654,7 +679,7 @@ Creating a new slot and automatic changes have no awaiting-confirmation step. Th
 
 ### 9.1 Parameter descriptions
 
-All the parameters of the 10 tools of the first version. An empty "Required" cell means optional. The contract fields that section 2 lists as not exposed are not here.
+All the parameters of the 11 tools of 0.3.0. An empty "Required" cell means optional. The contract fields that section 2 lists as not exposed are not here.
 
 **Every tool has these**
 
@@ -665,6 +690,15 @@ All the parameters of the 10 tools of the first version. An empty "Required" cel
 | `cursor` | | The `next_cursor` of the previous page, passed back unchanged for the next page. Never construct one; do not pass it again after changing the request |
 | `detail` | | `concise` (default); [from P2] or `detailed`. Only on `saveslot_query`, and on `as_of` of `saveslot_history`. The default is enough; use `detailed` only when you need the full source and mark details |
 | `idempotency_key` | | Only on the 4 write tools. Normally not given: a repeat with the same content is recognized as the same write. **When a record with the same content really happened again**, write it with a new value. The same value with different content is refused. `saveslot_schema_draft` has one more sentence: the same document submitted again in the same task gives the receipt of the first; with a key, the same key and document give that receipt again; the same key with another document is refused |
+
+**`saveslot_lookup`**
+
+| Parameter | Required | Description |
+|---|---|---|
+| `about` | Yes | What is wanted, a few words in the user's own words, such as `food spending`, `sleep`, `leg workout`, `睡眠`; or write `ledger.expenses` directly. The period does not go here: put it in `period` |
+| `period` | | The period: `today`, `yesterday`, `this week` / `month` / `year`, `last week` / `month` / `year` (the previous complete week, month or year), `last N days` / `weeks` / `months` (today included), `2026`, `2026-11`, `2026-11-03`, `2026-11-01..2026-11-15` (both ends included). In the user's time zone, with the week starting on Monday. Absent means all |
+| `group_by` | | `day`, `week`, `month`, `year`: group by period in addition to the summary |
+| `rows` | | How many latest rows; default 5, 0–50; 0 means the summary only |
 
 **`saveslot_catalog`**
 
@@ -928,6 +962,7 @@ Iterate on the number of calls, parameter errors and token usage.
 | `GET /v1/slots/{slot}/tables` | `catalog` (`table`, several tables) | `tables` (required, at most 10 tables) | `saveslot.read` | 200 |
 | `POST /v1/query` | `query` | Request body | `saveslot.read` | 200 |
 | `POST /v1/sql` | `sql` | Request body | `saveslot.read` | 200 |
+| `POST /v1/lookup` | `lookup` | Request body | `saveslot.read` | 200 |
 | `POST /v1/history` | `history` (all modes, including the table-level `changes`) | Request body | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources` (`list`; with `q` it is `search`) | `slot`, `kind`, `from`, `to`, `q`, `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources` (`get`) | — | `saveslot.read` | 200 |

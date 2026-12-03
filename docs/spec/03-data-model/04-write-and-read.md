@@ -519,6 +519,7 @@ The read record (read_log, see "The read record") keeps only versions, not value
 |---|---|
 | Simple query `query` | A deterministic encoding of a JSON object (RFC 8785): the table ID; the selected field IDs (sorted); the condition tree (operator + field ID, **every literal replaced by `"?"`**, and a list replaced as a whole by one `"?"`); the order (field ID + direction); whether a count and paging are given (only presence is recorded); the kind of valid time parameter (an instant / a period / none) |
 | Restricted SQL `sql` | In the syntax tree, table names and field names are replaced by IDs, every constant by `$n`, an `IN` list is folded into one placeholder, **column aliases, table aliases and comments are removed** (aliases are text chosen by the caller and may contain user content, so they are replaced by position numbers), and then it is deparsed back into text |
+| `lookup` | Each statement it runs is recorded as one restricted-SQL row, the same as when that statement is read through `sql`; the original text of `about` and the process of matching words are not recorded |
 | `history`, `sources`, `catalog`, `pending` | Only the operation, the mode and the opaque ID of the target are recorded; the search term of a source data search is not recorded |
 
 The valid time condition ("what is queried is 11-03") is recorded separately, and the correction impact query needs it; it is the only value in the read record that comes from the caller.
