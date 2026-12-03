@@ -408,6 +408,52 @@ describe("a preview's sources: not visible, not there or pending deletion: not_f
 
 describe("a deletion previewed and confirmed", () => {
   it(
+    "its task and explicit idempotency key are recorded on its event; the key used for another request is refused",
+    async () => {
+      const head = (seq: number) =>
+        s.store.read(async (tx) => {
+          const r = await tx.query<{ path: string; body: string }>(
+            "SELECT path, body FROM content WHERE seq = $1 AND path IN ('task', 'idempotency', 'request_key')",
+            [seq],
+          );
+          return Object.fromEntries(r.rows.map((x) => [x.path, JSON.parse(x.body)]));
+        });
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      const by = (b: DeletionBinding, handle: string) =>
+        confirmDeletion(
+          s.store,
+          anchor,
+          { ...ctx(), task: "forget-lunch" },
+          {
+            binding: b,
+            handle,
+            idempotencyKey: "forget-1",
+          },
+        );
+      const receipt = await by(binding, "dc_one");
+      const blocks = await head(receipt.seq);
+      expect(blocks["task"]).toBe("forget-lunch");
+      expect(Object.keys(blocks).sort()).toEqual(["idempotency", "task"]);
+      // The same request again: replayed.
+      expect(await by(binding, "dc_one")).toMatchObject({ seq: receipt.seq, replayed: true });
+      // The key for another request: refused, nothing appended.
+      const other = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const at = await tail();
+      expect((await thrown(() => by(other.binding, "dc_two")))?.detail).toMatchObject({
+        reason: "idempotency_key_reuse",
+        param: "idempotency_key",
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
     "a row listed whose cells the deletion leaves as they were: the receipt gives its ver as it is, and a write with it goes on",
     async () => {
       // 45, then corrected to 35; the 45's words deleted: the row is listed (the giver of its

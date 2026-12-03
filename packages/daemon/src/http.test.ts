@@ -245,18 +245,91 @@ describe("HTTP's own", () => {
       method: "POST",
       path: "/v1/deletions/preview",
       token: session,
+      headers: { "x-task-id": "forget-the-taxi" },
       body: JSON.stringify({ kind: "privacy", sources: [id] }),
     });
     expect(preview.status).toBe(200);
     const confirm = (JSON.parse(preview.body) as { confirm: string }).confirm;
+    // Paging a preview by its handle: refused as this version's too, before the request's shape
+    // (07-scope-v1 §7): a cursor as well as a limit.
+    for (const [body, param] of [
+      [{ confirm, limit: 1 }, "limit"],
+      [{ confirm, cursor: "cur_x" }, "cursor"],
+      [{ kind: "privacy", sources: [id], cursor: "cur_x" }, "cursor"],
+    ] as const) {
+      const r = await http({
+        method: "POST",
+        path: "/v1/deletions/preview",
+        token: session,
+        body: JSON.stringify(body),
+      });
+      expect([r.status, err(r)["code"], err(r)["param"]]).toEqual([
+        501,
+        "not_in_this_version",
+        param,
+      ]);
+    }
+    // A task and an explicit idempotency key, as on every write (04-contract «幂等»).
+    const headers = { "x-task-id": "forget-the-taxi", "idempotency-key": "forget-1" };
     const done = await http({
       method: "POST",
       path: "/v1/deletions",
       token: session,
+      headers,
       body: JSON.stringify({ confirm }),
     });
     expect(done.status).toBe(202);
     expect(JSON.parse(done.body)).toMatchObject({ kind: "privacy" });
+    const again = await http({
+      method: "POST",
+      path: "/v1/deletions",
+      token: session,
+      headers,
+      body: JSON.stringify({ confirm }),
+    });
+    expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([202, true]);
+    // The same key for another request (another source's deletion): refused.
+    const w2 = await http({
+      method: "POST",
+      path: "/v1/writes",
+      token: session,
+      body: JSON.stringify({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a bus ride the user wants forgotten" }],
+        ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-17" } }],
+      }),
+    });
+    expect(w2.status).toBe(200);
+    const bus = (
+      JSON.parse(
+        (
+          await http({
+            method: "GET",
+            path: `/v1/sources?q=${encodeURIComponent("bus ride")}`,
+            token: session,
+          })
+        ).body,
+      ) as { sources: { id: string }[] }
+    ).sources[0]?.id as string;
+    const second = await http({
+      method: "POST",
+      path: "/v1/deletions/preview",
+      token: session,
+      body: JSON.stringify({ kind: "privacy", sources: [bus] }),
+    });
+    expect(second.status).toBe(200);
+    const other = await http({
+      method: "POST",
+      path: "/v1/deletions",
+      token: session,
+      headers,
+      body: JSON.stringify({ confirm: (JSON.parse(second.body) as { confirm: string }).confirm }),
+    });
+    expect([other.status, err(other)["code"], err(other)["reason"]]).toEqual([
+      400,
+      "invalid_argument",
+      "idempotency_key_reuse",
+    ]);
   });
 
   it("an unknown route is 404 (route); a route of a later version is 501", async () => {

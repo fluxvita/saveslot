@@ -30,6 +30,7 @@
 // Not reachable from any surface yet: the external entry waits until every read hides what a
 // pending deletion lists.
 
+import { createHash } from "node:crypto";
 import type { CompiledBaseTable, JsonValue, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { encodeDeletion } from "../delete/index.ts";
@@ -53,7 +54,7 @@ import { valueOut } from "../time/zone.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
 import { intervalOut } from "../write/receipt.ts";
-import { type RequestKey, requestKeyOf } from "../write/request-key.ts";
+import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
 import type { ItemEventsOut } from "./deletion-items.ts";
 import { type DeletionPlan, type PreviewRow, planDeletion, previewRows } from "./deletion-plan.ts";
@@ -676,10 +677,19 @@ export async function confirmDeletion(
     readonly handle: string;
     /** The handle verified but past its expiry: refused after a replay is answered. */
     readonly expired?: boolean;
+    /** The caller's explicit idempotency key (04-contract «幂等»). */
+    readonly idempotencyKey?: string;
   },
 ): Promise<DeletionReceipt> {
+  const content = JSON.stringify({ confirm: input.handle });
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, {
-    content: JSON.stringify({ confirm: input.handle }),
+    content,
+    ...(input.idempotencyKey !== undefined
+      ? {
+          idempotencyKey: input.idempotencyKey,
+          fingerprint: createHash("sha256").update(content, "utf8").digest("hex"),
+        }
+      : {}),
   });
   const { receipt, registered, effect } = await store.write(
     async (
@@ -697,6 +707,12 @@ export async function confirmDeletion(
       };
     }> => {
       seenOrNotGiven(ctx.visibility, input.binding);
+      // An explicit idempotency key used for another request is refused. A hit of this request is
+      // this handle's confirmation, answered by its deletion ID below as any resend is.
+      await findRequest(tx, key, ctx.now, {
+        requestKey: ctx.idempotency_window,
+        idempotencyKey: ctx.idempotency_key_window,
+      });
       const rc = await restoreCount(tx);
       // 1. This handle confirmed already: its receipt again, rebuilt from the event (the rows'
       // details are not: `omitted`).

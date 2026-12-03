@@ -213,6 +213,32 @@ const keysOnly = (p: Obj, keys: readonly string[]) => {
   }
 };
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/**
+ * `task` or `idempotency_key` where the service reads the parameters itself (04-contract «task»
+ * and «幂等»): non-empty, well-formed, at most 256 code points, no control characters, as the
+ * kernel's request normalizing has them; otherwise `invalid_argument` (`malformed`).
+ */
+const label = (p: Obj, k: "task" | "idempotency_key"): string | undefined => {
+  const v = p[k];
+  if (v === undefined) return undefined;
+  if (
+    typeof v !== "string" ||
+    v === "" ||
+    !v.isWellFormed() ||
+    [...v].length > 256 ||
+    CONTROL.test(v)
+  ) {
+    throw new ContractError("invalid_argument", `${k}: not a well-formed label`, {
+      reason: "malformed",
+      param: k,
+    });
+  }
+  return v;
+};
+
 /** A required, non-empty string parameter. */
 const text = (p: Obj, k: string) => {
   const v = p[k];
@@ -303,8 +329,20 @@ async function deletionPreview(
     const { slot, ...rest } = p;
     return { confirm: handle, confirm_expires_at: expiresAt, slot, ...rest };
   };
+  // Paging the rows is not in this version: the preview gives them all, by its sources or by its
+  // handle (07-scope-v1 §7). Checked before the request's shape.
+  for (const k of ["limit", "cursor"]) {
+    if (params[k] !== undefined) {
+      throw new ContractError("not_in_this_version", "paging a deletion preview's rows", {
+        reason: "parameter",
+        param: k,
+      });
+    }
+  }
+  // A task is taken as every operation's is (04-contract «task»); a preview appends nothing.
+  label(params, "task");
   if (params["confirm"] !== undefined) {
-    keysOnly(params, ["confirm"]);
+    keysOnly(params, ["confirm", "task"]);
     const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
     const again = await outdatedSigned(o, ctx, () =>
       repreviewDeletion(store, {
@@ -315,16 +353,7 @@ async function deletionPreview(
     );
     return shown(again.preview, params["confirm"] as string, v.expiresAt);
   }
-  // Paging the rows is not in this version: the preview gives them all (07-scope-v1 §7).
-  for (const k of ["limit", "cursor"]) {
-    if (params[k] !== undefined) {
-      throw new ContractError("not_in_this_version", "paging a deletion preview's rows", {
-        reason: "parameter",
-        param: k,
-      });
-    }
-  }
-  keysOnly(params, ["kind", "sources"]);
+  keysOnly(params, ["kind", "sources", "task"]);
   if (params["kind"] !== "privacy") {
     throw new ContractError(
       params["kind"] === "evidence" ? "not_in_this_version" : "invalid_argument",
@@ -467,14 +496,20 @@ export async function runOperation(o: {
         case "deletion_preview":
           return await deletionPreview(o, ctx, params);
         case "delete": {
-          keysOnly(params, ["confirm"]);
+          keysOnly(params, ["confirm", "task", "idempotency_key"]);
+          // The task goes into the deletion's context: recorded on its event, and part of the
+          // request key (04-contract «幂等»).
+          const task = label(params, "task");
+          const idempotencyKey = label(params, "idempotency_key");
           const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
+          const withTask = task !== undefined ? { ...ctx, task } : ctx;
           return noted(
-            await outdatedSigned(o, ctx, () =>
-              confirmDeletion(store, o.tenant.anchor, ctx, {
+            await outdatedSigned(o, withTask, () =>
+              confirmDeletion(store, o.tenant.anchor, withTask, {
                 binding: v.binding as unknown as DeletionBinding,
                 handle: params["confirm"] as string,
                 ...(v.expired ? { expired: true } : {}),
+                ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
               }),
             ),
           );
