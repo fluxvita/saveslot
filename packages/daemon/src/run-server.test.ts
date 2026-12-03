@@ -27,6 +27,7 @@ import {
   OAUTH_FORMAT,
   openOAuthStore,
   type ServerControlPlane,
+  serverGeneration,
   stagingDatabaseOf,
   type TableFormatOverrides,
   type TenantId,
@@ -4400,6 +4401,44 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
   "runServer: the control database's connection lost",
   () => {
     const pg = testPostgres(cellFromEnv());
+
+    it(
+      "the server generation: raised by a process that starts alone, left by one that starts beside it",
+      async () => {
+        const name = pg.name();
+        const db = await openControlDatabase(pg.cell, name, { create: true });
+        await initControlPlane(db);
+        await initOAuthTables(db);
+        await initLocalAccounts(db);
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const before = await serverGeneration(db);
+        const first = await runServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => db,
+          backend: tenants().backend,
+        });
+        try {
+          const other = await openControlDatabase(pg.cell, name);
+          expect(await serverGeneration(other)).toBe(before + 1n);
+          const beside = await runServer({
+            config: cfg,
+            version: "0.0.0-test",
+            openControl: async () => other,
+            backend: tenants().backend,
+          });
+          try {
+            expect(await serverGeneration(db)).toBe(before + 1n);
+          } finally {
+            await beside.close();
+          }
+        } finally {
+          await first.close();
+        }
+      },
+      T,
+    );
 
     it(
       "it fails at once: health failed, nothing else served, `failed` resolves; the lock is free",

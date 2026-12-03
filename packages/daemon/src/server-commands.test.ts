@@ -11,6 +11,7 @@ import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
   OAUTH_FORMAT,
+  serverGeneration,
   type TableFormatOverrides,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
@@ -251,6 +252,46 @@ describe("saveslot server init: a control database of an older format (06-cli §
           tx.query("SELECT pg_try_advisory_lock($1)", [SERVER_LOCK.toString()]),
         );
         expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
+      } finally {
+        await holder.close();
+      }
+    },
+    T,
+  );
+});
+
+// The server generation (02-architecture §7 «控制面库断开»): raised by server init each time it gets
+// the "server is running" lock alone; not while a server holds it.
+describe("saveslot server init: the server generation", () => {
+  it(
+    "is raised by one each time init gets the lock alone",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      expect(await serverGeneration(db.store)).toBe(1n);
+      expect((await server(["init"], io)).code).toBe(0);
+      expect(await serverGeneration(db.store)).toBe(2n);
+    },
+    T,
+  );
+
+  // PGlite has one connection to a database: a server holding the lock exists on PostgreSQL only.
+  it.runIf(TEST_BACKEND === "postgres")(
+    "is left as it is while a server holds the lock shared",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      const holder = await secondConnection(db.dir);
+      try {
+        await holder.write((tx) =>
+          tx.query("SELECT pg_advisory_lock_shared($1)", [SERVER_LOCK.toString()]),
+        );
+        expect((await server(["init"], io)).code).toBe(0);
+        expect(await serverGeneration(db.store)).toBe(1n);
       } finally {
         await holder.close();
       }

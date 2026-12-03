@@ -37,6 +37,7 @@ import {
   NAME_SHAPE,
   PASSWORD_MAX,
   PASSWORD_MIN,
+  raiseServerGeneration,
   TableFormatError,
   tableFormats,
   upgradeTables,
@@ -362,6 +363,8 @@ async function initWith(
       await initControlPlane(db, { format: formats.control });
       await initOAuthTables(db, { format: formats.oauth });
       await initIdentityTables(db, external, formats);
+      // Had alone: the server generation is raised (02-architecture §7 «控制面库断开»).
+      if (alone) await raiseServerGeneration(db);
     } catch (e) {
       if (e instanceof TableFormatError) {
         if (e.code.endsWith("_format_old")) {

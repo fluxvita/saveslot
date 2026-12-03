@@ -15,6 +15,7 @@ import {
   initLocalAccounts,
   type LocalAccounts,
   type ServerControlPlane,
+  serverGeneration,
   type TenantId,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, PostgresStoreError } from "@fluxvita/saveslot-store-postgres";
@@ -152,6 +153,17 @@ describe("saveslot server restore", () => {
       expect(await logEnd(cp, tenant)).toBe(high + 1);
       expect(r.out).toContain(`Restored tenant ${tenant}`);
       expect(r.out).toContain(`restore count is 1; its log ends at seq ${high + 1}`);
+    },
+    T,
+  );
+
+  it(
+    "raises the server generation by one: a server that reconnects after it does not serve on (02-architecture §7 «控制面库断开»)",
+    async () => {
+      const { tenant } = await putBack(c);
+      const before = await serverGeneration(c.db);
+      expect((await restore(["--tenant", tenant], { db: c.db })).code).toBe(0);
+      expect(await serverGeneration(c.db)).toBe(before + 1n);
     },
     T,
   );

@@ -83,6 +83,7 @@ import {
   openControlPlane,
   openOAuthStore,
   REQUEST_ID_HEADER,
+  raiseServerGeneration,
   rememberRequestId,
   requestIdOf,
   requestSource,
@@ -552,6 +553,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         items: checked.differences.map((d) => d.item).join(","),
       });
     }
+    // The server generation (02-architecture §7 «控制面库断开»): raised when the lock is had alone.
+    if (alone) await raiseServerGeneration(db);
     // Upgraded and recorded: down to shared, so that other processes start beside this one.
     if (alone) await shareServerLock(db);
     // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
