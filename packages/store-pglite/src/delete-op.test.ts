@@ -2213,6 +2213,227 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
   );
 
   it(
+    "a row whose required value a pending deletion takes, its optional one left: absent now, there without it: not_found naming it (#231)",
+    async () => {
+      // 03-deletion «撤回与宽限期»: "已被整行删除" by existence under the deleted set, not by the
+      // row's first creation (`row_origins`, which still holds it: its note is still a contribution).
+      const r1 = await w(
+        [{ intent: "insert", table: "tabs", set: { amount: "12" } }],
+        "the tab came to 12",
+      );
+      const row = r1.ops[0].target.row as string;
+      await w(
+        [{ intent: "update", table: "tabs", row, ver: r1.ops[0].ver, set: { note: "by card" } }],
+        "paid by card",
+      );
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("the tab came to 12")],
+      });
+      const d = await confirm(binding);
+      // No amount under the deleted set: the row does not exist; with the deletion taken out it does.
+      expect((await query(s.store, ctx(), { table: "tabs" })).rows).toHaveLength(0);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w([{ intent: "correct", table: "tabs", row, set: { amount: "15" } }], "15 then"),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "tabs", row, revert: { undo: r1.seq } }], "undo the 12"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "an entity whose only values a pending deletion takes: no value at any time now, there without it: not_found naming it (#231)",
+    async () => {
+      const a = await w(
+        [
+          {
+            intent: "insert",
+            table: "budget",
+            valid_from: "2026-10-01",
+            set: { amount: "5000" },
+          },
+        ],
+        "5000 from october",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("5000 from october")],
+      });
+      const d = await confirm(binding);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "entity",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w(
+          [
+            {
+              intent: "correct",
+              table: "budget",
+              entity,
+              valid_from: "2026-10-01",
+              set: { amount: "4000" },
+            },
+          ],
+          "4000 then",
+        ),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "budget", entity, revert: { undo: a.seq } }], "undo the 5000"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "an entity whose only values a pending deletion takes, a revocation left: no value at any time now, there without it: not_found naming it (#231)",
+    async () => {
+      // The revocation from November stays a contribution: by its first creation (`row_origins`)
+      // the entity is still there; by existence (03-deletion «撤回与宽限期»: no business time has a
+      // value) it is not, and with the deletion taken out its October value is back.
+      const a = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "5000 from october",
+      );
+      const entity = a.ops[0].target.entity as string;
+      await w(
+        [{ intent: "revoke", table: "budget", entity, valid_from: "2026-11-01" }],
+        "no budget from november",
+      );
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("5000 from october")],
+      });
+      const d = await confirm(binding);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "entity",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w(
+          [
+            {
+              intent: "correct",
+              table: "budget",
+              entity,
+              valid_from: "2026-10-01",
+              set: { amount: "4000" },
+            },
+          ],
+          "4000 then",
+        ),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "budget", entity, revert: { undo: a.seq } }], "undo the 5000"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "a row whose creating write keeps its note but loses its required amount to a pending deletion: not_found naming it, not written (#231)",
+    async () => {
+      // The insert still contributes (its note): it stays the row's first creation (`row_origins`).
+      // By existence the row is gone (no amount, 03-deletion «行 / 实体的存在»); with the deletion
+      // taken out it is there: 03-deletion «撤回与宽限期» gives not_found with the deletion.
+      const r1 = (await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          { kind: "user_message", text: "the tab came to 12" },
+          { kind: "user_message", text: "paid it by card" },
+        ],
+        ops: [
+          {
+            intent: "insert",
+            table: "tabs",
+            set: { amount: "12", note: "by card" },
+            evidence_by_field: { amount: [0], note: [1] },
+          },
+        ],
+      } as never)) as Any;
+      const row = r1.ops[0].target.row as string;
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("the tab came to 12")],
+      });
+      const d = await confirm(binding);
+      expect((await query(s.store, ctx(), { table: "tabs" })).rows).toHaveLength(0);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w([{ intent: "correct", table: "tabs", row, set: { amount: "15" } }], "15 then"),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "tabs", row, revert: { undo: r1.seq } }], "undo the tab"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "a row brought back by an undo of its revoke, the undo's words deleted: still there, written to as usual (#231)",
+    async () => {
+      // The undo is a decision kept as recorded (03-deletion «删除结果的定义» deviation one): its
+      // evidence is the operation's source only, and deleting it does not take the row away again.
+      // So no row is "removed whole" here: a write on it goes on.
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45 at the deli",
+      );
+      const row = r1.ops[0].target.row as string;
+      const r2 = await w(
+        [{ intent: "revoke", table: "lunches", row, ver: r1.ops[0].ver }],
+        "forget that lunch",
+      );
+      await w([{ table: "lunches", row, revert: { undo: r2.seq } }], "no, the lunch was real");
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, the lunch was real")],
+      });
+      await confirm(binding);
+      expect((await query(s.store, ctx(), { table: "lunches" })).rows).toHaveLength(1);
+      await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "40" } }],
+        "40 in the end",
+      );
+      expect(
+        ((await query(s.store, ctx(), { table: "lunches" })) as Any).rows.map(
+          (r: Any) => r.values.amount,
+        ),
+      ).toEqual(["40"]);
+    },
+    T,
+  );
+
+  it(
     "a write to an entity whose span block a pending deletion lists: refused as not implemented, nothing appended",
     async () => {
       // #3 has no end: it ends at the next change, #2's start, so its span rests on #2. Deleting

@@ -1209,11 +1209,12 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   if ((await rowTable(tx, id)) !== ctx.table) {
-    // Removed whole by deletions still pending: absent now (by its first creation, `rowTable`, not
-    // yet by existence), present with every pending deletion taken out; then every one touching
-    // its contributions, by operation (03-deletion «撤回与宽限期», 04-contract-types `not_found`
-    // `deletions`). Otherwise the ordinary `not_found`: a pending deletion touching the row is not
-    // why it is gone.
+    // Removed whole by deletions still pending: absent now, present with every pending deletion
+    // taken out; then every one touching its contributions, by operation (03-deletion «撤回与宽限期»,
+    // 04-contract-types `not_found` `deletions`). Absent now is read off `row_origins` (`rowTable`):
+    // a deletion's replay gives a row's first creation again by existence (`recreated/*`; apply drops
+    // the origin of a row no write creates any longer), so the two agree. Otherwise the ordinary
+    // `not_found`: a pending deletion touching the row is not why it is gone.
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     const blocked =
       touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
