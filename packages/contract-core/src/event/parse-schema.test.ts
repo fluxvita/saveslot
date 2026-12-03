@@ -4,6 +4,7 @@
 // between the blocks of one event.
 
 import { describe, expect, it } from "vitest";
+import { FORMAT_VERSIONS } from "./header.ts";
 import { type ParseResult, parseEvent } from "./parse.ts";
 import { ID_PATTERNS, isId } from "./values.ts";
 
@@ -1191,5 +1192,103 @@ describe("parseEvent: a table ID of the wrong form with a physical name made to 
       tableOf(c, 1)["physical"] = { table: `t_${bad}_v2` };
     });
     expect(issues(parse(s))).toContain("compiled.tables[1]: id");
+  });
+});
+
+// The slot's description (§5.5, §7): the definition's optional top-level `description` (compiler 2)
+// and a slot-level `change_description`, either making the event v = 2; neither, v = 1 with the
+// keys v = 1 always had.
+describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, §7)", () => {
+  const compiled = S("schema.compiled");
+  const SLOT_DESCRIPTION = {
+    target: { slot: true },
+    change: "change_description",
+    class: "metadata",
+    compatible_with_old_writes: true,
+    destructive: false,
+    auto: true,
+  };
+  const at = (v: number, c: Record<string, unknown>, changes: unknown[]): Sample => ({
+    header: { ...compiled.header, v },
+    blocks: { ...compiled.blocks, compiled: c, changes },
+  });
+  const described = {
+    ...COMPILED,
+    compiler: 2,
+    description: "Household spending; not investments",
+  };
+  const withDescription = at(2, described, [...CHANGES, SLOT_DESCRIPTION]);
+  const applied = (s: Sample): Sample => ({
+    ...s,
+    blocks: { ...s.blocks, target: { draft_id: DRAFT, target_version: 2, outcome: "applied" } },
+  });
+  const removed = applied(at(2, COMPILED, [SLOT_DESCRIPTION]));
+  const created = {
+    header: { ...compiled.header, v: 2 },
+    blocks: {
+      target: { draft_id: DRAFT, target_version: 2, outcome: "applied" },
+      compiled: described,
+      changes: [CHANGES[1]],
+    },
+  };
+
+  it("v = 2: a definition with a description (compiler 2), and a removal (compiler 1)", () => {
+    expect(parse(withDescription)).toEqual({ ok: true, type: "schema.compiled" });
+    expect(parse(removed)).toEqual({ ok: true, type: "schema.compiled" });
+    // A description in the definition alone, as when a slot is created with it.
+    expect(parse(created)).toEqual({ ok: true, type: "schema.compiled" });
+  });
+
+  it("v = 1 with either refused; v = 2 with neither refused", () => {
+    expect(issues(parse(at(1, described, CHANGES)))).toContain(
+      "header.v: the slot's description only at v = 2",
+    );
+    expect(issues(parse(at(1, COMPILED, [SLOT_DESCRIPTION])))).toContain(
+      "header.v: the slot's description only at v = 2",
+    );
+    expect(issues(parse(at(2, COMPILED, CHANGES)))).toContain(
+      "header.v: 2 without the slot's description",
+    );
+  });
+
+  it("compiler 2 exactly with a description; an empty description refused", () => {
+    expect(issues(parse(at(2, { ...described, compiler: 1 }, [SLOT_DESCRIPTION])))).toContain(
+      "compiled: compiler",
+    );
+    expect(issues(parse(at(2, { ...COMPILED, compiler: 2 }, [SLOT_DESCRIPTION])))).toContain(
+      "compiled: compiler",
+    );
+    expect(issues(parse(at(2, { ...described, description: "" }, [SLOT_DESCRIPTION])))).toContain(
+      "compiled: description",
+    );
+    expect(issues(parse(at(2, { ...described, description: 7 }, [SLOT_DESCRIPTION])))).toContain(
+      "compiled: description",
+    );
+  });
+
+  it("a slot-level change_description is a slot change; a table's stays a table change", () => {
+    const onTable = { ...SLOT_DESCRIPTION, target: { table: "t1" } };
+    expect(parse(applied(at(1, COMPILED, [onTable])))).toEqual({
+      ok: true,
+      type: "schema.compiled",
+    });
+  });
+
+  it("v = 3: unknown_version", () => {
+    expect(
+      parse({ ...withDescription, header: { ...withDescription.header, v: 3 } }),
+    ).toMatchObject({ ok: false, kind: "unknown_version" });
+  });
+
+  it("a parser knowing schema.compiled at v = 1 only (as before this version) refuses v = 2: it does not skip it or read it as 1", () => {
+    const versions = FORMAT_VERSIONS as unknown as Record<string, readonly number[]>;
+    const kept = versions["schema.compiled"] as readonly number[];
+    versions["schema.compiled"] = [1];
+    try {
+      expect(parse(withDescription)).toMatchObject({ ok: false, kind: "unknown_version" });
+      expect(parse(removed)).toMatchObject({ ok: false, kind: "unknown_version" });
+    } finally {
+      versions["schema.compiled"] = kept;
+    }
   });
 });

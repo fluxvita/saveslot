@@ -327,9 +327,29 @@ describe("what 05 §6 asks for", () => {
   const B = "<untrusted-data-[0-9a-f]{32}>";
   const E = "</untrusted-data-[0-9a-f]{32}>";
 
-  it("catalog list: each slot with its schema version; each table with its kind", () => {
+  it("catalog list: each slot with its schema version and its description; each table with its kind", () => {
     const x = text("catalog_list");
-    expect(x).toMatch(new RegExp(`ledger · schema v1 · ${B}Asia/Shanghai${E}`));
+    // The slot's description after the time zone, inside the boundary.
+    expect(x).toMatch(
+      new RegExp(
+        `ledger · schema v1 · ${B}Asia/Shanghai${E} · ${B}household spending and budgets; not investments${E}`,
+      ),
+    );
+    // A slot without one: nothing after the time zone.
+    const bare = renderResult("saveslot_catalog", {
+      level: "list",
+      total: 1,
+      slots: [
+        {
+          slot: "ledger",
+          slot_id: "sl_MPG1CD4R15VDJKYT",
+          sv: 1,
+          timezone: "Asia/Shanghai",
+          tables: [{ table: "expenses", kind: "base", description: "one row per expense" }],
+        },
+      ],
+    } as never);
+    expect(bare).toMatch(new RegExp(`^ledger · schema v1 · ${B}Asia/Shanghai${E}$`, "m"));
     expect(x).toMatch(new RegExp(`expenses \\(base\\) ${B}one row per expense${E}`));
   });
 

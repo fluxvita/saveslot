@@ -6,8 +6,9 @@
 // - `trigger` appears only on head events whose `actor` is `system` (§2.1, §4.6, §6.9).
 // - `node_id`, `restore_count`, `restore_id`, `restored_to`, `high_water`, `imported_upto` appear
 //   only where §2.1 lists them.
-// - `v` is the type's format version (§1.6): 1 for every type, and 2 for `slot.policy_set` as a
-//   head event (`policy.set`). FORMAT_VERSIONS lists the versions of each type.
+// - `v` is the type's format version (§1.6): 1 for every type, 2 for `slot.policy_set` as a head
+//   event (`policy.set`), and 2 for a `schema.compiled` that uses the slot's description (§5.5).
+//   FORMAT_VERSIONS lists the versions of each type.
 
 import type { Trigger } from "./enums.ts";
 import type {
@@ -53,7 +54,7 @@ type SystemHead<T extends string, G extends Trigger> = HeaderBase<T> & {
 };
 
 /** Non-head event: carries `op`, never `trigger`. Its `actor` is the head event's. */
-type Member<T extends string> = HeaderBase<T> & {
+type Member<T extends string, V extends number = 1> = HeaderBase<T, V> & {
   readonly op: OpNumber;
   readonly trigger?: never;
 };
@@ -117,7 +118,8 @@ export type SlotRemovedHeader = CallerHead<"slot.removed", UserId> & InSlot;
 // --- §5.5 schema ------------------------------------------------------------------------------
 
 export type SchemaDraftSubmittedHeader = CallerHead<"schema.draft_submitted"> & InSlot;
-export type SchemaCompiledHeader = Member<"schema.compiled"> & InSlot;
+/** At `v` = 2 when it uses the slot's description (§5.5, compiledEventVersion). */
+export type SchemaCompiledHeader = Member<"schema.compiled", 1 | 2> & InSlot;
 export type SchemaConfirmedHeader = Member<"schema.confirmed"> & InSlot;
 export type SchemaRejectedHeader = Member<"schema.rejected"> & InSlot;
 export type SchemaSupersededHeader = Member<"schema.superseded"> & InSlot;
@@ -320,7 +322,8 @@ export const HEADER_RULES = {
 /**
  * The format versions of each event type (§1.6): the one place where a type gains a version. A
  * header whose `v` is not listed for its type is refused when parsed, so `apply` stops on it rather
- * than read it as another version. Every type is at 1; `slot.policy_set` also at 2.
+ * than read it as another version. Every type is at 1; `slot.policy_set` and
+ * `schema.compiled` also at 2.
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
   "tenant.genesis": [1],
@@ -332,7 +335,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "slot.policy_set": [1, 2],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
-  "schema.compiled": [1],
+  "schema.compiled": [1, 2],
   "schema.confirmed": [1],
   "schema.rejected": [1],
   "schema.superseded": [1],

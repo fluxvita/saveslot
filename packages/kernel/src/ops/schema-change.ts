@@ -31,6 +31,7 @@ import type {
   SchemaChangeRecord,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
+import { compiledEventVersion } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
 import { filledBySwitch } from "../derive/index.ts";
 import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
@@ -500,6 +501,8 @@ export async function draftChangeInTx(
   }
   events.push({
     type: "schema.compiled",
+    // 2 when it uses the slot's description (09 §5.5), else 1 with the bytes it always had.
+    v: compiledEventVersion(result.compiled, decided.changes),
     slot: slot.slot,
     blocks: {
       target: {

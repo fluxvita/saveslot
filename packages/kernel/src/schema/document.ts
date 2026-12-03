@@ -25,6 +25,8 @@ export const isObject = (v: unknown): v is Obj =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 
 const TOP_KEYS = ["slot", "base_version", "timezone", "tables"];
+/** Top-level keys a document may leave out: the slot's description (07 «schema 文档格式»). */
+const TOP_OPTIONAL = ["description"];
 /** Keys only base tables take. */
 const BASE_TABLE_KEYS = ["time", "entity_key", "external_key", "together", "duplicate_keys"];
 /** Every table key of the vocabulary. */
@@ -325,7 +327,7 @@ function formExtra(
 /** Reads the document's form, or the first form error in document order. */
 export function readDocument(doc: Obj): DocSlot | CompileError {
   try {
-    const d = object(doc, "", TOP_KEYS, TOP_KEYS);
+    const d = object(doc, "", [...TOP_KEYS, ...TOP_OPTIONAL], TOP_KEYS);
     // A slot is created only from a draft without a base version (07 «并发»).
     if (d["base_version"] !== null) throw malformed("base_version");
     const tables = d["tables"];
@@ -333,6 +335,7 @@ export function readDocument(doc: Obj): DocSlot | CompileError {
     return {
       slot: string(d["slot"], "slot"),
       timezone: string(d["timezone"], "timezone"),
+      ...("description" in d ? { description: string(d["description"], "description") } : {}),
       tables: tables.map((t, i) => table(t, `tables/${i}`)),
     };
   } catch (e) {

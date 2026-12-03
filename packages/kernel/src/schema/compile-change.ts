@@ -788,6 +788,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   const merged: DocSlot = {
     slot: extras.renameTo ?? doc.slot,
     timezone: doc.timezone,
+    ...(doc.description !== undefined ? { description: doc.description } : {}),
     tables: [
       ...current.tables.flatMap((t, k): (DocTable | DocDerivedTable)[] => {
         if (dropped.has(t.id)) return [];
@@ -1059,6 +1060,14 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     record({ slot: true }, "rename_slot", "metadata", { compatible: true });
   }
   if (doc.timezone !== current.timezone) return notYet("change_timezone", "timezone");
+  // The slot's description added, changed or removed: the draft is the whole document, so one
+  // that does not write it removes it (07 «schema 文档格式»).
+  if (doc.description !== current.description) {
+    record({ slot: true }, "change_description", "metadata", {
+      compatible: true,
+      autoClass: "description",
+    });
+  }
 
   const patched = new Map<string, CompiledBaseTable>();
   /** Tables whose physical shape or values change: a new physical table (08 «物理做法»). */
@@ -1878,8 +1887,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     rebuilt.has(t.id)
       ? { ...t, physical: { table: `t_${t.id}_v${sv}` } }
       : { ...t, physical: { table: t.physical.table, since: t.physical.since ?? current.sv } };
+  const { description: _currentDescription, ...currentRest } = current;
   const compiled: CompiledSchema = {
-    ...current,
+    ...currentRest,
+    // 2 for a definition with the slot's description (09 §7), else 1: removing it goes back to 1.
+    compiler: doc.description !== undefined ? 2 : 1,
+    ...(doc.description !== undefined ? { description: doc.description } : {}),
     name: extras.renameTo ?? current.name,
     sv,
     tables: [

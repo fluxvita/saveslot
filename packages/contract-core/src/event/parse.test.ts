@@ -621,7 +621,8 @@ describe("parseEvent: every shape has a checker", () => {
 
 // The format versions by type (§1.6, FORMAT_VERSIONS): the one place where a type gains a version.
 // `slot.policy_set` is at 1 (a member of the slot-creating operation) and at 2 (a head event by a
-// user, `policy.set`); every other type at 1 only. Any other `v` is refused where the event is
+// user, `policy.set`); `schema.compiled` at 1 and at 2 (using the slot's description, its own tests
+// in parse-schema.test.ts); every other type at 1 only. Any other `v` is refused where the event is
 // parsed, so apply stops on it rather than reads it as another version.
 describe("parseEvent: format versions by type (§1.6)", () => {
   const POLICY = {
@@ -659,16 +660,16 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(withBlock(policyInitial, "ctx", ctx)))).toContain("ctx: only at v = 2");
   });
 
-  it("slot.policy_set at v = 3, and every other type at v = 2: unknown_version", () => {
+  it("slot.policy_set at v = 3, and every other type but schema.compiled at v = 2: unknown_version", () => {
     expect(parse(withHeader(policyChange, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
     for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    // Every type but slot.policy_set has no version 2: the table says so.
+    // Every type but slot.policy_set and schema.compiled has no version 2: the table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
-    ).toEqual(["slot.policy_set"]);
+    ).toEqual(["slot.policy_set", "schema.compiled"]);
   });
 
   it("a parser knowing slot.policy_set at v = 1 only (as before this version) refuses v = 2: it does not read it as 1", () => {
