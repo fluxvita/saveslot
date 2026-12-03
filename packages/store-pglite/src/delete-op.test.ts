@@ -406,6 +406,44 @@ describe("a preview's sources: not visible, not there or pending deletion: not_f
   );
 });
 
+describe("a slot with a derived table", () => {
+  it(
+    "a deletion on a table no derived table reads is previewed (the derived table has no time to read)",
+    async () => {
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "sums",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            { ...LUNCH, name: "spends" },
+            { ...LUNCH, name: "asides" },
+            {
+              name: "spent",
+              kind: "derived",
+              description: "what was spent",
+              rule: {
+                sql: "SELECT amount AS a, count(*) AS n FROM spends GROUP BY 1",
+                time_dependency: "none",
+              },
+              fields: [
+                { name: "a", description: "the amount" },
+                { name: "n", description: "how many" },
+              ],
+            },
+          ],
+        },
+      });
+      await w([{ intent: "insert", table: "sums.asides", set: { amount: "7" } }], "an aside of 7");
+      const { preview } = await previewDeletion(s.store, {
+        sources: [await sourceId("an aside of 7")],
+      });
+      expect(preview).toMatchObject({ slot: "sums", totals: { sources: 1, rows: 1 } });
+    },
+    T,
+  );
+});
+
 describe("a deletion previewed and confirmed", () => {
   it(
     "what it does not delete, the receipt's own fields, and the receipt's rows cut at 200",
