@@ -2,7 +2,7 @@
 
 [English](TRADEMARKS.md) · 简体中文
 
-"SaveSlot"、"saveslot" 及 SaveSlot 标识是 FluxVita 的商标。[Apache-2.0 许可证](LICENSE)覆盖代码与文档，不授予商标权（许可证第 6 条）。本页说明这个名字可以怎么用。
+"SaveSlot"、"saveslot" 及 SaveSlot 标识是 Fluxvita Corporation 的商标。[Apache-2.0 许可证](LICENSE)覆盖代码与文档，不授予商标权（许可证第 6 条）。本页说明这个名字可以怎么用。
 
 目的很窄：让人能分清一样东西是否出自 saveslot 项目。它不限制任何人使用、修改、再分发或托管这套软件，这些许可证都允许。
 
