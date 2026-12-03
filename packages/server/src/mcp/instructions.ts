@@ -15,7 +15,7 @@ import { type Line, name, num, renderWithin, t, untrusted } from "./text.ts";
 import { compose, INSTRUCTIONS } from "./texts.ts";
 
 /** The slot list at most, its lead included, in code points (05 §9 «slot 清单» 3). */
-export const SLOT_LIST_MAX = 1_180;
+export const SLOT_LIST_MAX = 1_090;
 
 /** A slot name longer than this is not listed, and counts as not listed (05 §9 «slot 清单» 3). */
 const NAME_MAX = 32;
