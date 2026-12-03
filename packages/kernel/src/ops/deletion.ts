@@ -43,7 +43,7 @@ import {
   impactOut,
   type Naming,
 } from "../pending/index.ts";
-import type { Visibility } from "../request/visibility.ts";
+import type { Visibility } from "../read/slots.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
