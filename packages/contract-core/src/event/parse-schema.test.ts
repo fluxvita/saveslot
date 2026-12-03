@@ -1274,6 +1274,21 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (ยง5.5, ย
     });
   });
 
+  it("a slot-only change (create_slot, rename_slot, change_timezone) on a table or a field is refused", () => {
+    for (const change of ["create_slot", "rename_slot", "change_timezone"]) {
+      for (const target of [{ table: "t1" }, { table: "t1", field: "f1" }]) {
+        const wrong = { ...SLOT_DESCRIPTION, change, target };
+        for (const v of [1, 2]) {
+          const c = v === 2 ? described : COMPILED;
+          const extra = v === 2 ? [SLOT_DESCRIPTION] : [];
+          expect(issues(parse(at(v, c, [wrong, ...extra])))).toContain(
+            "changes[0]: a table or field change",
+          );
+        }
+      }
+    }
+  });
+
   it("v = 3: unknown_version", () => {
     expect(
       parse({ ...withDescription, header: { ...withDescription.header, v: 3 } }),

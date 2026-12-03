@@ -593,7 +593,7 @@ Not provided in 0.2.0 yet: migrations that require rebuilding the physical table
 
   | Detail code | When |
   |---|---|
-  | `description_missing` | A table, field or derived field has no description (`description` is required), or it is written as an empty string or only whitespace |
+  | `description_missing` | A table, field or derived field has no description (`description` is required), or it is written as an empty string or only whitespace; a slot's description may be left out, but written as an empty string or only whitespace it is refused with this code too |
   | `unknown_type` | A field's `type` is not one of the `FieldType` of types 4.2. The detail carries `allowed_values`: all `FieldType` |
   | `entity_key_not_required` | A field listed in `entity_key` is not a required field |
   | `unknown_reference` | Something the document points to by name does not exist: a field name in `time.field`, `entity_key`, `external_key`, `together` or `duplicate_keys`, or a table name in `ref.table` |
