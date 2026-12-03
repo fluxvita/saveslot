@@ -419,7 +419,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.
 - When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.
 - When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence.
-- Before creating a slot or changing its tables or fields (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.
+- Before creating a slot or making a change to its tables or fields that takes effect at once (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.
 - Revoke only the records I name one by one, after I confirm the list. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, and offer to revoke the entries I name.
 ```
 
@@ -428,11 +428,11 @@ My own things (numbers, plans, habits, progress, what happened before) are recor
 我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。
 - 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。
 - 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上。
-- 建新 slot 或改它的表和字段前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。
+- 建新 slot 或对它的表和字段做当场生效的改动前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；要等我确认的改动（如改名），我要求了就可以直接提交。
 - 只撤销我逐条点名、并确认过清单的记录。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。
 ```
 
-文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。四件事要问用户：建新 slot 或改它的表和字段前先展示草稿、回执里有待确认项、涉及删除、撤销记录（只撤销用户逐条点名、确认过清单的）。它们与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些，例外是 `saveslot_schema_draft` 与 `saveslot_delete` 各保留一句（05 第 4.3 节「`instructions` 与工具描述的分工」的两处例外）；不交出 `instructions` 的宿主只能从这里拿到其余几类。
+文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。四件事要问用户：建新 slot 或对表和字段做当场生效的改动前先展示草稿、回执里有待确认项（改名这类改动先提交、在这里问）、涉及删除、撤销记录（只撤销用户逐条点名、确认过清单的）。它们与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些，例外是 `saveslot_schema_draft` 与 `saveslot_delete` 各保留一句（05 第 4.3 节「`instructions` 与工具描述的分工」的两处例外）；不交出 `instructions` 的宿主只能从这里拿到其余几类。
 
 **接入收尾：连上并读回一次后，由 Agent 自己存好。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
 

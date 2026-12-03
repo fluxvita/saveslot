@@ -426,7 +426,7 @@ export const WRITE_OP_FIELDS = {
     "Required except with `revoke`, `revert`, and an `update` with only `premises`. Field name → value, only the fields to change; a value with a unit as `{value, unit}`; `null` clears an optional field.",
   ],
   revert: [
-    "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped; `include_later: true` undoes that too, only when the user asks for it.",
+    "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped, and the receipt says so; when the user asks to undo that too, send the same `undo` again with `include_later: true`: it undoes the later writes as well, and waits for confirmation.",
   ],
   valid_from: [
     "State tables only: from which day or moment, included. Not given: now. Pass it whenever the user says when it starts.",
@@ -567,8 +567,9 @@ export const INSTRUCTIONS = {
       },
       {
         // Changing a slot, in either range: the description says what the tool does, this says
-        // that the user agrees first (05 §9 «服务器的 instructions»).
-        text: "To change a slot's tables or fields, show the user the change and submit it with saveslot_schema_draft only after they agree. A change that waits as a schema_change item is confirmed with saveslot_resolve only after the user has seen it and agreed; what they said before it appeared is not agreement to it.",
+        // when the user agrees first (05 §9 «服务器的 instructions»): before submitting a change
+        // that takes effect at once, and at the item for one that waits.
+        text: "Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.",
         needs: "saveslot_schema_draft",
       },
     ],
