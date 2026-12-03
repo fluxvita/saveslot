@@ -558,8 +558,9 @@ describe("at confirmation: replayed, then handle_expired, then preview_outdated"
       const e = await thrown(() => confirm(first.binding));
       expect(e?.code).toBe("preview_outdated");
       expect(e?.detail?.preview_refused).toMatchObject({
-        code: "invalid_argument",
-        reason: "pending_deletion_source",
+        code: "not_found",
+        reason: "source",
+        sources: [{ id, state: "pending_deletion" }],
       });
     },
     T,
@@ -1795,9 +1796,10 @@ describe("the shapes this version refuses, before anything is appended", () => {
       const id = await sourceId("no, lunch was 35");
       await confirm((await previewDeletion(s.store, { sources: [id] })).binding);
       const e3 = await thrown(() => previewDeletion(s.store, { sources: [id] }));
-      expect([e3?.code, e3?.detail?.reason]).toEqual([
-        "invalid_argument",
-        "pending_deletion_source",
+      expect([e3?.code, e3?.detail?.reason, e3?.detail?.sources?.[0]?.state]).toEqual([
+        "not_found",
+        "source",
+        "pending_deletion",
       ]);
     },
     T,
