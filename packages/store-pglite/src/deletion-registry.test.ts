@@ -154,7 +154,7 @@ describe("the registry corrected to the log, row by row", () => {
       // time, confirmation seq, sources and positions from the log.
       expect(now).toEqual(after === "absent" ? [] : [{ ...entry, state: after }]);
       // Done once, the registry agrees: nothing more to correct.
-      expect(await reconciled()).toEqual({ kind: "agrees", corrected: [] });
+      expect(await reconciled()).toEqual({ kind: "agrees", corrected: [], connections: [] });
     },
     T,
   );
@@ -212,7 +212,7 @@ describe('the "absent at restore" mark (03-deletion «恢复时不在日志里»
       await anchor.putDeletion(TENANT, { ...entry, state, absentAtRestore: count });
       const before = await anchor.read(TENANT);
       const end = await s.store.read((tx) => readTail(tx));
-      expect(await reconciled()).toEqual({ kind: "agrees", corrected: [] });
+      expect(await reconciled()).toEqual({ kind: "agrees", corrected: [], connections: [] });
       expect(await anchor.read(TENANT)).toEqual(before);
       expect((await s.store.read((tx) => readTail(tx)))?.seq).toBe(end?.seq);
     },
@@ -287,7 +287,7 @@ describe('the "absent at restore" mark (03-deletion «恢复时不在日志里»
         absentAtRestore: count,
       };
       await anchor.putDeletion(TENANT, gone);
-      expect(await reconciled()).toEqual({ kind: "agrees", corrected: [] });
+      expect(await reconciled()).toEqual({ kind: "agrees", corrected: [], connections: [] });
       const file = segmentOf(await s.store.read((tx) => exportLinesOf(tx)), {
         tenant: TENANT,
         manifest: { restore_count: count },
@@ -348,7 +348,7 @@ describe('the "absent at restore" mark (03-deletion «恢复时不在日志里»
             anchor: targetAnchor,
             tenant: IMPORTED,
           }),
-        ).toEqual({ kind: "agrees", corrected: [] });
+        ).toEqual({ kind: "agrees", corrected: [], connections: [] });
         expect(await targetAnchor.read(IMPORTED)).toEqual(a);
       } finally {
         await Promise.allSettled(opened.map((x) => x.close()));

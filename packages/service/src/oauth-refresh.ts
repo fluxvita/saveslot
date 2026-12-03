@@ -76,7 +76,7 @@ async function replayed(
   if (g.kind === "connection" && g.principal !== undefined) {
     const id = g.principal;
     await deps.pool.use(g.tenant, (t) =>
-      revokeConnection(t.store, opsContext(deps, g, "system", now), {
+      revokeConnection(t.store, t.anchor, opsContext(deps, g, "system", now), {
         id: id as ConnectionId,
       }),
     );

@@ -24,6 +24,7 @@ import {
   revokeConnection,
   verifyLog,
 } from "@fluxvita/saveslot-kernel";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
@@ -208,12 +209,16 @@ describe("connections", () => {
   });
 
   it("revokes; revoking again appends nothing", async () => {
-    expect(await revokeConnection(store, ctx(USER, 7), { id: phone as never })).toMatchObject({
+    expect(
+      await revokeConnection(store, scratchAnchorStore(), ctx(USER, 7), { id: phone as never }),
+    ).toMatchObject({
       state: "revoked",
       revoked_at: "2026-11-10T04:07:00.000Z",
     });
     const before = await tail(store);
-    expect(await revokeConnection(store, ctx(USER, 8), { id: phone as never })).toMatchObject({
+    expect(
+      await revokeConnection(store, scratchAnchorStore(), ctx(USER, 8), { id: phone as never }),
+    ).toMatchObject({
       state: "revoked",
     });
     expect(await tail(store)).toBe(before);
@@ -230,7 +235,11 @@ describe("connections", () => {
 
   it("refuses an unknown connection and the user principal", async () => {
     for (const id of [`ci_${"5".repeat(26)}`, USER]) {
-      expect(await refusal(revokeConnection(store, ctx(USER, 9), { id: id as never }))).toEqual({
+      expect(
+        await refusal(
+          revokeConnection(store, scratchAnchorStore(), ctx(USER, 9), { id: id as never }),
+        ),
+      ).toEqual({
         code: "not_found",
         reason: "connection",
         param: "id",
@@ -464,7 +473,9 @@ describe("principal.revoked by the connection itself and by system (09 §5.3)", 
   }, 120_000);
 
   it("a connection revokes itself: its own actor, no trigger, the same ctx", async () => {
-    expect(await revokeConnection(s, ctx(a, 2), { id: a as never })).toMatchObject({
+    expect(
+      await revokeConnection(s, scratchAnchorStore(), ctx(a, 2), { id: a as never }),
+    ).toMatchObject({
       state: "revoked",
     });
     const h = await lastHeader(s);
@@ -478,7 +489,9 @@ describe("principal.revoked by the connection itself and by system (09 §5.3)", 
 
   it("a connection revoking another: refused, nothing appended", async () => {
     const before = await tail(s);
-    expect(await refusal(revokeConnection(s, ctx(b, 3), { id: c as never }))).toEqual({
+    expect(
+      await refusal(revokeConnection(s, scratchAnchorStore(), ctx(b, 3), { id: c as never })),
+    ).toEqual({
       code: "insufficient_scope",
       required_scope: "user_session",
     });
@@ -487,7 +500,9 @@ describe("principal.revoked by the connection itself and by system (09 §5.3)", 
 
   it("system for a replayed refresh token: trigger oauth_refresh_replay, the same ctx", async () => {
     expect(
-      await revokeConnection(s, system(4, "revokeOnRefreshReplay"), { id: b as never }),
+      await revokeConnection(s, scratchAnchorStore(), system(4, "revokeOnRefreshReplay"), {
+        id: b as never,
+      }),
     ).toMatchObject({ state: "revoked" });
     expect(await lastHeader(s)).toMatchObject({
       type: "principal.revoked",
@@ -501,16 +516,20 @@ describe("principal.revoked by the connection itself and by system (09 §5.3)", 
   });
 
   it("system in any other internal operation: refused", async () => {
-    expect(await refusal(revokeConnection(s, system(5, "flushReads"), { id: c as never }))).toEqual(
-      { code: "internal" },
-    );
+    expect(
+      await refusal(
+        revokeConnection(s, scratchAnchorStore(), system(5, "flushReads"), { id: c as never }),
+      ),
+    ).toEqual({ code: "internal" });
   });
 
   it("revoking a revoked connection appends nothing, whoever asks", async () => {
     const before = await tail(s);
-    await revokeConnection(s, ctx(a, 6), { id: a as never });
-    await revokeConnection(s, system(6, "revokeOnRefreshReplay"), { id: a as never });
-    await revokeConnection(s, ctx(USER, 6), { id: b as never });
+    await revokeConnection(s, scratchAnchorStore(), ctx(a, 6), { id: a as never });
+    await revokeConnection(s, scratchAnchorStore(), system(6, "revokeOnRefreshReplay"), {
+      id: a as never,
+    });
+    await revokeConnection(s, scratchAnchorStore(), ctx(USER, 6), { id: b as never });
     expect(await tail(s)).toBe(before);
   });
 

@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOpsContext, revokeConnection } from "@fluxvita/saveslot-kernel";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
@@ -346,7 +347,9 @@ describe("exchanging a refresh token", () => {
     "a connection revoked with its refresh token left behind (a clean-up that failed): invalid_grant",
     async () => {
       const s = await signedIn();
-      await revokeConnection(bed.tenant, userCtx(), { id: s.principal as ConnectionId });
+      await revokeConnection(bed.tenant, scratchAnchorStore(), userCtx(), {
+        id: s.principal as ConnectionId,
+      });
       expect(await refreshRows(s.grant)).toBe(1);
       expect(await refused(exchange(refreshForm(s.refresh_token), later(20)))).toBe(
         "invalid_grant",
@@ -677,7 +680,9 @@ describe("a used refresh token presented again (a replay)", () => {
     async () => {
       const s = await signedIn();
       await exchange(refreshForm(s.refresh_token), later(60));
-      await revokeConnection(bed.tenant, userCtx(), { id: s.principal as ConnectionId });
+      await revokeConnection(bed.tenant, scratchAnchorStore(), userCtx(), {
+        id: s.principal as ConnectionId,
+      });
       expect(await refused(exchange(refreshForm(s.refresh_token), later(120)))).toBe(
         "invalid_grant",
       );
@@ -792,7 +797,9 @@ describe("the revocation endpoint (RFC 7009)", () => {
     "an inactive connection's refresh token: voided only, no event",
     async () => {
       const s = await signedIn();
-      await revokeConnection(bed.tenant, userCtx(), { id: s.principal as ConnectionId });
+      await revokeConnection(bed.tenant, scratchAnchorStore(), userCtx(), {
+        id: s.principal as ConnectionId,
+      });
       await revokeToken(deps(), revokeForm(s.refresh_token), later(30));
       expect(await revocations(s.principal)).toHaveLength(1);
       expect(await voidedAt(s.grant)).toBe(later(30));

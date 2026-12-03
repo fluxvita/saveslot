@@ -88,7 +88,7 @@ export async function revokeServerConnection(o: {
   readonly ctx: OpsContext;
   readonly id: ConnectionId;
 }): Promise<ConnectionRecord> {
-  const connection = await revokeConnection(o.store, o.ctx, { id: o.id });
+  const connection = await revokeConnection(o.store, o.control.anchors, o.ctx, { id: o.id });
   await cleanUpRevoked(o);
   return connection;
 }

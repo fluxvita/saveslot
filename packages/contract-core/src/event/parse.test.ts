@@ -593,7 +593,7 @@ describe("parseEvent: header", () => {
 describe("parseEvent: principal.revoked's three actors (§5.3)", () => {
   const OTHER = `ci_${"6".repeat(26)}`;
 
-  it("by a user, by the connection itself, by system for a replayed refresh token", () => {
+  it("by a user, by the connection itself, by system for a replayed refresh token or a restore", () => {
     expect(parse(revoked)).toEqual({ ok: true, type: "principal.revoked" });
     expect(parse(withHeader(revoked, { actor: CONN }))).toEqual({
       ok: true,
@@ -602,6 +602,10 @@ describe("parseEvent: principal.revoked's three actors (§5.3)", () => {
     expect(
       parse(withHeader(revoked, { actor: "system", trigger: "oauth_refresh_replay" })),
     ).toEqual({ ok: true, type: "principal.revoked" });
+    expect(parse(withHeader(revoked, { actor: "system", trigger: "restore" }))).toEqual({
+      ok: true,
+      type: "principal.revoked",
+    });
   });
 
   it("a connection revoking another principal: refused", () => {
@@ -621,7 +625,7 @@ describe("parseEvent: principal.revoked's three actors (§5.3)", () => {
     ["system without a trigger", { actor: "system" }, "header.trigger: missing or not allowed"],
     [
       "system with another trigger",
-      { actor: "system", trigger: "restore" },
+      { actor: "system", trigger: "import" },
       "header.trigger: missing or not allowed",
     ],
     [

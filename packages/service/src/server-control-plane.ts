@@ -16,12 +16,15 @@ import {
   anchorProblem,
   copyAnchor,
   copyEntry,
+  copyPrincipalEntry,
   type DeletionEntry,
   EMPTY_ANCHOR,
   entriesProblem,
   entryProblem,
   isCount,
   isName,
+  type PrincipalEntry,
+  principalEntryProblem,
   type ReadTx,
   type TenantRef,
   type Tx,
@@ -66,8 +69,9 @@ export interface ControlDb {
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
  * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
  * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
- * adds `control_meta`'s `server_generation` row (§7 «控制面库断开») and indexes `anchor_deletions`
- * by the due time of the entries still pending (the due-time scan, 02-architecture «后台任务»).
+ * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»), indexes `anchor_deletions`
+ * by the due time of the entries still pending (the due-time scan, 02-architecture «后台任务»), and
+ * adds `anchor_principals`, the anchor's connection state (03-deletion «连接状态»).
  * Format 4 is not released yet: what this version adds to the control tables goes into its step,
  * as only a released format keeps a sample to upgrade from (02-architecture §8 «控制面库的升级»).
  */
@@ -93,6 +97,16 @@ const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (
 const ANCHOR_DELETIONS_DUE_INDEX =
   "CREATE INDEX anchor_deletions_due ON anchor_deletions (((entry::jsonb ->> 'dueAt'))) WHERE entry::jsonb ->> 'state' = 'pending'";
 
+/** The table format 4 also adds: the same statement where the tables are made and where they upgrade. */
+const ANCHOR_PRINCIPALS_TABLE = `CREATE TABLE anchor_principals (
+  tenant text NOT NULL REFERENCES anchors (tenant),
+  position integer NOT NULL,
+  principal text NOT NULL,
+  entry text NOT NULL,
+  PRIMARY KEY (tenant, position),
+  UNIQUE (tenant, principal)
+)`;
+
 /** The oldest control format this version upgrades: 1, the first, made by 0.1.0. */
 export const OLDEST_CONTROL_FORMAT = 1;
 
@@ -105,7 +119,8 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
   { from: 2, run: CREDENTIALS_GRANT_INDEX },
-  { from: 3, run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}` },
+  // The connection state table is new and empty: each tenant's opening makes it from its log.
+  { from: 3, run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}; ${ANCHOR_PRINCIPALS_TABLE}` },
 ];
 
 const DDL = `
@@ -147,7 +162,8 @@ CREATE TABLE anchor_deletions (
   entry text NOT NULL,
   PRIMARY KEY (tenant, position)
 );
-${ANCHOR_DELETIONS_DUE_INDEX};`;
+${ANCHOR_DELETIONS_DUE_INDEX};
+${ANCHOR_PRINCIPALS_TABLE};`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.
@@ -663,7 +679,8 @@ const notInProgress = (what: string, current: string | undefined) =>
 
 /**
  * The anchor store in the control database: `anchors` holds a tenant's high water, restore count
- * and markers; `anchor_deletions` its entries, in order. Each operation reads the tenant's anchor
+ * and markers; `anchor_deletions` its entries, in order; `anchor_principals` its connection
+ * state, in order. Each operation reads the tenant's anchor
  * under its row's lock, makes the change the port defines (as the file implementation does), and
  * writes the anchor back, in one transaction.
  */
@@ -693,8 +710,19 @@ class ControlAnchorStore implements AnchorStore {
     } catch {
       throw corrupt("a deletion entry is not JSON");
     }
+    const states = await tx.query<{ entry: string }>(
+      "SELECT entry FROM anchor_principals WHERE tenant = $1 ORDER BY position",
+      [tenant],
+    );
+    let principals: unknown[];
+    try {
+      principals = states.rows.map((r) => JSON.parse(r.entry) as unknown);
+    } catch {
+      throw corrupt("a connection state entry is not JSON");
+    }
     const anchor = {
       deletions,
+      principals,
       highWater: Number(a.high_water),
       restoreCount: Number(a.restore_count),
       ...(a.restore_id === null ? {} : { restoreInProgress: a.restore_id }),
@@ -728,6 +756,13 @@ class ControlAnchorStore implements AnchorStore {
         JSON.stringify(e),
       ]);
     }
+    await tx.query("DELETE FROM anchor_principals WHERE tenant = $1", [tenant]);
+    for (const [i, e] of a.principals.entries()) {
+      await tx.query(
+        "INSERT INTO anchor_principals (tenant, position, principal, entry) VALUES ($1, $2, $3, $4)",
+        [tenant, i, e.principal, JSON.stringify(e)],
+      );
+    }
   }
 
   /** Reads the tenant's anchor under lock, applies `change`, writes it when it gives a new one. */
@@ -759,6 +794,17 @@ class ControlAnchorStore implements AnchorStore {
       const i = a.deletions.findIndex((x) => x.deletion === e.deletion);
       const deletions = i < 0 ? [...a.deletions, e] : a.deletions.with(i, e);
       return { anchor: { ...a, deletions }, result: undefined };
+    });
+  }
+
+  putPrincipal(tenant: TenantId, entry: PrincipalEntry): Promise<void> {
+    const p = principalEntryProblem(entry);
+    if (p !== undefined) return reject(`connection state: ${p}`);
+    const e = copyPrincipalEntry(entry);
+    return this.#update(tenant, (a) => {
+      const i = a.principals.findIndex((x) => x.principal === e.principal);
+      const principals = i < 0 ? [...a.principals, e] : a.principals.with(i, e);
+      return { anchor: { ...a, principals }, result: undefined };
     });
   }
 
@@ -808,6 +854,7 @@ class ControlAnchorStore implements AnchorStore {
     return this.#update(tenant, (a) => {
       if (
         a.deletions.length > 0 ||
+        a.principals.length > 0 ||
         a.restoreCount !== 0 ||
         a.restoreInProgress !== undefined ||
         a.importInProgress !== undefined

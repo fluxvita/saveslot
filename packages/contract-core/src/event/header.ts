@@ -104,11 +104,12 @@ export type PrincipalScopeChangedHeader =
   | (SystemHead<"principal.scope_changed", "restore"> & TenantLevel);
 /**
  * By a user principal; by the connection revoked, only itself (its `principal` block names its
- * actor, checked by `parseEvent`); or by `system` when a refresh token is replayed.
+ * actor, checked by `parseEvent`); or by `system` when a refresh token is replayed, or when a
+ * restore puts back a revocation the restored log lacks.
  */
 export type PrincipalRevokedHeader =
   | (CallerHead<"principal.revoked"> & TenantLevel)
-  | (SystemHead<"principal.revoked", "oauth_refresh_replay"> & TenantLevel);
+  | (SystemHead<"principal.revoked", "oauth_refresh_replay" | "restore"> & TenantLevel);
 
 // --- §5.4 slot policy -------------------------------------------------------------------------
 
@@ -272,7 +273,7 @@ export const HEADER_RULES = {
     head: "head",
     actor: "caller_or_system",
     slot: false,
-    triggers: ["oauth_refresh_replay"],
+    triggers: ["oauth_refresh_replay", "restore"],
     extra: [],
   },
   "slot.policy_set": { head: "member", actor: "any", slot: true, triggers: [], extra: [] },

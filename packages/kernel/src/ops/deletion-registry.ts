@@ -8,11 +8,16 @@
 // tenant's write lock, before its transaction commits, so under the lock an `intent` entry with no
 // deletion in the log is one whose transaction never committed, not one another process is about
 // to commit (03-deletion: the registry is written first, then the tenant's transaction).
+//
+// The connection state is corrected from the log in the same transaction (03-deletion «连接状态»,
+// `correctConnectionState`), for the same reason: a revocation or a change of range writes it
+// holding the lock, before its transaction commits.
 
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { correctConnectionState } from "./connection-state.ts";
 import {
   checkedAtRestore,
   type LogDeletion,
@@ -31,8 +36,15 @@ export interface RegistryMismatch {
 }
 
 export type RegistryReconciled =
-  /** The registry agrees with the log, after the corrections made (none when it already did). */
-  | { readonly kind: "agrees"; readonly corrected: readonly ReconcileAction[] }
+  /**
+   * The registry agrees with the log, after the corrections made (none when it already did); the
+   * connections whose state in the anchor was corrected from the log, ascending.
+   */
+  | {
+      readonly kind: "agrees";
+      readonly corrected: readonly ReconcileAction[];
+      readonly connections: readonly string[];
+    }
   /**
    * The registry has what the log cannot have reached: the tenant's storage went back without the
    * restore flow. Nothing corrected; the tenant does not serve.
@@ -114,8 +126,9 @@ export async function entryFromLog(
 
 /**
  * Reconciles the tenant's deletion registry with its log, in a write transaction of the tenant
- * (`openTenant` step 4): every correction `reconcileDeletions` gives is made; with any combination
- * normal running cannot reach, none is, and the mismatches are returned.
+ * (`openTenant` step 4): every correction `reconcileDeletions` gives is made, then the connection
+ * state corrected; with any combination normal running cannot reach, none is, and the mismatches
+ * are returned.
  */
 export async function reconcileDeletionRegistry(o: {
   readonly store: TenantStore;
@@ -158,6 +171,7 @@ export async function reconcileDeletionRegistry(o: {
         await o.anchor.putDeletion(o.tenant, await entryFromLog(tx, d, step.state));
       }
     }
-    return { kind: "agrees", corrected: plan.actions };
+    const connections = await correctConnectionState(tx, o.anchor, o.tenant);
+    return { kind: "agrees", corrected: plan.actions, connections };
   });
 }

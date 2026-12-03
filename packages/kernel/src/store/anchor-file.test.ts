@@ -8,10 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { anchorStoreConformance, deletionEntry } from "./anchor-conformance.fixture.ts";
+import {
+  anchorStoreConformance,
+  deletionEntry,
+  principalEntry,
+} from "./anchor-conformance.fixture.ts";
 import { type AnchorFileOps, openFileAnchorStore } from "./anchor-file.ts";
 
 const TENANT = `tn_${"1".repeat(26)}`;
+const OTHER = `tn_${"2".repeat(26)}`;
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -40,16 +45,22 @@ const REAL: AnchorFileOps = {
 };
 
 describe("the file", () => {
-  it("is JSON of format 1 with a generation raised on every write, mode 0600", async () => {
+  it("is JSON of format 2 with a generation raised on every write, mode 0600", async () => {
     const path = join(tempDir(), "anchor.json");
     const store = openFileAnchorStore(path);
     await store.putDeletion(TENANT, deletionEntry(1));
+    await store.putPrincipal(TENANT, principalEntry(1));
     await store.advanceHighWater(TENANT, 4);
     expect(JSON.parse(fs.readFileSync(path, "utf8"))).toEqual({
-      format: 1,
-      generation: 2,
+      format: 2,
+      generation: 3,
       tenants: {
-        [TENANT]: { deletions: [deletionEntry(1)], highWater: 4, restoreCount: 0 },
+        [TENANT]: {
+          deletions: [deletionEntry(1)],
+          principals: [principalEntry(1)],
+          highWater: 4,
+          restoreCount: 0,
+        },
       },
     });
     expect(fs.statSync(path).mode & 0o777).toBe(0o600);
@@ -73,6 +84,7 @@ describe("the file", () => {
     const path = join(tempDir(), "anchor.json");
     expect(await openFileAnchorStore(path).read(TENANT)).toEqual({
       deletions: [],
+      principals: [],
       highWater: 0,
       restoreCount: 0,
     });
@@ -92,17 +104,81 @@ describe("tenant IDs that are names of built-in object properties", () => {
     for (const [i, t] of names.entries()) await store.advanceHighWater(t, i + 1);
     const again = openFileAnchorStore(path);
     for (const [i, t] of names.entries()) {
-      expect(await again.read(t)).toEqual({ deletions: [], highWater: i + 1, restoreCount: 0 });
+      expect(await again.read(t)).toEqual({
+        deletions: [],
+        principals: [],
+        highWater: i + 1,
+        restoreCount: 0,
+      });
     }
     expect(Object.keys(JSON.parse(fs.readFileSync(path, "utf8")).tenants)).toEqual(names);
   });
 });
 
-describe("a file that cannot be read", () => {
-  const good = {
+describe("format 1, from before the connection state", () => {
+  const v1 = {
     format: 1,
     generation: 3,
-    tenants: { [TENANT]: { deletions: [deletionEntry(1)], highWater: 4, restoreCount: 0 } },
+    tenants: {
+      [TENANT]: { deletions: [deletionEntry(1)], highWater: 4, restoreCount: 1 },
+      [OTHER]: { deletions: [], highWater: 2, restoreCount: 0, restoreInProgress: "rs_1" },
+    },
+  };
+
+  it("is read as having no connection state, and not written by a read", async () => {
+    const path = join(tempDir(), "anchor.json");
+    const text = `${JSON.stringify(v1)}\n`;
+    fs.writeFileSync(path, text);
+    const store = openFileAnchorStore(path);
+    expect(await store.read(TENANT)).toEqual({
+      deletions: [deletionEntry(1)],
+      principals: [],
+      highWater: 4,
+      restoreCount: 1,
+    });
+    expect(fs.readFileSync(path, "utf8")).toBe(text);
+  });
+
+  it("is stored as format 2 by the next write, every tenant kept", async () => {
+    const path = join(tempDir(), "anchor.json");
+    fs.writeFileSync(path, JSON.stringify(v1));
+    await openFileAnchorStore(path).putPrincipal(TENANT, principalEntry(1));
+    expect(JSON.parse(fs.readFileSync(path, "utf8"))).toEqual({
+      format: 2,
+      generation: 4,
+      tenants: {
+        [TENANT]: { ...v1.tenants[TENANT], principals: [principalEntry(1)] },
+        [OTHER]: { ...v1.tenants[OTHER], principals: [] },
+      },
+    });
+  });
+
+  it("with a connection state is not format 1", async () => {
+    const path = join(tempDir(), "anchor.json");
+    const text = JSON.stringify({
+      ...v1,
+      tenants: { [TENANT]: { ...v1.tenants[TENANT], principals: [] } },
+    });
+    fs.writeFileSync(path, text);
+    await expect(openFileAnchorStore(path).read(TENANT)).rejects.toMatchObject({
+      code: "corrupt",
+      message: `anchor file ${path}: a tenant's anchor: an unknown key`,
+    });
+  });
+});
+
+describe("a file that cannot be read", () => {
+  const good = {
+    format: 2,
+    generation: 3,
+    tenants: {
+      [TENANT]: {
+        deletions: [deletionEntry(1)],
+        principals: [principalEntry(1)],
+        highWater: 4,
+        restoreCount: 0,
+      },
+    },
   };
   const tenantWith = (patch: Record<string, unknown>) => ({
     ...good,
@@ -114,8 +190,8 @@ describe("a file that cannot be read", () => {
     ["truncated", JSON.stringify(good).slice(0, 40), /: not valid JSON$/],
     ["empty", "", /: not valid JSON$/],
     ["an array", "[]", /: not an object$/],
-    ["format 2", JSON.stringify({ ...good, format: 2 }), /: format is not 1$/],
-    ["no format", JSON.stringify({ generation: 1, tenants: {} }), /: format is not 1$/],
+    ["format 3", JSON.stringify({ ...good, format: 3 }), /: format is not 2$/],
+    ["no format", JSON.stringify({ generation: 1, tenants: {} }), /: format is not 2$/],
     ["an unknown key", JSON.stringify({ ...good, extra: "secret" }), /: an unknown key$/],
     ["a negative generation", JSON.stringify({ ...good, generation: -1 }), /: generation$/],
     ["tenants not an object", JSON.stringify({ ...good, tenants: [] }), /: tenants$/],
@@ -143,6 +219,21 @@ describe("a file that cannot be read", () => {
       'an "absent at restore" mark of restore count 0',
       JSON.stringify(tenantWith({ deletions: [{ ...deletionEntry(1), absentAtRestore: 0 }] })),
       /: deletions\[0\]: absentAtRestore$/,
+    ],
+    [
+      "no connection state",
+      JSON.stringify(tenantWith({ principals: undefined })),
+      /: missing key principals$/,
+    ],
+    [
+      "a connection state of an unknown state",
+      JSON.stringify(tenantWith({ principals: [{ ...principalEntry(1), state: "secret" }] })),
+      /: principals\[0\]: state$/,
+    ],
+    [
+      "two connection states of one connection",
+      JSON.stringify(tenantWith({ principals: [principalEntry(1), principalEntry(1)] })),
+      /: principals\[1\]: principal listed twice$/,
     ],
     [
       "two entries with one ID",
@@ -250,8 +341,13 @@ function failingAt(step: Step, dir: string): AnchorFileOps {
 }
 
 describe("a write failing part way", () => {
-  const before = { deletions: [deletionEntry(1)], highWater: 5, restoreCount: 0 };
-  const after = { deletions: [deletionEntry(1), deletionEntry(2)], highWater: 5, restoreCount: 0 };
+  const before = { deletions: [deletionEntry(1)], principals: [], highWater: 5, restoreCount: 0 };
+  const after = {
+    deletions: [deletionEntry(1), deletionEntry(2)],
+    principals: [],
+    highWater: 5,
+    restoreCount: 0,
+  };
 
   it.each<[Step, typeof before]>([
     ["open", before],
@@ -323,6 +419,7 @@ describe("short writes", () => {
     expect(calls()).toBeGreaterThan(5);
     expect(await openFileAnchorStore(path).read(TENANT)).toEqual({
       deletions: [deletionEntry(1)],
+      principals: [],
       highWater: 0,
       restoreCount: 0,
     });
