@@ -192,6 +192,21 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     }
   });
 
+  it("every credential is told to use saveslot in a shared conversation only when asked, and one that can write to say what it recorded (05 §9)", () => {
+    // Only the host knows who can read the replies, so the line goes to every credential.
+    const shared =
+      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there";
+    const said = "After a write, end your reply with one line saying what you recorded";
+    for (const { label, listed } of scopeCombinations()) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(listed, TWO, { scoped });
+        const at = `${label} scoped=${String(scoped)}`;
+        expect(text.split("\n")[2]?.startsWith(shared), at).toBe(true);
+        expect(text.includes(said), at).toBe(listed.has("saveslot_write"));
+      }
+    }
+  });
+
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
     const rule = "Revoke only records the user names one by one, after they confirm the list.";
     const bulk =

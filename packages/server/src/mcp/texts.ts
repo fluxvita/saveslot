@@ -543,8 +543,13 @@ export const INSTRUCTIONS = {
       "When to read: when the user asks about their own records, numbers, progress or past, and the answer may be in one of the slots listed below, check saveslot before answering, and answer from what you find, not from your impression of the conversation.",
     ],
     [
+      // Shared conversations (05 §9 «服务器的 instructions»): only the host knows who can read the
+      // replies, so every credential is told, whatever it can do.
+      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there, and give only what they asked: do not bring up their records or record what they mention in passing.",
+    ],
+    [
       {
-        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it, and say so in your reply.",
+        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.",
         needs: "saveslot_write",
       },
       {

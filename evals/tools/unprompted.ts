@@ -12,7 +12,8 @@
 //   --provider openai|anthropic  API wire format (default: openai)
 //   --base-url <url>             API base URL (defaults: https://api.openai.com/v1 or https://api.anthropic.com)
 //   --api-key-env <VAR>          Env var holding the API key (default: OPENAI_API_KEY or ANTHROPIC_API_KEY)
-//   --cases <path>               YAML file or directory of profiles (default: evals/unprompted)
+//   --cases <path>               YAML file or directory of profiles (default: evals/unprompted;
+//                                  conversations others can read: evals/unprompted/shared)
 //   --split dev|holdout|all      Which profiles to run (default: dev). Tune wording on dev; run
 //                                  holdout only to accept a change (10-evals §14.5)
 //   --presentations <list>       Comma-separated subset of:
@@ -323,6 +324,7 @@ export async function runUnpromptedEval(o: RunEvalOptions): Promise<RunEvalOutpu
           language: job.profile.language,
           serverInstructions,
           snippetLangMode: o.snippetLangMode,
+          ...(job.profile.context !== undefined ? { context: job.profile.context } : {}),
         });
         const tools = presentTools(harness.serverInfo.tools, job.presentation.base);
         const started = performance.now();

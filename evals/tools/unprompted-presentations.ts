@@ -194,8 +194,11 @@ export function buildSystemPrompt(o: {
   readonly language: ProfileLanguage;
   readonly serverInstructions: string;
   readonly snippetLangMode: SnippetLangMode;
+  /** Where the conversation takes place (a profile's `context`), after the base lines. */
+  readonly context?: string;
 }): string {
   const parts: string[] = [baseSystemPrompt(o.clock, o.timezone, o.language)];
+  if (o.context !== undefined) parts.push(o.context.trim());
 
   if (o.withSnippet) {
     const lang: ProfileLanguage = o.snippetLangMode === "case" ? o.language : o.snippetLangMode;

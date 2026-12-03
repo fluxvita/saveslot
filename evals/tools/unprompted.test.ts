@@ -53,6 +53,33 @@ describe("unprompted eval cases and schema validation", () => {
     }
   });
 
+  it("loads the conversations others can read: a context for each, the same slots as its one-to-one profile", () => {
+    const shared = loadProfiles(join(CASES_DIR, "shared"));
+    const plain = new Map(loadProfiles(CASES_DIR).map((p) => [p.id, p]));
+    expect(shared.length).toBeGreaterThanOrEqual(2);
+    for (const p of shared) {
+      expect(p.context, p.id).toBeDefined();
+      // Messages that do not ask for the user's records outnumber those that do.
+      const none = p.cases.filter((c) => c.kind === "none").length;
+      expect(none, p.id).toBeGreaterThan(p.cases.length - none);
+      expect(new Set(p.cases.map((c) => c.kind))).toEqual(new Set(["read", "write", "none"]));
+      const base = must(plain.get(p.id.replace(/-group$/, "")), `${p.id}'s one-to-one profile`);
+      expect(p.slots).toEqual(base.slots);
+      expect(p.seed).toEqual(base.seed);
+    }
+    // One-to-one profiles have no context.
+    for (const p of plain.values()) expect(p.context, p.id).toBeUndefined();
+  });
+
+  it("rejects a context that names saveslot", () => {
+    const profile = must(
+      loadProfiles(join(CASES_DIR, "shared")).find((p) => p.id === "zh-daily-group"),
+      "zh-daily-group",
+    );
+    const { file: _file, ...raw } = { ...profile, context: "群里有人在问 SaveSlot 的事。" };
+    expect(() => validateProfile(raw, "inline.yaml")).toThrow(/context must not name saveslot/);
+  });
+
   it("rejects a case whose user sentence names saveslot", () => {
     const profile = must(
       loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
@@ -283,6 +310,19 @@ describe("presentations and system prompts", () => {
       withSnippet: true,
     });
     expect(withSnip).toContain(snippetText("en"));
+
+    // A profile's context goes right after the base lines, before the snippet and instructions.
+    const context = "你是群聊「湖边跑团」里的群助手，你的每条回复群里所有人都看得到。";
+    const inGroup = buildSystemPrompt({
+      ...common,
+      base: "instructions_descriptions",
+      withSnippet: true,
+      context,
+    });
+    const parts = inGroup.split("\n\n");
+    expect(parts[1]).toBe(context);
+    expect(inGroup.indexOf(context)).toBeLessThan(inGroup.indexOf(snippetText("en")));
+    expect(inGroup.indexOf(context)).toBeLessThan(inGroup.indexOf("When to read: check saveslot."));
   });
 
   it("splits server instructions and preserves each profile's slot list under --instructions-file", () => {
