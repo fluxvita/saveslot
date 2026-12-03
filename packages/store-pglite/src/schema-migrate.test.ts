@@ -1367,9 +1367,17 @@ describe("a request sent again across a switch that dropped its field: its first
     T,
   );
   it(
-    "its table dropped by a switch since: not replayed, refused as the current definition has it",
+    "its table dropped by a switch since: replayed as it was, the dropped table judged by its ID (04-write-and-read «可见范围»)",
     async () => {
-      await write(s.store, ctx(), sent("k-dropped") as never);
+      const first: Any = await write(s.store, ctx(), sent("k-dropped") as never);
+      const [ids] = await one<{ slot: string; runs: string }>(
+        `SELECT s.id AS slot, (SELECT c.body::jsonb -> 'tables' FROM content c WHERE c.seq = v.compiled_seq AND c.path = 'compiled') AS runs
+         FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.sv = 1`,
+      );
+      const runsId = ((ids as Any).runs as Any[]).find((t: Any) => t.name === "runs").id as string;
+      const budgetId = ((ids as Any).runs as Any[]).find((t: Any) => t.name === "budget")
+        .id as string;
+      const slot = (ids as Any).slot as string;
       const d: Any = await schemaDraft(s.store, ctx(), {
         document: {
           slot: "home",
@@ -1384,12 +1392,28 @@ describe("a request sent again across a switch that dropped its field: its first
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      const r: Any = await write(s.store, ctx(), sent("k-dropped") as never).catch((e: Any) => ({
-        code: e.code,
-        param: e.detail?.param,
-      }));
-      expect(r.replayed).toBeUndefined();
-      expect(r).toEqual({ code: "schema_incompatible", param: "ops/0/table" });
+      const again: Any = await write(s.store, ctx(), sent("k-dropped") as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, firstOf(first)]);
+      // A range listing tables: replayed when it lists the dropped one's ID, not otherwise.
+      const listing = (table: string) =>
+        createOpsContext({
+          tenant: TENANT,
+          actor: USER,
+          trigger: null,
+          task: "w",
+          visibility: { kind: "scoped", slots: [{ slot, tables: [{ table }] }] } as never,
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: now(),
+          confirmation: null,
+        });
+      const listed: Any = await write(s.store, listing(runsId), sent("k-dropped") as never);
+      expect(listed.replayed).toBe(true);
+      const other: Any = await write(s.store, listing(budgetId), sent("k-dropped") as never).catch(
+        (e: Any) => ({ code: e.code }),
+      );
+      expect(other.replayed).toBeUndefined();
+      expect(other.code).toBeDefined();
     },
     T,
   );

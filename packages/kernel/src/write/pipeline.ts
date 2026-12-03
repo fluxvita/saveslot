@@ -3252,6 +3252,17 @@ function inlineNotStored(
  * explicit key: its key takes the versions its premises rest on (04-contract §14 «例外一»), which
  * need its tables resolved; such a request is looked up after normalizing, as before.
  */
+/**
+ * Whether the caller's range covers table `table` of slot `slot` by its ID (04-write-and-read
+ * «可见范围»): every slot, a range at the slot level, or a range listing the table.
+ */
+function rangeCovers(visibility: WriteInput["visibility"], slot: string, table: string): boolean {
+  if (visibility.kind === "all") return true;
+  const s = visibility.slots.find((x) => x.slot === slot);
+  if (s === undefined) return false;
+  return s.tables === undefined || s.tables.some((x) => x.table === table);
+}
+
 async function replayBeforeResolving(
   tx: Tx,
   input: WriteInput,
@@ -3317,10 +3328,16 @@ async function replayBeforeResolving(
   const slotId = head.rows[0]?.slot ?? undefined;
   const seen = visible.find((s) => s.slot === slotId);
   if (seen === undefined) return undefined;
+  // A table of the slot now is visible as the caller's range has it; one a switch dropped since,
+  // by its table ID, which the drop does not change (04-write-and-read «可见范围»): seen with a
+  // range at the slot level, or listed in a range of tables.
+  const sees = (t: string): boolean =>
+    seen.tables.some((x) => x.id === t) ||
+    (!seen.compiled.tables.some((x) => x.id === t) && rangeCovers(input.visibility, seen.slot, t));
   const tables = head.rows
     .filter((x) => x.path !== "request" && x.body !== null)
     .map((x) => (JSON.parse(x.body as string) as { table: string }).table);
-  if (!tables.every((t) => seen.tables.some((x) => x.id === t))) return undefined;
+  if (!tables.every(sees)) return undefined;
   if (found.deletion !== undefined) return deletedReceipt(tx, found.op, found.deletion);
   const request = head.rows.find((x) => x.path === "request")?.body;
   // As the first receipt was read: the definition in effect at the original write, named as the
@@ -3342,6 +3359,6 @@ async function replayBeforeResolving(
     slotName: seen.name,
     restoreCount: restoreAt(restores, found.op).restoreCount,
     replayed: true,
-    visible: (id) => seen.tables.some((t) => t.id === id),
+    visible: sees,
   });
 }
