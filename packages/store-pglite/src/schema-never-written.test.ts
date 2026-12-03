@@ -441,6 +441,61 @@ describe("a table never written that a derived rule reads (07 «依赖方»)", (
     },
     T,
   );
+
+  it(
+    "two fields of the table changed, each read by its own rule: the one that does not take it is reported at the field it reads",
+    async () => {
+      const water = { name: "water", type: "quantity", unit: "mL", description: "water drunk" };
+      const meals = { ...MEALS, fields: [MEALS.fields[0], water, MEALS.fields[1]] };
+      const dailyWater = {
+        name: "daily_water",
+        kind: "derived",
+        description: "water per day",
+        rule: {
+          sql: "SELECT date, sum(water) AS total FROM meals GROUP BY date",
+          time_dependency: "bucketed",
+        },
+        fields: [
+          { name: "date", description: "the day" },
+          { name: "total", description: "water that day" },
+        ],
+      };
+      await draft({
+        slot: "diet",
+        base_version: null,
+        timezone: "Asia/Shanghai",
+        tables: [meals, DAILY, dailyWater],
+      });
+      const c = (await catalog(s.store, ctx("schema"), { level: "schema", slot: "diet" })) as Any;
+      const t = c.document.tables.find((x: Any) => x.name === "meals");
+      const idOf = (name: string) => t.fields.find((f: Any) => f.name === name).id;
+      const r: Any = await answer(() =>
+        draft({
+          slot: "diet",
+          base_version: 1,
+          timezone: "Asia/Shanghai",
+          tables: [
+            {
+              ...meals,
+              id: t.id,
+              fields: [
+                { ...MEALS.fields[0], id: idOf("date") },
+                // Changed first, and the rule reading it takes the change.
+                { ...water, id: idOf("water"), unit: "L" },
+                { name: "energy", id: idOf("energy"), type: "text", description: "energy" },
+              ],
+            },
+          ],
+        }),
+      );
+      // daily_energy reads energy, not water: the key that brought its rule about is energy's.
+      expect(r).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "tables/0/fields/2/type", code: "rule_sql_rejected" }],
+      });
+    },
+    T,
+  );
 });
 
 describe("a table written", () => {
