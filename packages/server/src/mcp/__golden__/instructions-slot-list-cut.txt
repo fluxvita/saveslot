@@ -26,5 +26,4 @@ slot_023: 2 tables
 slot_024: 0 tables
 slot_025: 1 table
 slot_026: 2 tables
-slot_027: 0 tables
-93 more slots are not listed; see them with saveslot_catalog.
+94 more slots are not listed; see them with saveslot_catalog.

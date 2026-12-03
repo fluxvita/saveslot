@@ -545,7 +545,7 @@ export const INSTRUCTIONS = {
     [
       // Shared conversations (05 §9 «服务器的 instructions»): only the host knows who can read the
       // replies, so every credential is told, whatever it can do.
-      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there, and give only what they asked: do not bring up their records or record what they mention in passing.",
+      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there, and give only what they asked; do not look up their records for anyone else, bring them up, or record what they mention in passing.",
     ],
     [
       {
