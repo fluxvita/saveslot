@@ -14,7 +14,7 @@ The surfaces are opened only as far as eval 1–4, 6–10 and the first half of 
 - The reference evaluator is built in the first version (covering the kinds of deletion in the first version), so "the recorded result = the reference recomputation" has a comparison implementation.
 - **Extraction jobs are not part of the first version**; they are the first increment after the first version (section 4, P4b).
 - For effort see section 6: the numbers for each phase are rough estimates from before the phases were adjusted and have not been re-estimated.
-- **The first version is not a released version.** This document fixes how far the first version goes; 0.2.0, the current version released publicly, provides some of it, and which parts are provided by later versions is in section 7.
+- **The first version is not a released version.** This document fixes how far the first version goes; which parts of it this version provides, and which it does not provide yet, is in section 7.
 
 ## 2. Principles of trade-offs
 

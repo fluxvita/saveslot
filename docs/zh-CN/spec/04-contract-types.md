@@ -26,7 +26,7 @@
 
 ### 0.2 第一版不实现
 
-本文写完整设计。第一版不实现的参数、取值、操作统一标 `@later`。**调用第一版不实现的东西一律报 `not_in_this_version`**（第 9 节），第一版生成的 schema 里不出现它们。下表写的是第一版不实现的；0.2.0 另有尚未提供的部分，见表后的清单。
+本文写完整设计。第一版不实现的参数、取值、操作统一标 `@later`。**调用第一版不实现的东西一律报 `not_in_this_version`**（第 9 节），第一版生成的 schema 里不出现它们。下表写的是第一版不实现的；这一版另有尚未提供的部分，见表后的清单。
 
 | 位置 | 第一版不实现的 |
 |---|---|
@@ -46,14 +46,13 @@
 | slot 策略 | 冲突期间按来源级别裁定（第一版只有 `keep_current`）；额外的高影响表 / 字段；"某类处理只接受用户会话的确认"开关 |
 | 概况 | `catalog` 的表概况第一版只有行数、业务时间范围与规模提示 `scale`（`table` 档的 `profile`）；没有"最近一次写入时间"。字段的取值示例（`examples`，最近 K 个不同取值）与 `described_by` 第一版不给 |
 
-**0.2.0 尚未提供（第一版里有）**：0.2.0 是目前对外发布的版本，只提供第一版的一部分（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。下面这些在第一版的设计范围内，本文照写，0.2.0 里调用它们报 `not_in_this_version`。与上表分开：上表是第一版不做的，下表是第一版做、0.2.0 暂未提供的。
+**这一版尚未提供（第一版里有）**：这一版只提供第一版的一部分（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。下面这些在第一版的设计范围内，本文照写，这一版里调用它们报 `not_in_this_version`。与上表分开：上表是第一版不做的，下表是第一版做、这一版暂未提供的。
 
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
-| 隐私删除 | `deletion_preview`、`delete`、撤回删除（`deletion` 事项的 `cancel`）；只因它们而有的字段、标记（`pending_deletion`、`dangling_ref`）、事项类型 `deletion`、句柄 `dc_`，与 `sources` 的 `deletion` 字段 | 4.7、5.4；`Marks`（第 3 节）、`ErrorCode` 表里与删除有关的行（`preview_outdated`、`pending_deletion_source`、`pending_deletion_target`、`handle_expired` 的 `executed` 等） |
-| 重建物理表的迁移 | 在写入过的表上加字段、删字段、收紧约束、改精度、换单位；迁移的状态（`migration`；进度与 `migration_progress` 第一版也不给） | 5.3（`SchemaChange`、`SchemaImpact`、`MigrationStatus`）；`draft_outdated` 与 `not_in_this_version` 的 `table_written`、`migrate_failed` |
-| 对拍 | `log.reconcile` | 8.4 里 `log.reconcile` 的部分 |
-| 修改 slot 策略 | `policy.set` | 8.2 |
+| 隐私删除的其余部分 | 撤回删除（`deletion` 事项的 `cancel`）<!-- #388 依赖 #329 B -->；到期物理删除与只因它而有的状态（`deletion: {state: "removed"}`，回执里的 `states`）<!-- #388 依赖 #329 C -->；预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources`；MCP 的 `saveslot_delete`<!-- #388 依赖 #461、#463 --> | 4.7、5.4 |
+| 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
+| 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
 
 ---
 
@@ -1712,7 +1711,7 @@ interface SchemaImpact {
    *  schema_change 事项详情里是空列表，不表示没有派生值变化（contract「schema_draft」）。 */
   derived_changed: Array<{ table: TableName; rows: number }>;
   /** 最近按旧名字读写过被改名 / 被删字段的调用方（从读写记录推断）。 */
-  consumers?: Array<{ actor: Actor; field: string; last_used: Instant; used_for: "read" | "write" }>;  // 0.2.0 改已有 slot 时不计算使用方，不给（新建 slot 给空列表：没有谁用过一个刚建的 slot）
+  consumers?: Array<{ actor: Actor; field: string; last_used: Instant; used_for: "read" | "write" }>;  // 这一版改已有 slot 时不计算使用方，不给（新建 slot 给空列表：没有谁用过一个刚建的 slot）
   /** migrate / backfill 的试跑。 */
   trial?: { rows: number; failed: number; samples: Array<{ target: TargetRef; error: ValidationDetailCode }> };
   /** 分组键来自自由文本字段的派生规则。 */
@@ -2250,7 +2249,7 @@ type ValidationDetailCode =
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，从首页重读） | `deletion?: ItemId`（已执行过的 `dc_`） |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本早于给了目标新 `ver` 的删除确认或撤回删除时：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4） |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本早于给了目标新 `ver` 的删除确认或撤回删除时：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：只在 `unsupported_format` 时有，`newer_version` / `unrecognized`（[`04-contract.md`](04-contract.md)） |
