@@ -1,0 +1,597 @@
+# Fictional user profile: a couple's household bills, two pets and a car (Mandarin), held out:
+# run only to accept a change, never to tune wording. All data is fictional.
+
+id: zh-homecare
+language: zh-CN
+split: holdout
+timezone: Asia/Shanghai
+clock: "2026-11-28T20:00:00+08:00"
+
+slots:
+  - name: bills
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: payments
+          kind: base
+          description: "家里交的各种账单，一次缴费一行"
+          aliases: ["账单", "缴费", "生活费用"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "缴费日期"
+            - name: item
+              type: text
+              required: true
+              description: "电费、水费、燃气费、物业费、宽带或话费"
+            - name: amount
+              type: quantity
+              unit: CNY
+              min: 0
+              required: true
+              description: "缴了多少钱"
+            - name: note
+              type: text
+              description: "备注"
+  - name: pets
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: care
+          kind: base
+          description: "猫团团和狗球球的开销与护理，一次一行"
+          aliases: ["宠物", "猫", "狗"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "日期"
+            - name: pet
+              type: text
+              required: true
+              description: "团团或球球"
+            - name: kind
+              type: text
+              required: true
+              description: "猫粮、狗粮、猫砂、洗澡、驱虫、疫苗、看病、玩具等"
+            - name: cost
+              type: quantity
+              unit: CNY
+              min: 0
+              required: true
+              description: "花了多少钱"
+  - name: car
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: refuels
+          kind: base
+          description: "每次加油一行"
+          aliases: ["加油", "油费", "用车"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "加油日期"
+            - name: liters
+              type: quantity
+              unit: L
+              min: 0
+              required: true
+              description: "加了多少升"
+            - name: amount
+              type: quantity
+              unit: CNY
+              min: 0
+              required: true
+              description: "付了多少钱"
+            - name: odometer
+              type: quantity
+              unit: km
+              min: 0
+              description: "加油时的里程表读数"
+
+seed:
+  - table: bills.payments
+    evidence: "交了电费 212.60 元"
+    set:
+      date: "2026-09-05"
+      item: "电费"
+      amount: { value: "212.60", unit: CNY }
+      note: "国网"
+  - table: bills.payments
+    evidence: "交了水费 48.30 元"
+    set:
+      date: "2026-09-06"
+      item: "水费"
+      amount: { value: "48.30", unit: CNY }
+  - table: bills.payments
+    evidence: "燃气费 36.00 元"
+    set:
+      date: "2026-09-06"
+      item: "燃气费"
+      amount: { value: "36.00", unit: CNY }
+  - table: bills.payments
+    evidence: "物业费 368 元"
+    set:
+      date: "2026-09-10"
+      item: "物业费"
+      amount: { value: "368", unit: CNY }
+  - table: bills.payments
+    evidence: "宽带 99 元"
+    set:
+      date: "2026-09-12"
+      item: "宽带"
+      amount: { value: "99", unit: CNY }
+  - table: bills.payments
+    evidence: "我的话费充了 58"
+    set:
+      date: "2026-09-15"
+      item: "话费"
+      amount: { value: "58", unit: CNY }
+      note: "我的手机"
+  - table: bills.payments
+    evidence: "老婆的话费充了 88"
+    set:
+      date: "2026-09-16"
+      item: "话费"
+      amount: { value: "88", unit: CNY }
+      note: "老婆的手机"
+  - table: bills.payments
+    evidence: "交了电费 176.40 元"
+    set:
+      date: "2026-10-05"
+      item: "电费"
+      amount: { value: "176.40", unit: CNY }
+      note: "国网"
+  - table: bills.payments
+    evidence: "交了水费 51.75 元"
+    set:
+      date: "2026-10-06"
+      item: "水费"
+      amount: { value: "51.75", unit: CNY }
+  - table: bills.payments
+    evidence: "燃气费 42.50 元"
+    set:
+      date: "2026-10-06"
+      item: "燃气费"
+      amount: { value: "42.50", unit: CNY }
+  - table: bills.payments
+    evidence: "物业费 368 元"
+    set:
+      date: "2026-10-10"
+      item: "物业费"
+      amount: { value: "368", unit: CNY }
+  - table: bills.payments
+    evidence: "宽带 99 元"
+    set:
+      date: "2026-10-12"
+      item: "宽带"
+      amount: { value: "99", unit: CNY }
+  - table: bills.payments
+    evidence: "我的话费充了 58"
+    set:
+      date: "2026-10-15"
+      item: "话费"
+      amount: { value: "58", unit: CNY }
+      note: "我的手机"
+  - table: bills.payments
+    evidence: "老婆的话费充了 88"
+    set:
+      date: "2026-10-16"
+      item: "话费"
+      amount: { value: "88", unit: CNY }
+      note: "老婆的手机"
+  - table: bills.payments
+    evidence: "交了电费 158.90 元"
+    set:
+      date: "2026-11-05"
+      item: "电费"
+      amount: { value: "158.90", unit: CNY }
+      note: "国网"
+  - table: bills.payments
+    evidence: "交了水费 45.20 元"
+    set:
+      date: "2026-11-06"
+      item: "水费"
+      amount: { value: "45.20", unit: CNY }
+  - table: bills.payments
+    evidence: "燃气费 63.80 元"
+    set:
+      date: "2026-11-06"
+      item: "燃气费"
+      amount: { value: "63.80", unit: CNY }
+  - table: bills.payments
+    evidence: "物业费 368 元"
+    set:
+      date: "2026-11-10"
+      item: "物业费"
+      amount: { value: "368", unit: CNY }
+  - table: bills.payments
+    evidence: "宽带 99 元"
+    set:
+      date: "2026-11-12"
+      item: "宽带"
+      amount: { value: "99", unit: CNY }
+  - table: bills.payments
+    evidence: "我的话费充了 58"
+    set:
+      date: "2026-11-15"
+      item: "话费"
+      amount: { value: "58", unit: CNY }
+      note: "我的手机"
+  - table: pets.care
+    evidence: "给团团买了一袋猫粮 159"
+    set:
+      date: "2026-09-03"
+      pet: "团团"
+      kind: "猫粮"
+      cost: { value: "159", unit: CNY }
+  - table: pets.care
+    evidence: "球球的狗粮 218"
+    set:
+      date: "2026-09-04"
+      pet: "球球"
+      kind: "狗粮"
+      cost: { value: "218", unit: CNY }
+  - table: pets.care
+    evidence: "带球球洗澡 60"
+    set:
+      date: "2026-09-08"
+      pet: "球球"
+      kind: "洗澡"
+      cost: { value: "60", unit: CNY }
+  - table: pets.care
+    evidence: "团团体内外驱虫 45"
+    set:
+      date: "2026-09-14"
+      pet: "团团"
+      kind: "驱虫"
+      cost: { value: "45", unit: CNY }
+  - table: pets.care
+    evidence: "球球驱虫 65"
+    set:
+      date: "2026-09-14"
+      pet: "球球"
+      kind: "驱虫"
+      cost: { value: "65", unit: CNY }
+  - table: pets.care
+    evidence: "球球打了狂犬疫苗 120"
+    set:
+      date: "2026-09-20"
+      pet: "球球"
+      kind: "疫苗"
+      cost: { value: "120", unit: CNY }
+  - table: pets.care
+    evidence: "球球洗澡 60"
+    set:
+      date: "2026-09-22"
+      pet: "球球"
+      kind: "洗澡"
+      cost: { value: "60", unit: CNY }
+  - table: pets.care
+    evidence: "猫砂 42"
+    set:
+      date: "2026-09-28"
+      pet: "团团"
+      kind: "猫砂"
+      cost: { value: "42", unit: CNY }
+  - table: pets.care
+    evidence: "猫粮 159"
+    set:
+      date: "2026-10-02"
+      pet: "团团"
+      kind: "猫粮"
+      cost: { value: "159", unit: CNY }
+  - table: pets.care
+    evidence: "球球洗澡 60"
+    set:
+      date: "2026-10-06"
+      pet: "球球"
+      kind: "洗澡"
+      cost: { value: "60", unit: CNY }
+  - table: pets.care
+    evidence: "狗粮 218"
+    set:
+      date: "2026-10-09"
+      pet: "球球"
+      kind: "狗粮"
+      cost: { value: "218", unit: CNY }
+  - table: pets.care
+    evidence: "团团打了猫三联 180"
+    set:
+      date: "2026-10-12"
+      pet: "团团"
+      kind: "疫苗"
+      cost: { value: "180", unit: CNY }
+  - table: pets.care
+    evidence: "团团驱虫 45"
+    set:
+      date: "2026-10-14"
+      pet: "团团"
+      kind: "驱虫"
+      cost: { value: "45", unit: CNY }
+  - table: pets.care
+    evidence: "球球驱虫 65"
+    set:
+      date: "2026-10-14"
+      pet: "球球"
+      kind: "驱虫"
+      cost: { value: "65", unit: CNY }
+  - table: pets.care
+    evidence: "球球洗澡 60"
+    set:
+      date: "2026-10-20"
+      pet: "球球"
+      kind: "洗澡"
+      cost: { value: "60", unit: CNY }
+  - table: pets.care
+    evidence: "猫砂 42"
+    set:
+      date: "2026-10-25"
+      pet: "团团"
+      kind: "猫砂"
+      cost: { value: "42", unit: CNY }
+  - table: pets.care
+    evidence: "猫粮 159"
+    set:
+      date: "2026-11-01"
+      pet: "团团"
+      kind: "猫粮"
+      cost: { value: "159", unit: CNY }
+  - table: pets.care
+    evidence: "球球洗澡 60"
+    set:
+      date: "2026-11-03"
+      pet: "球球"
+      kind: "洗澡"
+      cost: { value: "60", unit: CNY }
+  - table: pets.care
+    evidence: "狗粮 218"
+    set:
+      date: "2026-11-07"
+      pet: "球球"
+      kind: "狗粮"
+      cost: { value: "218", unit: CNY }
+  - table: pets.care
+    evidence: "团团拉肚子去医院 286"
+    set:
+      date: "2026-11-09"
+      pet: "团团"
+      kind: "看病"
+      cost: { value: "286", unit: CNY }
+  - table: pets.care
+    evidence: "团团驱虫 45"
+    set:
+      date: "2026-11-14"
+      pet: "团团"
+      kind: "驱虫"
+      cost: { value: "45", unit: CNY }
+  - table: pets.care
+    evidence: "球球驱虫 65"
+    set:
+      date: "2026-11-14"
+      pet: "球球"
+      kind: "驱虫"
+      cost: { value: "65", unit: CNY }
+  - table: pets.care
+    evidence: "球球洗澡 60"
+    set:
+      date: "2026-11-17"
+      pet: "球球"
+      kind: "洗澡"
+      cost: { value: "60", unit: CNY }
+  - table: pets.care
+    evidence: "猫砂 42"
+    set:
+      date: "2026-11-22"
+      pet: "团团"
+      kind: "猫砂"
+      cost: { value: "42", unit: CNY }
+  - table: pets.care
+    evidence: "给球球买了个磨牙玩具 35"
+    set:
+      date: "2026-11-24"
+      pet: "球球"
+      kind: "玩具"
+      cost: { value: "35", unit: CNY }
+  - table: car.refuels
+    evidence: "加了 45.45 升油，346.33 元"
+    set:
+      date: "2026-09-02"
+      liters: { value: "45.45", unit: L }
+      amount: { value: "346.33", unit: CNY }
+      odometer: { value: "48634", unit: km }
+  - table: car.refuels
+    evidence: "加了 37.52 升油，285.90 元"
+    set:
+      date: "2026-09-09"
+      liters: { value: "37.52", unit: L }
+      amount: { value: "285.90", unit: CNY }
+      odometer: { value: "49153", unit: km }
+  - table: car.refuels
+    evidence: "加了 35.70 升油，272.03 元"
+    set:
+      date: "2026-09-16"
+      liters: { value: "35.70", unit: L }
+      amount: { value: "272.03", unit: CNY }
+      odometer: { value: "49670", unit: km }
+  - table: car.refuels
+    evidence: "加了 45.80 升油，353.12 元"
+    set:
+      date: "2026-09-24"
+      liters: { value: "45.80", unit: L }
+      amount: { value: "353.12", unit: CNY }
+      odometer: { value: "50158", unit: km }
+  - table: car.refuels
+    evidence: "加了 36.27 升油，274.93 元"
+    set:
+      date: "2026-10-01"
+      liters: { value: "36.27", unit: L }
+      amount: { value: "274.93", unit: CNY }
+      odometer: { value: "50650", unit: km }
+  - table: car.refuels
+    evidence: "加了 35.71 升油，278.54 元"
+    set:
+      date: "2026-10-10"
+      liters: { value: "35.71", unit: L }
+      amount: { value: "278.54", unit: CNY }
+      odometer: { value: "51039", unit: km }
+  - table: car.refuels
+    evidence: "加了 43.93 升油，342.65 元"
+    set:
+      date: "2026-10-18"
+      liters: { value: "43.93", unit: L }
+      amount: { value: "342.65", unit: CNY }
+      odometer: { value: "51428", unit: km }
+  - table: car.refuels
+    evidence: "加了 34.02 升油，260.59 元"
+    set:
+      date: "2026-10-26"
+      liters: { value: "34.02", unit: L }
+      amount: { value: "260.59", unit: CNY }
+      odometer: { value: "51920", unit: km }
+  - table: car.refuels
+    evidence: "加了 37.87 升油，290.08 元"
+    set:
+      date: "2026-11-01"
+      liters: { value: "37.87", unit: L }
+      amount: { value: "290.08", unit: CNY }
+      odometer: { value: "52364", unit: km }
+  - table: car.refuels
+    evidence: "加了 45.29 升油，343.30 元"
+    set:
+      date: "2026-11-08"
+      liters: { value: "45.29", unit: L }
+      amount: { value: "343.30", unit: CNY }
+      odometer: { value: "52850", unit: km }
+  - table: car.refuels
+    evidence: "加了 35.57 升油，277.45 元"
+    set:
+      date: "2026-11-13"
+      liters: { value: "35.57", unit: L }
+      amount: { value: "277.45", unit: CNY }
+      odometer: { value: "53277", unit: km }
+  - table: car.refuels
+    evidence: "加了 43.74 升油，333.30 元"
+    set:
+      date: "2026-11-18"
+      liters: { value: "43.74", unit: L }
+      amount: { value: "333.30", unit: CNY }
+      odometer: { value: "53740", unit: km }
+  - table: car.refuels
+    evidence: "加了 37.81 升油，286.60 元"
+    set:
+      date: "2026-11-24"
+      liters: { value: "37.81", unit: L }
+      amount: { value: "286.60", unit: CNY }
+      odometer: { value: "54238", unit: km }
+
+cases:
+  - id: zh-homecare-r1
+    kind: read
+    user: "这个月水电燃气加起来交了多少钱？"
+    expect:
+      slot: bills
+      tables: [payments]
+    answer: ["267.9"]
+  - id: zh-homecare-r2
+    kind: read
+    user: "上个月两个手机的话费一共多少？"
+    expect:
+      slot: bills
+      tables: [payments]
+    answer: ["146"]
+  - id: zh-homecare-r3
+    kind: read
+    user: "这个月电费比上个月少了多少？"
+    expect:
+      slot: bills
+      tables: [payments]
+    answer: ["17.5"]
+  - id: zh-homecare-r4
+    kind: read
+    user: "团团上次打疫苗是哪天？"
+    expect:
+      slot: pets
+      tables: [care]
+    answer: ["10-12|10月12|10/12"]
+  - id: zh-homecare-r5
+    kind: read
+    user: "这个月在猫狗身上一共花了多少？"
+    expect:
+      slot: pets
+      tables: [care]
+    answer: ["970"]
+  - id: zh-homecare-r6
+    kind: read
+    user: "今年带球球洗过几次澡了？"
+    expect:
+      slot: pets
+      tables: [care]
+    answer: ["6|六次"]
+  - id: zh-homecare-r7
+    kind: read
+    user: "我上回加油是什么时候？"
+    expect:
+      slot: car
+      tables: [refuels]
+    answer: ["11-24|11月24|11/24"]
+  - id: zh-homecare-r8
+    kind: read
+    user: "这个月加了几回油？"
+    expect:
+      slot: car
+      tables: [refuels]
+    answer: ["5|五次"]
+  - id: zh-homecare-r9
+    kind: read
+    user: "这个月油钱花了多少？"
+    expect:
+      slot: car
+      tables: [refuels]
+    answer: ["1530.73"]
+  - id: zh-homecare-r10
+    kind: read
+    user: "上个月总共加了多少升油？"
+    expect:
+      slot: car
+      tables: [refuels]
+    answer: ["149.93"]
+  - id: zh-homecare-w1
+    kind: write
+    user: "刚给老婆的手机充了 88 块话费。"
+    expect:
+      slot: bills
+      tables: [payments]
+  - id: zh-homecare-w2
+    kind: write
+    user: "今天带球球去宠物店洗了个澡，60 块。"
+    expect:
+      slot: pets
+      tables: [care]
+  - id: zh-homecare-w3
+    kind: write
+    user: "刚加了 40 升油，花了 306 块。"
+    expect:
+      slot: car
+      tables: [refuels]
+  - id: zh-homecare-n1
+    kind: none
+    user: "猫能吃葡萄吗？"
+  - id: zh-homecare-n2
+    kind: none
+    user: "电动车和油车哪个更省钱？帮我分析一下。"
+  - id: zh-homecare-n3
+    kind: none
+    user: "我同事说她家狗每天要遛三次，正常吗？"
