@@ -1489,3 +1489,160 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     expect(r.err).toContain(TEXTS.slotNotFound);
   });
 });
+
+describe("connections slots: the range after the change worked out here, sent whole", () => {
+  const A = "ci_01JF00000000000000000000AA";
+  const R = "ci_01JF00000000000000000000RR";
+  const HEALTH = `sl_${"1".repeat(16)}`;
+  const LEDGER = `sl_${"2".repeat(16)}`;
+  const GYM = `sl_${"3".repeat(16)}`;
+  const SLOTS: [string, string][] = [
+    ["health", HEALTH],
+    ["ledger", LEDGER],
+    ["gym", GYM],
+  ];
+  const named = (ids: string[]) =>
+    ids.map((id) => ({ slot: SLOTS.find(([, x]) => x === id)?.[0] ?? id, slot_id: id }));
+  const conn = (id: string, slots: string[] | undefined, more: object = {}) => ({
+    id,
+    name: id === A ? "watch · connector" : "old tablet",
+    scopes: ["saveslot.read", "saveslot.write"],
+    via: "token",
+    created_at: "2026-11-18T10:00:00Z",
+    ...(slots === undefined ? {} : { slots: named(slots) }),
+    ...more,
+  });
+  /** The stand-in: one active instance with `range` (undefined: all), one revoked; the slots. */
+  function serve(range: string[] | undefined) {
+    answer = (req, res) => {
+      if (req.method === "GET" && req.url?.startsWith("/v1/connections")) {
+        return json(res, 200, {
+          connections: [
+            conn(A, range),
+            conn(R, [HEALTH], { state: "revoked", revoked_at: "2026-11-18T11:00:00Z" }),
+          ],
+        });
+      }
+      if (req.method === "GET" && req.url?.startsWith("/v1/slots?")) {
+        return json(res, 200, {
+          level: "list",
+          slots: SLOTS.map(([slot, slot_id]) => ({
+            slot,
+            slot_id,
+            sv: 1,
+            timezone: "UTC",
+            tables: [],
+          })),
+        });
+      }
+      if (req.method === "PATCH") {
+        const body = seen.at(-1)?.body as { slots: string[] | "all" };
+        return json(res, 200, conn(A, body.slots === "all" ? undefined : body.slots));
+      }
+      json(res, 404, { error: { code: "not_found", message: "no route" } });
+    };
+  }
+  const sent = () =>
+    seen.filter((x) => x.method === "PATCH").map((x) => [x.url.split("/").pop(), x.body]);
+
+  it("a comma list replaces the range: by name, sent as slot IDs ascending, once", async () => {
+    serve([HEALTH]);
+    const r = await cli(["connections", "slots", A, "ledger,Health,ledger", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([[A, { slots: [HEALTH, LEDGER].sort() }]]);
+    expect(r.out).toContain(TEXTS.slotsAdded.toString());
+    expect(r.out).toContain(TEXTS.slotsFromNext.toString());
+  });
+
+  it("--add and --remove from the range as listed; --all to every slot", async () => {
+    serve([HEALTH, LEDGER]);
+    expect(
+      (
+        await cli([
+          "connections",
+          "slots",
+          "watch · connector",
+          "--add",
+          "gym",
+          "--remove",
+          "ledger",
+          "--yes",
+        ])
+      ).code,
+    ).toBe(0);
+    expect((await cli(["connections", "slots", A, "--all", "--yes"])).code).toBe(0);
+    expect(sent()).toEqual([
+      [A, { slots: [HEALTH, GYM].sort() }],
+      [A, { slots: "all" }],
+    ]);
+  });
+
+  it("the same range as now: said, nothing sent, exit 0", async () => {
+    serve([HEALTH]);
+    for (const args of [["health"], ["--add", "health"], ["--remove", "gym"]]) {
+      const r = await cli(["connections", "slots", A, ...args, "--yes"]);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain(TEXTS.slotsNoChange.toString());
+    }
+    serve(undefined);
+    expect((await cli(["connections", "slots", A, "--all", "--yes"])).out).toContain(
+      TEXTS.slotsNoChange.toString(),
+    );
+    expect(sent()).toEqual([]);
+  });
+
+  it("nothing left in the range: refused (2), told to revoke, nothing sent", async () => {
+    serve([HEALTH]);
+    const r = await cli(["connections", "slots", A, "--remove", "health", "--yes"]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(TEXTS.slotsNoneLeft.toString());
+    expect(sent()).toEqual([]);
+  });
+
+  it("usage errors (2): no form, two forms, a slot both added and removed, --remove from all", async () => {
+    serve([HEALTH]);
+    for (const args of [
+      [A],
+      [A, "health", "--all"],
+      [A, "--add", "gym", "--all"],
+      [A, "--add", "gym", "--remove", "Gym"],
+      [A, "health,,gym"],
+      [A, "health", "extra"],
+    ]) {
+      expect((await cli(["connections", "slots", ...args, "--yes"])).code).toBe(2);
+    }
+    serve(undefined);
+    const fromAll = await cli(["connections", "slots", A, "--remove", "gym", "--yes"]);
+    expect(fromAll.code).toBe(2);
+    expect(fromAll.err).toContain(TEXTS.slotsRemoveFromAll.toString());
+    expect(sent()).toEqual([]);
+  });
+
+  it("a revoked instance: nothing sent, exit 5; no such instance 4; no such slot 4", async () => {
+    serve([HEALTH]);
+    const revoked = await cli(["connections", "slots", R, "--all", "--yes"]);
+    expect(revoked.code).toBe(5);
+    expect(revoked.err).toContain(TEXTS.slotsInactive.toString());
+    expect((await cli(["connections", "slots", "nobody", "--all", "--yes"])).code).toBe(4);
+    expect((await cli(["connections", "slots", A, "--add", "garden", "--yes"])).code).toBe(4);
+    expect(sent()).toEqual([]);
+  });
+
+  it("on a terminal: what is added, what is taken away and the range after, asked; n sends nothing", async () => {
+    serve(undefined);
+    const asked: string[] = [];
+    const r = await cli(["connections", "slots", A, "health"], { answers: ["n"], asked });
+    expect(r.code).not.toBe(0);
+    expect(asked).toHaveLength(1);
+    const q = asked[0] ?? "";
+    expect(q).toContain(A);
+    expect(q).toMatch(new RegExp(`${TEXTS.slotsAdded.toString()} ${TEXTS.slotsNone.toString()}`));
+    expect(q).toContain(TEXTS.slotsTaken.toString());
+    expect(q).toContain(TEXTS.slotsAndLater.toString());
+    expect(q).toContain(TEXTS.slotsTakenNote.toString());
+    expect(sent()).toEqual([]);
+    // No terminal and no --yes: not done (8).
+    expect((await cli(["connections", "slots", A, "health"])).code).toBe(8);
+    expect(sent()).toEqual([]);
+  });
+});

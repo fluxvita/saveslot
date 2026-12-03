@@ -68,6 +68,7 @@ import {
   connectionLine,
   connectionsList,
   hostSetup,
+  rangeChangeLines,
   rangeLine,
   remoteSetup,
   renamedLines,
@@ -156,6 +157,9 @@ const OWN_OPTIONS = {
   device: { type: "boolean" },
   allow: { type: "string", multiple: true },
   deny: { type: "string", multiple: true },
+  add: { type: "string", multiple: true },
+  remove: { type: "string", multiple: true },
+  all: { type: "boolean" },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -745,6 +749,93 @@ async function renameCommand(o: Options, client: () => Promise<Client>): Promise
   return { json: r, lines: renamedLines(r, found.name) };
 }
 
+/**
+ * `saveslot connections slots <name or ID> …` (06 §4.4): changes a connection instance's slot
+ * range with `connections.update`. One of four forms: a comma list replacing the range; `--add`
+ * and `--remove`; or `--all`. The range after the change is worked out here from the range as
+ * `connections.list` gives it (without removed slots, as the kernel compares) and sent whole; the
+ * slots added and the slots taken away are shown apart, asked first unless `--yes`.
+ */
+async function slotsCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  const [which, list, ...extra] = o.args;
+  const items = (xs: readonly string[]) => xs.flatMap((x) => x.split(","));
+  const add = items(ownList(o, "add"));
+  const remove = items(ownList(o, "remove"));
+  const all = ownFlag(o, "all");
+  const replace = list === undefined ? undefined : items([list]);
+  const forms = [replace !== undefined, add.length + remove.length > 0, all].filter(Boolean);
+  if (which === undefined || extra.length > 0 || forms.length !== 1)
+    throw new UsageError(TEXTS.slotsArgs);
+  if ([...(replace ?? []), ...add, ...remove].some((x) => x.trim() === ""))
+    throw new UsageError(TEXTS.slotsArgs);
+  const folded = (xs: readonly string[]) => new Set(xs.map(foldName));
+  const removing = folded(remove);
+  if (add.some((x) => removing.has(foldName(x)))) throw new UsageError(TEXTS.slotsBoth);
+  const c = await client();
+  const w = await whichConnection(c, which, TEXTS.nameAmbiguousSlots);
+  if ("refused" in w) return w.refused;
+  const found = w.found;
+  if (found.state !== undefined) throw new Failed(TEXTS.slotsInactive, 5);
+  // The range as listed: absent, all slots; else the slots in it not removed.
+  const before: string[] | undefined =
+    found.slots === undefined ? undefined : found.slots.map((x) => x.slot_id);
+  if (before === undefined && remove.length > 0) throw new UsageError(TEXTS.slotsRemoveFromAll);
+  const slots = await allSlots(c);
+  // A slot by its name (without ASCII case), else by its ID, as `connections.update` takes it.
+  const idOf = (x: string) => {
+    const s =
+      slots.find((y) => foldName(y.slot) === foldName(x)) ?? slots.find((y) => y.slot_id === x);
+    if (s === undefined) throw new Failed(TEXTS.slotNotFound, 4);
+    return s.slot_id;
+  };
+  let after: string[] | undefined;
+  if (all) after = undefined;
+  else if (replace !== undefined) after = [...new Set(replace.map(idOf))].sort();
+  else {
+    const gone = new Set<string>(remove.map(idOf));
+    after = [...new Set([...(before ?? []), ...add.map(idOf)])].filter((x) => !gone.has(x)).sort();
+  }
+  if (after !== undefined && after.length === 0) throw new Failed(TEXTS.slotsNoneLeft, 2);
+  const same =
+    before === undefined || after === undefined
+      ? before === after
+      : before.length === after.length && [...before].sort().every((x, i) => x === after[i]);
+  if (same)
+    return { json: found, lines: [t`${connectionLine(found)}: ${words(TEXTS.slotsNoChange)}`] };
+  const nameOf = (x: string) => slots.find((y) => y.slot_id === x)?.slot ?? x;
+  const known: string[] = slots.map((x) => x.slot_id);
+  const added =
+    after === undefined ? undefined : after.filter((x) => !(before ?? known).includes(x));
+  const taken = (before ?? known).filter((x) => after !== undefined && !after.includes(x));
+  const change = rangeChangeLines(
+    added?.map(nameOf),
+    taken.map(nameOf),
+    after?.map(nameOf),
+    before === undefined,
+  );
+  if (!ownFlag(o, "yes")) {
+    if (io.stdinIsTTY !== true || io.ask === undefined) throw new NotDone(TEXTS.slotsNoTerminal);
+    const prompt = render(
+      [
+        connectionLine(found),
+        ...change,
+        ...(taken.length > 0 ? [[words(TEXTS.slotsTakenNote)]] : []),
+        t`${words(TEXTS.slotsAsk)} [y/N] `,
+      ],
+      boundaryFor(io.stderrIsTTY, o.tags, env),
+    );
+    const answer = await io.ask(prompt);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await c.connections.update({ id: found.id, slots: after ?? "all" });
+  return { json: r, lines: [connectionLine(r), ...change, [words(TEXTS.slotsFromNext)]] };
+}
+
 async function revokeCommand(
   o: Options,
   client: () => Promise<Client>,
@@ -1136,6 +1227,10 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   ["connections revoke", command(["yes"], revokeCommand, undefined, TEXTS.revokeUnknown)],
   ["connections rename", command([], renameCommand, undefined, TEXTS.renameUnknown)],
+  [
+    "connections slots",
+    command(["add", "remove", "all", "yes"], slotsCommand, undefined, TEXTS.slotsUnknown),
+  ],
   [
     "snippet",
     command(["lang"], async (o) => {
