@@ -13,6 +13,8 @@
 //   --base-url <url>             API base URL (defaults: https://api.openai.com/v1 or https://api.anthropic.com)
 //   --api-key-env <VAR>          Env var holding the API key (default: OPENAI_API_KEY or ANTHROPIC_API_KEY)
 //   --cases <path>               YAML file or directory of profiles (default: evals/unprompted)
+//   --split dev|holdout|all      Which profiles to run (default: dev). Tune wording on dev; run
+//                                  holdout only to accept a change (10-evals §14.5)
 //   --presentations <list>       Comma-separated subset of:
 //                                  instructions_descriptions, descriptions_only,
 //                                  names_and_titles, slot_list_only
@@ -60,6 +62,7 @@ export interface UnpromptedCliArgs {
   readonly baseUrl: string;
   readonly apiKeyEnv: string;
   readonly casesPath: string;
+  readonly split: "dev" | "holdout" | "all";
   readonly bases: readonly BasePresentation[];
   readonly snippetMode: "both" | "with" | "without";
   readonly snippetLangMode: SnippetLangMode;
@@ -80,6 +83,7 @@ export function parseCliArgs(
   let baseUrl: string | undefined;
   let apiKeyEnv: string | undefined;
   let casesPath = DEFAULT_CASES_DIR;
+  let split: "dev" | "holdout" | "all" = "dev";
   let bases: BasePresentation[] = [...BASE_PRESENTATIONS];
   let snippetMode: "both" | "with" | "without" = "both";
   let snippetLangMode: SnippetLangMode = "en";
@@ -123,6 +127,15 @@ export function parseCliArgs(
           apiKeyEnv = next(i, a);
           i += 1;
           break;
+        case "--split": {
+          const v = next(i, a);
+          if (v !== "dev" && v !== "holdout" && v !== "all") {
+            return { error: "--split must be dev, holdout or all" };
+          }
+          split = v;
+          i += 1;
+          break;
+        }
         case "--cases":
           casesPath = next(i, a);
           i += 1;
@@ -225,6 +238,7 @@ export function parseCliArgs(
     baseUrl: resolvedBaseUrl,
     apiKeyEnv: resolvedKeyEnv,
     casesPath,
+    split,
     bases,
     snippetMode,
     snippetLangMode,
@@ -390,7 +404,13 @@ if (import.meta.main) {
     process.exit(2);
   }
 
-  const profiles = loadProfiles(parsed.casesPath);
+  const profiles = loadProfiles(parsed.casesPath).filter(
+    (p) => parsed.split === "all" || p.split === parsed.split,
+  );
+  if (profiles.length === 0) {
+    process.stderr.write(`error: no profile with split ${parsed.split} in ${parsed.casesPath}\n`);
+    process.exit(2);
+  }
   const presentations = allPresentations(parsed.bases, parsed.snippetMode);
   const client = createModelClient({
     provider: parsed.provider,
@@ -438,7 +458,13 @@ if (import.meta.main) {
     snippet_lang: parsed.snippetLangMode,
     temperature: parsed.temperature ?? null,
     repeat: parsed.repeat,
-    profiles: profiles.map((p) => ({ id: p.id, language: p.language, cases: p.cases.length })),
+    split: parsed.split,
+    profiles: profiles.map((p) => ({
+      id: p.id,
+      language: p.language,
+      split: p.split,
+      cases: p.cases.length,
+    })),
     summaries: output.summaries,
   };
 

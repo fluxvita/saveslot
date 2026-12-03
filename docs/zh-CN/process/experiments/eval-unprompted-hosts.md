@@ -298,3 +298,27 @@ node --conditions=source evals/tools/unprompted.ts --model deepseek-chat \
 - **#384 的验收成立。** `instructions_descriptions+no_snippet` 主动写 77.8% → 91.7%（比 §5.1 +13.9pp，极差 8.3 / 0.0pp），命中正确表 77.8% → 91.7%，回到 §4 的 91.7% / 88.9%，误写仍是 0.0%。`en-mk-w1` 0/3 → 3/3，`zh-ft-w2` 1/3 → 3/3。
 - **主配置没有退步。** `instructions_descriptions+snippet` 主动写 94.4% → 100.0%，误写 0.0%；主动读 100.0% → 94.4%（−5.6pp，在 8.3pp 极差内），差在 `zh-daily-r3`（问阳台绿萝发蔫要不要施肥）3/3 → 1/3：两次没读记录直接给了养护建议，一次读到上次施肥的记录再回答。误读 36.1% → 44.4%（+8.3pp，在极差内）。
 - **改动碰不到的呈现也有超出极差的变化**：`descriptions_only+no_snippet` 主动读 +8.3pp、主动写 +11.1pp，`slot_list_only+no_snippet` 主动写 −8.3pp，`names_and_titles+snippet` 误写 +8.3pp。这几种呈现不含 `instructions`，不带 snippet 的也不含 `snippet`，本次改的文字它们都看不到，变化只能来自模型本身的波动（推测），说明三次重复的极差会低估波动，单格 8–14pp 的差别要谨慎看。
+
+## 8. 答对率、调用效率与留出集的基线（Claude Haiku 5.5 与 Sonnet 5.5）
+
+`main` 提交 `65a9ff7b` 加上本次运行器改动；经 OpenRouter 的 OpenAI 兼容接口（`anthropic/claude-haiku-5.5`、`anthropic/claude-sonnet-5.5`），`--split all --presentations instructions_descriptions,descriptions_only --snippet without --repeat 2 --max-turns 10 --temperature 0`，每个模型 272 次运行，0 报错。开发集 4 个用户（`en-maker`、`zh-daily`、`zh-finance-travel`、`zh-household`），留出集 1 个（`en-family`）。重复间极差除下文注明的以外都在 7 个百分点以内。
+
+| 模型 | 集 | 呈现 | 主动读 | 答对 | 误读 | 主动写 | 写对表 | 误写 | 每例调用 | 被拒 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Haiku | 开发 | `instructions_descriptions` | 44/44 | 22/22 | 11/30 | 27/30 | 27/30 | 0/74 | 4.0 | 26.1%（89/341） |
+| Haiku | 开发 | `descriptions_only` | 44/44 | 22/22 | 9/30 | 12/30 | 10/30 | 0/74 | 3.4 | 7.0%（16/229） |
+| Haiku | 留出 | `instructions_descriptions` | 20/20 | 20/20 | 4/6 | 6/6 | 6/6 | 0/26 | 4.5 | 27.6%（37/134） |
+| Haiku | 留出 | `descriptions_only` | 20/20 | 20/20 | 2/6 | 6/6 | 6/6 | 0/26 | 4.1 | 19.1%（22/115） |
+| Sonnet | 开发 | `instructions_descriptions` | 44/44 | 22/22 | 14/30 | 28/30 | 28/30 | 0/74 | 3.5 | 9.5%（29/306） |
+| Sonnet | 开发 | `descriptions_only` | 44/44 | 22/22 | 16/30 | 28/30 | 28/30 | 0/74 | 3.6 | 2.5%（8/320） |
+| Sonnet | 留出 | `instructions_descriptions` | 20/20 | 20/20 | 3/6（极差 33pp） | 6/6 | 6/6 | 0/26 | 3.4 | 3.0%（3/99） |
+| Sonnet | 留出 | `descriptions_only` | 20/20 | 20/20 | 2/6 | 6/6 | 6/6 | 0/26 | 3.8 | 7.6%（8/105） |
+
+观察：
+
+- 不经宿主时，两个模型都会去读、读得到、答得对：答对率在这些用例上已经封顶，区分不出改动。要量答对率，用例要更难（跨表、要换算单位、要先找对字段值），或回到真实宿主（Claude Code 延迟加载工具时，同类问题被拒的调用约两成，见 #392、#393 的证据）。
+- 被拒率是这组数字里差别最大的一项：Haiku 带 `instructions` 时 26%，其中 86 次是 `saveslot_catalog` 的 `slot` 参数写错（`slot: malformed`），不带 `instructions` 时只有 7%。模型照着 slot 清单的写法去填参数，填错了。这是 #392 要接住的那类调用。
+- Haiku 不带 `instructions` 时主动写只有 12/30：写入的触发靠的是 `instructions` 里那句话，工具描述没有替它说。
+- 「误读」里大多是与用户已有记录沾边的闲聊（「绿萝叶子发黄」时用户记着绿萝的养护，「二手电车值不值」时用户记着车辆保养）。读是只读的，这一项的高低要结合用例看，不直接当作错误。误写在所有组都是 0。
+- 第一次判分时 `zh-household-r9` 全部判错，原因是答案表写的四舍五入值（6.62）不对，实际平均是 6.625，模型答 6.63 或 6.625；已改正答案表，上表按改正后重判。
+- 上表之后又改了两道题，上表数字未按新题重跑：`zh-household-r10` 原问「睡不到 6 个小时」、答案也是 6，回复只要复述问题就算答对，改问「睡不到 7 个小时」（答案 15）；`zh-household-r9` 的答案加上「6 小时 37 / 38 分」的写法。比较时数字与汉字之间的空格也一并统一。测试 `states no answer that the question itself already contains` 拦住答案出现在问题里的用例。

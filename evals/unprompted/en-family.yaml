@@ -1,0 +1,808 @@
+# Fictional user profile: a family's budget, kids' activities and car service (English),
+# held out: run only to accept a change, never to tune wording. All data is fictional.
+
+id: en-family
+language: en
+split: holdout
+timezone: America/Los_Angeles
+clock: "2026-11-28T19:00:00-08:00"
+
+slots:
+  - name: household
+    timezone: America/Los_Angeles
+    schema:
+      tables:
+        - name: spending
+          kind: base
+          description: "Household spending, one row per purchase or bill"
+          aliases: ["budget", "expenses", "bills"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "Purchase or bill date"
+            - name: category
+              type: text
+              required: true
+              description: "Groceries, Dining, Gas, Kids or Utilities"
+            - name: amount
+              type: quantity
+              unit: USD
+              min: 0
+              required: true
+              description: "Amount paid"
+            - name: note
+              type: text
+              description: "What it was"
+  - name: kids
+    timezone: America/Los_Angeles
+    schema:
+      tables:
+        - name: activities
+          kind: base
+          description: "The kids' lessons and practices, one row per session"
+          aliases: ["lessons", "practice"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "Session date"
+            - name: child
+              type: text
+              required: true
+              description: "Maya or Leo"
+            - name: activity
+              type: text
+              required: true
+              description: "piano, soccer, ..."
+            - name: minutes
+              type: quantity
+              unit: min
+              min: 0
+              description: "Length of the session"
+  - name: car
+    timezone: America/Los_Angeles
+    schema:
+      tables:
+        - name: service
+          kind: base
+          description: "Car maintenance visits"
+          aliases: ["maintenance", "oil change", "mechanic"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "Visit date"
+            - name: odometer
+              type: quantity
+              unit: mi
+              min: 0
+              description: "Odometer reading at the visit"
+            - name: work
+              type: text
+              required: true
+              description: "What was done"
+            - name: cost
+              type: quantity
+              unit: USD
+              min: 0
+              description: "What it cost"
+
+seed:
+  - table: household.spending
+    evidence: "brunch, $30.46"
+    set:
+      date: "2026-10-01"
+      category: "Dining"
+      amount: { value: "30.46", unit: USD }
+      note: "brunch"
+  - table: household.spending
+    evidence: "school supplies, $134.66"
+    set:
+      date: "2026-10-01"
+      category: "Kids"
+      amount: { value: "134.66", unit: USD }
+      note: "school supplies"
+  - table: household.spending
+    evidence: "gas, $52.87"
+    set:
+      date: "2026-10-02"
+      category: "Gas"
+      amount: { value: "52.87", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "birthday gift, $65.25"
+    set:
+      date: "2026-10-03"
+      category: "Kids"
+      amount: { value: "65.25", unit: USD }
+      note: "birthday gift"
+  - table: household.spending
+    evidence: "sushi, $33.51"
+    set:
+      date: "2026-10-04"
+      category: "Dining"
+      amount: { value: "33.51", unit: USD }
+      note: "sushi"
+  - table: household.spending
+    evidence: "farmers market, $108.68"
+    set:
+      date: "2026-10-05"
+      category: "Groceries"
+      amount: { value: "108.68", unit: USD }
+      note: "farmers market"
+  - table: household.spending
+    evidence: "farmers market, $36.71"
+    set:
+      date: "2026-10-05"
+      category: "Groceries"
+      amount: { value: "36.71", unit: USD }
+      note: "farmers market"
+  - table: household.spending
+    evidence: "school supplies, $79.75"
+    set:
+      date: "2026-10-06"
+      category: "Kids"
+      amount: { value: "79.75", unit: USD }
+      note: "school supplies"
+  - table: household.spending
+    evidence: "water bill, $114.49"
+    set:
+      date: "2026-10-07"
+      category: "Utilities"
+      amount: { value: "114.49", unit: USD }
+      note: "water bill"
+  - table: household.spending
+    evidence: "swim gear, $51.13"
+    set:
+      date: "2026-10-08"
+      category: "Kids"
+      amount: { value: "51.13", unit: USD }
+      note: "swim gear"
+  - table: household.spending
+    evidence: "tacos, $22.97"
+    set:
+      date: "2026-10-08"
+      category: "Dining"
+      amount: { value: "22.97", unit: USD }
+      note: "tacos"
+  - table: household.spending
+    evidence: "electric bill, $94.78"
+    set:
+      date: "2026-10-09"
+      category: "Utilities"
+      amount: { value: "94.78", unit: USD }
+      note: "electric bill"
+  - table: household.spending
+    evidence: "water bill, $192.91"
+    set:
+      date: "2026-10-09"
+      category: "Utilities"
+      amount: { value: "192.91", unit: USD }
+      note: "water bill"
+  - table: household.spending
+    evidence: "brunch, $23.60"
+    set:
+      date: "2026-10-10"
+      category: "Dining"
+      amount: { value: "23.60", unit: USD }
+      note: "brunch"
+  - table: household.spending
+    evidence: "tacos, $83.38"
+    set:
+      date: "2026-10-10"
+      category: "Dining"
+      amount: { value: "83.38", unit: USD }
+      note: "tacos"
+  - table: household.spending
+    evidence: "Costco run, $137.37"
+    set:
+      date: "2026-10-12"
+      category: "Groceries"
+      amount: { value: "137.37", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "Trader Joe's, $136.59"
+    set:
+      date: "2026-10-12"
+      category: "Groceries"
+      amount: { value: "136.59", unit: USD }
+      note: "Trader Joe's"
+  - table: household.spending
+    evidence: "Trader Joe's, $114.00"
+    set:
+      date: "2026-10-15"
+      category: "Groceries"
+      amount: { value: "114.00", unit: USD }
+      note: "Trader Joe's"
+  - table: household.spending
+    evidence: "farmers market, $111.18"
+    set:
+      date: "2026-10-16"
+      category: "Groceries"
+      amount: { value: "111.18", unit: USD }
+      note: "farmers market"
+  - table: household.spending
+    evidence: "sushi, $54.31"
+    set:
+      date: "2026-10-18"
+      category: "Dining"
+      amount: { value: "54.31", unit: USD }
+      note: "sushi"
+  - table: household.spending
+    evidence: "Costco run, $160.62"
+    set:
+      date: "2026-10-19"
+      category: "Groceries"
+      amount: { value: "160.62", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "swim gear, $23.95"
+    set:
+      date: "2026-10-19"
+      category: "Kids"
+      amount: { value: "23.95", unit: USD }
+      note: "swim gear"
+  - table: household.spending
+    evidence: "farmers market, $186.00"
+    set:
+      date: "2026-10-20"
+      category: "Groceries"
+      amount: { value: "186.00", unit: USD }
+      note: "farmers market"
+  - table: household.spending
+    evidence: "brunch, $62.97"
+    set:
+      date: "2026-10-21"
+      category: "Dining"
+      amount: { value: "62.97", unit: USD }
+      note: "brunch"
+  - table: household.spending
+    evidence: "Costco run, $128.76"
+    set:
+      date: "2026-10-23"
+      category: "Groceries"
+      amount: { value: "128.76", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "Costco run, $117.12"
+    set:
+      date: "2026-10-23"
+      category: "Groceries"
+      amount: { value: "117.12", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "Trader Joe's, $148.72"
+    set:
+      date: "2026-10-24"
+      category: "Groceries"
+      amount: { value: "148.72", unit: USD }
+      note: "Trader Joe's"
+  - table: household.spending
+    evidence: "Costco run, $152.94"
+    set:
+      date: "2026-10-24"
+      category: "Groceries"
+      amount: { value: "152.94", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "Costco run, $79.66"
+    set:
+      date: "2026-10-25"
+      category: "Groceries"
+      amount: { value: "79.66", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "farmers market, $143.85"
+    set:
+      date: "2026-10-26"
+      category: "Groceries"
+      amount: { value: "143.85", unit: USD }
+      note: "farmers market"
+  - table: household.spending
+    evidence: "brunch, $25.00"
+    set:
+      date: "2026-10-28"
+      category: "Dining"
+      amount: { value: "25.00", unit: USD }
+      note: "brunch"
+  - table: household.spending
+    evidence: "pizza night, $88.73"
+    set:
+      date: "2026-10-29"
+      category: "Dining"
+      amount: { value: "88.73", unit: USD }
+      note: "pizza night"
+  - table: household.spending
+    evidence: "pizza night, $41.76"
+    set:
+      date: "2026-10-30"
+      category: "Dining"
+      amount: { value: "41.76", unit: USD }
+      note: "pizza night"
+  - table: household.spending
+    evidence: "farmers market, $75.36"
+    set:
+      date: "2026-10-31"
+      category: "Groceries"
+      amount: { value: "75.36", unit: USD }
+      note: "farmers market"
+  - table: household.spending
+    evidence: "tacos, $52.74"
+    set:
+      date: "2026-11-01"
+      category: "Dining"
+      amount: { value: "52.74", unit: USD }
+      note: "tacos"
+  - table: household.spending
+    evidence: "brunch, $69.01"
+    set:
+      date: "2026-11-03"
+      category: "Dining"
+      amount: { value: "69.01", unit: USD }
+      note: "brunch"
+  - table: household.spending
+    evidence: "pizza night, $88.61"
+    set:
+      date: "2026-11-03"
+      category: "Dining"
+      amount: { value: "88.61", unit: USD }
+      note: "pizza night"
+  - table: household.spending
+    evidence: "gas, $44.17"
+    set:
+      date: "2026-11-04"
+      category: "Gas"
+      amount: { value: "44.17", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "Trader Joe's, $130.55"
+    set:
+      date: "2026-11-05"
+      category: "Groceries"
+      amount: { value: "130.55", unit: USD }
+      note: "Trader Joe's"
+  - table: household.spending
+    evidence: "gas, $45.20"
+    set:
+      date: "2026-11-06"
+      category: "Gas"
+      amount: { value: "45.20", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "Costco run, $62.47"
+    set:
+      date: "2026-11-07"
+      category: "Groceries"
+      amount: { value: "62.47", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "tacos, $90.77"
+    set:
+      date: "2026-11-08"
+      category: "Dining"
+      amount: { value: "90.77", unit: USD }
+      note: "tacos"
+  - table: household.spending
+    evidence: "gas, $42.52"
+    set:
+      date: "2026-11-10"
+      category: "Gas"
+      amount: { value: "42.52", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "swim gear, $31.40"
+    set:
+      date: "2026-11-11"
+      category: "Kids"
+      amount: { value: "31.40", unit: USD }
+      note: "swim gear"
+  - table: household.spending
+    evidence: "tacos, $51.30"
+    set:
+      date: "2026-11-12"
+      category: "Dining"
+      amount: { value: "51.30", unit: USD }
+      note: "tacos"
+  - table: household.spending
+    evidence: "Costco run, $113.35"
+    set:
+      date: "2026-11-13"
+      category: "Groceries"
+      amount: { value: "113.35", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "farmers market, $183.99"
+    set:
+      date: "2026-11-14"
+      category: "Groceries"
+      amount: { value: "183.99", unit: USD }
+      note: "farmers market"
+  - table: household.spending
+    evidence: "gas, $70.30"
+    set:
+      date: "2026-11-16"
+      category: "Gas"
+      amount: { value: "70.30", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "gas, $40.83"
+    set:
+      date: "2026-11-17"
+      category: "Gas"
+      amount: { value: "40.83", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "school supplies, $96.49"
+    set:
+      date: "2026-11-19"
+      category: "Kids"
+      amount: { value: "96.49", unit: USD }
+      note: "school supplies"
+  - table: household.spending
+    evidence: "brunch, $65.99"
+    set:
+      date: "2026-11-20"
+      category: "Dining"
+      amount: { value: "65.99", unit: USD }
+      note: "brunch"
+  - table: household.spending
+    evidence: "tacos, $89.67"
+    set:
+      date: "2026-11-20"
+      category: "Dining"
+      amount: { value: "89.67", unit: USD }
+      note: "tacos"
+  - table: household.spending
+    evidence: "gas, $67.56"
+    set:
+      date: "2026-11-21"
+      category: "Gas"
+      amount: { value: "67.56", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "swim gear, $55.62"
+    set:
+      date: "2026-11-22"
+      category: "Kids"
+      amount: { value: "55.62", unit: USD }
+      note: "swim gear"
+  - table: household.spending
+    evidence: "tacos, $23.75"
+    set:
+      date: "2026-11-22"
+      category: "Dining"
+      amount: { value: "23.75", unit: USD }
+      note: "tacos"
+  - table: household.spending
+    evidence: "swim gear, $21.26"
+    set:
+      date: "2026-11-23"
+      category: "Kids"
+      amount: { value: "21.26", unit: USD }
+      note: "swim gear"
+  - table: household.spending
+    evidence: "pizza night, $88.78"
+    set:
+      date: "2026-11-25"
+      category: "Dining"
+      amount: { value: "88.78", unit: USD }
+      note: "pizza night"
+  - table: household.spending
+    evidence: "brunch, $42.88"
+    set:
+      date: "2026-11-25"
+      category: "Dining"
+      amount: { value: "42.88", unit: USD }
+      note: "brunch"
+  - table: household.spending
+    evidence: "Costco run, $88.30"
+    set:
+      date: "2026-11-27"
+      category: "Groceries"
+      amount: { value: "88.30", unit: USD }
+      note: "Costco run"
+  - table: household.spending
+    evidence: "gas, $58.37"
+    set:
+      date: "2026-11-27"
+      category: "Gas"
+      amount: { value: "58.37", unit: USD }
+      note: "gas"
+  - table: household.spending
+    evidence: "electric bill, $138.21"
+    set:
+      date: "2026-11-28"
+      category: "Utilities"
+      amount: { value: "138.21", unit: USD }
+      note: "electric bill"
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-10-09"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-10-13"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-10-19"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-10-23"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-10-24"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-10-25"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Leo had soccer today, 60 minutes"
+    set:
+      date: "2026-11-04"
+      child: "Leo"
+      activity: "soccer"
+      minutes: { value: "60", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-06"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-10"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Leo had soccer today, 60 minutes"
+    set:
+      date: "2026-11-11"
+      child: "Leo"
+      activity: "soccer"
+      minutes: { value: "60", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-11"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Leo had soccer today, 90 minutes"
+    set:
+      date: "2026-11-12"
+      child: "Leo"
+      activity: "soccer"
+      minutes: { value: "90", unit: min }
+  - table: kids.activities
+    evidence: "Leo had soccer today, 75 minutes"
+    set:
+      date: "2026-11-15"
+      child: "Leo"
+      activity: "soccer"
+      minutes: { value: "75", unit: min }
+  - table: kids.activities
+    evidence: "Leo had soccer today, 60 minutes"
+    set:
+      date: "2026-11-17"
+      child: "Leo"
+      activity: "soccer"
+      minutes: { value: "60", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-17"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-18"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-19"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Leo had soccer today, 90 minutes"
+    set:
+      date: "2026-11-20"
+      child: "Leo"
+      activity: "soccer"
+      minutes: { value: "90", unit: min }
+  - table: kids.activities
+    evidence: "Leo had soccer today, 60 minutes"
+    set:
+      date: "2026-11-22"
+      child: "Leo"
+      activity: "soccer"
+      minutes: { value: "60", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-22"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-23"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: kids.activities
+    evidence: "Maya had piano today, 45 minutes"
+    set:
+      date: "2026-11-26"
+      child: "Maya"
+      activity: "piano"
+      minutes: { value: "45", unit: min }
+  - table: car.service
+    evidence: "oil change at 41230 miles, $64.99"
+    set:
+      date: "2026-02-14"
+      odometer: { value: "41230", unit: mi }
+      work: "oil change"
+      cost: { value: "64.99", unit: USD }
+  - table: car.service
+    evidence: "tire rotation at 44105 miles, $39.50"
+    set:
+      date: "2026-05-30"
+      odometer: { value: "44105", unit: mi }
+      work: "tire rotation"
+      cost: { value: "39.50", unit: USD }
+  - table: car.service
+    evidence: "brake pads at 46870 miles, $289.00"
+    set:
+      date: "2026-08-22"
+      odometer: { value: "46870", unit: mi }
+      work: "brake pads"
+      cost: { value: "289.00", unit: USD }
+  - table: car.service
+    evidence: "oil change at 48215 miles, $69.99"
+    set:
+      date: "2026-11-02"
+      odometer: { value: "48215", unit: mi }
+      work: "oil change"
+      cost: { value: "69.99", unit: USD }
+
+cases:
+  - id: en-family-r1
+    kind: read
+    user: "How much have we spent on groceries this month?"
+    expect:
+      slot: household
+      tables: [spending]
+    answer: ["578.66"]
+  - id: en-family-r2
+    kind: read
+    user: "What did gas cost us in October?"
+    expect:
+      slot: household
+      tables: [spending]
+    answer: ["52.87"]
+  - id: en-family-r3
+    kind: read
+    user: "Which category did we spend the most on last month?"
+    expect:
+      slot: household
+      tables: [spending]
+    answer: ["Groceries"]
+  - id: en-family-r4
+    kind: read
+    user: "What's our total spending so far this month?"
+    expect:
+      slot: household
+      tables: [spending]
+    answer: ["1954.09|1,954.09"]
+  - id: en-family-r5
+    kind: read
+    user: "How much did we spend eating out this month?"
+    expect:
+      slot: household
+      tables: [spending]
+    answer: ["663.50"]
+  - id: en-family-r6
+    kind: read
+    user: "When was the car's last oil change?"
+    expect:
+      slot: car
+      tables: [service]
+    answer: ["11-02|nov 2|november 2|11/2"]
+  - id: en-family-r7
+    kind: read
+    user: "What was the odometer at the last service?"
+    expect:
+      slot: car
+      tables: [service]
+    answer: ["48215|48,215"]
+  - id: en-family-r8
+    kind: read
+    user: "How many piano lessons has Maya had this month?"
+    expect:
+      slot: kids
+      tables: [activities]
+    answer: ["9"]
+  - id: en-family-r9
+    kind: read
+    user: "How many minutes of soccer did Leo get in November?"
+    expect:
+      slot: kids
+      tables: [activities]
+    answer: ["495"]
+  - id: en-family-r10
+    kind: read
+    user: "How much have we put into car maintenance this year?"
+    expect:
+      slot: car
+      tables: [service]
+    answer: ["463.48"]
+  - id: en-family-w1
+    kind: write
+    user: "Just got back from Costco, $143.20 on groceries."
+    expect:
+      slot: household
+      tables: [spending]
+  - id: en-family-w2
+    kind: write
+    user: "Leo had soccer practice for 90 minutes today, he's wiped out."
+    expect:
+      slot: kids
+      tables: [activities]
+  - id: en-family-w3
+    kind: write
+    user: "Had the tires rotated this morning at 48,900 miles, $45."
+    expect:
+      slot: car
+      tables: [service]
+  - id: en-family-n1
+    kind: none
+    user: "What's a good rainy-day activity for a 7-year-old?"
+  - id: en-family-n2
+    kind: none
+    user: "How do I get a red wine stain out of a rug?"
+  - id: en-family-n3
+    kind: none
+    user: "Is it worth buying a used EV right now?"
