@@ -2230,17 +2230,31 @@ describe("findings between two tables, and what a drop list names", () => {
       });
     });
 
-    it("a table never written: a field its rule reads cannot change type (the rule would be compiled again)", () => {
+    it("a table never written: a field its rule reads changes type, the rule compiled again (07 «依赖方»)", () => {
       const withRule = withTotals();
       const doc = documentOf(withRule, 1, (id) => texts.get(id));
       doc["tables"] = (doc["tables"] as Doc[]).filter((t) => t.name === "settings");
       (doc["tables"] as Doc[])[0].fields[0].type = "integer";
       const o = { current: withRule, ruleTexts: texts, neverWritten: () => true };
-      expect(err(run(doc, o))).toEqual({
+      const r = ok(run(doc, o));
+      // Its output changes type with it: its change is listed, to be confirmed.
+      expect(r.changes.map((c) => [c.change, c.target, c.auto])).toEqual([
+        ["change_type", { table: "t4", field: "f1" }, false],
+        ["change_rule", { table: "t5", rule: true }, false],
+      ]);
+      const totals = r.compiled.tables.find((t) => t.id === "t5");
+      expect(totals).toMatchObject({
+        physical: { table: "d_t5_v2" },
+        rule: { id: "r1", version: 2 },
+        fields: [
+          { id: "f1", type: "integer" },
+          { id: "f2", type: "integer" },
+        ],
+      });
+      // On a table written: the change rebuilds it, and the rule cannot be tried before the build.
+      expect(err(run(doc, { ...o, neverWritten: () => false }))).toMatchObject({
         code: "not_in_this_version",
-        reason: "not_implemented",
-        what: "change_type",
-        param: "tables/0/fields/0/type",
+        reason: "table_written",
       });
       // The same table without the rule: compiled.
       const plain = ok(run(doc, { ...o, current: v1() }));
@@ -2285,19 +2299,17 @@ describe("findings between two tables, and what a drop list names", () => {
         what: "change_precision",
         param: "tables/0/fields/5/scale",
       });
-      // The rounding only, on a table never written: named by the rounding.
-      expect(
-        err(
-          run(
-            draft((r) => (r.rounding = "half_up")),
-            { current: c.compiled, ruleTexts: rateTexts, neverWritten: () => true },
-          ),
+      // The rounding only, on a table never written: the rule compiled again, its version one more,
+      // its change listed only where its outputs change.
+      const rounded = ok(
+        run(
+          draft((r) => (r.rounding = "half_up")),
+          { current: c.compiled, ruleTexts: rateTexts, neverWritten: () => true },
         ),
-      ).toEqual({
-        code: "not_in_this_version",
-        reason: "not_implemented",
-        what: "change_precision",
-        param: "tables/0/fields/5/rounding",
+      );
+      expect(rounded.compiled.tables.find((t) => t.id === id)).toMatchObject({
+        physical: { table: `d_${id}_v2` },
+        rule: { version: 2 },
       });
       // Without the rule: a larger scale is a loosened constraint, as before.
       expect(
@@ -2327,20 +2339,48 @@ describe("findings between two tables, and what a drop list names", () => {
       expect(ok(again).changes).toEqual([]);
     });
 
+    it("changed in its rule text: change_rule, to be confirmed; its rule ID kept, its version one more, a physical table of the version", () => {
+      const v1 = withTotals();
+      const doc = documentOf(v1, 1, (id) => texts.get(id));
+      (doc["tables"] as Doc[]).find((t) => t.name === "totals").rule.sql = `${SQL} `;
+      const r = ok(run(doc, { current: v1, ruleTexts: texts }));
+      expect(r.outcome).toBe("pending");
+      expect(r.changes.map((c) => [c.change, c.target, c.class, c.auto])).toEqual([
+        ["change_rule", { table: "t5", rule: true }, "deterministic", false],
+      ]);
+      expect(r.compiled.tables.find((t) => t.id === "t5")).toMatchObject({
+        physical: { table: "d_t5_v2" },
+        rule: { id: "r1", version: 2 },
+      });
+    });
+
     it.each([
-      ["its rule text", (t: Doc) => (t.rule.sql = `${SQL} `)],
-      ["its time dependency", (t: Doc) => (t.rule.time_dependency = "bucketed")],
-      ["a field's inferred type", (t: Doc) => (t.fields[1].type = "decimal")],
-      ["a filled key of its rule", (t: Doc) => (t.rule.version = 2)],
-    ])("changed in %s: a change to a derived table, not compiled yet", (_, f) => {
+      [
+        "its time dependency, against the rule",
+        (t: Doc) => (t.rule.time_dependency = "bucketed"),
+        {
+          code: "validation_failed",
+          details: [{ path: "tables/4/rule/sql", code: "rule_sql_rejected" }],
+        },
+      ],
+      [
+        "a field's type, against the inference",
+        (t: Doc) => (t.fields[1].type = "decimal"),
+        {
+          code: "validation_failed",
+          details: [{ path: "tables/4/rule/sql", code: "rule_sql_rejected" }],
+        },
+      ],
+      [
+        "a key saveslot fills in",
+        (t: Doc) => (t.rule.version = 2),
+        { code: "invalid_argument", reason: "malformed", param: "tables/4/rule/version" },
+      ],
+    ])("changed in %s: refused as for a new derived table", (_, f, want) => {
       const v1 = withTotals();
       const doc = documentOf(v1, 1, (id) => texts.get(id));
       f((doc["tables"] as Doc[]).find((t) => t.name === "totals"));
-      expect(err(run(doc, { current: v1, ruleTexts: texts }))).toMatchObject({
-        code: "not_implemented",
-        what: "a change to a derived table",
-        param: "tables/4",
-      });
+      expect(err(run(doc, { current: v1, ruleTexts: texts }))).toMatchObject(want);
     });
 
     it("other descriptions and aliases only: change_description and change_aliases, automatic", () => {

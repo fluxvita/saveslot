@@ -1767,6 +1767,9 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
         `no count of ${c.table_id}`,
       );
       return;
+    case "partitions_clear":
+      await tx.query("DELETE FROM partitions WHERE derived_table_id = $1", [c.table_id]);
+      return;
     case "partition_insert":
       await tx.query(
         "INSERT INTO partitions (derived_table_id, partition_id, group_key) VALUES ($1, $2, $3)",
