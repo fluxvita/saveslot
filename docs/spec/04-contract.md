@@ -494,7 +494,7 @@ Four modes, with parameters distinguished by mode (for how MCP's `inputSchema` w
 
 ### `deletion_preview`
 
-Not provided in 0.2.0 yet: `deletion_preview` (including the `dc_` handle) reports `not_in_this_version`; this section is design ([`07-scope-v1.md`](07-scope-v1.md) section 7).
+Not provided in 0.2.0 yet: `deletion_preview` (including the `dc_` handle) reports `not_in_this_version`; provided from 0.4.0 on, the cases this version refuses as a whole being in [`07-scope-v1.md`](07-scope-v1.md) section 7.
 
 **It deletes nothing.** Two ways of calling: give `{kind, sources}` to produce a preview; or give only `{confirm}` to produce the preview again for the target bound to an existing `dc_` (what is returned is still the same `dc_`, and its validity period is unchanged).
 
@@ -606,7 +606,7 @@ Not provided in 0.2.0 yet: migrations that require rebuilding the physical table
 
 ### `delete`
 
-Not provided in 0.2.0 yet: `delete` and canceling a deletion (`resolve` with `deletion` · `cancel`) report `not_in_this_version`; this section is the design ([`07-scope-v1.md`](07-scope-v1.md), section 7).
+Not provided in 0.2.0 yet: `delete` and canceling a deletion (`resolve` with `deletion` · `cancel`) report `not_in_this_version`. `delete` is provided from 0.4.0 on, the cases this version refuses as a whole being in [`07-scope-v1.md`](07-scope-v1.md) section 7; canceling a deletion is not provided yet, and what this section says of it is the design.
 
 - The only parameter is `confirm` (the `dc_` returned by `deletion_preview`). It only executes and does not preview.
 - **Order of judgement**: this `dc_` has already been executed → returns the original result, `replayed: true`; the signature has expired or the restore count does not match → `handle_expired`; there is a write within the affected scope later than the preview → `preview_outdated` (with the new preview and a new `dc_`).
