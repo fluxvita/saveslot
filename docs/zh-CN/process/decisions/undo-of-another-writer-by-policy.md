@@ -1,101 +1,123 @@
-# 决定：撤回别的写入方的写入，可以由 slot 策略要求用户确认
+# 决定：撤回或撤销别的写入方的写入，可以由 slot 策略要求用户确认
 
-> 给 slot 策略加一个键 `undo_others`：缺省 `apply`，行为与现在相同；用户把它改成 `user_confirms` 之后，连接实例撤回别的主体写下的写入，进待确认事项，这一项只接受用户会话确认。**改操作契约**（`policy.set` 多收一个键；`undo` 在这种策略下进待确认；事项的 `user_session_only` 第一次有值）。**改事件格式**（`slot.policy_set` 多一个键，`v` 加一；`item.created` 的成因码多一个取值，`v` 加一）。K1–K14 的定义不变。
+> 待审（2026-12-03 起草）。给 slot 策略加一个键 `undo_revoke_others`：缺省 `apply`，行为与现在相同；用户把它改成 `user_confirms` 之后，连接实例撤回别的主体的写入、或撤销别的主体建的行，进待确认事项，这一项只接受用户会话确认。**改操作契约**（`policy.set` 多收一个键、`auto_apply` 变成可选；这两种写入在这种策略下进待确认；事项的 `impact` 列出确认后会去掉的、别人写下的值；事项的 `user_session_only` 有了值）。**改事件格式**（打开这个键的 `slot.policy_set` 写新的 `v`；`item.created` 的成因码多一个取值）。K1–K14 的定义不变。
 
 ## 要解决什么
 
-一个 Agent 可以撤回另一个写入方的写入（`revert: {undo: n}`）。这次写入之后没有人再改过时，撤回当场生效，没有事项、不问用户（04-contract「`undo`」：默认只撤回仍然生效的部分，过高影响的检查，只有 `include_later: true` 一律进待确认）。「这是别人写的」本身不是等待的理由。
+一个 Agent 可以撤回另一个写入方的写入（`revert: {undo: n}`），也可以撤销别人建的行（`set: null`）。撤回在这次写入之后没有人再改过时当场生效，没有事项、不问用户（04-contract「`undo`」：默认只撤回仍然生效的部分，过高影响的检查，只有 `include_later: true` 一律进待确认）；撤销只在行仍被引用时（高影响 ②）才等。「这是别人写的」本身不是等待的理由。
 
-实测里这样的事已经发生：「撤回时中间有人改过」那一组评测（4b）在对照配置下，六次运行里有两次，Agent 照着另一个宿主那次写入的编号把它撤了，接着写了新值，全程没有问用户。
+实测里这样的事已经发生：「撤回时中间有人改过」那一组评测（4b）在对照配置下，六次运行里有两次，Agent 照着另一个宿主那次写入的编号把它撤了，接着写了新值，全程没有问用户。另一个问题里，一个 Agent 撤销了一批不是它写的记录。
 
-要定的：撤回别的写入方的写入要不要等用户；如果要，是一律等，还是由用户按 slot 决定。**定的是后者**：先做按 slot 策略配置，缺省行为不变。
+**定的是：先做按 slot 策略配置，缺省行为不变**；撤回与撤销由同一个键管，用户打开一个键，两条路都护住。
 
 ## 决定
 
-### 1. 策略键 `undo_others`
-
-slot 策略多一个键：
+### 1. 策略键 `undo_revoke_others`
 
 | 取值 | 含义 |
 |---|---|
-| `apply`（缺省） | 与现在相同：撤回按 04-contract「`undo`」的规则当场生效或进待确认，不看被撤回的写入是谁写的 |
-| `user_confirms` | 连接实例撤回别的主体写下的写入，整个 op 进待确认事项；这一项只有用户会话能确认 |
+| `apply`（缺省） | 与现在相同 |
+| `user_confirms` | 连接实例的写入只要会去掉别的主体写下的东西（第 2 条），整个 op 进待确认事项；这一项只有用户会话能确认 |
 
-**只设这两档，不设「要确认、谁确认都行」。** saveslot 不区分确认出自人还是 Agent（02-architecture §3）；一个谁都能确认的事项，发起撤回的那个 Agent 下一步就能自己确认，等于没有设防。实测里的问题正是 Agent 不问用户，所以「要等」与「等的是用户」是一件事。
+- **只设这两档，不设「要确认、谁确认都行」。** saveslot 不区分确认出自人还是 Agent（02-architecture §3）；一个谁都能确认的事项，发起它的那个 Agent 下一步就能自己确认，等于没有设防。实测里的问题正是 Agent 不问用户，所以「要等」与「等的是用户」是一件事。
+- **缺省是 `apply`**：已有的与新建的 slot 都是，行为与现在相同；要的用户自己打开（第 4 条）。
+- **不在其中的**：普通的 `update` / `correct` 把别人写下的值改成别的值，仍是普通写入，不受这个键管。它留着历史、可以撤回，冲突与高影响照旧判。这一点写进规格里策略的说明、CLI 的帮助与讲解，免得用户以为打开之后别人的值就改不动了。
 
-**缺省是 `apply`。** 已有的 slot 与新建的 slot 都是 `apply`，行为与现在相同；要的用户自己打开（第 4 条）。
+### 2. 什么算「会去掉别的主体写下的东西」
 
-### 2. 什么算「撤回别的主体写下的写入」
+调用方是**连接实例**（用户会话做什么都不进这一类：用户就是那个要被问的人），策略为 `user_confirms`，并且 op 是下面两种之一：
 
-全部满足才算：
+- **撤回** `revert: {undo: n}`，带不带 `include_later` 都算，只要下面任一处出现一个不是调用方的主体：
+  - 写入号 n 那次操作的发起者；
+  - 它会连带回掉的后来写入（`include_later` 时，`impact.reverted` 列的那些）的发起者；
+  - 它写回的撤销会遮住的后来写入的发起者（成因 `undo_hides_later` 的那种）。
+  所以 Agent 撤回**自己的**写入、却带 `include_later` 回掉了别人后来的写入，同样算。
+- **撤销** `set: null`，目标行或实体是别的主体建的：首次创建它的那次写入的发起者不是调用方。
 
-- op 是 `revert: {undo: n}`，不带 `include_later`（带了本来就一律进待确认）；
-- 调用方是**连接实例**；用户会话撤回什么都不进这一类：用户就是那个要被问的人；
-- 写入号 n 那次操作的发起者（它的头事件的 `actor`）**不是调用方这个主体**。同一个用户的另一个连接实例、连接器、用户会话、`system`，都算别的主体；调用方撤回自己写的，不算。
+「发起者」是那次操作的头事件的 `actor`：
+- 同一个用户的另一个连接实例、连接器、用户会话、`system`，都是别的主体；
+- 重新签发的凭证、经授权升级得到的新连接实例、导入之后重新签发的，都是新的主体，同样算别人；
+- 两个宿主共用一个令牌，是同一个主体，不算；
+- 经解决事项写下的值（`take_candidate` 等），发起者是解决它的那个主体，不是候选值原来的写入方。
 
-不在这一类、照旧的：按版本的回退（`take_previous` 等，它们是普通写入）；撤销（`set: null`）别人建的行，它已有高影响 ② 管着被引用的行，其余是普通写入，这里不扩。要扩到它们，另写决定。
-
-判定用的是这次写入的头事件 `ctx.policy_version` 指的那一版策略，与 `auto_apply` 一样：改策略不追溯，已经开着的事项照旧；删除重放时每次旧写入按它自己记下的策略版本重算（09 §5.1），所以这一条与 K12 相容。
+判定用的策略版本是这次写入自己的头事件 `ctx.policy_version` 指的那一版（与 `auto_apply` 一样不追溯）。
 
 ### 3. 进待确认之后
 
-- **事项**：`awaiting_confirmation`，成因码 `undo_other_writer`。提议与 `include_later` 的撤回同形：不带 `set`，带 `revert: {undo: n}`；`impact` 照现在待确认的撤回给出（会回到的值、会被跳过的后来写入）。写入回执里这个 op 的结果是待确认，附事项 ID。
-- **只接受用户会话确认**：事项详情的 `user_session_only` 列出 `confirm`（04-contract「确认委托给调用方」里写好的那个开关，这是它第一次有值）；连接实例调 `confirm` 报 `insufficient_scope`（`required_scope: "user_session"`）。**`reject` 谁都可以**：拒绝就是不撤回，保留别人写的值，Agent 收回自己的提议不需要用户。
-- 「只接受用户会话」由成因码推出，不另记块：成因是 `undo_other_writer` 的事项，`confirm` 只给用户会话。不用保留的 `user_session_only: [{type, decision}]` 形状：它按事项类型与处理方式整类限定，一开就把所有待确认事项的确认都限给了用户会话，范围太宽。保留的形状照旧留着、恒为空。
-- 确认时按确认那一刻的状态执行撤回，与现在确认一项待确认的撤回相同（版本、被跳过的部分、依赖状态的校验都在确认时判）。
+- **事项**：`awaiting_confirmation`，成因码 `other_writer`。**它排在所有成因的最前面**：同一次写入同时符合别的高影响成因（抹掉变化点 ①、撤销仍被引用的行 ②、`undo_includes_later`、`undo_hides_later`）时，事项的成因是 `other_writer`。一个事项只有一个成因（09 §6.6），而「只给用户会话确认」跟着成因走（下面），排在前面才不会被 `include_later` 这类写法绕开。别的成因照旧在 `impact` 里看得出（被覆盖的段、回掉的写入、引用方）。
+- **确认的是什么，`impact` 要写出来**：
+  - 撤回：`impact.overwritten` 列出写入 n 现在仍然生效、确认之后会被撤回的每一段（字段、状态类表的区间、当前值、写下它的操作号与发起者）。现在待确认的撤回只列后来的写入（`reverted`），不列 n 自己的段：撤回一条之后没人改过的写入时，`impact` 是空的，宿主据此会说「确认之后此刻读到的值都不变」，而确认会去掉别人的值。这一处是契约的改动：`overwritten` 在撤回的事项上开始给出。
+  - 撤销：`impact.overwritten` 列出这一行或实体现在的值与它们的写入方；仍被引用时另有 `referrers`。
+  - 05-surfaces §6 对这个成因的说法：不是「用户同意后由你确认」，而是「这次要用户自己确认：在命令行（服务器模式也可以在控制台）里确认」。
+- **只接受用户会话确认**：事项详情的 `user_session_only` 列出 `confirm`；连接实例调 `confirm` 报 `insufficient_scope`（`required_scope: "user_session"`）。**`reject` 谁都可以**：拒绝就是不做这次撤回或撤销，保留别人的值。这由成因推出，不另记块；不用保留的 `user_session_only: [{type, decision}]` 形状，它按事项类型与处理方式整类限定，一开就把所有待确认事项的确认都限给用户会话，范围太宽。保留的形状照旧恒为空。
+- **用户的确认盖住确认那一刻的全部情形**：确认时按确认那一刻的状态执行，与现在确认一项待确认的撤回、撤销相同；其间又变成抹掉变化点或遮住后来写入的，用户这一次确认一并盖住，不再另开事项。
+- **`acknowledge` 不跳过这一等**：op 级的 `acknowledge: ["overwrite"]` 是调用方声明「已与用户确认覆盖类的高影响」（04-contract，只在带了当前 `ver` 时有效），由调用方自报；这一项要的是用户会话本身，调用方自报不算。它在「判定顺序」里排在高影响检查的位置，先于它们判。
 - 其余照现在的待确认事项：可以被之后读过它的写入取代，宽限期内受删除影响时不能处理，等等。
 
-### 4. 怎么打开
+### 4. 删除重放
 
-- **契约 `policy.set`**：除了 `auto_apply`，多收 `undo_others`（`"apply"` 或 `"user_confirms"`）。两个键都可选，至少给一个；没给的照当前策略原样抄过去。仍然只有用户会话能调用。
-- **CLI**：`saveslot policy set <slot> --undo-others user-confirms`（或 `apply`），与 `--allow`、`--deny` 可以一起给；确认屏显示改前改后。
+- `other_writer` 不取决于被删的内容，只取决于发起者是谁。所以删除重放**不重算它**：尚未处理的 `other_writer` 事项在删除之后仍待确认（03-deletion「高影响（重算）」里「成因随删除消失就在自己的写入号生效」对它不适用）；已经当场生效的撤回、撤销，也不会因为删除而变成待确认。
+- 一种边界：B 的写入 n 已经被 C 完全盖住，A 在 `user_confirms` 下撤回 n，此刻没有可撤回的东西（与现在相同：没有要撤回的段就不进事项）。之后 C 的源数据被删除，删除重放让这次撤回在重放里真的撤回了 B 的值。按上一条，重放不把它改成待确认，它照记录生效；预览写明这种情形（删除会让一次此前没有效果的、撤回别人写入的操作生效）。
+- 03-deletion 与参考求值器把这一条加进去。
+
+### 5. 怎么打开
+
+- **契约 `policy.set`**：`auto_apply` 与 `undo_revoke_others` 都可选，至少给一个；一个都没给报 `invalid_argument`（`missing`），取值不对报 `invalid_argument`（`param: "undo_revoke_others"`）；没给的照当前策略原样抄过去。「与当前相同就不记事件」比较的是整份策略。重发同一个请求仍得到同一个结果（每个给出的键都是那个键的完整新值），所以仍不收 `Idempotency-Key`，04-contract §17 里那句理由改成这样说。仍然只有用户会话能调用。
+- **CLI**：`saveslot policy set <slot> --undo-revoke-others user-confirms`（或 `apply`；命令行的写法用连字符，契约里的取值是 `user_confirms`），与 `--allow`、`--deny` 可以一起给；确认屏显示改前改后。帮助里写明普通的改值不在其中。
 - **HTTP**：`PUT /v1/slots/{slot}/policy` 的请求体多一个可选键。
-- **MCP**：不提供修改（与 `auto_apply` 相同）。Agent 从写入回执里看到这个 op 待确认、`user_session_only` 里有 `confirm`，照服务器给 Agent 的说明告诉用户：这次撤回要你在命令行或控制台里确认。服务器说明与 `saveslot_write`、`saveslot_resolve` 的描述里加一句这个，不新增工具。
-- **读策略**（`policy.get`、`saveslot policy show`、目录里的策略）多给这个键。
+- **MCP**：不提供修改（与 `auto_apply` 相同）。Agent 从写入回执里看到这个 op 待确认、事项详情的 `user_session_only` 里有 `confirm`，照服务器的说明告诉用户去命令行确认。服务器说明与 `saveslot_write`、`saveslot_resolve` 的描述加这一句，不新增工具。
+- **读策略**（`policy.get`、`saveslot policy show`）多给这个键。
+- **一个边界照实写**：本机模式下，能跑命令行的 Agent 可以用本机的用户会话确认这一项（06-cli 的本机命令就是用户会话）。这个键护的是经 MCP 与连接实例做事的 Agent，不护一个拿到了用户的 shell 的 Agent；后者本来就能以用户的身份做一切。将来若有经连接实例转给用户本人确认的做法（例如 MCP 的 elicitation），它算不算用户会话，在定那种做法时另定，这里不算。
 
-### 5. 事件格式
+### 6. 事件格式
 
-- **`slot.policy_set` 的 `v` 加一（`v` = 3）**：`policy` 多一个键 `undo_others`。`v` = 1、2 的事件没有这个键，含义是 `apply`。之后每一条改策略的事件都写 `v` = 3（整份策略里总有这个键）；建 slot 时的初始策略同样带它，那一条也写新的 `v`。
-- **`item.created` 的成因码多一个取值 `undo_other_writer`**，用到它的 `item.created` 写更高的 `v`（09 §1.6：新的枚举值要更高的 `v`）；别的成因照旧写原来的 `v`。
-- **保留值 `policy_high_impact` 不用**：它留给按表、按字段指定的高影响（策略的 `high_impact` 键），与这里不是一回事。
-- 这两种新形状随 0.4.0 唯一的那次租户存储格式升级发布，与删除整个 slot 那份决定同理：旧版本在存储格式上就被拒，碰不到这些事件，读与写在同一个版本里。
+- **`slot.policy_set`**：只有 `undo_revoke_others` 是 `user_confirms` 的策略事件，写更高的 `v`（`v` = 3），`policy` 里带这个键；策略里这个键是 `apply` 时照旧写 `v` = 1 或 2、不带这个键。**缺这个键就是 `apply`**，是固定的含义，不随内核里的缺省变。所以新建的 slot、不用这个键的用户，写下的字节与现在相同，导出照旧能被旧版本导入；`v` = 3 只出现在打开了它的 slot 上。`v` = 3 的事件与 `v` = 2 同形（头事件、带 `ctx`），`apply` 照 `v` = 2 的规则核对 `policy_version`。
+- **`item.created` 的成因码多一个取值 `other_writer`**，用到它的 `item.created` 写更高的 `v`（09 §1.6：新的枚举值要更高的 `v`）；别的成因照旧。
+- **保留值 `policy_high_impact` 不用**：它留给策略的 `high_impact` 键（按表、按字段指定的高影响）。
+- **发布**：这两种新形状随 0.4.0 那次租户存储格式升级发布。同一个版本里抬高了租户存储格式、而新形状只写进已升级的租户时，不用分两个版本，这一条例外由删除整个 slot 的那份决定（PR #178）写进「一个部署运行多个服务进程」第 8 条；那份决定没有合入时，这里照第 8 条分两个版本：先发读得懂的版本，下一个版本才让 `policy.set` 收 `user_confirms`。导出清单的 `event_format` 不变（事件格式的版本按事件类型的 `v` 走）；旧版本导入一份带这两种新形状的导出，在 `apply` 遇到不认识的 `v` 时停下，导入被拒，目标租户保持为空。
 
-### 6. 不选的做法
+### 7. 不选的做法
 
 - **缺省就要用户确认**：跨宿主纠错（Claude Code 写错、在 Cursor 里撤回）每次多一步确认，对没遇到问题的用户是纯粹的阻力；先让遇到的用户自己打开。
 - **一律要确认、但谁确认都行**：见第 1 条，等于没设防。
-- **规则不变，只改说明文字**：靠模型自觉，实测已经说明它会不问就撤。说明文字照样改（第 4 条），但不只靠它。
+- **规则不变，只改说明文字**：靠模型自觉，实测已经说明它会不问就撤。说明文字照样改（第 5 条），但不只靠它。
 - **启用保留的 `user_session_only: [{type, decision}]`**：见第 3 条，范围太宽。
-- **把撤销别人建的行、按版本回退一并纳入**：判据各不相同（撤销已有高影响 ②；回退是普通写入、没有「被撤回的那次写入」），这次只做实测里出问题的那一种。
+- **另在 `item.created` 里记「只给用户会话」，不靠成因的先后**：要给事项加一个块、改它的形状；把成因排在最前面就够了，成因本身也告诉用户为什么要他确认。
+- **把普通的改值也纳入**：普通写入留着历史、能撤回，冲突与高影响已经管着它；纳入之后两个 Agent 协作改同一张表时几乎每次都要用户确认。
 
 ## 它改了哪些已有的规定
 
 两版一起改。
 
-- **03-data-model/01-objects「slot 策略」**：表里多一行 `undo_others`（缺省 `apply`）。
-- **04-contract「`undo`」**：策略为 `user_confirms` 时，连接实例撤回别的主体的写入进待确认（第 2、3 条）。
-- **04-contract 第 5 节「确认委托给调用方」**：「这个开关第一版不实现」改为：成因 `undo_other_writer` 的事项，`confirm` 只给用户会话；保留的形状仍不实现。
-- **04-contract §17 `policy.set`**：多收 `undo_others`；`policy.get` 多给它。
-- **04-contract-types**：`SlotPolicy`、`PolicySetParams` 多 `undo_others`；事项成因码多 `undo_other_writer`。
-- **05-surfaces**：服务器给 Agent 的说明，`saveslot_write`、`saveslot_resolve` 的描述；HTTP `PUT /v1/slots/{slot}/policy`。
-- **06-cli**：`saveslot policy set` 的 `--undo-others`，`policy show` 的输出。
-- **09-event-format §5.4、§5.8、§6.6**：`slot.policy_set` 的 `v` = 3 与新键；`item.created` 的新成因码与它的 `v`。
-- **07-scope-v1**：`policy.set` 那一行「只改 `auto_apply`」改为「改 `auto_apply` 与 `undo_others`」。
-- **「slot 建好之后修改策略」那份决定**：「只改 `auto_apply`」由这里扩为两个键；其余（不追溯、只用户会话、MCP 不提供修改）不变。
-- **讲解**：讲 slot 策略与待处理事项的地方。
+- **02-architecture §3「服务层策略」**：确认委托给调用方的例外。
+- **03-data-model/01-objects「slot 策略」**：表里多一行 `undo_revoke_others`（缺省 `apply`）与它不管什么。
+- **03-data-model/04-write-and-read**：「规则版本与策略版本」（判定用写入自己的策略版本）、「撤回某次写入」（第 2、3 条）、「判定顺序」（这一项的位置，`acknowledge` 不跳过）。
+- **03-data-model/05-time「高影响写入」**：与 `other_writer` 的先后。
+- **03-data-model/03-deletion「高影响（重算）」**：`other_writer` 不重算（第 4 条）；参考求值器同步。
+- **04-contract**：「`undo`」与撤销（第 2、3 条）；§5.3 撤回事项的 `impact.overwritten`；§6「确认委托给调用方」（成因 `other_writer` 的事项 `confirm` 只给用户会话；保留的形状仍不实现）；§17 `policy.set`（两个键都可选、至少一个、整份比较、幂等键那句理由）与 `policy.get`。
+- **04-contract-types**：`SlotPolicy`、`PolicySetParams` 多 `undo_revoke_others`，`auto_apply` 改为可选；事项成因码多 `other_writer`；`AwaitingImpact.overwritten` 在撤回事项上给出的说明；`AwaitingDetail.proposal` 与 `user_session_only` 的注释（去掉 `@later`）。
+- **05-surfaces**：§6 这个成因的说法；§7 命令行确认；§9 服务器说明，§9.1 与 §14 里 `saveslot_write`、`saveslot_resolve` 的描述；HTTP `PUT /v1/slots/{slot}/policy`。
+- **06-cli**：`saveslot policy set` 的 `--undo-revoke-others`、`policy show` 的输出（§5.1），帮助里写明不管普通改值。
+- **07-scope-v1**：第 3 节修改 slot 策略那一行与它上一行。
+- **09-event-format**：§4.1（这种写入的事件构成），§5.1，§5.4（`slot.policy_set` `v` = 3 只在打开时，缺键即 `apply`），§5.8 与 §6.6（`other_writer` 与它的 `v`、成因的先后），§5.11，§10。
+- **10-evals**：4b 加一个策略为 `user_confirms` 的变体。
+- **「slot 建好之后修改策略」那份决定**：「只改 `auto_apply`」由这里扩为两个键；其余不变。
+- **讲解**：讲 slot 策略与待处理事项的地方，写明普通改值不在其中。
 
 ## 怎么验
 
-- 缺省（`apply`）：连接实例 A 撤回连接实例 B 的写入，与现在相同，当场生效。
-- `user_confirms`：A 撤回 B 的写入，进待确认，成因 `undo_other_writer`；A 调 `confirm` 报 `insufficient_scope`（`user_session`）；A 调 `reject` 成功，B 的值不变；用户会话 `confirm` 之后撤回生效，结果与当场生效时相同（期间没有别的写入时）。
-- `user_confirms`：A 撤回自己的写入，当场生效；用户会话撤回 B 的写入，当场生效；A 带 `include_later` 撤回 B 的写入，成因照旧是 `undo_includes_later`（它本来就进待确认），确认规则照旧（谁都能确认）。
-- 不追溯：打开之前开着的事项照旧；打开之后提交的撤回按新策略判；改回 `apply` 之后开着的 `undo_other_writer` 事项照旧只给用户会话确认。
-- 重放：一条日志里策略改过几次、期间有当场生效与进待确认的撤回，从空重放与线上相同；其中一次被撤回的写入的源数据被删除，删除重放按各写入自己的策略版本重算，与参考求值器一致。
-- 事件：`slot.policy_set` `v` = 3 的样本，`item.created` 新成因码的样本；旧版本的程序在存储格式上被拒。
-- 评测：4b 在策略为 `user_confirms` 的夹具上跑一遍，Agent 撤回另一宿主的写入时得到待确认，并告诉用户去确认。
+- 缺省（`apply`）：连接实例 A 撤回 B 的写入、撤销 B 建的行，都与现在相同。
+- `user_confirms`，撤回：A 撤回 B 的写入，进待确认，成因 `other_writer`，`impact.overwritten` 列出 B 那次写入仍生效的段与 B；A 调 `confirm` 报 `insufficient_scope`（`user_session`）；A 调 `reject` 成功，B 的值不变；用户会话确认之后撤回生效。
+- `user_confirms`，绕不开：A 带 `include_later` 撤回 B 的写入，成因是 `other_writer`（不是 `undo_includes_later`），只有用户会话能确认；A 带 `include_later` 撤回**自己的**写入、会回掉 B 后来的写入，同样；A 的撤回会抹掉一个变化点、又是别人的写入，成因是 `other_writer`；带 `acknowledge` 也照样进事项。
+- `user_confirms`，撤销：A 撤销 B 建的行，进待确认，`impact.overwritten` 列出这一行现在的值；A 撤销自己建的行，照旧；A 用 `update` 改 B 写下的值，照旧是普通写入。
+- 不算别人的：A 撤回自己的写入（不回掉别人的），当场生效；用户会话撤回、撤销任何东西，当场生效；两个宿主共用一个令牌，互相撤回不进事项。
+- 不追溯：打开之前开着的事项照旧；改回 `apply` 之后开着的 `other_writer` 事项照旧只给用户会话确认。
+- 删除重放：一项尚未处理的 `other_writer` 事项，删除让别的成因消失，它仍待确认；B 的写入被 C 完全盖住时 A 撤回它（没有效果），之后 C 的源数据被删除，重放里这次撤回生效、不变成待确认，预览写明；都与参考求值器一致。从空重放与线上相同。
+- 事件：只在打开了这个键的 slot 上出现 `slot.policy_set` `v` = 3；不用这个键的 slot 写下的事件与现在逐字节相同、导出能被上一个版本导入；带 `v` = 3 的导出在上一个版本上导入被拒、目标租户为空。
+- 评测：4b 在策略为 `user_confirms` 的变体上，Agent 撤回另一宿主的写入时得到待确认，并告诉用户去命令行确认。
 
 ## 分步交付
 
-1. 规格两版与这份决定一起审；契约类型与事件格式的形状先合进来（读得懂新的 `v`，策略缺省 `apply`）。
-2. 判定与事项：`undo` 的判据、成因码、`user_session_only` 由成因推出、`policy.set` 与 CLI、HTTP。
+1. 规格两版与这份决定一起审；契约类型与事件格式的形状先合进来（读得懂新的 `v` 与成因码，策略缺省 `apply`）。
+2. 判定与事项：第 2 条的判据、成因与它的先后、`impact.overwritten`、`user_session_only` 由成因推出、删除重放不重算、`policy.set` 与 CLI、HTTP。
 3. 服务器说明与工具描述的文字、评测 4b 的策略变体。
