@@ -159,13 +159,17 @@ export async function derivedPositions(
     for (const x of r.rows) reached.set(Number(x.derived_seq), x.partition_id as PartitionId);
   }
   const partitions = [...new Set([...reached.values(), ...input.emptied])];
-  // Each partition's holder: its latest `write.derived` with a `key` block.
+  // Each partition's holder: its latest `write.derived` with a `key` block, while the partition has
+  // a mapping (a switch gives up those of a group its new rule has no rows for: §5.7 "新规则下没有
+  // 行的分区不再有映射"; a mapping cleared at expiry has none).
   const holders = new Map<PartitionId, number>();
   if (partitions.length > 0) {
     const h = await tx.query<{ partition_id: string; derived_seq: unknown }>(
       `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
        FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
        WHERE d.partition_id = ANY($1)
+         AND EXISTS (SELECT 1 FROM partitions pt
+                     WHERE pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL)
        ORDER BY d.partition_id, d.derived_seq DESC`,
       [partitions] as never,
     );

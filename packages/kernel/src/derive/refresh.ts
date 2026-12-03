@@ -360,6 +360,8 @@ async function keysPending(
        SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
        FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
        WHERE d.partition_id = ANY($1)
+         AND EXISTS (SELECT 1 FROM partitions pt
+                     WHERE pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL)
        ORDER BY d.partition_id, d.derived_seq DESC
      ) h
      WHERE EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = h.derived_seq AND p.path = 'key')`,

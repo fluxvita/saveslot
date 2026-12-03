@@ -340,6 +340,48 @@ describe("a deletion on a table a derived table reads", () => {
   );
 
   it(
+    "a group the new rule has no rows for has no mapping after the switch: its key before it is listed with its checksum",
+    async () => {
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      await meal("2026-11-03", 50, "mint 50 on the third");
+      const third = (await partitionOf("2026-11-03")) as string;
+      const [before] = await writesOf(third);
+      const d = (await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "diet",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [
+            {
+              ...DAILY,
+              rule: {
+                sql: "SELECT date, sum(kcal) AS total FROM meals WHERE kcal > 100 GROUP BY date",
+                time_dependency: "bucketed",
+              },
+            },
+          ],
+        },
+      })) as Any;
+      if (d.outcome === "pending")
+        await resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        } as never);
+      // The third has no row under the new rule: no mapping since the switch.
+      expect(await daily()).toEqual([["2026-11-01", "500"]]);
+      expect(await partitionOf("2026-11-03")).toBeUndefined();
+      const { receipt } = await deleteSaid("mint 50");
+      const listed = await derivedListed((receipt as Any).seq as number);
+      // Its key no longer holds a mapping (a switch superseded it): listed, with its checksum.
+      expect(listed).toContainEqual([before?.seq, "key"]);
+      expect(listed).toContainEqual([before?.seq, "checksum"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
     "a preview with derived tables leaves nothing behind; the next write's seq follows on",
     async () => {
       await meal("2026-11-01", 500, "breakfast 500 on the first");
