@@ -5,6 +5,7 @@
 // runs the request inside `use`: the tenant is lent for that, never kept past it.
 
 import type {
+  AnchorStore,
   ConnectionRecord,
   IssueConnectionParams,
   OpsContext,
@@ -21,6 +22,8 @@ import type { LocalTenant } from "./local-tenant.ts";
 export interface ServedTenant {
   readonly tenant: LocalTenant["tenant"];
   readonly store: TenantStore;
+  /** The deletion registry (02-architecture §8): a deletion is registered before it is confirmed. */
+  readonly anchor: AnchorStore;
   /** `connections.issue` and `connections.revoke`, as the mode keeps the tokens' hashes. */
   readonly connections: ConnectionIssuer;
   /**
@@ -80,6 +83,7 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
   return {
     tenant: tenant.tenant,
     store: tenant.store,
+    anchor: tenant.anchor,
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
       revoke: (ctx, id) => revokeLocalConnection({ tenant, ctx, id }),

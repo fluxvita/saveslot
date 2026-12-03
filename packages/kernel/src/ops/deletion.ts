@@ -42,6 +42,7 @@ import {
   impactOut,
   type Naming,
 } from "../pending/index.ts";
+import type { Visibility } from "../request/visibility.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
@@ -296,9 +297,16 @@ async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome
 export async function previewDeletion(
   store: TenantStore,
   params: { readonly sources: readonly string[] },
+  o: { readonly visibility?: Visibility } = {},
 ): Promise<PreviewOutcome> {
   return store.read(async (tx) =>
-    outcomeOf(tx, await planDeletion(tx, { sourceIds: params.sources })),
+    outcomeOf(
+      tx,
+      await planDeletion(tx, {
+        sourceIds: params.sources,
+        ...(o.visibility !== undefined ? { visibility: o.visibility } : {}),
+      }),
+    ),
   );
 }
 
@@ -655,7 +663,10 @@ export async function confirmDeletion(
         new WriteError("preview_outdated", "what the preview lists has changed", detail as never);
       let plan: DeletionPlan;
       try {
-        plan = await planDeletion(tx, { sourceIds: input.binding.sources });
+        plan = await planDeletion(tx, {
+          sourceIds: input.binding.sources,
+          visibility: ctx.visibility,
+        });
       } catch (e) {
         if (!(e instanceof WriteError)) throw e;
         throw outdated({

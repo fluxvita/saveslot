@@ -59,6 +59,8 @@ import { stateFromRecord, view } from "../judge/index.ts";
 import { deletionResult, replayDeletion } from "../judge/replay-deletion.ts";
 import { givenByRecords } from "../judge/restate.ts";
 import { readTail } from "../log/log.ts";
+import { pendingDeletions, seesWhole } from "../read/sources.ts";
+import type { Visibility } from "../request/visibility.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
@@ -156,10 +158,16 @@ export const affectedHash = (a: AffectedSet): string =>
     .update(canonicalize(a as unknown as JsonValue))
     .digest("hex");
 
-/** The sources by their external IDs: one slot, none deleted or pending deletion. */
+/**
+ * The sources by their external IDs: one slot, none deleted or pending deletion, all in a slot the
+ * caller sees whole. One that is not there or not visible (the same bytes), pending deletion or
+ * removed is `not_found` (`source`), each such ID in `sources` with its state (04-contract
+ * «deletion_preview»; 04-contract-types `not_found`).
+ */
 async function sourcesOf(
   tx: ReadTx,
   ids: readonly string[],
+  visibility: Visibility = { kind: "all" },
 ): Promise<{ slot: string; seqs: Seq[]; states: Map<Seq, string> }> {
   if (ids.length === 0) {
     throw new WriteError("invalid_argument", "sources: at least one", {
@@ -175,13 +183,30 @@ async function sourcesOf(
   }>("SELECT seq, source_id, slot_id, deletion_state FROM sources WHERE source_id = ANY($1)", [
     [...new Set(ids)] as never,
   ]);
-  const found = new Map(r.rows.map((x) => [x.source_id, x]));
-  const missing = ids.filter((id) => !found.has(id));
-  if (missing.length > 0) {
-    throw new WriteError("not_found", "no such source", {
+  const found = new Map(
+    r.rows.filter((x) => seesWhole(visibility, x.slot_id)).map((x) => [x.source_id, x]),
+  );
+  const pendingBy = await pendingDeletions(
+    tx,
+    [...found.values()]
+      .filter((x) => x.deletion_state === "pending_deletion")
+      .map((x) => Number(x.seq)),
+  );
+  const states = [...new Set(ids)].flatMap((id) => {
+    const x = found.get(id);
+    if (x === undefined) return [{ id, state: "unknown" }];
+    if (x.deletion_state === "pending_deletion") {
+      const d = pendingBy.get(Number(x.seq));
+      return [{ id, state: "pending_deletion", ...(d !== undefined ? { deletion: d.item } : {}) }];
+    }
+    if (x.deletion_state === "removed") return [{ id, state: "removed" }];
+    return [];
+  });
+  if (states.length > 0) {
+    throw new WriteError("not_found", "a source is not there, not visible or deleted", {
       reason: "source",
       param: "sources",
-      sources: missing,
+      sources: states,
     });
   }
   const slots = [...new Set(r.rows.map((x) => x.slot_id))];
@@ -189,14 +214,6 @@ async function sourcesOf(
     throw new WriteError("invalid_argument", "the sources are in more than one slot", {
       reason: "cross_slot",
       param: "sources",
-    });
-  }
-  const gone = r.rows.filter((x) => x.deletion_state !== "present");
-  if (gone.length > 0) {
-    throw new WriteError("invalid_argument", "a source is deleted or pending deletion", {
-      reason: "pending_deletion_source",
-      param: "sources",
-      sources: gone.map((x) => x.source_id),
     });
   }
   const seqs = r.rows.map((x) => Number(x.seq) as Seq).sort((a, b) => a - b);
@@ -331,9 +348,9 @@ const lastOf = (events: readonly StoredEvent[]): Seq =>
  */
 export async function planDeletion(
   tx: ReadTx,
-  input: { readonly sourceIds: readonly string[] },
+  input: { readonly sourceIds: readonly string[]; readonly visibility?: Visibility },
 ): Promise<DeletionPlan> {
-  const { slot, seqs, states } = await sourcesOf(tx, input.sourceIds);
+  const { slot, seqs, states } = await sourcesOf(tx, input.sourceIds, input.visibility);
   return planDeletionOf(tx, { slot, sources: seqs, states, sourceIds: input.sourceIds });
 }
 
