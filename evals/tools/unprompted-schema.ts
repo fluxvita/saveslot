@@ -9,6 +9,11 @@ import { templateDocument } from "../../packages/cli/src/templates.ts";
 
 export type CaseKind = "read" | "write" | "none";
 export type ProfileLanguage = "zh-CN" | "en";
+/**
+ * Which half of the cases a profile belongs to (10-evals §14.5): wording is tuned against `dev`;
+ * `holdout` profiles are run only to accept a change, so a change cannot be fitted to them.
+ */
+export type ProfileSplit = "dev" | "holdout";
 
 export interface UnpromptedSlotSpec {
   readonly name: string;
@@ -37,12 +42,18 @@ export interface UnpromptedCase {
   readonly kind: CaseKind;
   readonly user: string;
   readonly expect?: UnpromptedExpect;
+  /**
+   * Read cases only: what a right answer contains. Each entry must appear in the reply; an entry
+   * may list alternatives separated by `|` (e.g. `"1,234|1234"`).
+   */
+  readonly answer?: readonly string[];
 }
 
 export interface UnpromptedProfile {
   readonly id: string;
   readonly file: string;
   readonly language: ProfileLanguage;
+  readonly split: ProfileSplit;
   readonly timezone: string;
   readonly clock: string;
   readonly slots: readonly UnpromptedSlotSpec[];
@@ -116,6 +127,10 @@ export function validateProfile(raw: unknown, file: string): UnpromptedProfile {
   const lang = asNonEmptyString(obj["language"], `${file}: language`);
   if (lang !== "zh-CN" && lang !== "en") {
     throw new Error(`${file}: language must be "zh-CN" or "en", got "${lang}"`);
+  }
+  const split = obj["split"] ?? "dev";
+  if (split !== "dev" && split !== "holdout") {
+    throw new Error(`${file}: split must be "dev" or "holdout", got "${String(split)}"`);
   }
   const timezone = asNonEmptyString(obj["timezone"], `${file}: timezone`);
   const clock = asNonEmptyString(obj["clock"], `${file}: clock`);
@@ -209,6 +224,7 @@ export function validateProfile(raw: unknown, file: string): UnpromptedProfile {
     id,
     file,
     language: lang,
+    split,
     timezone,
     clock,
     slots,
@@ -258,7 +274,26 @@ export function validateProfile(raw: unknown, file: string): UnpromptedProfile {
       }
       expect = { slot, tables: expTables };
     }
-    cases.push({ id: cid, kind, user, ...(expect !== undefined ? { expect } : {}) });
+    let answer: string[] | undefined;
+    if (c["answer"] !== undefined) {
+      if (kind !== "read") {
+        throw new Error(`${file}: cases[${i}] (kind=${kind}) must not define answer`);
+      }
+      if (!Array.isArray(c["answer"]) || c["answer"].length === 0) {
+        throw new Error(`${file}: cases[${i}].answer must be a non-empty array`);
+      }
+      answer = c["answer"].map((a, j) => {
+        if (typeof a === "number") return String(a);
+        return asNonEmptyString(a, `${file}: cases[${i}].answer[${j}]`);
+      });
+    }
+    cases.push({
+      id: cid,
+      kind,
+      user,
+      ...(expect !== undefined ? { expect } : {}),
+      ...(answer !== undefined ? { answer } : {}),
+    });
   }
 
   return { ...profileDraft, cases };

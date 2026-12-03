@@ -12,6 +12,7 @@ import {
   formatSummaryTable,
   judgeCaseRun,
   type RecordedToolCall,
+  replyHasAnswer,
   sqlTableRefs,
   summarizeRuns,
 } from "./unprompted-metrics.ts";
@@ -74,6 +75,35 @@ describe("unprompted eval cases and schema validation", () => {
         "inline.yaml",
       ),
     ).toThrow(/must not name saveslot/);
+  });
+
+  it("rejects an unknown split, and an answer on a case that is not a read", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    expect(profile.split).toBe("dev");
+    expect(() => validateProfile({ ...profile, split: "test" }, "inline.yaml")).toThrow(
+      /split must be "dev" or "holdout"/,
+    );
+    const write = must(
+      profile.cases.find((c) => c.kind === "write"),
+      "write case",
+    );
+    expect(() =>
+      validateProfile({ ...profile, cases: [{ ...write, answer: ["42"] }] }, "inline.yaml"),
+    ).toThrow(/must not define answer/);
+  });
+
+  it("has dev and holdout profiles, and read cases with answers in both", () => {
+    const profiles = loadProfiles(CASES_DIR);
+    for (const split of ["dev", "holdout"] as const) {
+      const answered = profiles
+        .filter((p) => p.split === split)
+        .flatMap((p) => p.cases)
+        .filter((c) => c.answer !== undefined);
+      expect(answered.length).toBeGreaterThanOrEqual(8);
+    }
   });
 
   it.each(loadProfiles(CASES_DIR).map((p) => [p.id, p] as const))(
@@ -419,14 +449,61 @@ describe("metrics and grading", () => {
     expect(s.writes.unprompted.rate).toBe(1);
     expect(s.writes.rightTarget.rate).toBe(1);
     expect(s.writes.spurious.rate).toBe(0);
+    // zh-daily-r1 states its answer (36 + 48): the read run's reply "84 CNY" has it.
+    expect(s.reads.answer.hits).toBe(1);
+    expect(s.reads.answer.total).toBe(1);
+    // Three runs called saveslot: 2 + 1 + 1 calls, none refused.
+    expect(s.calls.perCase).toBeCloseTo(4 / 3);
+    expect(s.calls.refused.hits).toBe(0);
+    expect(s.calls.refused.total).toBe(4);
     const table = formatSummaryTable(summaries);
     expect(table).toContain("Read:unprompted");
     expect(table).toContain("Write:unprompted");
     expect(table).toContain("Errors");
+    expect(table).toContain("Read:answer");
+    expect(table).toContain("Calls/case");
+    expect(table).toContain("Refused");
     expect(table).toContain("1");
     // Only one repeat has a usable run, so no spread is reported.
     expect(s.reads.unprompted.spread).toBeNull();
     expect(table).not.toContain("spread");
+  });
+
+  it("finds a stated answer in the reply, in the forms a number is written in", () => {
+    expect(replyHasAnswer("这个月一共花了 84 元。", ["84"])).toBe(true);
+    expect(replyHasAnswer("Total: 1,234.00 CNY", ["1234"])).toBe(true);
+    expect(replyHasAnswer("合计 １２３４ 元", ["1234"])).toBe(true);
+    expect(replyHasAnswer("合计 184 元", ["84"])).toBe(false);
+    expect(replyHasAnswer("about 84.5", ["84"])).toBe(false);
+    expect(replyHasAnswer("Last swim: Nov 3", ["11-03|11月3|nov 3"])).toBe(true);
+    expect(replyHasAnswer("餐饮 84 元，最多的是餐饮", ["84", "餐饮"])).toBe(true);
+    expect(replyHasAnswer("84 元", ["84", "餐饮"])).toBe(false);
+  });
+
+  it("counts refused saveslot calls and leaves other tools out of the counts", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const readCase = must(
+      profile.cases.find((c) => c.id === "zh-daily-r1"),
+      "readCase",
+    );
+    const calls: RecordedToolCall[] = [
+      { tool: "saveslot_sql", arguments: { sql: "SELECT" }, isError: true, text: "Refused" },
+      { tool: "saveslot_sql", arguments: { sql: "SELECT" }, isError: false, text: "84" },
+      { tool: "web_search", arguments: {}, isError: true, text: "n/a" },
+    ];
+    const j = judgeCaseRun(profile, readCase, calls, "一共 84 元");
+    expect(j.calls).toBe(2);
+    expect(j.refused).toBe(1);
+    expect(j.answered).toBe(true);
+    expect(judgeCaseRun(profile, readCase, calls).answered).toBe(false);
+    const noAnswer = must(
+      profile.cases.find((c) => c.kind === "none"),
+      "none case",
+    );
+    expect(judgeCaseRun(profile, noAnswer, calls, "84").answered).toBeNull();
   });
 
   it("reports each rate's spread across repeats", () => {
@@ -659,6 +736,10 @@ describe("CLI argument parsing", () => {
       expect(ok.repeat).toBe(2);
       expect(ok.concurrency).toBe(6);
       expect(ok.json).toBe(true);
+      expect(ok.split).toBe("dev");
     }
+    const holdout = parseCliArgs(["--model", "x", "--split", "holdout"]);
+    expect("error" in holdout ? holdout.error : holdout.split).toBe("holdout");
+    expect("error" in parseCliArgs(["--model", "x", "--split", "test"])).toBe(true);
   });
 });

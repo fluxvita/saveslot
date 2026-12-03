@@ -120,6 +120,7 @@ cases:
     expect:
       slot: ledger
       tables: [expenses, monthly_total]
+    answer: ["84"]
   - id: zh-daily-r2
     kind: read
     user: "周末打算再出去跑一趟，照我最近这跑量，跑个几公里比较合适？"

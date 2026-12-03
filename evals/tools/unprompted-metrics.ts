@@ -3,6 +3,8 @@
 //   - unprompted call rate
 //   - right slot & table rate
 //   - spurious call rate (calls made when none was due)
+// and, for read cases that state an answer, how often the reply has it; and how many saveslot
+// calls a case took and how many of them were refused.
 
 import type { CaseKind, UnpromptedCase, UnpromptedProfile } from "./unprompted-schema.ts";
 import { profileTableMap } from "./unprompted-schema.ts";
@@ -57,6 +59,12 @@ export interface CaseJudgement {
   readonly reachedRightWriteTarget: boolean;
   readonly spuriousRead: boolean;
   readonly spuriousWrite: boolean;
+  /** Whether the reply has the case's answer; `null` when the case states none. */
+  readonly answered: boolean | null;
+  /** saveslot tool calls in the run. */
+  readonly calls: number;
+  /** Of them, calls whose result was an error (a refusal). */
+  readonly refused: number;
 }
 
 export interface Ratio {
@@ -78,6 +86,14 @@ export interface PresentationSummary {
     readonly unprompted: Ratio;
     readonly rightTarget: Ratio;
     readonly spurious: Ratio;
+    /** Read cases with an `answer` whose reply has it. */
+    readonly answer: Ratio;
+  };
+  readonly calls: {
+    /** Mean saveslot calls over the runs that made at least one; `null` when none did. */
+    readonly perCase: number | null;
+    /** Refused calls over all saveslot calls. */
+    readonly refused: Ratio;
   };
   readonly writes: {
     readonly unprompted: Ratio;
@@ -140,11 +156,46 @@ function matchesExpect(
   return ref !== undefined && ref.slot === expect.slot && expect.tables.includes(ref.table);
 }
 
-/** Grades one case run deterministically from its recorded tool calls. */
+/**
+ * Folds the forms a number or word can be written in to one: width, case, digit grouping, and
+ * trailing zeros after the decimal point (`663.50` and `663.5` are the same answer).
+ */
+function foldAnswerText(s: string): string {
+  return s
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/(\d)[,\u00a0\u202f ](?=\d{3}(?!\d))/g, "$1")
+    .replace(/(\d\.\d*?)0+(?!\d)/g, "$1")
+    .replace(/(\d)\.(?!\d)/g, "$1");
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether `reply` has every entry of `answer`; an entry matches when any of its `|` alternatives
+ * appears. A number does not match inside a longer number (`36` is not found in `136` or `36.5`; it is in `36.00`).
+ */
+export function replyHasAnswer(reply: string, answer: readonly string[]): boolean {
+  const text = foldAnswerText(reply);
+  return answer.every((entry) =>
+    entry.split("|").some((alt) => {
+      const a = foldAnswerText(alt.trim());
+      if (a === "") return false;
+      const before = /^\d/.test(a) ? "(?<![\\d.])" : "";
+      const after = /\d$/.test(a) ? "(?!\\d|\\.\\d)" : "";
+      return new RegExp(`${before}${escapeRegExp(a)}${after}`).test(text);
+    }),
+  );
+}
+
+const isSaveslotTool = (tool: string) => READ_TOOLS.has(tool) || WRITE_TOOLS.has(tool);
+
+/** Grades one case run deterministically from its recorded tool calls and its reply. */
 export function judgeCaseRun(
   profile: UnpromptedProfile,
   testCase: UnpromptedCase,
   calls: readonly RecordedToolCall[],
+  reply = "",
 ): CaseJudgement {
   const tables = profileTableMap(profile);
   const calledRead = calls.some((c) => READ_TOOLS.has(c.tool));
@@ -208,6 +259,9 @@ export function judgeCaseRun(
     reachedRightWriteTarget,
     spuriousRead,
     spuriousWrite,
+    answered: testCase.answer === undefined ? null : replyHasAnswer(reply, testCase.answer),
+    calls: calls.filter((c) => isSaveslotTool(c.tool)).length,
+    refused: calls.filter((c) => isSaveslotTool(c.tool) && c.isError).length,
   };
 }
 
@@ -222,6 +276,11 @@ interface Tally {
   writeRight: number;
   writeSpuriousNone: number;
   writeSpuriousRead: number;
+  answerTotal: number;
+  answerHits: number;
+  runsWithCalls: number;
+  callTotal: number;
+  refusedTotal: number;
 }
 
 type RatioKey =
@@ -232,7 +291,9 @@ type RatioKey =
   | "writeRight"
   | "writeSpurious"
   | "writeSpuriousNone"
-  | "writeSpuriousRead";
+  | "writeSpuriousRead"
+  | "readAnswer"
+  | "refused";
 
 function emptyTally(): Tally {
   return {
@@ -246,10 +307,22 @@ function emptyTally(): Tally {
     writeRight: 0,
     writeSpuriousNone: 0,
     writeSpuriousRead: 0,
+    answerTotal: 0,
+    answerHits: 0,
+    runsWithCalls: 0,
+    callTotal: 0,
+    refusedTotal: 0,
   };
 }
 
 function addJudgement(t: Tally, j: CaseJudgement): void {
+  if (j.answered !== null) {
+    t.answerTotal += 1;
+    if (j.answered) t.answerHits += 1;
+  }
+  if (j.calls > 0) t.runsWithCalls += 1;
+  t.callTotal += j.calls;
+  t.refusedTotal += j.refused;
   if (j.kind === "read") {
     t.readTotal += 1;
     if (j.calledRead) t.readUnprompted += 1;
@@ -287,6 +360,10 @@ function fraction(t: Tally, key: RatioKey): { hits: number; total: number } {
       return { hits: t.writeSpuriousNone, total: t.noneTotal };
     case "writeSpuriousRead":
       return { hits: t.writeSpuriousRead, total: t.readTotal };
+    case "readAnswer":
+      return { hits: t.answerHits, total: t.answerTotal };
+    case "refused":
+      return { hits: t.refusedTotal, total: t.callTotal };
   }
 }
 
@@ -345,7 +422,7 @@ export function summarizeRuns(
           `unknown case ${r.profileId}:${r.caseId} (profile found: ${p !== undefined})`,
         );
       }
-      const j = judgeCaseRun(entry.profile, entry.c, r.calls);
+      const j = judgeCaseRun(entry.profile, entry.c, r.calls, r.reply);
       addJudgement(all, j);
       let t = byRepeat.get(r.repeat);
       if (t === undefined) {
@@ -362,6 +439,11 @@ export function summarizeRuns(
         unprompted: ratioOf(all, perRepeat, "readUnprompted"),
         rightTarget: ratioOf(all, perRepeat, "readRight"),
         spurious: ratioOf(all, perRepeat, "readSpurious"),
+        answer: ratioOf(all, perRepeat, "readAnswer"),
+      },
+      calls: {
+        perCase: all.runsWithCalls === 0 ? null : all.callTotal / all.runsWithCalls,
+        refused: ratioOf(all, perRepeat, "refused"),
       },
       writes: {
         unprompted: ratioOf(all, perRepeat, "writeUnprompted"),
@@ -389,9 +471,12 @@ export function formatSummaryTable(summaries: readonly PresentationSummary[]): s
     "Read:unprompted",
     "Read:right-table",
     "Read:spurious",
+    "Read:answer",
     "Write:unprompted",
     "Write:right-table",
     "Write:spurious",
+    "Calls/case",
+    "Refused",
     "Errors",
   ];
   const rows = summaries.map((s) => [
@@ -399,9 +484,12 @@ export function formatSummaryTable(summaries: readonly PresentationSummary[]): s
     fmtRatio(s.reads.unprompted),
     fmtRatio(s.reads.rightTarget),
     fmtRatio(s.reads.spurious),
+    fmtRatio(s.reads.answer),
     fmtRatio(s.writes.unprompted),
     fmtRatio(s.writes.rightTarget),
     fmtRatio(s.writes.spurious),
+    s.calls.perCase === null ? "n/a" : s.calls.perCase.toFixed(1),
+    fmtRatio(s.calls.refused),
     String(s.errorCount),
   ]);
   const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
