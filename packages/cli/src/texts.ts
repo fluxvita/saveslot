@@ -148,7 +148,17 @@ export const TEXTS = {
         "error: saveslot's home, its credentials/ or a credentials file is open to others, or not this user's; saveslot will not use them. Make the home and credentials/ 0700 and the files in it 0600.",
       ),
       malformed: s(
-        "error: SAVESLOT_TOKEN, the session file, profiles.json or a profile's credentials file does not hold what it should. Unset SAVESLOT_TOKEN to run as the user session; sign in again with saveslot login.",
+        "error: the session file, profiles.json or a profile's credentials file does not hold what it should. Sign in again with saveslot login; for the session file: saveslot stop, then saveslot init --rotate-session.",
+      ),
+      // SAVESLOT_TOKEN set: never passed over for the user session (06 §2), so say it is the cause.
+      token_empty: s(
+        "error: SAVESLOT_TOKEN is set but empty. Set it to a connection instance token (saveslot connect issues one), or unset it to run as the user session.",
+      ),
+      token_session: s(
+        "error: SAVESLOT_TOKEN holds the user session token; it takes a connection instance token (saveslot connect issues one). Unset it to run as the user session.",
+      ),
+      token_malformed: s(
+        "error: SAVESLOT_TOKEN does not hold a connection instance token (slt_ and 43 characters). Set it to one from saveslot connect, or unset it to run as the user session.",
       ),
       unknown_profile: s("error: no such profile. See saveslot profile list."),
       signed_out: s(

@@ -184,10 +184,18 @@ describe("profile list and use", () => {
     expect(after.out).toContain(`  cloud  ${CLOUD_SERVER}\n`);
   });
 
-  it("use: an unknown profile 6; no name 2", async () => {
+  it("use: an unknown profile 4 (not found); no name 2", async () => {
     const r = await cli(["profile", "use", "nowhere"]);
-    expect([r.code, r.err]).toEqual([6, `${TEXTS.credential("unknown_profile")}\n`]);
+    expect([r.code, r.err]).toEqual([4, `${TEXTS.credential("unknown_profile")}\n`]);
     expect((await cli(["profile", "use"])).code).toBe(2);
+  });
+
+  it("--profile: an unknown profile 4 (not found), with SAVESLOT_TOKEN set too, nothing sent", async () => {
+    for (const env of [{}, { SAVESLOT_TOKEN: CONNECTION }]) {
+      const r = await cli(["slot", "list", "--profile", "nowhere"], { env });
+      expect([r.code, r.err]).toEqual([4, `${TEXTS.credential("unknown_profile")}\n`]);
+    }
+    expect(seen).toEqual([]);
   });
 
   it("a name not of the form: 2, the same from use as from --profile, nothing written", async () => {

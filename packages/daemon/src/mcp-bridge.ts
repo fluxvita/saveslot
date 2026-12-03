@@ -37,7 +37,8 @@
 // - Starting: `/health` is asked first; no answer and autostart on, the service is started by the
 //   same function as `saveslot start`. While it starts the input is read and queued.
 // - The token is only `SAVESLOT_TOKEN`, a connection instance token (`slt_`); missing, empty or
-//   of another form (a user session's `sls_` too): exit 6, stdin is not read. The socket is the
+//   of another form (a user session's `sls_` too): exit 6, stdin is not read; stderr says which
+//   (`no_token`, `session_token`, `malformed_token`). The socket is the
 //   home's (`<home>/run/saveslot.sock`).
 // - stdout carries JSON-RPC only. stderr carries event names and reason codes only: never the
 //   token, never anything of a request or an answer (a method, a tool name or a URI derived for a
@@ -76,6 +77,7 @@ const READY_WAIT_MS = 60_000;
 
 /** A connection instance token (the client's credential rules: a bridge runs as one). */
 const CONNECTION_TOKEN = /^slt_[A-Za-z0-9_-]{43}$/;
+const SESSION_TOKEN = /^sls_[A-Za-z0-9_-]{43}$/;
 
 /** The protocol version meta key of the 2026-07-28 envelope. */
 const VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion";
@@ -260,7 +262,14 @@ export interface BridgeOptions {
 /** Runs the bridge until stdin closes (after what is pending is finished) or stdout closes. */
 export async function runBridge(o: BridgeOptions): Promise<number> {
   if (o.token === undefined || !CONNECTION_TOKEN.test(o.token)) {
-    o.log(TEXTS.mcpNoToken);
+    // Which it is, never the value: unset or empty, a user session's, or of no token's form.
+    o.log(
+      o.token === undefined || o.token === ""
+        ? TEXTS.mcpNoToken
+        : SESSION_TOKEN.test(o.token)
+          ? TEXTS.mcpSessionToken
+          : TEXTS.mcpMalformedToken,
+    );
     return 6;
   }
   const token = o.token;
