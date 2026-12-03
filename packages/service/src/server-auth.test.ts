@@ -289,7 +289,7 @@ describe("authenticateServer", () => {
           authorization: `Bearer ${token}`,
           now: NOW,
           identity,
-          checkCredential: async () => "ok",
+          checkCredential: async () => ({}),
         }),
       ).toMatchObject({ tenant: tenant.id, principal: { kind: "user" } });
     },

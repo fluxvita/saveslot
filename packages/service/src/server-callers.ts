@@ -185,6 +185,7 @@ export function serverCallers(o: {
         principal: caller.principal,
         tenant: caller.tenant,
         ...(caller.source !== undefined ? { source: caller.source } : {}),
+        ...(caller.profile !== undefined ? { profile: caller.profile } : {}),
         use: async (fn) => {
           const lend = (retryOnLost: boolean) =>
             serving(() =>

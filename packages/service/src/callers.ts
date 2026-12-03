@@ -17,6 +17,7 @@ import type { Credentials } from "./credentials.ts";
 import { issueLocalConnection, revokeLocalConnection } from "./local-connections.ts";
 import { importingError, type LocalTenantGate } from "./local-import.ts";
 import type { LocalTenant } from "./local-tenant.ts";
+import type { ClientProfile } from "./oauth-profiles.ts";
 
 /** What the operations need of a tenant, in either mode: lent for one request. */
 export interface ServedTenant {
@@ -56,6 +57,11 @@ export interface ResolvedCaller {
   readonly release?: () => void;
   /** The server mode: how its credential came to be, for its call records. */
   readonly source?: CallerSource;
+  /**
+   * The server mode: its grant's client profile (05-surfaces §15 «客户端配置»), what the MCP surface
+   * serves it; none: the default one.
+   */
+  readonly profile?: ClientProfile;
 }
 
 /**

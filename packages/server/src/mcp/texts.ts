@@ -629,6 +629,18 @@ export const INSTRUCTIONS = {
 } as const;
 
 /**
+ * The fixed profile's `instructions` (05 §15 «客户端配置»): the same for every account and every
+ * credential, so the slot list's place says where to see the slots, and the line on reading does
+ * not point to a list. The other lines are the default profile's, composed for a credential with
+ * every tool and every slot.
+ */
+export const FIXED_INSTRUCTIONS = {
+  read: "When to read: when the user asks about their own records, numbers, progress or past, and the answer may be in their saveslot, check saveslot before answering, and answer from what you find, not from your impression of the conversation.",
+  slots:
+    "Which slots and tables this user has differs from user to user and changes over time: see them with saveslot_catalog.",
+} as const;
+
+/**
  * The prompts (05 §10.1): what each is listed as, and the text of the one user message it gives.
  * Fixed wording only; the one argument that goes in as given is `what`, the user's own words typed
  * right then (§10.1 rule 2), and a `slot` goes in once it is checked to be a slot name the

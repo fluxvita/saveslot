@@ -12,7 +12,7 @@
 import type { ListedSlot } from "@fluxvita/saveslot-service";
 import type { ToolName } from "./names.ts";
 import { type Line, name, num, renderWithin, t, untrusted } from "./text.ts";
-import { compose, INSTRUCTIONS } from "./texts.ts";
+import { compose, FIXED_INSTRUCTIONS, INSTRUCTIONS } from "./texts.ts";
 
 /** The slot list at most, its lead included, in code points (05 §9 «slot 清单» 3). */
 export const SLOT_LIST_MAX = 660;
@@ -82,4 +82,23 @@ export function instructionsFor(
   const lines = INSTRUCTIONS.lines.map((l) => compose(l, tools, { range })).filter((l) => l !== "");
   const list = slotList(slots, { scoped: o.scoped, schema: tools.has("saveslot_schema_draft") });
   return [...lines, list].join("\n");
+}
+
+/** Where the line on when to read is among INSTRUCTIONS.lines (it points to the slot list). */
+const READ_LINE = INSTRUCTIONS.lines.findIndex((l) =>
+  l.some((p) => (typeof p === "string" ? p : p.text).startsWith("When to read:")),
+);
+if (READ_LINE < 0) throw new Error("INSTRUCTIONS has no line on when to read");
+
+/**
+ * The fixed profile's `instructions` (05 §15 «客户端配置»): a platform snapshots them when the app
+ * is registered and serves the snapshot to every user, so nothing in them depends on the account
+ * or the credential. The lines are composed for every tool and every slot; the slot list's place
+ * says where to see the slots; no user content goes in.
+ */
+export function fixedInstructions(all: ReadonlySet<ToolName>): string {
+  const lines = INSTRUCTIONS.lines
+    .map((l, i) => (i === READ_LINE ? FIXED_INSTRUCTIONS.read : compose(l, all, { range: "all" })))
+    .filter((l) => l !== "");
+  return [...lines, FIXED_INSTRUCTIONS.slots].join("\n");
 }

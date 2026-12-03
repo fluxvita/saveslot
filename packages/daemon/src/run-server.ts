@@ -106,6 +106,7 @@ import {
   type PostgresBackendOptions,
 } from "@fluxvita/saveslot-store-postgres";
 import { identityRequest, readForm, sendIdentityResponse } from "./identity-http.ts";
+import { readClientProfiles } from "./server-client-profiles.ts";
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
@@ -376,7 +377,7 @@ export interface RunningServer {
 
 /**
  * Starts the server mode. Throws `ServerIdentityRefused` for the external login's settings,
- * `KnownAppsRefused` for the list of known apps,
+ * `KnownAppsRefused` for the list of known apps, `ClientProfilesRefused` for the client profiles,
  * `ControlUnreachable`, `ServerAlreadyRunning`, `ServerStartStopped` when `signal` ended its wait for
  * the lock, `ServerStartRefused` or `IdentityTablesRefused` for tables it cannot use,
  * `ServerConfigNotRecorded`, `HandleKeyFileError` for the key file; nothing is left open.
@@ -398,6 +399,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   // The external login's settings read before anything is opened.
   const external = await readIdentity(config);
   const knownApps = await readKnownApps(config);
+  const clientProfiles = await readClientProfiles(config);
   let db: ControlDatabase;
   try {
     db = await (o.openControl ?? ((at) => openControlDatabase(at.cell, at.database)))(
@@ -713,6 +715,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(config.dynamicRegistrationOff
         ? {}
         : { registration: { keys: cursors.derive(DCR_KEY_PURPOSE) } }),
+      ...(clientProfiles !== undefined ? { profiles: clientProfiles } : {}),
     };
     const externalOrigin = new URL(config.publicUrl).origin;
     const allowed: ReadonlySet<string> = new Set(config.allowedOrigins);

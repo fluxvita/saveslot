@@ -13,6 +13,7 @@ import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
+import type { ClientProfile } from "./oauth-profiles.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 
 /**
@@ -34,9 +35,11 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
 /**
  * The OAuth tables' format: `control_meta`'s `oauth_format`. 4 records where a grant, a code and a
  * device code came from: the web login (`login`) and its platform session (`login_sid`), so that a
- * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»).
+ * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»). 5
+ * records the client profile a connection's grant was issued with (`profile`; 05-surfaces §15
+ * «客户端配置»).
  */
-export const OAUTH_FORMAT = 4;
+export const OAUTH_FORMAT = 5;
 
 /** The oldest OAuth format this version upgrades. */
 export const OLDEST_OAUTH_FORMAT = 3;
@@ -55,6 +58,9 @@ const SOURCE_INDEXES = [
   "CREATE INDEX oauth_grants_login ON oauth_grants (login) WHERE voided_at IS NULL",
   "CREATE INDEX oauth_grants_login_sid ON oauth_grants (login_sid) WHERE voided_at IS NULL",
 ];
+/** What format 5 adds: a grant's client profile, none for the default one. */
+const PROFILE_COLUMN = "ALTER TABLE oauth_grants ADD COLUMN profile text";
+
 /** A user session grant not voided knows its source. */
 const SOURCE_CHECK = `ALTER TABLE oauth_grants ADD CONSTRAINT oauth_grants_session_source
   CHECK (kind <> 'session' OR voided_at IS NOT NULL OR login IS NOT NULL OR login_sid IS NOT NULL)`;
@@ -119,7 +125,7 @@ CREATE TABLE web_forms (
   bound_to text NOT NULL,
   expires_at text NOT NULL
 );
-${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK].join(";\n")};`;
+${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, PROFILE_COLUMN].join(";\n")};`;
 
 /**
  * The advisory lock taken while the OAuth tables are made or checked: two processes starting at
@@ -138,6 +144,8 @@ const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
  * one on refuses a newer format, and earlier ones refuse the control plane's format 3 that the
  * same upgrade brings. The credentials deleted are the control plane group's, deleted here under
  * this group's init lock, which holds because every process has stopped.
+ *
+ * 4 → 5: the grants' `profile` column, empty: every grant issued before it has the default profile.
  */
 export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -169,6 +177,7 @@ export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
       };
     },
   },
+  { from: 4, run: PROFILE_COLUMN },
 ];
 
 /** The OAuth tables as a group of the control database (02-architecture §8). */
@@ -271,6 +280,11 @@ export interface Grant {
    */
   readonly login?: string;
   readonly loginSid?: string;
+  /**
+   * A connection's client profile (05-surfaces §15 «客户端配置»), the one its client matched when it
+   * was issued, never changed; none: the default profile.
+   */
+  readonly profile?: ClientProfile;
 }
 
 /** A refresh token, by its hash. */
@@ -373,8 +387,8 @@ function deviceEntry(row: DeviceRow): DeviceEntry {
 async function insertGrant(tx: Tx, g: Grant): Promise<void> {
   await tx.query(
     `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
-         code_hash, login, login_sid)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         code_hash, login, login_sid, profile)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       g.id,
       g.kind,
@@ -386,6 +400,7 @@ async function insertGrant(tx: Tx, g: Grant): Promise<void> {
       g.codeHash ?? null,
       g.login ?? null,
       g.loginSid ?? null,
+      g.profile ?? null,
     ],
   );
 }
@@ -566,9 +581,10 @@ export class OAuthStore {
         id: string;
         login: string | null;
         login_sid: string | null;
+        profile: string | null;
       }>(
         `SELECT id, kind, principal, tenant, client_id, resource, created_at, voided_at, code_hash,
-             login, login_sid
+             login, login_sid, profile
            FROM oauth_grants WHERE ${column} = $1`,
         [value],
       ),
@@ -587,6 +603,7 @@ export class OAuthStore {
       ...(row.code_hash === null ? {} : { codeHash: row.code_hash }),
       ...(row.login === null ? {} : { login: row.login }),
       ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
+      ...(row.profile === null ? {} : { profile: row.profile as ClientProfile }),
     };
   }
 

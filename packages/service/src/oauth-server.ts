@@ -42,6 +42,7 @@ import {
   type OAuthClient,
 } from "./oauth-client.ts";
 import { type ClientFetchLimits, PROCESS_CLIENT_FETCHES } from "./oauth-client-limits.ts";
+import { type ClientProfiles, profileOfClient } from "./oauth-profiles.ts";
 import { DCR_PREFIX, dynamicClient, type RegistrationKeys } from "./oauth-registration.ts";
 import type { Grant, OAuthStore, RefreshEntry } from "./oauth-store.ts";
 import { issueServerConnection, revokeServerConnection } from "./server-connections.ts";
@@ -92,6 +93,11 @@ export interface OAuthDeps {
    * off, and then a dynamically registered client ID is never taken.
    */
   readonly registration?: RegistrationKeys;
+  /**
+   * The client profiles (05-surfaces §15 «客户端配置»): a connection's grant records the one its
+   * client matches when its code is redeemed. None given: every grant has the default profile.
+   */
+  readonly profiles?: ClientProfiles;
 }
 
 export const after = (now: string, seconds: number) =>
@@ -397,6 +403,7 @@ export async function redeemCode(
         }
         scopes = given;
       }
+      const profile = cli ? undefined : profileOfClient(deps.profiles, c.clientId);
       return {
         id,
         kind: cli ? "session" : "connection",
@@ -406,6 +413,7 @@ export async function redeemCode(
         clientId: c.clientId,
         resource: c.resource,
         createdAt: now,
+        ...(profile !== undefined ? { profile } : {}),
       };
     },
     (g) => (g.kind === "session" ? cliRefresh.entry : undefined),

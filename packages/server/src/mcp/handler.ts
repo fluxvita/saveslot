@@ -20,6 +20,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type CallEffect,
   type CallEnd,
+  type ClientProfile,
   ContractError,
   callRecord,
   contractError,
@@ -54,9 +55,10 @@ import {
 } from "../api.ts";
 import { HTTP_STATUS } from "../status.ts";
 import { BUDGET, budgetFor, plain } from "./budget.ts";
-import { instructionsFor } from "./instructions.ts";
+import { fixedInstructions, instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
 import { renderError, renderResult } from "./render.ts";
+import { subsetSchema } from "./schema-subset.ts";
 import { describe, mayCall, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 
 /** How long a `server/discover` result may be cached (05 §11; 08-open-questions). */
@@ -97,7 +99,12 @@ interface Caller {
   readonly closing: { hit: boolean };
   /** Writes a tool call's record, in the server mode; absent: none (the local mode). */
   readonly record?: (tool: Tool, started: number, end: CallEnd) => void;
+  /** Its grant's client profile (05 §15 «客户端配置»); none: the default one. */
+  readonly profile?: ClientProfile;
 }
+
+/** Every tool: what the fixed profile's instructions are composed for. */
+const ALL_TOOLS: ReadonlySet<ToolName> = new Set(TOOLS.map((t) => t.name));
 
 /** The methods whose results carry `instructions` (05 §11). */
 const HANDSHAKES: ReadonlySet<unknown> = new Set(["initialize", "server/discover"]);
@@ -153,9 +160,14 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
   // The slots it sees, by name and table count: read outside any operation, so no read is
   // recorded (05 §9 «slot 清单» 7, §10.1 rule 1).
   const slots = () => slotList(tenant, principal.visibility);
-  const instructions = caller.handshake
-    ? instructionsFor(names, await slots(), { scoped })
-    : undefined;
+  // The fixed profile (05 §15 «客户端配置»): the same instructions for every account and credential,
+  // and the input schemas in the subset function-calling APIs take.
+  const fixed = caller.profile === "fixed";
+  const instructions = !caller.handshake
+    ? undefined
+    : fixed
+      ? fixedInstructions(ALL_TOOLS)
+      : instructionsFor(names, await slots(), { scoped });
   const server = new Server(
     { name: "saveslot", version },
     {
@@ -179,7 +191,12 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
     }),
   );
   server.setRequestHandler("tools/list", async () => ({
-    tools: listed.map((t) => describe(t, names)),
+    tools: listed.map((t) => {
+      const d = describe(t, names);
+      if (!fixed) return d;
+      // Still an object schema of JSON values: the subset only drops and renames keywords.
+      return { ...d, inputSchema: subsetSchema(d.inputSchema) as typeof d.inputSchema };
+    }),
   }));
   server.setRequestHandler("tools/call", async (request) => {
     const tool = listed.find((t) => t.name === request.params.name);
@@ -505,6 +522,7 @@ export function handleMcp(
                   lost,
                   closing,
                   ...(record !== undefined ? { record } : {}),
+                  ...(resolved.profile !== undefined ? { profile: resolved.profile } : {}),
                 } satisfies Caller,
               },
             },

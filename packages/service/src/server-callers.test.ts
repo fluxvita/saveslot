@@ -23,7 +23,7 @@ const principal: Principal = {
 };
 const control = {} as ControlPlane;
 const identity: AccountStates = { userState: async () => "active" };
-const checkCredential: CheckCredential = async () => "ok";
+const checkCredential: CheckCredential = async () => ({});
 
 /** A pool that lends a stand-in tenant and counts the uses in progress. */
 function pool() {

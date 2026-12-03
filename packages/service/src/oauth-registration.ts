@@ -275,6 +275,15 @@ function carried(clientId: string): Carried | undefined {
 }
 
 /**
+ * The redirect URIs a dynamically registered client ID carries, its signature not checked: for a
+ * client ID the authorization server already took (a code was issued to it). Undefined when it is
+ * not of the form.
+ */
+export function registeredRedirectUris(clientId: string): readonly string[] | undefined {
+  return carried(clientId)?.redirectUris;
+}
+
+/**
  * The client of a dynamically registered client ID: one this server signed with a key it still
  * holds, however long ago; or, signed with a key it no longer holds, one with a grant still in use
  * (`granted`, asked only then). An ID that names a key still held but whose signature does not match

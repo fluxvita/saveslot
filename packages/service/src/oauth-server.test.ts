@@ -20,6 +20,7 @@ import {
   type ClientFetchBounds,
   ClientFetchLimits,
 } from "./oauth-client-limits.ts";
+import { parseClientProfiles } from "./oauth-profiles.ts";
 import {
   ACCESS_TOKEN_SECONDS,
   consentScopes,
@@ -301,7 +302,7 @@ describe("tables", () => {
   it.each([1, 2])(
     "a database of an earlier format (%i: before refresh tokens, before device codes): refused, not upgraded",
     async (earlier) => {
-      expect(OAUTH_FORMAT).toBe(4);
+      expect(OAUTH_FORMAT).toBe(5);
       await control.write((tx) =>
         tx.query("UPDATE control_meta SET value = $1 WHERE key = 'oauth_format'", [
           String(earlier),
@@ -1132,6 +1133,40 @@ describe("form tokens", () => {
   );
 });
 
+describe("client profiles (05-surfaces §15)", () => {
+  it(
+    "a connection's grant keeps the profile its client matched when it was issued",
+    async () => {
+      const profiles = parseClientProfiles(
+        JSON.stringify([
+          { profile: "fixed", client_id_prefixes: ["https://client.example/oauth/"] },
+        ]),
+      );
+      const profileOf = async (d: OAuthDeps) => {
+        const r = await redeemCode(d, form(await code()), NOW);
+        const cred = await cp().credential(tokenHash(r.access_token));
+        return checkAudience(store(), EXT)(cred as NonNullable<typeof cred>);
+      };
+      // Matched: the grant records it, and its credentials give it.
+      expect(await profileOf({ ...deps(), profiles })).toEqual({ profile: "fixed" });
+      // Issued before the setting named its client: the default, and so it stays.
+      const before = await redeemCode(deps(), form(await code()), NOW);
+      const cred = await cp().credential(tokenHash(before.access_token));
+      const c = cred as NonNullable<typeof cred>;
+      expect(await checkAudience(store(), EXT)(c)).toEqual({});
+      expect((await store().grant(c.grant as string))?.profile).toBeUndefined();
+      // A setting that names other clients only: the default.
+      const other = parseClientProfiles(
+        JSON.stringify([
+          { profile: "fixed", client_id_prefixes: ["https://client.example/other/"] },
+        ]),
+      );
+      expect(await profileOf({ ...deps(), profiles: other })).toEqual({});
+    },
+    T,
+  );
+});
+
 describe("audience (RFC 8707)", () => {
   it(
     "a credential of a grant is good only at the address its grant was issued for",
@@ -1140,7 +1175,7 @@ describe("audience (RFC 8707)", () => {
       const cred = await cp().credential(tokenHash(r.access_token));
       expect(cred).toBeDefined();
       const c = cred as NonNullable<typeof cred>;
-      expect(await checkAudience(store(), EXT)(c)).toBe("ok");
+      expect(await checkAudience(store(), EXT)(c)).toEqual({});
       expect(await checkAudience(store(), "https://moved.example")(c)).toBe("invalid");
       expect(await checkAudience(store(), `${EXT}/mcp`)(c)).toBe("invalid");
     },
@@ -1154,7 +1189,7 @@ describe("audience (RFC 8707)", () => {
       const c = (await cp().credential(tokenHash(r.access_token))) as NonNullable<
         Awaited<ReturnType<ServerControlPlane["credential"]>>
       >;
-      expect(await checkAudience(store(), EXT)(c)).toBe("ok");
+      expect(await checkAudience(store(), EXT)(c)).toEqual({});
       // The credential as it was read before the void: a race on PostgreSQL could leave such a row.
       await store().voidGrant(c.grant as string, later(1));
       expect(await checkAudience(store(), EXT)(c)).toBe("invalid");
@@ -1173,7 +1208,7 @@ describe("audience (RFC 8707)", () => {
       expect(
         await checkAudience(store(), EXT)({ ...base, hash: "a".repeat(64), grant: "gone" }),
       ).toBe("invalid");
-      expect(await checkAudience(store(), EXT)({ ...base, hash: "b".repeat(64) })).toBe("ok");
+      expect(await checkAudience(store(), EXT)({ ...base, hash: "b".repeat(64) })).toEqual({});
     },
     T,
   );
@@ -1626,7 +1661,7 @@ describe.runIf(TEST_BACKEND === "postgres")(
 
 // The upgrade from format 3 (02-architecture §8 «控制面库的升级»): every user session grant voided
 // with its tokens, a connection's kept, the codes in flight cleared, all counted.
-describe("the OAuth tables upgraded from format 3", () => {
+describe("the OAuth tables upgraded from format 3, then 4", () => {
   it(
     "voids the user session grants and their tokens, keeps a connection's, clears the codes; counted",
     async () => {
@@ -1637,11 +1672,11 @@ describe("the OAuth tables upgraded from format 3", () => {
       try {
         await initControlPlane(db);
         await initOAuthTables(db);
-        // As format 3 left them: no source columns, indexes or constraint.
+        // As format 3 left them: no source columns, indexes or constraint, and no profile column.
         await db.write((tx) =>
           tx.exec(`ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
             DROP INDEX oauth_grants_login; DROP INDEX oauth_grants_login_sid;
-            ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid;
+            ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid, DROP COLUMN profile;
             ALTER TABLE oauth_codes DROP COLUMN login_sid;
             ALTER TABLE oauth_device_codes DROP COLUMN login_sid;
             UPDATE control_meta SET value = '3' WHERE key = 'oauth_format';
@@ -1684,9 +1719,15 @@ describe("the OAuth tables upgraded from format 3", () => {
         });
         const rows = async (sql: string) =>
           (await db.read((tx) => tx.query<Record<string, unknown>>(sql))).rows;
-        expect(await rows("SELECT id, voided_at FROM oauth_grants ORDER BY id")).toEqual([
-          { id: "g-cli", voided_at: later(120) },
-          { id: "g-conn", voided_at: null },
+        // 4 → 5: the profile column, empty: the grants kept have the default profile.
+        expect(told).toContainEqual({
+          event: "control_upgrade_step",
+          tables: "oauth",
+          step: "4->5",
+        });
+        expect(await rows("SELECT id, voided_at, profile FROM oauth_grants ORDER BY id")).toEqual([
+          { id: "g-cli", voided_at: later(120), profile: null },
+          { id: "g-conn", voided_at: null, profile: null },
         ]);
         expect(await rows("SELECT hash FROM oauth_refresh_tokens")).toEqual([{ hash: "r-conn" }]);
         expect(await rows("SELECT hash FROM credentials")).toEqual([{ hash: "a-conn" }]);

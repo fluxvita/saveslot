@@ -9,14 +9,15 @@ import type { CheckCredential } from "./server-auth.ts";
 
 /**
  * The audience check of the server mode: a credential of a grant is `invalid` when the grant is
- * gone or voided, or was issued for another address than `external`.
+ * gone or voided, or was issued for another address than `external`. A good one gives its grant's
+ * client profile (05-surfaces §15 «客户端配置»), read with it.
  */
 export function checkAudience(oauth: OAuthStore, external: string): CheckCredential {
   return async (credential) => {
-    if (credential.grant === undefined) return "ok";
+    if (credential.grant === undefined) return {};
     const grant = await oauth.grant(credential.grant);
-    return grant !== undefined && grant.voidedAt === undefined && grant.resource === external
-      ? "ok"
-      : "invalid";
+    if (grant === undefined || grant.voidedAt !== undefined || grant.resource !== external)
+      return "invalid";
+    return grant.profile !== undefined ? { profile: grant.profile } : {};
   };
 }

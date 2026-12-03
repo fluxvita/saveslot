@@ -17,15 +17,19 @@ import { type CallerSource, connectionSource, SESSION_SOURCE } from "./caller-so
 import { LostConnectionOf, lostConnectionOf } from "./contract-error.ts";
 import type { ControlPlane, CredentialEntry, TenantEntry, TenantId } from "./control-plane.ts";
 import type { IdentityProvider } from "./identity.ts";
+import type { ClientProfile } from "./oauth-profiles.ts";
 import { isInstant } from "./server-control-plane.ts";
 import type { TenantPool } from "./tenant-pool.ts";
 import { bearerToken, tokenHash } from "./tokens.ts";
 
 /**
  * A further check of a credential found and not expired, before its tenant is opened: an OAuth
- * access token's audience (RFC 8707), for one. `invalid` refuses the request as `invalid`.
+ * access token's audience (RFC 8707), for one. `invalid` refuses the request as `invalid`; a
+ * credential let through may come with its grant's client profile.
  */
-export type CheckCredential = (c: CredentialEntry) => Promise<"ok" | "invalid">;
+export type CheckCredential = (
+  c: CredentialEntry,
+) => Promise<"invalid" | { readonly profile?: ClientProfile }>;
 
 /** A request's caller: its tenant, and the principal it acts as with what it may do and see. */
 export interface Caller {
@@ -43,6 +47,8 @@ export interface Caller {
   readonly entry?: TenantEntry;
   /** How its credential came to be, for its call records. */
   readonly source?: CallerSource;
+  /** Its grant's client profile (05-surfaces §15 «客户端配置»); none: the default one. */
+  readonly profile?: ClientProfile;
 }
 
 /**
@@ -80,9 +86,8 @@ export async function authenticateServer(o: {
   if (entry.expiresAt !== undefined && entry.expiresAt <= o.now) {
     return { code: "unauthenticated", reason: "expired" };
   }
-  if (o.checkCredential !== undefined && (await o.checkCredential(entry)) !== "ok") {
-    return { code: "unauthenticated", reason: "invalid" };
-  }
+  const checked = o.checkCredential === undefined ? {} : await o.checkCredential(entry);
+  if (checked === "invalid") return { code: "unauthenticated", reason: "invalid" };
   const tenant = await o.control.tenant(entry.tenant);
   const state = tenant === undefined ? "unknown" : await o.identity.userState(tenant.owner);
   if (state === "disabled") return { code: "unauthenticated", reason: "account_disabled" };
@@ -115,6 +120,10 @@ export async function authenticateServer(o: {
         principal,
         release,
         source,
+        // Only a connection's: a user session is served the default profile.
+        ...(checked.profile !== undefined && principal.kind === "connection"
+          ? { profile: checked.profile }
+          : {}),
         // The row as read before the use: given on only when it named no import's holder. One
         // that did was finished in that use (its mark cleared), and the operation's use reads the
         // row afresh rather than finish it a second time.
