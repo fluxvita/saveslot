@@ -68,13 +68,15 @@ export function anchorFileText(a: {
   readonly restoreCount?: number;
   readonly restoreInProgress?: string;
   readonly importInProgress?: string;
+  /** The registry's entries, as `DeletionEntry` has them; none when not given. */
+  readonly deletions?: readonly Record<string, unknown>[];
 }): string {
   return `${JSON.stringify({
     format: 1,
     generation: 1,
     tenants: {
       [TEST_TENANT]: {
-        deletions: [],
+        deletions: a.deletions ?? [],
         highWater: a.highWater,
         restoreCount: a.restoreCount ?? 0,
         ...(a.restoreInProgress !== undefined ? { restoreInProgress: a.restoreInProgress } : {}),

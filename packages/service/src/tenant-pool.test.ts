@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendImportEvent,
+  confirmDeletion,
   createOpsContext,
   createTenant,
   importIntoStaging,
+  previewDeletion,
   type ReadEntry,
   readBufferOf,
   readTail,
@@ -1317,6 +1319,156 @@ describe("TenantPool: at most maxOpen tenants open", () => {
       expect(full).toContain(`${a.id} database`);
       await p.use(b.id, async () => {});
       expect([...k.live]).toEqual([db(b)]);
+      await p.closeAll();
+    },
+    T,
+  );
+});
+
+describe("TenantPool: opening reconciles the deletion registry with the log", () => {
+  it(
+    "an entry left at intent in the control plane, the deletion confirmed in the log: pending",
+    async () => {
+      const u = owner();
+      const e = await tenantOf(u);
+      const p = pool();
+      const ctx = () =>
+        createOpsContext({
+          tenant: e.id,
+          actor: u,
+          trigger: null,
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: NOW,
+          confirmation: null,
+        });
+      await p.use(e.id, async (t) => {
+        await schemaDraft(t.store, ctx(), {
+          document: {
+            slot: "home",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "lunches",
+                kind: "base",
+                description: "one row per lunch",
+                time: { type: "none" },
+                fields: [
+                  { name: "amount", type: "text", required: true, description: "what it cost" },
+                ],
+              },
+            ],
+          },
+        });
+        await write(t.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "lunch was 45" }],
+          ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+        });
+        const source = await t.store.read(
+          async (tx) =>
+            (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+              ?.source_id as string,
+        );
+        const { binding } = await previewDeletion(t.store, { sources: [source] });
+        await confirmDeletion(t.store, t.anchor, ctx(), { binding, handle: "dc_test" });
+      });
+      await p.closeAll();
+      const [entry] = (await cp.anchors.read(e.id)).deletions;
+      if (entry === undefined) throw new Error("the confirmation registered nothing");
+      // As a crash after the tenant's transaction and before the registry's update leaves it.
+      await cp.anchors.putDeletion(e.id, { ...entry, state: "intent" });
+      const again = pool();
+      await again.use(e.id, async () => {});
+      expect((await cp.anchors.read(e.id)).deletions).toEqual([{ ...entry, state: "pending" }]);
+      await again.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "reconciling failing of itself: reported, and the tenant serves; the next opening corrects it",
+    async () => {
+      const e = await tenantOf(owner());
+      // A deletion the log has, the registry lacks: the correction (add) fails here.
+      await cp.anchors.putDeletion(e.id, {
+        deletion: `pi_${"X".repeat(16)}` as never,
+        kind: "privacy",
+        state: "intent",
+        dueAt: NOW as never,
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      });
+      const failing = new Proxy(cp, {
+        get: (target, key) => {
+          if (key !== "anchors") {
+            const v = Reflect.get(target, key, target);
+            return typeof v === "function" ? v.bind(target) : v;
+          }
+          return new Proxy(target.anchors, {
+            get: (a, k) =>
+              k === "removeDeletion"
+                ? async () => {
+                    throw Object.assign(new Error("the anchor store is down"), {
+                      code: "anchor_down",
+                    });
+                  }
+                : (() => {
+                    const v = Reflect.get(a, k, a);
+                    return typeof v === "function" ? v.bind(a) : v;
+                  })(),
+          });
+        },
+      }) as typeof cp;
+      const told: string[] = [];
+      const p = pool(60_000, {
+        control: failing,
+        onRegistryDeferred: (tenant, err) =>
+          told.push(`${tenant} ${(err as { code?: string }).code}`),
+      });
+      // An intent entry with no deletion in the log is removed: here the removal fails.
+      const tail = await p.use(e.id, (t) => t.store.read((tx) => readTail(tx)));
+      expect(tail?.seq).toEqual(expect.any(Number));
+      expect(told).toEqual([`${e.id} anchor_down`]);
+      expect((await cp.anchors.read(e.id)).deletions).toHaveLength(1);
+      await p.closeAll();
+      const again = pool();
+      await again.use(e.id, async () => {});
+      expect((await cp.anchors.read(e.id)).deletions).toEqual([]);
+      await again.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "an entry the log cannot have reached: the tenant does not serve, the deletion and both states named",
+    async () => {
+      const e = await tenantOf(owner());
+      const lost = `pi_${"Y".repeat(16)}` as never;
+      await cp.anchors.putDeletion(e.id, {
+        deletion: lost,
+        kind: "privacy",
+        state: "pending",
+        dueAt: NOW as never,
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      });
+      const p = pool();
+      const err = await p
+        .use(e.id, async () => {})
+        .then(
+          () => undefined,
+          (x: unknown) => x as { code?: string; message?: string },
+        );
+      expect(err?.code).toBe("log_behind_deletion_registry");
+      expect(err?.message).toContain(`${lost} (registry pending, log none)`);
+      // Nothing corrected: the entry is as it was.
+      expect((await cp.anchors.read(e.id)).deletions.map((d) => d.state)).toEqual(["pending"]);
       await p.closeAll();
     },
     T,

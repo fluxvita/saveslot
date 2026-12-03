@@ -7,8 +7,10 @@
 //    tenant does not serve until then; it is opened again after;
 // 2. a restore in progress (the anchor's restore marker): the restore flow re-enters;
 // 3. the log's end below the anchor's high water: the log went back, a restore is needed;
-// 4. reconciling deletion entries with the log, 5. running tasks that fell due: later, with the
-//    deletion flows; the caller keeps their place.
+// 4. reconciling deletion entries with the log: the host calls `reconcileDeletionRegistry` once
+//    the tenant would serve; a registry the log cannot have reached stops it
+//    (`log_behind_deletion_registry`). 5. running tasks that fell due: later, with the deletion
+//    flows; the caller keeps its place.
 //
 // The decision is pure: the caller reads the anchor and the log's end and passes them in. The
 // restore and catch-up flows are not compiled yet: cases 2 and 3 stop as not implemented, naming
@@ -38,7 +40,12 @@ export interface OpenTenantFacts {
 }
 
 /** Why a tenant cannot serve yet: the flow it needs is not compiled in this version. */
-export type OpenTenantStop = "import_in_progress" | "restore_in_progress" | "log_behind_high_water";
+export type OpenTenantStop =
+  | "import_in_progress"
+  | "restore_in_progress"
+  | "log_behind_high_water"
+  /** The deletion registry has what the log cannot have reached (`reconcileDeletionRegistry`). */
+  | "log_behind_deletion_registry";
 
 export type OpenTenantDecision =
   | { readonly kind: "serve" }
