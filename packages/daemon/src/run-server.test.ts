@@ -600,7 +600,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -609,15 +609,16 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { tables: "control", from: "1", to: "3" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "4" }],
         ["control_upgrade_step", { tables: "control", step: "1->2" }],
         ["control_upgrade_step", { tables: "control", step: "2->3" }],
-        ["control_upgraded", { tables: "control", from: "1", to: "3" }],
+        ["control_upgrade_step", { tables: "control", step: "3->4" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "4" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
       );
-      expect(f.rows[0]?.value).toBe("3");
+      expect(f.rows[0]?.value).toBe("4");
     },
     T,
   );
@@ -3255,6 +3256,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) =>
+          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
+        );
+        await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
         const readFormat = async () =>
@@ -3406,6 +3410,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) =>
+          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
+        );
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );

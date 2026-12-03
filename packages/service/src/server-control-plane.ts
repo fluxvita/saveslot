@@ -60,9 +60,14 @@ export interface ControlDb {
 /**
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
  * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
- * `credentials` by the authorization a credential came from (voiding one deletes them by it).
+ * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
+ * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»).
  */
-export const CONTROL_FORMAT = 3;
+export const CONTROL_FORMAT = 4;
+
+/** The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade. */
+const SERVER_GENERATION_ROW =
+  "INSERT INTO control_meta (key, value) VALUES ('server_generation', '0')";
 
 /** The index format 3 adds: the same statement where the tables are made and where they upgrade. */
 const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (grant_id)";
@@ -79,6 +84,7 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
   { from: 2, run: CREDENTIALS_GRANT_INDEX },
+  { from: 3, run: SERVER_GENERATION_ROW },
 ];
 
 const DDL = `
@@ -245,6 +251,7 @@ export async function initControlPlane(
         throw refusalOf(t, { state: "unknown" }) as TableFormatError;
       }
       await tx.exec(DDL);
+      await tx.query(SERVER_GENERATION_ROW);
       await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
         t.key,
         String(t.current),
@@ -255,6 +262,37 @@ export async function initControlPlane(
     if (refused !== undefined) throw refused;
   });
   return ServerControlPlane.over(db);
+}
+
+/**
+ * Raises the server generation by one and gives its new value (02-architecture §7 «控制面库断开»):
+ * done by every holder that takes the "server is running" lock alone, once it has it (a starting
+ * server, `server restore`, `server init` upgrading). A server whose control database's connection
+ * broke serves on, once connected again, only while the generation is the one it kept: else
+ * someone held the lock alone meanwhile, and may have changed what this server rests on.
+ */
+export async function raiseServerGeneration(db: ControlDb): Promise<bigint> {
+  return db.write(async (tx) => {
+    const r = await tx.query<{ value: string }>(
+      `UPDATE control_meta SET value = ((value)::bigint + 1)::text
+         WHERE key = 'server_generation' RETURNING value`,
+    );
+    const v = r.rows[0]?.value;
+    if (v === undefined) throw new Error("the control database has no server generation");
+    return BigInt(v);
+  });
+}
+
+/** The server generation as recorded (a control database of format 4 or later has one). */
+export async function serverGeneration(db: ControlDb): Promise<bigint> {
+  return db.read(async (tx) => {
+    const r = await tx.query<{ value: string }>(
+      "SELECT value FROM control_meta WHERE key = 'server_generation'",
+    );
+    const v = r.rows[0]?.value;
+    if (v === undefined) throw new Error("the control database has no server generation");
+    return BigInt(v);
+  });
 }
 
 /**
