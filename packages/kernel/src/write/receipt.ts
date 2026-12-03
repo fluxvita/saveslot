@@ -1374,30 +1374,25 @@ export async function externalKeyOf(
     const first = since.rows[0]?.v;
     if (first === null || first === undefined || Number(first) > asOf) return undefined;
   }
-  const r = await tx.query<{ key_values: string }>(
-    "SELECT key_values FROM external_keys WHERE table_id = $1 AND holder_row = $2",
+  // The entry the row holds, or the one it yielded (04-write-and-read «持有者怎么定»), in one read.
+  const r = await tx.query<{ key_values: string; holder_row: string }>(
+    "SELECT key_values, holder_row FROM external_keys WHERE table_id = $1 AND (holder_row = $2 OR yielded_row = $2)",
     [table.id, row],
   );
-  let held = r.rows[0];
-  // A row that yielded its key (04-write-and-read «持有者怎么定») held it before the operation that
-  // gave it to the row holding it now: that row's first key cell opened there. A receipt of the
-  // yielding row's earlier operation, replayed, names the key as the first one did (04-contract
-  // §14); from that operation on it holds none.
-  if (held === undefined && asOf !== undefined) {
-    const y = await tx.query<{ key_values: string; holder_row: string }>(
-      "SELECT key_values, holder_row FROM external_keys WHERE table_id = $1 AND yielded_row = $2",
-      [table.id, row],
+  let held: { key_values: string } | undefined = r.rows.find((e) => e.holder_row === row);
+  // A row that yielded its key held it before the operation that gave it to the row holding it
+  // now: that row's first key cell opened there. A receipt of the yielding row's earlier operation,
+  // replayed, names the key as the first one did (04-contract §14); from that operation on it holds
+  // none.
+  const e = held === undefined && asOf !== undefined ? r.rows[0] : undefined;
+  if (e !== undefined) {
+    const moved = await tx.query<{ v: unknown }>(
+      `SELECT min(rec_from) AS v FROM "${table.physical.table}__ver"
+       WHERE row_id = $1 AND field_id = $2 AND "f_${ids[0]}" IS NOT NULL`,
+      [e.holder_row, ids[0]],
     );
-    const e = y.rows[0];
-    if (e !== undefined) {
-      const moved = await tx.query<{ v: unknown }>(
-        `SELECT min(rec_from) AS v FROM "${table.physical.table}__ver"
-         WHERE row_id = $1 AND field_id = $2 AND "f_${ids[0]}" IS NOT NULL`,
-        [e.holder_row, ids[0]],
-      );
-      const at = moved.rows[0]?.v;
-      if (at !== null && at !== undefined && asOf < Number(at)) held = e;
-    }
+    const at = moved.rows[0]?.v;
+    if (at !== null && at !== undefined && asOf !== undefined && asOf < Number(at)) held = e;
   }
   if (held === undefined) return undefined;
   const values = JSON.parse(held.key_values) as FieldValue[];
