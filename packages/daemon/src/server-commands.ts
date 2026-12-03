@@ -341,6 +341,10 @@ async function initWith(
     // (02-architecture §8; 06-cli §4.1 `server init`). Every group made is upgraded, then the
     // groups not made yet are made, of this version's format.
     const alone = await takeServerLock(db);
+    // Had alone: the server generation raised first (02-architecture §7 «控制面库断开»), before any
+    // group is upgraded or made, so that a server whose connection broke meanwhile gives up even
+    // if this init fails after changing something.
+    if (alone) await raiseServerGeneration(db);
     const formats = tableFormats(io.tableFormats);
     // Each group upgraded, with its steps' counts (what each voided, deleted), said on the
     // terminal as the steps' log lines have them: `server init` is the way a large database is
@@ -363,8 +367,6 @@ async function initWith(
       await initControlPlane(db, { format: formats.control });
       await initOAuthTables(db, { format: formats.oauth });
       await initIdentityTables(db, external, formats);
-      // Had alone: the server generation is raised (02-architecture §7 «控制面库断开»).
-      if (alone) await raiseServerGeneration(db);
     } catch (e) {
       if (e instanceof TableFormatError) {
         if (e.code.endsWith("_format_old")) {

@@ -261,18 +261,37 @@ describe("saveslot server init: a control database of an older format (06-cli §
 });
 
 // The server generation (02-architecture §7 «控制面库断开»): raised by server init each time it gets
-// the "server is running" lock alone; not while a server holds it.
+// the "server is running" lock alone, first, before any group is upgraded or made; not while a
+// server holds it. A new database, with no control tables yet, has none to raise.
 describe("saveslot server init: the server generation", () => {
   it(
-    "is raised by one each time init gets the lock alone",
+    "is raised by one each time init gets the lock alone; a new database's first init makes it at 0",
     async () => {
       const db = await controlDb();
       const keyFile = join(keyDir(), "handle-key");
       const io = { env: env(keyFile), openControl: db.open };
       expect((await server(["init"], io)).code).toBe(0);
+      expect(await serverGeneration(db.store)).toBe(0n);
+      expect((await server(["init"], io)).code).toBe(0);
       expect(await serverGeneration(db.store)).toBe(1n);
       expect((await server(["init"], io)).code).toBe(0);
       expect(await serverGeneration(db.store)).toBe(2n);
+    },
+    T,
+  );
+
+  it(
+    "is raised by an init that then refuses a group of a format it does not know (5)",
+    async () => {
+      const db = await controlDb();
+      const keyFile = join(keyDir(), "handle-key");
+      const io = { env: env(keyFile), openControl: db.open };
+      expect((await server(["init"], io)).code).toBe(0);
+      await db.store.write((tx) =>
+        tx.query("UPDATE control_meta SET value = '9' WHERE key = 'accounts_format'"),
+      );
+      expect((await server(["init"], io)).code).toBe(5);
+      expect(await serverGeneration(db.store)).toBe(1n);
     },
     T,
   );

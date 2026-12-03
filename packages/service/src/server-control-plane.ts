@@ -65,9 +65,13 @@ export interface ControlDb {
  */
 export const CONTROL_FORMAT = 4;
 
-/** The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade. */
+/**
+ * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
+ * A holder of the lock alone raises the generation before upgrading (`raiseServerGeneration`), so
+ * the row may be there already, raised: kept.
+ */
 const SERVER_GENERATION_ROW =
-  "INSERT INTO control_meta (key, value) VALUES ('server_generation', '0')";
+  "INSERT INTO control_meta (key, value) VALUES ('server_generation', '0') ON CONFLICT (key) DO NOTHING";
 
 /** The index format 3 adds: the same statement where the tables are made and where they upgrade. */
 const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (grant_id)";
@@ -266,19 +270,28 @@ export async function initControlPlane(
 
 /**
  * Raises the server generation by one and gives its new value (02-architecture §7 «控制面库断开»):
- * done by every holder that takes the "server is running" lock alone, once it has it (a starting
- * server, `server restore`, `server init` upgrading). A server whose control database's connection
- * broke serves on, once connected again, only while the generation is the one it kept: else
- * someone held the lock alone meanwhile, and may have changed what this server rests on.
+ * done by every holder that takes the "server is running" lock alone, as soon as it has it, before
+ * it upgrades or records anything (a starting server, `server restore`, `server init`). A server
+ * whose control database's connection broke serves on, once connected again, only while the
+ * generation is the one it kept: else someone held the lock alone meanwhile, and may have changed
+ * what this server rests on, even if that holder failed after the change. Raised first, a format
+ * the generation's row is not in yet (before 4) gets it, at 1; a database with no control tables
+ * yet (`server init` on a new one), on which no server can have been running, is left as it is:
+ * undefined.
  */
-export async function raiseServerGeneration(db: ControlDb): Promise<bigint> {
+export async function raiseServerGeneration(db: ControlDb): Promise<bigint | undefined> {
   return db.write(async (tx) => {
+    const made = await tx.query<{ made: boolean }>(
+      "SELECT to_regclass('control_meta') IS NOT NULL AS made",
+    );
+    if (made.rows[0]?.made !== true) return undefined;
     const r = await tx.query<{ value: string }>(
-      `UPDATE control_meta SET value = ((value)::bigint + 1)::text
-         WHERE key = 'server_generation' RETURNING value`,
+      `INSERT INTO control_meta (key, value) VALUES ('server_generation', '1')
+         ON CONFLICT (key) DO UPDATE SET value = ((control_meta.value)::bigint + 1)::text
+         RETURNING value`,
     );
     const v = r.rows[0]?.value;
-    if (v === undefined) throw new Error("the control database has no server generation");
+    if (v === undefined) throw new Error("the control database gave no server generation");
     return BigInt(v);
   });
 }

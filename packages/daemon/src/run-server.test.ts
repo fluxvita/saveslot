@@ -4446,6 +4446,48 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
     },
     T,
   );
+
+  it(
+    "raised before anything is upgraded: a start alone that upgrades the tables, then fails, has raised it",
+    async () => {
+      const name = pg.name();
+      const db = await openControlDatabase(pg.cell, name, { create: true });
+      await initControlPlane(db);
+      await initOAuthTables(db);
+      await initLocalAccounts(db);
+      // Back to format 3, which has no generation yet: the start upgrades it to 4.
+      await db.write(async (tx) => {
+        await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
+        await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
+      });
+      // No handle key file: the start fails after the upgrade.
+      const cfg = config();
+      await expect(
+        runServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => db,
+          backend: tenants().backend,
+        }),
+      ).rejects.toThrow();
+      const after = await openControlDatabase(pg.cell, name);
+      try {
+        const format = await after.read((tx) =>
+          tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
+        );
+        expect({
+          format: format.rows[0]?.value,
+          generation: await serverGeneration(after),
+        }).toEqual({
+          format: "4",
+          generation: 1n,
+        });
+      } finally {
+        await after.close();
+      }
+    },
+    T,
+  );
 });
 
 // A break of the control database's connection (02-architecture §7 «控制面库断开»): the server cuts
@@ -4468,7 +4510,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       const c = await controlDb();
       const cfg = config();
       await CursorKeys.createFile(cfg.handleKeyFile);
-      const gate = { mode: "pass" as "pass" | "fail" | "hang", opened: 0 };
+      const gate = { mode: "pass" as "pass" | "fail" | "hang" | "hang_keepalive", opened: 0 };
       const warned: [string, Readonly<Record<string, string>>][] = [];
       const t = tenants();
       const severed: string[] = [];
@@ -4532,7 +4574,34 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           gate.opened++;
           if (gate.opened > 1 && gate.mode === "fail") throw new Error("not reachable now");
           if (gate.opened > 1 && gate.mode === "hang") return new Promise<never>(() => {});
-          return await secondConnection(c.dir);
+          const conn = await secondConnection(c.dir);
+          if (gate.opened === 1 || gate.mode !== "hang_keepalive") return conn;
+          // Opened, the lock and the generation read; its keepalive settings never answered.
+          return new Proxy(conn, {
+            get(target, k) {
+              if (k === "write") {
+                return <R>(fn: Parameters<typeof target.write<R>>[0]) =>
+                  target.write((tx) =>
+                    fn(
+                      new Proxy(tx, {
+                        get(t, q) {
+                          if (q === "query") {
+                            return (sql: string, ...rest: unknown[]) =>
+                              sql.startsWith("SET tcp_keepalives")
+                                ? new Promise<never>(() => {})
+                                : (t.query as (...a: unknown[]) => unknown)(sql, ...rest);
+                          }
+                          const v = Reflect.get(t, q);
+                          return typeof v === "function" ? v.bind(t) : v;
+                        },
+                      }),
+                    ),
+                  );
+              }
+              const v = Reflect.get(target, k);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
+          });
         },
         backend,
         now: () => NOW,
@@ -4824,11 +4893,34 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           await b.s.failed;
           expect(performance.now() - at).toBeLessThan(10_000);
           expect(b.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+          // The try given up does not keep its shared hold while its read still hangs: a restore
+          // gets the lock alone, the read's table still locked.
+          const alone = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(alone.rows[0]?.got).toBe(true);
+          await b.other.write((tx) =>
+            tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
+          );
         } finally {
           release();
           await holding;
           await holder.close();
           await b.close();
+        }
+        // Opened, the lock and the generation read, then its keepalive settings never answered.
+        const k = await broken(1_500);
+        try {
+          k.gate.mode = "hang_keepalive";
+          const at = performance.now();
+          await k.cut();
+          await k.s.failed;
+          expect(performance.now() - at).toBeLessThan(10_000);
+          expect(k.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+        } finally {
+          await k.close();
         }
       },
       T,

@@ -500,8 +500,18 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         if (conn !== undefined) {
           got = await within(
             (async () => {
+              // Each statement of the try ends on the server by the window's end: a try given up
+              // closes its connection, and a statement hung on the server (the generation's row
+              // locked) would keep the session, and its shared hold of the lock, alive past it.
+              const left = Math.max(1, Math.floor(until - performance.now()));
+              await conn.write((tx) => tx.query(`SET statement_timeout = ${left}`));
               if (!(await tryShareServerLock(conn))) return "lock_taken" as const;
               if ((await serverGeneration(conn)) !== generation) return "generation" as const;
+              // Best effort, as at start: a refusal leaves the server's own keepalive. Within the
+              // window too: a connection gone half-open here would hang on them past it.
+              for (const sql of HOLD_KEEPALIVE)
+                await conn.write((tx) => tx.query(sql)).catch(() => {});
+              await conn.write((tx) => tx.query("RESET statement_timeout"));
               return "ok" as const;
             })(),
             until - performance.now(),
@@ -520,12 +530,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         wait = Math.min(wait * 2, RECONNECT_MOST_MS);
         continue;
       }
+      // Nothing awaited from here to serving: a closing that began meanwhile is seen here.
       if (closingStarted) {
         void c.close().catch(() => {});
         return giveUp("closing");
       }
-      // Best effort, as at start: a refusal leaves the server's own keepalive.
-      for (const sql of HOLD_KEEPALIVE) await c.write((tx) => tx.query(sql)).catch(() => {});
       db.attach(c);
       broken = false;
       stores?.resume();
@@ -575,6 +584,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       throw new ServerStartStopped("told to stop while taking the server lock");
     }
     const alone = had === "alone";
+    // The server generation (02-architecture §7 «控制面库断开»): raised as soon as the lock is had
+    // alone, before anything is upgraded or recorded, so that a process whose connection broke
+    // meanwhile gives up even if this start fails after changing something; read when it is had
+    // shared. Kept, to be compared once connected again after a break.
+    if (alone) generation = await raiseServerGeneration(db);
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
     // and its shared hold released, within about a minute rather than the default two hours, so
     // that a restore is not held back that long (02-architecture §9). Best effort, each its own;
@@ -682,9 +696,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         items: checked.differences.map((d) => d.item).join(","),
       });
     }
-    // The server generation (02-architecture §7 «控制面库断开»): raised when the lock is had alone,
-    // read when it is had shared, and kept, to be compared once connected again after a break.
-    generation = alone ? await raiseServerGeneration(db) : await serverGeneration(db);
+    // Had shared: the generation as recorded (had alone, raised above).
+    if (!alone) generation = await serverGeneration(db);
     // Upgraded and recorded: down to shared, so that other processes start beside this one.
     if (alone) await shareServerLock(db);
     // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
