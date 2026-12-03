@@ -210,7 +210,7 @@ describe("HTTP's own", () => {
   it("an unknown route is 404 (route); a route of a later version is 501", async () => {
     const r = await http({ method: "GET", path: "/v1/nowhere", token: session });
     expect([r.status, err(r)["code"], err(r)["reason"]]).toEqual([404, "not_found", "route"]);
-    const later = await http({ method: "POST", path: "/v1/deletions", token: session, body: "{}" });
+    const later = await http({ method: "POST", path: "/v1/claims", token: session, body: "{}" });
     // The whole error: a route of a later version is the operation's, not a parameter's.
     expect([later.status, err(later)]).toEqual([
       501,
@@ -605,6 +605,9 @@ describe("HTTP's own", () => {
       // No such item: the operation answers (404 not_found, item), not the router.
       ["GET", `/v1/pending/${ITEM}`, undefined, 404],
       ["GET", `/v1/deletions/${ITEM}`, undefined, 404],
+      // The operation answers: no kind, no confirmation handle.
+      ["POST", "/v1/deletions/preview", "{}", 400],
+      ["POST", "/v1/deletions", "{}", 400],
       [
         "POST",
         `/v1/pending/${ITEM}/resolution`,
@@ -645,8 +648,6 @@ describe("HTTP's own", () => {
       });
     }
     const later: [string, string][] = [
-      ["POST", "/v1/deletions/preview"],
-      ["POST", "/v1/deletions"],
       ["POST", "/v1/claims"],
       ["POST", "/v1/claims/ls_1/results"],
       ["GET", "/v1/jobs"],
@@ -795,7 +796,7 @@ describe("connections a response is sent on before the request arrived whole", (
     "a route of a later version with a body still coming: 501 and closed",
     async () => {
       const r = await raw([
-        head({ method: "POST", path: "/v1/deletions", token: session, length: 8 * 1024 * 1024 }),
+        head({ method: "POST", path: "/v1/claims", token: session, length: 8 * 1024 * 1024 }),
         "{",
       ]);
       expect(r.closed).toBe(true);

@@ -347,7 +347,12 @@ export class CursorKeys {
     tenant: string,
     principal: string,
     now: string,
-  ): { readonly binding: Readonly<Record<string, unknown>>; readonly expired: boolean } {
+  ): {
+    readonly binding: Readonly<Record<string, unknown>>;
+    readonly expired: boolean;
+    /** When it expires (or expired), as it was signed. */
+    readonly expiresAt: string;
+  } {
     const bad = () =>
       new ContractError("invalid_argument", "the confirmation is not one this service gave", {
         reason: "malformed",
@@ -379,7 +384,7 @@ export class CursorKeys {
     }
     const at = Date.parse(x);
     if (Number.isNaN(at)) throw bad();
-    return { binding: b as Record<string, unknown>, expired: Date.parse(now) >= at };
+    return { binding: b as Record<string, unknown>, expired: Date.parse(now) >= at, expiresAt: x };
   }
 
   #mac(id: string, payload: string, prefix = "cur_v1"): Buffer {

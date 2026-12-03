@@ -335,8 +335,11 @@ const ROUTES: readonly Route[] = [
   // Served when the context has `import` (the local mode, the server mode); not an operation.
   route("POST", "/v1/import", "import"),
   // Later versions.
-  route("POST", "/v1/deletions/preview", "deletion_preview"),
-  route("POST", "/v1/deletions", "deletions"),
+  route("POST", "/v1/deletions/preview", "deletion_preview", {
+    operation: "deletion_preview",
+    body: true,
+  }),
+  route("POST", "/v1/deletions", "deletions", { operation: "delete", body: true }),
   route("POST", "/v1/claims", "claims"),
   route("POST", "/v1/claims/{}/results", "claim_results"),
   route("GET", "/v1/jobs", "jobs"),

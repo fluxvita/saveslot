@@ -45,6 +45,9 @@ export const OPERATIONS = {
   // A management operation that any credential with saveslot.read may call (04-contract «policy.get»).
   "policy.get": { scope: "saveslot.read", management: true },
   sources: { scope: "saveslot.read", paged: true },
+  // A preview deletes nothing and is a read (04-contract «deletion_preview»): any credential that
+  // reads; its handle confirms only with saveslot.delete.
+  deletion_preview: { scope: "saveslot.read" },
   write: { scope: "saveslot.write", write: true },
   // A decision's scope goes by the item's type (04-contract §6): any of the three lets the call
   // in; the one the item needs is checked by its type before the kernel decides (operations.ts).
@@ -54,6 +57,7 @@ export const OPERATIONS = {
     write: true,
   },
   schema_draft: { scope: "saveslot.schema", write: true },
+  delete: { scope: "saveslot.delete", write: true },
   "connections.issue": { scope: "user_session" },
   "connections.list": { scope: "user_session", paged: true },
   "connections.update": { scope: "user_session" },

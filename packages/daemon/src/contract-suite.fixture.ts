@@ -68,6 +68,13 @@ const RULES = {
   tables: [{ ...LEDGER.tables[0], name: "rulings", description: "one row per ruling" }],
 };
 
+/** A slot whose sources a deletion removes: no other case reads it. */
+const FORGETS = {
+  ...LEDGER,
+  slot: "forgets",
+  tables: [{ ...LEDGER.tables[0], name: "slips", description: "one row per slip" }],
+};
+
 /**
  * The contract cases, in order, on a fresh tenant: `session` is the user session's token; the
  * suite issues the connections it needs.
@@ -876,6 +883,83 @@ export function contractSuite(
       result(await driver(session, "policy.set", { slot: "rules", auto_apply: ["add_table"] })),
     ).toMatchObject({ policy_version: changed["policy_version"], auto_apply: ["add_table"] });
     result(await driver(session, "slots.remove", { slot_id: created["slot_id"] }));
+  });
+
+  it("deletion_preview and delete: by its sources, again by its handle, confirmed with saveslot.delete; another slot's connection sees none", async () => {
+    const { session } = get();
+    const driver = call;
+    result(await driver(session, "schema_draft", { document: FORGETS }));
+    const said = "the slip of 2026-11-18, which the user asks to forget";
+    const w = result(
+      await driver(session, "write", {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: said }],
+        ops: [{ intent: "insert", table: "forgets.slips", set: { date: "2026-11-18", note: "x" } }],
+      }),
+    );
+    const row = (w["ops"] as { target: { row: string } }[])[0]?.target.row as string;
+    const listed = result(await driver(session, "sources", { slot: "forgets" }));
+    const id = (listed["sources"] as { id: string }[])[0]?.id as string;
+    // A connection that sees only another slot: the source is not there for it.
+    const scoped = result(
+      await driver(session, "connections.issue", {
+        name: "outside-forgets",
+        scopes: ["saveslot.read", "saveslot.delete"],
+        slots: ["ledger"],
+      }),
+    )["token"] as string;
+    expect(await driver(scoped, "deletion_preview", { kind: "privacy", sources: [id] })).toEqual({
+      error: expect.objectContaining({
+        code: "not_found",
+        sources: [{ id, state: "unknown" }],
+      }),
+    });
+    const reads = result(
+      await driver(session, "connections.issue", {
+        name: "forgets-reader",
+        scopes: ["saveslot.read"],
+      }),
+    )["token"] as string;
+    // A preview, by any credential that reads: the row, and the handle that confirms it.
+    const preview = result(
+      await driver(reads, "deletion_preview", { kind: "privacy", sources: [id] }),
+    );
+    expect(preview).toMatchObject({
+      slot: "forgets",
+      kind: "privacy",
+      totals: { sources: 1, rows: 1 },
+    });
+    const handle = preview["confirm"] as string;
+    expect(handle).toMatch(/^dc_/);
+    // Given again by the handle: the same preview, the same handle; another credential's: refused.
+    const again = result(await driver(reads, "deletion_preview", { confirm: handle }));
+    expect(again).toEqual(preview);
+    expect(await driver(writer, "deletion_preview", { confirm: handle })).toEqual({
+      error: expect.objectContaining({ code: "invalid_argument", param: "confirm" }),
+    });
+    // Confirming needs saveslot.delete; the handle is the reader's own, so the session previews.
+    expect(await driver(reads, "delete", { confirm: handle })).toEqual({
+      error: expect.objectContaining({ code: "insufficient_scope" }),
+    });
+    const own = result(
+      await driver(session, "deletion_preview", { kind: "privacy", sources: [id] }),
+    );
+    const receipt = result(await driver(session, "delete", { confirm: own["confirm"] }));
+    expect(receipt).toMatchObject({
+      kind: "privacy",
+      deletion: { cancel_with: { op: "resolve", decision: "cancel" } },
+    });
+    // The same handle again: the receipt, replayed; the preview by it: executed.
+    expect(result(await driver(session, "delete", { confirm: own["confirm"] }))).toMatchObject({
+      deletion: receipt["deletion"],
+      replayed: true,
+    });
+    expect(await driver(session, "deletion_preview", { confirm: own["confirm"] })).toEqual({
+      error: expect.objectContaining({ code: "handle_expired", reason: "executed" }),
+    });
+    // The row the slip made is gone, its source pending deletion.
+    const read = result(await driver(session, "query", { table: "forgets.slips" }));
+    expect((read["rows"] as { row: string }[]).map((x) => x.row)).not.toContain(row);
   });
 
   it("no credential, or one that is no token: unauthenticated", async () => {

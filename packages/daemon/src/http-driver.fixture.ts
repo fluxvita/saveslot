@@ -96,6 +96,8 @@ export const httpDriver =
         path: `/v1/slots/${String(rest["slot"])}/policy`,
         body: true,
       },
+      deletion_preview: { method: "POST", path: "/v1/deletions/preview", body: true },
+      delete: { method: "POST", path: "/v1/deletions", body: true },
       write: { method: "POST", path: "/v1/writes", body: true },
       resolve: { method: "POST", path: `/v1/pending/${id}/resolution`, body: true },
       schema_draft: { method: "POST", path: "/v1/drafts", body: true },

@@ -45,16 +45,19 @@ describe("the confirmation handle", () => {
     expect(keys.verifyConfirm(handle, TENANT, USER, NOW)).toEqual({
       binding: BINDING,
       expired: false,
+      expiresAt,
     });
     const last = new Date(Date.parse(expiresAt) - 1).toISOString();
     expect(keys.verifyConfirm(handle, TENANT, USER, last)).toEqual({
       binding: BINDING,
       expired: false,
+      expiresAt,
     });
     // Past its expiry: given back, marked expired (a handle confirmed already is answered first).
     expect(keys.verifyConfirm(handle, TENANT, USER, expiresAt)).toEqual({
       binding: BINDING,
       expired: true,
+      expiresAt,
     });
   });
 

@@ -7,6 +7,9 @@ import {
   type CallEffect,
   type ConnectionRecord,
   catalog,
+  confirmDeletion,
+  type DeletionBinding,
+  type DeletionPreview,
   effectOf,
   exportLog,
   type Fit,
@@ -16,15 +19,18 @@ import {
   logVerify,
   NothingKept,
   type NoticeRefs,
+  type OpsContext,
   pending,
   pendingItemsNotices,
   pendingItemType,
   policyGet,
   policySet,
+  previewDeletion,
   query,
   readsList,
   removeSlot,
   renameConnection,
+  repreviewDeletion,
   resolve,
   schemaDraft,
   schemaUpdatedNotices,
@@ -279,7 +285,98 @@ export const APPENDING_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "connections.revoke",
   "slots.remove",
   "policy.set",
+  "delete",
 ]);
+
+/**
+ * `deletion_preview` (04-contract «deletion_preview»): by its sources, or given again by a handle
+ * this service signed (the same handle back, its expiry as it was). The result is the kernel's
+ * preview with the handle that confirms it.
+ */
+async function deletionPreview(
+  o: { readonly tenant: ServedTenant; readonly cursors: CursorKeys },
+  ctx: OpsContext,
+  params: Obj,
+): Promise<unknown> {
+  const store = o.tenant.store;
+  const shown = (p: DeletionPreview, handle: string, expiresAt: string) => {
+    const { slot, ...rest } = p;
+    return { confirm: handle, confirm_expires_at: expiresAt, slot, ...rest };
+  };
+  if (params["confirm"] !== undefined) {
+    keysOnly(params, ["confirm"]);
+    const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.actor, ctx.now);
+    const again = await outdatedSigned(o, ctx, () =>
+      repreviewDeletion(store, {
+        binding: v.binding as unknown as DeletionBinding,
+        ...(v.expired ? { expired: true } : {}),
+        visibility: ctx.visibility,
+      }),
+    );
+    return shown(again.preview, params["confirm"] as string, v.expiresAt);
+  }
+  keysOnly(params, ["kind", "sources"]);
+  if (params["kind"] !== "privacy") {
+    throw new ContractError(
+      params["kind"] === "evidence" ? "not_in_this_version" : "invalid_argument",
+      "kind: privacy is the deletion this version does",
+      params["kind"] === "evidence"
+        ? { reason: "value", param: "kind", value: "evidence" }
+        : { reason: params["kind"] === undefined ? "missing" : "malformed", param: "kind" },
+    );
+  }
+  const ids = params["sources"];
+  if (!Array.isArray(ids) || ids.some((x) => typeof x !== "string")) {
+    throw new ContractError("invalid_argument", "sources: a list of source IDs", {
+      reason: ids === undefined ? "missing" : "malformed",
+      param: "sources",
+    });
+  }
+  const out = await previewDeletion(
+    store,
+    { sources: ids as string[] },
+    { visibility: ctx.visibility },
+  );
+  const signed = o.cursors.signConfirm(
+    out.binding as unknown as Record<string, unknown>,
+    o.tenant.tenant,
+    ctx.actor,
+    ctx.now,
+  );
+  return shown(out.preview, signed.handle, signed.expiresAt);
+}
+
+/**
+ * A kernel deletion call whose `preview_outdated` carries the preview worked out now and its
+ * binding: the binding is given to the caller as a new handle, signed for it (04-contract
+ * «delete»: the new preview and the new `dc_`).
+ */
+async function outdatedSigned<T>(
+  o: { readonly tenant: ServedTenant; readonly cursors: CursorKeys },
+  ctx: OpsContext,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    const d = (e as { code?: string; detail?: Record<string, unknown> }).detail;
+    if ((e as { code?: string }).code !== "preview_outdated" || d?.["binding"] === undefined) {
+      throw e;
+    }
+    const { binding, ...rest } = d;
+    const signed = o.cursors.signConfirm(
+      binding as Record<string, unknown>,
+      o.tenant.tenant,
+      ctx.actor,
+      ctx.now,
+    );
+    throw new ContractError("preview_outdated", (e as Error).message, {
+      ...rest,
+      confirm: signed.handle,
+      confirm_expires_at: signed.expiresAt,
+    } as never);
+  }
+}
 
 /**
  * The operations that only read: run once more on the tenant opened again when they meet its
@@ -360,6 +457,21 @@ export async function runOperation(o: {
           return policyGet(store, ctx, params);
         case "sources":
           return sources(store, ctx, params, fit);
+        case "deletion_preview":
+          return await deletionPreview(o, ctx, params);
+        case "delete": {
+          keysOnly(params, ["confirm"]);
+          const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.actor, ctx.now);
+          return noted(
+            await outdatedSigned(o, ctx, () =>
+              confirmDeletion(store, o.tenant.anchor, ctx, {
+                binding: v.binding as unknown as DeletionBinding,
+                handle: params["confirm"] as string,
+                ...(v.expired ? { expired: true } : {}),
+              }),
+            ),
+          );
+        }
         case "write":
           return noted(await write(store, ctx, params));
         case "resolve":
