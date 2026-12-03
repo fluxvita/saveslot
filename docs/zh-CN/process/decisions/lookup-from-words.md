@@ -1,6 +1,6 @@
 # 决定：一次只读调用，从 Agent 要的东西到答案
 
-> 待审。不改 K1–K14，不改存储格式，不改事件格式。操作契约：多一个只读操作 `lookup`，MCP 多一个工具 `saveslot_lookup`（第一版的工具数从 10 个到 11 个），HTTP 多一个端点。审过之后按第 8 节落进规格与代码。
+> 已审（2026-12-03，维护者在 [#391](https://github.com/fluxvita/saveslot/issues/391) 逐项同意第 2–6 节，不计划模型对词）。不改 K1–K14，不改存储格式，不改事件格式。操作契约：多一个只读操作 `lookup`，MCP 多一个工具 `saveslot_lookup`（0.3.0 的工具数从 10 个到 11 个），HTTP 多一个端点。按第 8 节落进规格与代码。
 
 要定的（#391）：给 Agent 一个只读工具，用几个词说要什么、可选带一个时段，一次调用拿到答案。四件事：话怎么对上表和字段；返回什么；服务器上要不要跑模型，费用和隐私怎样；对不上、对不准时怎么办。
 
@@ -113,6 +113,7 @@
 - MCP 工具 `saveslot_lookup`，只读注解，`saveslot.read`。标题与描述的第一句说它做什么：用用户的说法查他记下的东西，一次给出答案、用了哪张表和那条 SQL。
 - `instructions`（05-surfaces §9）读的那一句改为先用 `saveslot_lookup`；`saveslot_catalog` 的描述改为「看这个用户记了什么、各表有哪些字段」，不再写它是起点。仍在 4,096 个字符之内，slot 清单之前的部分仍在前 512 个字符之内（#302 加的两条测试守着）。
 - 改工具描述和 `instructions` 照 10-evals 的规矩：改前改后各跑一次不点名 saveslot 的那一组评测。
+- `instructions` 在 0.3.0 还要加上 #389 的几句：4,096 个字符的检查跑遍各种 scope 组合，slot 清单的条数上限在两边都加进去之后量一次再定。
 - HTTP：`POST /v1/lookup`，契约结果原样。CLI：`saveslot lookup <about> [--period] [--group-by] [--rows]`，P2。
 - 操作名不用 `ask`：它让人以为可以问任何问题（「我该不该……」），会把不该读的消息也引过来。
 
@@ -127,7 +128,7 @@
 - 04-contract：操作一览加 `lookup`；§10 加 `lookup` 的规则（参数、对词的两条判据、各种表的汇总、三种 `status`、读取记录）。
 - 04-contract-types：`LookupRequest`、`LookupResult`（`match`、`matched[]`、`period`、`summary`、`groups`、`rows`、`sql`、`candidates`、`closest`）。
 - 03-data-model/04-write-and-read「读取记录里记什么形状」：加一行 `lookup`，照 `sql`。
-- 05-surfaces：§1 工具表（第一版 11 个）；§6 结果文本；§8 注解；§9 工具描述、参数说明与 `instructions`；§14 端点。
+- 05-surfaces：§1 工具表（0.3.0 起 11 个，规格里按版本号写）；§6 结果文本；§8 注解；§9 工具描述、参数说明与 `instructions`；§14 端点。
 - 06-cli：`saveslot lookup`。
 - 10-evals：不点名 saveslot 的那一组记下每答一条消息的调用次数与被拒率，作为这个工具的验收。
 - 11-claims：H1（读取记录只记结构指纹）的固定用例加一条经 `lookup` 的读取。
