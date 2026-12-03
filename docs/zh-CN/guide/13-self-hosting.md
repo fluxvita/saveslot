@@ -99,6 +99,8 @@ SELECT pg_reload_conf();
 
 **停止要给够时间。** saveslot 收到终止信号之后先照常服务 `SAVESLOT_SHUTDOWN_DRAIN` 秒（缺省 10），让负载均衡器把它摘掉；再等进行中的请求做完，至多 `SAVESLOT_SHUTDOWN_TIMEOUT` 秒（缺省 30）；最后至多 10 秒关掉租户、放锁。容器的终止宽限期不要短于这三段之和：Kubernetes 默认的 `terminationGracePeriodSeconds` 是 30 秒，按缺省值要设到 50 秒以上；`docker stop` 默认只等 10 秒，用 compose 的 `stop_grace_period` 加长（[`deploy/compose.yaml`](../../../deploy/compose.yaml) 里已写）。宽限期一到，进程被强行结束，还没落盘的读取记录随之丢失。
 
+**控制面库短暂断开时，服务器自己接回去。** 托管 PostgreSQL 做主备切换或重启时，控制面库的连接会断几秒。saveslot 这时不退出：先切断自己打开着的租户连接、停止接新请求（`/ready` 回 503，`/health` 报 `starting`、原因 `control_database_lost`，请求回可重试的 503），正在写的请求回可重试的错误，客户端重试即可；同时重连，至多 30 秒。连上并确认这期间没有别的会话独占过控制面库（例如有人跑了 `server restore`），就接着服务，日志里有一条 `control_database_reconnected`。30 秒内没接回去，或这期间有人独占过，它照旧以退出码 7 退出（日志 `control_database_given_up` 带着原因），这时进程管理器要立即把它拉起来。
+
 **可以跑多个进程，滚动更新。** 一个控制面库上可以同时跑多个服务进程，前面放一个负载均衡器，任何进程都能处理任何用户的请求。更新时可以滚动：起一个新版本的进程，等它 `/ready` 回 200，再停一个旧的（停机的三步让负载均衡器先把它摘掉），一个一个换。新进程起来时，如果有别的进程正在独占「服务器在运行」的锁（`server restore`、控制面库的升级，或另一个正在启动的进程），它至多等 30 秒，等不到以退出码 7 退出、由进程管理器再拉起。
 
 **这两种改动要全部停下，不能滚动：**
