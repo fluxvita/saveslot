@@ -2,7 +2,7 @@
 
 English · [简体中文](TRADEMARKS.zh-CN.md)
 
-"SaveSlot", "saveslot" and the SaveSlot logo are trademarks of Fluxvita Corporation. The [Apache-2.0 license](LICENSE) covers the code and the documentation; it does not grant rights to the trademarks (section 6 of the license). This policy says how you may use the name.
+"SaveSlot", "saveslot" and the SaveSlot logo are trademarks of FluxVita Corporation. The [Apache-2.0 license](LICENSE) covers the code and the documentation; it does not grant rights to the trademarks (section 6 of the license). This policy says how you may use the name.
 
 The goal is narrow: people should be able to tell whether something comes from the saveslot project. It is not meant to stop anyone from using, modifying, redistributing or hosting the software, which the license allows.
 

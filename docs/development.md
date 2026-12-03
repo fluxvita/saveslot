@@ -94,6 +94,7 @@ The counts grow as the code does; what matters is that every step passes and the
 | `pnpm docs:claims` | Every row of the claims index (`docs/zh-CN/spec/11-claims.md`) links back to the spec, and every test it names exists and is not skipped |
 | `pnpm docs:spec-refs` | Every reference to the specification in a code comment (a file and a title in `«»`, see [`CONTRIBUTING.md`](../CONTRIBUTING.md)) names a file and a title that exist |
 | `pnpm conflict-markers` | No tracked text file keeps a line a merge conflict leaves behind (one starting with `<<<<<<< ` or `>>>>>>> `) |
+| `pnpm company-name` | Every tracked text file writes the company FluxVita Corporation, with a capital V, as on its certificate of incorporation |
 
 None of them needs a database or the network.
 
