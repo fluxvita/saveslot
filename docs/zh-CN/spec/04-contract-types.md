@@ -1215,6 +1215,112 @@ interface DeletionState {
 }
 ```
 
+
+### 4.9 `lookup`
+
+```ts
+interface LookupParams extends CommonParams {
+  /** 要什么，用用户的说法，几个词："food spending"、"sleep"、"睡眠"。也可以是 "slot.table"，这时不对词。
+   *  NFC 之后 1–200 个字符，否则 invalid_argument（malformed）。 */
+  about: string;
+  /** 时段，封闭的一组写法（04-contract §10 `lookup`）。不给是全部。写法不对报 invalid_argument（malformed），附 allowed_values 与 example。 */
+  period?: string;
+  group_by?: "day" | "week" | "month" | "year";
+  rows?: number;                 // 最近几行。默认 5，0–50；0 是不要行
+}
+
+type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
+
+/** 一个词对上了什么。term 是 about 里的那个词（不可信文本，调用方写的）。 */
+interface LookupMatched {
+  term: UntrustedText;
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
+  table: TableName;              // "slot.table" 全称
+  field?: FieldName;             // field、field_alias、enum_value 时给
+  value?: UntrustedText;         // enum_value 时：对上的那个取值
+}
+
+/** 一条可以原样交给 sql 的语句。 */
+interface LookupQuery { sql: string; params: Array<string | number | boolean | null> }
+
+interface LookupFieldSummary {
+  field: FieldName;
+  unit?: string;
+  /** 十进制字符串；时段内这个字段一个值都没有时都不给。avg 按字段的 scale 多两位舍入（至多 12 位）。 */
+  sum?: string; avg?: string; min?: string; max?: string;
+}
+
+interface LookupAnswered extends CommonResult {
+  status: "answered";
+  table: TableName;                              // "slot.table" 全称
+  time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
+  fields: FieldName[];                           // 问的字段：对上的字段；没对上时是汇总的数值字段（至多 6 个）
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // 对上 enum 取值加的条件；同一字段的几个取值是 IN
+  matched: LookupMatched[];                      // about 写成 "slot.table" 时为空数组
+  /** 给了 period 时给出；applied 为 false 表示这张表没有发生时间字段或区间（无时间表、派生表），时段没用上，warnings 里有 period_not_applied。 */
+  period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
+  summary: { count: number; fields?: LookupFieldSummary[] };   // 状态类表的 count 是段数，不给 fields
+  groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;   // 给了 group_by 且分得了组时
+  /** 最近的几行，形状同 sql 的 columns 与 rows；整个 rows 是不可信文本。rows 参数为 0 时不给。 */
+  rows?: { columns: SqlResult["columns"]; rows: SqlResult["rows"] };
+  latest?: DateStr | Instant;                    // summary.count 为 0、表里另有记录时：最近一条的发生时间，不带值
+  sv: Record<SlotName, Sv>;
+  marks_summary?: SqlResult["marks_summary"];
+  /** 这次跑的语句，原样交给 sql 得到同样的汇总、分组与行。 */
+  queries: { summary: LookupQuery; groups?: LookupQuery; rows?: LookupQuery };
+}
+
+interface LookupCandidate {
+  table: TableName;
+  description: UntrustedText;
+  matched: LookupMatched[];                      // no_match 里的"最接近的"可以只对上了字段名
+}
+
+interface LookupAmbiguous extends CommonResult {
+  status: "ambiguous";
+  candidates: LookupCandidate[];                 // 得分并列的表，至多 5 张；再调一次时 about 写其中一张的 table
+}
+
+interface LookupNoMatch extends CommonResult {
+  status: "no_match";
+  /** 只对上了 slot 名或字段名的表，至多 3 张；一张都没有时为空，看 slots。 */
+  closest: LookupCandidate[];
+  /** closest 为空时给：可见的 slot，至多 10 个，按名字升序；超出的计数在 slots_omitted。 */
+  slots?: Array<{ slot: SlotName; description?: UntrustedText; tables: TableName[] }>;
+  slots_omitted?: number;
+}
+```
+
+`ambiguous`、`no_match` 是读成功了，不是报错。例：
+
+```json
+{ "about": "food spending", "period": "this month" }
+```
+```json
+{
+  "status": "answered",
+  "table": "ledger.expenses",
+  "time": { "type": "event", "field": "date" },
+  "fields": ["amount"],
+  "filters": [{ "field": "category", "values": ["food"] }],
+  "matched": [
+    { "term": "food", "kind": "enum_value", "table": "ledger.expenses", "field": "category", "value": "food" },
+    { "term": "spending", "kind": "table_alias", "table": "ledger.expenses" }
+  ],
+  "period": { "from": "2026-12-01", "to": "2026-12-31", "timezone": "Asia/Shanghai", "applied": true },
+  "summary": { "count": 14, "fields": [{ "field": "amount", "unit": "CNY", "sum": "1234.50", "avg": "88.1786", "min": "12.00", "max": "320.00" }] },
+  "rows": { "columns": [{ "name": "date", "type": "date" }, { "name": "category", "type": "enum" }, { "name": "amount", "type": "quantity", "unit": "CNY" }],
+            "rows": [["2026-12-03", "food", "45.00"]] },
+  "sv": { "ledger": 3 },
+  "queries": {
+    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, avg(amount) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+                 "params": ["food", "2026-12-01", "2026-12-31"] },
+    "rows": { "sql": "SELECT date, category, amount FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
+              "params": ["food", "2026-12-01", "2026-12-31"] }
+  }
+}
+```
+
 ---
 
 ## 5. 写操作
@@ -1897,6 +2003,8 @@ type Warning =
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }                           // deletion_preview、delete、到期关闭的 deletion 事项详情：受影响的行有来源键，
                                                                                                      // 物理删除后 saveslot 不记得这个键，连接器再同步同一条记录时会作为新行重新出现。rows 最多 50 行
   | { code: "single_field_external_key"; table: TableName }                                          // schema_draft：来源键只有一个字段，多个来源系统写这张表时 ID 可能相撞
+  | { code: "period_not_applied"; table: TableName }                                                // lookup：这张表没有发生时间字段或区间（无时间表、派生表），period 没用上
+  | { code: "group_by_unavailable"; table: TableName; field?: FieldName }                             // lookup：这张表不能按时段分组（不是事件类表，或发生时间字段是 zoned_datetime、这一版没有 saveslot_date），只给了汇总
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft：派生表的分组键来自自由文本字段，删除时随分组一起清除
   | { code: "job_items_appended"; op: number; job: JobId };                                          // @later
 
