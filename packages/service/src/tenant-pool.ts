@@ -791,6 +791,16 @@ export class TenantPool {
   }
 
   /**
+   * Cuts every tenant open, in use or not, without waiting (02-architecture §7 «控制面库断开»): each
+   * store's connection ends at once (`sever`), so the uses in progress fail certainly not committed,
+   * and the next use of a tenant opens it again. What a server does once its control database's
+   * connection broke and it holds the server lock no more: it writes to no tenant from then on.
+   */
+  severAll(): void {
+    for (const slot of this.#slots.values()) slot.lent?.store.sever?.();
+  }
+
+  /**
    * For stopping: refuses uses and exclusives from now on, waits for the ones in progress, and
    * closes every tenant (writing its reads and moving its high water first); returns when all are.
    */

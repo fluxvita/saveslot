@@ -140,6 +140,14 @@ export interface TenantStore {
    * the storage opened again (02-architecture §7 «连接»). Absent means usable.
    */
   readonly usable?: boolean;
+  /**
+   * Ends the store's connection at once, without waiting for the transactions in progress or in
+   * line: they fail certainly not committed (`connection_lost`, a `COMMIT` already sent
+   * `commit_unknown`), and the store is no longer usable. A server whose control database's
+   * connection broke cuts its tenants so (02-architecture §7 «控制面库断开»). Absent where there is
+   * no such server (PGlite).
+   */
+  sever?(): void;
   close(): Promise<void>;
 }
 
