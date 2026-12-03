@@ -137,7 +137,15 @@ export function placeOf(
   if (x.type === "schema_change" && !wholeSlot(slot)) return undefined;
   if (x.target_table === null) return { slot, table: undefined };
   const table = slot.tables.find((t) => t.id === x.target_table);
-  return table === undefined ? undefined : { slot, table };
+  if (table !== undefined) return { slot, table };
+  // A closed item on a table a switch dropped since: judged by its table ID, the drop changing
+  // nothing of who sees it (04-write-and-read «可见范围»), and read in its version, which has the
+  // table (`itemPlace`). An open item is on a table of the current version.
+  const dropped =
+    x.state !== "open" &&
+    !slot.compiled.tables.some((t) => t.id === x.target_table) &&
+    (slot.rangeTables === undefined || slot.rangeTables.has(x.target_table));
+  return dropped ? { slot, table: undefined } : undefined;
 }
 
 /**
@@ -279,7 +287,15 @@ async function itemPlace(
     versions.set(place.slot.slot, vs);
   }
   const { sv, compiled: then } = closedItemVersion(vs, closingOp(x, resolved));
-  if (sv === place.slot.sv) return { place, sv };
+  if (sv === place.slot.sv) {
+    // A table dropped since is in an earlier version only: the item closed after the drop is the
+    // store at odds with itself.
+    if (x.target_table !== null && place.table === undefined)
+      throw new ReadError("internal", `item ${x.id} on a table its version does not have`, {
+        reason: "inconsistent",
+      });
+    return { place, sv };
+  }
   // The tables the caller sees, as that version defines them (as the current ones are chosen, and
   // a visibility by field, not implemented, refused as `visibleSlots` refuses it).
   let tables: VisibleSlot["tables"];
@@ -580,7 +596,8 @@ async function detailOf(
     pos: latest as never,
     slot: place.slot.slot,
     sv: place.slot.sv,
-    ...(place.table !== undefined ? { table: place.table.id as never } : {}),
+    // The item's table, as its version has it: one a switch dropped since included.
+    ...(inVersion.table !== undefined ? { table: inVersion.table.id as never } : {}),
     shape: canonicalize({ item: x.id }),
     rows: [],
     coarse: [],
