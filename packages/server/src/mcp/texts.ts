@@ -155,7 +155,7 @@ export const QUERY = {
       needs: "saveslot_pending",
     },
     "Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect.",
-    `A result holds at most ${BUDGET_TEXT} characters; past that it shows the rows that fit and a cursor for the rest. On a long table ask for a period first (\`valid_during\`, or a \`where\` on its date).`,
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the rows that fit and a cursor for the rest. On a long table ask for a period first (\`valid_during\`, or a \`where\` on its date).`,
     { text: "Totals and joins across tables are for saveslot_sql.", needs: "saveslot_sql" },
     {
       text: "How a row came to be as it is is in saveslot_history.",
@@ -210,7 +210,7 @@ export const SQL = {
     "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name.",
     'NOW() is not taken: for "today" write saveslot_today() (saveslot_now() for the moment), which go by `at`.',
     "The result has no `ver`, and only a summary of the marks.",
-    `A result holds at most ${BUDGET_TEXT} characters; past that it shows the first rows that fit. On a long table select a period in the WHERE, or aggregate.`,
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the first rows that fit. On a long table select a period in the WHERE, or aggregate.`,
     {
       text: "Reading a table row by row, or a row you mean to change, is for saveslot_query.",
       needs: "saveslot_query",
@@ -245,7 +245,7 @@ export const HISTORY = {
   description: [
     "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`).",
     "Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo.",
-    `A result holds at most ${BUDGET_TEXT} characters; past that it shows the entries that fit and a cursor for the rest. For a long history ask for a period (\`since\`, \`until\` with \`changes\`) or a smaller \`limit\`.`,
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the entries that fit and a cursor for the rest. For a long history ask for a period (\`since\`, \`until\` with \`changes\`) or a smaller \`limit\`.`,
     {
       text: "Which records a change was based on is in `timeline` too.",
       later: "P2",
@@ -296,7 +296,7 @@ export const SOURCES = {
       later: "P3",
     },
     "This is the evidence, not the records: what the user recorded is in the tables.",
-    `A result holds at most ${BUDGET_TEXT} characters; past that it shows the sources that fit and a cursor for the rest. Ask for a period (\`from\`, \`to\`) or a slot first.`,
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (\`from\`, \`to\`) or a slot first.`,
     {
       text: "Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
       needs: ["saveslot_catalog", "saveslot_query", "saveslot_sql", "saveslot_history"],

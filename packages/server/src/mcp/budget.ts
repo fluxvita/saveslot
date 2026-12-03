@@ -1,5 +1,5 @@
 // The result budget (docs/zh-CN/spec/05-surfaces.md §3 «结果预算», MCP only): a result's text is at
-// most 30,000 characters, so that a host puts it in the model's context whole: a host may save a
+// most 36,000 UTF-8 bytes, so that a host puts it in the model's context whole: a host may save a
 // longer result to a file for the model to search, or cut it.
 //   - A page of a list (query's rows, history's entries or rows, pending items, the catalog's
 //     tables): as many as fit are shown, and the cut is the page's end: the operation is called
@@ -20,7 +20,7 @@ import { renderResult } from "./render.ts";
 
 export { BUDGET } from "./result-budget.ts";
 
-/** The room the line giving the next page's handle takes: a handle is at most 1,024 characters. */
+/** The room the line giving the next page's handle takes: a handle is at most 1,024 ASCII characters. */
 const HANDLE_ROOM = 1_200;
 
 type R = Record<string, unknown>;
@@ -59,7 +59,11 @@ function cut(tool: ToolName, r: R, list: string, k: number): R {
   return { ...rest, [list]: slots };
 }
 
-const fits = (tool: ToolName, r: R, budget: number) => renderResult(tool, r).length <= budget;
+const UTF8 = new TextEncoder();
+/** The size the budget counts: a text's UTF-8 bytes (05 §3). */
+export const sizeOfText = (text: string): number => UTF8.encode(text).length;
+
+const fits = (tool: ToolName, r: R, budget: number) => sizeOfText(renderResult(tool, r)) <= budget;
 
 /** A read result within the budget: its text. */
 const within = (tool: ToolName, r: R, budget: number) => fits(tool, r, budget);

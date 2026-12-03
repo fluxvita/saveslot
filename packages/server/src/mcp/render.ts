@@ -473,7 +473,7 @@ const ofTotal = (shown: number, total: unknown): Part[] =>
 
 /** Why a result shows fewer than asked: cut at the result budget (05 §3 «结果预算»). */
 const cutAt = (r: R): Part[] =>
-  isObj(r["truncated"]) ? t` (cut at the result limit of ${num(BUDGET)} characters)` : [];
+  isObj(r["truncated"]) ? t` (cut at the result limit of ${num(BUDGET)} bytes)` : [];
 
 /** In sql, the latest rows first. */
 const sqlLatest = (): Part[] => t`ORDER BY the date DESC with a condition on it`;
