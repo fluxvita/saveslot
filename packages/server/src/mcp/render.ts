@@ -3157,6 +3157,9 @@ function ownNext(error: R): Part[] | undefined {
   if (c === "handle_expired" && reason === "format_changed") {
     return t`The cursor is of an older format than this version of saveslot reads: read again from the first page, without cursor.`;
   }
+  if (c === "handle_expired" && reason === "scope_changed") {
+    return t`This connection's slot range changed since the first page: read again from the first page, without cursor.`;
+  }
   if (c === "handle_expired" && reason === "derived_changed") {
     return t`The derived table was refreshed since the first page: read again from the first page, without cursor.`;
   }

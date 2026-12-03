@@ -7,6 +7,7 @@ import {
   type CallEffect,
   type ConnectionRecord,
   catalog,
+  changeConnectionSlots,
   confirmDeletion,
   type DeletionBinding,
   type DeletionPreview,
@@ -589,10 +590,50 @@ export async function runOperation(o: {
           };
         }
         case "connections.update": {
-          keysOnly(params, ["id", "name"]);
+          // One change a call: the name, or the slot range (04-contract §17).
+          keysOnly(params, ["id", "name", "slots"]);
           text(params, "id");
-          text(params, "name");
-          const c = noted(await renameConnection(store, ctx, params as never));
+          if (params["name"] !== undefined && params["slots"] !== undefined) {
+            throw new ContractError("invalid_argument", "give name or slots, not both", {
+              reason: "mutually_exclusive",
+              param: "slots",
+            });
+          }
+          if (params["slots"] === undefined) {
+            if (params["name"] === undefined) {
+              throw new ContractError("invalid_argument", "give name or slots", {
+                reason: "missing",
+                param: "name",
+              });
+            }
+            text(params, "name");
+            const c = noted(await renameConnection(store, ctx, params as never));
+            return connectionOut(c, (await slotNames(o.tenant)).name);
+          }
+          const given = params["slots"];
+          let slots: string[] | "all";
+          if (given === "all") slots = "all";
+          else if (!Array.isArray(given) || given.some((x) => typeof x !== "string")) {
+            throw new ContractError("invalid_argument", 'slots are slot names, or "all"', {
+              reason: "malformed",
+              param: "slots",
+            });
+          } else {
+            // As `connections.issue` takes them: a slot's ID or its name, names without ASCII
+            // case. A name that names no slot is passed on as it is, for the kernel to answer
+            // `not_found` (`slot`) in its order, after the connection and its state are checked.
+            const known = await slotNames(o.tenant);
+            const byName = new Map([...known.id].map(([name, id]) => [foldAscii(name), id]));
+            slots = given.map((n: string) =>
+              known.name.has(n) ? n : (byName.get(foldAscii(n)) ?? n),
+            );
+          }
+          const c = noted(
+            await changeConnectionSlots(store, ctx, {
+              id: params["id"] as never,
+              slots: slots as never,
+            }),
+          );
           return connectionOut(c, (await slotNames(o.tenant)).name);
         }
         case "slots.remove":
