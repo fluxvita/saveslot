@@ -199,7 +199,7 @@ async function call(
   tool: Tool,
   args: Readonly<Record<string, unknown>>,
 ): Promise<CallToolResult> {
-  const { operation } = tool;
+  let operation = tool.operation;
   const t0 = performance.now();
   let effect: CallEffect | undefined;
   let refused: ContractError | undefined;
@@ -224,7 +224,9 @@ async function call(
     }
     // As on HTTP, the key goes with the call, not in the parameters; an operation that takes
     // none (a read) refuses it.
-    const { task, idempotency_key: idempotencyKey, ...params } = read;
+    const routed = tool.route?.(read);
+    if (routed !== undefined) operation = routed.operation;
+    const { task, idempotency_key: idempotencyKey, ...params } = routed?.params ?? read;
     for (const [param, v] of [
       ["task", task],
       ["idempotency_key", idempotencyKey],
@@ -237,7 +239,7 @@ async function call(
       }
     }
     // Within the result budget (05 §3): a read is kept to what fits, and recorded so.
-    const budget = budgetFor(tool.name, BUDGET);
+    const budget = budgetFor(tool.name, BUDGET, operation);
     const run = async (body: Record<string, unknown>) =>
       (await runOperation({
         tenant,
@@ -274,7 +276,7 @@ async function call(
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
   record?.(
-    tool,
+    operation === tool.operation ? tool : { ...tool, operation },
     t0,
     refused !== undefined
       ? { ok: false, error: refused }
@@ -308,6 +310,7 @@ async function call(
         text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
           scoped: principal.visibility.kind === "scoped",
           schema: toolsFor(principal).some((t) => t.name === "saveslot_schema_draft"),
+          delete: toolsFor(principal).some((t) => t.name === "saveslot_delete"),
         }),
       },
     ],
@@ -330,6 +333,9 @@ export function withExample(
   )
     return error;
   const param = typeof error["param"] === "string" ? error["param"].split("/")[0] : undefined;
+  // A handle is answered alike whatever it is (04-contract §15: one never given, one of a slot the
+  // caller does not see): no example, which could only show a handle that is none.
+  if (param === "confirm") return error;
   const example =
     tool.examples.find((x) => param !== undefined && param !== "" && Object.hasOwn(x, param)) ??
     tool.examples.find((x) => Object.keys(x).length > 0);

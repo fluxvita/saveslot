@@ -387,7 +387,7 @@
   {
     "name": "saveslot_sources",
     "title": "Find what this user originally said (sources)",
-    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. This is the evidence, not the records: what the user recorded is in the tables. A result holds at most 36,000 bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (`from`, `to`) or a slot first. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
+    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. And preview what a deletion would remove (`mode: \"deletion_preview\"`); a preview deletes nothing. The preview returns the `dc_…` needed to carry out the deletion, to be handed to saveslot_delete. This is the evidence, not the records: what the user recorded is in the tables. A result holds at most 36,000 bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (`from`, `to`) or a slot first. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -396,9 +396,10 @@
           "enum": [
             "list",
             "search",
-            "get"
+            "get",
+            "deletion_preview"
           ],
-          "description": "`list` (default): the source data, newest first; `search`: by words in it; `get`: one, with its text and what it produced."
+          "description": "`list` (default): the source data, newest first; `search`: by words in it; `get`: one, with its text and what it produced. `deletion_preview`: what deleting some would remove."
         },
         "slot": {
           "type": "string",
@@ -430,6 +431,30 @@
         "id": {
           "type": "string",
           "description": "Required with `get`: a source ID (`s_…`)."
+        },
+        "deletion": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "privacy"
+              ]
+            },
+            "sources": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "sources"
+          ],
+          "additionalProperties": false,
+          "description": "Required with `deletion_preview`: `{kind: \"privacy\", sources: [s_…]}`, the source data to delete, which must be in the same slot. A preview deletes nothing, and returns the `dc_…` for carrying it out. Do not use it when you only want a record to stop counting and keep the words. For that, use `revoke` of saveslot_write."
         },
         "limit": {
           "type": "integer",
@@ -518,7 +543,7 @@
   {
     "name": "saveslot_write",
     "title": "Save, update or correct this user's records",
-    "description": "Write one or more records to base tables (one slot, one transaction). The intent is one of four: `insert` a new record; `update` when something changed or more is known; `correct` when the value was recorded wrongly in the first place; `revoke` when the record should not exist (its history is kept). When changing an existing row, bring back the `ver` and `sv` you read. To clear an optional field, write `null`. Write table and field names as saveslot_catalog gives them. Derived tables are read-only: write to their source tables. Do not write each reading a device produces (heart rate, glucose): record a summary of each activity or day. A moment with its zone, such as `2026-11-12T09:30:53+08:00[Asia/Shanghai]`, is recorded as given; with an offset only (`+08:00`) it is taken in the slot's time zone and the receipt notes it; an object such as `{instant, zone}` is refused. `replayed: true` in the receipt means this was a repeat and nothing new was written; when a record with the same content really happened again, write it with a different `idempotency_key`. Periods of state tables are `[valid_from, valid_to)`, the end not included: for \"until 11-20 (included)\" pass `valid_to: \"2026-11-21\"`. Without an end, only up to the next recorded change; the receipt says nothing after it was touched. So for \"from 11-02 the budget is 3000\" pass `valid_from: \"2026-11-02\"` and no `valid_to`: a change recorded for 11-10 stays. `valid_to: \"open\"` carries the value on with no end: when there are recorded changes after it, it would overwrite them, and then it does not take effect until the user confirms it; with none after it, it takes effect at once. Writing by `entity_key` creates the entity when it does not exist; the receipt lists the keys the table already has. `revoke` without a period revokes the whole entity, with a period it leaves that period without a value. For \"undo that change\" or \"put it back as it was\", use `revert: {undo: <the #n of that write>}`: it undoes only what of that write is still in effect; what others changed since is skipped and listed in the receipt. Records from another system, in a table with a source key: `external_key` instead of `row`, every key field, no `ver`. One already there is compared with what was last delivered, one not there is added; one unchanged leaves nothing; one the user revoked is skipped. When what you write was decided from other records in saveslot (tasks planned by a release date, a budget set from an income), you can list those records and the `ver` you read in `premises`. If they change later, this row carries \"premise changed\" for anyone who reads it, naming the record and the operation; its values are not changed. When you read a row with \"premise changed\" and it needs adjusting, change it as usual with new `premises`; when it still holds, an `update` with `premises` and no `set` says so; `premises: []` clears them. List only the records really used, not everything read; when what you used is a derived value, list the base record it sums up. When this write becomes a candidate or awaits confirmation, it declares premises only for the fields it writes; `premises: []` still clears the whole row. When it changed retroactively or as a plan, the mark gives no business time, and a read without one gives the current period only: see the change with saveslot_history. A write that would overwrite recorded changes does not take effect at once: the receipt lists what would be overwritten, and the pending item; it takes effect when that item is confirmed with saveslot_resolve. Writing never deletes the original words. Returns saved or pending, and the derived values affected.",
+    "description": "Write one or more records to base tables (one slot, one transaction). The intent is one of four: `insert` a new record; `update` when something changed or more is known; `correct` when the value was recorded wrongly in the first place; `revoke` when the record should not exist (its history is kept). When changing an existing row, bring back the `ver` and `sv` you read. To clear an optional field, write `null`. Write table and field names as saveslot_catalog gives them. Derived tables are read-only: write to their source tables. Do not write each reading a device produces (heart rate, glucose): record a summary of each activity or day. A moment with its zone, such as `2026-11-12T09:30:53+08:00[Asia/Shanghai]`, is recorded as given; with an offset only (`+08:00`) it is taken in the slot's time zone and the receipt notes it; an object such as `{instant, zone}` is refused. `replayed: true` in the receipt means this was a repeat and nothing new was written; when a record with the same content really happened again, write it with a different `idempotency_key`. Periods of state tables are `[valid_from, valid_to)`, the end not included: for \"until 11-20 (included)\" pass `valid_to: \"2026-11-21\"`. Without an end, only up to the next recorded change; the receipt says nothing after it was touched. So for \"from 11-02 the budget is 3000\" pass `valid_from: \"2026-11-02\"` and no `valid_to`: a change recorded for 11-10 stays. `valid_to: \"open\"` carries the value on with no end: when there are recorded changes after it, it would overwrite them, and then it does not take effect until the user confirms it; with none after it, it takes effect at once. Writing by `entity_key` creates the entity when it does not exist; the receipt lists the keys the table already has. `revoke` without a period revokes the whole entity, with a period it leaves that period without a value. For \"undo that change\" or \"put it back as it was\", use `revert: {undo: <the #n of that write>}`: it undoes only what of that write is still in effect; what others changed since is skipped and listed in the receipt. Records from another system, in a table with a source key: `external_key` instead of `row`, every key field, no `ver`. One already there is compared with what was last delivered, one not there is added; one unchanged leaves nothing; one the user revoked is skipped. When what you write was decided from other records in saveslot (tasks planned by a release date, a budget set from an income), you can list those records and the `ver` you read in `premises`. If they change later, this row carries \"premise changed\" for anyone who reads it, naming the record and the operation; its values are not changed. When you read a row with \"premise changed\" and it needs adjusting, change it as usual with new `premises`; when it still holds, an `update` with `premises` and no `set` says so; `premises: []` clears them. List only the records really used, not everything read; when what you used is a derived value, list the base record it sums up. When this write becomes a candidate or awaits confirmation, it declares premises only for the fields it writes; `premises: []` still clears the whole row. When it changed retroactively or as a plan, the mark gives no business time, and a read without one gives the current period only: see the change with saveslot_history. A write that would overwrite recorded changes does not take effect at once: the receipt lists what would be overwritten, and the pending item; it takes effect when that item is confirmed with saveslot_resolve. Writing never deletes the original words. To delete what the user said, preview it with `deletion_preview` of saveslot_sources, then use saveslot_delete. Returns saved or pending, and the derived values affected.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -882,6 +907,39 @@
     },
     "annotations": {
       "title": "Track a new kind of thing, or restructure an existing one",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "saveslot_delete",
+    "title": "Delete what this user said, after a preview",
+    "description": "Carry out a deletion that has been previewed; the parameter is the `dc_…` returned by `deletion_preview` of saveslot_sources. A deletion removes those original words and every value derived from them, and the other records are recomputed from the sources that remain; before carrying it out, have the user confirm the range in the preview. When a record should not exist but the original words may stay, use `revoke` of saveslot_write.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "confirm": {
+          "type": "string",
+          "description": "The `dc_…` returned by `deletion_preview` of saveslot_sources, passed back unchanged. It is bound to that preview; if the data changes after the preview, `preview_outdated` is reported with the new preview: tell the user the new range before deleting."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "Normally not given: the same `dc_…` sent again gives the receipt of the first confirmation."
+        },
+        "task": {
+          "type": "string",
+          "description": "A short label for this task (such as `weekly-review`): use the same value for the reads and writes of one task, so that saveslot can match the versions you read with your later writes. Never put the user's words or data in it."
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Delete what this user said, after a preview",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,

@@ -79,7 +79,8 @@ const SHAPES = {
     `^(?:(?:tn|u|ci|r|e)_${CROCKFORD}{26}|(?:sl|s|pi|d|rd)_${CROCKFORD}{16}|[vh]${SEQ}\\.${RESTORES}|iv_${CROCKFORD}{16}\\.${SEQ}\\.${RESTORES})$`,
   ),
   // A paging handle as the service signs it.
-  handle: /^cur_[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/,
+  // A paging handle (`cur_`) or a deletion's (`dc_`), as the service signs them.
+  handle: /^(?:cur|dc)_[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/,
   // Slot, table and field names: a letter, then letters, digits and underscores, 63 at most
   // (07-schema-evolution «名字»).
   name: /^[A-Za-z][A-Za-z0-9_]{0,62}$/,
@@ -131,8 +132,7 @@ function shaped(ok: boolean, what: string, v: string): Part {
 }
 
 /** The next page's handle the service just signed; never one a caller sent. */
-export const handle = (v: string): Part =>
-  shaped(SHAPES.handle.test(mustString(v)), "a paging handle", v);
+export const handle = (v: string): Part => shaped(SHAPES.handle.test(mustString(v)), "a handle", v);
 
 /** An ID or a version token, as the service writes it; never one a caller sent. */
 export const id = (v: string): Part => shaped(SHAPES.id.test(mustString(v)), "an ID", v);

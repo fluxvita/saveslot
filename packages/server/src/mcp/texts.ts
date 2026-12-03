@@ -291,9 +291,10 @@ export const SOURCES = {
   title: "Find what this user originally said (sources)",
   description: [
     "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
+    'And preview what a deletion would remove (`mode: "deletion_preview"`); a preview deletes nothing.',
     {
-      text: 'And preview what a deletion would remove (`mode: "deletion_preview"`); a preview deletes nothing.',
-      later: "P3",
+      text: "The preview returns the `dc_…` needed to carry out the deletion, to be handed to saveslot_delete.",
+      needs: "saveslot_delete",
     },
     "This is the evidence, not the records: what the user recorded is in the tables.",
     `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (\`from\`, \`to\`) or a slot first.`,
@@ -305,7 +306,7 @@ export const SOURCES = {
   params: {
     mode: [
       "`list` (default): the source data, newest first; `search`: by words in it; `get`: one, with its text and what it produced.",
-      { text: "`deletion_preview`: what deleting some would remove.", later: "P3" },
+      "`deletion_preview`: what deleting some would remove.",
     ],
     slot: ["Only the source data of this slot."],
     kind: ["Only one kind: `user_message`, `agent_note`, `tool_result`, `file_ref` or `api_call`."],
@@ -317,6 +318,11 @@ export const SOURCES = {
       "Required with `search`: the words to find. In this version a substring: write words the user would have used, not a question.",
     ],
     id: ["Required with `get`: a source ID (`s_…`)."],
+    deletion: [
+      'Required with `deletion_preview`: `{kind: "privacy", sources: [s_…]}`, the source data to delete, which must be in the same slot. A preview deletes nothing, and returns the `dc_…` for carrying it out.',
+      "Do not use it when you only want a record to stop counting and keep the words.",
+      { text: "For that, use `revoke` of saveslot_write.", needs: "saveslot_write" },
+    ],
   },
 } as const satisfies ToolTexts;
 
@@ -522,6 +528,36 @@ export const SCHEMA_DRAFT = {
       "At least one base table; at most 100 tables and 200 fields in a table.",
       "Tables and fields may have `aliases`: what the user calls them (colloquial names, old names, another language), at most 8; they help match the user's words to the catalog and are not written into a request in place of the name. While a table has had no data written, its time type, `entity_key`, `granularity` and reference targets can be changed in this document.",
       "Names and descriptions are what every agent of this user will read: do not put the user's private words in them.",
+    ],
+  },
+} as const satisfies ToolTexts;
+
+export const DELETE = {
+  title: "Delete what this user said, after a preview",
+  description: [
+    "Carry out a deletion that has been previewed; the parameter is the `dc_…` returned by `deletion_preview` of saveslot_sources.",
+    "A deletion removes those original words and every value derived from them, and the other records are recomputed from the sources that remain; before carrying it out, have the user confirm the range in the preview.",
+    {
+      // Orphaned sources come with physical deletion at the due time (07-scope-v1 §7).
+      text: "The preview and the receipt list the source data that remains after the deletion but no longer supports any data; to forget those too, list them in the deletion as well.",
+      later: "P3",
+    },
+    {
+      // Cancelling within the grace period is not in this version yet (07-scope-v1 §7).
+      text: "It can be cancelled within 24 hours after confirmation (the receipt gives how).",
+      later: "P3",
+    },
+    {
+      text: "When a record should not exist but the original words may stay, use `revoke` of saveslot_write.",
+      needs: "saveslot_write",
+    },
+  ],
+  params: {
+    confirm: [
+      "The `dc_…` returned by `deletion_preview` of saveslot_sources, passed back unchanged. It is bound to that preview; if the data changes after the preview, `preview_outdated` is reported with the new preview: tell the user the new range before deleting.",
+    ],
+    idempotency_key: [
+      "Normally not given: the same `dc_…` sent again gives the receipt of the first confirmation.",
     ],
   },
 } as const satisfies ToolTexts;

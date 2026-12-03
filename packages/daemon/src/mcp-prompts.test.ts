@@ -82,10 +82,10 @@ for (const era of ["legacy", "modern"] as const satisfies readonly Era[]) {
       await c.close();
       expect(capabilities?.prompts).toEqual({ listChanged: false });
       expect(instructions).toContain("When to write:");
-      // saveslot_schema_draft is listed (it creates slots); saveslot_delete is not in this
-      // version: nothing points to it.
+      // saveslot_schema_draft is listed (it creates slots), and saveslot_delete: the line on
+      // agreeing to a deletion's range first.
       expect(instructions).toContain("submit it with saveslot_schema_draft only after they agree");
-      expect(instructions).not.toContain("Before deleting,");
+      expect(instructions).toContain("Before deleting,");
       expect(instructions.endsWith("health: 1 table\nledger: 1 table")).toBe(true);
       expect(listed.prompts.map((p) => p.name)).toEqual(["overview", "pending", "track"]);
       expect(textOf(track)).toContain("draft a schema (tables, fields, units) to show me");

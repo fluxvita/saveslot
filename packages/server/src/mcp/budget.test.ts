@@ -545,3 +545,45 @@ describe("the budget's number", () => {
     expect(text.length).toBeLessThan(BUDGET / 2);
   });
 });
+
+describe("a deletion over the budget", () => {
+  const SAMPLE = JSON.parse(readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"))[
+    "sources-deletion-preview"
+  ].result as R;
+  const RECEIPT = JSON.parse(
+    readFileSync(new URL("./receipts.samples.json", import.meta.url), "utf8"),
+  )["delete-receipt"].result as R;
+  const many = <T>(xs: readonly T[], n: number): T[] =>
+    Array.from({ length: n }, (_, i) => xs[i % xs.length] as T);
+
+  it("a preview has no page in this version: too large, to preview fewer sources", () => {
+    const b = budgetFor("saveslot_sources", 2_000, "deletion_preview");
+    const big = { ...SAMPLE, rows: many(SAMPLE["rows"] as R[], 40) };
+    expect(() => b.finish(big)).toThrow(
+      expect.objectContaining({
+        code: "too_large",
+        detail: expect.objectContaining({ reason: "result_budget", narrow_by: ["deletion"] }),
+      }),
+    );
+    expect(b.finish(SAMPLE)).toEqual(SAMPLE);
+  });
+
+  it("a receipt is not refused: its rows keep their target and ver, then the first that fit, and it says so", () => {
+    const rows = many(RECEIPT["rows"] as R[], 400).map((r, i) => ({ ...r, ver: `v${16 + i}.0` }));
+    const big = { ...RECEIPT, rows, rows_total: rows.length };
+    const out = budgetFor("saveslot_delete", 6_000).finish(big);
+    expect(sizeOfText(renderResult("saveslot_delete", out))).toBeLessThanOrEqual(6_000);
+    expect(out["deletion"]).toEqual(RECEIPT["deletion"]);
+    expect(out["seq"]).toBe(RECEIPT["seq"]);
+    expect(out["omitted"]).toEqual(expect.arrayContaining(["rows", "lists"]));
+    const kept = out["rows"] as R[];
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(rows.length);
+    for (const r of kept) expect(Object.keys(r).sort()).toEqual(["target", "ver"]);
+    const text = renderResult("saveslot_delete", out);
+    expect(text).toContain("The receipt was shortened to fit; the deletion took effect.");
+    expect(text).toContain(
+      `${rows.length - kept.length} more rows are not listed in this receipt.`,
+    );
+  });
+});

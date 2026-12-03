@@ -1335,3 +1335,199 @@ describe("a renamed warning (05 §4.3)", () => {
     expect(at).toBeGreaterThan(text.indexOf("untrusted-data"));
   });
 });
+
+describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => {
+  const S = (c: string) => `s_${c.repeat(16)}`;
+  const PI = (c: string) => `pi_${c.repeat(16)}`;
+  const ROW = (c: string) => `r_${c.repeat(26)}`;
+  const ENT = `e_${"E".repeat(26)}`;
+  const DC = `dc_payload.${"A".repeat(43)}`;
+  const preview = {
+    confirm: DC,
+    confirm_expires_at: "2026-11-12T09:22:30Z",
+    slot: "ledger",
+    kind: "privacy",
+    totals: { sources: 2, rows: 3, derived: 0 },
+    rows: [
+      { target: { table: "expenses", row: ROW("1") }, result: "deleted", basis: { date: [] } },
+      {
+        target: { table: "expenses", row: ROW("2") },
+        result: "fields_reverted",
+        after: { values: { date: "2026-11-10", amount: { value: "45", unit: "CNY" } } },
+        reverted_to: {
+          amount: {
+            value: { value: "45", unit: "CNY" },
+            from_seq: 21,
+            reason: "later_write_removed",
+          },
+        },
+        basis: { date: [21] },
+        co_evidence: [S("C")],
+        external_key_removed: true,
+      },
+      {
+        target: { table: "budgets", entity: ENT },
+        result: "resegmented",
+        after: {
+          spans: [
+            { from: "2026-11-01", to: "2026-11-10", values: null },
+            { from: "2026-11-10", values: { amount: { value: "3000", unit: "CNY" } } },
+          ],
+        },
+        gaps_opened: [
+          { valid: { from: "2026-11-01", to: "2026-11-10" }, cause: "required_field_removed" },
+        ],
+        external_key_frozen: { also_by: [PI("F")] },
+        basis: { amount: [30] },
+      },
+    ],
+    total: 3,
+    now_effective: [
+      {
+        seq: 23,
+        target: { table: "expenses", row: ROW("2") },
+        fields: { note: "tea" },
+        item: PI("A"),
+        item_becomes: "superseded",
+      },
+    ],
+    now_effective_total: 1,
+    now_awaiting: [
+      {
+        seq: 24,
+        target: { table: "budgets", entity: ENT },
+        fields: { amount: { value: "2500", unit: "CNY" } },
+        valid: { from: "2026-11-15" },
+        from_item: PI("B"),
+        impact: {},
+      },
+    ],
+    now_awaiting_total: 1,
+    superseded: [{ item: PI("A"), type: "conflict", reason: "deleted" }],
+    superseded_total: 1,
+    dangling_refs: [
+      {
+        target: { table: "tasks", row: ROW("3") },
+        field: "expense",
+        to: { table: "expenses", row: ROW("1") },
+      },
+    ],
+    dangling_refs_total: 1,
+    premise_affected: { count: 2, rows: [{ target: { table: "tasks", row: ROW("4") } }] },
+    orphaned_sources: [S("D")],
+    orphaned_sources_total: 1,
+    not_deleted: [{ kind: "external_file", sources: [S("1")] }, { kind: "schema_text" }],
+  };
+
+  it("the preview: the totals first, each row and why, the sections apart, the handle last", () => {
+    const text = renderStrict("saveslot_sources", preview);
+    const lines = text.split("\n");
+    expect(lines[1]).toBe(
+      "Will delete 2 sources and 3 rows in ledger, and recompute 0 derived values",
+    );
+    expect(text).toContain(
+      `expenses ${ROW("1")} whole row deleted: date comes only from what is deleted`,
+    );
+    expect(text).toContain(`expenses ${ROW("2")} kept, some fields go back to an earlier value`);
+    expect(text).toContain("  amount goes back to 45 ");
+    expect(text).toContain(`(from #21)`);
+    expect(text).toContain(
+      `The same write also has ${S("C")}; it can be set to corroborate by field before deleting`,
+    );
+    expect(text).toContain("This row will lose its source key");
+    expect(text).toContain(`budgets ${ENT} kept, its periods change`);
+    expect(text).toContain(
+      "2026-11-01 until 2026-11-10 will have no value: a required field has no remaining source there",
+    );
+    expect(text).toContain(`It is also frozen by ${PI("F")}`);
+    expect(text).toContain("The following writes that were not in effect will take effect:");
+    expect(text).toContain(`#23 expenses ${ROW("2")}: note `);
+    expect(text).toContain(`its item ${PI("A")} closes`);
+    expect(text).toContain("The following writes will become awaiting confirmation:");
+    expect(text).toContain(`#24 budgets ${ENT}: amount 2500 `);
+    expect(text).toContain(` · from 2026-11-15 · now in ${PI("B")}`);
+    expect(text).toContain(`Superseded by the deletion: ${PI("A")} conflict.`);
+    expect(text).toContain(`tasks ${ROW("3")} expense → expenses ${ROW("1")}`);
+    expect(text).toContain(
+      `The following 2 rows rest on values that will be changed; after the deletion they will carry "premise changed", but will not be deleted: tasks ${ROW("4")} (and 1 more)`,
+    );
+    expect(text).toContain(`they can be added to the deletion: ${S("D")}`);
+    expect(text).toContain(`Not deleted: the files themselves, outside saveslot (${S("1")});`);
+    expect(lines.at(-1)).toBe(
+      `Tell the user the range above and carry it out only after they agree: saveslot_delete with confirm ${DC} (valid until 2026-11-12T09:22:30Z).`,
+    );
+  });
+
+  it("a connection that cannot delete is told the user does it with one that may", () => {
+    const text = renderStrict("saveslot_sources", preview, new Date(), {
+      scoped: false,
+      schema: false,
+      delete: false,
+    });
+    expect(text.split("\n").at(-1)).toBe(
+      `This connection cannot carry out a deletion: the user can do it with a connection that may delete, using ${DC} (valid until 2026-11-12T09:22:30Z).`,
+    );
+  });
+
+  it("preview_outdated: the deletion as it is now, with the new handle, and to tell the user", () => {
+    const { confirm: _, confirm_expires_at: __, ...now } = preview;
+    const text = renderError({
+      code: "preview_outdated",
+      message: "what the preview lists has changed",
+      preview: now,
+      confirm: DC,
+      confirm_expires_at: "2026-11-12T09:22:30Z",
+    });
+    expect(text).toContain("The deletion now:");
+    expect(text).toContain("  Will delete 2 sources and 3 rows in ledger");
+    expect(text).toContain(`saveslot_delete with confirm ${DC}`);
+    expect(text).toContain("tell the user the new range, and carry it out with the new dc_");
+  });
+
+  it("the receipt: the deletion and its grace period, the totals, the writes now awaiting with their items", () => {
+    const receipt = {
+      deletion: {
+        id: PI("K"),
+        item_ver: `iv_${"K".repeat(16)}.42.0`,
+        expires_at: "2026-11-12T09:12:30Z",
+        cancel_with: { op: "resolve", id: PI("K"), decision: "cancel" },
+      },
+      seq: 42,
+      kind: "privacy",
+      totals: { sources: 1, rows: 1, derived: 0 },
+      rows: [{ ...preview.rows[1], ver: "v42.0" }],
+      rows_total: 1,
+      now_effective: [],
+      now_effective_total: 0,
+      now_awaiting: [
+        {
+          seq: 24,
+          target: { table: "budgets", entity: ENT },
+          item: { id: PI("B"), item_ver: `iv_${"B".repeat(16)}.42.0` },
+          impact: {},
+        },
+      ],
+      now_awaiting_total: 1,
+      superseded: [],
+      superseded_total: 0,
+      not_deleted: [{ kind: "schema_text" }],
+      derived: [],
+      derived_total: 0,
+      retained_metadata: ["event_headers"],
+      local_deferred: true,
+    };
+    const text = renderStrict("saveslot_delete", receipt);
+    expect(text).toContain(
+      `Deletion confirmed · ${PI("K")} (version iv_${"K".repeat(16)}.42.0) · #42 · its grace period ends 2026-11-12T09:12:30Z`,
+    );
+    expect(text).toContain("Deleted 1 source; 1 row affected; 0 derived values recomputed");
+    expect(text).toContain(`(ver=v42.0)`);
+    expect(text).toContain(
+      `#24 budgets ${ENT} · item ${PI("B")} (version iv_${"B".repeat(16)}.42.0)`,
+    );
+    expect(text).toContain("tell the user, and resolve each only once they decide");
+    expect(text).toContain("the erasure is carried out at its next start");
+    // Cancelling is not in this version: the receipt does not offer it.
+    expect(text).not.toContain("cancel");
+  });
+});

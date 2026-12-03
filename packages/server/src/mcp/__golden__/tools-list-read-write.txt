@@ -387,7 +387,7 @@
   {
     "name": "saveslot_sources",
     "title": "Find what this user originally said (sources)",
-    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. This is the evidence, not the records: what the user recorded is in the tables. A result holds at most 36,000 bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (`from`, `to`) or a slot first. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
+    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. And preview what a deletion would remove (`mode: \"deletion_preview\"`); a preview deletes nothing. This is the evidence, not the records: what the user recorded is in the tables. A result holds at most 36,000 bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (`from`, `to`) or a slot first. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -396,9 +396,10 @@
           "enum": [
             "list",
             "search",
-            "get"
+            "get",
+            "deletion_preview"
           ],
-          "description": "`list` (default): the source data, newest first; `search`: by words in it; `get`: one, with its text and what it produced."
+          "description": "`list` (default): the source data, newest first; `search`: by words in it; `get`: one, with its text and what it produced. `deletion_preview`: what deleting some would remove."
         },
         "slot": {
           "type": "string",
@@ -430,6 +431,30 @@
         "id": {
           "type": "string",
           "description": "Required with `get`: a source ID (`s_…`)."
+        },
+        "deletion": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "privacy"
+              ]
+            },
+            "sources": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "sources"
+          ],
+          "additionalProperties": false,
+          "description": "Required with `deletion_preview`: `{kind: \"privacy\", sources: [s_…]}`, the source data to delete, which must be in the same slot. A preview deletes nothing, and returns the `dc_…` for carrying it out. Do not use it when you only want a record to stop counting and keep the words. For that, use `revoke` of saveslot_write."
         },
         "limit": {
           "type": "integer",

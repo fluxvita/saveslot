@@ -5,7 +5,8 @@
 // row revoked since; a schema_change item open, and one superseded; a timeline with a resolution and an undo, and one of a state table; a query
 // of a state table and of an event table; the catalog's list, and its tables of each kind; a sql
 // result with a disputed row among those it read; the catalog's list with no slot, for each kind of
-// credential. Update
+// credential; a deletion preview (`deletion_preview` of saveslot_sources), a row deleted whole and
+// one kept with a field gone back. Update
 // the golden files with `pnpm exec vitest run packages/server/src/mcp/reads.test.ts -u`.
 
 import { readFileSync } from "node:fs";
