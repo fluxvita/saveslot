@@ -366,7 +366,7 @@ export function planSchema(
       if (r.currentSv !== t["sv"] || r.compiled === undefined)
         throw inconsistent(`slot ${String(slot)} is not at version ${String(t["sv"])}`);
       return [
-        { kind: "ddl", sql: dropDdl(r.compiled) },
+        { kind: "drop", sql: dropDdl(r.compiled) },
         { kind: "slot_remove", slot: slot as string, tables: r.compiled.tables.map((x) => x.id) },
       ];
     }

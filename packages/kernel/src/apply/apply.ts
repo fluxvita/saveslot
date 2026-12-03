@@ -420,6 +420,12 @@ function planOther(
 
 // --- what a plan reads -------------------------------------------------------------------------
 
+/**
+ * How long dropping a removed slot's tables waits for the reads using them, other processes'
+ * included (02-architecture §7 «删表有等待上限»): past it the removal is given up, nothing changed.
+ */
+export const DROP_WAIT_MS = 5_000;
+
 const UPDATES_ITEM = new Set(["item.merged", "item.refreshed", "item.superseded", "item.resolved"]);
 
 /** Reads, in the caller's transaction, what the plan of a parsed event needs from the state. */
@@ -1384,6 +1390,15 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
     case "ddl":
       if (c.sql !== "") await tx.exec(c.sql);
       return;
+    case "drop": {
+      if (c.sql === "") return;
+      // Bounded for these statements only: the setting the transaction had is put back after.
+      const was = await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v");
+      await tx.query("SELECT set_config('lock_timeout', $1, true)", [`${DROP_WAIT_MS}ms`]);
+      await tx.exec(c.sql);
+      await tx.query("SELECT set_config('lock_timeout', $1, true)", [was.rows[0]?.v ?? "0"]);
+      return;
+    }
     case "catalog_insert":
       await tx.query(
         "INSERT INTO catalog (table_id, sv, slot_id, structure) VALUES ($1, $2, $3, $4)",

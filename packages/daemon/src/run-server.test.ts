@@ -59,7 +59,9 @@ import {
   testBackend,
 } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
+import { LEDGER } from "./contract-suite.fixture.ts";
 import { SAMPLE_SLOT } from "./format-sample.fixture.ts";
+import { httpDriver } from "./http-driver.fixture.ts";
 import {
   CellIdentityRefused,
   CellUnreachable,
@@ -5007,4 +5009,149 @@ describe("runServer: the cell's server told apart", () => {
     expect(refused).toBeInstanceOf(CellIdentityRefused);
     expect(refused).toMatchObject({ sqlState: "XX000" });
   });
+});
+
+// Two processes on one tenant, one removing a slot while the other reads it (02-architecture §7
+// «读到别的进程刚删掉的表», «删表有等待上限»): the reading process's store holds its read
+// transaction at a statement on the slot's physical table, before it runs or after. PostgreSQL only:
+// PGlite has one connection to a database.
+describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by another process", () => {
+  /** Two servers on one control database; the first's reads held at the slot's table as `gate` says. */
+  async function twoProcesses() {
+    const c = await controlDb();
+    const cfg = config();
+    await CursorKeys.createFile(cfg.handleKeyFile);
+    const t = tenants();
+    const gate = {
+      at: undefined as "before" | "after" | undefined,
+      reached: () => {},
+      release: () => {},
+    };
+    type Store = Awaited<ReturnType<TenantPoolOptions["backend"]["open"]>>;
+    type Tx = Parameters<Parameters<Store["read"]>[0]>[0];
+    const holding: TenantPoolOptions["backend"] = {
+      open: async (ref, opts) => {
+        const store = await t.backend.open(ref, opts);
+        const held = (tx: Tx): Tx => ({
+          ...tx,
+          query: (async (sql: string, params?: readonly unknown[]) => {
+            const onTable = gate.at !== undefined && /\bt_t\d+_v\d+\b/.test(sql);
+            const at = onTable ? gate.at : undefined;
+            if (at !== undefined) gate.at = undefined;
+            if (at === "before") {
+              gate.reached();
+              await new Promise<void>((resolve) => {
+                gate.release = resolve;
+              });
+            }
+            const r = await tx.query(sql, params as never);
+            if (at === "after") {
+              gate.reached();
+              await new Promise<void>((resolve) => {
+                gate.release = resolve;
+              });
+            }
+            return r;
+          }) as Tx["query"],
+        });
+        return new Proxy(store, {
+          get(target, k) {
+            if (k === "read")
+              return (fn: (tx: Tx) => Promise<unknown>) => target.read((tx) => fn(held(tx)));
+            const v = Reflect.get(target, k);
+            return typeof v === "function" ? v.bind(target) : v;
+          },
+        });
+      },
+    };
+    const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+      control: c.cp as ServerControlPlane,
+      backend: t.backend,
+      name: "sasha",
+      password: "correct horse battery",
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: NOW,
+    });
+    const session = await sessionFor(c.store, user);
+    const start = (backend: TenantPoolOptions["backend"]) =>
+      runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: () => secondConnection(c.dir),
+        backend,
+        now: () => NOW,
+      });
+    const reader = await start(holding);
+    const remover = await start(t.backend);
+    const on = (s: RunningServer) => httpDriver(() => s.address);
+    const made = await on(remover)(session, "schema_draft", { document: LEDGER });
+    if (!("result" in made)) throw new Error(`no slot made: ${JSON.stringify(made)}`);
+    const slotId = made.result["slot_id"] as string;
+    /** The reader's next read held at the slot's table, `at` it; resolves once it is held there. */
+    const hold = (at: "before" | "after") =>
+      new Promise<void>((resolve) => {
+        gate.reached = resolve;
+        gate.at = at;
+      });
+    const close = async () => {
+      gate.release();
+      await reader.close();
+      await remover.close();
+    };
+    return { reader: on(reader), remover: on(remover), session, slotId, hold, gate, close };
+  }
+
+  it(
+    "a read whose snapshot still had the slot meets its table gone: done again, answered as the slot removed (unknown_table)",
+    async () => {
+      const p = await twoProcesses();
+      try {
+        const held = p.hold("before");
+        const reading = p.reader(p.session, "query", { table: "ledger.expenses" });
+        await held;
+        expect(await p.remover(p.session, "slots.remove", { slot_id: p.slotId })).toMatchObject({
+          result: expect.anything(),
+        });
+        p.gate.release();
+        // Answered as the slot removed: its table is a name that is not there (04-contract
+        // `unknown_table`), not an internal error.
+        const r = await reading;
+        expect(r).toMatchObject({ error: { code: "unknown_table" } });
+      } finally {
+        await p.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a removal waits at most 5 s for a read using the table: busy, nothing changed; once the read ends, removed",
+    async () => {
+      const p = await twoProcesses();
+      try {
+        const held = p.hold("after");
+        const reading = p.reader(p.session, "query", { table: "ledger.expenses" });
+        await held;
+        const at = performance.now();
+        const r = await p.remover(p.session, "slots.remove", { slot_id: p.slotId });
+        const waited = performance.now() - at;
+        expect(r).toMatchObject({
+          error: { code: "unavailable", reason: "busy", retry_after: 1 },
+        });
+        expect(waited).toBeGreaterThan(4_000);
+        expect(waited).toBeLessThan(15_000);
+        p.gate.release();
+        expect(await reading).toMatchObject({ result: expect.anything() });
+        // Nothing changed: the slot is there, and goes on a second try.
+        expect(JSON.stringify(await p.remover(p.session, "catalog", {}))).toContain(p.slotId);
+        expect(await p.remover(p.session, "slots.remove", { slot_id: p.slotId })).toMatchObject({
+          result: expect.anything(),
+        });
+      } finally {
+        await p.close();
+      }
+    },
+    T,
+  );
 });

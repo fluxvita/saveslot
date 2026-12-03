@@ -160,8 +160,29 @@ export class LostConnectionOf extends Error {
 }
 
 /**
- * A read-only operation that met its tenant's connection gone, nothing given yet: the caller's use
- * lends the tenant once more (opened again) and runs it again, once (server-callers.ts).
+ * The SQLSTATE an error or one of its causes carries (a store's error raised over by the kernel's),
+ * the outermost first.
+ */
+export function sqlStateIn(e: unknown): string | undefined {
+  let at: unknown = e;
+  for (let depth = 0; depth < 8 && at !== null && typeof at === "object"; depth++) {
+    const s = (at as { sqlState?: unknown }).sqlState;
+    if (typeof s === "string") return s;
+    at = (at as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/** A table not there (42P01): one another process dropped under a read (02-architecture §7). */
+export const TABLE_GONE = "42P01";
+/** A lock not had within its timeout (55P03): a slot's tables dropped past their wait. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
+/**
+ * A read-only operation that met its tenant's connection gone, or a table another process dropped
+ * (02-architecture §7 «读到别的进程刚删掉的表»), nothing given yet: the caller's use lends the tenant
+ * once more (opened again when its store is no longer usable) and runs it again, once
+ * (server-callers.ts).
  */
 export class RetryOnLostConnection extends Error {
   override readonly name = "RetryOnLostConnection";
@@ -239,6 +260,19 @@ export function contractError(
   // Logged where it was thrown (the try given up), once: answered as `connection_lost` is.
   if (e instanceof RetryOnLostConnection) {
     return new ContractError("unavailable", "the tenant's connection was gone; try again", {
+      reason: "busy",
+      retry_after: LOST_RETRY_AFTER,
+    });
+  }
+  // A read that met a table another process dropped, again on its second try; a removal whose
+  // tables were not dropped within their wait (02-architecture §7 «读到别的进程刚删掉的表»,
+  // «删表有等待上限»): nothing was changed, and to retry is the answer.
+  const state = sqlStateIn(e);
+  if (state === TABLE_GONE || state === LOCK_NOT_AVAILABLE) {
+    warn(state === TABLE_GONE ? "tenant_table_gone" : "tenant_drop_waited", {
+      ...(o.tenant !== undefined ? { tenant: o.tenant } : {}),
+    });
+    return new ContractError("unavailable", "the tenant is busy; try again", {
       reason: "busy",
       retry_after: LOST_RETRY_AFTER,
     });

@@ -313,6 +313,29 @@ describe("contractError", () => {
     });
   });
 
+  it("a table another process dropped, or a drop past its wait: unavailable (busy), found under a cause, told by name only", () => {
+    warnings.length = 0;
+    const store = (sqlState: string) =>
+      Object.assign(new Error(`relation "t_t1_v1" on db.example.internal`), { sqlState });
+    const over = (cause: unknown) => Object.assign(new Error("raised over"), { cause });
+    for (const [e, tenant] of [
+      [store("42P01"), "tn_x"],
+      [over(store("42P01")), undefined],
+      [over(over(store("55P03"))), "tn_x"],
+    ] as const) {
+      const c = contractError(e, warn, tenant !== undefined ? { tenant } : {});
+      expect([c.code, c.detail]).toEqual(["unavailable", { reason: "busy", retry_after: 1 }]);
+      expect(c.message).not.toContain("example");
+    }
+    expect(warnings).toEqual([
+      ["tenant_table_gone", { tenant: "tn_x" }],
+      ["tenant_table_gone", {}],
+      ["tenant_drop_waited", { tenant: "tn_x" }],
+    ]);
+    // Another SQLSTATE is not this: internal, as before.
+    expect(contractError(store("42703"), warn).code).toBe("internal");
+  });
+
   it("a read whose record could not be written: unavailable (busy), told by the cause's name and code only", () => {
     warnings.length = 0;
     const cause = Object.assign(new Error("disk full on db.example.internal"), {
