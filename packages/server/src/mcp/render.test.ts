@@ -1458,14 +1458,14 @@ describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => 
     );
   });
 
-  it("a connection that cannot delete is told the user does it with one that may", () => {
+  it("a connection that cannot delete: the handle and its expiry, with no call to make", () => {
     const text = renderStrict("saveslot_sources", preview, new Date(), {
       scoped: false,
       schema: false,
       delete: false,
     });
     expect(text.split("\n").at(-1)).toBe(
-      `This connection cannot carry out a deletion: the user can do it with a connection that may delete, using ${DC} (valid until 2026-11-12T09:22:30Z).`,
+      `Deletion handle: ${DC} (valid until 2026-11-12T09:22:30Z).`,
     );
   });
 

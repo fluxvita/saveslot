@@ -72,6 +72,14 @@ const CROCKFORD = "[0-9A-HJKMNP-TV-Z]";
 const SEQ = "[1-9][0-9]{0,15}";
 const RESTORES = "(?:0|[1-9][0-9]{0,8})";
 
+/**
+ * The longest `dc_` shown outside the boundary: the longest the service signs or takes back
+ * (`MAX_CONFIRM` of the service's handles). A payload of the sources' IDs grows about 28
+ * characters a source, so a fixed bound like the cursor's would put a preview of many sources
+ * inside the boundary.
+ */
+const MAX_CONFIRM = 1 << 20;
+
 /** The shapes a value outside the boundary may have. */
 const SHAPES = {
   // IDs as the kernel writes them; versions; item versions.
@@ -79,8 +87,10 @@ const SHAPES = {
     `^(?:(?:tn|u|ci|r|e)_${CROCKFORD}{26}|(?:sl|s|pi|d|rd)_${CROCKFORD}{16}|[vh]${SEQ}\\.${RESTORES}|iv_${CROCKFORD}{16}\\.${SEQ}\\.${RESTORES})$`,
   ),
   // A paging handle as the service signs it.
-  // A paging handle (`cur_`) or a deletion's (`dc_`), as the service signs them.
-  handle: /^(?:cur|dc)_[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/,
+  cursor: /^cur_[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/,
+  // A deletion's confirmation handle as the service signs it: it carries every source it binds,
+  // so its length is bounded by `MAX_CONFIRM` below, not here.
+  confirm: /^dc_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/,
   // Slot, table and field names: a letter, then letters, digits and underscores, 63 at most
   // (07-schema-evolution «名字»).
   name: /^[A-Za-z][A-Za-z0-9_]{0,62}$/,
@@ -117,9 +127,12 @@ function isTime(v: string): boolean {
   );
 }
 
+const isHandle = (v: string) =>
+  SHAPES.cursor.test(v) || (v.length <= MAX_CONFIRM && SHAPES.confirm.test(v));
+
 const isShaped = (v: string) =>
   SHAPES.id.test(v) ||
-  SHAPES.handle.test(v) ||
+  isHandle(v) ||
   SHAPES.name.test(v) ||
   SHAPES.number.test(v) ||
   SHAPES.code.test(v) ||
@@ -131,8 +144,11 @@ function shaped(ok: boolean, what: string, v: string): Part {
   return make("value", v);
 }
 
-/** The next page's handle the service just signed; never one a caller sent. */
-export const handle = (v: string): Part => shaped(SHAPES.handle.test(mustString(v)), "a handle", v);
+/**
+ * A handle the service just signed (the next page's `cur_`, a preview's `dc_`); never one a caller
+ * sent.
+ */
+export const handle = (v: string): Part => shaped(isHandle(mustString(v)), "a handle", v);
 
 /** An ID or a version token, as the service writes it; never one a caller sent. */
 export const id = (v: string): Part => shaped(SHAPES.id.test(mustString(v)), "an ID", v);
