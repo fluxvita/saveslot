@@ -110,6 +110,17 @@ const reportMigrationToStderr = (migration: string, sqlState: string | undefined
   );
 };
 
+/** The deletion registry not reconciled on opening, for an error of its own: its code only. */
+const reportRegistryToStderr = (code: string): void => {
+  console.error(`saveslot: deletion_registry_deferred: ${code}`);
+};
+
+/** An error's code for a report: its own `code`, or its name. Never its message. */
+const errorCode = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === "string" ? c : e instanceof Error ? e.name : "unknown";
+};
+
 /** A migration whose build failed on opening, with what failed: IDs and the kind, no value. */
 const reportMigrationFailedToStderr = (migration: string, detail: string | undefined): void => {
   console.error(
@@ -137,6 +148,11 @@ export async function openLocalTenant(o: {
    * version; the next opening tries again. Standard error otherwise.
    */
   readonly onMigrationDeferred?: (migration: string, sqlState: string | undefined) => void;
+  /**
+   * Told when reconciling the deletion registry on opening met an error of its own: its code. The
+   * tenant serves all the same; the next opening reconciles again. Standard error otherwise.
+   */
+  readonly onRegistryDeferred?: (code: string) => void;
   /** A migration whose build failed on opening (08 «失败与崩溃»: the detail is in the service log). */
   readonly onMigrationFailed?: (migration: string, detail: string | undefined) => void;
   /** @internal Tests only: failures injected into a migration taken up on opening. */
@@ -217,8 +233,16 @@ export async function openLocalTenant(o: {
     removeImportLeftovers(dir.dataDir, undefined, o.onLeftover);
     // `openTenant` step 4: the deletion registry reconciled with the log, before the tenant
     // serves. Step 5 (running tasks that fell due) comes with the deletion flows.
-    const registry = await reconcileDeletionRegistry({ store, anchor, tenant: dir.tenant });
-    if (registry.kind === "log_behind_registry") {
+    // Only a registry the log cannot have reached stops the tenant. An error of the reconciling
+    // itself is reported and the tenant serves: nothing reads the registry to erase yet, and the
+    // next opening reconciles again.
+    const registry = await reconcileDeletionRegistry({ store, anchor, tenant: dir.tenant }).catch(
+      (e: unknown) => {
+        (o.onRegistryDeferred ?? reportRegistryToStderr)(errorCode(e));
+        return undefined;
+      },
+    );
+    if (registry?.kind === "log_behind_registry") {
       await store.close();
       return {
         ok: false,

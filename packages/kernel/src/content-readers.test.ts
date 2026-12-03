@@ -208,6 +208,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
       readers: { priorDeletions: 1 },
     },
+    "ops/deletion-registry.ts": {
+      why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources) and positions, metadata no deletion removes, read as stored",
+      readers: { entryFromLog: 1 },
+    },
     "ops/deletion.ts": {
       why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks the deletion itself lists, read for their event numbers only, so the count is the first receipt's",
       readers: { confirmedAs: 1, replayedItems: 2 },

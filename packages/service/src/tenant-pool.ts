@@ -177,6 +177,11 @@ export interface TenantPoolOptions {
    */
   readonly onScratchDiscardFailure?: (tenant: TenantId, error: unknown) => void;
   /**
+   * Told when reconciling the deletion registry on opening met an error of its own: the tenant
+   * serves all the same; the next opening reconciles again. Standard error otherwise.
+   */
+  readonly onRegistryDeferred?: (tenant: TenantId, error: unknown) => void;
+  /**
    * Told when a migration a crash left started could not be taken up on opening, for an error that
    * is not the build failing (a lost connection, a timeout): its ID and SQLSTATE, no error text. The
    * tenant serves on its earlier version; the next opening tries again. Standard error otherwise.
@@ -327,6 +332,10 @@ const reportMigrationToStderr = (
 
 const reportDiscardToStderr = (tenant: TenantId, error: unknown): void => {
   console.error(`saveslot tenant pool: staging_not_discarded for ${tenant}: ${codeOf(error)}`);
+};
+
+const reportRegistryToStderr = (tenant: TenantId, error: unknown): void => {
+  console.error(`saveslot tenant pool: deletion_registry_deferred for ${tenant}: ${codeOf(error)}`);
 };
 
 const reportScratchDiscardToStderr = (tenant: TenantId, error: unknown): void => {
@@ -1097,8 +1106,21 @@ export class TenantPool {
       }
       // `openTenant` step 4: the control plane's deletion registry reconciled with the log, before
       // the tenant serves, as in the local mode. Step 5 comes with the deletion flows.
-      const registry = await reconcileDeletionRegistry({ store, anchor: control.anchors, tenant });
-      if (registry.kind === "log_behind_registry") {
+      // Only a registry the log cannot have reached stops the tenant; an error of the reconciling
+      // itself is reported and the tenant serves (nothing reads the registry to erase yet).
+      const registry = await reconcileDeletionRegistry({
+        store,
+        anchor: control.anchors,
+        tenant,
+      }).catch((e: unknown) => {
+        try {
+          (this.options.onRegistryDeferred ?? reportRegistryToStderr)(tenant, e);
+        } catch {
+          // A report that fails is not the pool's failure.
+        }
+        return undefined;
+      });
+      if (registry?.kind === "log_behind_registry") {
         const what = registry.mismatches
           .map((m) => `${m.deletion} (registry ${m.registry}, log ${m.log})`)
           .join(", ");

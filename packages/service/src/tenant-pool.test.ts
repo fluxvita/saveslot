@@ -1314,6 +1314,61 @@ describe("TenantPool: opening reconciles the deletion registry with the log", ()
   );
 
   it(
+    "reconciling failing of itself: reported, and the tenant serves; the next opening corrects it",
+    async () => {
+      const e = await tenantOf(owner());
+      // A deletion the log has, the registry lacks: the correction (add) fails here.
+      await cp.anchors.putDeletion(e.id, {
+        deletion: `pi_${"X".repeat(16)}` as never,
+        kind: "privacy",
+        state: "intent",
+        dueAt: NOW as never,
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      });
+      const failing = new Proxy(cp, {
+        get: (target, key) => {
+          if (key !== "anchors") {
+            const v = Reflect.get(target, key, target);
+            return typeof v === "function" ? v.bind(target) : v;
+          }
+          return new Proxy(target.anchors, {
+            get: (a, k) =>
+              k === "removeDeletion"
+                ? async () => {
+                    throw Object.assign(new Error("the anchor store is down"), {
+                      code: "anchor_down",
+                    });
+                  }
+                : (() => {
+                    const v = Reflect.get(a, k, a);
+                    return typeof v === "function" ? v.bind(a) : v;
+                  })(),
+          });
+        },
+      }) as typeof cp;
+      const told: string[] = [];
+      const p = pool(60_000, {
+        control: failing,
+        onRegistryDeferred: (tenant, err) =>
+          told.push(`${tenant} ${(err as { code?: string }).code}`),
+      });
+      // An intent entry with no deletion in the log is removed: here the removal fails.
+      const tail = await p.use(e.id, (t) => t.store.read((tx) => readTail(tx)));
+      expect(tail?.seq).toEqual(expect.any(Number));
+      expect(told).toEqual([`${e.id} anchor_down`]);
+      expect((await cp.anchors.read(e.id)).deletions).toHaveLength(1);
+      await p.closeAll();
+      const again = pool();
+      await again.use(e.id, async () => {});
+      expect((await cp.anchors.read(e.id)).deletions).toEqual([]);
+      await again.closeAll();
+    },
+    T,
+  );
+
+  it(
     "an entry the log cannot have reached: the tenant does not serve, the deletion and both states named",
     async () => {
       const e = await tenantOf(owner());
