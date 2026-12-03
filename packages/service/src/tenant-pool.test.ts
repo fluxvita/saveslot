@@ -156,14 +156,16 @@ describe("TenantPool", () => {
   );
 
   it(
-    "severs every tenant it has open, in use or idle; the next use opens it again (02-architecture §7 «控制面库断开»)",
+    "a tenant whose store was severed, in use or idle, is opened again at its next use (02-architecture §7 «控制面库断开»)",
     async () => {
       const severed: string[] = [];
+      // Every store opened, to be severed as a server severs them all at a break.
+      const stores: { sever?: () => void }[] = [];
       const cutting: StorageBackend = {
         open: async (ref, opts) => {
           const s = await backend.open(ref, opts);
           let cut = false;
-          return new Proxy(s, {
+          const lent = new Proxy(s, {
             get(target, k) {
               if (k === "sever") {
                 return () => {
@@ -176,6 +178,8 @@ describe("TenantPool", () => {
               return typeof v === "function" ? v.bind(target) : v;
             },
           });
+          stores.push(lent);
+          return lent;
         },
       };
       const reopened: string[] = [];
@@ -199,7 +203,7 @@ describe("TenantPool", () => {
         await held;
       });
       await using;
-      p.severAll();
+      for (const s of stores) s.sever?.();
       expect(severed.sort()).toEqual([databaseOf(idle.id), databaseOf(busy.id)].sort());
       release();
       await busyUse;

@@ -119,6 +119,7 @@ import {
   shareServerLock,
   tryShareServerLock,
 } from "./server-lock.ts";
+import { SeverableBackend } from "./severable-backend.ts";
 
 /** An upgrade's event as a log entry's fields: the group, the step or formats, and what it counted. */
 function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
@@ -467,6 +468,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     fail();
   });
   let pool: TenantPool | undefined;
+  // Every tenant store this process has open, whoever opened it: cut at a break.
+  let stores: SeverableBackend | undefined;
   /** Gives the control database up: the server stops, and its host exits 7 for it to be started anew. */
   const giveUp = (why: "unreachable" | "lock_taken" | "generation" | "starting" | "closing") => {
     warn("control_database_given_up", { why });
@@ -525,6 +528,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       for (const sql of HOLD_KEEPALIVE) await c.write((tx) => tx.query(sql)).catch(() => {});
       db.attach(c);
       broken = false;
+      stores?.resume();
       state = "ready";
       serving = true;
       warn("control_database_reconnected", { ms: String(Math.round(performance.now() - started)) });
@@ -540,7 +544,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   db.onBreak(() => {
     warn("control_database_lost", {});
     serving = false;
-    pool?.severAll();
+    stores?.severAll();
     if (!wasReady || closingStarted) return giveUp(closingStarted ? "closing" : "starting");
     broken = true;
     state = "starting";
@@ -627,7 +631,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       },
     );
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
-    const backend = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
+    const cellStorage = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
+    // Every part of the server opens tenants through it, so that a break cuts them all.
+    stores = new SeverableBackend(cellStorage);
+    const backend = stores.backend;
     const cursors = await CursorKeys.fromFile(config.handleKeyFile);
     const identity = await openIdentity({
       db,
@@ -644,7 +651,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
     // «各进程相同的配置»).
-    const cell = await cellIdentityOf(backend, config);
+    const cell = await cellIdentityOf(cellStorage, config);
     const fingerprint = fingerprintOf({
       trustedProxies: config.trustedProxies,
       publicUrl: config.publicUrl,

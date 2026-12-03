@@ -4472,11 +4472,37 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       const warned: [string, Readonly<Record<string, string>>][] = [];
       const t = tenants();
       const severed: string[] = [];
+      // The next store opened holds its `nth` read until `release` (`holdOpen`): an opening caught
+      // between the backend's open and the pool's lending it.
+      let hold:
+        | { readonly nth: number; readonly reached: () => void; readonly release: Promise<void> }
+        | undefined;
+      const holdOpen = (nth: number) => {
+        let reached!: () => void;
+        let release!: () => void;
+        const at = new Promise<void>((r) => {
+          reached = r;
+        });
+        hold = { nth, reached, release: new Promise<void>((r) => (release = r)) };
+        return { at, release };
+      };
       const backend: TenantPoolOptions["backend"] = {
         open: async (ref, opts) => {
+          const held = hold;
+          hold = undefined;
           const store = await t.backend.open(ref, opts);
+          let reads = 0;
           return new Proxy(store, {
             get(target, k) {
+              if (k === "read" && held !== undefined) {
+                return async <R>(fn: Parameters<typeof target.read<R>>[0]) => {
+                  if (++reads === held.nth) {
+                    held.reached();
+                    await held.release;
+                  }
+                  return target.read(fn);
+                };
+              }
               if (k === "sever") {
                 return () => {
                   severed.push(ref.kind === "postgres" ? ref.database : "");
@@ -4541,7 +4567,21 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await s.close();
         await other.close();
       };
-      return { c, s, gate, warned, other, cut, until, health, slots, severed, close };
+      return {
+        c,
+        s,
+        gate,
+        warned,
+        other,
+        cut,
+        until,
+        health,
+        slots,
+        severed,
+        close,
+        token,
+        holdOpen,
+      };
     }
 
     it(
@@ -4576,6 +4616,63 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
             expect.arrayContaining(["control_database_lost", "control_database_reconnected"]),
           );
           expect(events).not.toContain("control_database_given_up");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a tenant being opened at the break is cut too: its use fails retryable, nothing written without the lock",
+      async () => {
+        const b = await broken();
+        try {
+          // The request's tenant is opened for the first time: held after the backend opened it,
+          // at the opening's third read (past the log's tail, before the pool lends it).
+          const held = b.holdOpen(3);
+          const w = send(b.s, {
+            method: "POST",
+            path: "/v1/drafts",
+            headers: { authorization: `Bearer ${b.token}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              document: {
+                slot: "ledger",
+                base_version: null,
+                timezone: "Asia/Shanghai",
+                tables: [
+                  {
+                    name: "expenses",
+                    kind: "base",
+                    description: "one row per expense",
+                    time: { type: "none" },
+                    fields: [{ name: "note", type: "text", description: "what for" }],
+                  },
+                ],
+              },
+            }),
+          });
+          await held.at;
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          // Another session has the lock alone meanwhile, as a restore would.
+          const alone = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(alone.rows[0]?.got).toBe(true);
+          held.release();
+          const r = await w;
+          await b.other.write((tx) =>
+            tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
+          );
+          expect({ status: r.status, error: JSON.parse(r.body).error?.code }).toEqual({
+            status: 503,
+            error: "unavailable",
+          });
+          expect(b.severed).toHaveLength(1);
         } finally {
           await b.close();
         }
