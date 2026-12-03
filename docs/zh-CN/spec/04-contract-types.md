@@ -1945,7 +1945,7 @@ interface ConnectionsIssueParams {
 
 interface Connection {
   id: ConnectionId; name: string; scopes: Scope[];
-  slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot 范围；不给 = 全部。给了而为空数组 = 范围里的 slot 都已移除，看不到任何 slot（不是全部）
+  slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot 范围；不给 = 全部。给了而为空数组 = 范围里的 slot 都已移除，或恢复备份补回的范围为空（09 §5.3），看不到任何 slot（不是全部）
   via: "token" | "oauth";        // 本地令牌 / 静态令牌，或一次 OAuth 授权
   client?: string;               // via: oauth 时的客户端标识
   created_at: Instant;

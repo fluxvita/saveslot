@@ -248,7 +248,7 @@ Which event types can be head events:
 
 `premise.changed` (§5.10) is not a head event: it appears only as a member of these kinds of operation: a write, a resolve, a deletion confirmation, a deletion cancellation, and a schema switch (when the new version deletes a field that a premise declaration declares).
 
-The head events that carry the metadata block `ctx` (§5.1): **all head events initiated by a caller** (`write.head`, `item.resolved`, `deletion.confirmed`, `deletion.cancelled`, `schema.draft_submitted`, the four `principal.*`, `slot.policy_set` at `v` = 2, `slot.removed`), and the `deletion.confirmed`, `deletion.cancelled` and `principal.revoked` that `system` produces. The other system-generated head events (`tenant.genesis`, `tenant.restored`, `deletion.executed`, `schema.switched`, `schema.migration_failed`) do not carry it. Although `tenant.imported` is initiated by a user session, like the genesis event it is an event that establishes the state of a tenant, does no judgement, has no slot, and does not carry it either. Those that carry a request key additionally have a `request_key` block.
+The head events that carry the metadata block `ctx` (§5.1): **all head events initiated by a caller** (`write.head`, `item.resolved`, `deletion.confirmed`, `deletion.cancelled`, `schema.draft_submitted`, the four `principal.*`, `slot.policy_set` at `v` = 2, `slot.removed`), and the `deletion.confirmed`, `deletion.cancelled`, `principal.scope_changed` and `principal.revoked` that `system` produces. The other system-generated head events (`tenant.genesis`, `tenant.restored`, `deletion.executed`, `schema.switched`, `schema.migration_failed`) do not carry it. Although `tenant.imported` is initiated by a user session, like the genesis event it is an event that establishes the state of a tenant, does no judgement, has no slot, and does not carry it either. Those that carry a request key additionally have a `request_key` block.
 
 ### 4.2 Writes
 
@@ -373,7 +373,7 @@ Example: adding a `budgets` table to `ledger` (version 1 → version 2; `add_tab
 
 ### 4.6 Background tasks and restore
 
-For an operation the kernel starts itself, the head event's `actor` is `system` and it carries a `trigger`. The first version has six kinds: physical erasure at expiry (`deletion.executed`); a migration switch or failure; the `tenant.restored` appended by the restore procedure; the deletion events the restore procedure adds from the deletion register (`deletion.confirmed`, `deletion.cancelled`, `deletion.executed`); the tombstone added at import for a placeholder pending deletion (`deletion.executed`, `trigger: "import"`); and the revocation of a connection when a refresh token is replayed (`principal.revoked`, `trigger: "oauth_refresh_replay"`). The `tenant.imported` of the import itself is made by the user principal that started the import, not by `system`.
+For an operation the kernel starts itself, the head event's `actor` is `system` and it carries a `trigger`. The first version has seven kinds: physical erasure at expiry (`deletion.executed`); a migration switch or failure; the `tenant.restored` appended by the restore procedure; the deletion events the restore procedure adds from the deletion register (`deletion.confirmed`, `deletion.cancelled`, `deletion.executed`); the connection range the restore procedure puts back (`principal.scope_changed`, `trigger: "restore"`, §5.3); the tombstone added at import for a placeholder pending deletion (`deletion.executed`, `trigger: "import"`); and the revocation of a connection when a refresh token is replayed (`principal.revoked`, `trigger: "oauth_refresh_replay"`). The `tenant.imported` of the import itself is made by the user principal that started the import, not by `system`.
 
 Persisting and cleaning up the read record, residue cleanup, advancing the high-water mark, replay comparison, log verification and export produce no events.
 
@@ -387,7 +387,7 @@ Each type gives: who produces it, the fields specific to its event header, the v
 
 | path | kind | content | notes |
 |---|---|---|---|
-| `ctx` | meta | see below | The call context and the judgement versions of this operation. All head events started by a caller have it; so do the deletion confirmations, deletion cancellations and revocations produced by `system`; the other system-generated head events do not (list in §4.1) |
+| `ctx` | meta | see below | The call context and the judgement versions of this operation. All head events started by a caller have it; so do the deletion confirmations, deletion cancellations, ranges put back and revocations produced by `system`; the other system-generated head events do not (list in §4.1) |
 | `task` | data | string | The task identifier the caller reports about itself. Its provenance is the same as that of `request_key` |
 | `request_key` | data | `{"key": <string>}` | The request key the server computes from "connection + task + normalized request". The normalized request includes the version seen resolved for each premise (including those obtained by fallback); the `ver` filled in by fallback for a write target is not included |
 | `idempotency` | data | `{"key": <string>, "fingerprint": <hash>}` | The idempotency key the caller gave explicitly, and the fingerprint of the request content (computed over the whole request body) |

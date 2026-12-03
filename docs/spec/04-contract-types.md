@@ -1941,7 +1941,7 @@ interface ConnectionsIssueParams {
 
 interface Connection {
   id: ConnectionId; name: string; scopes: Scope[];
-  slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, and no slot is visible (not all slots)
+  slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, or a range put back by a restore is empty (09 §5.3), and no slot is visible (not all slots)
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
   created_at: Instant;

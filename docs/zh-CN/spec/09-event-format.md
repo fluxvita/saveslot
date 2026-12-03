@@ -248,7 +248,7 @@
 
 `premise.changed`（§5.10）不是头事件：它只作为写入、解决、删除确认、撤回删除、schema 切换（新版删除了前提声明所声明的字段时）这几种操作的一员出现。
 
-带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、四种 `principal.*`、`v` = 2 的 `slot.policy_set`、`slot.removed`），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
+带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、四种 `principal.*`、`v` = 2 的 `slot.policy_set`、`slot.removed`），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.scope_changed`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
 
 ### 4.2 写入
 
@@ -373,7 +373,7 @@
 
 ### 4.6 后台任务与恢复
 
-内核自己发起的操作，头事件的 `actor` 是 `system`，并带 `trigger`。第一版有六种：到期物理删除（`deletion.executed`）、迁移切换或失败、恢复流程里追加的 `tenant.restored`、恢复流程里按删除登记补出的删除事件（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`）、导入时为占位的待删除项补的墓碑（`deletion.executed`，`trigger: "import"`）、刷新令牌被重放时吊销连接实例（`principal.revoked`，`trigger: "oauth_refresh_replay"`）。导入本身的 `tenant.imported` 由发起导入的用户主体做，不是 `system`。
+内核自己发起的操作，头事件的 `actor` 是 `system`，并带 `trigger`。第一版有七种：到期物理删除（`deletion.executed`）、迁移切换或失败、恢复流程里追加的 `tenant.restored`、恢复流程里按删除登记补出的删除事件（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`）、恢复流程补回的连接实例范围（`principal.scope_changed`，`trigger: "restore"`，§5.3）、导入时为占位的待删除项补的墓碑（`deletion.executed`，`trigger: "import"`）、刷新令牌被重放时吊销连接实例（`principal.revoked`，`trigger: "oauth_refresh_replay"`）。导入本身的 `tenant.imported` 由发起导入的用户主体做，不是 `system`。
 
 读取记录的落盘与清理、残留清理、高水位推进、对拍、日志校验、导出都不产生事件。
 
@@ -387,7 +387,7 @@
 
 | path | 种类 | 内容 | 说明 |
 |---|---|---|---|
-| `ctx` | 元 | 见下 | 这次操作的调用上下文与判定版本。调用方发起的全部头事件都有，`system` 产生的删除确认与撤回、吊销也有；其余由系统生成的头事件没有（清单见 §4.1） |
+| `ctx` | 元 | 见下 | 这次操作的调用上下文与判定版本。调用方发起的全部头事件都有，`system` 产生的删除确认与撤回、补回的范围、吊销也有；其余由系统生成的头事件没有（清单见 §4.1） |
 | `task` | 数 | 字符串 | 调用方自报的任务标识。来源同 `request_key` |
 | `request_key` | 数 | `{"key": <字符串>}` | 服务端由"连接实例 + 任务 + 规范化请求"算出的请求键。规范化请求含各条前提解析后的所见版本（含兜底取得的）；写入目标兜底补上的 `ver` 不在其内 |
 | `idempotency` | 数 | `{"key": <字符串>, "fingerprint": <哈希>}` | 调用方显式给的幂等键，与请求内容的指纹（按整个请求体算） |
