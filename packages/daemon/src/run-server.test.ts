@@ -44,7 +44,7 @@ import {
   PostgresBackend,
   PostgresStoreError,
 } from "@fluxvita/saveslot-store-postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
 import {
   goodLogoutClaims,
@@ -110,6 +110,15 @@ const stores: Store[] = [];
 beforeAll(() => useScryptForTests({ N: 2 ** 10, r: 8, p: 1 }));
 afterAll(() => useScryptForTests(undefined));
 
+// A test's own control databases are closed once it ends, so that their connections do not add up
+// over the file; those a describe's beforeAll opened, shared by its tests, at the end of the file.
+let ownFrom = 0;
+beforeEach(() => {
+  ownFrom = stores.length;
+});
+afterEach(async () => {
+  for (const s of stores.splice(ownFrom)) await tmp.closeWarned("a control database", s);
+}, T);
 afterAll(async () => {
   for (const s of stores) await tmp.closeWarned("a control database", s);
 }, T);
