@@ -11,6 +11,7 @@ import {
   appendOperation,
   applyEvents,
   type ConnectionRecord,
+  catalogInTx,
   changeConnectionSlots,
   confirmDeletion,
   createOpsContext,
@@ -129,6 +130,24 @@ const connection = async (id: string) =>
   ) as ConnectionRecord;
 const change = (id: string, slots: readonly string[] | "all") =>
   changeConnectionSlots(store, ctx(USER), { id: id as never, slots: slots as never });
+/** A new slot `name` with one table `notes`, drafted as `c`. */
+const draftAs = (c: ConnectionRecord, name: string) =>
+  schemaDraft(store, as(c), {
+    document: {
+      slot: name,
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "notes",
+          kind: "base",
+          description: "notes",
+          time: { type: "none" },
+          fields: [{ name: "note", type: "text", description: "what" }],
+        },
+      ],
+    },
+  } as never);
 
 let store: TenantStore;
 let health: string;
@@ -253,23 +272,7 @@ describe("the range changes, and principal.scope_changed records the whole new s
 
 describe("a limited range and slot creation", () => {
   it('a list cannot create a slot; moved to "all", it can; moved back, it cannot', async () => {
-    const draft = (c: ConnectionRecord, name: string) =>
-      schemaDraft(store, as(c), {
-        document: {
-          slot: name,
-          base_version: null,
-          timezone: "UTC",
-          tables: [
-            {
-              name: "notes",
-              kind: "base",
-              description: "notes",
-              time: { type: "none" },
-              fields: [{ name: "note", type: "text", description: "what" }],
-            },
-          ],
-        },
-      } as never);
+    const draft = draftAs;
     let c = await change(x.id, [health]);
     expect(await refusal(draft(c, "journal"))).toEqual({
       code: "insufficient_scope",
@@ -512,7 +515,7 @@ describe("apply stops on a principal.scope_changed the kernel never writes (09 Â
     expect(await tail(store)).toBe(before);
   });
 
-  it("system with trigger restore: an empty range is applied, and the connection sees no slot", async () => {
+  it("system with trigger restore: an empty range is applied, and the connection sees no slot, replayed too", async () => {
     const z = await issueConnection(store, ctx(USER), {
       name: "restored",
       slots: [gym as never],
@@ -526,11 +529,69 @@ describe("apply stops on a principal.scope_changed the kernel never writes (09 Â
       async (tx) => (await tx.query<{ slots: string | null }>(sql, [z.id])).rows[0],
     );
     expect(JSON.parse(row?.slots ?? "null")).toEqual([]);
+    // An empty range is no slot, not every slot: nothing listed, nothing written, no slot created.
+    const c = await connection(z.id);
+    expect(c.slots).toEqual([]);
+    const listed = await store.read((tx) =>
+      catalogInTx(tx, {
+        actor: z.id as never,
+        task: null,
+        now: "2026-11-10T09:00:00.000Z" as never,
+        visibility: { kind: "scoped", slots: [] } as never,
+        params: { level: "list" },
+        read: "rd_0000000000000000" as never,
+      }),
+    );
+    expect(listed.result).toEqual({ level: "list", total: 0, slots: [] });
+    const at = await tail(store);
+    expect(
+      await refusal(
+        write(store, as(c), {
+          sv: 1,
+          ops: [{ intent: "insert", table: "gym.runs", set: { note: "unseen" } }],
+        }),
+      ),
+    ).toMatchObject({ code: "unknown_table", param: "ops/0/table" });
+    expect(await refusal(draftAs(c, "unseen"))).toEqual({
+      code: "insufficient_scope",
+      required_scope: "all_slots",
+    });
+    expect(await tail(store)).toBe(at);
+    // Replayed from the start into an empty storage, the range is still empty.
+    const replica = await replayed(store, "replica-empty-range");
+    expect(
+      await replica.read(
+        async (tx) => (await tx.query<{ slots: string | null }>(sql, [z.id])).rows[0]?.slots,
+      ),
+    ).toBe("[]");
     // The same writing with a slot in it is taken as well.
     await appendChange({ principal: z.id, scopes: z.scopes, slots: [gym] }, "system", "restore");
     expect((await connection(z.id)).slots).toEqual([gym]);
   });
 });
+
+/** A new storage holding `from`'s log, every event of it applied from the start. */
+async function replayed(from: TenantStore, name: string): Promise<TenantStore> {
+  const replica = await open(name);
+  const events = await from.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+  const content = await from.read((tx) => tx.query("SELECT * FROM content ORDER BY seq, path"));
+  await replica.write(async (tx) => {
+    for (const rows of [
+      ["events", events.rows],
+      ["content", content.rows],
+    ] as const) {
+      for (const r of rows[1]) {
+        const cols = Object.keys(r);
+        await tx.query(
+          `INSERT INTO ${rows[0]} (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
+          Object.values(r) as never,
+        );
+      }
+    }
+    await applyEvents(tx, await readEvents(tx, 1, (await readTail(tx))?.seq ?? 0));
+  });
+  return replica;
+}
 
 /** Every row of every materialized table, in a fixed order. */
 async function materialized(tx: ReadTx): Promise<Record<string, unknown[]>> {
@@ -549,26 +610,7 @@ describe("replayed, verified and imported with the event", () => {
     "the log is intact; replayed from the start into an empty storage, the same principals",
     async () => {
       expect(await store.read((tx) => verifyLog(tx))).toMatchObject({ chain: { intact: true } });
-      const replica = await open("replica");
-      const events = await store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
-      const content = await store.read((tx) =>
-        tx.query("SELECT * FROM content ORDER BY seq, path"),
-      );
-      await replica.write(async (tx) => {
-        for (const rows of [
-          ["events", events.rows],
-          ["content", content.rows],
-        ] as const) {
-          for (const r of rows[1]) {
-            const cols = Object.keys(r);
-            await tx.query(
-              `INSERT INTO ${rows[0]} (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
-              Object.values(r) as never,
-            );
-          }
-        }
-        await applyEvents(tx, await readEvents(tx, 1, (await readTail(tx))?.seq ?? 0));
-      });
+      const replica = await replayed(store, "replica");
       const live = await store.read(materialized);
       const again = await replica.read(materialized);
       expect(again["principals"]).toEqual(live["principals"]);
