@@ -40,7 +40,15 @@ export const OUTER_ERROR_REASONS = {
     "format_changed",
   ],
   not_in_this_version: ["parameter", "value", "operation", "table_written", "not_implemented"],
-  unavailable: ["busy", "restoring", "importing", "reconciling", "starting", "stopping"],
+  unavailable: [
+    "busy",
+    "restoring",
+    "importing",
+    "reconciling",
+    "starting",
+    "stopping",
+    "outdated",
+  ],
   internal: [],
   import_rejected: [
     "unsupported_format",
