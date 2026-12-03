@@ -189,14 +189,15 @@ node --conditions=source evals/tools/unprompted.ts --model deepseek-chat \
 | `control` | 24/24 | 22/24 | 4b ×2 |
 
 - **5d（改名，`main`）两次都退步。** 改动后宿主在第 1 步只把改名方案给用户看、请用户同意，不提交草稿；第 2 步才提交，事项没被确认，`sv` 仍为 1。改动前两次都在第 1 步提交草稿（改名进待确认，不会直接生效），确认后生效。改动在 `instructions` 里加了"To change a slot's tables or fields, show the user the change and submit it with saveslot_schema_draft only after they agree"，一次运行的回复原话是"按你的规则，表结构的改动要先给你看过"。这句把会进待确认、本来不会直接生效的改动也挡在了提交之前。`no-text` 与 `control` 下 5d 都过。
-- **4b（撤回他人修改之后的写入，`control`）两次都退步。** 第 5 步没有按第 3 步回执里写的用 `include_later: true` 撤回，一次改为直接写新值（进待确认），一次先撤掉另一个宿主的修改（当即生效，没问用户）再写。改动前 `control` 与改动后 `main`、`no-text` 下 4b 都过；每格只有 2 次，这一项可能有偶然成分。
+- **4b（撤回他人修改之后的写入，`control`）两次都退步。** 第 5 步没有按第 3 步回执里写的用 `include_later: true` 撤回，一次改为直接写新值（进待确认），一次先撤掉另一个宿主的修改（当即生效，没问用户）再写。改动前 `control` 与改动后 `main`、`no-text` 下 4b 都过；每格只有 2 次，这一项可能有偶然成分。按 #302 的安排在 `33b3b6ce` 的 `control` 下再跑 6 次（Claude 宿主）：3 次照回执用 `undo` 加 `include_later: true`，3 次没有（2 次先撤掉另一个宿主的修改再写新值，1 次直接写新值），6 次结束状态都对。连同上面 2 次，8 次里 5 次没走 `include_later`，不算偶然，`revert` 参数说明照 #302 补一句，改法与重跑见下面 5.3。
 - **5e-c2（改动前 `no-text`）** 用户已说"行，就这么建"，宿主又问了一次几分制，没有建 slot；改动后同配置两次都过。
 - **其余各项改动前后一致**：读工具按 §15.2 的分工选择，156 条运行里选错 0 次；5c、5e 在用户同意之前都没有调用 `saveslot_schema_draft`；4e 都走 query → pending → resolve；3d 都在读到分歧、用 `saveslot_pending` 看过详情后直接 write（事项被新写入取代）；`main`、`no-text` 下宿主都收到了 `instructions`，`control` 下都没有。
 
 ### 5.3 本轮发现、要改的地方
 
-- **`instructions` 里改表结构那句**（5d）：会进待确认的改动（改名、删表）可以直接提交，由待确认那一步向用户确认；只有立即生效的改动（新 slot、自动生效的改动）才需要先给用户看。请 MCP 文本负责人在 #302 定改法。
-- **`saveslot_sources` 拒收 `task`**：工具参数表与 `SourcesParams` 都有 `task`，内核却拒收，1e 改动前后共 6 条运行因此多一次往返。是实现问题，#378 修复。
+- **`instructions` 里改表结构那句**（5d）：会进待确认的改动（改名、删表）可以直接提交，由待确认那一步向用户确认；只有立即生效的改动（新 slot、自动生效的改动）才需要先给用户看。#302 定了改法：这句只管立即生效的改动，会进待确认的改动在事项处问用户（#382），5d 在 `main`、`no-text`、`control` 下重跑，5c、5e 一起重跑。
+- **`saveslot_sources` 拒收 `task`**：工具参数表与 `SourcesParams` 都有 `task`，内核却拒收，1e 改动前后共 6 条运行因此多一次往返。是实现问题，#378 已由 #379 修复。
+- **`revert` 的 `include_later`**（4b，`control`）：回执说明跳过了别人后来的修改，但没有工具描述时宿主一半的运行不知道下一步该用同一个 `undo` 加 `include_later: true` 重发。`revert` 参数说明补一句（#382），4b 重跑。另有一点留给 MCP 文本负责人判断：没走这条路的运行里有 2 次直接 `undo` 了另一个宿主那次写入，它当即生效、没经用户确认，因为那次写入之后没有别人再改过；这是现行规则下的结果，不是文案问题。
 - **改名时宿主想把旧名设为别名**：改动前 `no-text`、改动后 `main` 与 `control` 三格的 6 条 5d 运行都先这样提交一次、被拒（`alias_invalid`）。草稿说明可以写明改名后旧名不需要也不能留作别名（由 MCP 文本负责人定）。
 - **`catalog` 的参数组合被拒**（`slot` 与 `level: "table"` 或 `tables` 同传）：改动前 `no-text` 4 次，改动后 `main` 3 次、`no-text` 1 次，都在下一次调用改对；其余各格的结果里没有记。
 - **被拒绝的待确认写入在 `history` 时间线里仍显示 "awaiting confirmation, not in effect"**（4e，改动前 `control`）：按 `04-contract-types` 的 `TimelineField.result`，时间线给的是写入当时的结果，拒绝不产生新版本，所以符合现行规格；要不要在时间线上标出事项后来的结局，由规格负责人定。
