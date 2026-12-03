@@ -44,6 +44,7 @@
    - 表 ID、字段 ID 换成该 slot 当前版本指针所指的物理表与物理列；每个表引用换成一个只含未撤销行、带时间条件的子查询（逻辑表 = 当前版本里未撤销的行）；
    - 只留可见范围内的表；引用读时计算的派生表时，把它的规则作为子查询展开：求值时刻是本次调用的 `at`，`saveslot_today()` 取这张派生表所属 slot 的时区，值按字段精度舍入（与落表的派生行相同），不分组的整体聚合没有输入时没有行；展开计入表引用上限。读取记录记规则所读的基础表（表级），不记这张派生表；规则读状态类表时，记下它读的那一点；
    - `saveslot_now()`、`saveslot_today()` 换成本次调用的参数，`saveslot_date(f)` 换成内部列（「时间」；**这一版没有做**：用到 `saveslot_date(f)` 报 `internal`（`not_implemented`））；
+   - `sql` 里改读的写法（「时间」）换成它读作的写法；其中由 saveslot 算出的时刻（日期在 `zoned_datetime` 列所属 slot 时区里的起点、本地时刻、移动后的 `saveslot_now()`）同样作为本次调用的参数；
    - `/`、`%`、`mod()` 的除数换成 `NULLIF(除数, 0)`；派生规则里 `/` 的被除数与 `avg` 的参数转换成 `numeric(1000, 45)`（「类型」里的「派生字段的值」）；`*` 展开成可见字段。这一步加上的转换在白名单检查之后，改写后的文本不再过白名单。
 8. **执行**：由第 7 步的树打印成文本（只打印树里有的东西，不抄调用方的原文），在只读事务里执行。打印出的文本里每个标识符都加双引号，每个列引用是 `"生成的别名"."列名"`。会话固定 `standard_conforming_strings = on`（与 architecture §8 的其他固定会话设置一起）：打印出的字符串字面量里反斜杠不转义，它的含义依赖这项设置；`search_path` 也固定为只含 `pg_catalog`（函数不带 schema 打印，表带各自的 schema）。这些用 `SET LOCAL` 设在只读事务里，事务结束即还原；在强制超时的 PostgreSQL 上另有 `SET LOCAL statement_timeout`，整个调用共用一个期限（见「代价」）。读取记录要在同一事务里读内核自己的表，那些语句不带 schema，所以调用方的语句执行完之后、读取记录的语句之前，把 `search_path` 在事务中途还原成原值（`set_config('search_path', 原值, true)`）。
 9. **读取记录**：`sql` 的结构指纹从第 5 步之后的语法树得出（「读取记录里记什么形状」）。
@@ -72,7 +73,7 @@
 
 **整条报 `not_select` 的**：不是单条 `SELECT` 的一切——`INSERT`、`UPDATE`、`DELETE`、`MERGE`（含写在 `WITH` 里的）；任何 DDL；事务控制；`SET`、`RESET`、`SHOW`；`COPY`；`DO`、`CALL` 与函数、过程的定义；`PREPARE`、`EXECUTE`、`DEALLOCATE`；`LISTEN`、`NOTIFY`；`LOCK`；`EXPLAIN`；`VACUUM`、`ANALYZE`；多条语句；空语句。
 
-**`SELECT` 之内报 `node` 的**：`INTO`；`FOR UPDATE` / `FOR SHARE` 一类锁定子句；`VALUES` 列表；`FROM` 里的函数（`generate_series`、`unnest` 等）；`TABLESAMPLE`；`XMLTABLE`、`JSON_TABLE`；`LATERAL`；`COLLATE`；数组、下标、行构造器；`CURRENT_DATE`、`CURRENT_TIMESTAMP`、`CURRENT_USER`、`USER` 一类特殊值；`GROUPING SETS` 一族。
+**`SELECT` 之内报 `node` 的**：`INTO`；`FOR UPDATE` / `FOR SHARE` 一类锁定子句；`VALUES` 列表；`FROM` 里的函数（`generate_series`、`unnest` 等）；`TABLESAMPLE`；`XMLTABLE`、`JSON_TABLE`；`LATERAL`；`COLLATE`；数组、下标、行构造器；`CURRENT_TIME`、`CURRENT_USER`、`USER` 一类特殊值（`sql` 里的 `CURRENT_DATE`、`CURRENT_TIMESTAMP` 见「时间」，派生规则里同样不收）；`GROUPING SETS` 一族。
 
 ### 名字
 
@@ -114,7 +115,7 @@
 
 **CTE 名**：同一个 `WITH` 里两个 CTE 的名字折叠后相同，报 `unknown_name`（名字不分 ASCII 大小写唯一）。
 
-**参数**：`$1 … $n` 只在 `sql` 里用，从 `$1` 起连续编号，个数与 `params` 相同，否则报 `invalid_argument`（`malformed`，`param: "params"`）。参数的类型由使用处推出（与哪个字段比较、出现在 `FOR VALID_TIME` 里……）；推不出（如单独的 `SELECT $1`）报 `sql_rejected`（`type`）。值由 saveslot 按推出的类型校验与转换，不交给数据库按会话设置解析：日期写 `YYYY-MM-DD`，时刻写带偏移的 RFC 3339，带单位的量写该列声明单位下的十进制字符串（契约 `SqlParams`）。
+**参数**：`$1 … $n` 只在 `sql` 里用，从 `$1` 起连续编号，个数与 `params` 相同，否则报 `invalid_argument`（`malformed`，`param: "params"`）。参数的类型由使用处推出（与哪个字段比较、出现在 `FOR VALID_TIME` 里……）；推不出（如单独的 `SELECT $1`）报 `sql_rejected`（`type`）。值由 saveslot 按推出的类型校验与转换，不交给数据库按会话设置解析：日期写 `YYYY-MM-DD`，时刻写带偏移的 RFC 3339，带单位的量写该列声明单位下的十进制字符串（契约 `SqlParams`）；只与 `zoned_datetime` 列比较的 `$n`，日期与时刻都收（「时间」）。
 
 **解析不出的名字**：表、字段、slot 不存在、不可见、或有歧义，一律报 `sql_rejected`（`unknown_name`），不区分不存在与不可见（不泄露"有这张表"）。物理名（`t_…_v…`、`d_…`）、内核自身的表、`pg_catalog` 与一切以 `pg_` 开头的系统对象、`information_schema` 都不是逻辑名，在第 5 步找不到，同样报 `unknown_name`。用户恰好把一张表叫作 `pg_class`，它解析到的是用户自己的逻辑表。
 
@@ -154,13 +155,32 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 
 | 函数 | 结果 | 含义 | `sql` | 派生规则 | 转换表达式 |
 |---|---|---|---|---|---|
-| `saveslot_now()` | `timestamptz` | 入口时刻；`sql` 带了 `at` 时是 `at` | 收 | 收，规则归入依赖"今天" | 不收 |
-| `saveslot_today()` | `date` | `saveslot_now()` 在 slot 时区下的日期 | 收；查询引用的各 slot 时区不全相同时不收（不知道按哪个时区取日），报 `function`，提示用 `$n` 传日期或拆成两条 | 收，规则归入依赖"今天" | 不收 |
+| `saveslot_now()` | `timestamptz` | 入口时刻；`sql` 带了 `at` 时是 `at` | 收；`now()`、`CURRENT_TIMESTAMP` 读作它（见下「`sql` 里改读的写法」） | 收，规则归入依赖"今天" | 不收 |
+| `saveslot_today()` | `date` | `saveslot_now()` 在 slot 时区下的日期 | 收；`CURRENT_DATE` 读作它。查询引用的各 slot 时区不全相同时不收（不知道按哪个时区取日），报 `function`，提示用 `$n` 传日期或拆成两条 | 收，规则归入依赖"今天" | 不收 |
 | `saveslot_date(f)` | `date` | 基础表上 `zoned_datetime` 字段 f 的时刻，在该表所属 slot 时区下的日期 | 收 | 收；不算依赖"今天" | 不收 |
 
 - 三个函数都不读时钟，也不在数据库里做时区换算。`saveslot_now()`、`saveslot_today()` 由 saveslot 改写成这次调用的参数，同一次调用里各只有一个值。
 - `saveslot_date(f)` 的参数只能是一个 `zoned_datetime` 字段的列引用，不能是表达式。这个日期由 `apply` 落账时在应用层按 slot 时区算好，存在业务表的一个内部列里，改写时换成这一列。所以它与"今天"一样只依赖 saveslot 自己的时区换算，不依赖数据库会话时区，也不依赖两个后端各自带的时区库版本；saveslot 用的时区库版本随 saveslot 版本钉死。这一列是由日志与时区库算出的物化状态，**以重放方的时区库为准**：`meta` 记下建出现有这一列所用的时区库版本，打开租户时发现与当前版本不同，就在本地重建这一列与受影响的派生分区。这是确定性的本地重建，不写日志（architecture §8）。跨版本对拍（导出后重放或导入、双后端对拍）时，两边时区库版本不同，这一列与依赖它的派生值单独归为"时区库版本不同"，不算差异；版本相同时照常要求零差异。改 slot 时区的事件在同一事务里重算这一列，依赖它的派生表随之重建（「改动分类与迁移手段」里改 slot 时区一条）。
 - 不选 `f AT TIME ZONE '<时区>'`：时区换算会落在两个后端各自的时区数据上，版本不同就可能在夏令时边界上差一天。
+
+**`sql` 里改读的写法**：下表左栏的写法在派生规则与转换表达式里不收；在 `sql` 里不拒绝，读作右栏的写法。每改读一个表达式，结果的 `warnings` 给一条 `sql_rewritten`：`from` 是调用方原文里的这个表达式（不是整条语句），`to` 是读成的写法，含算出的时刻与所用的时区，`line` 是原文行号。几处改读套在一起时只报最外层的那一处。
+
+| 写法 | 读作 | 说明 |
+|---|---|---|
+| `CURRENT_DATE` | `saveslot_today()` | 同样只在查询引用的各 slot 时区相同时收 |
+| `CURRENT_TIMESTAMP`、`now()` | `saveslot_now()` | 不带精度：`CURRENT_TIMESTAMP(0)` 不收 |
+| `date_trunc('<单位>', d)`，`d` 是 `date`；后面可再写 `::date` | `date_trunc('<单位>', d::timestamp)::date`，结果是 `date` | 单位同「函数」表 |
+| `d ± INTERVAL 'n <单位>'`，也写作 `'n <单位>'::interval`、`CAST('n <单位>' AS interval)`；加法两边可交换；`d` 是 `date` | 天、周：`d ± n`（一周 7 天）；月、年：`CAST(CAST(d AS timestamp) ± interval 'n months' AS date)` | 单位只收 `day(s)`、`week(s)`、`month(s)`、`year(s)`；n 是整数常量，折成天数或月数后在 32 位以内。月末按 PostgreSQL 的规则收到月底：2024-03-31 减一个月是 2024-02-29 |
+| `saveslot_now() ± INTERVAL 'n <单位>'`（`now()`、`CURRENT_TIMESTAMP` 同） | 由 saveslot 在调用时算出的时刻 | 单位只收 `hour(s)`、`day(s)`、`week(s)`。小时是精确的时长；天与周是 slot 时区里的日历日，墙上时间不变，所以按天移动时与 `saveslot_today()` 一样要求各 slot 时区相同；查询不读任何表时，按天移动与 `saveslot_today()` 都按 `UTC` 取日 |
+| `zoned_datetime` 列与日期常量比较：`=`、`<>`、`<`、`<=`、`>`、`>=`、`[NOT] BETWEEN`，常量在哪一边都行 | 与那一天在**该列所属 slot 的时区**里的起点比较 | 见下 |
+| `zoned_datetime` 列与不带偏移的本地时刻字面量比较 | 与那个墙上时间在该列所属 slot 的时区里的时刻比较 | 见下 |
+
+- **日期常量**是：日期字符串字面量 `'YYYY-MM-DD'`、`DATE '…'`、值是日期的 `$n`、`saveslot_today()`（含 `CURRENT_DATE`），以及它们加减整数天数或上表的 interval。记 start(D) 为日期 D 在该列 slot 时区里的第一个时刻：`col >= D`、`col < D` 用 start(D)；`col <= D`、`col > D` 用 start(D 的下一天)；`col = D` 是 `col >= start(D) AND col < start(D 的下一天)`，`col <> D` 是它的否定；`col BETWEEN D1 AND D2` 是 `col >= start(D1) AND col < start(D2 的下一天)`，`NOT BETWEEN` 是它的否定。`BETWEEN` 的另一端可以是时刻，照原样比较。
+- **`$n`** 只用在这样的比较里时，值可以是日期，也可以是带偏移的时刻：是日期按上一条读，是时刻照原样比较，不给 `sql_rewritten`。
+- **本地时刻字面量**写成 `'YYYY-MM-DD HH:MM'` 或 `'YYYY-MM-DDTHH:MM'`，秒可选。不存在的本地时刻（时钟向前跳过的那一段）读成**晚一个跳过的长度**的时刻；出现两次的本地时刻（时钟往回拨的那一段）读成**较早的那一个**。这与写入时读不带偏移的时刻相同（RFC 9557 / Temporal 的 "compatible"）。
+- 这些时刻都由 saveslot 在调用时于应用层算出，作为 `timestamptz` 参数交给数据库；不在数据库里做时区换算，也不用 `AT TIME ZONE`（理由同上一条）。
+- 只认基础表上的 `zoned_datetime` 字段。子查询与 CTE 的输出列、`USING` 合并的列没有自己的 slot 时区，按时刻的状态类表的 `valid_from` / `valid_to` 也不在此列，它们与日期或本地时刻比较照旧不收。
+- `zoned_datetime` 列取日（`::date`、`date_trunc`、`EXTRACT`、按日分组）这一版没有收的写法：按日期筛选用上面的比较，按日汇总要有一个 `date` 字段。
 
 ### 类型
 
@@ -176,9 +196,9 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `zoned_datetime` | `timestamptz` | 只有时刻；时区部分不出现。取日用 `saveslot_date(f)` |
 | `ref` | `text` | 目标的 `r_…` / `e_…`。关联目标表：`JOIN meals m ON m.row_id = d.meal` |
 
-- 另外两种类型只能作为中间值：`timestamp`（只来自 `date::timestamp`，给 `date_trunc` 用）与 `interval`（只作为窗口帧偏移的字面量）。
+- 另外两种类型只能作为中间值：`timestamp`（只来自 `date::timestamp`，给 `date_trunc` 用）与 `interval`（窗口帧偏移的字面量；`sql` 里另有加减在 `date` 或 `saveslot_now()` 上的常量，见「时间」）。
 - 不收的类型：`real`、`double precision` 等浮点，`integer` / `smallint`（只用 `bigint`），`money`、`json` / `jsonb`、数组、区间类型、`uuid`、`bytea`、`xml` 等。
-- **字面量**：字符串、整数、小数（`1.5` 是 `numeric`）、`TRUE` / `FALSE`、`NULL`。带类型前缀的只收 `DATE '…'` 与 `INTERVAL '…'`（后者只在窗口帧里）。与 `date`、`timestamptz` 比较的字符串字面量，由 saveslot 按契约的格式校验（日期 `YYYY-MM-DD`，时刻必须带偏移），不按数据库的日期风格解析。
+- **字面量**：字符串、整数、小数（`1.5` 是 `numeric`）、`TRUE` / `FALSE`、`NULL`。带类型前缀的只收 `DATE '…'` 与 `INTERVAL '…'`（后者在窗口帧里，以及 `sql` 里加减在 `date` 或 `saveslot_now()` 上，见「时间」）。与 `date`、`timestamptz` 比较的字符串字面量，由 saveslot 按契约的格式校验（日期 `YYYY-MM-DD`，时刻必须带偏移），不按数据库的日期风格解析；`sql` 里与 `zoned_datetime` 列比较时，日期与不带偏移的本地时刻也收（「时间」）。
 - **整数一律是 64 位**：数据库会定成 32 位的值（整数常量、`length`、`strpos`、`date - date`）与整数的 `sum`（数据库给 `numeric`），按 `bigint` 理解，执行的文本里包一层 `CAST(… AS bigint)`；超出 64 位按「确定性」第 6 条报溢出。数据库只收 32 位整数的位置（`substr` 的位置与长度、`left` / `right` 的长度、`split_part` 的序号、`round` / `trunc` 的位数、`date` 加减的天数），第一版只收 32 位以内的整数常量，原样执行。
 - **没定型的 `NULL`**：`NULL` 只能出现在另一侧或别的分支能给它定类型的地方（`x + NULL`、`x = NULL`、`COALESCE(x, NULL)`、`CASE … ELSE NULL`、`IN` 列表里）；两侧都没有类型（`NULL + NULL`、`-NULL`、`NULL = NULL`）、作函数或聚合的参数（`abs(NULL)`、`sum(NULL)`）、作类型转换的对象（`NULL::numeric`）不收，报 `type`。布尔的位置（`WHERE NULL`、`NOT NULL`）与 `NULL IS NULL` 收。`NULLIF` 两边都是字符串字面量时结果是 `text`。
 - **结果列的类型**：`sql` 的列定义按推出的类型给 `FieldType`；`timestamptz` 列给 `"unknown"`，单元格是 UTC 的 RFC 3339 时刻；推不出的给 `"unknown"`。
@@ -202,11 +222,12 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `date` → `timestamp` | 收 | 收 | 收 | 给 `date_trunc` 用 |
 | `timestamp` → `date` | 收 | 收 | 收 | |
 | `text` → `numeric`、`bigint`、`boolean` | 不收 | 不收 | 收 | 会因值而失败，报 `migrate_failed`（三处时机见「拒绝时报什么」） |
+| 字符串常量 → `interval` | 收 | 不收 | 不收 | 只作加减在 `date` 或 `saveslot_now()` 上的常量（「时间」） |
 | `date` 与 `timestamptz` 互转、`timestamptz` → `timestamp` | 不收 | 不收 | 不收 | 随会话时区而变；取日用 `saveslot_date` |
 | 转成 `text` | 不收 | 不收 | 不收 | 输出格式随会话设置 |
 | 其余 | 不收 | 不收 | 不收 | |
 
-隐式转换同样受这张表约束：比如 `date` 列与 `timestamptz` 值比较，会隐式把 `date` 转成 `timestamptz`，按上表不收。
+隐式转换同样受这张表约束：比如 `date` 列与 `timestamptz` 值比较，会隐式把 `date` 转成 `timestamptz`，按上表不收。`sql` 里 `zoned_datetime` 列与日期常量的比较是改读，不是隐式转换（「时间」）。
 
 ### 白名单
 
@@ -233,6 +254,7 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `CaseExpr`、`CaseWhen` | 简单与搜索两种 `CASE` | S D M |
 | `CoalesceExpr` | | S D M |
 | `MinMaxExpr` | `IS_GREATEST`、`IS_LEAST` | S D M |
+| `SQLValueFunction` | 只有不带精度的 `CURRENT_DATE`、`CURRENT_TIMESTAMP`，读作 `saveslot_today()`、`saveslot_now()`（「时间」） | S |
 | `FuncCall` | 函数名在「函数」「聚合函数」「窗口函数」表里、不带 schema 限定；`func_variadic` 为假；`agg_within_group` 为假；`agg_order` 为空；`agg_distinct` 只用于 `count`；`agg_filter`（`FILTER (WHERE …)`）只用于聚合；`over` 按「窗口函数」 | S D M（M 只收「函数」表里标了 M 的） |
 | `SubLink` | `EXISTS_SUBLINK`、`EXPR_SUBLINK`（标量子查询）、`ANY_SUBLINK` 中的 `IN (SELECT …)` 形式 | S D |
 | `RangeVar` | 逻辑表名，可带 slot 名（落在 `schemaname`）；`catalogname` 为空；不带 `ONLY` | S D |
@@ -245,13 +267,13 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `WindowDef` | 按「窗口函数」 | S D |
 | `String`、`Integer`、`Float`、`Boolean`、`List` | 作为上面各节点的组成部分 | S D M |
 
-共 32 种节点。其余一律不收，常见的有：除 `SelectStmt` 以外的全部 `…Stmt`，`IntoClause`、`LockingClause`、`RangeFunction`、`RangeTableSample`、`RangeTableFunc`、`JsonTable`、`CollateClause`、`A_Indirection`、`A_ArrayExpr`、`RowExpr`、`GroupingSet`、`NamedArgExpr`、`SQLValueFunction`、`XmlExpr` 与各种 `Json…` 节点。
+共 33 种节点。其余一律不收，常见的有：除 `SelectStmt` 以外的全部 `…Stmt`，`IntoClause`、`LockingClause`、`RangeFunction`、`RangeTableSample`、`RangeTableFunc`、`JsonTable`、`CollateClause`、`A_Indirection`、`A_ArrayExpr`、`RowExpr`、`GroupingSet`、`NamedArgExpr`、上面两种以外的 `SQLValueFunction`、`XmlExpr` 与各种 `Json…` 节点。
 
 #### 运算符
 
 | 运算符 | 操作数 | 结果 | 场合 | 说明 |
 |---|---|---|---|---|
-| `=`、`<>`（`!=` 同义）、`<`、`<=`、`>`、`>=` | 两边同类：整数与 `numeric` 互比；`text`；`date`；`timestamptz`；`boolean` | `boolean` | S D M | `text` 按 `C` 排序规则逐字节比；`date` 与 `timestamptz` 不能互比（见「类型转换」） |
+| `=`、`<>`（`!=` 同义）、`<`、`<=`、`>`、`>=` | 两边同类：整数与 `numeric` 互比；`text`；`date`；`timestamptz`；`boolean` | `boolean` | S D M | `text` 按 `C` 排序规则逐字节比；`date` 与 `timestamptz` 不能互比（见「类型转换」）；`sql` 里 `zoned_datetime` 列与日期常量、本地时刻的比较改读（「时间」） |
 | `IS [NOT] DISTINCT FROM` | 同上 | `boolean` | S D M | |
 | `[NOT] BETWEEN … AND …` | 同上 | `boolean` | S D M | `SYMMETRIC` 不收 |
 | `[NOT] IN (列表)`、`IN (SELECT …)` | 同上 | `boolean` | S D M（M 只有列表形式） | |
@@ -261,11 +283,14 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `%` | 整数、`numeric` | 同类 | S D M | 除数为 0 得空 |
 | `date + 整数`、`整数 + date`、`date - 整数` | | `date` | S D M | 加减天数；第一版整数只收 32 位以内的常量（「类型」） |
 | `date - date` | | 整数 | S D M | 相差的天数 |
+| `date ± interval 常量`、`interval 常量 + date` | | `date` | S | 改读成加减天数或按月移动（「时间」） |
+| `saveslot_now() ± interval 常量` | | `timestamptz` | S | 由 saveslot 在调用时算出（「时间」） |
+| `timestamp ± interval 常量`、`interval 常量 + timestamp` | | `timestamp` | S | `timestamp` 只来自 `date::timestamp`；单位是天、周、月、年。这是 `date` 按月移动所读成的写法，直接写也收 |
 | `\|\|` | 两边都是 `text` | `text` | S D M | 与其他类型拼接不收（那一种随会话设置） |
 | `LIKE`、`NOT LIKE`，可带 `ESCAPE` | `text` | `boolean` | S D M | 区分大小写，按字节匹配。第一版模式只收字符串常量（或 `NULL`），且不以转义字符结尾（数据库会因此出错）；转义字符不写时是 `\`，`ESCAPE` 只收长度为 0 或 1 的字符串常量 |
 | `AND`、`OR`、`NOT`；`IS [NOT] NULL`；`IS [NOT] TRUE / FALSE / UNKNOWN` | | `boolean` | S D M | |
 
-共 13 行（同义写法不另算）。
+共 16 行（同义写法不另算）。
 
 **`LIKE` 收、`ILIKE` 与正则不收**：`LIKE` 在 `C` 排序规则下只比字节，结果确定，常用于前缀与子串匹配；`ILIKE`、`~`、`SIMILAR TO` 要做大小写折叠或字符分类，结果取决于区域设置与后端的实现，第一版不收。
 
@@ -279,7 +304,7 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `floor`、`ceil`（`ceiling` 同义） | `numeric` | `numeric` | S D M | |
 | `sign` | `numeric` | `numeric` | S D M | |
 | `mod` | 两个整数；两个 `numeric` | 同类 | S D M | 除数为 0 得空 |
-| `date_trunc` | `text` 常量, `timestamp` | `timestamp` | S D M | 第一个参数只收（小写的）`'day'`、`'week'`、`'month'`、`'quarter'`、`'year'`；`week` 以周一为始。写法：`date_trunc('week', d::timestamp)::date`。参数是 `timestamptz`（含 `date` 不加 `::timestamp` 时被隐式转成的）不收，按"不确定"拒绝并给出这个改法 |
+| `date_trunc` | `text` 常量, `timestamp` | `timestamp` | S D M | 第一个参数只收（小写的）`'day'`、`'week'`、`'month'`、`'quarter'`、`'year'`；`week` 以周一为始。写法：`date_trunc('week', d::timestamp)::date`。参数是 `timestamptz` 不收，按"不确定"拒绝；参数是不加 `::timestamp` 的 `date` 时，`sql` 改读成这个写法（「时间」），派生规则与转换表达式按"不确定"拒绝并给出这个改法 |
 | `EXTRACT(<字段> FROM <date>)` | `date` | `numeric` | S D M | 字段只收 `year`、`quarter`、`month`、`day`、`dow`、`isodow`、`doy`、`week`、`isoyear`。参数只能是 `date`；`date_part()` 不收（返回浮点） |
 | `make_date` | 三个整数 | `date` | S M | 非法日期会出错，派生规则不收 |
 | `length`（`char_length` 同义） | `text` | 整数 | S D M | 按字符数 |
@@ -290,9 +315,10 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `btrim`、`ltrim`、`rtrim`、`trim(…)` | `text[, text]` | `text` | S D M | |
 | `replace` | `text, text, text` | `text` | S D M | |
 | `split_part` | `text, text, 整数常量` | `text` | S D M | 序号不为 0 |
+| `now()` | 无 | `timestamptz` | S | 读作 `saveslot_now()`（「时间」）；派生规则与转换表达式里按"不确定"拒绝 |
 | `saveslot_now()`、`saveslot_today()`、`saveslot_date(f)` | 见「时间」 | | 见「时间」 | |
 
-共 24 个函数（同义名与 SQL 标准的特殊写法不另算）：数值 7、日期 3、文本 11、saveslot 3。表里的"整数常量"是数据库只收 32 位整数的位置，第一版只收 32 位以内的常量（「类型」）。`COALESCE`、`NULLIF`、`GREATEST`、`LEAST`、`CASE` 是语法节点，见上。
+共 25 个函数（同义名与 SQL 标准的特殊写法不另算）：数值 7、日期 3、文本 11、saveslot 3，另有 `sql` 里读作 `saveslot_now()` 的 `now()`。表里的"整数常量"是数据库只收 32 位整数的位置，第一版只收 32 位以内的常量（「类型」）。`COALESCE`、`NULLIF`、`GREATEST`、`LEAST`、`CASE` 是语法节点，见上。
 
 #### 聚合函数
 
@@ -325,8 +351,8 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 
 派生规则与转换表达式的结果进重放，必须在重放时、在 PGlite 与 PostgreSQL 上都得出同样的值。白名单按下面几条挑：
 
-1. **每一项背后的 PostgreSQL 函数都是 `IMMUTABLE`**（`pg_proc.provolatile = 'i'`），在两个后端上都是，测试逐项断言（「怎么测」）。`now()` 一族、`random()`、`clock_timestamp()`、`current_setting()`、`set_config()`、`to_char()`、`concat()`、`date_trunc` 用在 `timestamptz` 上、`date` 与 `timestamptz` 互转都不是，不收。`CURRENT_DATE` 一类是 `SQLValueFunction` 节点，按节点不收。白名单各项的 `IMMUTABLE` 属性按 PostgreSQL 18 的系统目录实现时逐项核实，核实下来不是的项移出白名单。
-2. **不依赖会话设置**。固定的会话设置见 architecture §8：时区 `UTC`、文本用 `C` 排序规则、十进制数用 `numeric`、日期输出 ISO。白名单在此之外再避开它们：时区换算一律不在数据库里做（`saveslot_today()`、`saveslot_date()` 在应用层算好）；日期与时刻的字面量、参数由 saveslot 解析；不收任何转成文本的转换。
+1. **每一项背后的 PostgreSQL 函数都是 `IMMUTABLE`**（`pg_proc.provolatile = 'i'`），在两个后端上都是，测试逐项断言（「怎么测」）。`now()` 一族、`random()`、`clock_timestamp()`、`current_setting()`、`set_config()`、`to_char()`、`concat()`、`date_trunc` 用在 `timestamptz` 上、`date` 与 `timestamptz` 互转都不是，不收。`CURRENT_DATE` 一类是 `SQLValueFunction` 节点，按节点不收。`sql` 里的 `now()`、`CURRENT_DATE`、`CURRENT_TIMESTAMP` 读作 saveslot 的函数，值由 saveslot 给，数据库里不调用它们（「时间」）。白名单各项的 `IMMUTABLE` 属性按 PostgreSQL 18 的系统目录实现时逐项核实，核实下来不是的项移出白名单。
+2. **不依赖会话设置**。固定的会话设置见 architecture §8：时区 `UTC`、文本用 `C` 排序规则、十进制数用 `numeric`、日期输出 ISO。白名单在此之外再避开它们：时区换算一律不在数据库里做（`saveslot_today()`、`saveslot_date()`、`sql` 里日期在 `zoned_datetime` 列时区里的起点与本地时刻都在应用层算好）；日期与时刻的字面量、参数由 saveslot 解析；不收任何转成文本的转换。
 3. **文本只按字节比较**。文本列用 `C` 排序规则，写入时已做 NFC 规范化，相等即逐码点相同。依赖字符分类或大小写折叠的不收：`lower`、`upper`、`initcap`、`ILIKE`、正则、`SIMILAR TO`、`COLLATE`。`length`、`substr` 这类按字符计的函数依赖数据库编码，两个后端的数据库编码都固定为 UTF-8（PGlite 的默认编码实现时核实）。
 4. **没有浮点**。数一律是 `numeric` 或 `bigint`；不收浮点类型与返回浮点的函数（`date_part`、`sqrt`、`power`、`exp`、`ln`、`random`……）。
 5. **结果不取决于行的先后**。派生规则不收 `ORDER BY` 后的 `LIMIT` / `OFFSET`、`DISTINCT ON`、依赖并列次序的窗口函数、`ROWS` 帧、有序聚合（见上各表）。
@@ -372,7 +398,7 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | 不是单条 `SELECT` | `sql_rejected`（`not_select`） | `rule_sql_rejected` | `rule_sql_rejected` |
 | 节点或节点的形式不在白名单 | `sql_rejected`（`node`） | `rule_sql_rejected` | `rule_sql_rejected` |
 | 函数、运算符、类型转换不在白名单（含签名不对） | `sql_rejected`（`function`） | `rule_sql_rejected` | `rule_sql_rejected` |
-| 只因结果不确定而不收（`now()`、`random()`、`timestamptz` 上的 `date_trunc`、派生规则里依赖次序的写法） | `sql_rejected`（`function` 或 `node`） | `nondeterministic_function` | `nondeterministic_function` |
+| 只因结果不确定而不收（`random()`、`timestamptz` 上的 `date_trunc`、派生规则里的 `now()` 与依赖次序的写法） | `sql_rejected`（`function` 或 `node`） | `nondeterministic_function` | `nondeterministic_function` |
 | `FOR SYSTEM_TIME` | `sql_rejected`（`system_time`），`use: "history"` | `rule_sql_rejected` | `rule_sql_rejected` |
 | 名字不存在、不可见、有歧义；物理名、系统对象 | `sql_rejected`（`unknown_name`）；不带 slot 的表名在几个 slot 里都有：`invalid_argument`（`ambiguous_table`） | `rule_sql_rejected`；别的 slot 的表：`cross_slot_ref` | 本字段以外的字段：`not_in_this_version`；其余 `rule_sql_rejected` |
 | 类型或单位不合 | `sql_rejected`（`type`） | 单位：`unit_inference_failed`；类型：`rule_sql_rejected` | `rule_sql_rejected` |
@@ -383,12 +409,13 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | 时间粒度不合 | `invalid_argument`（`granularity`） | `rule_sql_rejected` | — |
 
 - `sql_rejected` 附 `line`（原文行号）与 `node`（节点名、函数名或调用方写的逻辑名，不含物理名）；外化面据此指出"第几行哪个节点 / 函数"（surfaces「文本的渲染」）。
+- **日期与时刻的写法不收时，`message` 是一行，用调用方自己的列名写出收的写法**，如 `"spent_on" is a date: write date_trunc('month', spent_on)`（`sql`；派生规则里写 `date_trunc('month', spent_on::timestamp)::date`）。逐类：`zoned_datetime` 列取日，说这一版没有收的写法，`sql` 里按日期筛选写 `started >= '2026-12-01'`，按日汇总要有 `date` 字段；`to_char` 与转成文本，写 `date_trunc`；单独的、不是常量的、单位不收的 interval，`date` 上加小时，写收的 interval 写法；`date` 列与带偏移的时刻比较，写 `d >= '2026-12-01'`。提示只指向这一版收的写法，不指向没有做的 `saveslot_date(f)`。
 - 派生规则与转换表达式的明细附 `path`（`tables/<i>/rule/sql`、`tables/<i>/fields/<j>/migrate`……）、`line`，能给出改法时附 `suggestion`（如替换后的 SQL 片段）；细分原因写在 `sql_reason`，取值与 `sql_rejected` 的原因码同一套。
 - 派生规则里的分析结果（是否用了 `saveslot_now()` / `saveslot_today()`、是否不带时间限定读状态类表、分组键是不是一个 `date` 字段、`saveslot_date(f)` 或 `date_trunc(单位, …)` 套在这两者上；只是读到日期字段的分组键不算分桶）与它声明的 `time_dependency` 不一致时，报 `rule_sql_rejected`，`suggestion` 给出应声明的值。
 
 ### 白名单的版本与变更
 
-白名单有版本号，写成 `rsql@1`（与单位词表 `units@1`、核对器 `literal@1` 同一种写法）。版本按规则各记：编译结果（`schema.compiled`）里每条派生规则带自己的 `rule.rsql`；顶层的 `rsql` 只管这一版的 `migrate` 与 `backfill` 表达式。派生规则与转换表达式按各自记下的版本求值，重放也是；`sql` 总用当前版本。同一个 slot 里的规则因此可以记着不同的版本。
+白名单有版本号，写成 `rsql@1`、`rsql@2`（与单位词表 `units@1`、核对器 `literal@1` 同一种写法）；当前版本是 `rsql@2`。版本按规则各记：编译结果（`schema.compiled`）里每条派生规则带自己的 `rule.rsql`；顶层的 `rsql` 只管这一版的 `migrate` 与 `backfill` 表达式。派生规则与转换表达式按各自记下的版本求值，重放也是；`sql` 总用当前版本。同一个 slot 里的规则因此可以记着不同的版本。只改 `sql` 一栏的新版本不改变编译结果记下的版本：派生规则与转换表达式记的是它们用到的、最近一个改了派生规则或转换表达式的版本。`rsql@2` 只在 `sql` 一栏加了项（「时间」里改读的写法），所以现在编译的定义仍记 `rsql@1`，只认得 `rsql@1` 的内核照样读得了。
 
 | 变更 | 怎么做 | 对已有数据的影响 |
 |---|---|---|
@@ -416,7 +443,8 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 
 - 大小写折叠与模式匹配：`lower` / `upper`、`ILIKE`、正则——要先定下与区域设置无关的折叠规则，并在两个后端上比过。
 - 单位换算函数（SQL 里把 `mi` 换成 `km`），以及 `zoned_datetime` 的时区部分。
-- 时刻的加减（`timestamptz ± interval`）：要先在应用层定下"加一天"在夏令时边界上的含义。
+- 列上的时刻的加减（`timestamptz ± interval`，`saveslot_now()` 的加减见「时间」）：在数据库里算不了"加一天"在 slot 时区夏令时边界上的含义。
+- `zoned_datetime` 列取日（按日分组）：要先有存好的日期列（`saveslot_date(f)`）。
 - 有序聚合（`string_agg … ORDER BY`）、分位数、标准差。
 - `LATERAL`、递归 CTE、返回多行的函数：要有能事前估算代价的办法。
 - 派生规则里依赖次序的窗口函数：要求排序键能证明没有并列（如以 `row_id` 收尾）之后可以放开。

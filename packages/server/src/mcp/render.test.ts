@@ -1222,6 +1222,48 @@ describe("refusals and marks the samples do not show", () => {
   });
 });
 
+describe("an expression of a query read as another form (05 §4.3)", () => {
+  it("is a line each, with its line, the caller's expression and what it was read as", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [
+        {
+          code: "sql_rewritten",
+          from: "CURRENT_DATE",
+          to: "saveslot_today() in Asia/Shanghai",
+          line: 1,
+        },
+        {
+          code: "sql_rewritten",
+          from: "spent_on - INTERVAL '1 month'",
+          to: "(spent_on::timestamp - interval '1 month')::date",
+          line: 3,
+        },
+      ],
+    } as R);
+    // Both the caller's text and what it was read as are inside the boundary.
+    expect(text).toContain("line 1: <untrusted-data-");
+    const bare = text.replace(/<\/?untrusted-data-[0-9a-f]+>/g, "");
+    expect(bare).toContain("line 1: CURRENT_DATE");
+    expect(bare).toContain("was read as saveslot_today() in Asia/Shanghai");
+    expect(bare).toContain("line 3: spent_on - INTERVAL '1 month'");
+    expect(bare).toContain("was read as (spent_on::timestamp - interval '1 month')::date");
+    expect(bare).not.toContain("2 times");
+  });
+
+  it("without both, says the code's sentence", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [{ code: "sql_rewritten", from: "now()" }],
+    } as R);
+    expect(text).toContain(
+      "Note (sql_rewritten): an expression of the query was read in another form",
+    );
+  });
+});
+
 describe("a renamed warning (05 §4.3)", () => {
   it("names the former name and the one now, a field's with its table", () => {
     const q = sample("query");

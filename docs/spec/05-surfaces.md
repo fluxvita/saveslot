@@ -135,6 +135,7 @@ The text of `premise_changed` says only which premise, which field, and how it c
 | `time_truncated` | `the table records by day; the day 2026-11-10 was taken` |
 | `ver_fallback` / `sv_fallback` / `item_ver_fallback` | `no ver was given; v57.0 was used, the one you last read (rd_…)`; when the fallback comes from a write receipt (`from_write`): `no ver was given; v57.0 was used, the one your receipt of #55 gave` |
 | `renamed` | `duration renamed to minutes` |
+| `sql_rewritten` | `line 3: started = CURRENT_DATE was read as started >= '2026-12-02T16:00:00.000Z' AND started < '2026-12-03T16:00:00.000Z' (in Asia/Shanghai)`; one line for each expression read as another form, not merged |
 | `overwrote_corroborated` | `a value corroborated by other evidence was overwritten: 5000 CNY from 2026-11-20 (s_…)` |
 | `pending_deletion_on_target` | `the row has a deletion that can still be cancelled (pi_…)` |
 | `clock_behind_log` | `this machine's clock is N minutes behind the log's end; the time recorded is the log's end` |
@@ -296,7 +297,7 @@ e_01JA… ver=v103.0 | 2026-10-01 to 2026-11-09 (inclusive) | 5000 CNY
                      | from 2026-11-10                    | 4000 CNY
 ```
 
-**`saveslot_sql`**: the head of the result gives the summary mark ("Among the rows this result read: 2 disputed. To look at them row by row, use saveslot_query."); then one line of column names (a `quantity` column carries its unit), and after that one line per row; the result table as a whole is wrapped in a single untrusted boundary. Each cell in the table is written as JSON (strings quoted, `null` and `true` / `false` as they are), and cells are separated by ` | `: pipes, newlines and quotes inside a value are escaped within the quotes, so an empty value and the string `"null"` can be told apart. A row so wide that it does not fit into the result budget reports `too_large` (`result_budget`) with `narrow_by: ["sql"]`: select fewer columns, select shorter columns or turn it into an aggregate in the statement.
+**`saveslot_sql`**: an expression the caller wrote that was read as another form (11-restricted-sql "Time") gives one `sql_rewritten` reminder line each, with the expression as written and the form it was read as (4.3). The head of the result gives the summary mark ("Among the rows this result read: 2 disputed. To look at them row by row, use saveslot_query."); then one line of column names (a `quantity` column carries its unit), and after that one line per row; the result table as a whole is wrapped in a single untrusted boundary. Each cell in the table is written as JSON (strings quoted, `null` and `true` / `false` as they are), and cells are separated by ` | `: pipes, newlines and quotes inside a value are escaped within the quotes, so an empty value and the string `"null"` can be told apart. A row so wide that it does not fit into the result budget reports `too_large` (`result_budget`) with `narrow_by: ["sql"]`: select fewer columns, select shorter columns or turn it into an aggregate in the statement.
 
 **`saveslot_history`**
 

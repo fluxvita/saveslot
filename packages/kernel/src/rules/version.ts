@@ -40,5 +40,9 @@ export function isKnownLiteralChecker(version: string): boolean {
   return KNOWN_LITERAL_CHECKERS.has(version);
 }
 
-/** The whitelist version this kernel compiles new definitions with (09-event-format §7 `rsql`). */
+/**
+ * The whitelist version this kernel compiles new definitions with (09-event-format §7 `rsql`): the
+ * last version that changed derived rules or conversion expressions. A version that changes only
+ * what `sql` takes does not change it (11 «白名单的版本与变更»; ./rsql/whitelist.ts).
+ */
 export const CURRENT_RSQL_VERSION = "rsql@1";

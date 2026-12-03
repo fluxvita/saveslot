@@ -440,6 +440,31 @@ export const FORMS: readonly Positive[] = [
   },
   { name: "make_date", sql: "SELECT make_date(2026, 11, 1) AS d", columns: "d:date" },
   {
+    name: "CURRENT_DATE, CURRENT_TIMESTAMP and now()",
+    sql: "SELECT CURRENT_DATE, CURRENT_TIMESTAMP, now(), current_date AS d",
+    columns: "current_date:date,current_timestamp:unknown,now:unknown,d:date",
+  },
+  {
+    name: "date_trunc on a date, with and without ::date",
+    sql: "SELECT date_trunc('month', date) AS m, date_trunc('week', date)::date AS w, count(*) AS n FROM runs GROUP BY date_trunc('month', date), 2",
+    columns: "m:date,w:date,n:integer",
+  },
+  {
+    name: "an interval added to or taken from a date",
+    sql: "SELECT date + INTERVAL '1 day' AS a, date - '2 weeks'::interval AS b, date + CAST('1 month' AS interval) AS c, date - INTERVAL '1 year' AS d, INTERVAL '3 days' + date AS e FROM runs",
+    columns: "a:date,b:date,c:date,d:date,e:date",
+  },
+  {
+    name: "a date's midnight moved by an interval",
+    sql: "SELECT (date::timestamp + INTERVAL '1 month')::date AS m FROM runs",
+    columns: "m:date",
+  },
+  {
+    name: "a date of the call moved by an interval",
+    sql: "SELECT laps FROM runs WHERE date >= CURRENT_DATE - INTERVAL '1 month' AND date < saveslot_today() + INTERVAL '1 week'",
+    columns: "laps:integer",
+  },
+  {
     name: "a derived table",
     sql: "SELECT week, km FROM weekly",
     columns: "week:date,km:quantity:km",
@@ -547,3 +572,57 @@ export const FORMS: readonly Positive[] = [
 ];
 
 export const POSITIVE: readonly Positive[] = [...DOCUMENTED, ...FORMS];
+
+/**
+ * Queries `sql` reads in another form that the parser does not give back (11 «时间»): a zoned
+ * date-time column compared with a date or a local date-time, saveslot_now() moved by an interval.
+ * Accepted, with their columns, in every spelling; their analysed tree holds forms only the analysis
+ * makes, so it is not printed and parsed back as the other positives are.
+ */
+export const REWRITTEN: readonly Positive[] = [
+  {
+    name: "a zoned date-time and date literals",
+    sql: "SELECT laps FROM runs WHERE started >= '2026-12-01' AND started < DATE '2026-12-08'",
+    columns: "laps:integer",
+  },
+  {
+    name: "a zoned date-time on today",
+    sql: "SELECT laps FROM runs WHERE started = saveslot_today()",
+  },
+  {
+    name: "a zoned date-time between days of the call",
+    sql: "SELECT laps FROM runs WHERE started BETWEEN saveslot_today() - 7 AND CURRENT_DATE",
+  },
+  { name: "the date on the left", sql: "SELECT laps FROM runs WHERE '2026-12-01' <= started" },
+  {
+    name: "a parameter beside a zoned date-time",
+    sql: "SELECT laps FROM runs WHERE started >= $1 AND started <= $2",
+    params: ["2026-12-01", "2026-12-08T00:00:00Z"],
+  },
+  {
+    name: "NOT BETWEEN a date and an instant",
+    sql: "SELECT laps FROM runs WHERE started NOT BETWEEN '2026-12-01' AND '2026-12-02T12:00:00Z'",
+  },
+  {
+    name: "BETWEEN a date and saveslot_now()",
+    sql: "SELECT laps FROM runs WHERE started BETWEEN '2026-12-01' AND saveslot_now()",
+  },
+  {
+    name: "a zoned date-time and a date moved by an interval",
+    sql: "SELECT laps FROM runs WHERE started <> CURRENT_DATE - INTERVAL '1 month' AND started > $1::date + INTERVAL '2 weeks'",
+    params: ["2026-11-01"],
+  },
+  {
+    name: "local date-times",
+    sql: "SELECT r.laps FROM runs r WHERE r.started >= '2026-12-01 08:00' AND r.started < '2026-12-01T09:30:15'",
+  },
+  {
+    name: "saveslot_now() moved by an interval",
+    sql: "SELECT saveslot_now() - INTERVAL '2 hours' AS t, now() + INTERVAL '1 day' AS u, CURRENT_TIMESTAMP - INTERVAL '1 week' - INTERVAL '3 hours' AS v",
+    columns: "t:unknown,u:unknown,v:unknown",
+  },
+  {
+    name: "a zoned date-time since a moved saveslot_now()",
+    sql: "SELECT laps FROM runs WHERE started > now() - INTERVAL '24 hours'",
+  },
+];

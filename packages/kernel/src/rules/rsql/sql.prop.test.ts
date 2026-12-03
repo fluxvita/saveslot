@@ -25,7 +25,7 @@ import {
   TOKENS,
 } from "./sql-generate.fixture.ts";
 import { EXPR_PLACES, SELECT_PLACES, SPELLINGS, variations } from "./sql-mutate.fixture.ts";
-import { POSITIVE } from "./sql-positive.fixture.ts";
+import { POSITIVE, REWRITTEN } from "./sql-positive.fixture.ts";
 import { printQuery } from "./sql-print.ts";
 import { AGGREGATES, FUNCTIONS, NODES, WINDOW_FUNCTIONS } from "./whitelist.ts";
 
@@ -105,7 +105,7 @@ describe("spellings and places of the manual list", () => {
 
   it("every positive case stays accepted with its columns under a random chain of spellings", () => {
     fc.assert(
-      fc.property(fc.constantFrom(...POSITIVE), spellings, (p, chain) => {
+      fc.property(fc.constantFrom(...POSITIVE, ...REWRITTEN), spellings, (p, chain) => {
         const slots = p.ledger === true ? both : [health()];
         const params = [...(p.params ?? [])];
         const base = check(p.sql, params, slots);
