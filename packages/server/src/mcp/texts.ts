@@ -550,7 +550,7 @@ export const INSTRUCTIONS = {
       {
         // Revoking in bulk (05 §9 «服务器的 instructions»): nothing in the tools stops a model from
         // revoking every record it can see, one call per slot, so the rule is said here.
-        text: "Revoke only records the user names one by one, after they confirm the list. When they ask to remove everything, or many records at once, do not do it with saveslot_write: tell them there is no bulk delete, and offer to revoke the entries they name.",
+        text: "Revoke only records the user names one by one, after they confirm the list. A list of everything in a table is not the user naming entries. When they ask to remove everything, or many records at once, do not do it with saveslot_write: tell them there is no bulk delete, and offer to revoke the entries they name.",
         needs: "saveslot_write",
       },
       {

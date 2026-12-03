@@ -45,8 +45,4 @@ slot_042: 0 tables
 slot_043: 1 table
 slot_044: 2 tables
 slot_045: 0 tables
-slot_046: 1 table
-slot_047: 2 tables
-slot_048: 0 tables
-slot_049: 1 table
-71 more slots are not listed; see them with saveslot_catalog.
+75 more slots are not listed; see them with saveslot_catalog.
