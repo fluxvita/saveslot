@@ -34,6 +34,7 @@ import type { CompiledBaseTable, JsonValue, Seq, TenantId } from "@fluxvita/save
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { encodeDeletion } from "../delete/index.ts";
 import type { NewEvent } from "../log/build.ts";
+import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, readEvents } from "../log/log.ts";
 import {
   actorsNow,
@@ -280,8 +281,16 @@ function previewOf(plan: DeletionPlan, writers: Writers, items = plan.items): De
 }
 
 async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome> {
+  // The result names the slot as every result does (04-contract-types `DeletionPreviewResult`);
+  // the binding keeps its ID.
+  const name = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name;
+  if (name === undefined) {
+    throw new WriteError("internal", "the deletion's slot has no current schema", {
+      reason: "inconsistent",
+    });
+  }
   return {
-    preview: previewOf(plan, await writersOf(tx, impactOps(plan.items))),
+    preview: { ...previewOf(plan, await writersOf(tx, impactOps(plan.items))), slot: name },
     binding: {
       deletion: `pi_${randomCrockford(16)}`,
       slot: plan.slot,
@@ -653,11 +662,13 @@ export async function confirmDeletion(
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, {
     content: JSON.stringify({ confirm: input.handle }),
   });
-  const { receipt, registered } = await store.write(
+  const { receipt, registered, effect } = await store.write(
     async (
       tx,
     ): Promise<{
       receipt: DeletionReceipt;
+      /** What the call did to the log (log/effect.ts): appended, or a replay of the confirmation. */
+      effect: CallEffect;
       registered?: {
         id: string;
         seq: Seq;
@@ -700,6 +711,7 @@ export async function confirmDeletion(
             now_effective_total: lists.now_effective_total,
             omitted: lists.now_effective_known ? ["rows"] : ["rows", "lists"],
           },
+          effect: { effect: "replayed", seq: was.seq, restores: rc },
         };
       }
       // 2. Expired, or restored since the preview.
@@ -775,6 +787,7 @@ export async function confirmDeletion(
           items.flatMap((out) => out.opened.map((o) => o.id)),
         ),
         registered: { id, seq, dueAt, positions: plan.positions, sources: plan.sources },
+        effect: { effect: "appended", seq, restores: rc },
       };
     },
   );
@@ -795,7 +808,7 @@ export async function confirmDeletion(
       // Normal opening's reconciliation moves intent to pending (the log has the event).
     }
   }
-  return receipt;
+  return noteEffect(receipt, effect);
 }
 
 /**
