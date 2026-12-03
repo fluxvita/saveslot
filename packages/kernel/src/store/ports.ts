@@ -35,6 +35,14 @@ export interface ReadTx {
 export interface Tx extends ReadTx {
   /** Runs one or more statements without parameters (DDL, multi-statement scripts). */
   exec(sql: string): Promise<void>;
+  /**
+   * Runs `statements` without parameters, one after another, waiting for locks at most `ms` in
+   * all: each statement's wait is bounded by what is left, none is begun once nothing is, and past
+   * it the statement fails with SQLSTATE 55P03, the transaction left to roll back. The setting the
+   * transaction had is what it has after. A store where no other process holds the locks (PGlite)
+   * has none: its caller runs the statements with `exec` (02-architecture §7 «删表有等待上限»).
+   */
+  execBounded?(statements: readonly string[], ms: number): Promise<void>;
 }
 
 /** Reference to a physical snapshot. Used only to speed things up; treated as a backup. Not in v1. */

@@ -1651,6 +1651,106 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
   });
 
+  // Statements run with one bound on their lock waits (Tx.execBounded; 02-architecture §7
+  // «删表有等待上限»): each statement's lock_timeout what is left, none begun once nothing is, the
+  // setting put back. Other sessions hold the tables' locks.
+  describe("execBounded", () => {
+    /** A session of its own holding `table` in ACCESS SHARE until `release`. */
+    async function holding(db: string, table: string) {
+      const c = await Connection.connect(pg.cell, db);
+      await c.run("BEGIN");
+      await c.run(`LOCK TABLE ${table} IN ACCESS SHARE MODE`);
+      return {
+        release: async () => {
+          await c.run("COMMIT").catch(() => {});
+          await c.end();
+        },
+      };
+    }
+    const tablesIn = async (db: string) =>
+      (
+        await pg.sql(
+          db,
+          "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('b_one', 'b_two') ORDER BY 1",
+        )
+      ).rows.map((r) => r["tablename"]);
+
+    it(
+      "waits at most the bound in all: a wait that ended spends it, the next is refused (55P03) when it runs out, nothing dropped",
+      async () => {
+        const db = pg.name();
+        await withStore(db, async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE b_one (x INT); CREATE TABLE b_two (x INT)"));
+          const one = await holding(db, "b_one");
+          const two = await holding(db, "b_two");
+          try {
+            // The first lock comes free after 600 ms, the second not at all: with one bound of
+            // 1000 ms the second waits only what is left (400 ms); with 1000 ms each it would wait
+            // 1000 ms more.
+            const freed = new Promise((r) => setTimeout(r, 600)).then(() => one.release());
+            const at = performance.now();
+            const e = await s
+              .write((tx) =>
+                (tx.execBounded as NonNullable<typeof tx.execBounded>)(
+                  ["DROP TABLE b_one", "DROP TABLE b_two"],
+                  1000,
+                ),
+              )
+              .then(
+                () => undefined,
+                (x: unknown) => x,
+              );
+            const waited = performance.now() - at;
+            await freed;
+            expect(e).toMatchObject({ sqlState: "55P03" });
+            expect(waited).toBeGreaterThan(800);
+            expect(waited).toBeLessThan(1400);
+          } finally {
+            await one.release();
+            await two.release();
+          }
+          expect(await tablesIn(db)).toEqual(["b_one", "b_two"]);
+        });
+      },
+      T,
+    );
+
+    it(
+      "within the bound, done; the setting the session had is what it has after; a bound of nothing begins none",
+      async () => {
+        const db = pg.name();
+        await withStore(db, async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE b_one (x INT); CREATE TABLE b_two (x INT)"));
+          await s.write((tx) => tx.exec("SET lock_timeout = '1234ms'"));
+          const setting = () =>
+            s.read(async (tx) =>
+              String(
+                (await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v"))
+                  .rows[0]?.v,
+              ),
+            );
+          await s.write((tx) =>
+            (tx.execBounded as NonNullable<typeof tx.execBounded>)(["DROP TABLE b_one"], 1000),
+          );
+          expect(await setting()).toBe("1234ms");
+          expect(await tablesIn(db)).toEqual(["b_two"]);
+          const e = await s
+            .write((tx) =>
+              (tx.execBounded as NonNullable<typeof tx.execBounded>)(["DROP TABLE b_two"], 0),
+            )
+            .then(
+              () => undefined,
+              (x: unknown) => x,
+            );
+          expect(e).toMatchObject({ sqlState: "55P03" });
+          expect(await tablesIn(db)).toEqual(["b_two"]);
+          expect(await setting()).toBe("1234ms");
+        });
+      },
+      T,
+    );
+  });
+
   describe("closing", () => {
     it(
       "waits for the transaction in progress, refuses what is asked after, and may be asked twice",

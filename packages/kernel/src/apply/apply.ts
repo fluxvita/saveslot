@@ -421,22 +421,11 @@ function planOther(
 // --- what a plan reads -------------------------------------------------------------------------
 
 /**
- * How long dropping a removed slot's tables waits for the reads using them, other processes'
- * included (02-architecture §7 «删表有等待上限»): past it the removal is given up, nothing changed.
+ * How long a live removal's drop of a slot's tables waits in all for the reads using them, other
+ * processes' included (02-architecture §7 «删表有等待上限»): past it the removal is given up, nothing
+ * changed. The store times it (`Tx.execBounded`); the kernel reads no clock (K7).
  */
 export const DROP_WAIT_MS = 5_000;
-
-/**
- * A removed slot's tables not all dropped within DROP_WAIT_MS: refused as a lock not had in time
- * (SQLSTATE 55P03, as PostgreSQL's own `lock_timeout` is), the transaction left to roll back.
- */
-export class DropWaitExceeded extends Error {
-  override readonly name = "DropWaitExceeded";
-  readonly sqlState = "55P03";
-  constructor() {
-    super("a removed slot's tables were not dropped within their wait");
-  }
-}
 
 const UPDATES_ITEM = new Set(["item.merged", "item.refreshed", "item.superseded", "item.resolved"]);
 
@@ -1297,7 +1286,7 @@ async function insert(tx: Tx, table: string, columns: readonly string[], row: re
   );
 }
 
-async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
+async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
   switch (c.kind) {
     case "tenant_id":
       // The current tenant ID follows the latest genesis or import event (§8 `meta`).
@@ -1402,22 +1391,15 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
     case "ddl":
       if (c.sql !== "") await tx.exec(c.sql);
       return;
-    case "drop": {
-      if (c.statements.length === 0) return;
-      // One bound for all of them: each statement waits at most what is left of DROP_WAIT_MS, and
-      // none is begun once nothing is left. For these statements only: the setting the transaction
-      // had is put back after.
-      const was = await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v");
-      const until = performance.now() + DROP_WAIT_MS;
-      for (const sql of c.statements) {
-        const left = Math.floor(until - performance.now());
-        if (left <= 0) throw new DropWaitExceeded();
-        await tx.query("SELECT set_config('lock_timeout', $1, true)", [`${left}ms`]);
-        await tx.exec(sql);
+    case "drop":
+      // A live removal's bound, timed by the store; a replay, an import, or a store with no other
+      // process to wait for, runs them as they are.
+      if (opts.dropWaitMs !== undefined && tx.execBounded !== undefined) {
+        if (c.statements.length > 0) await tx.execBounded(c.statements, opts.dropWaitMs);
+        return;
       }
-      await tx.query("SELECT set_config('lock_timeout', $1, true)", [was.rows[0]?.v ?? "0"]);
+      for (const sql of c.statements) await tx.exec(sql);
       return;
-    }
     case "catalog_insert":
       await tx.query(
         "INSERT INTO catalog (table_id, sv, slot_id, structure) VALUES ($1, $2, $3, $4)",
@@ -1894,6 +1876,12 @@ export interface ApplyOptions {
    * reads no derived table (./recomputed.ts).
    */
   readonly recomputed?: ReadonlyMap<string, RecomputedPartition>;
+  /**
+   * How long dropping a removed slot's tables may wait in all, through the store's `execBounded`:
+   * only a live `slots.remove` gives it (`DROP_WAIT_MS`); a replay or an import gives none, and the
+   * drop then waits as long as it takes.
+   */
+  readonly dropWaitMs?: number;
 }
 
 const sameRows = (
@@ -1914,6 +1902,6 @@ export async function applyEvents(
 ): Promise<void> {
   for (const ev of events) {
     const inputs = await readInputs(tx, ev, parsed(ev), opts);
-    for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c);
+    for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
   }
 }

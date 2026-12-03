@@ -1,13 +1,8 @@
 // K7 (02-architecture §3): the kernel does not read the clock. "Now" comes in with the call and is
 // recorded in the event; replay uses only the times the events hold. This scans the kernel's
-// non-test source for a read of the clock. The allow-list, each a time against a limit, never
-// recorded and never in a result; a new entry needs a reason in this file:
-// - read/sql.ts, two `performance.now()`: the restricted SQL read's statement run time against its
-//   limit.
-// - apply/apply.ts, two `performance.now()`: a removed slot's tables dropped within one bound of
-//   5 s (02-architecture §7 «删表有等待上限»), each statement's lock wait what is left of it. It
-//   bounds how long the drop waits for other processes' reads; what is dropped, and what is
-//   recorded, are the event's. A replay meets no such reads, and never the bound.
+// non-test source for a read of the clock. The two timing calls of the restricted SQL read
+// (`performance.now()` in read/sql.ts, a statement's run time against its limit, never recorded
+// and never in a result) are the allow-list; a new entry needs a reason in this file.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -49,7 +44,6 @@ const CLOCK_READS: readonly [string, RegExp][] = [
 
 /** The reads each file may have, by label: counted, so a third one is not let in with them. */
 const ALLOWED: Record<string, Record<string, number>> = {
-  "apply/apply.ts": { "performance.now": 2 },
   "read/sql.ts": { "performance.now": 2 },
 };
 
