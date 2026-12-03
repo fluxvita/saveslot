@@ -212,7 +212,7 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
 
 /** Calls the tool's operation: the result, or the contract's error as an error result. */
 async function call(
-  { principal, ctx, tenant, lost, closing, record }: Caller,
+  { principal, ctx, tenant, lost, closing, record, profile }: Caller,
   tool: Tool,
   args: Readonly<Record<string, unknown>>,
 ): Promise<CallToolResult> {
@@ -325,6 +325,7 @@ async function call(
         text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
           scoped: principal.visibility.kind === "scoped",
           schema: toolsFor(principal).some((t) => t.name === "saveslot_schema_draft"),
+          ...(profile === "fixed" ? { fixed: true } : {}),
         }),
       },
     ],

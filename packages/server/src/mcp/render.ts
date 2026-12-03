@@ -836,7 +836,21 @@ export interface RenderFor {
   readonly scoped: boolean;
   /** It has `saveslot.schema` (`saveslot_schema_draft` is among its tools). */
   readonly schema: boolean;
+  /**
+   * The fixed profile (05 §15 «客户端配置»): the result states facts and the next steps available,
+   * never what to tell or ask the user.
+   */
+  readonly fixed?: boolean;
 }
+
+/**
+ * Whether the result being rendered is for the fixed profile: set by renderStrict for the one
+ * synchronous render it runs, and read where a sentence tells the model what to say or ask.
+ */
+let factsOnly = false;
+
+/** The sentence that directs the model, or for the fixed profile the one that states the facts. */
+const directed = (says: Line, facts: Line): Line => (factsOnly ? facts : says);
 
 /**
  * The next step when the credential sees no slot: the sentence `instructions` has in place of the
@@ -847,9 +861,11 @@ export function noSlotsLine(who: RenderFor): Line {
   if (who.scoped) {
     return t`There are no slots in what this connection can see. A new slot is made by the user on the command line with saveslot slot create, or through a connection that can see every slot and change schemas.`;
   }
-  return who.schema
-    ? t`This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once.`
-    : t`This user has no slots yet; they make one on the command line with saveslot slot create.`;
+  if (!who.schema)
+    return t`This user has no slots yet; they make one on the command line with saveslot slot create.`;
+  return who.fixed === true
+    ? t`This user has no slots yet. A slot is made with saveslot_schema_draft, from a draft the user agrees to; it takes effect at once.`
+    : t`This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once.`;
 }
 
 function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead: Line[] } {
@@ -1442,14 +1458,18 @@ function impactHead(lines: Line[], isUndo: boolean): Line[] {
 function revertedTell(x: unknown): Line[] {
   const reverted = arr(own(obj(x), "reverted"));
   if (reverted.length === 0) return [];
+  const undone = join(
+    reverted.map((v) => {
+      const e = obj(v);
+      return t`${op(e["seq"])} by ${actorOf(e["actor"])} (${join(arr(e["fields"]).map(fieldOf), t`, `)})`;
+    }),
+    t`; `,
+  );
   return [
-    t`  Tell the user that confirming it undoes ${join(
-      reverted.map((v) => {
-        const e = obj(v);
-        return t`${op(e["seq"])} by ${actorOf(e["actor"])} (${join(arr(e["fields"]).map(fieldOf), t`, `)})`;
-      }),
-      t`; `,
-    )}.`,
+    directed(
+      t`  Tell the user that confirming it undoes ${undone}.`,
+      t`  Confirming it undoes ${undone}.`,
+    ),
   ];
 }
 
@@ -1641,7 +1661,10 @@ function choicesOf(r: R): Line[] {
     return need === undefined
       ? []
       : [
-          t`  This connection cannot decide on it: deciding a ${codeIn(r["type"], ITEM_TYPES)} item needs ${codeIn(need, SCOPES)}. Tell the user; they decide with a connection or session that has it.`,
+          directed(
+            t`  This connection cannot decide on it: deciding a ${codeIn(r["type"], ITEM_TYPES)} item needs ${codeIn(need, SCOPES)}. Tell the user; they decide with a connection or session that has it.`,
+            t`  This connection cannot decide on it: deciding a ${codeIn(r["type"], ITEM_TYPES)} item needs ${codeIn(need, SCOPES)}. The user decides with a connection or session that has it.`,
+          ),
         ];
   }
   if (r["type"] === "conflict") return [t`  Choices:`, ...conflictChoices(r)];
@@ -1834,8 +1857,14 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
   // What the user is told: who changed it after the version given, and that this did not happen.
   const tell =
     by["seq"] !== undefined
-      ? t`  Tell the user this was not done: ${actorOf(by["actor"])} changed the record (${op(by["seq"])}) after ${base}; ask what they want before resolving.`
-      : t`  Tell the user this was not done: the record was changed after ${base}; ask what they want before resolving.`;
+      ? directed(
+          t`  Tell the user this was not done: ${actorOf(by["actor"])} changed the record (${op(by["seq"])}) after ${base}; ask what they want before resolving.`,
+          t`  Not done: ${actorOf(by["actor"])} changed the record (${op(by["seq"])}) after ${base}. It is resolved by the user's decision.`,
+        )
+      : directed(
+          t`  Tell the user this was not done: the record was changed after ${base}; ask what they want before resolving.`,
+          t`  Not done: the record was changed after ${base}. It is resolved by the user's decision.`,
+        );
   const item = c["item"];
   const ref = arr(r["pending"])
     .map(obj)
@@ -1907,7 +1936,10 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
   return [
     ...head,
     ...revertedTell(first.c["impact"]),
-    t`  Not in effect; the value in effect is unchanged. Tell the user the above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: saveslot_resolve ${idOf(item)} confirm (or reject).`,
+    directed(
+      t`  Not in effect; the value in effect is unchanged. Tell the user the above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: saveslot_resolve ${idOf(item)} confirm (or reject).`,
+      t`  Not in effect; the value in effect is unchanged until the user confirms it. Available: saveslot_resolve ${idOf(item)} confirm (or reject).`,
+    ),
   ];
 }
 
@@ -1948,8 +1980,8 @@ const keyText = (k: unknown): Part[] =>
  * default end met the next change. Fields whose line would read the same share it.
  */
 function resolvedLines(x: R): Line[] {
-  const lines = new Map<string, { fields: string[]; text: Part[] }>();
-  const add = (f: string, text: Part[]) => {
+  const lines = new Map<string, { fields: string[]; text: Line }>();
+  const add = (f: string, text: Line) => {
     // Each drawing has a boundary number of its own: compared without it.
     const k = render([text]).replace(/untrusted-data-[0-9a-f]{32}/g, "untrusted-data");
     const line = lines.get(k) ?? { fields: [], text };
@@ -1977,8 +2009,14 @@ function resolvedLines(x: R): Line[] {
       add(
         f,
         typeof at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(at)
-          ? t`Tell the user it now holds through ${timeOf(dayBefore(at))} (inclusive), and that what is recorded from ${timeOf(at)} on (${then}) is unchanged.`
-          : t`Tell the user it now holds up to ${timeOf(at)}, and that what is recorded from then on (${then}) is unchanged.`,
+          ? directed(
+              t`Tell the user it now holds through ${timeOf(dayBefore(at))} (inclusive), and that what is recorded from ${timeOf(at)} on (${then}) is unchanged.`,
+              t`It now holds through ${timeOf(dayBefore(at))} (inclusive); what is recorded from ${timeOf(at)} on (${then}) is unchanged.`,
+            )
+          : directed(
+              t`Tell the user it now holds up to ${timeOf(at)}, and that what is recorded from then on (${then}) is unchanged.`,
+              t`It now holds up to ${timeOf(at)}; what is recorded from then on (${then}) is unchanged.`,
+            ),
       );
     }
   }
@@ -2240,7 +2278,10 @@ function receiptTail(r: R, now: Date): Line[] {
     // Said above with its version and what to do: not again.
     if (said.has(x["id"])) continue;
     out.push(
-      t`Pending: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}${x["item_ver"] !== undefined ? t` (version ${idOf(x["item_ver"])})` : []}. Before resolving a change with a large effect, tell the user and get their agreement; then saveslot_resolve.`,
+      directed(
+        t`Pending: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}${x["item_ver"] !== undefined ? t` (version ${idOf(x["item_ver"])})` : []}. Before resolving a change with a large effect, tell the user and get their agreement; then saveslot_resolve.`,
+        t`Pending: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}${x["item_ver"] !== undefined ? t` (version ${idOf(x["item_ver"])})` : []}. It is resolved with saveslot_resolve, by the user's decision.`,
+      ),
     );
   }
   const morePending = int(r["pending_omitted"]);
@@ -2254,7 +2295,10 @@ function receiptTail(r: R, now: Date): Line[] {
     // Why each was closed (04-contract-types §4.8 `SupersededReason`), as the item's details say it.
     const why = x["reason"] !== undefined ? t` · ${codeIn(x["reason"], SUPERSEDED)}` : [];
     out.push(
-      t`Superseded: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}${why}. Tell the user this proposal no longer applies because of this change; saveslot_pending ${idOf(x["item"])} shows what it proposed and who proposed it.`,
+      directed(
+        t`Superseded: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}${why}. Tell the user this proposal no longer applies because of this change; saveslot_pending ${idOf(x["item"])} shows what it proposed and who proposed it.`,
+        t`Superseded: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}${why}. This proposal no longer applies because of this change; saveslot_pending ${idOf(x["item"])} shows what it proposed and who proposed it.`,
+      ),
     );
   }
   if (isObj(r["affected_reads"])) {
@@ -2472,7 +2516,10 @@ function schemaChangeItem(r: R, now: Date): Line[] {
     out.push(t`  Not in effect; the slot is unchanged.`);
     if (arr(r["decisions"]).length > 0)
       out.push(
-        t`  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: saveslot_resolve ${idOf(r["id"])} confirm (or reject).`,
+        directed(
+          t`  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: saveslot_resolve ${idOf(r["id"])} confirm (or reject).`,
+          t`  It takes effect once the user confirms it. Available: saveslot_resolve ${idOf(r["id"])} confirm (or reject).`,
+        ),
       );
     out.push(...choicesOf(r));
   }
@@ -2504,7 +2551,10 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
     );
   } else {
     out.push(
-      t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: saveslot_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
+      directed(
+        t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: saveslot_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
+        t`Not in effect; the slot stays as it is until the user confirms the draft. Available: saveslot_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
+      ),
     );
   }
   const shortened =
@@ -2605,10 +2655,15 @@ export function renderStrict(
 ): string {
   const f = RENDER.get(tool);
   if (f === undefined) throw new Error("no renderer");
-  const out = f(result, now, who);
-  if (Array.isArray(out)) return render(out);
-  if ("table" in out) return renderTable(out.lead, out.header, out.rows, out.tail);
-  return renderJson(out.lead, result);
+  factsOnly = who?.fixed === true;
+  try {
+    const out = f(result, now, who);
+    if (Array.isArray(out)) return render(out);
+    if ("table" in out) return renderTable(out.lead, out.header, out.rows, out.tail);
+    return renderJson(out.lead, result);
+  } finally {
+    factsOnly = false;
+  }
 }
 
 /** A tool's result as text; JSON as written when its renderer cannot give it. */

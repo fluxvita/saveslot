@@ -2,7 +2,7 @@
 // instructions whatever its account, slots and scopes, and its tools' input schemas in the subset
 // function-calling APIs take; the default profile's are unchanged.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import type { ApiContext } from "../api.ts";
 import { type LocalListener, listenLocal } from "../local.ts";
 import { fixedInstructions } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
+import { renderStrict } from "./render.ts";
 import { OUTSIDE_SUBSET, subsetSchema } from "./schema-subset.ts";
 import { describe as describeTool, TOOLS } from "./tools.ts";
 
@@ -47,6 +48,50 @@ describe("the fixed profile's instructions", () => {
     expect(text).not.toMatch(/untrusted-data-[0-9a-f]/);
     expect(text).not.toMatch(/listed below/);
     await expect(text).toMatchFileSnapshot(golden("instructions-fixed.txt"));
+  });
+});
+
+/** Words that tell the model what to say or ask, or to wait for agreement before a call. */
+const DIRECTS =
+  /\b(tell|ask) (the user|them)\b|\bonce they agree\b|\bget their agreement\b|\bshow (it to )?them\b|\bnot agreement to it\b/i;
+
+describe("the fixed profile's results", () => {
+  const SAMPLES = ["receipts", "reads", "impacts", "schema-drafts"].flatMap((file) =>
+    Object.entries(
+      JSON.parse(
+        readFileSync(new URL(`./${file}.samples.json`, import.meta.url), "utf8"),
+      ) as Record<string, { tool: ToolName; result: Record<string, unknown> }>,
+    )
+      // Results only: some samples are the refusals a tool gave, which are errors.
+      .filter(([, s]) => s.tool !== undefined)
+      .map(([name, s]) => [`${file}: ${name}`, s] as const),
+  );
+  const NOW = new Date("2026-11-05T05:00:00Z");
+
+  it("the samples hold sentences that direct the model on the default profile", () => {
+    const directing = SAMPLES.filter(([, s]) => DIRECTS.test(renderStrict(s.tool, s.result, NOW)));
+    // The scan below would pass on nothing: make sure it has something to catch.
+    expect(directing.length).toBeGreaterThan(5);
+  });
+
+  it.each(SAMPLES)(
+    "%s: states facts and the steps available, telling the model nothing to say",
+    (_, s) => {
+      for (const scoped of [false, true]) {
+        const text = renderStrict(s.tool, s.result, NOW, { scoped, schema: true, fixed: true });
+        expect(text).not.toMatch(DIRECTS);
+      }
+    },
+  );
+
+  it("an empty catalog: how a slot is made, not what to do", () => {
+    const text = renderStrict("saveslot_catalog", { level: "list", slots: [] }, NOW, {
+      scoped: false,
+      schema: true,
+      fixed: true,
+    });
+    expect(text).not.toMatch(DIRECTS);
+    expect(text).toContain("saveslot_schema_draft");
   });
 });
 
