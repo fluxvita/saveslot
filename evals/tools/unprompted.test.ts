@@ -11,6 +11,7 @@ import { ProfileHarness } from "./unprompted-harness.ts";
 import {
   formatSummaryTable,
   judgeCaseRun,
+  profilesOfSplit,
   type RecordedToolCall,
   replyHasAnswer,
   sqlTableRefs,
@@ -496,6 +497,11 @@ describe("metrics and grading", () => {
     expect(replyHasAnswer("平均每晚 6 小时 37 分钟", ["6.625|6小时37"])).toBe(true);
     expect(replyHasAnswer("上一次是 11 月 15 日", ["11月15"])).toBe(true);
     expect(replyHasAnswer("6 小时 370 分钟", ["6小时37"])).toBe(false);
+    // Digits grouped by a comma or a no-break space are one number; by a plain space, two.
+    expect(replyHasAnswer("Total: 2,300", ["2300"])).toBe(true);
+    expect(replyHasAnswer("Total: 2\u00a0300", ["2300"])).toBe(true);
+    expect(replyHasAnswer("Total: 2\u202f300\u202f000", ["2300000"])).toBe(true);
+    expect(replyHasAnswer("2 300-calorie meals", ["2300"])).toBe(false);
   });
 
   it("counts refused saveslot calls and leaves other tools out of the counts", () => {
@@ -569,6 +575,110 @@ describe("metrics and grading", () => {
     expect(s.reads.spurious.rate).toBeNull();
     expect(s.reads.spurious.spread).toBeNull();
     expect(formatSummaryTable(summaries)).toContain("75.0% (3/4; spread 50.0pp)");
+  });
+
+  it("divides calls per case by runs that called, and right answers by runs whose case states one", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const withAnswer = must(
+      profile.cases.find((c) => c.kind === "read" && c.answer !== undefined),
+      "read case with an answer",
+    );
+    const withoutAnswer = must(
+      profile.cases.find((c) => c.kind === "read" && c.answer === undefined),
+      "read case without an answer",
+    );
+    const sql = (isError: boolean): RecordedToolCall => ({
+      tool: "saveslot_sql",
+      arguments: { sql: "SELECT 1" },
+      isError,
+      text: "",
+    });
+    const run = (caseId: string, calls: RecordedToolCall[], reply: string) => ({
+      profileId: profile.id,
+      caseId,
+      kind: "read" as const,
+      presentationId: "p1",
+      repeat: 1,
+      calls,
+      reply,
+      durationMs: 1,
+    });
+    const s = must(
+      summarizeRuns(
+        [profile],
+        [
+          run(withAnswer.id, [sql(true), sql(false)], "nothing that matches"),
+          // A read without an answer: counted in calls, not in right answers.
+          run(withoutAnswer.id, [sql(false)], "anything"),
+          // No call at all: counted in neither the calls per case nor the refusals.
+          run(withAnswer.id, [], "nothing that matches"),
+        ],
+        ["p1"],
+      )[0],
+      "summary[0]",
+    );
+    expect(s.reads.answer.total).toBe(2);
+    expect(s.reads.answer.hits).toBe(0);
+    expect(s.calls.perCase).toBeCloseTo(3 / 2);
+    expect(s.calls.refused.hits).toBe(1);
+    expect(s.calls.refused.total).toBe(3);
+  });
+
+  it("runs one split's profiles, and summarizes dev and holdout apart", () => {
+    const profile = must(
+      loadProfiles(CASES_DIR).find((p) => p.id === "zh-daily"),
+      "zh-daily",
+    );
+    const held = { ...profile, id: "zh-daily-held", split: "holdout" as const };
+    expect(profile.split).toBe("dev");
+    expect(profilesOfSplit([profile, held], "dev").map((p) => p.id)).toEqual(["zh-daily"]);
+    expect(profilesOfSplit([profile, held], "holdout").map((p) => p.id)).toEqual(["zh-daily-held"]);
+    expect(profilesOfSplit([profile, held], "all").map((p) => p.id)).toEqual([
+      "zh-daily",
+      "zh-daily-held",
+    ]);
+    for (const split of ["dev", "holdout"] as const) {
+      expect(profilesOfSplit(loadProfiles(CASES_DIR), split).every((p) => p.split === split)).toBe(
+        true,
+      );
+    }
+
+    const readCase = must(
+      profile.cases.find((c) => c.kind === "read"),
+      "read case",
+    );
+    const run = (profileId: string, presentationId: string, called: boolean) => ({
+      profileId,
+      caseId: readCase.id,
+      kind: "read" as const,
+      presentationId,
+      repeat: 1,
+      calls: called
+        ? [{ tool: "saveslot_catalog", arguments: {}, isError: false, text: "{}" }]
+        : [],
+      reply: "",
+      durationMs: 1,
+    });
+    const summaries = summarizeRuns(
+      [held, profile],
+      [run(held.id, "p1", false), run(profile.id, "p1", true), run(profile.id, "p2", true)],
+      ["p1", "p2"],
+    );
+    expect(summaries.map((s) => `${s.split}/${s.presentationId}`)).toEqual([
+      "dev/p1",
+      "dev/p2",
+      "holdout/p1",
+      "holdout/p2",
+    ]);
+    const rate = (split: string, pres: string) =>
+      summaries.find((s) => s.split === split && s.presentationId === pres)?.reads.unprompted;
+    expect(rate("dev", "p1")?.rate).toBe(1);
+    expect(rate("holdout", "p1")?.rate).toBe(0);
+    expect(rate("holdout", "p2")?.total).toBe(0);
+    expect(formatSummaryTable(summaries)).toContain("holdout");
   });
 });
 

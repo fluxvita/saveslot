@@ -6,7 +6,12 @@
 // and, for read cases that state an answer, how often the reply has it; and how many saveslot
 // calls a case took and how many of them were refused.
 
-import type { CaseKind, UnpromptedCase, UnpromptedProfile } from "./unprompted-schema.ts";
+import type {
+  CaseKind,
+  ProfileSplit,
+  UnpromptedCase,
+  UnpromptedProfile,
+} from "./unprompted-schema.ts";
 import { profileTableMap } from "./unprompted-schema.ts";
 
 export const READ_TOOLS = new Set([
@@ -82,6 +87,8 @@ export interface Ratio {
 
 export interface PresentationSummary {
   readonly presentationId: string;
+  /** The split of the profiles whose runs this row counts; dev and holdout are never summed. */
+  readonly split: ProfileSplit;
   readonly reads: {
     readonly unprompted: Ratio;
     readonly rightTarget: Ratio;
@@ -158,17 +165,22 @@ function matchesExpect(
 
 /**
  * Folds the forms a number or word can be written in to one: width, case, spaces between a digit
- * and a CJK character (`6 小时` and `6小时`), digit grouping, and trailing zeros after the decimal
+ * and a CJK character (`6 小时` and `6小时`), digit grouping by comma or no-break space (a plain
+ * space is left alone: `2 300` may be two numbers), and trailing zeros after the decimal
  * point (`663.50` and `663.5` are the same answer).
  */
 function foldAnswerText(s: string): string {
-  return s
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/(?<=\d)\s+(?=\p{Script=Han})|(?<=\p{Script=Han})\s+(?=\d)/gu, "")
-    .replace(/(\d)[,\u00a0\u202f ](?=\d{3}(?!\d))/g, "$1")
-    .replace(/(\d\.\d*?)0+(?!\d)/g, "$1")
-    .replace(/(\d)\.(?!\d)/g, "$1");
+  return (
+    s
+      // Before NFKC, which turns a no-break space into a plain one.
+      .replace(/(\p{Nd})[\u00a0\u202f](?=\p{Nd}{3}(?!\p{Nd}))/gu, "$1")
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/(?<=\d)\s+(?=\p{Script=Han})|(?<=\p{Script=Han})\s+(?=\d)/gu, "")
+      .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
+      .replace(/(\d\.\d*?)0+(?!\d)/g, "$1")
+      .replace(/(\d)\.(?!\d)/g, "$1")
+  );
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -384,7 +396,20 @@ function ratioOf(all: Tally, perRepeat: readonly Tally[], key: RatioKey): Ratio 
   };
 }
 
-/** Summarizes all runs grouped by presentation, preserving `presentationOrder`. */
+/** The profiles a run covers: every profile for `all`, else those of the one split. */
+export function profilesOfSplit<P extends { readonly split: ProfileSplit }>(
+  profiles: readonly P[],
+  split: ProfileSplit | "all",
+): P[] {
+  return profiles.filter((p) => split === "all" || p.split === split);
+}
+
+const SPLIT_ORDER: readonly ProfileSplit[] = ["dev", "holdout"];
+
+/**
+ * Summarizes all runs grouped by split and presentation: dev rows first, then holdout, each in
+ * `presentationOrder`. A split none of `profiles` has gets no rows.
+ */
 export function summarizeRuns(
   profiles: readonly UnpromptedProfile[],
   runs: readonly CaseRunRecord[],
@@ -398,16 +423,29 @@ export function summarizeRuns(
     }
   }
 
-  const byPres = new Map<string, CaseRunRecord[]>();
-  for (const id of presentationOrder) byPres.set(id, []);
+  const splits = SPLIT_ORDER.filter((sp) => profiles.some((p) => p.split === sp));
+  const groups = new Map<
+    string,
+    { split: ProfileSplit; presentationId: string; runs: CaseRunRecord[] }
+  >();
+  const groupOf = (split: ProfileSplit, presentationId: string) => {
+    const key = `${split}\u0000${presentationId}`;
+    let g = groups.get(key);
+    if (g === undefined) {
+      g = { split, presentationId, runs: [] };
+      groups.set(key, g);
+    }
+    return g;
+  };
+  for (const split of splits) for (const id of presentationOrder) groupOf(split, id);
   for (const r of runs) {
-    const list = byPres.get(r.presentationId);
-    if (list !== undefined) list.push(r);
-    else byPres.set(r.presentationId, [r]);
+    const p = profileById.get(r.profileId);
+    if (p === undefined) throw new Error(`unknown profile ${r.profileId} in run ${r.caseId}`);
+    groupOf(p.split, r.presentationId).runs.push(r);
   }
 
   const summaries: PresentationSummary[] = [];
-  for (const [presentationId, group] of byPres) {
+  for (const { split, presentationId, runs: group } of groups.values()) {
     const all = emptyTally();
     const byRepeat = new Map<number, Tally>();
     let errorCount = 0;
@@ -418,12 +456,7 @@ export function summarizeRuns(
         continue;
       }
       const entry = caseById.get(`${r.profileId}:${r.caseId}`);
-      if (entry === undefined) {
-        const p = profileById.get(r.profileId);
-        throw new Error(
-          `unknown case ${r.profileId}:${r.caseId} (profile found: ${p !== undefined})`,
-        );
-      }
+      if (entry === undefined) throw new Error(`unknown case ${r.profileId}:${r.caseId}`);
       const j = judgeCaseRun(entry.profile, entry.c, r.calls, r.reply);
       addJudgement(all, j);
       let t = byRepeat.get(r.repeat);
@@ -437,6 +470,7 @@ export function summarizeRuns(
     const perRepeat = [...byRepeat.values()];
     summaries.push({
       presentationId,
+      split,
       reads: {
         unprompted: ratioOf(all, perRepeat, "readUnprompted"),
         rightTarget: ratioOf(all, perRepeat, "readRight"),
@@ -470,6 +504,7 @@ export function fmtRatio(r: Ratio): string {
 export function formatSummaryTable(summaries: readonly PresentationSummary[]): string {
   const headers = [
     "Presentation",
+    "Split",
     "Read:unprompted",
     "Read:right-table",
     "Read:spurious",
@@ -483,6 +518,7 @@ export function formatSummaryTable(summaries: readonly PresentationSummary[]): s
   ];
   const rows = summaries.map((s) => [
     s.presentationId,
+    s.split,
     fmtRatio(s.reads.unprompted),
     fmtRatio(s.reads.rightTarget),
     fmtRatio(s.reads.spurious),

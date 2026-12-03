@@ -39,6 +39,7 @@ import {
   type CaseRunRecord,
   formatSummaryTable,
   type PresentationSummary,
+  profilesOfSplit,
   summarizeRuns,
 } from "./unprompted-metrics.ts";
 import {
@@ -404,9 +405,7 @@ if (import.meta.main) {
     process.exit(2);
   }
 
-  const profiles = loadProfiles(parsed.casesPath).filter(
-    (p) => parsed.split === "all" || p.split === parsed.split,
-  );
+  const profiles = profilesOfSplit(loadProfiles(parsed.casesPath), parsed.split);
   if (profiles.length === 0) {
     process.stderr.write(`error: no profile with split ${parsed.split} in ${parsed.casesPath}\n`);
     process.exit(2);
