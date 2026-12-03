@@ -1213,6 +1213,111 @@ Example (details of a conflict item):
 }
 ```
 
+### 4.9 `lookup`
+
+```ts
+interface LookupParams extends CommonParams {
+  /** What is wanted, in the user's own words, a few words: "food spending", "sleep", "睡眠". It can also be "slot.table", and then no words are matched.
+   *  1–200 characters after NFC, otherwise invalid_argument (malformed). */
+  about: string;
+  /** The period, a closed set of forms (04-contract §10 `lookup`). Absent means all. A form that is not recognised reports invalid_argument (malformed) with allowed_values and example. */
+  period?: string;
+  group_by?: "day" | "week" | "month" | "year";
+  rows?: number;                 // how many latest rows. Default 5, 0–50; 0 means no rows
+}
+
+type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
+
+/** What a word matched. term is that word in about (untrusted text, written by the caller). */
+interface LookupMatched {
+  term: UntrustedText;
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
+  table: TableName;              // the full name "slot.table"
+  field?: FieldName;             // given for field, field_alias, enum_value
+  value?: UntrustedText;         // for enum_value: the value that matched
+}
+
+/** A statement that can be handed to sql as it is. */
+interface LookupQuery { sql: string; params: Array<string | number | boolean | null> }
+
+interface LookupFieldSummary {
+  field: FieldName;
+  unit?: string;
+  /** Decimal strings; none is given when the field has no value in the period. avg is rounded two places beyond the field's scale (at most 12 places). */
+  sum?: string; avg?: string; min?: string; max?: string;
+}
+
+interface LookupAnswered extends CommonResult {
+  status: "answered";
+  table: TableName;                              // the full name "slot.table"
+  time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
+  fields: FieldName[];                           // the asked-about fields: the matched fields; when none matched, the numeric fields summarised (at most 6)
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // conditions added by matched enum values; several values of the same field are an IN
+  matched: LookupMatched[];                      // an empty array when about is written as "slot.table"
+  /** Given when period is given; applied false means the table has no occurrence-time field or interval (a table without time, a derived table), the period was not used, and warnings has period_not_applied. */
+  period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
+  summary: { count: number; fields?: LookupFieldSummary[] };   // on a state table count is the number of segments, and fields is not given
+  groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;   // when group_by is given and the table can be grouped
+  /** The latest rows, in the shape of the columns and rows of sql; the whole rows is untrusted text. Not given when the rows parameter is 0. */
+  rows?: { columns: SqlResult["columns"]; rows: SqlResult["rows"] };
+  latest?: DateStr | Instant;                    // when summary.count is 0 and the table has other records: the occurrence time of the latest one, without values
+  sv: Record<SlotName, Sv>;
+  marks_summary?: SqlResult["marks_summary"];
+  /** The statements that ran; handing one to sql gives the same summary, groups and rows. */
+  queries: { summary: LookupQuery; groups?: LookupQuery; rows?: LookupQuery };
+}
+
+interface LookupCandidate {
+  table: TableName;
+  description: UntrustedText;
+  matched: LookupMatched[];                      // in no_match, a "closest" table may have matched only on a field name
+}
+
+interface LookupAmbiguous extends CommonResult {
+  status: "ambiguous";
+  candidates: LookupCandidate[];                 // the tables tied on score, at most 5; call again with the table of one of them as about
+}
+
+interface LookupNoMatch extends CommonResult {
+  status: "no_match";
+  /** The tables that matched only on a slot name or a field name, at most 3; empty when there is none, then look at slots. */
+  closest: LookupCandidate[];
+  /** Given when closest is empty: the visible slots, at most 10, by name ascending; the count beyond that is in slots_omitted. */
+  slots?: Array<{ slot: SlotName; description?: UntrustedText; tables: TableName[] }>;
+  slots_omitted?: number;
+}
+```
+
+`ambiguous` and `no_match` are successful reads, not errors. Example:
+
+```json
+{ "about": "food spending", "period": "this month" }
+```
+```json
+{
+  "status": "answered",
+  "table": "ledger.expenses",
+  "time": { "type": "event", "field": "date" },
+  "fields": ["amount"],
+  "filters": [{ "field": "category", "values": ["food"] }],
+  "matched": [
+    { "term": "food", "kind": "enum_value", "table": "ledger.expenses", "field": "category", "value": "food" },
+    { "term": "spending", "kind": "table_alias", "table": "ledger.expenses" }
+  ],
+  "period": { "from": "2026-12-01", "to": "2026-12-31", "timezone": "Asia/Shanghai", "applied": true },
+  "summary": { "count": 14, "fields": [{ "field": "amount", "unit": "CNY", "sum": "1234.50", "avg": "88.1786", "min": "12.00", "max": "320.00" }] },
+  "rows": { "columns": [{ "name": "date", "type": "date" }, { "name": "category", "type": "enum" }, { "name": "amount", "type": "quantity", "unit": "CNY" }],
+            "rows": [["2026-12-03", "food", "45.00"]] },
+  "sv": { "ledger": 3 },
+  "queries": {
+    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, avg(amount) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+                 "params": ["food", "2026-12-01", "2026-12-31"] },
+    "rows": { "sql": "SELECT date, category, amount FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
+              "params": ["food", "2026-12-01", "2026-12-31"] }
+  }
+}
+```
+
 ---
 ## 5. Write operations
 
@@ -1893,6 +1998,8 @@ type Warning =
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }                           // deletion_preview, delete, and the detail of a deletion item closed on expiry: the affected rows have external keys,
                                                                                                      // and after physical erasure saveslot does not remember the key, so when a connector syncs the same record again it reappears as a new row. rows has at most 50 rows
   | { code: "single_field_external_key"; table: TableName }                                          // schema_draft: the external key has only one field, so IDs may collide when several source systems write this table
+  | { code: "period_not_applied"; table: TableName }                                                // lookup: the table has no occurrence-time field or interval (a table without time, a derived table), so period was not used
+  | { code: "group_by_unavailable"; table: TableName; field?: FieldName }                             // lookup: the table cannot be grouped by period (it is not an event table, or its occurrence-time field is zoned_datetime and this version has no saveslot_date), so only the summary was given
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft: the group key of a derived table comes from a free-text field and is cleared along with the group on deletion
   | { code: "job_items_appended"; op: number; job: JobId };                                          // @later
 
