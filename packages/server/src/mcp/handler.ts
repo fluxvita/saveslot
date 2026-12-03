@@ -47,6 +47,7 @@ import {
   errorBody,
   header,
   readBytes,
+  requestField,
   send,
   sendError,
   sendUnauthenticated,
@@ -376,6 +377,7 @@ export function handleMcp(
   let tool: string | undefined;
   const finish = (status: number) =>
     api.log({
+      ...requestField(req),
       method: req.method ?? "",
       route: "mcp",
       ...(tool !== undefined ? { tool } : {}),
@@ -431,6 +433,7 @@ export function handleMcp(
               ctx.callRecords?.write(
                 callRecord({
                   call: newCallId(),
+                  ...requestField(req),
                   at: new Date().toISOString(),
                   started,
                   now: performance.now(),

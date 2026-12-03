@@ -861,6 +861,7 @@ With them the deployer answers "which tenant, which caller, did what, did it suc
 | `record` | Always `"call"` |
 | `v` | The record format's version, now `1` |
 | `call` | The call's ID: `call_` and 32 hexadecimal characters, new for each call |
+| `request` | The ID of the request the call came in (the next section, "Service log"): the calls of one `/mcp` request share `request`, each with a `call` of its own |
 | `at` | When the call ended (UTC) |
 | `ms` | Milliseconds from passing authentication to the result being settled |
 | `tenant` | The tenant ID |
@@ -887,6 +888,79 @@ A record holds no credential, nothing of the request or response bodies, no slot
 - **A problem with records does not affect the call**: a record is made after the result is settled and does not change the answer. Records waiting to be written are bounded (by count); past the bound, or when the output reports an error, a new record is dropped and counted, and the call does not wait for it; at most once a minute a `call_record_failed` warning, with the number dropped in that minute, is written on the standard error. So the records are **an observation, not a ledger**: for an exact count, the tenant's own log is the authority.
 - **What kind of data this is**: a record holds no content, but a tenant is a user, so a series of records is one person's activity under a stable identifier. The deployer holds it and decides how long to keep it; it is outside the tenant's storage, privacy deletion does not reach it and exports do not include it (for deleting a whole tenant, see [`08-open-questions.md`](08-open-questions.md)).
 - **Versions**: adding a field does not change `v`, and collectors ignore fields they do not know; removing a field or changing a meaning or values raises `v` by 1. A field in a record that the table above does not list is a defect.
+
+### Service log (server mode)
+
+The service process's operational log for the deployer: request lines and call records (the previous section) on standard output, events on standard error. The deployer uses them to watch traffic, to match a request with the hosting platform's side, and to find out afterwards what happened; business facts are in the tenant's own log and are not copied here.
+
+- **One JSON object a line**, each with `at` (when the line was written, UTC) and `v` (the format version of its kind of line, now `1` for all), told apart by one field: a request line has `record` `"request"`, a call record `record` `"call"`, an event `event` (its name).
+- **Never in the log**: the user's content, tokens, tenants' and accounts' names, request and response bodies (the one exception is the client's name in `oauth.register_refused` below), the database's error text (only the SQLSTATE, as the control database's upgrade lines do). An event about one tenant may carry its ID; an internal table's name may appear (no caller chose it).
+- **Request ID**: each request has an ID, in the `X-Request-Id` header. When the request carries that header, comes from a trusted proxy (`SAVESLOT_TRUSTED_PROXIES`, the same as for the client address), and its value is 1 to 128 of `[A-Za-z0-9._:-]`, that is the ID; otherwise (or when it has none) one is made: `req_` and 32 hex digits. Every answer carries the header back, `/health` and `/ready` included. It is for the log only: in the request line's `request` and the call record's `request` (the call ID `call` stays; one `/mcp` request may hold several calls, and the two are not mixed); it is not used for idempotency, as any key, or in an error body.
+- **The request line**: one a request, written after the answer.
+
+  | Field | Meaning |
+  |---|---|
+  | `record` | Always `"request"` |
+  | `request` | The request ID |
+  | `method`, `route`, `status`, `ms` | The method, the route name, the status code, the milliseconds from receiving to answering |
+  | `tool` | A tool call on `/mcp`: the tool's name |
+
+- **Events**: a fixed list, their names and fields given here; an event outside it is a defect. These were added for operators:
+
+  | `event` | When | Fields |
+  |---|---|---|
+  | `tenant_pool_wait` | A use waited for a place among the open tenants and got one | `ms` (how long it waited), `open`, `limit` |
+  | `tenant_pool_busy` | A use did not get a place, answered `unavailable` (`busy`) | `ms`, `open`, `limit` |
+  | `tenant_open_failed` | Opening a tenant failed (that use answered an error) | `tenant`, `reason` (the store's error code), `sql_state` (when there is one) |
+  | `shutdown_step` | Each step of going down done ([`06-cli.md`](06-cli.md) §4.1 `server start`) | `step` (`drain`, `in_flight`, `close`), `ms`, `left` (the requests still open when the step ended) |
+
+  The other events, their names and fields as written in this document; one described elsewhere has a line here pointing there:
+
+  | `event` | When |
+  |---|---|
+  | `tenant_pool_full` | The places for open tenants are all held: a use waited in vain (`why` `wait`), or the database had no connection to give (`database`) |
+  | `tenant_reopened` | An open tenant closed and opened again before a use (`why`: its connection gone, another database, a seal nothing accounts for; §7 "Reopening") |
+  | `tenant_connection_lost` | A use met its tenant's connection gone (`code`; §7 "A use that meets the connection gone") |
+  | `tenant_table_gone` | A read met a slot's physical table another process dropped (`relation`; §7 "A read that meets a table another process dropped") |
+  | `tenant_drop_waited` | Removing a slot gave up, its tables not dropped within their wait (§7 "Dropping a table waits a bounded time") |
+  | `tenant_seal_lifted` | A seal no import accounts for, lifted on opening a tenant (§8 "The hold across processes") |
+  | `tenant_close_failed` | A step (`step`) of closing a tenant failed; the tenant is kept and tried again |
+  | `tenant_staging_left` | A staging database an import left could not be dropped on opening the tenant; tried again on the next |
+  | `tenant_format_too_new` | A tenant's storage is newer than this process knows (§7 "Lock and format check") |
+  | `upgrading` | Opening a tenant began upgrading its storage format (§8) |
+  | `upgrade_step` | A step of a tenant's storage format upgrade done (§8) |
+  | `upgraded` | A tenant's storage format upgrade done (§8) |
+  | `upgrade_failed` | A step of a tenant's storage format upgrade failed (the step and the SQLSTATE; §8) |
+  | `migration_deferred` | A migration taken up on opening a tenant was deferred (with its SQLSTATE) |
+  | `migration_failed` | The build of a migration taken up on opening a tenant failed (the migration's ID and what failed) |
+  | `control_upgrading` | Upgrading a group of the control database's tables began (§8 "The control database's upgrade") |
+  | `control_upgrade_step` | A step of a control database group's upgrade done (with the step's counts) |
+  | `control_upgraded` | A control database group's upgrade done |
+  | `control_upgrade_failed` | A step of a control database group's upgrade failed (the step and the SQLSTATE) |
+  | `control_database_lost` | The control database's connection broke (§9 "More than one process a deployment") |
+  | `keepalive_refused` | A control database connection could not set TCP keepalive (`connection`); the server's own is used |
+  | `config_fingerprint_changed` | Starting alone, the settings every process shares changed (the changed items' names only; [`06-cli.md`](06-cli.md) §4.1) |
+  | `call_record_failed` | Call records dropped this minute (the previous section, "Call records") |
+  | `call_effect_missing` | An operation that appends events succeeded without saying whether it appended, replayed or did nothing (a defect's sign) |
+  | `read_not_recorded` | A read's record could not be written, and the read gives nothing (§7 "Durability of read_log") |
+  | `sql_database_error` | A statement of the restricted SQL was refused by the database (its SQLSTATE only) |
+  | `internal` | A contract call answered `internal` (its incident, the error's name and code) |
+  | `not_implemented` | A contract call reached a path this version does not have, answered `not_in_this_version` (the parameter's path by structure) |
+  | `tool_result_observer_failed` | What observes the tools' results failed (only under evaluation) |
+  | `oauth.authorize_failed` | The authorization page ended with an error not handled |
+  | `oauth.device_verify_failed` | The device code verification page ended with an error not handled |
+  | `oauth.token_failed` | The token endpoint ended with an error not handled |
+  | `oauth.revoke_failed` | The revocation endpoint ended with an error not handled |
+  | `oauth.device_failed` | The device authorization endpoint ended with an error not handled |
+  | `oauth.register_failed` | The dynamic registration endpoint ended with an error not handled |
+  | `oauth.register_refused` | A dynamic registration refused (its error code and reason), with the name the client gave itself (`client_name`), so that a host that cannot register shows in the log before a user reports it. The one exception to "no request body in the log": a client program's name, not the user's content; but wholly the outside's to choose, so its control characters (C0, C1, DEL, line breaks and the line and paragraph separators) are taken out before it is cut to 64 characters (counted as code points), and it is written only as a JSON string field, never into other text |
+  | `oauth_sweep_failed` | The authorization server's periodic sweep failed; tried again at the next |
+  | `server_request_failed` | A request ended with an error not handled, answered 500 |
+  | `shutdown_connections_cut` | The connections still open, and cut, when step (2) of going down timed out |
+  | `shutdown_tenants_left` | The tenants not closed when step (3) of going down timed out |
+
+  The explanatory text written straight to standard error before (a tenant pool's close that failed, a staging database left, a migration deferred or failed, and so on) became these events.
+- **Versions**: as for call records: adding a field leaves `v` as it is, and a collector ignores fields it does not know; removing a field, or changing its meaning or values, adds 1 to `v`.
 
 ## 10. Trust boundaries
 

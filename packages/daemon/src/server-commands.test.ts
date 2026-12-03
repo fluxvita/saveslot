@@ -546,7 +546,18 @@ describe("saveslot server start", () => {
         stoppedAgain: () => Promise.resolve(),
       });
       const r = { ...(await run), out };
-      expect(r).toMatchObject({ code: 0, err: "" });
+      expect(r.code).toBe(0);
+      // On standard error only the steps of going down, as event lines (02-architecture §9
+      // «服务日志»), in order; nothing else.
+      const events = r.err
+        .split("\n")
+        .filter((l) => l !== "")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      expect(events.map((e) => [e["event"], e["step"], e["v"]])).toEqual([
+        ["shutdown_step", "drain", 1],
+        ["shutdown_step", "in_flight", 1],
+        ["shutdown_step", "close", 1],
+      ]);
       expect(r.out).toMatch(/listens on 127\.0\.0\.1:\d+/);
       expect(r.out).toContain("has stopped");
     },

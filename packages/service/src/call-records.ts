@@ -29,6 +29,7 @@ export const CALL_RECORD_FIELDS = [
   "record",
   "v",
   "call",
+  "request",
   "at",
   "ms",
   "tenant",
@@ -54,6 +55,8 @@ export interface CallRecord {
   readonly record: "call";
   readonly v: number;
   readonly call: string;
+  /** The ID of the request the call came in (02-architecture §9 «服务日志»), when it has one. */
+  readonly request?: string;
   readonly at: string;
   readonly ms: number;
   readonly tenant: string;
@@ -109,6 +112,7 @@ function endOf(end: CallEnd): Partial<CallRecord> & { readonly outcome: string }
 /** A call's record. `started` and `now` are milliseconds of one clock (`performance.now()`). */
 export function callRecord(o: {
   readonly call: string;
+  readonly request?: string;
   readonly at: string;
   readonly started: number;
   readonly now: number;
@@ -124,6 +128,7 @@ export function callRecord(o: {
     record: "call",
     v: CALL_RECORD_VERSION,
     call: o.call,
+    ...(o.request !== undefined ? { request: o.request } : {}),
     at: o.at,
     ms: Math.max(0, Math.round(o.now - o.started)),
     tenant: o.tenant,

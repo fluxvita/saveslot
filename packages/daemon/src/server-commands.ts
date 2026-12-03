@@ -42,6 +42,7 @@ import {
   upgradeTables,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
+import { eventLine } from "./log-lines.ts";
 import { daemonVersion } from "./main.ts";
 import {
   CellIdentityRefused,
@@ -441,7 +442,7 @@ async function firstAccount(
  * `server start` (06 §4.1): in the foreground until SIGTERM or SIGINT, then closes (in its three
  * steps; another signal cuts them short) and exits 0; or
  * until the control database's connection goes away, then closes and exits 7. Each request is a
- * line on stdout; warnings go to stderr.
+ * line on stdout, event lines on stderr (02-architecture §9 «服务日志»).
  */
 async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<number> {
   // Listened for from the start: a stop signal while it waits for the server lock ends the wait at
@@ -468,7 +469,7 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
       ...(io.openControl !== undefined ? { openControl: io.openControl } : {}),
       ...(io.backend !== undefined ? { backend: io.backend } : {}),
       log: (fields) => io.out(JSON.stringify(fields)),
-      warn: (event, fields) => io.err(JSON.stringify({ warning: event, ...fields })),
+      warn: (event, fields) => io.err(eventLine(event, fields, new Date().toISOString())),
     });
   } catch (e) {
     signal.cancel();

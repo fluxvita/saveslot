@@ -865,6 +865,102 @@ describe("runServer: a trusted proxy range", () => {
   );
 });
 
+// The request ID and the request line (02-architecture §9 «服务日志»; 05-surfaces §14): taken from
+// X-Request-Id only from a trusted proxy and only in its shape, else made; echoed on every answer;
+// in the request line (record "request", v, at) and in the call record.
+describe("runServer: the request ID", () => {
+  async function serving(over: Partial<ServerConfig>) {
+    const c = await controlDb();
+    const t = tenants();
+    const cfg = config({ callRecords: true, ...over });
+    await CursorKeys.createFile(cfg.handleKeyFile);
+    const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+      control: c.cp as ServerControlPlane,
+      backend: t.backend,
+      name: "remy",
+      password: "correct horse battery",
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: NOW,
+    });
+    const token = await sessionFor(c.store, user);
+    const logged: Record<string, unknown>[] = [];
+    const lines: string[] = [];
+    const s = await runServer({
+      config: cfg,
+      version: "0.0.0-test",
+      openControl: async () => c.db,
+      backend: t.backend,
+      now: () => NOW,
+      log: (f) => logged.push({ ...f }),
+      callRecordSink: async (line) => {
+        lines.push(line);
+      },
+    });
+    const records = async (n: number) => {
+      for (let i = 0; i < 200 && lines.length < n; i++) await new Promise((r) => setTimeout(r, 5));
+      return lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    };
+    const get = (path: string, id?: string) =>
+      send(s, {
+        path,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(id !== undefined ? { "x-request-id": id } : {}),
+        },
+      });
+    return { s, logged, records, get };
+  }
+  const MADE = /^req_[0-9a-f]{32}$/;
+
+  it(
+    "from a trusted proxy, one of its shape is taken, echoed, and in the request line and the call record",
+    async () => {
+      // The loopback connection is a trusted proxy here.
+      const x = await serving({ trustedProxies: ["127.0.0.0/8"] });
+      try {
+        expect((await x.get("/health", "lb-7.a:b_c")).headers["x-request-id"]).toBe("lb-7.a:b_c");
+        const r = await x.get("/v1/slots", "edge:42");
+        expect(r.status).toBe(200);
+        expect(r.headers["x-request-id"]).toBe("edge:42");
+        const line = x.logged.find((l) => l["route"] !== undefined && l["request"] === "edge:42");
+        expect(line).toMatchObject({ record: "request", v: 1, request: "edge:42", status: 200 });
+        expect(String(line?.["at"])).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
+        const [call] = await x.records(1);
+        expect(call).toMatchObject({ record: "call", request: "edge:42" });
+        // Not of its shape: one is made in its place.
+        for (const bad of ["has space", "a".repeat(129), "", "semi;colon"]) {
+          expect(String((await x.get("/v1/slots", bad)).headers["x-request-id"])).toMatch(MADE);
+        }
+        expect((await x.get("/v1/slots", "a".repeat(128))).headers["x-request-id"]).toBe(
+          "a".repeat(128),
+        );
+      } finally {
+        await x.s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "from anyone else, one is made: each request its own, on every answer",
+    async () => {
+      const x = await serving({ trustedProxies: [] });
+      try {
+        const a = await x.get("/v1/slots", "chosen-by-the-client");
+        const b = await x.get("/ready", "chosen-by-the-client");
+        const ids = [a.headers["x-request-id"], b.headers["x-request-id"]].map(String);
+        for (const id of ids) expect(id).toMatch(MADE);
+        expect(ids[0]).not.toBe(ids[1]);
+        expect(x.logged.some((l) => l["request"] === "chosen-by-the-client")).toBe(false);
+      } finally {
+        await x.s.close();
+      }
+    },
+    T,
+  );
+});
+
 // A deployment's listed origins (05-surfaces §13): a browser page of the hosted console calls
 // /v1/, /oauth/token and /oauth/revoke directly; another site's page gets no CORS headers, and /mcp
 // takes no page of another site, listed or not. No response allows credentials.
@@ -2483,20 +2579,45 @@ describe("runServer: closing in three steps", () => {
     });
     const token = await sessionFor(c.store, user);
     const warned: string[] = [];
+    const events: [string, Readonly<Record<string, string>>][] = [];
     const s = await runServer({
       config: cfg,
       version: "0.0.0-test",
       openControl: async () => c.db,
       backend: t.backend,
       now: () => NOW,
-      warn: (event) => warned.push(event),
+      warn: (event, fields) => {
+        warned.push(event);
+        events.push([event, fields]);
+      },
       testing,
     });
-    return { s, token, warned, c, t };
+    return { s, token, warned, events, c, t };
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const state = async (s: RunningServer) =>
     (JSON.parse((await send(s, { path: "/health" })).body) as { state: string }).state;
+
+  it(
+    "each step done is told (02-architecture §9 «服务日志»): drain, in_flight, close, how long each took and the requests still open",
+    async () => {
+      const { s, events } = await serverWithUser({
+        drainMs: 50,
+        timeoutMs: 1_000,
+        tenantsCloseMs: 1_000,
+      });
+      await s.close();
+      const steps = events.filter(([e]) => e === "shutdown_step").map(([, f]) => f);
+      expect(steps.map((f) => f["step"])).toEqual(["drain", "in_flight", "close"]);
+      for (const f of steps) {
+        expect(Object.keys(f).sort()).toEqual(["left", "ms", "step"]);
+        expect(f["ms"]).toMatch(/^\d+$/);
+        expect(f["left"]).toBe("0");
+      }
+      expect(Number(steps[0]?.["ms"])).toBeGreaterThanOrEqual(45);
+    },
+    T,
+  );
 
   it(
     "during the drain: /ready 503 and /health stopping, while /v1 and MCP are served as before; then new connections are refused",
@@ -4590,8 +4711,10 @@ describe("runServer: call records", () => {
           seq: (r[2] as { seq: number }).seq,
           restores: 0,
         });
-        // The request lines are as they were: no `record` field there.
-        expect(x.logged.some((l) => "record" in l)).toBe(false);
+        // The request lines are told from the call records by `record` (02-architecture §9
+        // «服务日志»): each is "request".
+        expect(x.logged.length).toBeGreaterThan(0);
+        expect(x.logged.every((l) => l["record"] === "request")).toBe(true);
         expect(JSON.stringify(r)).not.toContain(MARK);
       } finally {
         await x.s.close();

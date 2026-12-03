@@ -41,6 +41,7 @@ import {
   type Operation,
   type Principal,
   releaseWithResponse,
+  requestIdFor,
   runExport,
   runOperation,
   type ServedTenant,
@@ -638,6 +639,12 @@ export function textHeader(req: IncomingMessage, name: string, param: string): s
  * Handles `req` when it is a `/v1/` request: true when it did (the response is sent or being
  * sent), false for any other path.
  */
+/** The request's ID as a request line's field (02-architecture §9 «服务日志»), when it has one. */
+export function requestField(req: IncomingMessage): { readonly request?: string } {
+  const id = requestIdFor(req);
+  return id !== undefined ? { request: id } : {};
+}
+
 export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): boolean {
   const url = new URL(req.url ?? "/", "http://local");
   if (!url.pathname.startsWith("/v1/")) return false;
@@ -646,7 +653,13 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
   /** Writes this call's record, once it has a tenant and a route (02-architecture §9). */
   let record: ((end: CallEnd) => void) | undefined;
   const finish = (status: number) =>
-    api.log({ method: req.method ?? "", route: name, status, ms: Date.now() - started });
+    api.log({
+      ...requestField(req),
+      method: req.method ?? "",
+      route: name,
+      status,
+      ms: Date.now() - started,
+    });
 
   void (async () => {
     const ctx = api.ready();
@@ -709,6 +722,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           ctx.callRecords?.write(
             callRecord({
               call,
+              ...requestField(req),
               at: new Date().toISOString(),
               started: t0,
               now: performance.now(),

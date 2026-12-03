@@ -48,6 +48,7 @@ import {
   type TokenResponse,
   takesAssertions,
 } from "@fluxvita/saveslot-service";
+import { requestField } from "../api.ts";
 import { handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
 import type { KnownApps } from "./known-apps.ts";
@@ -256,7 +257,13 @@ export async function handleOAuth(
     default:
       return false;
   }
-  ctx.log({ method: req.method ?? "", route: name, status, ms: Date.now() - started });
+  ctx.log({
+    ...requestField(req),
+    method: req.method ?? "",
+    route: name,
+    status,
+    ms: Date.now() - started,
+  });
   return true;
 }
 
@@ -427,9 +434,22 @@ async function device(
 }
 
 /**
+ * The name a refused client gave itself, as the log keeps it (02-architecture §9 «服务日志», the one
+ * request-body value it keeps): control characters taken out (C0 and C1, DEL, the line and paragraph
+ * separators), then cut to 64 characters, counted as code points. Written only as a JSON string
+ * field, never into other text.
+ */
+export function loggedClientName(name: unknown): string {
+  if (typeof name !== "string") return "";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it takes out.
+  const clean = name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "");
+  return [...clean].slice(0, 64).join("");
+}
+
+/**
  * RFC 7591 §3.2.2's error: 400 with the code. Each refusal is logged with its reason and the name the
- * client gave (cut to 64 characters), so a host that cannot register shows in the logs before a
- * user reports it. The redirect URIs are not logged: the reason names one by its index.
+ * client gave (`loggedClientName`), so a host that cannot register shows in the logs before a user
+ * reports it. The redirect URIs are not logged: the reason names one by its index.
  */
 function registrationError(
   res: ServerResponse,
@@ -444,7 +464,7 @@ function registrationError(
   ctx.warn("oauth.register_refused", {
     code: e.code,
     reason: e.message,
-    client_name: typeof name === "string" ? name.slice(0, 64) : "",
+    client_name: loggedClientName(name),
   });
   send(res, 400, { error: e.code, error_description: e.message }, NO_STORE);
   return 400;

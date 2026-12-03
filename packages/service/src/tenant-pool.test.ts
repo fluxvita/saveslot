@@ -1033,6 +1033,82 @@ describe("TenantPool: at most maxOpen tenants open", () => {
   );
 
   it(
+    "a use that waited for a place is told, with how long, the places held and the limit; one that got none too (02-architecture §9 «服务日志»)",
+    async () => {
+      const [a, b, c, d] = [
+        await tenantOf(owner()),
+        await tenantOf(owner()),
+        await tenantOf(owner()),
+        await tenantOf(owner()),
+      ];
+      const k = counted();
+      const waited: { tenant: string; got: boolean; ms: number; open: number; limit: number }[] =
+        [];
+      const p = capped(k.backend, {
+        openWaitMs: 300,
+        onWaited: (tenant, o) => waited.push({ tenant, ...o }),
+      });
+      // No wait while a place is free: nothing told.
+      const ua = held(p, (a as TenantEntry).id);
+      const ub = held(p, (b as TenantEntry).id);
+      await until(() => ua.started() && ub.started());
+      expect(waited).toEqual([]);
+      // Waits about 100 ms, then gets the place b gives back.
+      const uc = held(p, (c as TenantEntry).id);
+      await until(() => p.stateForTests().line === 1);
+      await sleep(100);
+      ub.release();
+      await until(() => uc.started());
+      expect(waited).toEqual([
+        { tenant: (c as TenantEntry).id, got: true, ms: expect.any(Number), open: 2, limit: 2 },
+      ]);
+      expect(waited[0]?.ms).toBeGreaterThanOrEqual(90);
+      // Waits out its 300 ms: refused, and told so.
+      await expect(p.use((d as TenantEntry).id, async () => {})).rejects.toMatchObject({
+        code: "pool_full",
+      });
+      expect(waited[1]).toEqual({
+        tenant: (d as TenantEntry).id,
+        got: false,
+        ms: expect.any(Number),
+        open: 2,
+        limit: 2,
+      });
+      expect(waited[1]?.ms).toBeGreaterThanOrEqual(290);
+      ua.release();
+      uc.release();
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "an opening that fails is told, with the error its use is refused with",
+    async () => {
+      const a = (await tenantOf(owner())) as TenantEntry;
+      const k = counted();
+      const failed: [string, unknown][] = [];
+      const p = capped(k.backend, { onOpenFailed: (tenant, e) => failed.push([tenant, e]) });
+      k.state.refuse = true;
+      // The error the use is refused with is the one told (here the pool's own for the database
+      // refusing a connection).
+      const refused = await p
+        .use(a.id, async () => {})
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(refused).toMatchObject({ code: "pool_full" });
+      expect(failed).toEqual([[a.id, refused]]);
+      expect(failed[0]?.[1]).toBe(refused);
+      await p.use(a.id, async () => {});
+      expect(failed).toHaveLength(1);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "with every tenant in use, uses wait in line and get places in the order they came",
     async () => {
       // One after another: a process creates one tenant at a time, and under load four at once
