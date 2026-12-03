@@ -798,11 +798,19 @@ export function rangeOf(visibility: Visibility): string {
 
 /**
  * A position whose range is not the caller's now (`rangeOf`): expired, read again from the first
- * page (04-contract §15). A position without one is from before positions bound it: whether the
- * range changed since cannot be told, so it is expired too.
+ * page (04-contract §15), `scope_changed`. A position without one is of the format from before
+ * positions bound it: whether the range changed since cannot be told, so it is expired too, as a
+ * position of an older format (`format_changed`, 04-contract-types `handle_expired`), not as a
+ * changed range, which a connection whose range never changed would be told otherwise.
  */
 export function checkRange(given: unknown, range: string, param: string): void {
   if (given === range) return;
+  if (given === undefined) {
+    throw new ReadError("handle_expired", "the position is of an older format", {
+      reason: "format_changed",
+      param,
+    });
+  }
   throw new ReadError("handle_expired", "the caller's slot range changed since the first page", {
     reason: "scope_changed",
     param,
