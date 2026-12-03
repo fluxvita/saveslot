@@ -719,7 +719,7 @@
 
 - **scope 的默认值**：
   - `connections.issue`（含本机 `saveslot setup` 与 `saveslot connect`）没给 scope 时，默认 `saveslot.read saveslot.write saveslot.schema`：能读写、能新建 slot，不能删除。
-  - 一次 OAuth 授权请求没有请求 scope 时，提供全部四个 scope（`saveslot.read saveslot.write saveslot.schema saveslot.delete`），授权页上都预选，用户去掉不给的；`saveslot.delete` 在删除上线之后才生效（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。
+  - 一次 OAuth 授权请求没有请求 scope 时，提供全部四个 scope（`saveslot.read saveslot.write saveslot.schema saveslot.delete`），授权页上都预选，用户去掉不给的；持有 `saveslot.delete` 的应用确认删除时不再问用户（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。
   - `connections.issue` 上 `saveslot.delete` 总要显式加上。
 
 - **每个连接实例都必须有 `saveslot.read`**：写入要先读（`ver`、`sv`、事项详情），没有读权限的连接实例走不通任何流程。签发时不含 `saveslot.read` 报 `invalid_argument`（`missing_read_scope`）。只读的连接实例就是只有 `saveslot.read`。

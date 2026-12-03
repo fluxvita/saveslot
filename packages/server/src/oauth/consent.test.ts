@@ -385,14 +385,14 @@ describe("signed in", () => {
   );
 
   it(
-    "deleting records, asked for: offered and ticked, its label saying it takes effect once deletion ships, in both page languages",
+    "deleting records, asked for: offered and ticked, labelled as deleting, in both page languages",
     async () => {
-      // No operation deletes in this version: the scope is granted ahead (05-surfaces §15), and the
-      // page says so where it lists it.
+      // An app holding the scope can confirm a deletion (05-surfaces §15): the label says no more
+      // than that.
       const q = query({ scope: "saveslot.read saveslot.delete" });
       for (const [lang, label] of [
-        ["en", "Delete records (takes effect once deletion is available)"],
-        ["zh-CN", "删除记录（删除功能上线后才生效）"],
+        ["en", "Delete records</"],
+        ["zh-CN", "删除记录</"],
       ] as const) {
         const { html } = await shown(await get(q, "s-user", lang));
         expect(html, lang).toContain('name="scope" value="saveslot.delete" checked');

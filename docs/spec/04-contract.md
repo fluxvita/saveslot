@@ -719,7 +719,7 @@ For the shape of the error object, the fields each error code carries, and which
 
 - **Default values of scope**:
   - When `connections.issue` (including `saveslot setup` and `saveslot connect` on the local machine) is given no scope, the default is `saveslot.read saveslot.write saveslot.schema`: it can read and write and can create slots, but cannot delete.
-  - When an OAuth authorization request requests no scope, all four scopes are offered (`saveslot.read saveslot.write saveslot.schema saveslot.delete`), all preselected on the authorization page, and the user unticks what they will not give; `saveslot.delete` takes effect only once deletion is available ([`05-surfaces.md`](05-surfaces.md) section 15).
+  - When an OAuth authorization request requests no scope, all four scopes are offered (`saveslot.read saveslot.write saveslot.schema saveslot.delete`), all preselected on the authorization page, and the user unticks what they will not give; an app holding `saveslot.delete` confirms a deletion without the user being asked again ([`05-surfaces.md`](05-surfaces.md) section 15).
   - On `connections.issue`, `saveslot.delete` is always added explicitly.
 
 - **Every connection must have `saveslot.read`**: a write has to read first (`ver`, `sv`, the item detail), and a connection without read permission cannot get through any flow. Issuing without `saveslot.read` reports `invalid_argument` (`missing_read_scope`). A read-only connection is one that has only `saveslot.read`.
