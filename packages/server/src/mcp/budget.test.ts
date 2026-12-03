@@ -72,6 +72,9 @@ describe("a page over the budget", () => {
     const text = renderResult("saveslot_query", out);
     expect(text.length).toBeLessThanOrEqual(budget);
     expect(text).toContain(`Showing ${shown} of 500 rows${CUT}; next page: cursor=${CURSOR}`);
+    expect(text).toContain(
+      "; for the latest first, pass order with the table's date field and dir desc",
+    );
     // One more row would not have fitted.
     const more = { ...page(shown + 1, 500), truncated: { shown: shown + 1, total: 500 } };
     // (less the room kept for the line of the next page's handle)
@@ -155,6 +158,9 @@ describe("a sql result over the budget", () => {
     expect(text.length).toBeLessThanOrEqual(budget);
     expect(text).not.toContain(CURSOR);
     expect(text).toContain(`Showing the first ${shown} rows${CUT}; there are more.`);
+    expect(text).toContain(
+      "; for the latest first, ORDER BY the date DESC with a condition on it.",
+    );
   });
 
   it("one row larger than the budget: too large, to select less in the statement", async () => {
