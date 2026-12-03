@@ -348,6 +348,53 @@ describe("the row that gave its key up does not exist again", () => {
   );
 });
 
+describe("two transfers replayed together (apply reads each operation's own head)", () => {
+  it(
+    "two operations each transferring a key, at the same op index: replayed from empty, each entry its own",
+    async () => {
+      const S1 = await synced({ energy: 650 });
+      const s2 = await ops([
+        {
+          intent: "update",
+          table: "meals",
+          external_key: { origin: "band_app", external_id: "m-3" },
+          set: { energy: 700 },
+        },
+      ]);
+      const S2 = { row: s2.ops[0].target.row as string, ver: s2.ops[0].ver as string };
+      const M1 = await byHand({ energy: 600 });
+      const M2 = await byHand({ energy: 610 });
+      await ops([revoke(S1.row, S1.ver), addKey(M1.row, M1.ver)]);
+      await ops([
+        revoke(S2.row, S2.ver),
+        {
+          intent: "update",
+          table: "meals",
+          row: M2.row,
+          ver: M2.ver,
+          external_key: { origin: "band_app", external_id: "m-3" },
+        },
+      ]);
+      const want = [
+        [K, M1.row, S1.row],
+        ['["band_app","m-3"]', M2.row, S2.row],
+      ];
+      expect(await entries()).toEqual(want);
+      // From empty, the whole log is applied in one go: the second operation's key_from is its own.
+      expect(await replayedFromEmpty()).toEqual([]);
+      const replayed = await scratch.store.read(async (tx) =>
+        (
+          await tx.query<{ key_values: string; holder_row: string; yielded_row: string | null }>(
+            "SELECT key_values, holder_row, yielded_row FROM external_keys ORDER BY key_values",
+          )
+        ).rows.map((x) => [x.key_values, x.holder_row, x.yielded_row]),
+      );
+      expect(replayed).toEqual(want);
+    },
+    T,
+  );
+});
+
 describe("in one request, after the transfer", () => {
   it(
     "a later op undoing the revoke of the row that yielded the key: external_key_transferred, nothing written",
