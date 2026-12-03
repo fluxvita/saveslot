@@ -12,6 +12,7 @@ import {
   applyEvents,
   type ConnectionRecord,
   changeConnectionSlots,
+  confirmDeletion,
   createOpsContext,
   createTenant,
   effectOf,
@@ -21,6 +22,7 @@ import {
   KERNEL_TABLES,
   listConnections,
   OpsError,
+  previewDeletion,
   query,
   ReadError,
   type ReadTx,
@@ -28,6 +30,7 @@ import {
   readTail,
   removeSlot,
   renameConnection,
+  resolve,
   revokeConnection,
   SchemaDraftError,
   schemaDraft,
@@ -36,6 +39,7 @@ import {
   WriteError,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bodyOf, exportFileOf } from "./testing/export-file.fixture.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
@@ -332,7 +336,7 @@ describe("a later page is bound to the range of its first page (04-contract §15
     ).toBe("accepted");
   });
 
-  it("a position from before positions bound the range is expired, not malformed", async () => {
+  it("a position from before positions bound the range is expired as an older format (format_changed)", async () => {
     const first = (await query(store, ctx(USER), {
       table: "health.runs",
       limit: 1,
@@ -344,7 +348,7 @@ describe("a later page is bound to the range of its first page (04-contract §15
     const old = Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
     expect(
       await refusal(query(store, ctx(USER), { table: "health.runs", limit: 1, position: old })),
-    ).toEqual({ code: "handle_expired", reason: "scope_changed", param: "position" });
+    ).toEqual({ code: "handle_expired", reason: "format_changed", param: "position" });
   });
 });
 
@@ -372,6 +376,85 @@ describe("a write sent again after its slot left the range (04-contract §5.4)",
         .total,
     ).toBe(0);
     await change(x.id, [health]);
+  });
+});
+
+describe("a result replayed after its slot left the range (04-contract `resolve`, `delete`)", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+  type Any = any;
+
+  it("resolve sent again under the same request key: not_found, the decision not replayed", async () => {
+    const y = await issueConnection(store, ctx(USER), {
+      name: "phone · resolver",
+      slots: [health as never, gym as never],
+      via: "token",
+    });
+    const wr = (ops: unknown[]): Promise<Any> => write(store, as(y), { sv: 1, ops } as never);
+    const first = await wr([{ table: "gym.runs", intent: "insert", set: { note: "draft" } }]);
+    const row = first.ops[0].target.row as string;
+    const ver = first.ops[0].ver as string;
+    await wr([{ table: "gym.runs", intent: "update", row, ver, set: { note: "kept" } }]);
+    // A second write from the same ver: a candidate, and its item.
+    const second = await wr([
+      { table: "gym.runs", intent: "update", row, ver, set: { note: "other" } },
+    ]);
+    const item = second.pending?.[0];
+    expect(item?.id).toBeDefined();
+    const decide = {
+      id: item.id,
+      decision: "keep_effective",
+      item_ver: item.item_ver,
+      idempotency_key: "resolve-0001",
+    };
+    expect(effectOf(await resolve(store, as(y), decide as never))).toMatchObject({
+      effect: "appended",
+    });
+    expect(effectOf(await resolve(store, as(y), decide as never))).toMatchObject({
+      effect: "replayed",
+    });
+    const narrowed = await change(y.id, [health]);
+    const before = await tail(store);
+    expect(await refusal(resolve(store, as(narrowed), decide as never))).toEqual({
+      code: "not_found",
+      reason: "item",
+      param: "id",
+    });
+    expect(await tail(store)).toBe(before);
+  });
+
+  it("a dc_ confirmed already: answered as one never given, not replayed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-slot-range-anchor-"));
+    roots.push(dir);
+    const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+    const z = await issueConnection(store, ctx(USER), {
+      name: "laptop · cleaner",
+      slots: [health as never, gym as never],
+      via: "token",
+    });
+    await write(store, ctx(USER), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "GYM-WORDS a run to forget" }],
+      ops: [{ table: "gym.runs", intent: "insert", set: { note: "to forget" } }],
+    } as never);
+    const source = await store.read(async (tx) => {
+      const r = await tx.query<{ source_id: string }>(
+        `SELECT so.source_id FROM sources so JOIN content c ON c.seq = so.seq
+         WHERE c.path = 'text' AND c.body LIKE '%GYM-WORDS%'`,
+      );
+      return r.rows[0]?.source_id as string;
+    });
+    const { binding } = await previewDeletion(store, { sources: [source] });
+    const confirm = { binding, handle: "dc_range_0001" };
+    await confirmDeletion(store, anchor, as(z), confirm);
+    expect(((await confirmDeletion(store, anchor, as(z), confirm)) as Any).replayed).toBe(true);
+    const narrowed = await change(z.id, [health]);
+    const before = await tail(store);
+    expect(await refusal(confirmDeletion(store, anchor, as(narrowed), confirm))).toEqual({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "confirm",
+    });
+    expect(await tail(store)).toBe(before);
   });
 });
 
