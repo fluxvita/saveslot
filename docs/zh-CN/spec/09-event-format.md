@@ -486,7 +486,7 @@
 
 ### 5.3 主体
 
-四种都是头事件，带 §5.1 的 `ctx`（没有 slot，所以只有 `now`、`ruleset_version`）。`principal.registered`、`principal.renamed`、`principal.scope_changed` 的 `actor` 是发起的用户主体；`principal.revoked` 的 `actor` 见该类型下的说明，各种发起者的 `ctx` 形状相同。**第一版不带 `task`、`request_key`、`idempotency`**：契约的 `connections.*` 没有任务标识与幂等键参数，主体管理不做幂等去重。
+四种都是头事件，带 §5.1 的 `ctx`（没有 slot，所以只有 `now`、`ruleset_version`）。`principal.registered`、`principal.renamed` 的 `actor` 是发起的用户主体；`principal.scope_changed`、`principal.revoked` 的 `actor` 见各自类型下的说明，各种发起者的 `ctx` 形状相同。**第一版不带 `task`、`request_key`、`idempotency`**：契约的 `connections.*` 没有任务标识与幂等键参数，主体管理不做幂等去重。
 
 #### `principal.registered`
 
@@ -510,11 +510,16 @@
 
 | path | 种类 | 内容 |
 |---|---|---|
-| `principal` | 元 | `{"principal": <主体 ID>, "scopes": [...], "slots": ["sl_4KTZ…"]}`：改完之后的**全量**状态，不是增减。`scopes`、`slots` 的写法与 `principal.registered` 完全相同：`slots` 缺省 = 全部（含之后新建的），给了是按 ID 升序、不重复、不为空的数组 |
+| `principal` | 元 | `{"principal": <主体 ID>, "scopes": [...], "slots": ["sl_4KTZ…"]}`：改完之后的**全量**状态，不是增减。`scopes`、`slots` 的写法与 `principal.registered` 完全相同：`slots` 缺省 = 全部（含之后新建的），给了是按 ID 升序、不重复的数组；只有下面的 `system` 写法可以是空数组，其余不为空 |
 
-改一个连接实例的 slot 范围（契约 `connections.update` 的 `slots`）。`actor` 是发起的用户主体，不带 `trigger`。`v` = 1 只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 加一，让只认 `v` = 1 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
+改一个连接实例的 slot 范围。`actor` 有两种：
 
-`apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 不是用户主体；`principal` 在这条事件之前没有登记过、不是连接实例，或已吊销、已停用；`scopes` 与这个连接实例当前的 `scopes` 不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`slots` 是空数组、不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。
+- 发起的用户主体（契约 `connections.update` 的 `slots`），不带 `trigger`。`slots` 不为空：契约不收空数组（`empty_slots`），要收回全部访问就吊销。
+- `system`，`trigger: "restore"`：恢复备份时，恢复流程把备份之后改过的范围补回成这个连接实例最后的范围（#381）。补回的范围去掉恢复出的日志里没有出现过或已经移除的 slot ID，去完可能为空，**空数组只在这个写法里允许**：这个连接实例照常能认证，看不到任何 slot，也不能新建 slot（空数组是列表，契约第 12 节「限定了范围的凭证不能新建 slot」），直到用户改它的范围或吊销它。不吊销它，是因为用户留着它；不保留备份时的范围，是因为那正是要补回的放宽。
+
+两种写法的块形状相同、`apply` 相同，都是 `v` = 1。`v` = 1 只改范围：`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。将来开放修改 scope 时这个类型的 `v` 加一，让只认 `v` = 1 的内核停下，而不是照块里的 `scopes` 悄悄给出它不允许的权限。改成与当前相同的范围不产生事件；已吊销、已停用的连接实例不能改，也不产生事件。
+
+`apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 既不是用户主体，也不是带 `trigger: "restore"` 的 `system`（`system` 不带 `trigger` 或带别的值都算）；`principal` 在这条事件之前没有登记过、不是连接实例，或已吊销、已停用；`scopes` 与这个连接实例当前的 `scopes` 不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`actor` 是用户主体而 `slots` 是空数组；`slots` 不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。
 
 收窄范围不回溯：鉴权时已经定下范围、正在处理的请求按原来的范围做完（契约第 12 节），所以这条事件之后，日志里仍可能出现这个连接实例写进刚被去掉的 slot 的事件。`apply` 与 `verify` 不按范围核对 `actor`：写入时的范围核对在服务层与操作里做，不是日志的不变量。
 
@@ -1753,7 +1758,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 |---|---|
 | `deletion_expiry` | 到期物理删除 |
 | `migration` | 迁移的切换与失败 |
-| `restore` | `tenant.restored`；恢复流程按登记重新生成的删除确认与撤回 |
+| `restore` | `tenant.restored`；恢复流程按登记重新生成的删除确认与撤回；恢复流程补回的连接实例范围（`principal.scope_changed`，§5.3） |
 | `restore_backfill` | 恢复流程补的墓碑 |
 | `import` | 导入时为占位的待删除项补的墓碑 |
 | `oauth_refresh_replay` | 刷新令牌被重放时吊销这次授权的连接实例（`principal.revoked`） |
