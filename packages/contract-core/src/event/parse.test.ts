@@ -83,6 +83,10 @@ const renamed = {
   header: head("principal.renamed", 3),
   blocks: { ctx, principal: { principal: CONN }, name: { name: "desk" } },
 };
+const scopeChanged = {
+  header: head("principal.scope_changed", 5),
+  blocks: { ctx, principal: { principal: CONN, scopes: ["saveslot.read"], slots: [SLOT_A] } },
+};
 const revoked = {
   header: head("principal.revoked", 4),
   blocks: { ctx, principal: { principal: CONN } },
@@ -117,10 +121,19 @@ describe("parseEvent: valid events", () => {
     ["tenant.imported", imported],
     ["principal.registered", registered],
     ["principal.renamed", renamed],
+    ["principal.scope_changed", scopeChanged],
     ["principal.revoked", revoked],
     ["slot.removed", slotRemoved],
   ] as const)("accepts %s", (type, s) => {
     expect(parse(s)).toEqual({ ok: true, type });
+  });
+
+  it("accepts a changed range of all slots: no slots", () => {
+    const p = { principal: CONN, scopes: ["saveslot.read", "saveslot.write"] };
+    expect(parse(withBlock(scopeChanged, "principal", p))).toEqual({
+      ok: true,
+      type: "principal.scope_changed",
+    });
   });
 
   it("accepts optional slots and an oauth client", () => {
@@ -153,6 +166,7 @@ describe("parseEvent: valid events", () => {
         "PrincipalName",
         "PrincipalRef",
         "RegisteredPrincipal",
+        "ScopeChangedPrincipal",
         "SystemPrincipal",
         "UserPrincipal",
         // deletion events (parse-deletion.test.ts)
@@ -462,6 +476,25 @@ describe("parseEvent: required and forbidden parts", () => {
   ])("rejects a registered principal with %s", (_, patch, issue) => {
     const p = { ...registered.blocks.principal, ...patch };
     expect(issues(parse(withBlock(registered, "principal", p)))).toEqual([issue]);
+  });
+
+  it.each([
+    ["a user as the principal", { principal: USER }, "principal: principal"],
+    ["no read scope", { scopes: ["saveslot.write"] }, "principal: scopes"],
+    ["scopes out of order", { scopes: ["saveslot.write", "saveslot.read"] }, "principal: scopes"],
+    ["empty slots", { slots: [] }, "principal: slots"],
+    ["unsorted slots", { slots: [SLOT_B, SLOT_A] }, "principal: slots"],
+    ["repeated slots", { slots: [SLOT_A, SLOT_A] }, "principal: slots"],
+    ["a kind, as a registration has", { kind: "connection" }, "principal: unknown key kind"],
+    ["a via, as a registration has", { via: "token" }, "principal: unknown key via"],
+  ])("rejects a changed range with %s", (_, patch, issue) => {
+    const p = { ...scopeChanged.blocks.principal, ...patch };
+    expect(issues(parse(withBlock(scopeChanged, "principal", p)))).toEqual([issue]);
+  });
+
+  it("rejects a changed range made by a connection or by system", () => {
+    expect(issues(parse(withHeader(scopeChanged, { actor: CONN })))).not.toEqual([]);
+    expect(issues(parse(withHeader(scopeChanged, { actor: "system" })))).not.toEqual([]);
   });
 
   it("rejects a name that is not a string", () => {

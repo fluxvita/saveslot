@@ -76,11 +76,20 @@ export interface ConnectionsListResult extends PageResult {
   connections: Connection[];
 }
 
-/** 04-contract-types §8.1 `ConnectionsUpdateParams`: rename only. */
-export interface ConnectionsUpdateParams {
-  id: ConnectionId;
-  name: string;
-}
+/**
+ * 04-contract-types §8.1 `ConnectionsUpdateParams`: one change a call, the name or the slot range
+ * (both given: `invalid_argument` / `mutually_exclusive`; neither: `missing`).
+ */
+export type ConnectionsUpdateParams =
+  /** Rename; revoked and disabled connections too. The same name appends nothing. */
+  | { id: ConnectionId; name: string; slots?: never }
+  /**
+   * Change the slot range: slot names or `slot_id`s, checked as `ConnectionsIssueParams.slots`, or
+   * `"all"` (all slots, including later ones). The scopes stay. Not for a revoked or disabled
+   * connection (`connection_inactive`); the same range appends nothing. From the connection's next
+   * request.
+   */
+  | { id: ConnectionId; slots: SlotName[] | "all"; name?: never };
 
 /** 04-contract-types §8.1 `ConnectionsRevokeParams`. */
 export interface ConnectionsRevokeParams {

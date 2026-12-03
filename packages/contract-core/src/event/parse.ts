@@ -45,6 +45,38 @@ export type ParseResult =
 
 // --- block shapes (§5.1–§5.3) ------------------------------------------------------------------
 
+/**
+ * §5.3 `scopes` and `slots` of a principal block: known scopes, including saveslot.read, unique, in
+ * the order SCOPES lists them; slot IDs ascending, unique, non-empty, absent meaning all slots.
+ */
+function grantChecks(v: { readonly [k: string]: Json }, at: string, issues: Issues): void {
+  // Known scopes, including saveslot.read, unique, in the order SCOPES lists them.
+  const scopes = v["scopes"];
+  const order = (s: Json) => (SCOPES as readonly Json[]).indexOf(s);
+  check(
+    Array.isArray(scopes) &&
+      scopes.includes("saveslot.read") &&
+      scopes.every((s, i) => order(s) >= 0 && (i === 0 || order(scopes[i - 1]) < order(s))),
+    at,
+    "scopes",
+    issues,
+  );
+  if ("slots" in v) {
+    // Slot IDs, ascending, unique, non-empty; absent = all slots.
+    const slots = v["slots"];
+    check(
+      Array.isArray(slots) &&
+        slots.length > 0 &&
+        slots.every(
+          (s, i) => str(s) && isId("slot", s) && (i === 0 || (slots[i - 1] as string) < s),
+        ),
+      at,
+      "slots",
+      issues,
+    );
+  }
+}
+
 const SHAPES: Partial<Record<string, ShapeChecker>> = {
   // §5.2 tenant.genesis
   GenesisTenant(v, at, issues) {
@@ -108,36 +140,17 @@ const SHAPES: Partial<Record<string, ShapeChecker>> = {
     if (!keys(v, at, ["principal", "kind", "scopes", "via"], ["slots", "client"], issues)) return;
     check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
     check(v["kind"] === "connection", at, "kind", issues);
-    // Known scopes, including saveslot.read, unique, in the order SCOPES lists them.
-    const scopes = v["scopes"];
-    const order = (s: Json) => (SCOPES as readonly Json[]).indexOf(s);
-    check(
-      Array.isArray(scopes) &&
-        scopes.includes("saveslot.read") &&
-        scopes.every((s, i) => order(s) >= 0 && (i === 0 || order(scopes[i - 1]) < order(s))),
-      at,
-      "scopes",
-      issues,
-    );
-    if ("slots" in v) {
-      // Slot IDs, ascending, unique, non-empty; absent = all slots.
-      const slots = v["slots"];
-      check(
-        Array.isArray(slots) &&
-          slots.length > 0 &&
-          slots.every(
-            (s, i) => str(s) && isId("slot", s) && (i === 0 || (slots[i - 1] as string) < s),
-          ),
-        at,
-        "slots",
-        issues,
-      );
-    }
+    grantChecks(v, at, issues);
     const via = v["via"];
     check((PRINCIPAL_VIAS as readonly Json[]).includes(via), at, "via", issues);
     // `client` is present exactly when `via` is `oauth`.
     if (via === "oauth") check(str(v["client"]), at, "client required with via oauth", issues);
     else check(!("client" in v), at, "client only with via oauth", issues);
+  },
+  ScopeChangedPrincipal(v, at, issues) {
+    if (!keys(v, at, ["principal", "scopes"], ["slots"], issues)) return;
+    check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
+    grantChecks(v, at, issues);
   },
   PrincipalRef(v, at, issues) {
     if (!keys(v, at, ["principal"], [], issues)) return;
