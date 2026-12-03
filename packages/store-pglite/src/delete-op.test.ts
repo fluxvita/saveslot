@@ -11,6 +11,7 @@ import { join } from "node:path";
 import {
   type AnchorStore,
   appendOperation,
+  CONFIRM_NOT_GIVEN,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -507,7 +508,107 @@ describe("a slot with a derived table", () => {
   );
 });
 
+describe("a handle a caller does not see all of: answered as one never given", () => {
+  it(
+    "a range naming some tables of the slot: not yet confirmed, replayed and executed alike",
+    async () => {
+      await lunch();
+      const { slot, table } = await s.store.read(async (tx) => {
+        const r = await tx.query<{ slot_id: string; body: string }>(
+          `SELECT v.slot_id, c.body FROM schema_versions v
+           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           WHERE v.state = 'current'`,
+        );
+        const x = r.rows[0] as { slot_id: string; body: string };
+        const t = (JSON.parse(x.body) as { tables: { id: string; name: string }[] }).tables.find(
+          (y) => y.name === "lunches",
+        );
+        return { slot: x.slot_id, table: t?.id as string };
+      });
+      const some = {
+        kind: "scoped" as const,
+        slots: [{ slot: slot as never, tables: [{ table: table as never }] }],
+      };
+      const notGiven = (e: Any) =>
+        expect([e?.code, e?.message, e?.detail]).toEqual([
+          "invalid_argument",
+          CONFIRM_NOT_GIVEN,
+          { reason: "malformed", param: "confirm" },
+        ]);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      const bySome = () =>
+        confirmDeletion(
+          s.store,
+          anchor,
+          { ...ctx(), visibility: some },
+          {
+            binding,
+            handle: "dc_some",
+          },
+        );
+      const at = await tail();
+      // Not yet confirmed: neither confirmed nor given again.
+      notGiven(await thrown(bySome));
+      notGiven(await thrown(() => repreviewDeletion(s.store, { binding, visibility: some })));
+      expect(await tail()).toBe(at);
+      // Confirmed by a caller that sees it all; then replayed, and executed, to the other.
+      await confirm(binding, "dc_some");
+      notGiven(await thrown(bySome));
+      notGiven(await thrown(() => repreviewDeletion(s.store, { binding, visibility: some })));
+    },
+    T,
+  );
+});
+
 describe("a deletion previewed and confirmed", () => {
+  it(
+    "the request key a confirmation records holds its task (04-contract «幂等»: caller, task, content)",
+    async () => {
+      const key = (seq: number) =>
+        s.store.read(
+          async (tx) =>
+            (
+              await tx.query<{ body: string }>(
+                "SELECT body FROM content WHERE seq = $1 AND path = 'request_key'",
+                [seq],
+              )
+            ).rows[0]?.body,
+        );
+      // Two deletions confirmed by the same caller with the same handle's text: only the task
+      // tells their requests apart.
+      await lunch();
+      const one = await previewDeletion(s.store, { sources: [await sourceId("lunch was 45")] });
+      const a = await confirmDeletion(
+        s.store,
+        anchor,
+        { ...ctx(), task: "a" },
+        {
+          binding: one.binding,
+          handle: "dc_same",
+        },
+      );
+      const other = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const b = await confirmDeletion(
+        s.store,
+        anchor,
+        { ...ctx(), task: "b" },
+        {
+          binding: other.binding,
+          handle: "dc_same",
+        },
+      );
+      const [ka, kb] = [await key(a.seq), await key(b.seq)];
+      expect(ka).toBeDefined();
+      expect(kb).toBeDefined();
+      expect(ka).not.toEqual(kb);
+    },
+    T,
+  );
+
   it(
     "what it does not delete, the receipt's own fields, and the receipt's rows cut at 200",
     async () => {
