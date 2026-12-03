@@ -48,6 +48,7 @@ import {
   type TokenResponse,
   takesAssertions,
 } from "@fluxvita/saveslot-service";
+import { requestField } from "../api.ts";
 import { handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
 import type { KnownApps } from "./known-apps.ts";
@@ -256,7 +257,13 @@ export async function handleOAuth(
     default:
       return false;
   }
-  ctx.log({ method: req.method ?? "", route: name, status, ms: Date.now() - started });
+  ctx.log({
+    ...requestField(req),
+    method: req.method ?? "",
+    route: name,
+    status,
+    ms: Date.now() - started,
+  });
   return true;
 }
 
