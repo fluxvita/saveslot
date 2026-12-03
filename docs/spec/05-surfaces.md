@@ -580,7 +580,7 @@ When the user wants to start recording a kind of thing that none of their tables
 [with saveslot.schema, slot range limited to some slots]
 Only a connection that can see every slot can create a slot, and this one cannot: when none of the tables it can see fits, tell the user.
 [with saveslot.schema, whatever the slot range]
-To change a slot's tables or fields, show the user the change and submit it with saveslot_schema_draft only after they agree. A change that waits as a schema_change item is confirmed with saveslot_resolve only after the user has seen it and agreed; what they said before it appeared is not agreement to it.
+Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.
 [with saveslot.write]
 Writing it right: read a record before changing it, and pass back the `ver` and `sv` you read. When a receipt says "awaiting confirmation", tell the user what it is in that same reply and get their agreement before going on; what they said before it appeared is not agreement to it. When someone else changed the record after the user asked and before you write, tell the user what it is now and who changed it, and write only after they answer. A record that already had an open item, or was already that way before the user asked, is not such a case: do what they asked, and tell them of the open proposals on it.
 [without saveslot.write and without saveslot.schema, in place of the two paragraphs above]

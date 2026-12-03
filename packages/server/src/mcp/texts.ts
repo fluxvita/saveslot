@@ -567,8 +567,9 @@ export const INSTRUCTIONS = {
       },
       {
         // Changing a slot, in either range: the description says what the tool does, this says
-        // that the user agrees first (05 §9 «服务器的 instructions»).
-        text: "To change a slot's tables or fields, show the user the change and submit it with saveslot_schema_draft only after they agree. A change that waits as a schema_change item is confirmed with saveslot_resolve only after the user has seen it and agreed; what they said before it appeared is not agreement to it.",
+        // when the user agrees first (05 §9 «服务器的 instructions»): before submitting a change
+        // that takes effect at once, and at the item for one that waits.
+        text: "Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.",
         needs: "saveslot_schema_draft",
       },
     ],
