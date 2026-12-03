@@ -310,7 +310,8 @@ describe("saveslot server init: the server generation", () => {
           tx.query("SELECT pg_advisory_lock_shared($1)", [SERVER_LOCK.toString()]),
         );
         expect((await server(["init"], io)).code).toBe(0);
-        expect(await serverGeneration(db.store)).toBe(1n);
+        // As the new database's first init made it.
+        expect(await serverGeneration(db.store)).toBe(0n);
       } finally {
         await holder.close();
       }

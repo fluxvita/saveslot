@@ -3071,7 +3071,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server lock, shared
       try {
         const lock = sql.findIndex((q) => q.includes("pg_try_advisory_lock"));
         expect(lock).toBeGreaterThanOrEqual(0);
-        expect(sql.slice(lock + 1, lock + 1 + HOLD_KEEPALIVE.length)).toEqual([...HOLD_KEEPALIVE]);
+        // After the lock: the server generation raised (had alone), then the keepalive settings.
+        const keepalive = sql.slice(lock + 1).filter((q) => q.startsWith("SET tcp_keepalives"));
+        expect(keepalive).toEqual([...HOLD_KEEPALIVE]);
       } finally {
         await s.close();
       }
@@ -4894,13 +4896,19 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           expect(performance.now() - at).toBeLessThan(10_000);
           expect(b.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
           // The try given up does not keep its shared hold while its read still hangs: a restore
-          // gets the lock alone, the read's table still locked.
-          const alone = await b.other.write((tx) =>
-            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
-              SERVER_LOCK.toString(),
-            ]),
-          );
-          expect(alone.rows[0]?.got).toBe(true);
+          // gets the lock alone within moments, the read's table still locked (its statement ends
+          // on the server at the window's end, then its connection closes).
+          let alone = false;
+          for (let i = 0; i < 100 && !alone; i++) {
+            const r = await b.other.write((tx) =>
+              tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+                SERVER_LOCK.toString(),
+              ]),
+            );
+            alone = r.rows[0]?.got === true;
+            if (!alone) await new Promise((f) => setTimeout(f, 50));
+          }
+          expect(alone).toBe(true);
           await b.other.write((tx) =>
             tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
           );
