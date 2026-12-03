@@ -2822,7 +2822,7 @@ function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
   const dc = t`${as(String(r["confirm"] ?? ""), handle)} (valid until ${timeOf(r["confirm_expires_at"])})`;
   out.push(
     who?.delete === false
-      ? t`This connection cannot carry out a deletion: the user can do it with a connection that may delete, using ${dc}.`
+      ? t`Deletion handle: ${dc}.`
       : t`Tell the user the range above and carry it out only after they agree: saveslot_delete with confirm ${dc}.`,
   );
   return out;
