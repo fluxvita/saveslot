@@ -132,7 +132,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `time_truncated` | `这张表按日记录，已取 2026-11-10 当天` |
 | `ver_fallback` / `sv_fallback` / `item_ver_fallback` | `没带 ver，用了你最近一次读到的 v57.0（rd_…）`；兜底取自写入回执（`from_write`）时：`没带 ver，用了你在 #55 的写入回执里得到的 v57.0` |
 | `renamed` | `duration 已改名为 minutes` |
-| `sql_rewritten` | `第 3 行：started >= CURRENT_DATE 读作 started >= '2026-12-02T16:00:00.000Z' AND …（Asia/Shanghai）`；每个改读的表达式各一行，不合并 |
+| `sql_rewritten` | `第 3 行：started = CURRENT_DATE 读作 started >= '2026-12-02T16:00:00.000Z' AND started < '2026-12-03T16:00:00.000Z'（Asia/Shanghai）`；每个改读的表达式各一行，不合并 |
 | `overwrote_corroborated` | `盖掉了一段被另一条证据佐证过的值：2026-11-20 起 5000 CNY（s_…）` |
 | `pending_deletion_on_target` | `该行有一项可撤回的删除（pi_…）` |
 | `clock_behind_log` | `本机时钟比日志末端晚了 N 分钟，记录时刻按日志末端` |

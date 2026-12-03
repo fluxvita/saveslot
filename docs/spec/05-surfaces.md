@@ -132,7 +132,7 @@ The text of `premise_changed` says only which premise, which field, and how it c
 | `time_truncated` | `the table records by day; the day 2026-11-10 was taken` |
 | `ver_fallback` / `sv_fallback` / `item_ver_fallback` | `no ver was given; v57.0 was used, the one you last read (rd_…)`; when the fallback comes from a write receipt (`from_write`): `no ver was given; v57.0 was used, the one your receipt of #55 gave` |
 | `renamed` | `duration renamed to minutes` |
-| `sql_rewritten` | `line 3: started >= CURRENT_DATE was read as started >= '2026-12-02T16:00:00.000Z' AND … (in Asia/Shanghai)`; one line for each expression read as another form, not merged |
+| `sql_rewritten` | `line 3: started = CURRENT_DATE was read as started >= '2026-12-02T16:00:00.000Z' AND started < '2026-12-03T16:00:00.000Z' (in Asia/Shanghai)`; one line for each expression read as another form, not merged |
 | `overwrote_corroborated` | `a value corroborated by other evidence was overwritten: 5000 CNY from 2026-11-20 (s_…)` |
 | `pending_deletion_on_target` | `the row has a deletion that can still be cancelled (pi_…)` |
 | `clock_behind_log` | `this machine's clock is N minutes behind the log's end; the time recorded is the log's end` |
