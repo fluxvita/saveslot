@@ -12,11 +12,17 @@
 import type { SqlReason } from "@fluxvita/saveslot-contract-core";
 import { convertQuery, LIMITS } from "./convert.ts";
 import { RsqlError, type RsqlStop } from "./errors.ts";
-import type { Query, TimeClause, TimeOperand } from "./ir.ts";
+import type { Expr, Query, TimeClause, TimeOperand } from "./ir.ts";
 import { rsqlParser } from "./load.ts";
-import { analyzeQuery, type SqlAnalysis, SqlInvalid, type SqlSlot } from "./sql-analyze.ts";
+import {
+  analyzeQuery,
+  type SqlAnalysis,
+  SqlInvalid,
+  type SqlRewrite,
+  type SqlSlot,
+} from "./sql-analyze.ts";
 
-export type { SqlAnalysis, SqlSlot } from "./sql-analyze.ts";
+export type { SqlAnalysis, SqlRewrite, SqlSlot } from "./sql-analyze.ts";
 
 export interface SqlInput {
   /** The statement as the caller wrote it. */
@@ -314,6 +320,10 @@ interface Read {
   readonly params: ReadonlyMap<number, number>;
   /** The table references written in the text. */
   readonly tableRefs: number;
+  /** saveslot_now() and saveslot_today() written in another spelling. */
+  readonly spelled: ReadonlyMap<Expr, string>;
+  /** The tokens of the text, comments left out. */
+  readonly words: readonly Token[] | undefined;
 }
 
 function read(sql: string): Read {
@@ -356,7 +366,81 @@ function read(sql: string): Read {
     query,
     params: new Map([...facts.params, ...taken.params]),
     tableRefs: facts.tableRefs,
+    spelled: facts.spelled,
+    words,
   };
+}
+
+/**
+ * The caller's text of an expression, from the first byte offset of its nodes to the end of the
+ * token at the last one, carried on through what still belongs to it: the rest of a qualified name
+ * or a call's parentheses, the parentheses opened inside it, and a `::type` after it. Only the
+ * expression, never the statement around it.
+ */
+function textOf(sql: string, words: readonly Token[], start: number, last: number): string {
+  const bytes = utf8(sql);
+  let i = words.findIndex((t) => t.start <= last && last < t.end);
+  if (i < 0) return "";
+  const first = words.findIndex((t) => t.start <= start && start < t.end);
+  if (first < 0) return "";
+  const depth = (to: number): number => {
+    let d = 0;
+    for (let j = first; j <= to; j++) {
+      const w = (words[j] as Token).text;
+      if (w === "(") d++;
+      else if (w === ")") d--;
+    }
+    return d;
+  };
+  const at = (j: number) => words[j]?.text;
+  // A cast's place is its `::`: the type name after it is the cast's too.
+  if (at(i) === "::" && words[i + 1] !== undefined) i++;
+  for (;;) {
+    if (at(i + 1) === "." && words[i + 2] !== undefined) {
+      i += 2;
+      continue;
+    }
+    if (at(i + 1) === "(" && (words[i] as Token).tokenName === "IDENT") {
+      i++;
+      continue;
+    }
+    if (depth(i) > 0 && words[i + 1] !== undefined) {
+      i++;
+      continue;
+    }
+    if (at(i + 1) === "::" && words[i + 2] !== undefined) {
+      i += 2;
+      if (at(i + 1) === "(") while (words[i + 1] !== undefined && at(i) !== ")") i++;
+      continue;
+    }
+    break;
+  }
+  const end = (words[i] as Token).end;
+  return new TextDecoder().decode(bytes.subarray((words[first] as Token).start, end));
+}
+
+/**
+ * Each rewrite with the caller's text and line, outermost only: a rewrite inside another one is
+ * reported by the other, which says what the whole was read as.
+ */
+function placed(sql: string, words: readonly Token[] | undefined, rs: readonly SqlRewrite[]) {
+  const outer = rs.filter(
+    (r) =>
+      !rs.some(
+        (o) =>
+          o !== r &&
+          o.start <= r.start &&
+          r.last <= o.last &&
+          (o.start < r.start || r.last < o.last || rs.indexOf(o) > rs.indexOf(r)),
+      ),
+  );
+  return outer
+    .map((r) => ({
+      ...r,
+      ...(words !== undefined ? { from: textOf(sql, words, r.start, r.last) } : {}),
+      line: lineOfByte(sql, r.start),
+    }))
+    .sort((a, b) => a.start - b.start);
 }
 
 /** `$1 … $n`, from `$1` on without gaps, as many as `params` has (11 «名字 · 参数»). */
@@ -424,10 +508,20 @@ export function readSql(
 export function checkSql(input: SqlInput): SqlOutcome {
   rsqlParser();
   try {
-    const { query, params, tableRefs } = read(input.sql);
+    const { query, params, tableRefs, spelled, words } = read(input.sql);
     const paramCount = checkParams(params, input.params.length);
-    const analysis = analyzeQuery({ query, slots: input.slots, paramLocs: params, tableRefs });
-    return { ok: true, analysis, paramCount };
+    const analysis = analyzeQuery({
+      query,
+      slots: input.slots,
+      paramLocs: params,
+      tableRefs,
+      spelled,
+    });
+    return {
+      ok: true,
+      analysis: { ...analysis, rewrites: placed(input.sql, words, analysis.rewrites) },
+      paramCount,
+    };
   } catch (e) {
     return failure(input.sql, e);
   }

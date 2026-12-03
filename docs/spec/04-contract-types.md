@@ -1894,6 +1894,8 @@ type Warning =
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }                           // deletion_preview, delete, and the detail of a deletion item closed on expiry: the affected rows have external keys,
                                                                                                      // and after physical erasure saveslot does not remember the key, so when a connector syncs the same record again it reappears as a new row. rows has at most 50 rows
   | { code: "single_field_external_key"; table: TableName }                                          // schema_draft: the external key has only one field, so IDs may collide when several source systems write this table
+  | { code: "sql_rewritten"; from: string; to: string; line?: number }                               // sql: an expression the caller wrote was read as another form (11-restricted-sql "Time"), one each.
+                                                                                                     // from is that expression in the caller's original text (not the whole statement), to the form it was read as (with the instants computed and the time zone used), line its line number in the original text
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft: the group key of a derived table comes from a free-text field and is cleared along with the group on deletion
   | { code: "job_items_appended"; op: number; job: JobId };                                          // @later
 

@@ -48,7 +48,7 @@ import { computedAtRead } from "./at-read.ts";
 import { checkedBoundRule } from "./derived.ts";
 import type { Expr, RuleStatement } from "./ir.ts";
 import { INPUTS, printRule } from "./print.ts";
-import { RSQL_VERSION } from "./whitelist.ts";
+import { COMPILED_RSQL_VERSION } from "./whitelist.ts";
 
 /** A query for the caller to run: `$n` placeholders, parameters in order. */
 export interface RuleQuery {
@@ -534,7 +534,7 @@ function checkRule(schema: CompiledSchema, table: TableId): Checked {
   );
   if (derived === undefined) return internal(`no derived table ${table}`);
   const rule = derived.rule;
-  if (rule.rsql !== RSQL_VERSION) internal(`rule of ${rule.rsql}`);
+  if (rule.rsql !== COMPILED_RSQL_VERSION) internal(`rule of ${rule.rsql}`);
   const bases = schema.tables.filter((t): t is CompiledBaseTable => t.kind === "base");
   const { stmt, analysis: a } = checkedBoundRule({
     sql: rule.sql,

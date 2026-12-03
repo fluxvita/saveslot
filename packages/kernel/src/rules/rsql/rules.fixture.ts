@@ -7,7 +7,7 @@ import type {
   CompiledSchema,
 } from "@fluxvita/saveslot-contract-core";
 import { compileDerivedRule, type DerivedRuleInput } from "./derived.ts";
-import { RSQL_VERSION } from "./whitelist.ts";
+import { COMPILED_RSQL_VERSION } from "./whitelist.ts";
 
 const KM = { code: "km", dimension: "length", to_base: "1000" } as const;
 const MI = { code: "mi", dimension: "length", to_base: "1609.344" } as const;
@@ -163,7 +163,7 @@ export function derivedSchema(input: DerivedRuleInput): CompiledSchema {
   if (!r.ok) throw new Error(JSON.stringify(r.error));
   return {
     compiler: 1,
-    rsql: RSQL_VERSION,
+    rsql: COMPILED_RSQL_VERSION,
     slot: "sl_health" as CompiledSchema["slot"],
     name: input.slot.name,
     sv: 1 as CompiledSchema["sv"],

@@ -19,10 +19,18 @@ import type {
   FieldType,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { type AnyColumn, children, ExprTyper, type ParamType, type Ty } from "./analyze.ts";
+import {
+  type AnyColumn,
+  children,
+  ExprTyper,
+  type ParamType,
+  type Rewrite,
+  type Ty,
+} from "./analyze.ts";
 import { computedAtRead } from "./at-read.ts";
 import { convertRule, LIMITS } from "./convert.ts";
 import { reject } from "./errors.ts";
+import { INTERVAL_ALONE } from "./hints.ts";
 import type {
   Cte,
   Expr,
@@ -45,7 +53,7 @@ import { rsqlParser } from "./load.ts";
 import { type Bindings, bind, type ResolvedColumn, type ResolvedTable } from "./sql-bind.ts";
 import { walkExpr, walkQuery } from "./sql-walk.ts";
 
-export type { ResolvedColumn, ResolvedTable };
+export type { ResolvedColumn, ResolvedTable, Rewrite };
 
 import type { SqlType } from "./whitelist.ts";
 
@@ -132,6 +140,19 @@ export interface SqlAnalysis {
   readonly usesNow: boolean;
   /** The integer sums of `query` that the executed text casts to bigint (an overflow is a runtime failure). */
   readonly widened: ReadonlySet<Expr>;
+  /**
+   * The expressions read as another form (11 «时间»), outermost first in the text, each reported to
+   * the caller: `from` and `line` are set by the front end (./sql.ts), which has the text.
+   */
+  readonly rewrites: readonly SqlRewrite[];
+}
+
+/** An expression read as another form, as the caller is told of it. */
+export interface SqlRewrite extends Rewrite {
+  /** The caller's expression as written. */
+  readonly from?: string;
+  /** Its line in the caller's text, from 1. */
+  readonly line?: number;
 }
 
 // --- scopes -------------------------------------------------------------------------------------
@@ -264,8 +285,10 @@ class SqlAnalyzer extends ExprTyper {
     slots: readonly SqlSlot[],
     paramLocs: ReadonlyMap<number, number>,
     tableRefs: number,
+    spelled: ReadonlyMap<Expr, string>,
   ) {
     super("names", "S");
+    this.spelled = spelled;
     this.#slots = slots;
     this.#refs = tableRefs;
     for (const [n, loc] of paramLocs) this.paramLoc.set(n, loc);
@@ -282,6 +305,26 @@ class SqlAnalyzer extends ExprTyper {
 
   get todayLocs(): readonly number[] {
     return this.todayAt;
+  }
+
+  /** Where saveslot_now() is moved by days. */
+  get zoneLocs(): readonly number[] {
+    return this.zoneAt;
+  }
+
+  /** A zoned date-time column of a slot's table by its slot time zone (11 «时间»). */
+  protected override zonedColumn(
+    e: Expr | undefined,
+  ): { zone: string } | "slotless" | "other" | undefined {
+    if (e?.k !== "col") return undefined;
+    const c = this.column(e);
+    if (c === undefined || this.tyOfColumn(c).t !== "timestamptz") return undefined;
+    const r = this.resolved.get(e);
+    if (c.kind === "field" && c.field.type === "zoned_datetime" && r?.kind === "field") {
+      const zone = this.#slots.find((s) => s.slot === r.slot)?.timezone;
+      return zone !== undefined ? { zone } : "slotless";
+    }
+    return c.kind === "system" && r?.kind === "system" ? "other" : "slotless";
   }
 
   get printHints() {
@@ -777,7 +820,8 @@ class SqlAnalyzer extends ExprTyper {
       const ty = this.ty(t.expr, true);
       tys.push(ty);
       cols.push({
-        name: outputName(t),
+        // `CURRENT_DATE` is named as PostgreSQL names it, not as what it is read as.
+        name: t.name ?? this.spelled.get(t.expr) ?? outputName(t),
         ty: outTy(ty),
         loc: t.loc,
         ...(this.#anon(t) ? { anon: true } : {}),
@@ -1588,6 +1632,7 @@ class SqlAnalyzer extends ExprTyper {
       tables: this.tables,
       resolved: this.resolved,
       widen: (e) => this.widenSet.has(e),
+      replaced: this.replaced,
     };
   }
 
@@ -1719,6 +1764,8 @@ export function columnOf(name: string, ty: Ty, loc: number): OutputColumn {
         `${name}: a timestamp cannot be a result column`,
         "<x>::date",
       );
+    case "interval":
+      return reject("rule_sql_rejected", "function", loc, INTERVAL_ALONE, undefined, "interval");
   }
 }
 
@@ -1729,11 +1776,18 @@ export interface AnalyzeQueryInput {
   readonly paramLocs: ReadonlyMap<number, number>;
   /** The table references written in the text. */
   readonly tableRefs: number;
+  /** saveslot_now() and saveslot_today() written as `now()`, `CURRENT_DATE`… (./convert.ts `QueryFacts`). */
+  readonly spelled?: ReadonlyMap<Expr, string>;
 }
 
 /** Names resolved, types and units checked; throws RsqlError or SqlInvalid at the first problem. */
 export function analyzeQuery(input: AnalyzeQueryInput): SqlAnalysis {
-  const a = new SqlAnalyzer(input.slots, input.paramLocs, input.tableRefs);
+  const a = new SqlAnalyzer(
+    input.slots,
+    input.paramLocs,
+    input.tableRefs,
+    input.spelled ?? new Map(),
+  );
   const { cols } = a.top(input.query);
   // Every parameter has a type its use gave it.
   for (const [n, loc] of input.paramLocs) {
@@ -1761,6 +1815,28 @@ export function analyzeQuery(input: AnalyzeQueryInput): SqlAnalysis {
       );
     }
   }
+  // saveslot_now() moved by days: calendar days in one time zone, as for saveslot_today().
+  const [firstDays] = a.zoneLocs;
+  if (firstDays !== undefined) {
+    const zones = new Set([...a.slotsRead.values()].map((s) => s.timezone));
+    if (zones.size > 1) {
+      reject(
+        "rule_sql_rejected",
+        "function",
+        firstDays,
+        "saveslot_now() moved by days: the slots the query reads have different time zones",
+        "move it by hours, pass the instant as $n, or split the query",
+        "saveslot_now",
+      );
+    }
+  }
+  const orDate = a.orDateParams;
+  const params = new Map(
+    [...a.paramTypes].map(([n, t]) => [
+      n,
+      orDate.has(n) && t.t === "timestamptz" ? { ...t, orDate: true as const } : t,
+    ]),
+  );
   const columns = cols.map((c) => columnOf(c.name, c.ty, c.loc));
   // What is executed is a tree of its own: no name in it is left for the database to resolve.
   const bound = bind(
@@ -1774,9 +1850,10 @@ export function analyzeQuery(input: AnalyzeQueryInput): SqlAnalysis {
     tables: bound.tables as ReadonlyMap<TableRef, ResolvedTable>,
     resolved: bound.resolved,
     widened: bound.widened,
-    params: a.paramTypes,
+    params,
     warnings: a.warnings,
     slots: new Map([...a.slotsRead].map(([k, s]) => [k, { name: s.name, sv: s.sv }])),
     usesNow: a.now,
+    rewrites: a.rewrites,
   };
 }

@@ -233,7 +233,14 @@ export type ReadWarning =
     }
   | { readonly code: "timezone_assumed"; readonly param: string; readonly timezone: string }
   /** A table named by a name it had in the last 10 schema versions (04-contract-types §7). */
-  | { readonly code: "renamed"; readonly from: string; readonly to: string };
+  | { readonly code: "renamed"; readonly from: string; readonly to: string }
+  /** `sql` read an expression as another form (04-contract-types §7, 11-restricted-sql «时间»). */
+  | {
+      readonly code: "sql_rewritten";
+      readonly from: string;
+      readonly to: string;
+      readonly line?: number;
+    };
 
 /** §4.3 `QueryReadResult`. */
 export interface QueryReadResult {

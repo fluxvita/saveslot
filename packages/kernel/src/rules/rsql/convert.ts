@@ -15,6 +15,7 @@
 // queries (S) take all of them (`convertQuery`).
 
 import { notYet, refuseNode, refuseNondeterministic, reject } from "./errors.ts";
+import { columnName, INTERVAL_NOT_CONSTANT, textCast, toChar, toInstant } from "./hints.ts";
 import type {
   BoolTest,
   CastTarget,
@@ -124,6 +125,12 @@ export interface QueryFacts {
   readonly unattached: readonly number[];
   /** The table references written in the text (11 «代价»: the count is of references, not of tables). */
   readonly tableRefs: number;
+  /**
+   * The calls of saveslot_now() and saveslot_today() the caller wrote in another spelling (`now()`,
+   * `CURRENT_TIMESTAMP`, `CURRENT_DATE`), by node: each is reported as read in place of what was
+   * written (11 «时间»).
+   */
+  readonly spelled: ReadonlyMap<Expr, string>;
 }
 
 class Walker {
@@ -139,6 +146,7 @@ class Walker {
   #windows = 0;
   readonly #params = new Map<number, number>();
   readonly #attached = new Set<number>();
+  readonly #spelled = new Map<Expr, string>();
 
   constructor(c: "S" | "D" = "D", opts: ConvertOptions = {}) {
     this.#c = c;
@@ -153,6 +161,7 @@ class Walker {
       params: this.#params,
       unattached: [...(this.#opts.timeClauses?.keys() ?? [])].filter((k) => !this.#attached.has(k)),
       tableRefs: this.#tableRefs,
+      spelled: this.#spelled,
     };
   }
 
@@ -257,12 +266,12 @@ class Walker {
         return this.#const(b, loc);
       case "TypeCast": {
         this.only(b, ["arg", "typeName", "location"], loc, t);
-        return {
-          k: "cast",
-          arg: this.expr(b["arg"], loc),
-          to: this.#type(b["typeName"], loc),
-          loc: at,
-        };
+        const arg = this.expr(b["arg"], loc);
+        const to = this.#type(b["typeName"], loc, arg);
+        // `DATE '…'` and `INTERVAL '…'` have no place of their own: their type name's.
+        const tn = b["typeName"];
+        const named = isObj(tn) ? locOf(tn) : undefined;
+        return { k: "cast", arg, to, loc: locOf(b) === undefined ? (named ?? at) : at };
       }
       case "A_Expr":
         return this.#aexpr(b, loc);
@@ -334,14 +343,32 @@ class Walker {
       }
       case "FuncCall":
         return this.#func(b, loc);
-      case "SQLValueFunction":
+      case "SQLValueFunction": {
+        // `sql` reads CURRENT_DATE and CURRENT_TIMESTAMP as saveslot_today() and saveslot_now()
+        // (11 «时间»); the rest of these, and a precision, are refused.
+        const op = b["op"];
+        if (this.#c === "S" && (op === "SVFOP_CURRENT_DATE" || op === "SVFOP_CURRENT_TIMESTAMP")) {
+          this.only(b, ["op", "typmod", "location"], loc, t);
+          if (b["typmod"] !== undefined && b["typmod"] !== -1) return this.no(loc, t);
+          const e: Expr = {
+            k: "func",
+            name: op === "SVFOP_CURRENT_DATE" ? "saveslot_today" : "saveslot_now",
+            args: [],
+            loc: at,
+          };
+          this.#spelled.set(e, op === "SVFOP_CURRENT_DATE" ? "current_date" : "current_timestamp");
+          return e;
+        }
         return refuseNondeterministic(
           loc,
           "node",
           "CURRENT_DATE, CURRENT_TIMESTAMP, USER and the like",
-          'use saveslot_today() or saveslot_now(); quote a column named like a keyword ("user")',
+          this.#c === "S"
+            ? 'use CURRENT_DATE or CURRENT_TIMESTAMP; quote a column named like a keyword ("user")'
+            : 'use saveslot_today() or saveslot_now(); quote a column named like a keyword ("user")',
           "SQLValueFunction",
         );
+      }
       case "SubLink":
         return this.#c === "S" ? this.#sublink(b, loc) : notYet(loc, "a subquery");
       case "ParamRef":
@@ -405,7 +432,8 @@ class Walker {
     }
   }
 
-  #type(v: unknown, loc: number | undefined): CastTarget {
+  /** A cast's target type; `arg`, what is cast, names the caller's column in a refusal. */
+  #type(v: unknown, loc: number | undefined, arg?: Expr): CastTarget {
     // `typeName` is a TypeName body, not wrapped in a node.
     if (!isObj(v)) return this.no(loc, "a malformed parse tree");
     this.gate("TypeName", loc);
@@ -460,18 +488,46 @@ class Walker {
       case "text":
       case "varchar":
       case "bpchar":
-        return refuseNondeterministic(
-          loc,
+        return reject(
+          "nondeterministic_function",
           "function",
-          "a cast to text (its format follows session settings)",
+          loc,
+          textCast(columnName(arg), this.#c),
+          undefined,
+          "a cast to text",
         );
       case "timestamptz":
-        return refuseNondeterministic(
-          loc,
+        return reject(
+          "nondeterministic_function",
           "function",
-          "a cast to timestamptz (it follows the session time zone)",
-          "use saveslot_date(<field>) for the day of a zoned date-time",
+          loc,
+          toInstant(columnName(arg), this.#c),
+          undefined,
+          "a cast to timestamptz",
         );
+      case "interval": {
+        // S: a constant interval (11 «类型»); the analysis checks the string and where it stands.
+        if (this.#c !== "S")
+          return reject(
+            "rule_sql_rejected",
+            "function",
+            loc,
+            "the type interval in a cast",
+            undefined,
+            name,
+          );
+        // `INTERVAL '1' DAY`: the unit is written in the string.
+        if (mods.length !== 0)
+          return reject(
+            "rule_sql_rejected",
+            "function",
+            loc,
+            INTERVAL_NOT_CONSTANT,
+            undefined,
+            name,
+          );
+        return { t: "interval" };
+      }
       default:
         return reject(
           "rule_sql_rejected",
@@ -737,7 +793,25 @@ class Walker {
       return { k: "extract", field: field.value, arg, loc: at };
     }
     const fn = FUNCS.get(name);
-    if (fn !== undefined && this.#admits(fn)) return { k: "func", name: fn.name, args, loc: at };
+    if (fn !== undefined && this.#admits(fn)) {
+      // `now()` is read as saveslot_now() (S, 11 «时间»).
+      if (fn.name === "now") {
+        const e: Expr = { k: "func", name: "saveslot_now", args, loc: at };
+        this.#spelled.set(e, "now");
+        return e;
+      }
+      return { k: "func", name: fn.name, args, loc: at };
+    }
+    if (name === "to_char") {
+      return reject(
+        "nondeterministic_function",
+        "function",
+        loc,
+        toChar(args[0], args[1], this.#c),
+        undefined,
+        name,
+      );
+    }
     if (NONDETERMINISTIC_FUNCTIONS.has(name)) {
       return refuseNondeterministic(
         loc,

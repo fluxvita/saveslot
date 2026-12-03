@@ -15,6 +15,10 @@
 // - A parameter, `saveslot_now()`, `saveslot_today()` and each time operand become the call's
 //   values, passed as parameters of the statement and cast to the type the analysis gave them: the
 //   text holds no value of the caller's.
+// - A zoned date-time column compared with a date or a local date-time (11 «时间») becomes a
+//   comparison with the instants they stand for in the column's slot time zone, and saveslot_now()
+//   moved by an interval the instant it is: each worked out here, by saveslot, from the call's
+//   values (../../time/zone.ts), and passed as a parameter; none is worked out in the database.
 // - The divisor of `/`, `%` and `mod()` is `NULLIF(divisor, 0)`: a division by zero is NULL.
 // - The output columns of the top-level query are `c1 … cN`: the names the caller sees are the
 //   result's column descriptions, the text does not depend on them (and two columns may share one).
@@ -36,11 +40,23 @@ import type {
 import { column } from "../../store/layout.ts";
 import type { SqlValue } from "../../store/ports.ts";
 import { mergedSegments } from "../../store/segments.ts";
+import { children as childrenOf } from "./analyze.ts";
 import { computedAtRead } from "./at-read.ts";
 import { evaluateRule } from "./evaluate.ts";
-import type { Expr, FromItem, Query, SelectBody, TableRef, TimeClause, TimeOperand } from "./ir.ts";
+import type {
+  CallDate,
+  CallValue,
+  Expr,
+  FromItem,
+  NowStep,
+  Query,
+  SelectBody,
+  TableRef,
+  TimeClause,
+  TimeOperand,
+} from "./ir.ts";
 import type { SqlAnalysis, SqlSlot } from "./sql-analyze.ts";
-import { type PrintHooks, printQuery, quoteIdent } from "./sql-print.ts";
+import { type PrintHooks, printExpr, printQuery, quoteIdent } from "./sql-print.ts";
 import { type Walk, walkExpr, walkFrom, walkQuery } from "./sql-walk.ts";
 
 /** A feature this version of the kernel does not have: an internal error to the caller. */
@@ -73,6 +89,28 @@ export interface SqlCall {
   readonly operand: (o: TimeOperand, granularity: "date" | "instant", zone: string) => string;
   /** The point a state table is read at when it has no clause: the evaluation instant, or its day. */
   readonly current: (granularity: "date" | "instant", zone: string) => string;
+  /**
+   * A date the call fixes (11 «时间»): a literal, `$n` or saveslot_today() in `zone`, moved by
+   * whole days or months (a month end clamps). Throws what the call refuses.
+   */
+  readonly date: (d: CallDate, zone: string) => string;
+  /** The first instant of a day in a zone, and the first of the day after. */
+  readonly dayBounds: (date: string, zone: string) => readonly [string, string];
+  /**
+   * The instant a local date-time names in a zone: a time skipped by a forward transition later by
+   * the length of the gap, one that occurs twice the earlier.
+   */
+  readonly local: (text: string, zone: string) => string;
+  /** saveslot_now() moved: hours exactly, days as calendar days in `zone`, the wall-clock time kept. */
+  readonly nowMoved: (steps: readonly NowStep[], zone: string) => string;
+}
+
+/** What the caller is told of an expression read as another form (04-contract-types §7 `Warning`). */
+export interface SqlRewrittenWarning {
+  readonly code: "sql_rewritten";
+  readonly from: string;
+  readonly to: string;
+  readonly line?: number;
 }
 
 export interface Statement {
@@ -99,6 +137,8 @@ export interface Rewritten {
   readonly tables: readonly TableRead[];
   /** The time conditions of the state table references, in the order printed. */
   readonly times: readonly { readonly slot: SlotId; readonly read: TimeRead }[];
+  /** One for each expression read as another form, in the order of the text. */
+  readonly warnings: readonly SqlRewrittenWarning[];
 }
 
 export interface RewriteInput {
@@ -191,9 +231,89 @@ function identityOf(t: CompiledTable): string {
   return t.time.type === "state" ? "entity_id" : "row_id";
 }
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
 export function rewriteSql(input: RewriteInput): Rewritten {
   const { analysis, call } = input;
   const slotOf = new Map(input.slots.map((s) => [s.slot as string, s]));
+  // The query's one time zone, where a day is taken without a column's (saveslot_today()): the
+  // analysis has refused a query whose slots differ in it.
+  const [queryZone = "UTC"] = new Set(
+    [...analysis.slots.keys()].map((id) => slotOf.get(id)?.timezone ?? "UTC"),
+  );
+
+  /** A bound of a zoned comparison: an instant, or the two instants a day runs between. */
+  type Bound =
+    | { readonly day: true; readonly date: string; readonly lo: Expr; readonly hi: Expr }
+    | { readonly day: false; readonly at: Expr; readonly given: boolean };
+  const instant = (text: string, loc: number): Expr => ({
+    k: "at_call",
+    v: { k: "instant", text },
+    loc,
+  });
+  const boundOf = (v: CallValue, zone: string, loc: number): Bound => {
+    const day = (date: string): Bound => {
+      const [lo, hi] = call.dayBounds(date, zone);
+      return { day: true, date, lo: instant(lo, loc), hi: instant(hi, loc) };
+    };
+    switch (v.k) {
+      case "date":
+        return day(call.date(v.date, queryZone));
+      case "param": {
+        // A date or an instant, by the value (the analysis typed it timestamptz that takes a date).
+        const x = call.param(v.n);
+        if (typeof x === "string" && DATE.test(x)) return day(x);
+        return { day: false, at: { k: "param", n: v.n, loc }, given: true };
+      }
+      case "local":
+        return { day: false, at: instant(call.local(v.text, zone), loc), given: false };
+      case "instant":
+        return { day: false, at: { k: "str", value: v.text, loc }, given: true };
+      case "expr":
+        return { day: false, at: v.e, given: true };
+    }
+  };
+
+  /** A zoned comparison as the comparisons with instants it stands for (11 «时间»). */
+  const zonedExpansion = (e: Expr & { k: "zoned_cmp" }): { expr: Expr; read: boolean } => {
+    const loc = e.loc;
+    const cmp = (op: string, at: Expr): Expr => ({ k: "op", op, args: [e.arg, at], loc });
+    const bounds = e.values.map((v) => boundOf(v, e.zone, loc));
+    // Read as another form only where a value was a date or a local date-time.
+    const read = bounds.some((b) => b.day || !b.given);
+    const [b0, b1] = bounds as [Bound, Bound | undefined];
+    const lower = (b: Bound): Expr => (b.day ? cmp(">=", b.lo) : cmp(">=", b.at));
+    const upper = (b: Bound): Expr => (b.day ? cmp("<", b.hi) : cmp("<=", b.at));
+    switch (e.op) {
+      case "between":
+      case "not_between": {
+        const both: Expr = { k: "and", args: [lower(b0), upper(b1 as Bound)], loc };
+        return { expr: e.op === "between" ? both : { k: "not", arg: both, loc }, read };
+      }
+      case "=":
+        return {
+          expr: b0.day
+            ? { k: "and", args: [cmp(">=", b0.lo), cmp("<", b0.hi)], loc }
+            : cmp("=", b0.at),
+          read,
+        };
+      case "<>":
+        return {
+          expr: b0.day
+            ? { k: "or", args: [cmp("<", b0.lo), cmp(">=", b0.hi)], loc }
+            : cmp("<>", b0.at),
+          read,
+        };
+      case "<":
+        return { expr: cmp("<", b0.day ? b0.lo : b0.at), read };
+      case "<=":
+        return { expr: b0.day ? cmp("<", b0.hi) : cmp("<=", b0.at), read };
+      case ">":
+        return { expr: b0.day ? cmp(">=", b0.hi) : cmp(">", b0.at), read };
+      case ">=":
+        return { expr: cmp(">=", b0.day ? b0.lo : b0.at), read };
+    }
+  };
   const times = new Map<TableRef, { slot: SlotId; read: TimeRead }>();
   const tablesRead = new Map<string, { slot: SlotId; slotName: string; table: CompiledTable }>();
 
@@ -337,13 +457,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
       },
       func: (e) => {
         if (e.name === "saveslot_now") return book.add(call.now, "timestamptz");
-        if (e.name === "saveslot_today") {
-          const zones = new Set(
-            [...analysis.slots.keys()].map((id) => slotOf.get(id)?.timezone ?? "UTC"),
-          );
-          const [zone = "UTC"] = zones;
-          return book.add(call.today(zone), "date");
-        }
+        if (e.name === "saveslot_today") return book.add(call.today(queryZone), "date");
         if (e.name === "saveslot_date") {
           throw new SqlNotImplemented(
             "saveslot_date needs the internal date column, not built yet",
@@ -351,7 +465,13 @@ export function rewriteSql(input: RewriteInput): Rewritten {
         }
         return undefined;
       },
+      atCall: (e) =>
+        book.add(
+          e.v.k === "instant" ? e.v.text : call.nowMoved(e.v.steps, queryZone),
+          "timestamptz",
+        ),
       rewrite: (e) => {
+        if (e.k === "zoned_cmp") return zonedExpansion(e).expr;
         const g = guard(e);
         if (g !== undefined) return g;
         if (!analysis.widened.has(e) || cast.has(e)) return undefined;
@@ -488,10 +608,81 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     if (e.refs.some((x) => x === undefined)) e.refs = [undefined];
   }
 
+  // --- what the caller is told --------------------------------------------------------------
+
+  /** An expression as a person reads it: the caller's names, the call's values. */
+  const shown = (e: Expr): string => {
+    const inner = (x: Expr): string => {
+      const t = shown(x);
+      return x.k === "op" || x.k === "and" || x.k === "or" || x.k === "between" ? `(${t})` : t;
+    };
+    switch (e.k) {
+      case "col":
+        return e.parts.join(".");
+      case "int":
+      case "num":
+        return e.text;
+      case "str":
+        return `'${e.value.replaceAll("'", "''")}'`;
+      case "param":
+        return `$${e.n}`;
+      case "func":
+        return `${e.name}(${e.args.map(shown).join(", ")})`;
+      case "cast":
+        if (e.to.t === "interval" && e.arg.k === "str") return `interval ${shown(e.arg)}`;
+        return `${e.arg.k === "col" || e.arg.k === "func" || e.arg.k === "str" ? shown(e.arg) : `(${shown(e.arg)})`}::${e.to.t}`;
+      case "op":
+        return e.args.length === 1
+          ? `${e.op}${inner(e.args[0] as Expr)}`
+          : `${inner(e.args[0] as Expr)} ${e.op} ${inner(e.args[1] as Expr)}`;
+      case "and":
+      case "or":
+        // A comparison needs no parentheses beside AND and OR; another AND or OR does.
+        return e.args
+          .map((x) => (x.k === "and" || x.k === "or" ? `(${shown(x)})` : shown(x)))
+          .join(e.k === "and" ? " AND " : " OR ");
+      case "not":
+        return `NOT (${shown(e.arg)})`;
+      case "at_call":
+        return `'${e.v.k === "instant" ? e.v.text : call.nowMoved(e.v.steps, queryZone)}'`;
+      default:
+        return printExpr(e);
+    }
+  };
+  const usesToday = (e: Expr): boolean =>
+    (e.k === "func" && e.name === "saveslot_today") ||
+    (e.k === "zoned_cmp"
+      ? e.values.some((v) => v.k === "date" && v.date.base.k === "today")
+      : childrenOf(e).some(usesToday));
+  const toText = (to: Expr): string | undefined => {
+    if (to.k === "zoned_cmp") {
+      const z = zonedExpansion(to);
+      return z.read ? `${shown(z.expr)} (in ${to.zone})` : undefined;
+    }
+    if (to.k === "at_call" && to.v.k === "now") {
+      const days = to.v.steps.some((s) => "days" in s);
+      return `${shown(to)}${days ? ` (days in ${queryZone})` : ""}`;
+    }
+    if (to.k === "func" && to.name === "saveslot_today") return `saveslot_today() in ${queryZone}`;
+    return `${shown(to)}${usesToday(to) ? ` (saveslot_today() in ${queryZone})` : ""}`;
+  };
+  const warnings: SqlRewrittenWarning[] = [];
+  for (const r of analysis.rewrites) {
+    const to = toText(r.to);
+    if (to === undefined) continue;
+    warnings.push({
+      code: "sql_rewritten",
+      from: r.from ?? shown(r.to),
+      to,
+      ...(r.line !== undefined ? { line: r.line } : {}),
+    });
+  }
+
   return {
     main,
     tables: [...byTable.values()].map(({ head, refs }) => ({ ...head, refs })),
     times: [...times.values()],
+    warnings,
   };
 }
 

@@ -623,6 +623,8 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   const outWarnings = [
     ...analysis.warnings,
     ...new Map(warnings.map((w) => [JSON.stringify(w), w])).values(),
+    // One for each expression read as another form, in the order of the text.
+    ...rewritten.warnings,
   ];
   const valid = validOf(rewritten.times);
   const slotsRead = [...analysis.slots];

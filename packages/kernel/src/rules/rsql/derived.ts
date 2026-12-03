@@ -18,7 +18,7 @@ import { RsqlError, type RsqlStop, type RuleDetailCode, type SqlReason } from ".
 import type { RuleStatement } from "./ir.ts";
 import { rsqlParser } from "./load.ts";
 import { printRule } from "./print.ts";
-import { RSQL_VERSION } from "./whitelist.ts";
+import { COMPILED_RSQL_VERSION } from "./whitelist.ts";
 
 export type { DeclaredField, DerivedFieldResult } from "./analyze.ts";
 
@@ -250,7 +250,7 @@ function result(c: Checked): DerivedRuleResult {
     ok: true,
     rule: {
       sql: bound,
-      rsql: RSQL_VERSION,
+      rsql: COMPILED_RSQL_VERSION,
       time_dependency: a.timeDependency,
       depends_on: a.dependsOn,
       scope:

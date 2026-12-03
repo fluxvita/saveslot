@@ -19,6 +19,9 @@
 // Tests check that printing then parsing again gives an equal tree.
 
 import type {
+  AtCall,
+  CallDate,
+  CallValue,
   CastTarget,
   Cte,
   Expr,
@@ -63,6 +66,10 @@ export interface PrintHooks {
   readonly rewrite?: (e: Expr) => Expr | undefined;
   /** Whether the items of an IN list are one placeholder (`IN ($1)`). */
   readonly foldIn?: (e: Expr & { k: "in" }) => string | undefined;
+  /** An instant the call fixes (default: the form it was written in). */
+  readonly atCall?: (e: Expr & { k: "at_call" }) => string | undefined;
+  /** A value a zoned date-time column is compared with (default: the form it was written in). */
+  readonly callValue?: (v: CallValue) => string | undefined;
 }
 
 type FromTable = FromItem & { k: "table" };
@@ -95,7 +102,44 @@ function castName(t: CastTarget): string {
       return "date";
     case "timestamp":
       return "timestamp";
+    case "interval":
+      return "interval";
   }
+}
+
+const interval = (n: number, unit: string): string => {
+  if (!Number.isInteger(n)) throw new Error("not an interval to print");
+  return `CAST(${quoteStr(`${n} ${unit}`)} AS interval)`;
+};
+
+/** A date the call fixes, in the form it was written in. */
+function defaultDate(d: CallDate): string {
+  let out =
+    d.base.k === "str"
+      ? `CAST(${quoteStr(d.base.value)} AS date)`
+      : d.base.k === "param"
+        ? `CAST($${d.base.n} AS date)`
+        : "saveslot_today()";
+  for (const s of d.steps) {
+    if ("days" in s) {
+      if (!Number.isInteger(s.days)) throw new Error("not a number of days to print");
+      out = `(${out} ${s.days < 0 ? "-" : "+"} ${Math.abs(s.days)})`;
+    } else out = `(${out} + ${interval(s.months, "months")})`;
+  }
+  return out;
+}
+
+/** An instant the call fixes, in the form it was written in. */
+function defaultAtCall(v: AtCall): string {
+  if (v.k === "instant") return quoteStr(v.text);
+  let out = "saveslot_now()";
+  for (const s of v.steps) {
+    out =
+      "hours" in s
+        ? `(${out} + ${interval(s.hours, "hours")})`
+        : `(${out} + ${interval(s.days, "days")})`;
+  }
+  return out;
 }
 
 const names = (xs: readonly string[]): string => xs.map(quoteIdent).join(", ");
@@ -222,6 +266,34 @@ function printer(h: PrintHooks) {
         if (!NAME.test(e.name)) throw new Error("not a function name to print");
         const body = e.star ? "*" : list(e.args);
         return `${e.name}(${body})${e.filter !== undefined ? ` FILTER (WHERE ${p(e.filter)})` : ""} OVER ${over(e.over)}`;
+      }
+      case "at_call":
+        return h.atCall?.(e) ?? defaultAtCall(e.v);
+      case "zoned_cmp": {
+        const v = (x: CallValue): string => {
+          const hooked = h.callValue?.(x);
+          if (hooked !== undefined) return hooked;
+          switch (x.k) {
+            case "date":
+              return defaultDate(x.date);
+            case "local":
+            case "instant":
+              return quoteStr(x.text);
+            case "param":
+              if (!Number.isInteger(x.n) || x.n < 1) throw new Error("not a parameter to print");
+              return `$${x.n}`;
+            case "expr":
+              return p(x.e);
+          }
+        };
+        const [a, b] = e.values;
+        if (a === undefined) throw new Error("a comparison without a value");
+        if (e.op === "between" || e.op === "not_between") {
+          if (b === undefined) throw new Error("a BETWEEN without its upper bound");
+          return `(${p(e.arg)} ${e.op === "between" ? "BETWEEN" : "NOT BETWEEN"} ${v(a)} AND ${v(b)})`;
+        }
+        if (!OPS.has(e.op)) throw new Error("not an operator to print");
+        return `(${p(e.arg)} ${e.op} ${v(a)})`;
       }
     }
   }

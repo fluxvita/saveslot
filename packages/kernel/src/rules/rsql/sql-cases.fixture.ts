@@ -168,9 +168,10 @@ export const NODE_EXPR: readonly Case[] = [
   "laps = ANY('{1}')",
   "laps = ALL('{1}')",
   "laps BETWEEN SYMMETRIC 1 AND 2",
-  "CURRENT_DATE",
+  // CURRENT_DATE and CURRENT_TIMESTAMP are read as saveslot_today() and saveslot_now(); the rest
+  // of these, and a precision, are not.
   "CURRENT_TIME",
-  "CURRENT_TIMESTAMP",
+  "CURRENT_TIMESTAMP(0)",
   "LOCALTIME",
   "LOCALTIMESTAMP",
   "CURRENT_USER",
@@ -200,7 +201,7 @@ export const NODE_EXPR: readonly Case[] = [
 
 /** Expressions refused as functions, operators or casts (11 «确定性» 1–4 and the tables). */
 export const FUNCTION_EXPR: readonly Case[] = [
-  "now()",
+  "now(1)",
   "random()",
   "clock_timestamp()",
   "statement_timestamp()",
@@ -212,8 +213,10 @@ export const FUNCTION_EXPR: readonly Case[] = [
   "to_char(date, 'YYYY')",
   "concat(feeling, 'x')",
   "concat_ws(',', feeling, 'x')",
-  "date_trunc('week', date)",
+  "to_char(date, 'YYYY-MM')",
   "date_trunc('week', started)",
+  "date_trunc('week', started)::date",
+  "date_trunc('hour', date)",
   "date_trunc('hour', date::timestamp)::date",
   "date_trunc('Week', date::timestamp)::date",
   "date_trunc(feeling, date::timestamp)::date",
@@ -222,6 +225,28 @@ export const FUNCTION_EXPR: readonly Case[] = [
   "started::timestamp",
   "date > started",
   "date = started",
+  "started >= date",
+  "started BETWEEN date AND date + 1",
+  "EXTRACT(day FROM started)",
+  // Intervals: on their own, not constant, hours on a date, units not taken, too many days.
+  "INTERVAL '1 day'",
+  "'1 day'::interval",
+  "date + INTERVAL '2 hours'",
+  "date::timestamp + INTERVAL '2 hours'",
+  "date - INTERVAL '1 minute'",
+  "date + INTERVAL '1 day 2 hours'",
+  "date + INTERVAL '1.5 days'",
+  "date + INTERVAL '1' DAY",
+  "date + (feeling || ' days')::interval",
+  "date + INTERVAL '400000000 weeks'",
+  "INTERVAL '1 day' - date",
+  "laps + INTERVAL '1 day'",
+  "started + INTERVAL '1 day'",
+  "saveslot_now() + INTERVAL '1 month'",
+  "now() - INTERVAL '1 year'",
+  "saveslot_today() + INTERVAL '3 hours'",
+  "CASE WHEN race THEN INTERVAL '1 day' END",
+  "date + INTERVAL '1 day' + INTERVAL '1 day' - INTERVAL '2 hours'",
   "lower(feeling)",
   "upper(feeling)",
   "initcap(feeling)",
@@ -340,6 +365,10 @@ export const TYPE_EXPR: readonly Case[] = [
   "date = 'tomorrow'",
   "date = '2026-13-01'",
   "date = '2026-1-1'",
+  "date >= '2026-12-01T00:00:00Z'",
+  "date = '2026-12-01 08:00'",
+  "started >= '2026-12-01 25:00'",
+  "started = '2026-02-30'",
   "pace::numeric(20, 13)",
   "NOT laps",
   "laps AND race",
@@ -480,6 +509,35 @@ export const TIME_CLAUSE: readonly Case[] = [
   ),
 ];
 
+/**
+ * A zoned date-time with no slot time zone of its own (a subquery's output, a USING column) compared
+ * with a date: not read in a zone (11 «时间»).
+ */
+export const ZONED_STMT: readonly Case[] = [
+  c(
+    "stmt",
+    `${SR}/type`,
+    "SELECT 1 FROM (SELECT started AS s FROM runs) t WHERE t.s >= '2026-12-01'",
+  ),
+  c(
+    "stmt",
+    `${SR}/function`,
+    "SELECT 1 FROM (SELECT started AS s FROM runs) t WHERE t.s >= DATE '2026-12-01'",
+  ),
+  c(
+    "stmt",
+    `${SR}/type`,
+    "SELECT 1 FROM runs a JOIN runs b USING (started) WHERE started = '2026-12-01'",
+  ),
+  c(
+    "stmt",
+    `${SR}/type`,
+    "WITH c AS (SELECT started FROM runs) SELECT 1 FROM c WHERE started < '2026-12-01 08:00'",
+  ),
+  c("stmt", `${SR}/type`, "SELECT valid_from FROM rooms WHERE valid_from >= '2026-12-01'"),
+  c("stmt", `${SR}/type`, "SELECT 1 WHERE saveslot_now() >= '2026-12-01'"),
+];
+
 /** Syntax errors. */
 export const SYNTAX: readonly Case[] = [
   "SELEC 1",
@@ -505,6 +563,7 @@ export const REFUSED: readonly Case[] = [
   ...NAME_STMT,
   ...SYSTEM_TIME,
   ...TIME_CLAUSE,
+  ...ZONED_STMT,
   ...SYNTAX,
 ];
 
