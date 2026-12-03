@@ -861,6 +861,7 @@ With them the deployer answers "which tenant, which caller, did what, did it suc
 | `record` | Always `"call"` |
 | `v` | The record format's version, now `1` |
 | `call` | The call's ID: `call_` and 32 hexadecimal characters, new for each call |
+| `request` | The ID of the request the call came in (the next section, "Service log"): the calls of one `/mcp` request share `request`, each with a `call` of its own |
 | `at` | When the call ended (UTC) |
 | `ms` | Milliseconds from passing authentication to the result being settled |
 | `tenant` | The tenant ID |
@@ -887,6 +888,34 @@ A record holds no credential, nothing of the request or response bodies, no slot
 - **A problem with records does not affect the call**: a record is made after the result is settled and does not change the answer. Records waiting to be written are bounded (by count); past the bound, or when the output reports an error, a new record is dropped and counted, and the call does not wait for it; at most once a minute a `call_record_failed` warning, with the number dropped in that minute, is written on the standard error. So the records are **an observation, not a ledger**: for an exact count, the tenant's own log is the authority.
 - **What kind of data this is**: a record holds no content, but a tenant is a user, so a series of records is one person's activity under a stable identifier. The deployer holds it and decides how long to keep it; it is outside the tenant's storage, privacy deletion does not reach it and exports do not include it (for deleting a whole tenant, see [`08-open-questions.md`](08-open-questions.md)).
 - **Versions**: adding a field does not change `v`, and collectors ignore fields they do not know; removing a field or changing a meaning or values raises `v` by 1. A field in a record that the table above does not list is a defect.
+
+### Service log (server mode)
+
+The service process's operational log for the deployer: request lines and call records (the previous section) on standard output, events on standard error. The deployer uses them to watch traffic, to match a request with the hosting platform's side, and to find out afterwards what happened; business facts are in the tenant's own log and are not copied here.
+
+- **One JSON object a line**, each with `at` (when the line was written, UTC) and `v` (the format version of its kind of line, now `1` for all), told apart by one field: a request line has `record` `"request"`, a call record `record` `"call"`, an event `event` (its name).
+- **Never in the log**: the user's content, tokens, tenants' and accounts' names, request and response bodies, the database's error text (only the SQLSTATE, as the control database's upgrade lines do). An event about one tenant may carry its ID; an internal table's name may appear (no caller chose it).
+- **Request ID**: each request has an ID, in the `X-Request-Id` header. When the request carries that header, comes from a trusted proxy (`SAVESLOT_TRUSTED_PROXIES`, the same as for the client address), and its value is 1 to 128 of `[A-Za-z0-9._:-]`, that is the ID; otherwise (or when it has none) one is made: `req_` and 32 hex digits. Every answer carries the header back, `/health` and `/ready` included. It is for the log only: in the request line's `request` and the call record's `request` (the call ID `call` stays; one `/mcp` request may hold several calls, and the two are not mixed); it is not used for idempotency, as any key, or in an error body.
+- **The request line**: one a request, written after the answer.
+
+  | Field | Meaning |
+  |---|---|
+  | `record` | Always `"request"` |
+  | `request` | The request ID |
+  | `method`, `route`, `status`, `ms` | The method, the route name, the status code, the milliseconds from receiving to answering |
+  | `tool` | A tool call on `/mcp`: the tool's name |
+
+- **Events**: a fixed list, their names and fields given here; an event outside it is a defect. These were added for operators:
+
+  | `event` | When | Fields |
+  |---|---|---|
+  | `tenant_pool_wait` | A use waited for a place among the open tenants and got one | `ms` (how long it waited), `open`, `limit` |
+  | `tenant_pool_busy` | A use did not get a place, answered `unavailable` (`busy`) | `ms`, `open`, `limit` |
+  | `tenant_open_failed` | Opening a tenant failed (that use answered an error) | `tenant`, `reason` (the store's error code), `sql_state` (when there is one) |
+  | `shutdown_step` | Each step of going down done ([`06-cli.md`](06-cli.md) §4.1 `server start`) | `step` (`drain`, `in_flight`, `close`), `ms`, `left` (the requests still open when the step ended) |
+
+  Besides these, the warnings this document names elsewhere (the control database's upgrade, the configuration fingerprint, connections, a tenant reopened or closed, `internal`, call records dropped, and so on) are events of this list, their names as they were and their fields as written there; the explanatory text written straight to standard error before (a tenant pool's close that failed, a staging database left, and so on) becomes events too.
+- **Versions**: as for call records: adding a field leaves `v` as it is, and a collector ignores fields it does not know; removing a field, or changing its meaning or values, adds 1 to `v`.
 
 ## 10. Trust boundaries
 
