@@ -4,7 +4,7 @@
 // named in `withheld`.
 
 import { SOURCE_KINDS } from "@fluxvita/saveslot-contract";
-import type { Operation, Principal, Scope } from "@fluxvita/saveslot-service";
+import type { ClientProfile, Operation, Principal, Scope } from "@fluxvita/saveslot-service";
 import type { JSONObject } from "@modelcontextprotocol/server";
 import type { ToolName } from "./names.ts";
 import {
@@ -627,6 +627,7 @@ function withFields(
   schema: JsonSchema,
   fields: Readonly<Record<string, Text>> | undefined,
   listed: ReadonlySet<ToolName>,
+  profile: ClientProfile,
 ): JsonSchema {
   if (fields === undefined) return schema;
   const items = schema["items"] as JsonSchema;
@@ -636,25 +637,32 @@ function withFields(
     throw new Error(`the fields described are not the items' fields: ${names.join(", ")}`);
   const described: Record<string, JsonSchema> = {};
   for (const n of names)
-    described[n] = { ...props[n], description: compose(fields[n] as Text, listed) };
+    described[n] = { ...props[n], description: compose(fields[n] as Text, listed, { profile }) };
   return { ...schema, items: { ...items, properties: described } };
 }
 
-/** A tool as `tools/list` gives it to a credential whose tools are `listed`. */
-export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
+/**
+ * A tool as `tools/list` gives it to a credential whose tools are `listed`, its texts those of the
+ * client profile (05-surfaces §15 «客户端配置»; the default when not given).
+ */
+export function describe(
+  tool: Tool,
+  listed: ReadonlySet<ToolName>,
+  profile: ClientProfile = "default",
+) {
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
   for (const [name, p] of Object.entries(tool.params)) {
     properties[name] = {
-      ...withFields(p.schema, p.fields, listed),
-      description: compose(p.text, listed),
+      ...withFields(p.schema, p.fields, listed, profile),
+      description: compose(p.text, listed, { profile }),
     };
     if (p.required) required.push(name);
   }
   return {
     name: tool.name,
     title: tool.title,
-    description: compose(tool.description, listed),
+    description: compose(tool.description, listed, { profile }),
     inputSchema: {
       type: "object" as const,
       properties,

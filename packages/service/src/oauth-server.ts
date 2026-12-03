@@ -42,6 +42,7 @@ import {
   type OAuthClient,
 } from "./oauth-client.ts";
 import { type ClientFetchLimits, PROCESS_CLIENT_FETCHES } from "./oauth-client-limits.ts";
+import { type ClientProfiles, profileOf } from "./oauth-profiles.ts";
 import { DCR_PREFIX, dynamicClient, type RegistrationKeys } from "./oauth-registration.ts";
 import type { Grant, OAuthStore, RefreshEntry } from "./oauth-store.ts";
 import { issueServerConnection, revokeServerConnection } from "./server-connections.ts";
@@ -92,6 +93,11 @@ export interface OAuthDeps {
    * off, and then a dynamically registered client ID is never taken.
    */
   readonly registration?: RegistrationKeys;
+  /**
+   * The client profiles (`SAVESLOT_CLIENT_PROFILES`; 05-surfaces §15 «客户端配置»): a code takes its
+   * client's, and its grant keeps it. Absent: every client has the default profile.
+   */
+  readonly profiles?: ClientProfiles;
 }
 
 export const after = (now: string, seconds: number) =>
@@ -214,7 +220,7 @@ export function consentScopes(
 
 /** Issues a code for a consent the page has checked; gives the code, shown this once. */
 export async function issueCode(
-  deps: Pick<OAuthDeps, "store">,
+  deps: Pick<OAuthDeps, "store" | "profiles">,
   o: {
     readonly client: OAuthClient;
     readonly redirectUri: string;
@@ -234,6 +240,9 @@ export async function issueCode(
   },
 ): Promise<string> {
   const code = randomBytes(32).toString("base64url");
+  // The client's profile now, by what the page vouched for: kept by the grant whatever the setting
+  // says later (05-surfaces §15 «客户端配置»).
+  const profile = profileOf(deps.profiles, o.client);
   await deps.store.putCode(tokenHash(code), {
     clientId: o.client.id,
     redirectUri: o.redirectUri,
@@ -246,6 +255,7 @@ export async function issueCode(
     ...(o.requestedScopes === undefined ? {} : { requestedScopes: o.requestedScopes }),
     scopes: o.scopes,
     ...(o.name === undefined ? {} : { name: o.name }),
+    ...(profile === "default" ? {} : { profile }),
     expiresAt: after(o.now, CODE_SECONDS),
   });
   return code;
