@@ -1018,6 +1018,8 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
    * (type, dimension, unit, precision): every rule reading them is compiled again (07 «依赖方»).
    */
   const reread = new Set<string>();
+  /** For each table in `reread`, the key of the draft whose change first made it so. */
+  const rereadAt = new Map<string, string>();
   /**
    * A field a derived rule reads, changed in what the rule computes from it. On a table never
    * written, the rules reading the table are compiled again, their versions one more, and their
@@ -1029,6 +1031,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     if (!readByRule(table, field)) return undefined;
     if (input.neverWritten(table as TableId)) {
       reread.add(table);
+      if (!rereadAt.has(table)) rereadAt.set(table, param);
       return undefined;
     }
     return fail({ code: "not_in_this_version", reason: "not_implemented", what, param });
@@ -1792,7 +1795,29 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       ...compiledFresh,
     ];
     const rules = toCompile.map((t) => compileRule(t, merged, bases));
-    const stop = ruleError(rules);
+    const found = ruleError(rules);
+    // A rule the draft does not list, compiled again because a field it reads changed (07 «依赖方»):
+    // what is wrong with it is reported at the key of the draft whose change brought it about, the
+    // rule having no place in the draft (the caller lists it in the same draft to change it too).
+    const atDraft = (path: string): string => {
+      if (!path.startsWith(`${UNLISTED}/`)) return path;
+      const d = dependents.find((x) => path === x.path || path.startsWith(`${x.path}/`));
+      const id = d === undefined ? undefined : tableIds.get(d);
+      const reads = current.tables.find((x) => x.id === id);
+      const read =
+        reads?.kind === "derived"
+          ? reads.rule.depends_on.map((x) => rereadAt.get(x.table)).find((x) => x !== undefined)
+          : undefined;
+      return read ?? path;
+    };
+    const stop =
+      found === undefined
+        ? undefined
+        : found.code === "validation_failed"
+          ? { ...found, details: found.details.map((x) => ({ ...x, path: atDraft(x.path) })) }
+          : "param" in found && typeof found.param === "string"
+            ? { ...found, param: atDraft(found.param) }
+            : found;
     if (stop !== undefined) return fail(stop as ChangeError);
     let numbered = 0;
     for (const [k, t] of toCompile.entries()) {
