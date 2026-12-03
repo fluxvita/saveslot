@@ -554,7 +554,7 @@ $ saveslot snippet claude-code --lang zh-CN    # 英文是默认，这里按 --l
 
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
-| `saveslot slot list` | `catalog`（`level: list`） | — | slot → 表名、一句话说明、派生表标"只读" | P1 |
+| `saveslot slot list` | `catalog`（`level: list`） | — | slot（有说明时接着写它的说明）→ 表名、一句话说明、派生表标"只读" | P1 |
 | `saveslot slot show <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、规则原文、数据概况（同 MCP `saveslot_catalog` 的文本） | P1 |
 | `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`） | P1 |
 | `saveslot schema templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |

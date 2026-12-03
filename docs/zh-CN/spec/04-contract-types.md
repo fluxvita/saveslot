@@ -444,6 +444,7 @@ interface CatalogList extends CommonResult, PageResult {
   level: "list";
   slots: Array<{
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
+    description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
@@ -532,6 +533,7 @@ interface MigrationStatus {
   "level": "list", "total": 3,
   "slots": [{
     "slot": "ledger", "slot_id": "sl_4KTZ…", "sv": 2, "timezone": "Asia/Shanghai",
+    "description": "家里的日常支出与预算；不记投资",
     "tables": [
       { "table": "expenses", "kind": "base", "description": "每笔支出一行" },
       { "table": "budgets", "kind": "base", "description": "各类别的月度预算" },
@@ -1699,7 +1701,7 @@ type SchemaChangeCode =
   | "declare_extends"               // 声明符合某份官方 schema（类别 metadata）  @later
   // 派生表
   | "change_rule"
-  // 表、字段、派生字段的说明与别名
+  // 说明（slot、表、字段、派生字段）与别名（表、字段、派生字段）
   | "change_description" | "change_aliases"
   // @later：草稿里出现时整份报 not_in_this_version，不会出现在第一版的结果里
   | "reextract";
@@ -1731,7 +1733,7 @@ interface SchemaImpact {
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`、`rename_field` | `metadata` | `rename_unused`（最近 30 天没有提交者以外的连接实例用过它时） |
-| `change_description`、`change_aliases` | `metadata` | `description` |
+| `change_description`（slot、表、字段的说明）、`change_aliases` | `metadata` | `description` |
 | `change_duplicate_keys` | `metadata` | `duplicate_keys` |
 | `change_together` | `metadata` | — |
 | `change_time_field` | `metadata` | 从未被写入的表上：`restructure_unused`；否则 — |
