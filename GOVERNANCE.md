@@ -23,7 +23,8 @@ what, and how someone takes part in deciding.
   approves it; when maintainers disagree, the lead maintainer decides and the record says so.
 - **Product direction and releases** (what a version contains, when it ships) are decided by the
   maintainers; the scope of a version is written in `07-scope-v1.md` of the
-  specification (`docs/spec/` and `docs/zh-CN/spec/`).
+  specification (`docs/spec/` and `docs/zh-CN/spec/`). What a version contains is its milestone on
+  GitHub, set as `CONTRIBUTING.md` says.
 
 ## Becoming a maintainer
 

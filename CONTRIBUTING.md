@@ -14,6 +14,10 @@ The full contributor guide is [`docs/guide/12-contributing.md`](docs/guide/12-co
 6. To be merged, every check CI runs on the pull request must pass (the title, sign-off, secrets and forbidden terms, and `pnpm check`), every review thread must be resolved, and a maintainer other than the author must approve it.
 7. A maintainer merges it with squash; the commit on `main` carries the pull request's title and its number. Do not merge your own pull request, and do not push to `main` or to a release branch: both are refused.
 
+## What goes into a release
+
+Each version has a GitHub milestone. What is on it is what that version promises; its description says what it brings, what it leaves out, and the target date. Only the lead maintainer, or a maintainer they name for that version, puts an issue on a milestone or takes it off, and says why on the issue. To propose an issue for a version, say so on the issue, with why it has to be in that version rather than the next; do not set the milestone yourself. A pull request may take the milestone of the issue it closes.
+
 ## Conventions
 
 - **Language.** Commit messages, code comments, identifiers, log and error messages are written in English. The specification and the guide have two editions, aligned in meaning: Chinese under `docs/zh-CN/`, English at the same path under `docs/` ([`docs/README.md`](docs/README.md) lists them); `docs/zh-CN/process/` and `docs/zh-CN/research/` are in Chinese only, and no English edition is scheduled. Change both editions in the same pull request; a difference between them is a defect, to be reported as an issue. Each file carries near its top a line that links the other edition, `English · [简体中文](<path>)` in the English file and `[English](<path>) · 简体中文` in the Chinese one; `pnpm docs:translations` checks it. When one edition changes and the other cannot follow in the same pull request, add a line under the other's switch: `The Chinese edition has changed since: …` in an English file, `英文版此后有改动：…` in a Chinese one. In an English document, link the English edition of a page that has one; the same check fails on a link to its Chinese edition.
