@@ -6,7 +6,7 @@
 > **本文写规则与说明；参数、结果、错误的结构与全部枚举在 [`04-contract-types.md`](04-contract-types.md)，字段名与取值以它为准。**
 > 两份文档写的都是完整设计。第一版不实现的部分在类型文件里标 `@later`，清单见它的 0.2 节；范围以 [`07-scope-v1.md`](07-scope-v1.md) 为准。待定项统一记在 [`08-open-questions.md`](08-open-questions.md)。
 >
-> **"第一版"与 0.2.0**：本文的"第一版"指第一版的设计范围；0.2.0 是目前对外发布的版本，只提供第一版的一部分。0.2.0 尚未提供：隐私删除（`deletion_preview`、`delete`、撤回删除，以及只因它们而有的字段、标记、事项类型与错误）；需要重建物理表的迁移（在写入过的表上加字段、删字段、收紧约束、改精度、换单位）；`log.reconcile`；修改 slot 策略（`policy.set`）。字段上的 `migrate` 与表达式形式的 `backfill` 在第一版之后。尚未提供的操作与参数报 `not_in_this_version`。0.2.0 提供什么见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；本文与类型文件里讲这些的各节写的是设计。
+> **"第一版"与这一版**：本文的"第一版"指第一版的设计范围；这一版只提供其中一部分。这一版尚未提供：隐私删除里的撤回删除（`resolve` 的 `deletion` · `cancel`）、到期物理删除，以及只因它们而有的字段与状态<!-- #388 依赖 #329 B、C -->；MCP 的 `saveslot_delete` 与 CLI 的 `saveslot delete`（删除的预览与确认经 HTTP 提供）<!-- #388 依赖 #461、#463 -->；`log.reconcile`；`change_timezone` 与 `change_time_field`。字段上的 `migrate` 与表达式形式的 `backfill` 在第一版之后。尚未提供的操作与参数报 `not_in_this_version`。这一版提供什么见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；本文与类型文件里讲这些的各节写的是设计。
 
 ## 本文是什么
 
@@ -37,7 +37,7 @@
 
 ¹ `policy.get` 例外：任何有 `saveslot.read` 的凭证都可以调用；`channels.*` 也例外：有 `saveslot.read`、范围为全部 slot 的凭证可以调用。
 
-"第一版"一列写的是第一版的设计范围。0.2.0 尚未提供其中的 `deletion_preview` 与 `delete`，以及管理类里的对拍 `log.reconcile`，这几项报 `not_in_this_version`；0.2.0 也还没有 `policy.set`（开头一段）。
+"第一版"一列写的是第一版的设计范围。这一版尚未提供其中管理类里的对拍 `log.reconcile`，它报 `not_in_this_version`；`deletion_preview` 与 `delete` 经 HTTP 提供，MCP 还没有 `saveslot_delete`（开头一段）<!-- #388 依赖 #461、#463 -->。
 
 ## 读与写怎么配合
 
@@ -535,7 +535,7 @@
 
 ### `deletion_preview`
 
-0.2.0 尚未提供：`deletion_preview`（含 `dc_` 句柄）报 `not_in_this_version`；0.4.0 起提供，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
+这一版经 HTTP 提供 `deletion_preview`（含 `dc_` 句柄），MCP 与 CLI 尚未提供<!-- #388 依赖 #461、#463 -->；预览 `rows[]` 的分页、`dangling_refs` 与 `orphaned_sources` 尚未提供；这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
 
 **不删任何东西。** 两种调用：给 `{kind, sources}` 出预览；或只给 `{confirm}`，按已有的 `dc_` 绑定的目标重新给出预览（返回的仍是同一个 `dc_`，有效期不变）。
 
@@ -582,12 +582,12 @@
 
 ### `schema_draft`
 
-0.2.0 尚未提供：需要重建物理表的迁移（在写入过的表上加字段、删字段、收紧约束、改精度、换单位）报 `not_in_this_version`，迁移的进度（`migration`、`migration_progress`）也随之只在设计里；本节这些部分是设计（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节），0.2.0 的现状见「不收的改动（第一版与 0.2.0）」。
+这一版尚未提供的结构改动见「不收的改动」与 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
 
 #### 返回与结果
 
 - 参数是 schema 文档（data-model「schema 文档格式」）；新建 slot 时 `base_version: null`。新提交的草稿取代该 slot 尚未确认的旧草稿（旧草稿的 `schema_change` 事项标已被取代，原因 `draft_replaced`）。
-- **一次调用同时返回编译结果与影响预览**：回填了 ID 与推断结果的文档、逐项改动（改动码 `change`、类别、对旧版写入是否兼容、是否破坏性、是否可自动生效）、影响（受影响行数、派生值变化、按旧名字使用它的调用方、`migrate` / `backfill` 的试跑结果）。**0.2.0 不计算使用方，一律按在用处理（进待确认）**：改已有 slot 的回执不给 `consumers`（给空列表就成了"没有使用方"的结论），"没人在用"也一律按在用处理。所以改名（`rename_unused`）一律要确认，`restructure_unused` 这一类也不会自动生效，这些改动都进待确认。
+- **一次调用同时返回编译结果与影响预览**：回填了 ID 与推断结果的文档、逐项改动（改动码 `change`、类别、对旧版写入是否兼容、是否破坏性、是否可自动生效）、影响（受影响行数、派生值变化、按旧名字使用它的调用方、`migrate` / `backfill` 的试跑结果）。**这一版不计算使用方，一律按在用处理（进待确认）**：改已有 slot 的回执不给 `consumers`（给空列表就成了"没有使用方"的结论），"没人在用"也一律按在用处理。所以改名（`rename_unused`）一律要确认，`restructure_unused` 这一类也不会自动生效，这些改动都进待确认。
 - **派生值变化（`impact.derived_changed`）只在这次调用的回执里给**：草稿新增派生表、或改了派生规则（规则版本变了）的，逐张给出这张表在切换时填进多少行。编译时本来就要在当前数据上试跑新加的、改了的规则（求值出错报 `validation_failed`，data-model「派生表」），行数就取这次试跑：当场生效的，就是切换时填进的行数；进待确认的，是提交那一刻的数，确认时按确认那一刻的数据重新填，行数可能不同。之后读这个 `schema_change` 事项的详情不重算，详情里的 `derived_changed` 是空列表，不表示没有派生值变化；要看行数，看提交时的回执。没有这类派生表的草稿给空列表。
 - 草稿与当前版本相比没有任何改动，报 `invalid_argument`（`no_change`，`param` 为 `document`），不产生任何事件、不占版本号。只相对于当前版本判：与待确认的那份内容完全相同的草稿（不在幂等窗口内，或换了 `task`）照常取代它、拿新的版本号。
 - 改已有 slot 时的报错次序：slot 找不到或不在范围 → `base_version` 的写法 → 草稿过时（`draft_outdated`，`base_version`）→ 迁移进行中（`draft_outdated`，`migrating`，带 `current_sv` 与 `migration`）→ 其余。
@@ -606,9 +606,9 @@
   - 依赖这张表的派生规则在同一次编译里按新定义重新编译；规则的输出没变的不另列改动。
   - 经 `restructure_unused` 生效的任何改动之后，带旧 `sv` 写这张表的写入一律被拒：`schema_incompatible`，`changed_fields` 给一项 `{field: "*", change: <改动码>}`，`"*"` 表示整张表。表被删（`drop_table`）之后，带删除之前的 `sv` 写它同样如此，`change` 是 `drop_table`。
   - 草稿等确认期间这张表被写入了：草稿里凡按"从未被写入"编译的改动都不再成立，确认时一律报 `draft_outdated`（`table_written`，见 `resolve`）。
-#### 不收的改动（第一版与 0.2.0）
+#### 不收的改动
 
-- **0.2.0 尚未提供的改动**：需要重建物理表的迁移。在写入过的表上加字段、删字段、收紧约束、改精度、同量纲换单位这类改动，草稿可以提交、可以预览；0.2.0 里会自动生效的草稿在提交时就报 `not_in_this_version`（`reason` 是 `table_written`），要确认的草稿在确认时报 `not_in_this_version`，草稿留着。表从未被写入时这些改动照常生效（新表是空的，不需要迁移）。`migrate` 与表达式形式的 `backfill` 见下面最后一条。
+- **尚未提供的改动：改时区与改时间字段**。`change_timezone` 与 `change_time_field`，草稿里出现时整份报 `not_in_this_version`（`reason` 是 `not_implemented`），`param` 指到那个键（`timezone`、`tables/<i>/time/field`），不产生任何事件，表从未被写入时也是如此；上面"从未被写入的表"一条里讲到 `change_time_field` 的部分是设计。
 - **尚未提供的改动：要在迁移构建之后才能试跑的派生规则**。在写入过的表上改被派生规则读的字段的单位或精度（依赖方规则要重编），草稿里出现时整份报 `not_in_this_version`（`reason` 是 `not_implemented`），`param` 指到那个键，不产生任何事件：依赖方规则要按换算后的值重新编译、试跑，这些值要到迁移构建时才有；表从未被写入时照常收，依赖方规则在同一次编译里重新编译，规则版本加 1，切换里按新规则重填（data-model「依赖方」）。把被派生规则读的基础表改成派生表，同样报 `not_in_this_version`（`not_implemented`），`param` 指到那个键：派生规则只读基础表；新加的派生表（含从未被写入的基础表改成的）读到同一份草稿在写入过的表上新增的，或改了类型、单位、精度的字段，也报 `not_in_this_version`（`not_implemented`），`param` 指到那张表的规则（`tables/<i>/rule/sql`）：这些字段的值要到迁移构建时才有，提交时没法试跑，先提交加字段的草稿、再提交加派生表的。在已有的 slot 上新增派生表、改已有派生表的规则或字段（含改分组键、缓存与读时计算互换；`change_rule`，要确认）、改派生表的说明与别名、把从未被写入的基础表改成派生表照常收：这些派生表在切换的事务里按规则填（data-model「schema 切换时怎么填」）。草稿里原样列出、没有改动的派生表照常收。新建 slot 时的派生表不受影响。
 - **第一版不支持的键或改动**：`reextract`、`extends`、`compatibility`、`derived` 改 `base`；在写入过的表上改时间类型、增删改 `entity_key`、改 `granularity`、`base` 改 `derived`、`ref` 互转与改目标、换一组来源键（`change_external_key`）、改来源键字段的类型或收紧它的约束、改 `entity_key` 键字段的单位、精度或收紧它的约束。写入过的表上仍可以加来源键（键字段须是同一份草稿新增的字段）或去掉它，都要确认。草稿里出现时整份报 `not_in_this_version`，`param` 指到那个键，不产生任何事件；因为表已被写入而不支持的，`reason` 是 `table_written`。
 - **第一版建 slot 时不收的派生规则**：用到 `saveslot_date` 的、分组键是 `decimal` / `quantity` 且小数位上界可能超出推断精度的（算法见 [`03-data-model/11-restricted-sql.md`](03-data-model/11-restricted-sql.md)「小数分组键」）。都报 `not_in_this_version`，`param` 指到那张派生表的规则（`tables/<i>/rule`），不产生任何事件。派生规则读读时计算的派生表，第一版同样报 `not_in_this_version`，`param` 是 `tables/<i>/rule/sql`。
@@ -648,7 +648,7 @@
 
 ### `delete`
 
-0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`。0.4.0 起提供 `delete` 与撤回删除，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
+这一版对 `delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
 
 - 参数只有 `confirm`（`deletion_preview` 返回的 `dc_`）。只执行，不预览。
 - **判定顺序**：调用方当前看不全这个 `dc_` 绑定的 slot（第 12 节，含签发 `dc_` 之后范围被收窄）→ 与本服务没签发过的 `dc_` 同样回答，`invalid_argument`（`malformed`），排在一切之前，已执行过的也不重放，回答不透露它绑定了什么；这个 `dc_` 已经执行过 → 返回原结果，`replayed: true`；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
@@ -841,13 +841,13 @@
 | `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；服务器模式下租户属主的账户已停用（`account_disabled`） |
 | `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
 | `rate_limited` | 限流或配额（`quota`）；同一租户已有一次对拍或导入在跑（`busy`；服务器模式下包括在另一个进程里跑的导入） |
-| `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、0.4.0 之前签发的不带范围的位置） |
-| `not_in_this_version` | 调用了第一版不实现、或 0.2.0 尚未提供的参数、取值或操作。`reason` 说明是哪一种，附是哪个；schema 草稿里只对从未被写入的表放开的改动用在写入过的表上时，`reason` 是 `table_written` |
+| `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、不带范围的位置） |
+| `not_in_this_version` | 调用了第一版不实现、或这一版尚未提供的参数、取值或操作。`reason` 说明是哪一种，附是哪个；schema 草稿里只对从未被写入的表放开的改动用在写入过的表上时，`reason` 是 `table_written` |
 | `unavailable` | 暂时不能处理：租户被占用或此刻打不开——写入排队、加锁超时、它的存储还没释放；或服务器模式下这次使用撞上租户的连接已断开、确定没有提交，或一次读的读取记录没能在应答之前写进去、这次读不交出内容（`busy`）；租户正在走恢复流程（`restoring`）；租户正在导入（`importing`；服务器模式下，导入可能在另一个进程里，这次使用在租户目录里读到它的占有标记，也可能是写入撞上导入换入期间的封存标记；导入的进程中途退出时，发现它的请求收尾之后照常处理，同时发现的另一个请求回这个原因）；对拍进入比较阶段而排队超时（`reconciling`）；服务刚启动还在补跑到期任务（`starting`）；服务正在停止，不再接新的请求（`stopping`）；服务器模式下处理这次请求的进程比租户存储的格式旧、正在被换下（`outdated`：滚动更新时别的版本已把这个租户升级；照 `retry_after` 重试，换一个进程多半就好，[`05-surfaces.md`](05-surfaces.md) 第 14 节；隔一段时间，例如一分钟，仍是它，说明部署里还留着旧版本，或者服务被回滚到了比数据旧的版本，这不是调用方能修的，交给运维）；外部只读表的提供方：这个部署没有配置它（`linked_not_configured`，不可重试）、暂时取不到或超时（`linked_unreachable`）、它的接口版本不支持这次调用（`linked_unsupported`，不可重试），见 [`02-architecture.md`](02-architecture.md)「外部只读表的提供方」。可重试时附 `retry_after` |
 | `internal` | 服务端内部错误。附 `incident`（供排查的编号，不含用户内容） |
 | `import_rejected` | 导入的文件不合格：格式不认识（`unsupported_format`）、不是从头开始（`not_from_start`）、续传的几段顺序不对（`segment_order`）、事件头链断裂（`chain_broken`）、内容校验和不符（`checksum_mismatch`）、条数或末尾对不上、清单与内容对不上（`incomplete`，如清单里的恢复次数不是导入的日志自己的）、重放失败（`replay_failed`）。只给位置（`seq`、`path`），不回显内容。格式不认识时 `kind` 说是哪一种：`newer_version` 是导出格式、清单的事件格式版本、某个事件的 `v` 或事件里记的版本串比这个版本新，或者事件类型不认识而 `v` 高于这个版本认识的最高事件格式版本（文件是更新的 saveslot 导出的，升级后再导入；事件格式 §1.6、§1.7），`unrecognized` 是其余，包括清单的事件格式版本低于文件里某条事件所属的版本（事件格式 §8）。重放失败、而且是这一版有意不接的形状时，`kind` 同样说是哪一种：`pending_deletion_placeholder` 是文件里有宽限期内的删除、按默认方式导出成了占位，这一版导入不了它（[`07-scope-v1.md`](07-scope-v1.md)「0.4.0 起提供的隐私删除」），等这项删除执行之后重新导出，或导出时带上待删除的内容（`include_pending_deletion`，CLI 的 `--include-pending-deletion`） |
 
-- **第一版不实现的东西与 0.2.0 尚未提供的东西一律报 `not_in_this_version`，不静默忽略**：生成的 schema 里不出现这些参数与取值，但服务端认得完整设计里的名字，收到时给出这个明确的错误，而不是笼统的 `invalid_argument`。
+- **第一版不实现的东西与这一版尚未提供的东西一律报 `not_in_this_version`，不静默忽略**：生成的 schema 里不出现这些参数与取值，但服务端认得完整设计里的名字，收到时给出这个明确的错误，而不是笼统的 `invalid_argument`。
 - `item_closed` 与 `preview_outdated` 在第 11 节：由内核判断。签名本身过期才是这里的 `handle_expired`。
 
 ## 17. 管理类操作
@@ -865,7 +865,7 @@
 | `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」） |
 | `log.verify` | 校验日志：事件总数、事件头链完整与否（或自哪一条起断裂）、内容校验和不符的位置、索引列与事件头不符的位置（不算断裂）、已按删除移除的数量、恢复留下的序号空档（不算断裂） |
 | `log.end` | 日志末端：最新一条事件的 `seq` 与记录时刻（日志为空时为 null）。只读、不带参数；`saveslot status` 用它对照本机时钟 |
-| `log.reconcile` | 0.2.0 尚未提供：`log.reconcile` 报 `not_in_this_version`；本行是设计（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。对拍：把日志从空存储重放到一份临时存储，与线上的逻辑表逐表比较（范围见 architecture §11）。同步返回，日志大时耗时长；只有最后的比较阶段让该租户的写入排队，PostgreSQL 上它在一个读快照里完成，不必让写入排队（architecture §7）。同一租户同时只跑一个，再次调用报 `rate_limited`（`busy`）。结果只给表 / 行 / 字段的 ID，不回显值。**它查不出 `delete` 自己算错的结果**（architecture §11「记录与重算一致」） |
+| `log.reconcile` | 这一版尚未提供（内核里有实现，还没有接入接口）：`log.reconcile` 报 `not_in_this_version`；本行是设计（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。对拍：把日志从空存储重放到一份临时存储，与线上的逻辑表逐表比较（范围见 architecture §11）。同步返回，日志大时耗时长；只有最后的比较阶段让该租户的写入排队，PostgreSQL 上它在一个读快照里完成，不必让写入排队（architecture §7）。同一租户同时只跑一个，再次调用报 `rate_limited`（`busy`）。结果只给表 / 行 / 字段的 ID，不回显值。**它查不出 `delete` 自己算错的结果**（architecture §11「记录与重算一致」） |
 | `export` | 导出全部日志事件，NDJSON：第一行是清单，之后每行一条事件，形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准，可在任何后端经 `apply` 重放。宽限期内待删除的内容默认换成占位，`include_pending_deletion: true` 才包含；`after_seq` 从某个位置之后续传（清单里记为 `after`）。读取记录不在导出里 |
 | `import` | 导入到空租户：把一份导出装进一个空租户（日志里只有创世事件，锚点里没有删除登记、恢复记录与进行中的恢复或导入）。逐事件原样追加并交给 `apply` 重放，追加一条 `tenant.imported`，恢复次数加 1；导入前登记的、仍有效的主体一律停用（已吊销的保持吊销，第 12 节），凭证由用户在目标处重新签发。整体要么完成、要么目标租户保持为空；期间这个租户的其他请求报 `unavailable`（`importing`）。导出里待删除内容的占位在导入时立即补墓碑，那些删除在目标处不可撤回。读取记录、控制面的内容（凭证、授权、签名密钥、源头的删除登记）、外部文件带不过来，结果如实列出。错误：`invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`）、`too_large`（`import_line`：文件的一行超过上限，09 §8）。合并导入、迁移流程不在第一版 |
 
