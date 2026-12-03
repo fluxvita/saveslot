@@ -110,6 +110,14 @@ async function replay(store: TenantStore, events: readonly ExportedEvent[]): Pro
   } catch (err) {
     // Neither apply's message nor the storage's goes out: they may quote the file's content.
     if (err instanceof ApplyError) {
+      // A version string this kernel does not know (09 §1.6) is a file a newer saveslot wrote, as
+      // a newer format version is; any other stop is the replay failing.
+      if (err.reason === "unknown_version") {
+        throw new ImportRejected("unsupported_format", "an event of a newer version", {
+          seq: err.seq,
+          kind: "newer_version",
+        });
+      }
       throw new ImportRejected("replay_failed", "apply stopped at this event", { seq: err.seq });
     }
     if (err instanceof ImportRejected) throw err;

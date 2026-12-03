@@ -34,8 +34,13 @@ import { matchPath, VOCABULARY, type VocabularyEntry } from "./vocabulary.ts";
 
 export type ParseResult =
   | { readonly ok: true; readonly type: EventType }
-  /** Not a valid v1 event: the reasons, by position (`header.<field>` or a block path). */
-  | { readonly ok: false; readonly kind: "invalid"; readonly issues: readonly string[] };
+  /** Not a valid event: the reasons, by position (`header.<field>` or a block path). */
+  | { readonly ok: false; readonly kind: "invalid"; readonly issues: readonly string[] }
+  /**
+   * An event of a known type at a format version newer than this one knows (§1.6): written by a
+   * newer kernel. Nothing else of it is checked, since that version's shapes are not known here.
+   */
+  | { readonly ok: false; readonly kind: "unknown_version"; readonly issues: readonly string[] };
 /** Valid as far as checked, but a block's shape has no checker yet. */
 
 // --- block shapes (§5.1–§5.3) ------------------------------------------------------------------
@@ -173,8 +178,30 @@ export const CHECKED_SHAPES: readonly string[] = Object.keys(SHAPES);
  * input (an import) must not echo them.
  */
 export function isEventHeader(h: unknown): boolean {
+  return headerCheck(h) === "ok";
+}
+
+/**
+ * Like {@link isEventHeader}, telling apart a header of a known type at a format version newer than
+ * this one knows (§1.6, `unknown_version`) from one not of the format in another way (`invalid`).
+ */
+export function headerCheck(h: unknown): "ok" | "unknown_version" | "invalid" {
+  if (newerVersion(h as Json)) return "unknown_version";
   const issues: string[] = [];
-  return parseHeader(h as Json, issues) !== undefined && issues.length === 0;
+  return parseHeader(h as Json, issues) !== undefined && issues.length === 0 ? "ok" : "invalid";
+}
+
+/**
+ * Whether `h` is the header of a known event type at a format version above every one this format
+ * lists for the type (§1.6, FORMAT_VERSIONS): an event a newer kernel wrote. A `v` that is no
+ * integer, or below the type's first version, is a malformed header, not a newer one.
+ */
+function newerVersion(h: Json): boolean {
+  if (!isObject(h)) return false;
+  const t = h["type"];
+  if (!(EVENT_TYPES as readonly Json[]).includes(t)) return false;
+  const v = h["v"];
+  return isEventInteger(v) && (v as number) > Math.max(...FORMAT_VERSIONS[t as EventType]);
 }
 
 function parseHeader(h: Json, issues: Issues): EventType | undefined {
@@ -279,6 +306,9 @@ export function parseEvent(
   blocks: Readonly<Record<string, Json>>,
   removed: Iterable<string> = [],
 ): ParseResult {
+  if (newerVersion(header)) {
+    return { ok: false, kind: "unknown_version", issues: ["header.v: newer than this format"] };
+  }
   const issues: Issues = [];
   const type = parseHeader(header, issues);
   if (type === undefined) return { ok: false, kind: "invalid", issues };

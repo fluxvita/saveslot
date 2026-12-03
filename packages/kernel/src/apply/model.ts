@@ -27,11 +27,11 @@ export interface Backfill {
 }
 
 export type ApplyErrorReason =
-  /** Not a valid v1 event (§1.6). */
+  /** Not a valid event at a format version the kernel knows (§1.6). */
   | "invalid"
   /** A block shape the parser cannot check yet. */
   | "unsupported"
-  /** A version string the kernel does not know (§1.6). */
+  /** A format version newer than the kernel knows, or a version string it does not know (§1.6). */
   | "unknown_version"
   /** A type, or a form of one, apply does not implement yet. */
   | "not_implemented"

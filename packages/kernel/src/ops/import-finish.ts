@@ -270,6 +270,8 @@ export type ImportContractError =
       readonly reason: ImportRejected["reason"];
       readonly seq?: Seq;
       readonly path?: string;
+      /** With `unsupported_format` only. */
+      readonly kind?: NonNullable<ImportRejected["kind"]>;
     }
   | { readonly code: "too_large"; readonly reason: "import_line"; readonly limit_bytes: number }
   | { readonly code: "unavailable"; readonly reason: "importing" }
@@ -290,6 +292,7 @@ export function importContractError(e: unknown): ImportContractError | undefined
       reason: e.reason,
       ...(e.seq !== undefined ? { seq: e.seq } : {}),
       ...(e.path !== undefined ? { path: e.path } : {}),
+      ...(e.kind !== undefined ? { kind: e.kind } : {}),
     };
   }
   if (e instanceof ImportLineTooLarge) {

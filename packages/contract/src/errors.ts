@@ -194,6 +194,8 @@ export interface ErrorDetails {
   // import_rejected
   seq?: number;
   path?: string;
+  /** With `unsupported_format` only: a file a newer saveslot wrote, or one not recognized. */
+  kind?: "newer_version" | "unrecognized";
 }
 
 /** 04-contract-types §9 `ErrorObject`, with the per-code fields of `ErrorDetails`. */
