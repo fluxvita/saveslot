@@ -427,6 +427,8 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "pending",
   "policy.get",
   "sources",
+  // A preview deletes nothing (04-contract «deletion_preview»), by its sources or by its handle.
+  "deletion_preview",
   "connections.list",
   "reads.list",
   "log.verify",
