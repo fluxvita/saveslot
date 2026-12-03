@@ -209,6 +209,20 @@ class EvalClockRefused extends Error {}
 /** The data directory put elsewhere is not this user's alone (06 §3, §8.1). */
 class DataDirOpen extends Error {}
 
+/**
+ * A tenant that does not open for its deletion registry (`log_behind_deletion_registry`): each
+ * deletion with the registry's state and the log's, as `pi_…:registry/log`, comma-separated. IDs
+ * and states only.
+ */
+function mismatchesOf(r: {
+  readonly mismatches?: readonly { deletion: string; registry: string; log: string }[];
+}): Record<string, string> {
+  if (r.mismatches === undefined || r.mismatches.length === 0) return {};
+  return {
+    deletions: r.mismatches.map((m) => `${m.deletion}:${m.registry}/${m.log}`).join(","),
+  };
+}
+
 /** A stable code for a failure: the store's own code, or a generic one. Never a message. */
 function codeOf(e: unknown): string {
   return e instanceof PgliteStoreError ? e.code : "internal";
@@ -676,7 +690,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       if (!r.ok) {
         state = "failed";
         reason = r.failure;
-        say("failed", { reason: r.failure });
+        say("failed", { reason: r.failure, ...mismatchesOf(r) });
         void stop(1);
         return;
       }
@@ -715,7 +729,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       if (!r.ok) {
         state = "failed";
         reason = r.failure;
-        say("failed", { reason: r.failure });
+        say("failed", { reason: r.failure, ...mismatchesOf(r) });
         return;
       }
       // The credentials (02-architecture §5): owned by this user, 0600 in a 0700 directory, of
