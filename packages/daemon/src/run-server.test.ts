@@ -2579,20 +2579,45 @@ describe("runServer: closing in three steps", () => {
     });
     const token = await sessionFor(c.store, user);
     const warned: string[] = [];
+    const events: [string, Readonly<Record<string, string>>][] = [];
     const s = await runServer({
       config: cfg,
       version: "0.0.0-test",
       openControl: async () => c.db,
       backend: t.backend,
       now: () => NOW,
-      warn: (event) => warned.push(event),
+      warn: (event, fields) => {
+        warned.push(event);
+        events.push([event, fields]);
+      },
       testing,
     });
-    return { s, token, warned, c, t };
+    return { s, token, warned, events, c, t };
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const state = async (s: RunningServer) =>
     (JSON.parse((await send(s, { path: "/health" })).body) as { state: string }).state;
+
+  it(
+    "each step done is told (02-architecture §9 «服务日志»): drain, in_flight, close, how long each took and the requests still open",
+    async () => {
+      const { s, events } = await serverWithUser({
+        drainMs: 50,
+        timeoutMs: 1_000,
+        tenantsCloseMs: 1_000,
+      });
+      await s.close();
+      const steps = events.filter(([e]) => e === "shutdown_step").map(([, f]) => f);
+      expect(steps.map((f) => f["step"])).toEqual(["drain", "in_flight", "close"]);
+      for (const f of steps) {
+        expect(Object.keys(f).sort()).toEqual(["left", "ms", "step"]);
+        expect(f["ms"]).toMatch(/^\d+$/);
+        expect(f["left"]).toBe("0");
+      }
+      expect(Number(steps[0]?.["ms"])).toBeGreaterThanOrEqual(45);
+    },
+    T,
+  );
 
   it(
     "during the drain: /ready 503 and /health stopping, while /v1 and MCP are served as before; then new connections are refused",

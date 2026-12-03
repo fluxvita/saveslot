@@ -914,7 +914,25 @@ The service process's operational log for the deployer: request lines and call r
   | `tenant_open_failed` | Opening a tenant failed (that use answered an error) | `tenant`, `reason` (the store's error code), `sql_state` (when there is one) |
   | `shutdown_step` | Each step of going down done ([`06-cli.md`](06-cli.md) §4.1 `server start`) | `step` (`drain`, `in_flight`, `close`), `ms`, `left` (the requests still open when the step ended) |
 
-  Besides these, the warnings this document names elsewhere (the control database's upgrade, the configuration fingerprint, connections, a tenant reopened or closed, `internal`, call records dropped, and so on) are events of this list, their names as they were and their fields as written there; the explanatory text written straight to standard error before (a tenant pool's close that failed, a staging database left, and so on) becomes events too.
+  Besides these, the warnings this document names elsewhere (the control database's upgrade, the configuration fingerprint, connections, a tenant reopened or its seal lifted, `internal`, `not_implemented`, call records dropped, and so on) are events of this list, their names as they were and their fields as written there. The other events:
+
+  | `event` | When |
+  |---|---|
+  | `tenant_pool_full` | The places for open tenants are all held: a use waited in vain (`why` `wait`), or the database had no connection to give (`database`) |
+  | `tenant_close_failed` | A step (`step`) of closing a tenant failed; the tenant is kept and tried again |
+  | `tenant_staging_left` | A staging database an import left could not be dropped on opening the tenant; tried again on the next |
+  | `tenant_format_too_new` | A tenant's storage is newer than this process knows (§7 "Lock and format check") |
+  | `migration_deferred` | A migration taken up on opening a tenant was deferred (with its SQLSTATE) |
+  | `read_not_recorded` | A read's record could not be written, and the read gives nothing (§7 "Durability of read_log") |
+  | `sql_database_error` | A statement of the restricted SQL was refused by the database (its SQLSTATE only) |
+  | `call_effect_missing` | An operation that appends events succeeded without saying whether it appended, replayed or did nothing (a defect's sign) |
+  | `tool_result_observer_failed` | What observes the tools' results failed (only under evaluation) |
+  | `oauth_sweep_failed` | The authorization server's periodic sweep failed; tried again at the next |
+  | `server_request_failed` | A request ended with an error not handled, answered 500 |
+  | `shutdown_connections_cut` | The connections still open, and cut, when step (2) of going down timed out |
+  | `shutdown_tenants_left` | The tenants not closed when step (3) of going down timed out |
+
+  The explanatory text written straight to standard error before (a tenant pool's close that failed, a staging database left, a migration deferred or failed, and so on) became these events.
 - **Versions**: as for call records: adding a field leaves `v` as it is, and a collector ignores fields it does not know; removing a field, or changing its meaning or values, adds 1 to `v`.
 
 ## 10. Trust boundaries

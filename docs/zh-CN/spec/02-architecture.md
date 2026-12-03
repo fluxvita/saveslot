@@ -915,7 +915,25 @@ interface AnchorStore {
   | `tenant_open_failed` | 打开一个租户失败（这次使用回了错误） | `tenant`、`reason`（存储的错误码）、`sql_state`（有的话） |
   | `shutdown_step` | 下线的每一步做完（[`06-cli.md`](06-cli.md) §4.1 `server start`） | `step`（`drain`、`in_flight`、`close`）、`ms`、`left`（这一步结束时还开着的请求数） |
 
-  此外本文各处提到的警告（控制面库的升级、配置指纹、连接、租户的重新打开与关闭、`internal`、调用记录丢失等）都是这一份清单里的事件，名字照旧，字段照各处所写；原来直接写在标准错误上的说明文字（租户池关闭失败、暂存库没删掉等）也改成事件。
+  此外本文各处提到的警告（控制面库的升级、配置指纹、连接、租户的重新打开与封存解除、`internal`、`not_implemented`、调用记录丢失等）都是这一份清单里的事件，名字照旧，字段照各处所写。其余的事件：
+
+  | `event` | 什么时候 |
+  |---|---|
+  | `tenant_pool_full` | 打开租户的名额满了：使用等不到（`why` 为 `wait`），或数据库没有连接可给（`database`） |
+  | `tenant_close_failed` | 关闭一个租户的某一步失败（`step`），租户留着、下次再试 |
+  | `tenant_staging_left` | 导入留下的暂存库在打开租户时没能删掉，下次打开再试 |
+  | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
+  | `migration_deferred` | 打开租户时接手的一次迁移被推迟（带 SQLSTATE） |
+  | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
+  | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
+  | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
+  | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
+  | `oauth_sweep_failed` | 授权服务器的定期清理失败，下次再试 |
+  | `server_request_failed` | 一个请求以没有处理的错误结束，回了 500 |
+  | `shutdown_connections_cut` | 下线第 ② 步到时，仍开着、被断开的连接数 |
+  | `shutdown_tenants_left` | 下线第 ③ 步到时，仍没关掉的租户 |
+
+  原来直接写在标准错误上的说明文字（租户池关闭失败、暂存库没删掉、迁移推迟或失败等）都改成了上面这些事件。
 - **版本**：同调用记录：加字段不改 `v`，收集程序忽略不认识的字段；去掉字段、改含义或取值时 `v` 加 1。
 
 ## 10. 信任边界

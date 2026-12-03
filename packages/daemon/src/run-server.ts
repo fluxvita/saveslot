@@ -578,6 +578,36 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(o.testing?.openWaitMs !== undefined ? { openWaitMs: o.testing.openWaitMs } : {}),
       // The tenant, and whether it waited or the database refused the connection.
       onFull: (tenant, why) => warn("tenant_pool_full", { tenant, why }),
+      // A use that waited for a place: got one, or answered busy (02-architecture §9 «服务日志»).
+      onWaited: (_tenant, w) =>
+        warn(w.got ? "tenant_pool_wait" : "tenant_pool_busy", {
+          ms: String(w.ms),
+          open: String(w.open),
+          limit: String(w.limit),
+        }),
+      // An opening that failed: the store's code and SQLSTATE, never the error's message.
+      onOpenFailed: (tenant, e) => {
+        const code = (e as { code?: unknown } | null)?.code;
+        const sqlState = (e as { sqlState?: unknown } | null)?.sqlState;
+        warn("tenant_open_failed", {
+          tenant,
+          reason: typeof code === "string" ? code : e instanceof Error ? e.name : "unknown",
+          ...(typeof sqlState === "string" ? { sql_state: sqlState } : {}),
+        });
+      },
+      // A migration taken up on opening, deferred or failed: IDs and the kind, no value.
+      onMigrationDeferred: (tenant, migration, sqlState) =>
+        warn("migration_deferred", {
+          tenant,
+          migration,
+          ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
+        }),
+      onMigrationFailed: (tenant, migration, detail) =>
+        warn("migration_failed", {
+          tenant,
+          migration,
+          ...(detail !== undefined ? { detail } : {}),
+        }),
       // A tenant opened again for a use: its connection gone, or another database named for it.
       onReopen: (tenant, why) => warn("tenant_reopened", { tenant, why }),
       now,
@@ -873,12 +903,25 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // or roll back with its connection), its answer is lost, and the client's retry is recognised
     // by its idempotency key or request key (02-architecture §5), not written twice.
     const close = async () => {
+      // Each step told once done: how long it took, and the requests still open when it ended
+      // (02-architecture §9 «服务日志»).
+      let stepStarted = performance.now();
+      const stepDone = (step: "drain" | "in_flight" | "close") => {
+        const now = performance.now();
+        warn("shutdown_step", {
+          step,
+          ms: String(Math.round(now - stepStarted)),
+          left: String(inFlight.size),
+        });
+        stepStarted = now;
+      };
       // Step 1: out of the load balancer's rotation, still serving. A lost control database
       // serves nothing already: no drain.
       if (!lost) {
         state = "stopping";
         await bounded(new Promise<never>(() => {}), drainMs, true);
       }
+      stepDone("drain");
       // Step 2: nothing new taken; the requests in progress, for at most the timeout.
       serving = false;
       draining = true;
@@ -899,6 +942,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       }
       await ended;
       await mcp.handler.close();
+      stepDone("in_flight");
       // Step 3: the tenants, for at most tenantsCloseMs: a use stuck on a tenant's lock is left.
       const tenantsClosed = lent.closeAll();
       const tenantsLeft = await bounded(tenantsClosed, tenantsCloseMs, false);
@@ -913,6 +957,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       await db.close().catch((e: unknown) => {
         if (!lost) throw e;
       });
+      stepDone("close");
       return { tenantsLeft };
     };
     return {
