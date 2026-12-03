@@ -311,18 +311,59 @@ export async function previewDeletion(
 }
 
 /**
- * A preview given again by its handle's binding (04-contract «deletion_preview», `{confirm}`).
+ * A preview given again by its handle's binding (04-contract «deletion_preview», `{confirm}`): in
+ * the order the contract gives, a handle already confirmed is `handle_expired` (`executed`, with
+ * the deletion ID); one past its expiry or of another restore count is `handle_expired`; one whose
+ * impact changed since is `preview_outdated`, with the preview worked out now. Otherwise the same
+ * preview and the same binding: the handle stays the one given, its expiry as it was.
  */
 export async function repreviewDeletion(
-  _store: TenantStore,
-  _input: {
+  store: TenantStore,
+  input: {
     readonly binding: DeletionBinding;
     readonly expired?: boolean;
     readonly visibility?: Visibility;
   },
 ): Promise<PreviewOutcome> {
-  throw new WriteError("internal", "a preview by its handle is not implemented", {
-    reason: "not_implemented",
+  return store.read(async (tx) => {
+    if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
+      throw new WriteError("handle_expired", "this deletion was confirmed already", {
+        reason: "executed",
+        deletion: input.binding.deletion,
+      });
+    }
+    if (input.expired === true) {
+      throw new WriteError("handle_expired", "the confirmation has expired; preview again", {
+        reason: "expired",
+      });
+    }
+    if (input.binding.restoreCount !== (await restoreCount(tx))) {
+      throw new WriteError("handle_expired", "the tenant was restored since the preview", {
+        reason: "restored",
+      });
+    }
+    let plan: DeletionPlan;
+    try {
+      plan = await planDeletion(tx, {
+        sourceIds: input.binding.sources,
+        ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
+      });
+    } catch (e) {
+      if (!(e instanceof WriteError)) throw e;
+      throw new WriteError("preview_outdated", "what the preview lists has changed", {
+        preview_refused: { code: e.code, ...(e.detail as Record<string, unknown>) },
+      } as never);
+    }
+    const now = await outcomeOf(tx, plan);
+    if (plan.hash !== input.binding.hash || plan.slot !== input.binding.slot) {
+      throw new WriteError("preview_outdated", "what the preview lists has changed", {
+        preview: now.preview as unknown as JsonValue,
+        binding: now.binding as unknown as JsonValue,
+      } as never);
+    }
+    // The same impact: the preview as it is now, under the handle's own binding (its deletion ID,
+    // seq and restore count), so that the handle given back is the one the caller holds.
+    return { preview: now.preview, binding: input.binding };
   });
 }
 
