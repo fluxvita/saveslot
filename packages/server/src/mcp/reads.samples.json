@@ -2707,5 +2707,41 @@
         }
       ]
     }
+  },
+  "sources-deletion-preview": {
+    "tool": "saveslot_sources",
+    "result": {
+      "confirm": "dc_eyJ2IjoxLCJrIjoiazE0MTY5MGE1Y2M5NDNiNGYiLCJ0IjoidG5fRjlCVzJKM1I4SlhRTlNWRU1RVE4wMTk3V1MiLCJiIjp7ImRlbGV0aW9uIjoicGlfRjM4WUU1TTdSOUdOQlBOUSIsInNsb3QiOiJzbF8yS1FYSENaOUZaNVdWNDJQIiwic291cmNlcyI6WyJzX0RTTTRLQ0NROUM2TUs5TTUiLCJzX0ZIMTJWWlBDS1dQMjE4WDYiXSwiaGFzaCI6ImQ4NmJmMzdhNjM0ZDk1ZTZlZTc4ZTM5OWIzMDJiOTcwNGM5MTJjZWMzYmFkYTAzOWZmMmM0OTQxYTE0YjQxMDkiLCJzZXEiOjE1LCJyZXN0b3JlQ291bnQiOjB9LCJ4IjoiMjAyNi0xMi0wM1QxNDowNToyOS4yMzZaIn0.-RPw4T_ejbd1WwjgLTUBxpjuCbXF0xieJ5rj0Dc-vSE",
+      "confirm_expires_at": "2026-12-03T14:05:29.236Z",
+      "slot": "meals",
+      "kind": "privacy",
+      "totals": { "sources": 2, "rows": 2, "derived": 0 },
+      "rows": [
+        {
+          "target": { "table": "lunches", "row": "r_BGJ9N9CM114Y96FM8KDQXR7TZS" },
+          "result": "deleted",
+          "basis": { "date": [] }
+        },
+        {
+          "target": { "table": "lunches", "row": "r_VPYV5QFA5WYS3TFDFSWF7J4WA7" },
+          "result": "fields_reverted",
+          "after": { "values": { "date": "2026-11-18", "note": "noodles" } },
+          "basis": { "date": [9] }
+        }
+      ],
+      "total": 2,
+      "now_effective": [],
+      "now_effective_total": 0,
+      "now_awaiting": [],
+      "now_awaiting_total": 0,
+      "superseded": [],
+      "superseded_total": 0,
+      "not_deleted": [
+        { "kind": "schema_text" },
+        { "kind": "retained_metadata" },
+        { "kind": "connection_names" },
+        { "kind": "operation_labels" }
+      ]
+    }
   }
 }

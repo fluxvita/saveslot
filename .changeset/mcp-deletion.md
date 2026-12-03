@@ -1,0 +1,5 @@
+---
+"@fluxvita/saveslot-server": minor
+---
+
+Privacy deletion is reachable over MCP. `saveslot_sources` takes `mode: "deletion_preview"` with `deletion: {kind: "privacy", sources}`: the preview as text, its totals first, each row with what it becomes and why, the writes that would take effect or go to awaiting confirmation apart, what is not deleted, and the `dc_` handle last with when it expires. `saveslot_delete` carries out the deletion a handle binds; it is listed to a credential with `saveslot.delete`. Its receipt gives the deletion's item and grace period, the totals and each row with its new `ver`; the same handle again says it is the earlier receipt. A preview that does not fit the result budget is `too_large`, to preview fewer sources; a receipt is shortened, never refused. `preview_outdated` gives the deletion as it is now with its new handle. The preview again by a handle (`{confirm}`) is not exposed over MCP. The server's instructions and the descriptions of `saveslot_sources` and `saveslot_write` now point to the deletion tools for a credential that has them. Cancelling within the grace period is not provided yet, and the receipt does not offer it.

@@ -2867,5 +2867,92 @@
         }
       ]
     }
+  },
+  "delete-receipt": {
+    "tool": "saveslot_delete",
+    "result": {
+      "deletion": {
+        "id": "pi_F38YE5M7R9GNBPNQ",
+        "item_ver": "iv_F38YE5M7R9GNBPNQ.16.0",
+        "expires_at": "2026-12-04T13:55:29.262Z",
+        "cancel_with": { "op": "resolve", "id": "pi_F38YE5M7R9GNBPNQ", "decision": "cancel" }
+      },
+      "seq": 16,
+      "kind": "privacy",
+      "totals": { "sources": 2, "rows": 2, "derived": 0 },
+      "now_effective": [],
+      "now_effective_total": 0,
+      "now_awaiting_total": 0,
+      "superseded": [],
+      "superseded_total": 0,
+      "not_deleted": [
+        { "kind": "schema_text" },
+        { "kind": "retained_metadata" },
+        { "kind": "connection_names" },
+        { "kind": "operation_labels" }
+      ],
+      "now_awaiting": [],
+      "rows": [
+        {
+          "target": { "table": "lunches", "row": "r_BGJ9N9CM114Y96FM8KDQXR7TZS" },
+          "result": "deleted",
+          "basis": { "date": [] }
+        },
+        {
+          "target": { "table": "lunches", "row": "r_VPYV5QFA5WYS3TFDFSWF7J4WA7" },
+          "result": "fields_reverted",
+          "after": { "values": { "date": "2026-11-18", "note": "noodles" } },
+          "basis": { "date": [9] },
+          "ver": "v16.0"
+        }
+      ],
+      "rows_total": 2,
+      "derived": [],
+      "derived_total": 0,
+      "retained_metadata": ["event_headers", "row_existence", "actors_and_intents"]
+    }
+  },
+  "delete-receipt-replayed": {
+    "tool": "saveslot_delete",
+    "result": {
+      "deletion": {
+        "id": "pi_F38YE5M7R9GNBPNQ",
+        "item_ver": "iv_F38YE5M7R9GNBPNQ.16.0",
+        "expires_at": "2026-12-04T13:55:29.262Z",
+        "cancel_with": { "op": "resolve", "id": "pi_F38YE5M7R9GNBPNQ", "decision": "cancel" }
+      },
+      "seq": 16,
+      "kind": "privacy",
+      "totals": { "sources": 2, "rows": 2, "derived": 0 },
+      "now_effective": [],
+      "now_effective_total": 0,
+      "now_awaiting_total": 0,
+      "superseded": [],
+      "superseded_total": 0,
+      "not_deleted": [
+        { "kind": "schema_text" },
+        { "kind": "retained_metadata" },
+        { "kind": "connection_names" },
+        { "kind": "operation_labels" }
+      ],
+      "now_awaiting": [],
+      "rows": [
+        {
+          "target": { "table": "lunches", "row": "r_BGJ9N9CM114Y96FM8KDQXR7TZS" },
+          "result": "deleted"
+        },
+        {
+          "target": { "table": "lunches", "row": "r_VPYV5QFA5WYS3TFDFSWF7J4WA7" },
+          "result": "fields_reverted",
+          "ver": "v16.0"
+        }
+      ],
+      "rows_total": 2,
+      "derived": [],
+      "derived_total": 0,
+      "retained_metadata": ["event_headers", "row_existence", "actors_and_intents"],
+      "replayed": true,
+      "omitted": ["rows"]
+    }
   }
 }

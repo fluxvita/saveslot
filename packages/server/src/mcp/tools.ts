@@ -4,13 +4,19 @@
 // named in `withheld`.
 
 import { SOURCE_KINDS } from "@fluxvita/saveslot-contract";
-import type { Operation, Principal, Scope } from "@fluxvita/saveslot-service";
+import {
+  ContractError,
+  type Operation,
+  type Principal,
+  type Scope,
+} from "@fluxvita/saveslot-service";
 import type { JSONObject } from "@modelcontextprotocol/server";
 import type { ToolName } from "./names.ts";
 import {
   CATALOG,
   COMMON,
   compose,
+  DELETE,
   DRAFT_IDEMPOTENCY_KEY,
   HISTORY,
   IDEMPOTENCY_KEY,
@@ -60,6 +66,17 @@ export interface Tool {
    * tool before loading its schema (05 §2 «看不到 schema 时的写法»); anything else as it is.
    */
   readonly read?: (args: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
+  /**
+   * Another operation for these arguments, with its parameters (a mode of the tool that is an
+   * operation of its own: `deletion_preview` of saveslot_sources, 05 §1); undefined: the tool's.
+   * `routed` names the parameters that are that operation's, not the tool's own.
+   */
+  readonly route?: (
+    args: Readonly<Record<string, unknown>>,
+  ) =>
+    | { readonly operation: Operation; readonly params: Readonly<Record<string, unknown>> }
+    | undefined;
+  readonly routed?: Readonly<Record<string, Operation>>;
   /** Every hint stated, the read tools' `destructiveHint: false` too: some hosts require each one (05 §8). */
   readonly annotations: {
     readonly readOnlyHint: boolean;
@@ -199,6 +216,62 @@ function levelIn(evidence: unknown): number | undefined {
   if (!Array.isArray(evidence)) return undefined;
   const i = evidence.findIndex((e) => e !== null && typeof e === "object" && "level" in e);
   return i < 0 ? undefined : i;
+}
+
+/** The parameters of saveslot_sources' own modes, which `deletion_preview` does not take. */
+const SOURCES_MODE_PARAMS = ["slot", "kind", "from", "to", "q", "id", "limit", "cursor"];
+
+/** A whole call of `deletion_preview`, given with a `mode_mismatch` (05 §2). */
+const PREVIEW_EXAMPLE = {
+  mode: "deletion_preview",
+  deletion: { kind: "privacy", sources: [`s_${"1".repeat(16)}`] },
+};
+
+/**
+ * `mode: "deletion_preview"` of saveslot_sources is the operation `deletion_preview` with
+ * `deletion`'s `{kind, sources}` (05 §1); `deletion` with another mode, or a list mode's parameter
+ * with this one, is `mode_mismatch`, and the mode without `deletion` is `missing` (05 §2).
+ */
+function previewRoute(args: Readonly<Record<string, unknown>>) {
+  const { mode, deletion, task, ...rest } = args;
+  if (mode !== "deletion_preview") {
+    if (deletion === undefined) return undefined;
+    throw new ContractError("invalid_argument", "deletion goes with mode deletion_preview", {
+      reason: "mode_mismatch",
+      param: "deletion",
+      example: PREVIEW_EXAMPLE,
+    } as never);
+  }
+  const other = Object.keys(rest).find((k) => SOURCES_MODE_PARAMS.includes(k));
+  if (other !== undefined) {
+    throw new ContractError("invalid_argument", "deletion_preview takes deletion only", {
+      reason: "mode_mismatch",
+      param: other,
+      example: PREVIEW_EXAMPLE,
+    } as never);
+  }
+  if (deletion === undefined) {
+    throw new ContractError("invalid_argument", "deletion_preview needs deletion", {
+      reason: "missing",
+      param: "deletion",
+      example: PREVIEW_EXAMPLE,
+    } as never);
+  }
+  if (deletion === null || typeof deletion !== "object" || Array.isArray(deletion)) {
+    throw new ContractError("invalid_argument", "deletion is {kind, sources}", {
+      reason: "malformed",
+      param: "deletion",
+      example: PREVIEW_EXAMPLE,
+    } as never);
+  }
+  return {
+    operation: "deletion_preview" as const,
+    params: {
+      ...rest,
+      ...(deletion as Record<string, unknown>),
+      ...(task !== undefined ? { task } : {}),
+    },
+  };
 }
 
 /** The tools of this version, in the order they are listed. */
@@ -415,7 +488,7 @@ export const TOOLS: readonly Tool[] = [
     description: SOURCES.description,
     params: {
       mode: {
-        schema: { type: "string", enum: ["list", "search", "get"] },
+        schema: { type: "string", enum: ["list", "search", "get", "deletion_preview"] },
         text: SOURCES.params.mode,
       },
       slot: { schema: str, text: SOURCES.params.slot },
@@ -427,19 +500,37 @@ export const TOOLS: readonly Tool[] = [
       to: { schema: str, text: SOURCES.params.to },
       q: { schema: str, text: SOURCES.params.q },
       id: { schema: str, text: SOURCES.params.id },
+      deletion: {
+        schema: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["privacy"] },
+            sources: { type: "array", minItems: 1, items: str },
+          },
+          required: ["kind", "sources"],
+          additionalProperties: false,
+        },
+        text: SOURCES.params.deletion,
+      },
       limit: { schema: limit(200), text: COMMON.limit },
       cursor,
       task,
     },
-    // `deletion` (with `mode: "deletion_preview"`) is `deletion_preview`'s, a later version's
-    // operation (07-scope-v1 P3): not a parameter of `sources`, and not taken.
     withheld: {},
+    // `{confirm}` of `deletion_preview` (the preview again by a `dc_`) is not exposed (05 §2).
+    refuse: (args) => {
+      const d = args["deletion"];
+      return d !== null && typeof d === "object" && "confirm" in d ? "deletion/confirm" : undefined;
+    },
+    route: previewRoute,
+    routed: { deletion: "deletion_preview" },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       {},
       { slot: "ledger", kind: "user_message", limit: 5 },
       { mode: "search", q: "lunch" },
       { mode: "get", id: `s_${"1".repeat(16)}` },
+      PREVIEW_EXAMPLE,
     ],
   },
   {
@@ -607,6 +698,27 @@ export const TOOLS: readonly Tool[] = [
         task: "examples",
       },
     ],
+  },
+  {
+    name: "saveslot_delete",
+    operation: "delete",
+    scope: "saveslot.delete",
+    title: DELETE.title,
+    description: DELETE.description,
+    params: {
+      confirm: { schema: str, text: DELETE.params.confirm, required: true },
+      idempotency_key: { schema: str, text: DELETE.params.idempotency_key },
+      task,
+    },
+    withheld: {},
+    // 05 §8: destructive; the same `dc_` again gives the first receipt.
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    examples: [{ confirm: `dc_${"1".repeat(22)}` }],
   },
 ];
 
