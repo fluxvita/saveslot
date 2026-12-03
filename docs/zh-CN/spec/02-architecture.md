@@ -954,7 +954,7 @@ interface AnchorStore {
   | `oauth.revoke_failed` | 吊销端点以没有处理的错误结束 |
   | `oauth.device_failed` | 设备码端点以没有处理的错误结束 |
   | `oauth.register_failed` | 动态登记端点以没有处理的错误结束 |
-  | `oauth.register_refused` | 一次动态登记被拒（错误码与原因）；带客户端自报的名字（`client_name`，截到 64 个字符），好让登记不上的宿主在用户报告之前就出现在日志里。这是「请求体不进日志」的唯一例外：它是客户端程序起的名字，不是用户的内容 |
+  | `oauth.register_refused` | 一次动态登记被拒（错误码与原因）；带客户端自报的名字（`client_name`），好让登记不上的宿主在用户报告之前就出现在日志里。这是「请求体不进日志」的唯一例外：它是客户端程序起的名字，不是用户的内容；但它完全由外部决定，所以先去掉控制字符（C0、C1、DEL、换行与行、段分隔符）再截到 64 个字符（按码点计），只作为 JSON 字符串字段写出，不拼进任何文字 |
   | `oauth_sweep_failed` | 授权服务器的定期清理失败，下次再试 |
   | `server_request_failed` | 一个请求以没有处理的错误结束，回了 500 |
   | `shutdown_connections_cut` | 下线第 ② 步到时，仍开着、被断开的连接数 |
