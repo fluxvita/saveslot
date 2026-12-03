@@ -908,8 +908,11 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   const out: Line[] = [];
   for (const s of arr(r["slots"])) {
     const slot = obj(s);
+    // The slot's description after its time zone, inside the boundary (05 §6 `saveslot_catalog`).
+    const described =
+      typeof slot["description"] === "string" ? t` · ${stored(slot["description"])}` : [];
     out.push(
-      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}`,
+      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
     );
     for (const x of arr(slot["tables"])) {
       const tb = obj(x);

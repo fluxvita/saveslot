@@ -604,6 +604,13 @@ A head event. `actor` is the submitter. It carries the blocks of §5.1.
 | `compiled` | data | The compiled definition (§7). Provenance: none, for the same reason as above. Replay uses it and does not recompile |
 | `changes` | meta | The changes, item by item, see below |
 
+Two `v`s (§1.6): an event that uses either of the following is at `v` = 2; one that uses neither stays at `v` = 1, with the same bytes as before.
+
+- `description` at the top level of `compiled` (the slot's description, §7);
+- a slot-level `change_description` in `changes` (adding, changing or removing the slot's description).
+
+So both `compiler` values can occur in a `v` = 2 event: removing the slot's description gives a slot-level `change_description` while the definition has no `description`, and `compiler` is still 1. A kernel that knows only `v` = 1 stops when it reads this event at `v` = 2, and does not skip it (§1.6): a log in which a slot's description was written cannot be opened by an older version that does not know it. An older kernel without the last distinction of §1.6 (0.3.x) reports an invalid event on it (`header.v: unknown format version`), and the `import_rejected` of an import is not `newer_version` either: here it means a newer version is needed, not that the log is damaged. `apply` handles both `v`s the same way: the slot's description is only read, takes no part in any judgement and no part in the computation of a replay.
+
 `changes` is an array. The keys of each item are the same, one by one, as those of the contract's `SchemaChange` ([`04-contract-types.md`](04-contract-types.md) 5.3), with one difference: tables and fields in `target` are written by ID, not by name (a name is text written by the user and does not go into a metadata block).
 
 ```json
@@ -621,7 +628,7 @@ A head event. `actor` is the submitter. It carries the blocks of §5.1.
 
 | key | meaning |
 |---|---|
-| `target` | What is changed, written in four ways: slot level `{"slot": true}` (`create_slot`, `rename_slot`, `change_timezone`); table level `{"table": <table ID>}`; field level `{"table": <table ID>, "field": <field ID>}`; derivation rule `{"table": <table ID>, "rule": true}` |
+| `target` | What is changed, written in four ways: slot level `{"slot": true}` (`create_slot`, `rename_slot`, `change_timezone`; from `v` = 2 also `change_description`); table level `{"table": <table ID>}`; field level `{"table": <table ID>, "field": <field ID>}`; derivation rule `{"table": <table ID>, "rule": true}` |
 | `change` | The change code. For the values, see the table in [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md) "Kinds of change and means of migration" (including changing aliases `change_aliases`, the external key's `add_external_key` / `drop_external_key` / `change_external_key`, and `change_time_type`, `change_entity_key`, `change_granularity`, `change_table_kind` and `change_ref`, which are allowed only on a table that was never written) |
 | `class` | The category: `create` (creating a slot, adding a table) / `metadata` / `deterministic`. Reserved value: `reextract`. Any change that takes effect through `restructure_unused` (a change on a table that was never written and is not in use, including table-level structure changes and field-level `drop_field`, `change_type`, `add_required_field`, `change_time_field` and so on) is always recorded as `metadata`: the table has no existing values and no conversion, and `migrate` need not be given. `class` records what this switch actually does, not an intrinsic property of the change code. If the table has been written by the time of confirmation, the whole draft cannot be confirmed (§4.5) |
 | `compatible_with_old_writes`, `destructive`, `auto` | The results of the judgement at compile time, recorded as they are. `target.outcome` is derived from the `auto` of the items (`applied` only when all are true); replay reads the recorded values and does not recompute them under the policy of the time |
@@ -1802,7 +1809,8 @@ The `compiled` block of `schema.compiled`. It is produced when the first slot is
 
 | Where | Key | Meaning |
 |---|---|---|
-| Top level | `compiler` | The version of the compiler's output format. Add 1 when the structure of the definition changes incompatibly; `apply` stops on a value it does not recognize. Division of work: the event's `v` governs which blocks the `schema.compiled` event has and which keys the blocks have; `compiler` governs the structure of the definition inside the `compiled` block and the compilation rules (what the same draft compiles to). When a key is added to the definition (such as a field's `offset` or a multi-field `migrate`), both are increased by one |
+| Top level | `compiler` | The version of the compiler's output format. Add 1 when the structure of the definition changes incompatibly; `apply` stops on a value it does not recognize. Division of work: the event's `v` governs which blocks the `schema.compiled` event has and which keys the blocks have; `compiler` governs the structure of the definition inside the `compiled` block and the compilation rules (what the same draft compiles to). When a key is added to the definition (such as a field's `offset` or a multi-field `migrate`), both are increased by one. Values: 1; a definition with the slot's `description` is 2, one without stays 1 |
+| | `description` | The slot's description, may be absent: when the schema document does not write it, it does not appear (no empty string is written). A definition with it has `compiler` 2, and the `schema.compiled` it is in is at `v` = 2 (§5.5). Only read; takes no part in judgements or in the computation of a replay |
 | | `rsql` | The version of the restricted SQL allowlist used to compile this version (such as `rsql@1`, [`03-data-model/11-restricted-sql.md`](03-data-model/11-restricted-sql.md), "Allowlist versions and changes"). The `migrate` / `backfill` expressions of this version are evaluated under it, and replay uses it too. Derivation rules record their own (`rule.rsql`). The kernel keeps the behavior of old versions; when the allowlist changes the behavior of an existing item, a new version is issued. A version the kernel does not recognize: `apply` stops (§1.6) |
 | | `slot`, `name`, `sv`, `timezone` | The slot ID, the name, the version number of this version, the time zone |
 | | `tables` | **All the tables in this version** (not only the changed ones), each with its complete definition. In replay, this block alone is enough to interpret every write of this version |
@@ -1833,7 +1841,7 @@ The `compiled` block of `schema.compiled`. It is produced when the first slot is
 | Fields of a derived table | `type`, `unit`, `precision` | Inferred and filled in by the compiler |
 | | `aliases` | Aliases, same as `aliases` of the table |
 
-- Names, descriptions, aliases and enum values are text written by the schema author and may contain the user's own words; they are not within the cascade of privacy deletion.
+- Names, descriptions (the slot's description included), aliases and enum values are text written by the schema author and may contain the user's own words; they are not within the cascade of privacy deletion.
 - The declaration of re-extraction (`reextract`) is not part of the first version's compilation result; the reserved space is in §10.
 
 ---
@@ -1938,7 +1946,7 @@ The following are data blocks (containing text written by the user, or values co
 | Content | Where | Why it is not erased | How to remove it |
 |---|---|---|---|
 | The name of a connection | `name` of `principal.registered` / `principal.renamed` | A name the user chose, not derived from source data | Renaming a connection only appends a new name; erasing the old name requires a new kind of deletion, which the first version does not have |
-| Text in schema drafts and compilation results (table names, field names, descriptions, aliases, enum values, constants in `migrate` and `backfill`) | The blocks of `schema.draft_submitted` and `schema.compiled` (§5.5, §7) | Text written by the schema author, with no provenance recorded. The constants of `backfill`, once filled into business tables and version tables by a switch, are likewise not erased, and the write-back items and deletion results that reference them later also copy this value | Same as above; in the first version the only way is not to write the user's own words in a schema |
+| Text in schema drafts and compilation results (table names, field names, descriptions (the slot's description included), aliases, enum values, constants in `migrate` and `backfill`) | The blocks of `schema.draft_submitted` and `schema.compiled` (§5.5, §7) | Text written by the schema author, with no provenance recorded. The constants of `backfill`, once filled into business tables and version tables by a switch, are likewise not erased, and the write-back items and deletion results that reference them later also copy this value | Same as above; in the first version the only way is not to write the user's own words in a schema |
 | The task identifier, request key, explicit idempotency key and fingerprint self-reported by operations that have no source data | `task`, `request_key`, `idempotency` of `deletion.confirmed`, `deletion.cancelled`, `schema.draft_submitted`, and of an `item.resolved` that carries neither evidence nor a `note` and triggers no write (§5.1) | These operations have no evidence, so the three blocks have no provenance along which to delete | A task identifier must not contain user content (stated in the tool description); request keys can be cleared by a newly added cleanup action once the idempotency window has passed, which the first version does not do |
 | Request keys and idempotency key fingerprints of other requests | See §9.5 | They are deleted only with the evidence of their own request | See §9.5 |
 | Content repeated in another sentence | `text` etc. of another `source.recorded` | The user said the same content in another sentence; that is another piece of source data and is not within the scope of this deletion | List that source data as a deletion target as well |

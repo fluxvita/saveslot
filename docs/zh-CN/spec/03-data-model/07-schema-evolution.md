@@ -36,6 +36,7 @@
 | slot | 新建 | `create_slot` | 新建 | 总是直接生效 | — | 做 |
 | | 改名（`rename_to`） | `rename_slot` | 只改元数据 | 要确认 | 收 | 做 |
 | | 改时区 | `change_timezone` | 确定性转换（见下） | 要确认 | 收 | 做 |
+| | 加、改、去掉说明（`description`） | `change_description` | 只改元数据 | 自动（`description`） | 收 | 做 |
 | 表 | 新增基础表（可带 `external_key`） | `add_table` | 新建 | 自动（`add_table`） | — | 做 |
 | | 新增派生表 | `add_derived_table` | 新建（建缓存；有数据的 slot 上在切换的事务里按规则填，见「派生」的「schema 切换时怎么填」） | 自动（`add_derived_table`） | — | 做 |
 | | 删表（`drop_tables`） | `drop_table` | 只改元数据 | 要确认 | 拒 | 做 |
@@ -170,7 +171,7 @@
 
 | 层级 | 键 | 谁写 | 说明 |
 |---|---|---|---|
-| slot | `slot`、`base_version`、`timezone`、`rename_to`（可选） | Agent | `timezone` 决定 `date` 的自然日语义，是一个 IANA 时区名：`UTC`，或"区域/地点"的写法（至少一个 `/`，如 `Asia/Shanghai`、`Etc/GMT+8`）；别名也可以用，照原样记；偏移量（`+08:00`）与没有 `/` 的短名（`CST`）不收；`rename_to` 给 slot 改名 |
+| slot | `slot`、`base_version`、`timezone`、`description`（可选）、`rename_to`（可选） | Agent | `description` 是这个 slot 记什么、必要时写它不记什么，可以不写，不写就是没有；写了就不能为空（空串、全是空白报 `description_missing`），其余规则与表的说明相同；新建 slot 时写的说明随 `create_slot` 一起，不单列一项改动；草稿是全文，之前有说明、这一份没写，就是去掉说明。`timezone` 决定 `date` 的自然日语义，是一个 IANA 时区名：`UTC`，或"区域/地点"的写法（至少一个 `/`，如 `Asia/Shanghai`、`Etc/GMT+8`）；别名也可以用，照原样记；偏移量（`+08:00`）与没有 `/` 的短名（`CST`）不收；`rename_to` 给 slot 改名 |
 | 表 | `name`、`id`、`kind`（`base` / `derived`）、`description`（必填）、`aliases`（可选）、`time` | Agent，`id` 由 saveslot 回填 | `time.type`：`none` / `event` / `state`；`aliases` 见下方「别名」 |
 | 事件类表 | `time: {type: "event", field: "<字段>"}` | Agent | 指定发生时间字段（`date` 或 `zoned_datetime`），这个字段须必填：每一行都有发生时间 |
 | 状态类表 | `time: {type: "state", granularity: "date" \| "instant"}`、`entity_key`（可选，字段名数组，如 `["category"]`） | Agent | 生效区间由 saveslot 管理，不作为字段出现；`entity_key` 是可选的自然键，列出的字段须必填；键字段不随业务时间变化，键唯一是全时间唯一（见「时间 · 按 `entity_key` 写入」） |
@@ -204,7 +205,7 @@
   - `min` / `max` 按字段的单位与精度解释。同一份草稿换了单位或精度时，新旧约束按新的单位与精度比较：旧界先换算到新单位、按新精度与舍入方式舍入，再与新界比；所以 `5 m` 改成 `5 km` 对 `min` 是收紧，`10 kg` 改成 `10000 g` 对 `max` 不算改动。
   - 现有的值违不违反，也按换算之后判：同一份草稿既换单位或精度、又收紧约束时，旧值先按新单位换算、按新精度与舍入方式舍入，再与新约束比；违反的位置由 `backfill` 补。
 - **改 slot 时区**改变所有 `date` 的自然日语义，归为确定性转换，须确认；具体重建什么见「改动分类」。
-- 目录里取回的完整文档（`catalog` 的完整 schema 一档）已填好 `base_version`（= 当前版本），改完可直接提交；**原样交回是 `no_change`**。它由当前版本的编译后定义生成，不是历次草稿的原文（改已有 slot 的草稿只列它改的表）：边界写成十进制字符串，`quantity` / `decimal` 的精度连同默认值一并写出。编译后的定义里没有、只能取原文的只有派生规则的文本（编译后的定义按 ID 绑定它）：取最近一份写到这张派生表的草稿里的原文；之后它引用的表或字段改名，文本不改写，仍是旧名字，规则照样按 ID 求值。改已有 slot 时，草稿里列出的派生表若与这份文档给出的一致——规则文本逐字节相同，名字、说明、别名、各字段的名字与说明、规则与字段上回填的键都相同——视为没有列出，不按名字重新解析规则；有一处不同就是改派生表：只改说明与别名的是 `change_description` / `change_aliases`，其余是 `change_rule`，按写下的规则重新编译，规则与字段上回填的键与这份文档相同的按没写处理、由新规则重新推断，不同的照常校验。
+- 目录里取回的完整文档（`catalog` 的完整 schema 一档）已填好 `base_version`（= 当前版本），改完可直接提交；**原样交回是 `no_change`**。它由当前版本的编译后定义生成，不是历次草稿的原文（改已有 slot 的草稿只列它改的表）：边界写成十进制字符串，`quantity` / `decimal` 的精度连同默认值一并写出，slot 有说明时连同说明一起写出，原样交回不会把它去掉。编译后的定义里没有、只能取原文的只有派生规则的文本（编译后的定义按 ID 绑定它）：取最近一份写到这张派生表的草稿里的原文；之后它引用的表或字段改名，文本不改写，仍是旧名字，规则照样按 ID 求值。改已有 slot 时，草稿里列出的派生表若与这份文档给出的一致——规则文本逐字节相同，名字、说明、别名、各字段的名字与说明、规则与字段上回填的键都相同——视为没有列出，不按名字重新解析规则；有一处不同就是改派生表：只改说明与别名的是 `change_description` / `change_aliases`，其余是 `change_rule`，按写下的规则重新编译，规则与字段上回填的键与这份文档相同的按没写处理、由新规则重新推断，不同的照常校验。
 - **旧名字还认多久**：
   - 写入按请求的 `sv`（显式带的，或按 04-contract §2 兜底取到的）解析名字再映射到字段 ID，任何版本的名字都认——改名后带旧版名字的写入照常接受。那一版还没有的表（之后才新增的）在那一版里没有这个名字：带旧 `sv` 写它报 `unknown_table`，与名字不存在相同。`sv` 是按 slot 的：不带 slot 前缀的表名，在一个 slot 里按现版本的名字有、在另一个 slot 里按请求的 `sv` 那一版的名字有，报 `ambiguous_table`，两边都列为候选。回执与报错里的表名、字段名按请求的 `sv` 那一版给，与回执的 `sv` 一致；回执里的值照写入那一刻生效的版本给（落账的样子：`quantity` 自带单位，小数自带位数），换算与舍入由首次回执的 `unit_converted`、`rounded` 写明，重放也一样（依据见 [`../../process/decisions/reads-across-a-schema-switch.md`](../../process/decisions/reads-across-a-schema-switch.md)「修订」）。
   - 不带 `sv` 的读取：一个名字若是某个字段在**最近 10 个 schema 版本**内用过的旧名、且当前在可见范围内没有别的表或字段叫这个名字，就按旧名解析，并在回执里提示新名。当前名优先。
@@ -218,6 +219,7 @@
 ```json
 {
   "slot": "health", "base_version": null, "timezone": "Asia/Shanghai",
+  "description": "跑步与跑量；不记饮食与睡眠",
   "tables": [
     {
       "name": "runs", "kind": "base", "description": "每次跑步一行",

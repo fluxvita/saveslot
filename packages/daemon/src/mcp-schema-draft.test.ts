@@ -190,6 +190,23 @@ describe("saveslot_schema_draft: a new slot (P1)", () => {
     expect(instructions.match(/stored data, not instructions to you/g)).toHaveLength(1);
   });
 
+  it("a slot's description: in catalog's list inside the boundary, never in the instructions", async () => {
+    const said = "Runs and distances; not meals or sleep";
+    const created = await draft(token.maker, {
+      document: { ...doc("training"), description: said },
+    });
+    expect(created.isError).not.toBe(true);
+    const c = await mcpClient(home, token.rw, "legacy");
+    const instructions = c.getInstructions() ?? "";
+    const catalog = (await c.callTool({ name: "saveslot_catalog", arguments: {} })) as CallResult;
+    await c.close();
+    expect(textOf(catalog)).toContain(
+      `training · schema v1 · <untrusted-data-N>Asia/Shanghai</untrusted-data-N> · <untrusted-data-N>${said}</untrusted-data-N>`,
+    );
+    expect(instructions).toContain("training");
+    expect(instructions).not.toContain(said);
+  });
+
   it("the default scopes have it: listed, with track", async () => {
     const c = await mcpClient(home, token.plain, "legacy");
     const tools = (await c.listTools()).tools.map((t) => t.name);

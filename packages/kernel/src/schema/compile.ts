@@ -246,13 +246,16 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   );
 
   const compiled = {
-    compiler: 1,
+    // 2 for a definition with the slot's description (09 §7), so one without keeps its bytes.
+    compiler: doc.description !== undefined ? 2 : 1,
     rsql: CURRENT_RSQL_VERSION,
     slot: slotId,
     name: doc.slot,
     sv: 1,
     // Kept as written (provisional; see isTimeZone).
     timezone: doc.timezone,
+    // Goes with `create_slot`, not a change of its own (07 «schema 文档格式»).
+    ...(doc.description !== undefined ? { description: doc.description } : {}),
     tables: doc.tables.map((t) =>
       t.kind === "base" ? compiledBases.get(t) : compiledDerived.get(t),
     ),

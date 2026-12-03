@@ -43,6 +43,7 @@ const LIST: CatalogList = {
       slot_id: "sl_8VEZWJ3J7BMKMXTV",
       sv: 1,
       timezone: "Asia/Shanghai",
+      description: "跑步与跑量；不记饮食与睡眠",
       tables: [
         { table: "health.runs", kind: "base", description: "每次跑步一行" },
         { table: "health.weekly_mileage", kind: "derived", description: "每周跑量" },
@@ -71,9 +72,9 @@ const plain: Boundary = { kind: "plain" };
 const terminal: Boundary = { kind: "terminal", color: false };
 
 describe("slot list (06 §4.3)", () => {
-  it("each slot with its schema version and time zone; each table, the derived ones marked", () => {
+  it("each slot with its schema version, time zone and description when it has one; each table, the derived ones marked", () => {
     expect(render(catalogList(LIST), terminal).split("\n")).toEqual([
-      "health · schema v1 · 「Asia/Shanghai」",
+      "health · schema v1 · 「Asia/Shanghai」 · 「跑步与跑量；不记饮食与睡眠」",
       "  health.runs  「每次跑步一行」",
       `  health.weekly_mileage (${TEXTS.derived})  「每周跑量」`,
       "ledger · schema v2 · 「UTC」",

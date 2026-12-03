@@ -345,6 +345,8 @@ export interface DocDerivedTable {
 export interface DocSlot {
   readonly slot: string;
   readonly timezone: string;
+  /** The slot's description, when the document writes one (07 «schema 文档格式»). */
+  readonly description?: string;
   readonly tables: readonly (DocTable | DocDerivedTable)[];
 }
 

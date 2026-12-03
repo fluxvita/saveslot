@@ -132,6 +132,7 @@ export function documentOf(
     slot: compiled.name,
     base_version: baseVersion,
     timezone: compiled.timezone,
+    ...(compiled.description !== undefined ? { description: compiled.description } : {}),
     tables: compiled.tables.map((t) =>
       t.kind === "base"
         ? baseTable(t, tableName)

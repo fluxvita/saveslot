@@ -36,6 +36,7 @@ Changes fall into three categories, each costlier than the one before; in design
 | slot | Create | `create_slot` | Create | Always takes effect directly | — | Yes |
 | | Rename (`rename_to`) | `rename_slot` | Metadata only | Needs confirmation | Accepted | Yes |
 | | Change the time zone | `change_timezone` | Deterministic transformation (see below) | Needs confirmation | Accepted | Yes |
+| | Add, change or remove the description (`description`) | `change_description` | Metadata only | Automatic (`description`) | Accepted | Yes |
 | Table | Add a base table (may carry `external_key`) | `add_table` | Create | Automatic (`add_table`) | — | Yes |
 | | Add a derived table | `add_derived_table` | Create (builds the cache; on a slot with data it is filled by the rule in the switch transaction, see "How they are filled at a schema switch" in "Derivation") | Automatic (`add_derived_table`) | — | Yes |
 | | Drop a table (`drop_tables`) | `drop_table` | Metadata only | Needs confirmation | Rejected | Yes |
@@ -170,7 +171,7 @@ An Agent that does not rename can ignore IDs entirely; omitting a field is not t
 
 | Level | Keys | Written by | Notes |
 |---|---|---|---|
-| slot | `slot`, `base_version`, `timezone`, `rename_to` (optional) | Agent | `timezone` decides the calendar-day meaning of `date` and is an IANA time zone name: `UTC`, or the "region/place" form (at least one `/`, such as `Asia/Shanghai`, `Etc/GMT+8`); an alias can also be used and is recorded unchanged; an offset (`+08:00`) and a short name without `/` (`CST`) are not accepted; `rename_to` renames the slot |
+| slot | `slot`, `base_version`, `timezone`, `description` (optional), `rename_to` (optional) | Agent | `description` is what this slot records and, where it helps, what it does not; it may be left out, and left out it is none; if given, it cannot be empty (an empty string or only whitespace is `description_missing`), and its other rules are a table description's; a description written when the slot is created goes with `create_slot`, not a change of its own; a draft is the whole document, so one that had a description before and does not write it now removes it. `timezone` decides the calendar-day meaning of `date` and is an IANA time zone name: `UTC`, or the "region/place" form (at least one `/`, such as `Asia/Shanghai`, `Etc/GMT+8`); an alias can also be used and is recorded unchanged; an offset (`+08:00`) and a short name without `/` (`CST`) are not accepted; `rename_to` renames the slot |
 | Table | `name`, `id`, `kind` (`base` / `derived`), `description` (required), `aliases` (optional), `time` | Agent; `id` is filled back by saveslot | `time.type`: `none` / `event` / `state`; for `aliases` see "Aliases" below |
 | Event table | `time: {type: "event", field: "<field>"}` | Agent | Names the field of the time of occurrence (`date` or `zoned_datetime`); this field must be required: every row has a time of occurrence |
 | State table | `time: {type: "state", granularity: "date" \| "instant"}`, `entity_key` (optional, an array of field names, such as `["category"]`) | Agent | The valid interval is managed by saveslot and does not appear as a field; `entity_key` is an optional natural key, and the fields it lists must be required; key fields do not change with valid time, and key uniqueness is uniqueness across all time (see "Time · Writing by `entity_key`") |
@@ -218,6 +219,7 @@ An Agent that does not rename can ignore IDs entirely; omitting a field is not t
 ```json
 {
   "slot": "health", "base_version": null, "timezone": "Asia/Shanghai",
+  "description": "Runs and mileage; not meals or sleep",
   "tables": [
     {
       "name": "runs", "kind": "base", "description": "One row per run",

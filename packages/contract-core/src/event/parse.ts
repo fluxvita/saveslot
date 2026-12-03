@@ -10,6 +10,7 @@
 // vocabulary without one is reported as an issue: the event is not `ok`, and the caller stops.
 
 import { check, type Issues, isObject, type Json, keys, type ShapeChecker, str } from "./check.ts";
+import { compiledEventVersion } from "./compiled.ts";
 import {
   EVENT_TYPES,
   type EventType,
@@ -346,6 +347,23 @@ export function parseEvent(
     const has = "ctx" in blocks || removedSet.has("ctx");
     if (v === 2) check(has, "ctx", "required at v = 2", issues);
     else check(!has, "ctx", "only at v = 2", issues);
+  }
+  // §5.5: a `schema.compiled` is at v = 2 exactly when it uses the slot's description, in its
+  // definition or as a slot-level `change_description` (compiledEventVersion); at v = 1 the keys
+  // are those they always were, so a v = 1 event using either is not well-formed.
+  if (type === "schema.compiled") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    const c = blocks["compiled"];
+    const ch = blocks["changes"];
+    if (isObject(c) && Array.isArray(ch) && ch.every((x) => isObject(x) && isObject(x["target"]))) {
+      const uses =
+        compiledEventVersion(
+          c as { description?: string },
+          ch as unknown as readonly { target: object; change: string }[],
+        ) === 2;
+      if (v === 2) check(uses, "header.v", "2 without the slot's description", issues);
+      else check(!uses, "header.v", "the slot's description only at v = 2", issues);
+    }
   }
   // §5.2: an import raises the restore count, so it is at least 1; the user it registers is its
   // actor.

@@ -112,7 +112,7 @@ class Findings {
 }
 
 function description(d: string | undefined, at: string, out: Findings): void {
-  const p = `${at}/description`;
+  const p = at === "" ? "description" : `${at}/description`;
   if (d === undefined || d.trim() === "") out.add(p, "description_missing");
   else {
     if (codePoints(d) > DESCRIPTION_MAX)
@@ -435,6 +435,8 @@ export function validate(doc: DocSlot, existingSlotNames: readonly string[]): Sc
     out.add("slot", "out_of_bounds", { max: String(SLOTS_MAX) });
   }
   if (!isTimeZone(doc.timezone)) out.add("timezone", "timezone_unknown");
+  // The slot's description: a table's rules, only it may be left out (07 «schema 文档格式»).
+  if (doc.description !== undefined) description(doc.description, "", out);
   if (doc.tables.length > TABLES_MAX) {
     out.add("tables", "out_of_bounds", { max: String(TABLES_MAX) });
     // Each table past the bound is not looked at: the document is refused already.

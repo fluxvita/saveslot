@@ -425,6 +425,7 @@
 - 三档：`list`（默认，slot 与表的清单，按表分页）、`table`（某几张表的字段、单位、精度、关系、规则原文、依赖、概况；`tables` 必填，1–10 张）、`schema`（某个 slot 的完整 schema 文档，附 slot 策略；`slot` 必填）。缺了必填的参数报 `invalid_argument`（`missing`）。
 - 只列可见范围内的 slot 与表；概况、取值示例、关系只涉及可见的表。`slot` 参数指向不存在或不可见的 slot，报 `not_found`（`slot`）。
 - **别名**：表与字段可带 `aliases`（schema 作者写的用户说法、旧称、口语叫法）。`list` 档带表的别名，`table` 档带表与每个字段的别名，`schema` 档是文档原样。别名是不可信文本（第 8 节），**不参与名字解析**：请求与受限 SQL 里只认名字，写了别名的请求照旧报 `unknown_table` / `unknown_field`；报错的 `nearest` 怎样借别名给出对的名字，见第 11 节。改别名的改动码是 `change_aliases`，归入自动生效类别 `description`。
+- **slot 的说明**：slot 可带一句说明（schema 文档 slot 一级的 `description`，可选），写这个 slot 记什么、不记什么，让调用方在几个都能记同一类事的 slot 之间分得清。`list` 档每个 slot 带它，没有说明时不给这个键；`schema` 档在文档里带着它；`table` 档不带（它讲一张表）。它是不可信文本（第 8 节）。加、改、去掉它是 slot 一级的 `change_description`，与表的说明同归自动生效类别 `description`；新建 slot 时写的说明随 `create_slot` 生效，不单列一项。
 - `table` 档的表定义带 `external_key`（声明了来源键时：键字段的名字）。
 - `schema` 档返回的文档 ID 与 `base_version` 已填好，可以直接改了交给 `schema_draft`；原样交回是 `no_change`。文档由当前版本的编译后定义生成，派生规则的文本是提交时的原文（见 data-model「schema 文档格式」）。带 `draft`（草稿 ID）时返回切换到那份草稿之后整个 slot 的文档：由草稿编译后的定义生成，生成法同上（草稿列出的派生表取草稿里的规则文本，没列出的取当前生效的），不论草稿处于什么状态；`sv` 是这份草稿编译成的版本。文档的 `base_version` 是它成立的那个版本，交回时照常按它判断过时：
   - 待确认的草稿：slot 的当前版本（草稿开着时 slot 不会切换）。原样交回是提交一份同样的新草稿、取代它；改一处再交同理。
@@ -593,7 +594,7 @@
 
   | 明细码 | 什么时候 |
   |---|---|
-  | `description_missing` | 表、字段、派生字段没写说明（`description` 必填），或写成空串、全是空白 |
+  | `description_missing` | 表、字段、派生字段没写说明（`description` 必填），或写成空串、全是空白；slot 的说明可以不写，写了是空串、全是空白时同样报它 |
   | `unknown_type` | 字段的 `type` 不是 types 4.2 的 `FieldType` 之一。明细带 `allowed_values`：全部 `FieldType` |
   | `entity_key_not_required` | `entity_key` 列出的字段不是必填字段 |
   | `unknown_reference` | 文档里按名字指向的东西不存在：`time.field`、`entity_key`、`external_key`、`together`、`duplicate_keys` 里的字段名，`ref.table` 里的表名 |

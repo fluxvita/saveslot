@@ -70,6 +70,8 @@ export interface CatalogListResult {
     readonly slot_id: SlotId;
     readonly sv: number;
     readonly timezone: string;
+    /** The slot's description (04-contract-types `CatalogList`); absent when it has none. */
+    readonly description?: string;
     readonly tables: readonly {
       readonly table: string;
       readonly kind: "base" | "derived";
@@ -376,6 +378,7 @@ export async function catalogInTx(
         slot_id: s.slot,
         sv: s.sv,
         timezone: s.timezone,
+        ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
         tables: ts.map((t) => ({
           table: t.name,
           kind: t.kind,

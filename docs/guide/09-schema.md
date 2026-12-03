@@ -63,6 +63,8 @@ A few points to notice when reading this document:
 - **`time_dependency`** states how the rule relates to time, which decides whether the result can be computed in advance and stored. It has three values: `none`, the result does not depend on time; `bucketed`, the result is bucketed by valid time (here by month), each bucket is computed and stored, and recomputed only when the base data changes; `now`, the result depends on "today" (for example "budget left this month") and changes as the day passes, so it is computed on every read (chapter 7, section 14).
 - **`days_recorded`, `first_date` and `last_date` are coverage columns.** Does "89 yuan spent in November" mean the whole month was recorded, or only three days? saveslot does not judge: which days "should" have records is domain knowledge. The coverage columns lay the facts out and let the reading side judge (section 7).
 
+The slot itself can also carry one sentence of description, which this document does not write: add `"description": "Household spending and budgets; not investments"` next to `slot` and `timezone`. It is not required, but when the user has two slots that could both record spending (say `ledger` and `household`), an agent cannot tell from the names alone which one to write to; this sentence tells it what each slot records and what it does not. It appears after the slot's time zone in `saveslot_catalog`'s list; changing it, like changing a table's description, takes effect at once by default.
+
 Tables and fields can also carry two things not used in this document:
 
 - **`aliases`**: other names the user has for this table or field; see the "Aliases" subsection below.

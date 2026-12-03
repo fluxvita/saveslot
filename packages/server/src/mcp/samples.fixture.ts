@@ -18,6 +18,7 @@ export const SAMPLES: Readonly<
           slot_id: "sl_MPG1CD4R15VDJKYT",
           sv: 1,
           timezone: "Asia/Shanghai",
+          description: "household spending and budgets; not investments",
           tables: [
             {
               table: "expenses",
