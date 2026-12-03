@@ -1,5 +1,6 @@
 // The result budget (docs/zh-CN/spec/05-surfaces.md §3 «结果预算», MCP only): a result's text is at
-// most 100,000 characters.
+// most 30,000 characters, so that a host puts it in the model's context whole: a host may save a
+// longer result to a file for the model to search, or cut it.
 //   - A page of a list (query's rows, history's entries or rows, pending items, the catalog's
 //     tables): as many as fit are shown, and the cut is the page's end: the operation is called
 //     again for that many, so that the next page starts at the first not shown and nothing is
@@ -17,8 +18,7 @@ import { ContractError } from "@fluxvita/saveslot-service";
 import type { ToolName } from "./names.ts";
 import { renderResult } from "./render.ts";
 
-/** The budget of a result's text, in characters (05 §3). */
-export const BUDGET = 100_000;
+export { BUDGET } from "./result-budget.ts";
 
 /** The room the line giving the next page's handle takes: a handle is at most 1,024 characters. */
 const HANDLE_ROOM = 1_200;

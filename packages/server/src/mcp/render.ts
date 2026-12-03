@@ -43,6 +43,7 @@ import {
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
 import type { ToolName } from "./names.ts";
+import { BUDGET } from "./result-budget.ts";
 import {
   code,
   handle,
@@ -470,6 +471,10 @@ function rowsOf(rows: readonly unknown[], historical = false): Line[] {
 const ofTotal = (shown: number, total: unknown): Part[] =>
   int(total) !== undefined ? t`${num(shown)} of ${num(int(total) as number)}` : t`${num(shown)}`;
 
+/** Why a result shows fewer than asked: cut at the result budget (05 §3 «结果预算»). */
+const cutAt = (r: R): Part[] =>
+  isObj(r["truncated"]) ? t` (cut at the result limit of ${num(BUDGET)} characters)` : [];
+
 /**
  * The page's end (05 §4.2 `truncated`): shown of the result's own total, and the next page's
  * handle, as the service signed it.
@@ -484,7 +489,7 @@ function pageOf(
   const next = str(r["next_cursor"]);
   if (next === undefined && !isObj(r["truncated"])) return [];
   return [
-    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${next !== undefined ? t`; next page: cursor=${as(next, handle)}` : []}; or narrow the request (${narrow()})`,
+    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, handle)}` : []}; or narrow the request (${narrow()})`,
   ];
 }
 
@@ -1089,8 +1094,8 @@ function sql(r: R, now: Date): Table {
       ...(more
         ? [
             total !== undefined
-              ? t`Showing the first ${num(rows.length)} of ${num(total)} rows. Add conditions or aggregate (max_rows is at most 1,000).`
-              : t`Showing the first ${num(rows.length)} rows; there are more. Add conditions or aggregate (max_rows is at most 1,000).`,
+              ? t`Showing the first ${num(rows.length)} of ${num(total)} rows${cutAt(r)}. Add conditions or aggregate (max_rows is at most 1,000).`
+              : t`Showing the first ${num(rows.length)} rows${cutAt(r)}; there are more. Add conditions or aggregate (max_rows is at most 1,000).`,
           ]
         : []),
       ...remindersOf(r, now),

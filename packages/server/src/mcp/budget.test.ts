@@ -9,7 +9,11 @@ import { describe, expect, it } from "vitest";
 import { budgetFor } from "./budget.ts";
 import type { ToolName } from "./names.ts";
 import { renderError, renderResult } from "./render.ts";
+import { BUDGET } from "./result-budget.ts";
 import { SAMPLES } from "./samples.fixture.ts";
+
+/** What a result cut at the budget says of the cut. */
+const CUT = ` (cut at the result limit of ${BUDGET} characters)`;
 
 type R = Record<string, unknown>;
 
@@ -67,7 +71,7 @@ describe("a page over the budget", () => {
     expect(out["truncated"]).toEqual({ shown, total: 500 });
     const text = renderResult("saveslot_query", out);
     expect(text.length).toBeLessThanOrEqual(budget);
-    expect(text).toContain(`Showing ${shown} of 500 rows; next page: cursor=${CURSOR}`);
+    expect(text).toContain(`Showing ${shown} of 500 rows${CUT}; next page: cursor=${CURSOR}`);
     // One more row would not have fitted.
     const more = { ...page(shown + 1, 500), truncated: { shown: shown + 1, total: 500 } };
     // (less the room kept for the line of the next page's handle)
@@ -150,7 +154,7 @@ describe("a sql result over the budget", () => {
     const text = renderResult("saveslot_sql", out);
     expect(text.length).toBeLessThanOrEqual(budget);
     expect(text).not.toContain(CURSOR);
-    expect(text).toContain(`Showing the first ${shown} rows; there are more.`);
+    expect(text).toContain(`Showing the first ${shown} rows${CUT}; there are more.`);
   });
 
   it("one row larger than the budget: too large, to select less in the statement", async () => {
@@ -201,7 +205,7 @@ describe("a page of changes over the budget", () => {
     expect(out["truncated"]).toEqual({ shown, total: 500 });
     const text = renderResult("saveslot_history", out);
     expect(text.length).toBeLessThanOrEqual(budget);
-    expect(text).toContain(`Showing ${shown} of 500 changes; next page: cursor=${CURSOR}`);
+    expect(text).toContain(`Showing ${shown} of 500 changes${CUT}; next page: cursor=${CURSOR}`);
   });
 
   it("one change larger than the budget: too large, to ask with a smaller limit", async () => {
@@ -492,5 +496,16 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
 
   it("one that fits is left as it is", () => {
     expect(budgetFor("saveslot_schema_draft", 100_000).finish(created)).toBe(created);
+  });
+});
+
+describe("the budget's number", () => {
+  // A host may not put a longer result in the context: Claude Code saves an MCP result over
+  // 50,000 characters to a file for the model to search, and cuts one over 25,000 tokens (about one
+  // a character for text in CJK). Results of one turn over 200,000 characters together are saved
+  // too: six at the budget stay under it.
+  it("keeps a result whole in a host that saves or cuts a longer one", () => {
+    expect(BUDGET).toBeLessThanOrEqual(25_000 + 5_000);
+    expect(BUDGET * 6).toBeLessThanOrEqual(200_000);
   });
 });
