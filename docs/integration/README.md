@@ -13,7 +13,7 @@ Both reach the same saveslot service and the same data. Three later sections app
 
 ## What 0.2.0 has and does not have yet
 
-0.2.0 is the current public release (the first was 0.1.0), with both local mode and server mode. The full list is in [spec `07-scope-v1.md` §7](../spec/07-scope-v1.md#7-what-020-provides).
+0.2.0 is the current public release (the first was 0.1.0), with both local mode and server mode. The full list is in [spec `07-scope-v1.md` §7](../spec/07-scope-v1.md#7-what-this-version-provides).
 
 **It has:**
 
