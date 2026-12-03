@@ -1,5 +1,15 @@
 # @fluxvita/saveslot-daemon
 
+## 0.3.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [1e6fe07]
+  - @fluxvita/saveslot-server@0.3.0-rc.1
+  - @fluxvita/saveslot-service@0.3.0-rc.1
+  - @fluxvita/saveslot-store-pglite@0.3.0-rc.1
+  - @fluxvita/saveslot-store-postgres@0.3.0-rc.1
+
 ## 0.3.0-rc.0
 
 ### Minor Changes

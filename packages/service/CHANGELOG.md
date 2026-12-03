@@ -1,5 +1,14 @@
 # @fluxvita/saveslot-service
 
+## 0.3.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [1e6fe07]
+  - @fluxvita/saveslot-kernel@0.3.0-rc.1
+  - @fluxvita/saveslot-contract@0.3.0-rc.1
+  - @fluxvita/saveslot-contract-core@0.3.0-rc.1
+
 ## 0.3.0-rc.0
 
 ### Minor Changes
