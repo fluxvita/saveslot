@@ -43,6 +43,7 @@ import {
 import {
   type Api,
   type ApiContext,
+  closesConnection,
   errorBody,
   header,
   readBytes,
@@ -88,6 +89,11 @@ interface Caller {
    * request is made once more on the tenant opened again (the use throws RetryOnLostConnection).
    */
   readonly lost: { hit: boolean; readonly retryable: boolean };
+  /**
+   * Set when a tool call was answered `unavailable` (`outdated`): the request's answer closes its
+   * connection, so that a retry may reach a newer process (05-surfaces §14).
+   */
+  readonly closing: { hit: boolean };
   /** Writes a tool call's record, in the server mode; absent: none (the local mode). */
   readonly record?: (tool: Tool, started: number, end: CallEnd) => void;
 }
@@ -188,7 +194,7 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
 
 /** Calls the tool's operation: the result, or the contract's error as an error result. */
 async function call(
-  { principal, ctx, tenant, lost, record }: Caller,
+  { principal, ctx, tenant, lost, closing, record }: Caller,
   tool: Tool,
   args: Readonly<Record<string, unknown>>,
 ): Promise<CallToolResult> {
@@ -260,6 +266,7 @@ async function call(
       return { isError: true, content: [] };
     }
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
+    if (closesConnection(refused)) closing.hit = true;
     outcome = { error: errorBody(refused) };
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
@@ -448,8 +455,9 @@ export function handleMcp(
       }
       const headers = sdkHeaders(req.headers);
       // The whole response is made while the tenant is lent: its body is read before it goes back.
-      const { response, body } = await resolved.use(async (tenant) => {
+      const { response, body, close } = await resolved.use(async (tenant) => {
         const lost = { hit: false, retryable: singleToolCall(parsed) };
+        const closing = { hit: false };
         const response = await adapter.handler.fetch(
           new Request("http://local/mcp", {
             method: req.method ?? "GET",
@@ -468,6 +476,7 @@ export function handleMcp(
                   tenant,
                   handshake: isHandshake(parsed),
                   lost,
+                  closing,
                   ...(record !== undefined ? { record } : {}),
                 } satisfies Caller,
               },
@@ -479,12 +488,14 @@ export function handleMcp(
           response.body === null ? undefined : new Uint8Array(await response.arrayBuffer());
         // Nothing of it was sent: the request is made once more, on the tenant opened again.
         if (lost.hit) throw new RetryOnLostConnection();
-        return { response, body };
+        return { response, body, close: closing.hit };
       });
       const out: Record<string, string> = { "cache-control": "no-store" };
       response.headers.forEach((v, k) => {
         out[k] = v;
       });
+      // After the response's own headers: a tool call answered `outdated` closes the connection.
+      if (close) out["connection"] = "close";
       res.writeHead(response.status, out);
       res.end(body);
       finish(response.status);

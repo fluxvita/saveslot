@@ -541,6 +541,14 @@ function insufficientScopeChallenge(e: ContractError): string {
     : 'Bearer error="insufficient_scope"';
 }
 
+/**
+ * Whether an error's answer closes its connection: `unavailable` (`outdated`), from a process older
+ * than the tenant's storage (05-surfaces §14).
+ */
+export function closesConnection(e: ContractError): boolean {
+  return e.code === "unavailable" && e.detail["reason"] === "outdated";
+}
+
 export function sendError(req: IncomingMessage, res: ServerResponse, e: ContractError): number {
   const status = HTTP_STATUS[e.code];
   const retryAfter = e.detail["retry_after"];
@@ -555,6 +563,9 @@ export function sendError(req: IncomingMessage, res: ServerResponse, e: Contract
         : {}),
       // 05-surfaces §14: `rate_limited`, and `unavailable` when it says when to try again.
       ...(typeof retryAfter === "number" ? { "retry-after": String(retryAfter) } : {}),
+      // An older process (05-surfaces §14): the connection closed, so that a retry opens a new one,
+      // which a load balancer forwarding by connection may hand to a newer process.
+      ...(closesConnection(e) ? { connection: "close" } : {}),
     },
   );
   return status;

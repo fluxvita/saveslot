@@ -194,14 +194,14 @@ export function contractError(
 ): ContractError {
   if (e instanceof ContractError) return e;
   // The tenant's storage refused this process (02-architecture §7 «进程、单写者、串行写»): of a
-  // newer format than this version knows, the process is to be replaced and a retry goes to
-  // another; sealed by an import in progress, a write waits for it. Before a read not recorded: a
+  // newer format than this version knows, the process is being replaced (`outdated`), and a retry,
+  // on a new connection, may reach another; sealed by an import in progress, a write waits for it. Before a read not recorded: a
   // record refused for the format refuses its read as the read itself would be.
   const refused = storageRefusal(e);
   if (refused === "format_too_new") {
     warn("tenant_format_too_new", o.tenant !== undefined ? { tenant: o.tenant } : {});
     return new ContractError("unavailable", "this server is older than the tenant's storage", {
-      reason: "stopping",
+      reason: "outdated",
       retry_after: FORMAT_RETRY_AFTER,
     });
   }

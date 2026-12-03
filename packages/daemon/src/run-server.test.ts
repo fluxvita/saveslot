@@ -4349,18 +4349,21 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
 );
 
 // A tenant's storage of a newer format than this version knows (02-architecture §7): another version
-// upgraded it. The call is answered unavailable (stopping), to retry elsewhere, and logged; the
-// process stays ready, for its other tenants. The store's refusal stood in for by a wrapped store.
+// upgraded it. The call is answered unavailable (outdated), its connection closed, to retry
+// elsewhere, and logged; the process stays ready, for its other tenants. The store's refusal stood in
+// for by a wrapped store.
 describe("runServer: a storage newer than this version", () => {
   it(
-    "the call is unavailable (stopping, retry_after 1) and logged; /ready stays 200",
+    "the call is unavailable (outdated, retry_after 1), its connection closed, on /v1 and /mcp, and logged; /ready stays 200",
     async () => {
       const c = await controlDb();
       const t = tenants();
       let newer = false;
+      // Store transactions let through before the refusals start (a request's authentication).
+      let passFirst = 0;
       type Store = Awaited<ReturnType<TenantPoolOptions["backend"]["open"]>>;
       const refuse = <T>(go: () => Promise<T>): Promise<T> =>
-        newer
+        newer && passFirst-- <= 0
           ? Promise.reject(
               Object.assign(new Error("storage format 6 is newer than this version's"), {
                 code: "format_too_new",
@@ -4402,16 +4405,50 @@ describe("runServer: a storage newer than this version", () => {
         warn: (event) => warned.push(event),
       });
       const auth = { authorization: `Bearer ${token}` };
+      const mcp = () =>
+        send(s, {
+          method: "POST",
+          path: "/mcp",
+          headers: {
+            ...auth,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2025-11-25",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "saveslot_catalog", arguments: {} },
+          }),
+        });
       try {
-        expect((await send(s, { path: "/v1/slots", headers: auth })).status).toBe(200);
+        const served = await send(s, { path: "/v1/slots", headers: auth });
+        expect(served.status).toBe(200);
+        expect(served.headers["connection"]).not.toBe("close");
         expect((await send(s, { path: "/ready" })).status).toBe(200);
         newer = true;
         const refused = await send(s, { path: "/v1/slots", headers: auth });
         expect(refused.status).toBe(503);
         expect(JSON.parse(refused.body)).toMatchObject({
-          error: { code: "unavailable", reason: "stopping", retry_after: 1 },
+          error: { code: "unavailable", reason: "outdated", retry_after: 1 },
         });
+        // Closed, so that a retry opens a new connection, which may reach a newer process
+        // (05-surfaces §14).
+        expect(refused.headers["connection"]).toBe("close");
         expect(warned).toContain("tenant_format_too_new");
+        // On /mcp: refused at authentication, as /v1 is; or, authenticated, in the tool call, whose
+        // result says so, and the request's answer closes the connection too.
+        const atAuth = await mcp();
+        expect(atAuth.status).toBe(503);
+        expect(JSON.parse(atAuth.body)).toMatchObject({ error: { reason: "outdated" } });
+        expect(atAuth.headers["connection"]).toBe("close");
+        passFirst = 1;
+        const called = await mcp();
+        expect(called.status).toBe(200);
+        expect(called.body).toContain('"isError":true');
+        expect(called.body).toContain("older than the data's storage format");
+        expect(called.headers["connection"]).toBe("close");
         const ready = await send(s, { path: "/ready" });
         expect(ready.status).toBe(200);
         expect(JSON.parse(ready.body)).not.toHaveProperty("reason");

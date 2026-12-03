@@ -2997,6 +2997,8 @@ function ownNext(error: R): Part[] | undefined {
         return t`saveslot is busy; ${when}.`;
       case "stopping":
         return t`saveslot is stopping; ${when}.`;
+      case "outdated":
+        return t`This saveslot server is older than the data's storage format and is being replaced; ${when}.`;
       case "starting":
         return t`saveslot is starting; ${when}.`;
       case "reconciling":
