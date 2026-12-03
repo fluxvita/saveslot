@@ -210,9 +210,11 @@ async function call(
     // Taken once a call: not again when the call is made once more (its first try met the
     // connection gone).
     if (tenant.retryOnLost !== false) ctx.rateLimit?.take(tenant.tenant);
+    // The forms a host sends before loading the schema, read as the schema has them (05 §2).
+    const read = tool.read?.(args) ?? args;
     // What MCP does not expose (05 §2) is refused here: the operation itself would take it.
     const withheld =
-      Object.keys(args).find((k) => Object.hasOwn(tool.withheld, k)) ?? tool.refuse?.(args);
+      Object.keys(read).find((k) => Object.hasOwn(tool.withheld, k)) ?? tool.refuse?.(read);
     if (withheld !== undefined) {
       throw new ContractError("invalid_argument", "not a parameter of this tool", {
         reason: "malformed",
@@ -221,7 +223,7 @@ async function call(
     }
     // As on HTTP, the key goes with the call, not in the parameters; an operation that takes
     // none (a read) refuses it.
-    const { task, idempotency_key: idempotencyKey, ...params } = args;
+    const { task, idempotency_key: idempotencyKey, ...params } = read;
     for (const [param, v] of [
       ["task", task],
       ["idempotency_key", idempotencyKey],
@@ -267,7 +269,7 @@ async function call(
     }
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
     if (closesConnection(refused)) closing.hit = true;
-    outcome = { error: errorBody(refused) };
+    outcome = { error: withExample(errorBody(refused), tool) };
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
   record?.(
@@ -309,6 +311,28 @@ async function call(
       },
     ],
   };
+}
+
+/**
+ * A refused argument's error with a whole call of the tool that works, when it gives none of its
+ * own (05 §7 `invalid_argument`): the tool's first example that has the parameter named, else its
+ * first with any. A model that called the tool without its schema in view sees how it is called.
+ */
+export function withExample(
+  error: Record<string, unknown>,
+  tool: Pick<Tool, "examples">,
+): Record<string, unknown> {
+  if (
+    error["code"] !== "invalid_argument" ||
+    (error["reason"] !== "malformed" && error["reason"] !== "missing") ||
+    error["example"] !== undefined
+  )
+    return error;
+  const param = typeof error["param"] === "string" ? error["param"].split("/")[0] : undefined;
+  const example =
+    tool.examples.find((x) => param !== undefined && param !== "" && Object.hasOwn(x, param)) ??
+    tool.examples.find((x) => Object.keys(x).length > 0);
+  return example === undefined ? error : { ...error, example };
 }
 
 /**

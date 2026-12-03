@@ -55,6 +55,11 @@ export interface Tool {
   readonly withheld: Readonly<Record<string, string>>;
   /** A field inside the arguments MCP does not expose (05 §2), as the path to it, if one is there. */
   readonly refuse?: (args: Readonly<Record<string, unknown>>) => string | undefined;
+  /**
+   * The arguments as the tool's schema has them, from the forms a host sends when it calls the
+   * tool before loading its schema (05 §2 «看不到 schema 时的写法»); anything else as it is.
+   */
+  readonly read?: (args: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
   /** Every hint stated, the read tools' `destructiveHint: false` too: some hosts require each one (05 §8). */
   readonly annotations: {
     readonly readOnlyHint: boolean;
@@ -169,6 +174,26 @@ const WRITE_OP: JsonSchema = {
   additionalProperties: false,
 };
 
+/**
+ * A table named by `slot` and `table` apart, or by `slot` alone, as one name (05 §2 «看不到 schema
+ * 时的写法»): `slot` and a bare `table` are `slot.table`; `slot` with no `table` is the table's name,
+ * bare or `slot.table`, which the operation resolves as any table name: one visible slot having a
+ * bare name reads it, two are `ambiguous_table` with both. A `table` that names its slot already
+ * drops a `slot` that is that slot, and keeps any other, which the operation refuses.
+ */
+function tableNamed(args: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const { slot, table, ...rest } = args;
+  if (typeof slot !== "string" || slot === "") return args;
+  if (table === undefined) return { ...rest, table: slot };
+  if (typeof table !== "string" || table === "") return args;
+  const dot = table.indexOf(".");
+  if (dot < 0) return { ...rest, table: `${slot}.${table}` };
+  return fold(table.slice(0, dot)) === fold(slot) ? { ...rest, table } : args;
+}
+
+/** A name as the kernel compares names: ASCII letters folded. */
+const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
 /** The index of an evidence segment that carries `level`, if any. */
 function levelIn(evidence: unknown): number | undefined {
   if (!Array.isArray(evidence)) return undefined;
@@ -256,6 +281,7 @@ export const TOOLS: readonly Tool[] = [
       task,
     },
     withheld: {},
+    read: tableNamed,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       { table: "ledger.expenses" },
@@ -290,6 +316,13 @@ export const TOOLS: readonly Tool[] = [
     withheld: {
       cursor:
         "no next page over MCP: the text says there are more rows, to narrow or aggregate (05 §3)",
+    },
+    // The statement under `query`, as hosts call it before loading the schema (05 §2).
+    read: (args) => {
+      const { query, ...rest } = args;
+      return typeof query === "string" && rest["sql"] === undefined
+        ? { ...rest, sql: query }
+        : args;
     },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
@@ -361,6 +394,7 @@ export const TOOLS: readonly Tool[] = [
       external_key: "a read takes no source key (04-contract-types §1.5)",
       key: "05 §9.1 gives history no derived-row target",
     },
+    read: tableNamed,
     // Which parameters go with which `mode` is said in each parameter's description, and the
     // operation refuses a mode with the wrong ones (`mode_mismatch`) or without its own
     // (`missing`): not a top-level `oneOf` by mode, which a host that clamps the arguments to the
