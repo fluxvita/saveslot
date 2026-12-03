@@ -1,8 +1,7 @@
 // Naming a row read as of a moment (08 «状态机 · 已退役»: by the compiled definition of the version
 // in effect then), on the definitions directly. What a version switches to on the same physical
-// table (names, texts) is named as then; a version answered by another physical table (a field
-// added or dropped, 07 «改动分类与迁移手段») is not read here yet, and says so rather than naming
-// the rows as now.
+// table (names, texts) is named as then; so is a version answered by another physical table (a field
+// added or dropped, 07 «改动分类与迁移手段»), whose physical table, retired since, answers.
 
 import type {
   CompiledBaseTable,
@@ -93,7 +92,7 @@ describe("a row read as of a version is named as that version defines it", () =>
     expect(byName(shown.table, VALUES)).toEqual({ date: "2026-11-02", note: "tea" });
   });
 
-  it("another physical table then: not_in_this_version; no definition: internal; no such table then: as now", () => {
+  it("another physical table then: read and named as that version has it; no definition: internal; no such table then: as now", () => {
     const now = table({
       name: "spending",
       physical: "t_t1_v2",
@@ -110,16 +109,9 @@ describe("a row read as of a version is named as that version defines it", () =>
         ["f2", "note"],
       ],
     });
-    // Reading a retired physical table comes with the migrations that build it: not named as now.
-    expect(() => namedAsOf(schema(1, "ledger", rebuilt), { slot: "books", table: now })).toThrow(
-      expect.objectContaining({
-        code: "not_in_this_version",
-        detail: expect.objectContaining({ reason: "not_implemented" }),
-      }),
-    );
-    // The same, with that physical table empty (restructured while never written): no row then,
-    // named as that version has it.
-    expect(namedAsOf(schema(1, "ledger", rebuilt), { slot: "books", table: now }, true)).toEqual({
+    // Another physical table then (rebuilt since, or restructured while never written): read and
+    // named as that version has it, from its physical table (05-time «返回契约»).
+    expect(namedAsOf(schema(1, "ledger", rebuilt), { slot: "books", table: now })).toEqual({
       slot: "ledger",
       table: rebuilt,
     });
