@@ -33,6 +33,36 @@ const RULES = [
   ["t9", "long_runs", "SELECT count(*) AS n FROM runs WHERE laps * 4000000000 > 0", ["n"], "none"],
   // Over the timeless table `shoes`, by model.
   ["t10", "by_model", "SELECT model AS m, count(*) AS n FROM shoes GROUP BY 1", ["m", "n"], "none"],
+  // Buckets of the date time field of `runs`, each read through a range on that field.
+  ["t11", "by_day", "SELECT date AS d, count(*) AS n FROM runs GROUP BY 1", ["d", "n"], "bucketed"],
+  [
+    "t12",
+    "by_week",
+    "SELECT date_trunc('week', date::timestamp)::date AS w, count(*) AS n FROM runs GROUP BY 1",
+    ["w", "n"],
+    "bucketed",
+  ],
+  [
+    "t13",
+    "by_month",
+    "SELECT date_trunc('month', date::timestamp)::date AS m, count(*) AS n FROM runs GROUP BY 1",
+    ["m", "n"],
+    "bucketed",
+  ],
+  [
+    "t14",
+    "by_quarter",
+    "SELECT date_trunc('quarter', date::timestamp)::date AS q, count(*) AS n FROM runs GROUP BY 1",
+    ["q", "n"],
+    "bucketed",
+  ],
+  [
+    "t15",
+    "by_year",
+    "SELECT date_trunc('year', date::timestamp)::date AS y, count(*) AS n FROM runs GROUP BY 1",
+    ["y", "n"],
+    "bucketed",
+  ],
 ] as const;
 type DerivedId = (typeof RULES)[number][0];
 
@@ -259,6 +289,97 @@ describe("a rule failing on the new data, the groups worked out first", () => {
       });
       expect(r).toEqual(RULE_FAILED);
       expect(await tailSeq()).toBe(before);
+    },
+    T,
+  );
+});
+
+describe("buckets of the time field, refreshed group by group across their boundaries", () => {
+  it(
+    "month ends, a leap day, a new year, Monday weeks, quarters; a row moved across them, one revoked",
+    async () => {
+      const days = [
+        "2023-12-31", // Sunday, the week of 2023-12-25
+        "2024-01-01", // Monday
+        "2024-01-31",
+        "2024-02-01",
+        "2024-02-28",
+        "2024-02-29",
+        "2024-03-01",
+        "2024-03-31", // Sunday, a quarter's last day
+        "2024-04-01", // Monday, a quarter's first day
+        "2024-12-31",
+        "2025-01-01",
+      ];
+      const rows = new Map<string, { row: string; ver: string }>();
+      for (const date of days) {
+        const r = await send({
+          sv: 1,
+          ops: [
+            {
+              intent: "insert",
+              table: "runs",
+              set: { date, distance: { value: "1", unit: "km" } },
+            },
+          ],
+        });
+        expect(r).not.toHaveProperty("refused");
+        rows.set(date, { row: rowOf(r), ver: verOf(r) });
+        await expectRefreshed();
+      }
+      // One row moved from a quarter's last Sunday to the next quarter's first Monday: its old
+      // and new groups are both refreshed. One revoked on a leap day.
+      const moved = rows.get("2024-03-31") as { row: string; ver: string };
+      const m = await send({
+        sv: 1,
+        ops: [
+          {
+            intent: "correct",
+            table: "runs",
+            row: moved.row,
+            ver: moved.ver,
+            set: { date: "2024-04-01" },
+          },
+        ],
+      });
+      expect(m).not.toHaveProperty("refused");
+      await expectRefreshed();
+      const leap = rows.get("2024-02-29") as { row: string; ver: string };
+      const v = await send({
+        sv: 1,
+        ops: [{ intent: "revoke", table: "runs", row: leap.row, ver: leap.ver }],
+      });
+      expect(v).not.toHaveProperty("refused");
+      await expectRefreshed();
+      // The groups and their counts, computed here and not by the database.
+      const live = days
+        .filter((d) => d !== "2024-03-31" && d !== "2024-02-29")
+        .concat(["2024-04-01"]);
+      const at = (d: string) => new Date(`${d}T00:00:00Z`);
+      const monday = (d: string) => {
+        const x = at(d);
+        x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
+        return x.toISOString().slice(0, 10);
+      };
+      const quarter = (d: string) =>
+        `${d.slice(0, 4)}-${String(Math.floor((Number(d.slice(5, 7)) - 1) / 3) * 3 + 1).padStart(2, "0")}-01`;
+      const counts = (bucket: (d: string) => string) => {
+        const c = new Map<string, number>();
+        for (const d of live) c.set(bucket(d), (c.get(bucket(d)) ?? 0) + 1);
+        return [...c].sort().map(([k, n]) => [JSON.stringify([k]), String(n)]);
+      };
+      const stored = (id: DerivedId) =>
+        s.store.read(async (tx) =>
+          (await compare(tx, id)).got.map(([k, values]) => [
+            k,
+            (values as Record<string, unknown>)["f2"],
+          ]),
+        );
+      expect(await stored("t11")).toEqual(counts((d) => d));
+      expect(await stored("t12")).toEqual(counts(monday));
+      expect(await stored("t13")).toEqual(counts((d) => `${d.slice(0, 7)}-01`));
+      expect(await stored("t14")).toEqual(counts(quarter));
+      expect(await stored("t15")).toEqual(counts((d) => `${d.slice(0, 4)}-01-01`));
     },
     T,
   );

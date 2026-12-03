@@ -813,6 +813,128 @@ const WEEKLY_FIELDS = [
 ];
 
 describe("fixed cases", () => {
+  it("a bucket rule with a string constant that looks like nothing special: partitions give the full result", async () => {
+    // The partition query is built from the rule's text, where a string constant is written as
+    // it is; whatever it holds must reach the database unchanged.
+    await load(tableOf("t1"), [
+      run("2024-01-01", "1", { f4: "@@KEY0@@" }),
+      run("2024-01-02", "1", { f4: "fine" }),
+      run("2024-01-08", "1"),
+    ]);
+    const e = evaluateRule(
+      derivedSchema(
+        rule(
+          "SELECT date_trunc('week', date::timestamp)::date AS w, count(*) AS n FROM runs WHERE feeling IS DISTINCT FROM '@@KEY0@@' GROUP BY 1",
+          ["w", "n"],
+          "bucketed",
+        ),
+      ),
+      "t9",
+    );
+    const full = await attempt("s_phys", e.all.sql);
+    if ("error" in full) throw new Error(full.error);
+    expect(sorted(byKey(e, full.rows)).map(([, d]) => [d.key[0], d.values["f2"]])).toEqual([
+      ["2024-01-01", "1"],
+      ["2024-01-08", "1"],
+    ]);
+    expect(e.partition(["2024-01-01"]).sql).toContain("'@@KEY0@@'");
+    expect(await partitionsAgree(e, full.rows, "string constant")).toBe(2);
+  });
+
+  it("bucket keys read their bucket through the time field: month ends, a leap day, a new year, Monday weeks, quarters, no value", async () => {
+    // Days on both sides of every boundary: a Sunday and the Monday after it, month ends (a leap
+    // February), quarter ends, a year's last and first day; one revoked row on a boundary.
+    const days = [
+      "2023-12-31", // Sunday, the week of 2023-12-25
+      "2024-01-01", // Monday
+      "2024-01-31",
+      "2024-02-01",
+      "2024-02-28",
+      "2024-02-29",
+      "2024-03-01",
+      "2024-03-31", // Sunday, a quarter's last day
+      "2024-04-01", // Monday, a quarter's first day
+      "2024-12-31",
+      "2025-01-01",
+    ];
+    await load(tableOf("t1"), [
+      ...days.map((d) => run(d, "1")),
+      run("2024-04-01", "1"),
+      run("2024-02-29", "1", {}, true),
+    ]);
+    // The bucket each day falls in, computed here and not by the database.
+    const at = (d: string) => new Date(`${d}T00:00:00Z`);
+    const ymd = (x: Date) => x.toISOString().slice(0, 10);
+    const start: Record<string, (d: string) => string> = {
+      day: (d) => d,
+      week: (d) => {
+        const x = at(d);
+        x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
+        return ymd(x);
+      },
+      month: (d) => `${d.slice(0, 7)}-01`,
+      quarter: (d) => {
+        const m = Math.floor((Number(d.slice(5, 7)) - 1) / 3) * 3 + 1;
+        return `${d.slice(0, 4)}-${String(m).padStart(2, "0")}-01`;
+      },
+      year: (d) => `${d.slice(0, 4)}-01-01`,
+    };
+    const rules: [string, string, string][] = [
+      ["day", "date", "SELECT date AS day, count(*) AS n FROM runs GROUP BY 1"],
+      [
+        "week",
+        "week",
+        "SELECT date_trunc('week', date::timestamp)::date AS week, count(*) AS n FROM runs GROUP BY 1",
+      ],
+      [
+        "month",
+        "month",
+        "SELECT date_trunc('month', date::timestamp)::date AS month, count(*) AS n FROM runs GROUP BY 1",
+      ],
+      [
+        "quarter",
+        "quarter",
+        "SELECT date_trunc('quarter', date::timestamp)::date AS quarter, count(*) AS n FROM runs GROUP BY 1",
+      ],
+      [
+        "year",
+        "year",
+        "SELECT date_trunc('year', date::timestamp)::date AS year, count(*) AS n FROM runs GROUP BY 1",
+      ],
+    ];
+    const live = [...days, "2024-04-01"];
+    for (const [unit, label, sql] of rules) {
+      const name = sql.split(" AS ")[1]?.split(",")[0] as string;
+      const e = evaluateRule(derivedSchema(rule(sql, [name, "n"], "bucketed")), "t9");
+      const full = await attempt("s_phys", e.all.sql);
+      if ("error" in full) throw new Error(full.error);
+      const counts = new Map<string, number>();
+      for (const d of live) {
+        const k = (start[unit] as (d: string) => string)(d);
+        counts.set(k, (counts.get(k) ?? 0) + 1);
+      }
+      const rows = sorted(byKey(e, full.rows)).map(([, d]) => [d.key[0], d.values["f2"]]);
+      expect(rows, label).toEqual([...counts].sort().map(([k, n]) => [k, String(n)]));
+      for (const [k] of counts) {
+        const p = e.partition([k]);
+        expect(p.sql, `${label} ${k}`).toMatch(
+          /"f_f1" >= CAST\(\$[0-9]+ AS date\) AND "f_f1" < \(CAST\(\$[0-9]+ AS date\) \+ interval '[^']+'\)::date/,
+        );
+      }
+      expect(await partitionsAgree(e, full.rows, label)).toBe(counts.size);
+      // No value: the time field IS NULL, read without error, no row (the field is required).
+      const none = e.partition([null]);
+      expect(none.sql, label).toContain('"f_f1" IS NULL');
+      const out = await attempt("s_phys", none.sql, none.params);
+      expect(out, label).toEqual({ rows: [] });
+      // A value that starts no bucket (but for days, where every day does): no row.
+      if (unit !== "day") {
+        const odd = e.partition(["2024-02-15"]);
+        expect(await attempt("s_phys", odd.sql, odd.params), label).toEqual({ rows: [] });
+      }
+    }
+  });
+
   it("weekly_mileage on the health fixture (10-evals 3.1), with a revoked run left out", async () => {
     await load(tableOf("t1"), [
       run("2026-10-28", "7"),
