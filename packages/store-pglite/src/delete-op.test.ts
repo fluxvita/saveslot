@@ -248,6 +248,68 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe("a preview's sources: not visible, not there or pending deletion: not_found, each with its state", () => {
+  const thrownBy = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as { code: string; detail: Record<string, unknown> };
+    }
+    return undefined;
+  };
+  const UNKNOWN = `s_${"0".repeat(26)}`;
+
+  it(
+    "an ID no source has: unknown",
+    async () => {
+      await lunch();
+      const e = await thrownBy(previewDeletion(s.store, { sources: [UNKNOWN] }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id: UNKNOWN, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a source in a slot the caller does not see: the same as one that is not there",
+    async () => {
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const scoped = {
+        kind: "scoped" as const,
+        slots: [{ slot: `sl_${"9".repeat(16)}` as never }],
+      };
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }, { visibility: scoped }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a source a confirmed deletion still holds: pending_deletion, with the deletion",
+    async () => {
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const { binding } = await previewDeletion(s.store, { sources: [id] });
+      const receipt = await confirm(binding);
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "pending_deletion", deletion: receipt.deletion.id }],
+      ]);
+    },
+    T,
+  );
+});
+
 describe("a deletion previewed and confirmed", () => {
   it(
     "a row listed whose cells the deletion leaves as they were: the receipt gives its ver as it is, and a write with it goes on",
