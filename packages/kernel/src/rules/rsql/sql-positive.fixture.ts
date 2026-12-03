@@ -491,6 +491,27 @@ export const FORMS: readonly Positive[] = [
     name: "date_trunc",
     sql: "SELECT date_trunc('day', date::timestamp)::date, date_trunc('week', date::timestamp)::date, date_trunc('month', date::timestamp)::date, date_trunc('quarter', date::timestamp)::date, date_trunc('year', date::timestamp)::date FROM runs",
   },
+  // rsql@2: the common date forms of a query (11 «sql 里的常用日期写法»).
+  {
+    name: "date_trunc on a date, as a date",
+    sql: "SELECT date_trunc('month', date) AS month, date_trunc('week', date)::date AS week, count(*) FROM runs GROUP BY 1, 2",
+    columns: "month:date,week:date,count:integer",
+  },
+  {
+    name: "a date moved by an interval",
+    sql: "SELECT count(*) FROM runs WHERE date >= saveslot_today() - INTERVAL '7 days' AND date < CURRENT_DATE + '1 month'::interval AND date > CAST('1 year' AS interval) + date - INTERVAL '2 years'",
+    columns: "count:integer",
+  },
+  {
+    name: "CURRENT_DATE, CURRENT_TIMESTAMP and now()",
+    sql: "SELECT CURRENT_DATE, CURRENT_TIMESTAMP, now() - INTERVAL '2 hours' AS since",
+    columns: "current_date:date,current_timestamp:unknown,since:unknown",
+  },
+  {
+    name: "a zoned date-time against a day and a wall-clock time",
+    sql: "SELECT count(*) FROM runs WHERE started >= CURRENT_DATE - 7 AND started < '2026-12-01' AND started <> DATE '2026-11-11' AND started BETWEEN '2026-11-01 06:30' AND saveslot_today() AND started > now() - INTERVAL '30 days'",
+    columns: "count:integer",
+  },
   {
     name: "count of everything",
     sql: "SELECT count(*), count(laps), count(DISTINCT shoe), count(feeling) FROM runs",

@@ -44,12 +44,14 @@ import {
   type FormerNames,
   fingerprintOf,
   IDENTITY_CAP,
+  lineOfByte,
   type OutputColumn,
   rewriteSql,
   type SqlError,
   SqlNotImplemented,
   SqlRuntime,
   type SqlSlot,
+  SqlValueError,
   type SqlWarning,
   type Statement,
   type TableRead,
@@ -561,7 +563,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     rewritten = rewriteSql({ analysis, slots, call });
   } catch (e) {
     if (e instanceof SqlNotImplemented) throw notImplemented("sql", e.message);
-    if (e instanceof SqlRuntime)
+    if (e instanceof SqlRuntime || e instanceof SqlValueError)
       throw new ReadError("sql_rejected", e.message, { reason: "runtime" });
     throw e;
   }
@@ -622,6 +624,19 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   const recorded = await recordedOf(tx, rewritten.tables, restore, identities);
   const outWarnings = [
     ...analysis.warnings,
+    // rsql@2: what each common date form was read as, once per form (11 «sql 里的常用日期写法»).
+    ...new Map(
+      rewritten.readAs.map((r) => {
+        const w: ReadWarning = {
+          code: "read_as",
+          line: lineOfByte(sql, r.loc),
+          from: r.from,
+          to: r.to,
+          ...(r.timezone !== undefined ? { timezone: r.timezone } : {}),
+        };
+        return [`${r.from}\u0000${r.to}`, w] as const;
+      }),
+    ).values(),
     ...new Map(warnings.map((w) => [JSON.stringify(w), w])).values(),
   ];
   const valid = validOf(rewritten.times);

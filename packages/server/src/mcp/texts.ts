@@ -206,7 +206,7 @@ export const SQL = {
   title: "Summarize or compare this user's records (read-only SQL)",
   description: [
     "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name.",
-    'NOW() is not taken: for "today" write saveslot_today() (saveslot_now() for the moment), which go by `at`.',
+    "CURRENT_DATE and now() go by `at` and the slot's time zone; the result says how a date form was read.",
     "The result has no `ver`, and only a summary of the marks.",
     {
       text: "Reading a table row by row, or a row you mean to change, is for saveslot_query.",
@@ -223,7 +223,7 @@ export const SQL = {
   ],
   params: {
     sql: [
-      "One SELECT. Tables and fields by name; no NOW(); a state table by business time with `FOR VALID_TIME AS OF …`.",
+      "One SELECT. Tables and fields by name; a state table by business time with `FOR VALID_TIME AS OF …`.",
     ],
     params: [
       "The values of `$1`, `$2` and so on, in order. Every value the user gave goes here, never into the `sql` text. A quantity as its number (a string) in its column's unit.",

@@ -168,9 +168,7 @@ export const NODE_EXPR: readonly Case[] = [
   "laps = ANY('{1}')",
   "laps = ALL('{1}')",
   "laps BETWEEN SYMMETRIC 1 AND 2",
-  "CURRENT_DATE",
   "CURRENT_TIME",
-  "CURRENT_TIMESTAMP",
   "LOCALTIME",
   "LOCALTIMESTAMP",
   "CURRENT_USER",
@@ -200,7 +198,6 @@ export const NODE_EXPR: readonly Case[] = [
 
 /** Expressions refused as functions, operators or casts (11 «确定性» 1–4 and the tables). */
 export const FUNCTION_EXPR: readonly Case[] = [
-  "now()",
   "random()",
   "clock_timestamp()",
   "statement_timestamp()",
@@ -212,7 +209,6 @@ export const FUNCTION_EXPR: readonly Case[] = [
   "to_char(date, 'YYYY')",
   "concat(feeling, 'x')",
   "concat_ws(',', feeling, 'x')",
-  "date_trunc('week', date)",
   "date_trunc('week', started)",
   "date_trunc('hour', date::timestamp)::date",
   "date_trunc('Week', date::timestamp)::date",

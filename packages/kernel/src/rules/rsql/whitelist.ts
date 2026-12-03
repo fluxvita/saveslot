@@ -1,6 +1,8 @@
-// The whitelist of restricted SQL, version `rsql@1` (docs/zh-CN/spec/03-data-model/11-restricted-sql.md
-// «白名单»), as data: every node, function, aggregate, window function, operator and type cast, with
-// the contexts it is allowed in (S = `sql`, D = derived rules, M = transformation expressions).
+// The whitelist of restricted SQL (docs/zh-CN/spec/03-data-model/11-restricted-sql.md «白名单»), as
+// data: every node, function, aggregate, window function, operator and type cast, with the contexts
+// it is allowed in (S = `sql`, D = derived rules, M = transformation expressions). Derived rules and
+// transformation expressions are `rsql@1`; `sql` is `rsql@2`, which adds the S-only date forms
+// (11 «sql 里的常用日期写法»): the entries marked `rsql@2` below.
 //
 // The compiler reads this data: a node, function, aggregate, operator or cast is admitted in a
 // context only when listed here for it (./convert.ts, ./analyze.ts); anything not listed is refused.
@@ -24,7 +26,7 @@ const SD = ["S", "D"] as const;
 const SM = ["S", "M"] as const;
 const SDM = ["S", "D", "M"] as const;
 
-/** «语法树节点»: 32 kinds. */
+/** «语法树节点»: 33 kinds. */
 export const NODES: readonly Entry[] = [
   { name: "RawStmt", contexts: SDM },
   { name: "SelectStmt", contexts: SDM },
@@ -59,9 +61,11 @@ export const NODES: readonly Entry[] = [
   { name: "Float", contexts: SDM },
   { name: "Boolean", contexts: SDM },
   { name: "List", contexts: SDM },
+  // rsql@2: `CURRENT_DATE` and `CURRENT_TIMESTAMP` only.
+  { name: "SQLValueFunction", contexts: S },
 ];
 
-/** «函数»: 24 functions (synonyms and SQL-syntax spellings not counted). */
+/** «函数»: 25 functions (synonyms and SQL-syntax spellings not counted). */
 export const FUNCTIONS: readonly Entry[] = [
   { name: "abs", contexts: SDM },
   { name: "round", contexts: SDM },
@@ -87,6 +91,8 @@ export const FUNCTIONS: readonly Entry[] = [
   { name: "saveslot_now", contexts: SD },
   { name: "saveslot_today", contexts: SD },
   { name: "saveslot_date", contexts: SD },
+  // rsql@2: read as saveslot_now().
+  { name: "now", contexts: S },
 ];
 
 /** «聚合函数»: `count` (with `*`, a value or DISTINCT), `sum`, `avg`, `min`, `max`, `bool_and`, `bool_or`. */
@@ -137,7 +143,9 @@ export type SqlType =
   | "boolean"
   | "date"
   | "timestamptz"
-  | "timestamp";
+  | "timestamp"
+  /** rsql@2, S only: a constant interval (`INTERVAL '7 days'`) added to or taken from a date or `saveslot_now()`. */
+  | "interval";
 
 /** «类型转换»: source → target, per context. `unknown` is a string literal. */
 export const CASTS: readonly {
@@ -150,8 +158,11 @@ export const CASTS: readonly {
   { from: "numeric", to: "numeric", contexts: SDM },
   { from: "date", to: "timestamp", contexts: SDM },
   { from: "timestamp", to: "date", contexts: SDM },
-  // `DATE '…'`: the only typed literal outside window frames.
+  // `DATE '…'`: the only typed literal outside window frames in rsql@1.
   { from: "unknown", to: "date", contexts: SDM },
+  // rsql@2: `INTERVAL '7 days'`, `'7 days'::interval`; a date cast to date (`date_trunc('week', d)::date`).
+  { from: "unknown", to: "interval", contexts: S },
+  { from: "date", to: "date", contexts: S },
   { from: "text", to: "numeric", contexts: ["M"] },
   { from: "text", to: "bigint", contexts: ["M"] },
   { from: "text", to: "boolean", contexts: ["M"] },

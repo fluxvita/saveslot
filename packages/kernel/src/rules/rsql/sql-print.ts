@@ -95,6 +95,8 @@ function castName(t: CastTarget): string {
       return "date";
     case "timestamp":
       return "timestamp";
+    case "interval":
+      return "interval";
   }
 }
 
@@ -203,6 +205,9 @@ function printer(h: PrintHooks) {
         return `LEAST(${list(e.args)})`;
       case "func":
         if (!NAME.test(e.name)) throw new Error("not a function name to print");
+        // CURRENT_DATE and CURRENT_TIMESTAMP are SQL keywords, not calls (rsql@2, S).
+        if (e.args.length === 0 && (e.name === "current_date" || e.name === "current_timestamp"))
+          return h.func?.(e) ?? e.name.toUpperCase();
         return h.func?.(e) ?? `${e.name}(${list(e.args)})`;
       case "extract":
         if (!/^[a-z]+$/.test(e.field)) throw new Error("not an EXTRACT field to print");

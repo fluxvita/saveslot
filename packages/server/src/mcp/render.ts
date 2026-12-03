@@ -500,6 +500,7 @@ const WARNINGS = textsBy<Warning["code"]>({
   sv_fallback: () => t`no sv was given: the one you last read was used`,
   item_ver_fallback: () => t`no item_ver was given: the one you last read was used`,
   renamed: () => t`a former name was used`,
+  read_as: () => t`a date form of the query was read in its accepted form`,
   overwrote_corroborated: () => t`a value corroborated by other evidence was overwritten`,
   pending_deletion_on_target: () => t`the row has a deletion that can still be undone`,
   clock_behind_log: () =>
@@ -566,6 +567,13 @@ function warningDetail(w: R): Part[] | undefined {
     if (w["from"] === undefined || w["to"] === undefined) return undefined;
     const table = w["table"] !== undefined ? t`${tableOf(w["table"])}: ` : [];
     return t`${table}${tableOf(w["from"])} was renamed to ${tableOf(w["to"])}`;
+  }
+  // What a common date form of the query was read as (11 «sql 里的常用日期写法»): the caller's
+  // text and the read form may hold names, so both are data.
+  if (c === "read_as") {
+    if (w["from"] === undefined || w["to"] === undefined) return undefined;
+    const zone = w["timezone"] !== undefined ? t` (in ${untrusted(String(w["timezone"]))})` : [];
+    return t`line ${count(w["line"])}: ${untrusted(String(w["from"]))} was read as ${untrusted(String(w["to"]))}${zone}`;
   }
   if (c === "multi_segment_unmapped") {
     const fields = arr(w["fields"]).map((f) => fieldOf(f));
@@ -653,11 +661,14 @@ function remindersOf(r: R, now: Date): Line[] {
   const out: Line[] = [];
   const groups = new Map<string, R[]>();
   for (const w of arr(r["warnings"]).map(obj)) {
-    // A renamed warning is about one name: each name its own (two renames are not one note).
+    // A renamed warning is about one name: each name its own (two renames are not one note). A
+    // read_as is about one rewrite of the query: each its own line (11 «sql 里的常用日期写法»).
     const about =
       w["code"] === "renamed"
         ? [w["table"] ?? null, w["from"] ?? null, w["to"] ?? null]
-        : (w["field"] ?? null);
+        : w["code"] === "read_as"
+          ? [w["line"] ?? null, w["from"] ?? null, w["to"] ?? null]
+          : (w["field"] ?? null);
     const k = JSON.stringify([String(w["code"]), about]);
     groups.set(k, [...(groups.get(k) ?? []), w]);
   }

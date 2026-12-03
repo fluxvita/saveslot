@@ -34,6 +34,7 @@ import {
   TIME_CLAUSE,
   TYPE_EXPR,
 } from "./sql-cases.fixture.ts";
+import { VALUE_FN } from "./sql-dates.ts";
 import { variations } from "./sql-mutate.fixture.ts";
 import { POSITIVE } from "./sql-positive.fixture.ts";
 import { printQuery } from "./sql-print.ts";
@@ -115,7 +116,8 @@ describe("functions, operators and casts: `function`, by 11 «确定性» 1–4 
   });
 
   it("refuses each name of the list of functions refused for not being determined", () => {
-    for (const f of NONDETERMINISTIC_FUNCTIONS) {
+    // now() is read as saveslot_now() in a query (rsql@2); derived rules still refuse it.
+    for (const f of [...NONDETERMINISTIC_FUNCTIONS].filter((x) => x !== "now")) {
       expect({ f, got: outcome(check(inRuns(`${f}()`))) }).toEqual({
         f,
         got: "sql_rejected/function",
@@ -125,7 +127,7 @@ describe("functions, operators and casts: `function`, by 11 «确定性» 1–4 
 
   it("says the function's name", () => {
     expect(refusal(inRuns("lower(feeling)"))).toMatchObject({ reason: "function", node: "lower" });
-    expect(refusal(inRuns("now()"))).toMatchObject({ reason: "function", node: "now" });
+    expect(refusal(inRuns("random()"))).toMatchObject({ reason: "function", node: "random" });
     expect(refusal(inRuns("feeling ILIKE 'a'"))).toMatchObject({ reason: "function", node: "~~*" });
   });
 });
@@ -1507,6 +1509,8 @@ describe("what is printed carries the caller's text only through the tree", () =
       const r = check(p.sql, [...(p.params ?? [])], p.ledger === true ? both : [health()]);
       if (!r.ok) throw new Error(p.sql);
       const expanded = printQuery(r.analysis.query);
+      // A value saveslot works out for the call (rsql@2) is an internal call no caller can write.
+      if (expanded.includes(`${VALUE_FN}(`)) continue;
       const c = readSql(expanded);
       if (!c.ok) throw new Error(`${p.sql}\n→ ${expanded}\n→ ${JSON.stringify(c.error)}`);
       expect(shape(c.query)).toBe(shape(r.analysis.query));

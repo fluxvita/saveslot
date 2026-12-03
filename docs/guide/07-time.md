@@ -473,7 +473,7 @@ If the conflict later disappears because of a privacy deletion (the sentence it 
 
 Rules such as "budget remaining this month" and "average over the last 7 days" depend on "which day today is". They cannot be computed and stored like a monthly total, because the result changes after a day passes.
 
-What saveslot does: functions like `NOW()` are disabled in restricted SQL, and "today" is taken once by the calling entry point and passed in as an explicit parameter. This way "today" has only one value within one call, and replay uses the moment that was recorded.
+What saveslot does: functions like `NOW()` are not accepted in derived rules (in a one-off `sql` query, `NOW()` is read as `saveslot_now()` below), and "today" is taken once by the calling entry point and passed in as an explicit parameter. This way "today" has only one value within one call, and replay uses the moment that was recorded.
 
 The same reasoning applies to rules that read the "current value" of a state table (for example "compute the remaining allowance by the current budget"): which stretch counts as "current" changes as time passes, yet no write triggers a recomputation. These rules are also computed at read time and not cached.
 

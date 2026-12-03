@@ -91,6 +91,9 @@ function cast(t: CastTarget): string {
       return "date";
     case "timestamp":
       return "timestamp";
+    case "interval":
+      // `sql` only (rsql@2): never in a derived rule.
+      throw new Error("an interval in a derived rule");
   }
 }
 

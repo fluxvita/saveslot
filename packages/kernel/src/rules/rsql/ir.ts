@@ -16,7 +16,9 @@ export type CastTarget =
   | { readonly t: "numeric"; readonly precision?: number; readonly scale?: number }
   | { readonly t: "bigint" }
   | { readonly t: "date" }
-  | { readonly t: "timestamp" };
+  | { readonly t: "timestamp" }
+  /** S only (rsql@2): a constant interval, rewritten away by the analysis (./sql-dates.ts). */
+  | { readonly t: "interval" };
 
 export type BoolTest =
   | "is_true"

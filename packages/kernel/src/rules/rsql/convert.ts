@@ -37,6 +37,7 @@ import type {
   TimeClause,
   WindowSpec,
 } from "./ir.ts";
+import { shown, truncUnitOf } from "./sql-dates.ts";
 import {
   AGGREGATES,
   type Context,
@@ -257,12 +258,8 @@ class Walker {
         return this.#const(b, loc);
       case "TypeCast": {
         this.only(b, ["arg", "typeName", "location"], loc, t);
-        return {
-          k: "cast",
-          arg: this.expr(b["arg"], loc),
-          to: this.#type(b["typeName"], loc),
-          loc: at,
-        };
+        const arg = this.expr(b["arg"], loc);
+        return { k: "cast", arg, to: this.#type(b["typeName"], loc, arg), loc: at };
       }
       case "A_Expr":
         return this.#aexpr(b, loc);
@@ -334,14 +331,27 @@ class Walker {
       }
       case "FuncCall":
         return this.#func(b, loc);
-      case "SQLValueFunction":
+      case "SQLValueFunction": {
+        // rsql@2, S: CURRENT_DATE and CURRENT_TIMESTAMP, read as saveslot_today() and
+        // saveslot_now() (11 «sql 里的常用日期写法»).
+        if (this.#c === "S") {
+          this.only(b, ["op", "typmod", "location"], loc, t);
+          const op = b["op"];
+          if (op === "SVFOP_CURRENT_DATE")
+            return { k: "func", name: "current_date", args: [], loc: at };
+          if (op === "SVFOP_CURRENT_TIMESTAMP" && (b["typmod"] ?? -1) === -1)
+            return { k: "func", name: "current_timestamp", args: [], loc: at };
+        }
         return refuseNondeterministic(
           loc,
           "node",
-          "CURRENT_DATE, CURRENT_TIMESTAMP, USER and the like",
-          'use saveslot_today() or saveslot_now(); quote a column named like a keyword ("user")',
+          "CURRENT_TIME, LOCALTIMESTAMP, USER and the like",
+          this.#c === "S"
+            ? 'write CURRENT_DATE or CURRENT_TIMESTAMP; quote a column named like a keyword ("user")'
+            : 'use saveslot_today() or saveslot_now(); quote a column named like a keyword ("user")',
           "SQLValueFunction",
         );
+      }
       case "SubLink":
         return this.#c === "S" ? this.#sublink(b, loc) : notYet(loc, "a subquery");
       case "ParamRef":
@@ -405,7 +415,7 @@ class Walker {
     }
   }
 
-  #type(v: unknown, loc: number | undefined): CastTarget {
+  #type(v: unknown, loc: number | undefined, arg?: Expr): CastTarget {
     // `typeName` is a TypeName body, not wrapped in a node.
     if (!isObj(v)) return this.no(loc, "a malformed parse tree");
     this.gate("TypeName", loc);
@@ -464,13 +474,29 @@ class Walker {
           loc,
           "function",
           "a cast to text (its format follows session settings)",
+          arg !== undefined
+            ? `for a week or a month, write date_trunc('month', ${shown(arg)}); compare a date with a date`
+            : undefined,
         );
       case "timestamptz":
         return refuseNondeterministic(
           loc,
           "function",
           "a cast to timestamptz (it follows the session time zone)",
-          "use saveslot_date(<field>) for the day of a zoned date-time",
+          "compare a zoned date-time with a date or with an instant with an offset",
+        );
+      case "interval":
+        // rsql@2, S: a constant interval (the analysis checks its text and where it is used).
+        if (this.#c === "S" && mods.length === 0) return { t: "interval" };
+        return reject(
+          "rule_sql_rejected",
+          "function",
+          loc,
+          this.#c === "S"
+            ? "an interval with a field qualifier (write INTERVAL '7 days')"
+            : "an interval outside a window frame",
+          undefined,
+          name,
         );
       default:
         return reject(
@@ -738,6 +764,18 @@ class Walker {
     }
     const fn = FUNCS.get(name);
     if (fn !== undefined && this.#admits(fn)) return { k: "func", name: fn.name, args, loc: at };
+    if (name === "to_char") {
+      const [x, pattern] = args;
+      return refuseNondeterministic(
+        loc,
+        "function",
+        "to_char() (its output follows session settings)",
+        x !== undefined
+          ? `date_trunc('${truncUnitOf(pattern)}', ${shown(x)}) gives the ${truncUnitOf(pattern)} as a date`
+          : undefined,
+        name,
+      );
+    }
     if (NONDETERMINISTIC_FUNCTIONS.has(name)) {
       return refuseNondeterministic(
         loc,

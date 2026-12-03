@@ -25,6 +25,18 @@ import {
   reject,
 } from "./errors.ts";
 import type { Expr, RuleStatement } from "./ir.ts";
+import {
+  CALENDAR,
+  DAYS_OF,
+  isCallDay,
+  localOf,
+  parseInterval,
+  shown,
+  VALUE_FN,
+  validDay,
+  valueCall,
+  valueParts,
+} from "./sql-dates.ts";
 import { CASTS, type SqlType } from "./whitelist.ts";
 
 /** ASCII case folding: names are unique without ASCII case (11 «名字 · 大小写与引号»). */
@@ -220,6 +232,22 @@ const untypedNull = (loc: number): never =>
     "an untyped NULL (it needs a typed operand or branch beside it)",
   );
 
+/**
+ * What to write instead of taking the day of a zoned date-time, which this version has no form for:
+ * filter it by a date, and total by day from a date field (11 «sql 里的常用日期写法»).
+ */
+const dayOfZoned = (x: Expr): string =>
+  `${shown(x)} is a date-time: filter it by date (${shown(x)} >= saveslot_today() - 7); totals by day, week or month need a date field`;
+
+const FLIP: Readonly<Record<string, string>> = {
+  "<": ">",
+  "<=": ">=",
+  ">": "<",
+  ">=": "<=",
+  "=": "=",
+  "<>": "<>",
+};
+
 const DATE_TRUNC_FIELDS = new Set(["day", "week", "month", "quarter", "year"]);
 const EXTRACT_FIELDS = new Set([
   "year",
@@ -261,6 +289,13 @@ export abstract class ExprTyper {
   protected nowUsed = false;
   /** What each parameter was found to be (S). */
   readonly paramTypes = new Map<number, ParamType>();
+  /**
+   * rsql@2, S: what each common date form is read as (11 «sql 里的常用日期写法»), by the expression
+   * the caller wrote, in the order found. A replacement keeps the caller's own sub-expressions.
+   */
+  readonly readAs = new Map<Expr, Expr>();
+  /** Where a value is worked out in the zone of the slots the query reads (one zone, as for today). */
+  protected readonly zoneAt: number[] = [];
 
   constructor(naming: "names" | "ids", place: Place) {
     this.naming = naming;
@@ -296,6 +331,28 @@ export abstract class ExprTyper {
     }
     this.onColumn(c);
     return c;
+  }
+
+  /** The time zone of the slot of a zoned date-time column, when the subclass knows it. */
+  protected zoneOf(_e: Expr): string | undefined {
+    return undefined;
+  }
+
+  /** The common date forms of rsql@2 are read (S only). */
+  protected get dates(): boolean {
+    return this.place === "S";
+  }
+
+  /** An interval is only added to a date or to saveslot_now(): anywhere else it stops. */
+  protected single(x: Expr, t: Ty): Ty {
+    if (t.t !== "interval") return t;
+    return reject(
+      "rule_sql_rejected",
+      "type",
+      x.loc,
+      "an interval on its own",
+      `add it to a date (d - ${shown(x)}) or to saveslot_now()`,
+    );
   }
 
   /** A subquery in an expression: typed by the subclass that has scopes. */
@@ -383,7 +440,7 @@ export abstract class ExprTyper {
   // --- types ---------------------------------------------------------------------------------
 
   ty(e: Expr, allowAgg: boolean): Ty {
-    const ty = (x: Expr, a = allowAgg) => this.ty(x, a);
+    const ty = (x: Expr, a = allowAgg) => this.single(x, this.ty(x, a));
     switch (e.k) {
       case "col":
         return this.tyOfColumn(this.col(e));
@@ -402,9 +459,10 @@ export abstract class ExprTyper {
       case "cast":
         return this.castTy(e, ty(e.arg));
       case "op":
+        // An interval may stand beside a date or saveslot_now() here (rsql@2, S).
         return this.op(
           e,
-          e.args.map((a) => ty(a)),
+          e.args.map((a) => this.ty(a, allowAgg)),
         );
       case "distinct":
       case "not_distinct": {
@@ -437,6 +495,8 @@ export abstract class ExprTyper {
       }
       case "between": {
         const all = [ty(e.arg), ty(e.lo), ty(e.hi)];
+        const zoned = this.dates ? this.zonedBetween(e, all as [Ty, Ty, Ty]) : undefined;
+        if (zoned !== undefined) return zoned;
         this.comparable(all, e.loc);
         return this.boolOf(all);
       }
@@ -498,7 +558,7 @@ export abstract class ExprTyper {
             e.loc,
             "function",
             "EXTRACT from a zoned date-time",
-            "EXTRACT(… FROM saveslot_date(<field>))",
+            dayOfZoned(e.arg),
           );
         }
         if (a.t !== "date")
@@ -592,7 +652,7 @@ export abstract class ExprTyper {
         loc,
         "function",
         "a date with a zoned date-time (it follows the session time zone)",
-        "compare saveslot_date(<field>) with the date",
+        "compare the date-time with a date constant (started >= saveslot_today() - 7), or a date with a date",
       );
     }
     if (classes.size > 1)
@@ -740,9 +800,12 @@ export abstract class ExprTyper {
       case "<":
       case "<=":
       case ">":
-      case ">=":
+      case ">=": {
+        const zoned = this.dates ? this.zonedCompare(e, a, b) : undefined;
+        if (zoned !== undefined) return zoned;
         this.comparable([a, b], loc);
         return { t: "boolean", konst, agg };
+      }
       case "||":
         this.needText(a, loc, "||");
         this.needText(b, loc, "||");
@@ -750,6 +813,7 @@ export abstract class ExprTyper {
           untypedNull(loc);
         return { t: "text", konst, agg };
     }
+    if (a.t === "interval" || b.t === "interval") return this.intervalOp(e, a, b);
     // Dates: date ± integer, date − date (11 «运算符»). PostgreSQL adds only a 32-bit integer to a
     // date: this version takes an integer constant there.
     if (a.t === "date" || b.t === "date") {
@@ -836,6 +900,190 @@ export abstract class ExprTyper {
     }
   }
 
+  // --- rsql@2: the common date forms of `sql` (11 «sql 里的常用日期写法») --------------------------
+
+  /**
+   * A date or `saveslot_now()` moved by a constant interval (A2, A5). A date moves by whole days, or
+   * by months and years on the calendar (month ends clamped); `saveslot_now()` by a value saveslot
+   * works out, the calendar units on the wall clock of the slots' zone.
+   */
+  protected intervalOp(e: Expr & { k: "op" }, a: Ty, b: Ty): Ty {
+    const { op, loc } = e;
+    const [x, y] = e.args as [Expr, Expr];
+    const lonely = (): never =>
+      reject(
+        "rule_sql_rejected",
+        "type",
+        loc,
+        "an interval here",
+        "add it to a date (d - INTERVAL '7 days') or to saveslot_now()",
+      );
+    if (op !== "+" && op !== "-") return lonely();
+    let base: Expr;
+    let bt: Ty;
+    let iv: Expr;
+    if (b.t === "interval" && a.t !== "interval") [base, bt, iv] = [x, a, y];
+    else if (op === "+" && a.t === "interval" && b.t !== "interval") [base, bt, iv] = [y, b, x];
+    else return lonely();
+    const i = parseInterval((b.t === "interval" ? b : a).lit ?? "");
+    if (i === undefined) return lonely();
+    if (bt.t === "date") {
+      const days = DAYS_OF[i.unit];
+      if (days !== undefined) {
+        this.readAs.set(e, {
+          k: "op",
+          op,
+          args: [base, { k: "int", text: String(i.n * days), loc: iv.loc }],
+          loc,
+        });
+      } else if (i.unit === "month" || i.unit === "year") {
+        this.readAs.set(e, {
+          k: "cast",
+          arg: {
+            k: "op",
+            op,
+            args: [{ k: "cast", arg: base, to: { t: "timestamp" }, loc }, iv],
+            loc,
+          },
+          to: { t: "date" },
+          loc,
+        });
+      } else {
+        return reject(
+          "rule_sql_rejected",
+          "type",
+          loc,
+          `${i.unit}s added to a date`,
+          `a date moves by days: ${shown(base)} ${op} ${Math.abs(i.n)}`,
+        );
+      }
+      return { t: "date", konst: bt.konst, agg: bt.agg };
+    }
+    // A date read as a timestamp moves on the calendar too: what a month added to a date is read as.
+    if (bt.t === "timestamp" && CALENDAR.has(i.unit))
+      return { t: "timestamp", konst: bt.konst, agg: bt.agg };
+    if (bt.t === "timestamptz" && this.callInstant(base)) {
+      // A copy: the call stands in for `e`, and must not hold `e` itself.
+      this.readAs.set(e, valueCall({ ...e }, "", "instant", loc));
+      if (CALENDAR.has(i.unit)) this.zoneAt.push(loc);
+      return { t: "timestamptz", konst: true, agg: false };
+    }
+    return reject(
+      "rule_sql_rejected",
+      "type",
+      loc,
+      `an interval added to ${bt.t === "timestamptz" ? "a date-time from the data" : `a value of type ${bt.t}`}`,
+      bt.t === "timestamptz"
+        ? "compare the date-time with saveslot_now() - INTERVAL '7 days', or with a date"
+        : "add it to a date (d - INTERVAL '7 days') or to saveslot_now()",
+    );
+  }
+
+  /** `saveslot_now()`, as written or as CURRENT_TIMESTAMP / now(), moved by intervals already read (A5). */
+  protected callInstant(x: Expr): boolean {
+    if (x.k === "func")
+      return (
+        x.args.length === 0 &&
+        (x.name === "saveslot_now" || x.name === "now" || x.name === "current_timestamp")
+      );
+    const r = this.readAs.get(x);
+    return r?.k === "func" && r.name === VALUE_FN && valueParts(r)?.kind === "instant";
+  }
+
+  /**
+   * A zoned date-time compared with a day fixed for the call (A4), or with a wall-clock time that
+   * has no offset (A6): the day becomes the first instant of it (or of the next day) in the zone of
+   * the column's slot; the wall-clock time, the instant it names there. Undefined: not one of these.
+   */
+  protected zonedCompare(e: Expr & { k: "op" }, a: Ty, b: Ty): Ty | undefined {
+    const [x, y] = e.args as [Expr, Expr];
+    const side = a.t === "timestamptz" ? 0 : b.t === "timestamptz" ? 1 : -1;
+    if (side < 0) return undefined;
+    const [col, other, ot, ct] = side === 0 ? [x, y, b, a] : [y, x, a, b];
+    const op = side === 0 ? e.op : (FLIP[e.op] as string);
+    const bound = this.zonedBound(e, col, ct, other, ot);
+    if (bound === undefined) return undefined;
+    const to = (o: string, kind: "start" | "next" | "local"): Expr => ({
+      k: "op",
+      op: o,
+      args: [col, valueCall(other, bound.zone, kind, other.loc)],
+      loc: e.loc,
+    });
+    let read: Expr;
+    if (bound.local) read = to(op, "local");
+    else if (op === ">=") read = to(">=", "start");
+    else if (op === ">") read = to(">=", "next");
+    else if (op === "<") read = to("<", "start");
+    else if (op === "<=") read = to("<", "next");
+    else if (op === "=")
+      read = { k: "and", args: [to(">=", "start"), to("<", "next")], loc: e.loc };
+    else read = { k: "or", args: [to("<", "start"), to(">=", "next")], loc: e.loc };
+    this.readAs.set(e, read);
+    return { t: "boolean", konst: a.konst && b.konst, agg: a.agg || b.agg };
+  }
+
+  /** `t [NOT] BETWEEN lo AND hi` for a zoned date-time and days or wall-clock times (A4, A6). */
+  protected zonedBetween(e: Expr & { k: "between" }, [a, lo, hi]: [Ty, Ty, Ty]): Ty | undefined {
+    if (a.t !== "timestamptz") return undefined;
+    const l = this.zonedBound(e, e.arg, a, e.lo, lo);
+    const h = this.zonedBound(e, e.arg, a, e.hi, hi);
+    if (l === undefined || h === undefined) return undefined;
+    const cmp = (o: string, v: Expr, zone: string, kind: "start" | "next" | "local"): Expr => ({
+      k: "op",
+      op: o,
+      args: [e.arg, valueCall(v, zone, kind, v.loc)],
+      loc: e.loc,
+    });
+    const inside: [Expr, Expr] = [
+      cmp(">=", e.lo, l.zone, l.local ? "local" : "start"),
+      h.local ? cmp("<=", e.hi, h.zone, "local") : cmp("<", e.hi, h.zone, "next"),
+    ];
+    const outside: [Expr, Expr] = [
+      cmp("<", e.lo, l.zone, l.local ? "local" : "start"),
+      h.local ? cmp(">", e.hi, h.zone, "local") : cmp(">=", e.hi, h.zone, "next"),
+    ];
+    this.readAs.set(
+      e,
+      e.not ? { k: "or", args: outside, loc: e.loc } : { k: "and", args: inside, loc: e.loc },
+    );
+    return this.boolOf([a, lo, hi]);
+  }
+
+  /**
+   * The other side of a comparison with a zoned date-time `col`: a day fixed for the call, or a
+   * wall-clock literal; with the zone it is read in. Undefined: a side rsql@1 already reads (an
+   * instant with an offset, another date-time). A date from the data stops, with what to write.
+   */
+  protected zonedBound(
+    at: Expr,
+    col: Expr,
+    ct: Ty,
+    other: Expr,
+    ot: Ty,
+  ): { readonly zone: string; readonly local: boolean } | undefined {
+    let local: boolean;
+    if (ot.t === "unknown" && ot.param === undefined && other.k === "str") {
+      if (validDay(other.value)) local = false;
+      else if (localOf(other.value) !== undefined) local = true;
+      else return undefined;
+    } else if (ot.t === "date") {
+      if (!isCallDay(other)) {
+        return refuseNondeterministic(
+          at.loc,
+          "function",
+          "a date with a zoned date-time (it follows the session time zone)",
+          ct.konst
+            ? `compare the date with a date: ${shown(other)} >= saveslot_today() - 7`
+            : `compare ${shown(col)} with a date constant (${shown(col)} >= saveslot_today() - 7); totals by day need a date field`,
+        );
+      }
+      local = false;
+    } else return undefined;
+    const zone = this.zoneOf(col) ?? "";
+    if (zone === "") this.zoneAt.push(at.loc);
+    return { zone, local };
+  }
+
   /** Units of a product or quotient (11 «单位», multiplication and division). */
   protected product(a: Ty, b: Ty, divide: boolean): Pick<Ty, "unit" | "unitless"> {
     if (a.unitless || b.unitless) return { unitless: true };
@@ -858,8 +1106,24 @@ export abstract class ExprTyper {
         loc,
         "function",
         "a cast from a zoned date-time to date (it follows the session time zone)",
-        "saveslot_date(<field>)",
+        dayOfZoned(e.arg),
       );
+    }
+    if (to.t === "interval") {
+      // rsql@2, S: a constant of one unit (11 «sql 里的常用日期写法»).
+      if (x.t !== "unknown" || x.param !== undefined)
+        return reject("rule_sql_rejected", "function", loc, `a cast from ${x.t} to interval`);
+      const i = parseInterval(x.lit ?? "");
+      if (i === undefined) {
+        return reject(
+          "rule_sql_rejected",
+          "type",
+          loc,
+          "an interval is a constant of one unit",
+          "INTERVAL '7 days' (day, week, month, year, hour, minute or second)",
+        );
+      }
+      return { t: "interval", konst: true, agg: false, lit: x.lit as string };
     }
     // The bound text widens int4 values with CAST(… AS bigint) (PrintHints): there a bigint to
     // bigint cast is the printer's own and stands for its argument.
@@ -998,14 +1262,36 @@ export abstract class ExprTyper {
           );
         }
         const x = b as Ty;
-        if (x.t === "date" || x.t === "timestamptz") {
+        const arg = e.args[1] as Expr;
+        if (x.t === "date" && this.dates) {
+          // rsql@2 (A1): the date's own unit, as a date.
+          this.readAs.set(e, {
+            k: "cast",
+            arg: {
+              k: "func",
+              name: "date_trunc",
+              args: [field, { k: "cast", arg, to: { t: "timestamp" }, loc }],
+              loc,
+            },
+            to: { t: "date" },
+            loc,
+          });
+          return { t: "date", konst, agg };
+        }
+        if (x.t === "date") {
           return refuseNondeterministic(
             loc,
             "function",
-            `date_trunc on a ${x.t === "date" ? "date without ::timestamp (it becomes a zoned value)" : "zoned date-time"}`,
-            x.t === "date"
-              ? `date_trunc('${field.value}', <date>::timestamp)::date`
-              : `date_trunc('${field.value}', saveslot_date(<field>)::timestamp)::date`,
+            "date_trunc on a date without ::timestamp (it becomes a zoned value)",
+            `date_trunc('${field.value}', ${shown(arg)}::timestamp)::date`,
+          );
+        }
+        if (x.t === "timestamptz") {
+          return refuseNondeterministic(
+            loc,
+            "function",
+            "date_trunc on a zoned date-time",
+            dayOfZoned(arg),
           );
         }
         sig(x.t === "timestamp");
@@ -1060,6 +1346,19 @@ export abstract class ExprTyper {
         sig(n === 0);
         this.nowUsed = true;
         return { t: "timestamptz", konst: true, agg: false };
+      // rsql@2, S (A3): only the S walker gives these names (./convert.ts).
+      case "now":
+      case "current_timestamp":
+        sig(n === 0);
+        this.nowUsed = true;
+        this.readAs.set(e, { k: "func", name: "saveslot_now", args: [], loc });
+        return { t: "timestamptz", konst: true, agg: false };
+      case "current_date":
+        sig(n === 0);
+        this.nowUsed = true;
+        this.todayAt.push(loc);
+        this.readAs.set(e, { k: "func", name: "saveslot_today", args: [], loc });
+        return { t: "date", konst: true, agg: false };
       case "saveslot_today":
         sig(n === 0);
         this.nowUsed = true;
@@ -1467,10 +1766,7 @@ function fieldOf(name: string, ty: Ty, decl: DeclaredField, loc: number): Derive
     case "numeric":
       break;
     case "timestamptz":
-      return bad(
-        "a zoned date-time cannot be a derived column",
-        "saveslot_date(<field>) gives its day",
-      );
+      return bad("a zoned date-time cannot be a derived column", "group by a date field");
     case "timestamp":
       return bad("a timestamp cannot be a derived column", "<x>::date");
     case "null":

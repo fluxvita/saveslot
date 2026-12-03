@@ -87,6 +87,8 @@ const WARNINGS = {
     t`no item_ver was given; ${idOf(w["item_ver"])} was used, ${originOf(w)}`,
   renamed: (w) =>
     t`${opPrefix(w)}${w["table"] !== undefined ? t`${table(String(w["table"]))}: ` : []}${untrusted(String(w["from"] ?? ""))} was renamed to ${untrusted(String(w["to"] ?? ""))}`,
+  read_as: (w) =>
+    t`line ${count(w["line"])}: ${untrusted(String(w["from"] ?? ""))} was read as ${untrusted(String(w["to"] ?? ""))}${w["timezone"] !== undefined ? t` (in ${untrusted(String(w["timezone"]))})` : []}`,
   multi_segment_unmapped: (w) =>
     t`${opPrefix(w)}the op cites several evidence segments, so ${join(
       arr(w["fields"]).map((f) => fieldOf(f)),
@@ -157,6 +159,7 @@ const NEEDS: Readonly<Record<Warning["code"] | Notice["code"], readonly string[]
   sv_fallback: ["sv"],
   item_ver_fallback: ["item_ver"],
   renamed: ["from", "to"],
+  read_as: ["line", "from", "to"],
   multi_segment_unmapped: ["op", "fields"],
   evidence_unreferenced: ["evidence"],
   overwrote_corroborated: ["op", "field", "valid", "sources"],

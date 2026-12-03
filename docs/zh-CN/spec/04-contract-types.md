@@ -618,7 +618,7 @@ interface QueryResult extends CommonResult, PageResult {
 
 ```ts
 interface SqlParams extends CommonParams {
-  /** 单条 SELECT。表与字段用名字，可以引用可见范围内多个 slot 的表；状态类表可用 FOR VALID_TIME AS OF … / FROM … TO …；不能用 NOW()。
+  /** 单条 SELECT。表与字段用名字，可以引用可见范围内多个 slot 的表；状态类表可用 FOR VALID_TIME AS OF … / FROM … TO …；CURRENT_DATE、NOW() 等常用日期写法按 slot 时区读，`warnings` 写明各读成了什么（`read_as`）。
    *  白名单见 data-model「受限 SQL」（03-data-model/11-restricted-sql.md）。 */
   sql: string;
   /** 位置参数 $1, $2… 的值：字符串、数字、布尔、null。带单位的量传该列声明单位下的十进制字符串。 */
@@ -1881,6 +1881,7 @@ type Warning =
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // 小数位数超过字段的 scale，已按 rounding 舍入
   | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // 时刻没带时区，按 slot 时区
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // 按日的表收到时刻，取了所在日
+  | { code: "read_as"; line: number; from: string; to: string; timezone?: string }                  // sql：一种常用日期写法读成了什么（11「sql 里的常用日期写法」），一处改写一条
   | ({ code: "ver_fallback"; op: number; ver: Ver } & FallbackOrigin)
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }

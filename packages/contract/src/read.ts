@@ -317,7 +317,7 @@ export interface QueryResult extends CommonResult, PageResult {
 
 /** 04-contract-types §4.4 `SqlParams`: one restricted `SELECT` (03-data-model/11-restricted-sql). */
 export interface SqlParams extends CommonParams {
-  /** One SELECT, tables and fields by name; no NOW(). */
+  /** One SELECT, tables and fields by name; its common date forms are read in the slot's time zone (11-restricted-sql). */
   sql: string;
   /** Values of `$1`, `$2`…; a quantity as decimal text in the column's declared unit. */
   params?: Array<string | number | boolean | null>;

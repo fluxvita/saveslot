@@ -43,6 +43,7 @@ External baseline: PGlite currently bundles PostgreSQL 18; parsing uses the bran
    - The aliases, column alias lists, `USING`, and `ORDER BY` / `GROUP BY` / `DISTINCT ON` written by output column name have already been replaced in this tree by generated aliases, explicit `AS`, equality `ON` and positional ordinals; the table aliases and CTE names written by the caller appear in no later text, and output column names and window names use the folded spelling, quoted by the printer;
    - Table IDs and field IDs are replaced by the physical table and physical columns that the current version pointer of that slot points to; every table reference is replaced by a subquery that contains only unrevoked rows and carries the time condition (logical table = the unrevoked rows in the current version);
    - Only tables within the visible range remain; when a derived table computed at read time is referenced, its rule is expanded as a subquery: the evaluation instant is the `at` of this call, `saveslot_today()` takes the time zone of the slot that owns this derived table, values are rounded to the field precision (the same as the derived rows stored in the table), and an ungrouped whole-input aggregate with no input yields no rows; the expansion counts toward the table reference limit. The read record records the base tables that the rule reads (table level), not this derived table; when the rule reads a state table, the point it reads is recorded;
+   - the common date forms of `sql` (`CURRENT_DATE`, `date_trunc` on a `date`, adding or subtracting an `INTERVAL`, a `timestamptz` field compared with a date, ...) are read as forms this document already has, or as parameters saveslot works out in the slot time zone ("Common date forms in sql");
    - `saveslot_now()` and `saveslot_today()` are replaced by parameters of this call, and `saveslot_date(f)` is replaced by an internal column ("Time"; **not done in this version**: using `saveslot_date(f)` reports `internal` (`not_implemented`));
    - The divisor of `/`, `%` and `mod()` is replaced by `NULLIF(divisor, 0)`; in derivation rules the dividend of `/` and the argument of `avg` are converted to `numeric(1000, 45)` ("The value of a derived field" in "Types"); `*` is expanded into the visible fields. The conversions added by this step come after the allowlist check, and the rewritten text does not go through the allowlist again.
 8. **Execute**: print the tree of step 7 as text (print only what is in the tree, never copy the caller's original text) and execute it in a read-only transaction. Every identifier in the printed text is double-quoted, and every column reference is `"generated alias"."column name"`. The session fixes `standard_conforming_strings = on` (together with the other fixed session settings in §8 of the architecture document): backslashes in the printed string literals are not escaped, and their meaning depends on this setting; `search_path` is also fixed to contain only `pg_catalog` (functions are printed without schema, tables with their own schema). These are set in the read-only transaction with `SET LOCAL` and are restored when the transaction ends; on PostgreSQL where the timeout is enforced there is also `SET LOCAL statement_timeout`, and the whole call shares one deadline (see "Cost"). The read record reads the kernel's own tables in the same transaction, and those statements carry no schema, so after the caller's statement has run and before the statements of the read record, `search_path` is restored to its original value in the middle of the transaction (`set_config('search_path', original value, true)`).
@@ -72,7 +73,7 @@ External baseline: PGlite currently bundles PostgreSQL 18; parsing uses the bran
 
 **What reports `not_select` as a whole**: everything that is not a single `SELECT`: `INSERT`, `UPDATE`, `DELETE`, `MERGE` (including those written inside `WITH`); any DDL; transaction control; `SET`, `RESET`, `SHOW`; `COPY`; `DO`, `CALL` and the definition of functions and procedures; `PREPARE`, `EXECUTE`, `DEALLOCATE`; `LISTEN`, `NOTIFY`; `LOCK`; `EXPLAIN`; `VACUUM`, `ANALYZE`; multiple statements; an empty statement.
 
-**What reports `node` inside a `SELECT`**: `INTO`; locking clauses such as `FOR UPDATE` / `FOR SHARE`; `VALUES` lists; functions in `FROM` (`generate_series`, `unnest`, etc.); `TABLESAMPLE`; `XMLTABLE`, `JSON_TABLE`; `LATERAL`; `COLLATE`; arrays, subscripts, row constructors; special values such as `CURRENT_DATE`, `CURRENT_TIMESTAMP`, `CURRENT_USER`, `USER`; the `GROUPING SETS` family.
+**What reports `node` inside a `SELECT`**: `INTO`; locking clauses such as `FOR UPDATE` / `FOR SHARE`; `VALUES` lists; functions in `FROM` (`generate_series`, `unnest`, etc.); `TABLESAMPLE`; `XMLTABLE`, `JSON_TABLE`; `LATERAL`; `COLLATE`; arrays, subscripts, row constructors; special values such as `CURRENT_USER`, `USER`, `CURRENT_TIME`, `LOCALTIMESTAMP` (except `CURRENT_DATE` and `CURRENT_TIMESTAMP` in `sql`, see "Common date forms in sql"; in a derivation rule they report `nondeterministic_function`); the `GROUPING SETS` family.
 
 ### Names
 
@@ -162,6 +163,37 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 - The argument of `saveslot_date(f)` can only be a column reference to a `zoned_datetime` field, not an expression. This date is computed at the application layer, in the slot time zone, when `apply` applies the event, and is stored in an internal column of the business table; at rewrite it is replaced by this column. So, like "today", it depends only on saveslot's own time zone conversion, not on the database session time zone, and not on the version of the time zone library each of the two backends carries; the time zone library version that saveslot uses is pinned to the saveslot version. This column is materialized state computed from the log and the time zone library, and **the time zone library of the replaying side prevails**: `meta` records the time zone library version used to build the existing column, and when opening a tenant finds that it differs from the current version, it rebuilds this column and the affected derived partitions locally. This is a deterministic local rebuild and writes nothing to the log (§8 of the architecture document). In a cross-version replay comparison (replay after export or import, dual-backend replay comparison), where the time zone library versions on the two sides differ, this column and the derived values that depend on it are classed separately as "time zone library version differs" and do not count as a difference; when the versions are the same, zero difference is required as usual. An event that changes the slot time zone recomputes this column in the same transaction, and the derived tables that depend on it are rebuilt with it (the entry for changing the slot time zone in "Kinds of change and means of migration").
 - `f AT TIME ZONE '<time zone>'` is not chosen: time zone conversion would land on the time zone data of each of the two backends, and with different versions it could be off by one day at a daylight saving boundary.
 
+### Common date forms in sql
+
+The allowlist of `sql` is `rsql@2`, which accepts the common date forms below on top of `rsql@1`; derivation rules and conversion expressions stay on `rsql@1` and do not accept them. saveslot reads each form as a form this document already has, or as a value it works out at the application layer in the slot time zone and passes as a parameter; time zone conversion is still not done in the database ("Time").
+
+| Form | Read as | In which time zone |
+|---|---|---|
+| `date_trunc(unit, d)`, `d` a `date` | `date_trunc(unit, d::timestamp)::date`, a `date` | None |
+| `d ± INTERVAL 'n days'`, `'n weeks'`, `d` a `date` | `d ± n` (a week is 7 days) | None |
+| `d ± INTERVAL 'n months'`, `'n years'`, `d` a `date` | `(d::timestamp ± INTERVAL …)::date`; when the target month has no such day, its last day, as in PostgreSQL | None |
+| `CURRENT_DATE` | `saveslot_today()` | That of the slots the query reads |
+| `CURRENT_TIMESTAMP`, `now()` | `saveslot_now()` | None |
+| `saveslot_now() ± INTERVAL …` (likewise `now()`, `CURRENT_TIMESTAMP`) | The instant worked out | Days, weeks, months and years move on the wall clock of the time zone of the slots the query reads; hours, minutes and seconds move the instant |
+| A `timestamptz` field compared with a fixed date (`started >= '2026-11-01'`, `started < CURRENT_DATE - 1`, `started BETWEEN '2026-11-01' AND '2026-11-03'`) | Compared with the first instants of that day and of the next | That of the slot the field belongs to |
+| A `timestamptz` field compared with a wall-clock time without an offset (`started >= '2026-11-01 06:30'`) | Compared with the instant that wall-clock time names | That of the slot the field belongs to |
+
+- **A fixed date** is a date with one value in a call: a date literal, `DATE '…'`, `$n::date`, `saveslot_today()` or `CURRENT_DATE`, plus or minus an integer number of days or a constant `INTERVAL` of days, weeks, months or years. A comparison is read by the bounds of the day: `>= d` as not before the start of d, `> d` as not before the start of the next day, `< d` as before the start of d, `<= d` as before the start of the next day, `= d` as within that day, `<> d` as outside it; `BETWEEN a AND b` as not before the start of a and before the start of the day after b, and `NOT BETWEEN` as the opposite. A date from the data (another `date` field) is not a fixed date, and comparing it with a `timestamptz` is still not accepted (see below).
+- **A wall-clock literal** is written `YYYY-MM-DD HH:MM[:SS[.ffffff]]` (or with a `T` in the middle), without an offset; an instant with an offset is read as it is ("Types") and is not rewritten.
+- **An `INTERVAL` is a whole number of one unit** (`INTERVAL '7 days'`, `'1 month'::interval`): days, weeks, months or years, and also hours, minutes or seconds when added to or subtracted from `saveslot_now()`. An `INTERVAL` can only be added to or subtracted from a `date`, a `date::timestamp` or `saveslot_now()`; on its own, compared with another type, or added to a `timestamptz` field, it reports `type`; hours, minutes or seconds on a `date` report `type`, with the hint to add or subtract days. An `INTERVAL` in a window frame follows "Window functions".
+- **Daylight saving**: a wall-clock time that does not exist in the time zone (the hour skipped when the clocks go forward) is read as the first instant after the gap; a time that occurs twice (when the clocks go back) is read as the earlier one. The start of a day, and the wall-clock time of `saveslot_now()` moved by days or longer units, follow the same rule.
+- **The time zone of the slots the query reads**: as for `saveslot_today()`, when the slots the query references do not all have the same time zone, it is not accepted, reports `function`, and hints to write an instant with an offset or to split the query; this includes a `CURRENT_DATE` / `saveslot_today()` inside a date compared with a `timestamptz` field. Only a field compared with a date literal or a wall-clock time uses the time zone of the field's own slot, and is not limited by this.
+- **The result says what each form was read as**: each rewrite gives one `read_as` in `warnings`, `{ line, from, to, timezone? }`: `from` is the expression the caller wrote, `to` is what it was read as (with the worked-out values written out, e.g. `started >= '2026-11-01T00:00:00+08:00'`), and `timezone` is the time zone used, omitted when none is. Nested forms give one line, for the outermost (`date_trunc('week', CURRENT_DATE)` gives one).
+- The rewritten text is not checked against the allowlist again (as in step 7 of "Processing steps"). The values of these forms and those of `saveslot_now()` and `saveslot_today()` come from the same evaluation instant.
+
+**Still not accepted**, each with a one-line hint that uses the caller's own field:
+
+- Taking the day of a `timestamptz` field: `started::date`, `date_trunc(unit, started)`, `EXTRACT(… FROM started)` report `function`. The hint is to filter by comparing with a date (`started >= saveslot_today() - 7`), and that totals by day, week or month need a `date` field.
+- Comparing a `date` with a `timestamptz`: `date > started`, `date >= now() - INTERVAL '7 days'` report `function`. The hint is to compare a date with a date (`date >= saveslot_today() - 7`).
+- Converting to text to compare: `date::text LIKE '2026-11%'` hints to write `date_trunc('month', date)` and to compare a date with a date; `to_char(date, 'YYYY-MM')` hints that `date_trunc('month', date)` gives the month (the day, week, month, quarter or year, by the pattern).
+- `CURRENT_TIME`, `LOCALTIME`, `LOCALTIMESTAMP`, `CURRENT_TIMESTAMP(n)` with a precision, and the other special values such as `CURRENT_USER` and `USER` report `node`.
+- `AT TIME ZONE` (for the reason in "Time").
+
 ### Types
 
 | Field type | Type in SQL | Notes |
@@ -176,9 +208,9 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `zoned_datetime` | `timestamptz` | The instant only; the time zone part does not appear. Use `saveslot_date(f)` to get the day |
 | `ref` | `text` | The `r_…` / `e_…` of the target. To join the target table: `JOIN meals m ON m.row_id = d.meal` |
 
-- Two further types can be used only as intermediate values: `timestamp` (coming only from `date::timestamp`, for `date_trunc`) and `interval` (only as the literal of a window frame offset).
+- Two further types can be used only as intermediate values: `timestamp` (coming only from `date::timestamp`, for `date_trunc`) and `interval` (only as the literal of a window frame offset, and in `sql` as a constant added to or subtracted from a date or `saveslot_now()`, see "Common date forms in sql").
 - Types not accepted: floating-point types such as `real` and `double precision`, `integer` / `smallint` (only `bigint` is used), `money`, `json` / `jsonb`, arrays, range types, `uuid`, `bytea`, `xml`, and so on.
-- **Literals**: strings, integers, decimals (`1.5` is `numeric`), `TRUE` / `FALSE`, `NULL`. Of those with a type prefix only `DATE '…'` and `INTERVAL '…'` are accepted (the latter only in window frames). A string literal compared with a `date` or `timestamptz` is checked by saveslot against the format of the contract (date `YYYY-MM-DD`, instant with a mandatory offset), and is not parsed by the database's date style.
+- **Literals**: strings, integers, decimals (`1.5` is `numeric`), `TRUE` / `FALSE`, `NULL`. Of those with a type prefix only `DATE '…'` and `INTERVAL '…'` are accepted (the latter in window frames, and in the date forms of `sql`). A string literal compared with a `date` or `timestamptz` is checked by saveslot against the format of the contract (date `YYYY-MM-DD`, instant with an offset), and is not parsed by the database's date style; in `sql`, a date or a wall-clock time without an offset compared with a `timestamptz` is read by "Common date forms in sql".
 - **Integers are always 64 bits**: values that the database would type as 32 bits (integer constants, `length`, `strpos`, `date - date`) and the `sum` of integers (the database gives `numeric`) are understood as `bigint`, and the executed text wraps them in `CAST(… AS bigint)`; going beyond 64 bits reports an overflow per item 6 of "Determinism". For the positions where the database accepts only 32-bit integers (the position and length of `substr`, the length of `left` / `right`, the ordinal of `split_part`, the number of digits of `round` / `trunc`, the number of days added to or subtracted from a `date`), the first version accepts only integer constants within 32 bits and executes them as they are.
 - **An untyped `NULL`**: `NULL` can appear only where the other side or another branch can give it a type (`x + NULL`, `x = NULL`, `COALESCE(x, NULL)`, `CASE … ELSE NULL`, in an `IN` list); neither side having a type (`NULL + NULL`, `-NULL`, `NULL = NULL`), being the argument of a function or aggregate (`abs(NULL)`, `sum(NULL)`), and being the object of a type conversion (`NULL::numeric`) are not accepted and report `type`. In a boolean position (`WHERE NULL`, `NOT NULL`) and `NULL IS NULL` it is accepted. When both sides of `NULLIF` are string literals the result is `text`.
 - **The type of a result column**: the column definition of `sql` gives a `FieldType` by the inferred type; a `timestamptz` column gives `"unknown"`, and its cells are RFC 3339 instants in UTC; what cannot be inferred gives `"unknown"`.
@@ -200,9 +232,10 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | `numeric` → `bigint` | Accepted | Accepted | Accepted | Rounded half away from zero |
 | `numeric` → `numeric(p, s)` | Accepted | Accepted | Accepted | Rounded the same way as above; `s` at most 12 |
 | `date` → `timestamp` | Accepted | Accepted | Accepted | For `date_trunc` |
+| `date` → `date` | Accepted | Not accepted | Not accepted | Changes nothing; appears in forms such as `date_trunc('week', d)::date` |
 | `timestamp` → `date` | Accepted | Accepted | Accepted | |
 | `text` → `numeric`, `bigint`, `boolean` | Not accepted | Not accepted | Accepted | Can fail depending on the value and reports `migrate_failed` (for the three occasions see "What is reported on rejection") |
-| `date` to `timestamptz` and back, `timestamptz` → `timestamp` | Not accepted | Not accepted | Not accepted | Varies with the session time zone; use `saveslot_date` to get the day |
+| `date` to `timestamptz` and back, `timestamptz` → `timestamp` | Not accepted | Not accepted | Not accepted | Varies with the session time zone; for what to write in `sql`, see "Common date forms in sql" |
 | Conversion to `text` | Not accepted | Not accepted | Not accepted | The output format varies with session settings |
 | Any other | Not accepted | Not accepted | Not accepted | |
 
@@ -244,14 +277,15 @@ Node names follow the spelling of libpg_query (PostgreSQL 18 branch); the "Allow
 | `SortBy` | `SORTBY_DEFAULT` / `SORTBY_ASC` / `SORTBY_DESC`, any `NULLS`; `SORTBY_USING` is not accepted | S; D only inside the `ORDER BY` of a window |
 | `WindowDef` | Per "Window functions" | S D |
 | `String`, `Integer`, `Float`, `Boolean`, `List` | As components of the nodes above | S D M |
+| `SQLValueFunction` | Only `CURRENT_DATE` and `CURRENT_TIMESTAMP` without a precision ("Common date forms in sql") | S |
 
-There are 32 kinds of node in all. All others are not accepted; the common ones are: every `…Stmt` other than `SelectStmt`, `IntoClause`, `LockingClause`, `RangeFunction`, `RangeTableSample`, `RangeTableFunc`, `JsonTable`, `CollateClause`, `A_Indirection`, `A_ArrayExpr`, `RowExpr`, `GroupingSet`, `NamedArgExpr`, `SQLValueFunction`, `XmlExpr` and the various `Json…` nodes.
+There are 33 kinds of node in all. All others are not accepted; the common ones are: every `…Stmt` other than `SelectStmt`, `IntoClause`, `LockingClause`, `RangeFunction`, `RangeTableSample`, `RangeTableFunc`, `JsonTable`, `CollateClause`, `A_Indirection`, `A_ArrayExpr`, `RowExpr`, `GroupingSet`, `NamedArgExpr`, `XmlExpr` and the various `Json…` nodes.
 
 #### Operators
 
 | Operator | Operands | Result | Setting | Notes |
 |---|---|---|---|---|
-| `=`, `<>` (`!=` is a synonym), `<`, `<=`, `>`, `>=` | Both sides of the same kind: integers and `numeric` compared with each other; `text`; `date`; `timestamptz`; `boolean` | `boolean` | S D M | `text` is compared byte by byte with the `C` collation; `date` and `timestamptz` cannot be compared with each other (see "Type conversions") |
+| `=`, `<>` (`!=` is a synonym), `<`, `<=`, `>`, `>=` | Both sides of the same kind: integers and `numeric` compared with each other; `text`; `date`; `timestamptz`; `boolean` | `boolean` | S D M | `text` is compared byte by byte with the `C` collation; `date` and `timestamptz` cannot be compared with each other (see "Type conversions"), except, in `sql`, a `timestamptz` field with a fixed date or a wall-clock time ("Common date forms in sql") |
 | `IS [NOT] DISTINCT FROM` | Same as above | `boolean` | S D M | |
 | `[NOT] BETWEEN … AND …` | Same as above | `boolean` | S D M | `SYMMETRIC` is not accepted |
 | `[NOT] IN (list)`, `IN (SELECT …)` | Same as above | `boolean` | S D M (M only the list form) | |
@@ -261,11 +295,12 @@ There are 32 kinds of node in all. All others are not accepted; the common ones 
 | `%` | Integers, `numeric` | Same kind | S D M | A divisor of 0 gives null |
 | `date + integer`, `integer + date`, `date - integer` | | `date` | S D M | Add or subtract days; in the first version the integer accepts only constants within 32 bits ("Types") |
 | `date - date` | | Integer | S D M | The difference in days |
+| `date ± INTERVAL`, `timestamp ± INTERVAL`, `saveslot_now() ± INTERVAL` | The `INTERVAL` is a constant | `date`, `timestamp`, `timestamptz` | S | See "Common date forms in sql"; the operator symbols are the `+` and `-` above |
 | `\|\|` | Both sides are `text` | `text` | S D M | Concatenation with other types is not accepted (that kind varies with session settings) |
 | `LIKE`, `NOT LIKE`, optionally with `ESCAPE` | `text` | `boolean` | S D M | Case-sensitive, matches by bytes. In the first version the pattern accepts only a string constant (or `NULL`) and must not end with the escape character (the database would raise an error); when the escape character is not written it is `\`, and `ESCAPE` accepts only a string constant of length 0 or 1 |
 | `AND`, `OR`, `NOT`; `IS [NOT] NULL`; `IS [NOT] TRUE / FALSE / UNKNOWN` | | `boolean` | S D M | |
 
-There are 13 rows in all (synonymous spellings are not counted separately).
+There are 14 rows in all (synonymous spellings are not counted separately).
 
 **`LIKE` is accepted, `ILIKE` and regular expressions are not**: under the `C` collation `LIKE` compares only bytes and its result is deterministic, and it is commonly used for prefix and substring matching; `ILIKE`, `~` and `SIMILAR TO` need case folding or character classification, their results depend on the locale and on the implementation of the backend, and the first version does not accept them.
 
@@ -279,7 +314,7 @@ There are 13 rows in all (synonymous spellings are not counted separately).
 | `floor`, `ceil` (`ceiling` is a synonym) | `numeric` | `numeric` | S D M | |
 | `sign` | `numeric` | `numeric` | S D M | |
 | `mod` | Two integers; two `numeric` | Same kind | S D M | A divisor of 0 gives null |
-| `date_trunc` | `text` constant, `timestamp` | `timestamp` | S D M | The first argument accepts only (lower-case) `'day'`, `'week'`, `'month'`, `'quarter'`, `'year'`; `week` starts on Monday. Written as `date_trunc('week', d::timestamp)::date`. An argument of `timestamptz` (including a `date` implicitly converted to it when `::timestamp` is not added) is not accepted, is rejected as "nondeterministic" and this rewrite is given |
+| `date_trunc` | `text` constant, `timestamp` | `timestamp` | S D M | The first argument accepts only (lower-case) `'day'`, `'week'`, `'month'`, `'quarter'`, `'year'`; `week` starts on Monday. Written as `date_trunc('week', d::timestamp)::date`; in `sql`, `date_trunc('week', d)` can also be written directly, and gives a `date` ("Common date forms in sql"). In derivation rules and conversion expressions an argument of `date` (implicitly converted to `timestamptz`) is not accepted, is rejected as "nondeterministic" and the form above is given; an argument that is a `timestamptz` field is never accepted |
 | `EXTRACT(<field> FROM <date>)` | `date` | `numeric` | S D M | The field accepts only `year`, `quarter`, `month`, `day`, `dow`, `isodow`, `doy`, `week`, `isoyear`. The argument can only be a `date`; `date_part()` is not accepted (it returns floating point) |
 | `make_date` | Three integers | `date` | S M | An invalid date raises an error, so derivation rules do not accept it |
 | `length` (`char_length` is a synonym) | `text` | Integer | S D M | Counted in characters |
@@ -291,8 +326,9 @@ There are 13 rows in all (synonymous spellings are not counted separately).
 | `replace` | `text, text, text` | `text` | S D M | |
 | `split_part` | `text, text, integer constant` | `text` | S D M | The ordinal is not 0 |
 | `saveslot_now()`, `saveslot_today()`, `saveslot_date(f)` | See "Time" | | See "Time" | |
+| `now()` | None | `timestamptz` | S | Read as `saveslot_now()` ("Common date forms in sql"); in a derivation rule it reports `nondeterministic_function` |
 
-There are 24 functions in all (synonymous names and the special SQL-standard spellings are not counted separately): numeric 7, date 3, text 11, saveslot 3. The "integer constant" in the table marks the positions where the database accepts only 32-bit integers, and the first version accepts only constants within 32 bits ("Types"). `COALESCE`, `NULLIF`, `GREATEST`, `LEAST` and `CASE` are syntax nodes, see above.
+There are 25 functions in all (synonymous names and the special SQL-standard spellings are not counted separately): numeric 7, date 4, text 11, saveslot 3. The "integer constant" in the table marks the positions where the database accepts only 32-bit integers, and the first version accepts only constants within 32 bits ("Types"). `COALESCE`, `NULLIF`, `GREATEST`, `LEAST` and `CASE` are syntax nodes, see above.
 
 #### Aggregate functions
 
@@ -325,7 +361,7 @@ There are 24 functions in all (synonymous names and the special SQL-standard spe
 
 The results of derivation rules and conversion expressions enter replay, and must produce the same values at replay and on both PGlite and PostgreSQL. The allowlist is chosen by the following items:
 
-1. **The PostgreSQL function behind every entry is `IMMUTABLE`** (`pg_proc.provolatile = 'i'`), on both backends, and the tests assert this entry by entry ("How it is tested"). The `now()` family, `random()`, `clock_timestamp()`, `current_setting()`, `set_config()`, `to_char()`, `concat()`, `date_trunc` used on `timestamptz`, and conversion between `date` and `timestamptz` are not, and are not accepted. `CURRENT_DATE` and the like are `SQLValueFunction` nodes and are rejected as nodes. The `IMMUTABLE` property of each allowlist entry is checked entry by entry against the system catalog of PostgreSQL 18 at implementation time, and an entry found not to be is moved out of the allowlist.
+1. **The PostgreSQL function behind every entry is `IMMUTABLE`** (`pg_proc.provolatile = 'i'`), on both backends, and the tests assert this entry by entry ("How it is tested"). The `now()` family (except where `sql` reads it as `saveslot_now()`), `random()`, `clock_timestamp()`, `current_setting()`, `set_config()`, `to_char()`, `concat()`, `date_trunc` used on `timestamptz`, and conversion between `date` and `timestamptz` are not, and are not accepted. `CURRENT_DATE` and the like are `SQLValueFunction` nodes and are rejected as nodes in derivation rules and conversion expressions; in `sql`, `CURRENT_DATE` and `CURRENT_TIMESTAMP` are read by saveslot as parameters of this call ("Common date forms in sql"), not evaluated by the database. The `IMMUTABLE` property of each allowlist entry is checked entry by entry against the system catalog of PostgreSQL 18 at implementation time, and an entry found not to be is moved out of the allowlist.
 2. **No dependence on session settings**. The fixed session settings are in §8 of the architecture document: time zone `UTC`, text with the `C` collation, decimal numbers as `numeric`, date output ISO. The allowlist avoids them beyond that: time zone conversion is never done in the database (`saveslot_today()` and `saveslot_date()` are computed at the application layer); literals and parameters of dates and instants are parsed by saveslot; no conversion to text is accepted.
 3. **Text is compared only by bytes**. Text columns use the `C` collation and are NFC-normalized when written, so equal means identical code point by code point. What depends on character classification or case folding is not accepted: `lower`, `upper`, `initcap`, `ILIKE`, regular expressions, `SIMILAR TO`, `COLLATE`. Functions that count in characters, such as `length` and `substr`, depend on the database encoding, and the database encoding of both backends is fixed to UTF-8 (the default encoding of PGlite is checked at implementation time).
 4. **No floating point**. Numbers are always `numeric` or `bigint`; floating-point types and functions that return floating point (`date_part`, `sqrt`, `power`, `exp`, `ln`, `random`, ...) are not accepted.
@@ -372,7 +408,7 @@ The results of derivation rules and conversion expressions enter replay, and mus
 | Not a single `SELECT` | `sql_rejected` (`not_select`) | `rule_sql_rejected` | `rule_sql_rejected` |
 | The node, or the form of the node, is not in the allowlist | `sql_rejected` (`node`) | `rule_sql_rejected` | `rule_sql_rejected` |
 | The function, operator or type conversion is not in the allowlist (including a wrong signature) | `sql_rejected` (`function`) | `rule_sql_rejected` | `rule_sql_rejected` |
-| Not accepted only because the result is nondeterministic (`now()`, `random()`, `date_trunc` on `timestamptz`, order-dependent forms in a derivation rule) | `sql_rejected` (`function` or `node`) | `nondeterministic_function` | `nondeterministic_function` |
+| Not accepted only because the result is nondeterministic (`now()` in a derivation rule, `random()`, `date_trunc` on `timestamptz`, order-dependent forms in a derivation rule) | `sql_rejected` (`function` or `node`) | `nondeterministic_function` | `nondeterministic_function` |
 | `FOR SYSTEM_TIME` | `sql_rejected` (`system_time`), `use: "history"` | `rule_sql_rejected` | `rule_sql_rejected` |
 | The name does not exist, is not visible, or is ambiguous; physical names, system objects | `sql_rejected` (`unknown_name`); a table name without a slot that exists in several slots: `invalid_argument` (`ambiguous_table`) | `rule_sql_rejected`; a table of another slot: `cross_slot_ref` | A field other than this field: `not_in_this_version`; otherwise `rule_sql_rejected` |
 | Type or unit mismatch | `sql_rejected` (`type`) | Unit: `unit_inference_failed`; type: `rule_sql_rejected` | `rule_sql_rejected` |
@@ -388,7 +424,7 @@ The results of derivation rules and conversion expressions enter replay, and mus
 
 ### Allowlist versions and changes
 
-The allowlist has a version number, written `rsql@1` (the same way as the unit vocabulary `units@1` and the checker `literal@1`). The version is recorded per rule: in the compiled result (`schema.compiled`) every derivation rule carries its own `rule.rsql`; the top-level `rsql` governs only the `migrate` and `backfill` expressions of this version. Derivation rules and conversion expressions are evaluated by the version each one recorded, and so is replay; `sql` always uses the current version. Rules in the same slot can therefore record different versions.
+The allowlist has a version number, written `rsql@1` (the same way as the unit vocabulary `units@1` and the checker `literal@1`). Derivation rules and conversion expressions use `rsql@1`; `sql` uses `rsql@2`, which on top of `rsql@1` adds only "Common date forms in sql", accepted only in `sql`. The version is recorded per rule: in the compiled result (`schema.compiled`) every derivation rule carries its own `rule.rsql`; the top-level `rsql` governs only the `migrate` and `backfill` expressions of this version. Derivation rules and conversion expressions are evaluated by the version each one recorded, and so is replay; `sql` always uses the current version. Rules in the same slot can therefore record different versions.
 
 | Change | How it is done | Effect on existing data |
 |---|---|---|
@@ -416,7 +452,7 @@ Added as needed, each addition going through "Allowlist versions and changes":
 
 - Case folding and pattern matching: `lower` / `upper`, `ILIKE`, regular expressions. A folding rule independent of the locale must first be settled and compared on both backends.
 - Unit conversion functions (converting `mi` to `km` in SQL), and the time zone part of `zoned_datetime`.
-- Addition and subtraction on instants (`timestamptz ± interval`): the meaning of "add a day" at a daylight saving boundary must first be settled at the application layer.
+- Addition and subtraction on instants (`timestamptz ± interval`) in derivation rules: `saveslot_now() ± INTERVAL` in `sql` already settles the meaning at a daylight saving boundary ("Common date forms in sql"); on a field, which time zone library replay uses must first be settled.
 - Ordered aggregates (`string_agg … ORDER BY`), quantiles, standard deviation.
 - `LATERAL`, recursive CTEs, functions that return multiple rows: a way of estimating the cost in advance is needed.
 - Order-dependent window functions in derivation rules: can be allowed once the sort key is required to be provably free of ties (such as ending with `row_id`).

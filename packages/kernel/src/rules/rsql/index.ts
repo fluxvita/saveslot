@@ -35,6 +35,7 @@ export type { TimeOperand } from "./ir.ts";
 export { isRsqlLoaded, loadRsql } from "./load.ts";
 export {
   checkSql,
+  lineOfByte,
   readSql,
   type SqlAnalysis,
   type SqlError,
@@ -43,6 +44,7 @@ export {
   type SqlSlot,
 } from "./sql.ts";
 export type { FormerNames, OutputColumn, SqlWarning } from "./sql-analyze.ts";
+export { SqlValueError } from "./sql-dates.ts";
 export { fingerprintOf } from "./sql-fingerprint.ts";
 export { type PrintHooks, printQuery } from "./sql-print.ts";
 export {

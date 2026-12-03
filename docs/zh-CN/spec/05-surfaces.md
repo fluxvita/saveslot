@@ -130,6 +130,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `rounded` | `amount 已按 2 位小数舍入：45.678 → 45.68` |
 | `timezone_assumed` | `时刻没带时区，按 Asia/Shanghai` |
 | `time_truncated` | `这张表按日记录，已取 2026-11-10 当天` |
+| `read_as` | `第 1 行：started >= '2026-11-01' 读作 started >= '2026-11-01T00:00:00+08:00'（按 Asia/Shanghai）`；一处改写一行，不合并 |
 | `ver_fallback` / `sv_fallback` / `item_ver_fallback` | `没带 ver，用了你最近一次读到的 v57.0（rd_…）`；兜底取自写入回执（`from_write`）时：`没带 ver，用了你在 #55 的写入回执里得到的 v57.0` |
 | `renamed` | `duration 已改名为 minutes` |
 | `overwrote_corroborated` | `盖掉了一段被另一条证据佐证过的值：2026-11-20 起 5000 CNY（s_…）` |
@@ -623,7 +624,7 @@ ledger: 2 张表
 
 **`saveslot_query`**：按表、条件、排序、条数查数据，可按业务时间（`valid_at` / `valid_during`）；状态类表上问某天之后还有没有安排，带上从那天起的 `valid_during`。用户问到某张表里的记录（某一天、某段时间、某个类别）时用它；要改一条已有的记录时，也先用它读到那一行。返回每行的 `ver`，改这一行时带上它；结果里的标记说明这一行的状态（有争议、待确认、〔P2 起〕前提已变等）。标着待确认或有争议的行，标记里带事项 ID（`pi_…`）：提议或候选是什么、会改掉什么、可选的处理方式，由 `saveslot_pending` 按这个 ID 给出；事项处理之前，读到的仍是当前值，提议与候选都没有生效。汇总、跨表关联由 `saveslot_sql` 做；一行怎么变成现在这样由 `saveslot_history` 给出；用户的原话、工具结果、文件这些证据由 `saveslot_sources` 给出，这里只有表里的记录。
 
-**`saveslot_sql`**：只读 SQL（单条 SELECT），用于关联、聚合、时间窗口。表与字段用名字；不能用 `NOW()`，"今天"写 `saveslot_today()`，它按 `at` 取值。结果不带 `ver`，标记只有汇总：逐行读某张表、要改某一行，由 `saveslot_query` 做。按记录时间回看由 `saveslot_history` 做；用户的原话等证据由 `saveslot_sources` 给出。
+**`saveslot_sql`**：只读 SQL（单条 SELECT），用于关联、聚合、时间窗口。表与字段用名字；`CURRENT_DATE` 与 `now()` 按 `at` 和 slot 时区取值，结果里写明日期写法读成了什么。结果不带 `ver`，标记只有汇总：逐行读某张表、要改某一行，由 `saveslot_query` 做。按记录时间回看由 `saveslot_history` 做；用户的原话等证据由 `saveslot_sources` 给出。
 
 **`saveslot_history`**：查一样东西是怎么变成现在这样的：每次改动、谁改的、证据是什么、〔P2 起〕以哪些记录为前提、哪些任务读过（`timeline`）；某个过去时刻、或某次任务读取时 saveslot 知道的样子（`as_of`）；某段时间内的变化（`changes`）。用户问某个值为什么是现在这样、谁改的、原来是多少时用它；要撤回某次写入时也用它找到那次写入的 #n。只看当前的值由 `saveslot_query` 给出；不从某条记录出发、按内容找或读用户说过的话、交来的文件，由 `saveslot_sources` 做。
 
@@ -694,7 +695,7 @@ ledger: 2 张表
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `sql` | 是 | 一条 `SELECT`。表和字段用名字；不能用 `NOW()`；状态类表按业务时间查用 `FOR VALID_TIME AS OF …`。结果不带 `ver`，要改某一行先用 `saveslot_query` 读它 |
+| `sql` | 是 | 一条 `SELECT`。表和字段用名字；状态类表按业务时间查用 `FOR VALID_TIME AS OF …`。结果不带 `ver`，要改某一行先用 `saveslot_query` 读它 |
 | `params` | | 位置参数 `$1`、`$2`…的值。**用户给的值一律走这里，不要拼进 `sql` 文本**。带单位的量传该列声明单位下的数（字符串） |
 | `max_rows` | | 最多返回多少行。默认 100，上限 1,000。超出时结果会说明还有更多（能低成本得出时给总数），请加条件或聚合 |
 | `at` | | 求值时刻："今天"，以及不带时间限定读状态类表时取哪一段，都按它；不给就是现在。平时不用给 |

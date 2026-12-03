@@ -130,6 +130,7 @@ The text of `premise_changed` says only which premise, which field, and how it c
 | `rounded` | `amount rounded to 2 decimal places: 45.678 → 45.68` |
 | `timezone_assumed` | `a moment without a time zone was taken in Asia/Shanghai` |
 | `time_truncated` | `the table records by day; the day 2026-11-10 was taken` |
+| `read_as` | `line 1: started >= '2026-11-01' was read as started >= '2026-11-01T00:00:00+08:00' (in Asia/Shanghai)`; one line per rewrite, not merged |
 | `ver_fallback` / `sv_fallback` / `item_ver_fallback` | `no ver was given; v57.0 was used, the one you last read (rd_…)`; when the fallback comes from a write receipt (`from_write`): `no ver was given; v57.0 was used, the one your receipt of #55 gave` |
 | `renamed` | `duration renamed to minutes` |
 | `overwrote_corroborated` | `a value corroborated by other evidence was overwritten: 5000 CNY from 2026-11-20 (s_…)` |
@@ -623,7 +624,7 @@ The character set of names (`[A-Za-z][A-Za-z0-9_]{0,62}`, not starting with `_`)
 
 **`saveslot_query`**: Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`); on a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, [from P2] premise changed, and so on). A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: `saveslot_pending` gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved; until the item is resolved, what you read is the current value, and neither the proposal nor the candidates have taken effect. Totals and joins across tables are for `saveslot_sql`; how a row came to be as it is, `saveslot_history`; the evidence (the user's words, tool results, files) is in `saveslot_sources`: here there are only the records of the tables.
 
-**`saveslot_sql`**: Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name; NOW() is not taken: for "today" write `saveslot_today()`, which goes by `at`. The result has no `ver`, and only a summary of the marks: reading a table row by row, or a row you mean to change, is for `saveslot_query`. Looking back at what was recorded when is for `saveslot_history`; the evidence, such as the user's words, is in `saveslot_sources`.
+**`saveslot_sql`**: Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name; `CURRENT_DATE` and `now()` go by `at` and the slot's time zone, and the result says how a date form was read. The result has no `ver`, and only a summary of the marks: reading a table row by row, or a row you mean to change, is for `saveslot_query`. Looking back at what was recorded when is for `saveslot_history`; the evidence, such as the user's words, is in `saveslot_sources`.
 
 **`saveslot_history`**: See how something came to be as it is now: every change, who made it, what the evidence was, [from P2] which records it was based on, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before; also use it to find the #n of a write to undo. The current values only are in `saveslot_query`; finding or reading what the user said or the files they gave, by content rather than starting from a record, is for `saveslot_sources`.
 
@@ -694,7 +695,7 @@ All the parameters of the 10 tools of the first version. An empty "Required" cel
 
 | Parameter | Required | Description |
 |---|---|---|
-| `sql` | Yes | One `SELECT`. Tables and fields by name; no `NOW()`; a state table by business time with `FOR VALID_TIME AS OF …`. The result has no `ver`: to change a row, read it first with `saveslot_query` |
+| `sql` | Yes | One `SELECT`. Tables and fields by name; a state table by business time with `FOR VALID_TIME AS OF …`. The result has no `ver`: to change a row, read it first with `saveslot_query` |
 | `params` | | The values of `$1`, `$2` and so on, in order. **Every value the user gave goes here, never into the `sql` text**. A quantity as its number (a string) in its column's declared unit |
 | `max_rows` | | At most how many rows to return. Default 100, at most 1,000. When there are more, the result says so (with the total when it can be had cheaply): add conditions or aggregate |
 | `at` | | The evaluation moment: "today", and which stretch a state table read without a time condition gives, go by it; without it, now. Normally not given |

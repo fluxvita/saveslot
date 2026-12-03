@@ -126,12 +126,12 @@
       "param": "ops/0/premises/0/ver"
     }
   },
-  "error-sql-current-date": {
+  "error-sql-current-time": {
     "error": {
       "reason": "node",
       "line": 1,
       "node": "SQLValueFunction",
-      "suggestion": "use saveslot_today() or saveslot_now(); quote a column named like a keyword (\"user\")",
+      "suggestion": "write CURRENT_DATE or CURRENT_TIMESTAMP; quote a column named like a keyword (\"user\")",
       "code": "sql_rejected"
     }
   },

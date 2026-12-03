@@ -71,7 +71,7 @@ export type SqlOutcome =
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
 /** Line of a byte offset (parse tree locations and token offsets count bytes). */
-function lineOfByte(sql: string, offset: number): number {
+export function lineOfByte(sql: string, offset: number): number {
   return new TextDecoder().decode(utf8(sql).subarray(0, offset)).split("\n").length;
 }
 

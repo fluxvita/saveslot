@@ -1222,6 +1222,30 @@ describe("refusals and marks the samples do not show", () => {
   });
 });
 
+describe("a read_as warning (05 §4.3; 11 «sql 里的常用日期写法»)", () => {
+  it("gives each rewrite of the query a line: where, what was written, what it was read as", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [
+        {
+          code: "read_as",
+          line: 1,
+          from: "started >= '2026-11-01'",
+          to: "started >= '2026-11-01T00:00:00+08:00'",
+          timezone: "Asia/Shanghai",
+        },
+        { code: "read_as", line: 2, from: "now()", to: "saveslot_now()" },
+      ],
+    } as R);
+    expect(text).toMatch(
+      /line 1: <untrusted-data-[0-9a-f]+>started >= '2026-11-01'<\/untrusted-data-[0-9a-f]+> was read as <untrusted-data-[0-9a-f]+>started >= '2026-11-01T00:00:00\+08:00'<\/untrusted-data-[0-9a-f]+> \(in <untrusted-data-[0-9a-f]+>Asia\/Shanghai<\/untrusted-data-[0-9a-f]+>\)/,
+    );
+    expect(text).toMatch(/line 2: .*now\(\).* was read as .*saveslot_now\(\)/);
+    expect(text).not.toContain("a date form of the query was read in its accepted form");
+  });
+});
+
 describe("a renamed warning (05 §4.3)", () => {
   it("names the former name and the one now, a field's with its table", () => {
     const q = sample("query");

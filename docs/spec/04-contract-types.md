@@ -617,7 +617,7 @@ A state table, `valid_during`:
 
 ```ts
 interface SqlParams extends CommonParams {
-  /** A single SELECT. Tables and fields are given by name, and tables of several slots within the visible range can be referenced; state tables can use FOR VALID_TIME AS OF … / FROM … TO …; NOW() cannot be used.
+  /** A single SELECT. Tables and fields are given by name, and tables of several slots within the visible range can be referenced; state tables can use FOR VALID_TIME AS OF … / FROM … TO …; CURRENT_DATE, NOW() and the other common date forms are read in the slot time zone, and `warnings` says what each was read as (`read_as`).
    *  The allowlist is in "Restricted SQL" in the data model (03-data-model/11-restricted-sql.md). */
   sql: string;
   /** The values of the positional parameters $1, $2…: string, number, boolean, null. A quantity with a unit is passed as a decimal string in the unit declared for that column. */
@@ -1877,6 +1877,7 @@ type Warning =
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // more decimal places than the field's scale; rounded according to rounding
   | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // the instant carried no time zone; the slot's time zone was used
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // a table with day granularity received an instant; the day it falls on was taken
+  | { code: "read_as"; line: number; from: string; to: string; timezone?: string }                  // sql: what a common date form was read as (11 "Common date forms in sql"), one per rewrite
   | ({ code: "ver_fallback"; op: number; ver: Ver } & FallbackOrigin)
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }

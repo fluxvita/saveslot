@@ -201,6 +201,7 @@ export type Warning =
   | ({ code: "sv_fallback"; sv: Sv } & FallbackOrigin)
   | { code: "item_ver_fallback"; item_ver: ItemVer; read?: ReadId }
   | { code: "renamed"; op?: number; table?: TableName; from: string; to: string }
+  | { code: "read_as"; line: number; from: string; to: string; timezone?: string }
   | { code: "multi_segment_unmapped"; op: number; fields: FieldName[] }
   | { code: "evidence_unreferenced"; evidence: number[] }
   | {
@@ -235,6 +236,7 @@ export const WARNING_CODES = [
   "sv_fallback",
   "item_ver_fallback",
   "renamed",
+  "read_as",
   "multi_segment_unmapped",
   "evidence_unreferenced",
   "overwrote_corroborated",

@@ -132,6 +132,14 @@ export interface SqlAnalysis {
   readonly usesNow: boolean;
   /** The integer sums of `query` that the executed text casts to bigint (an overflow is a runtime failure). */
   readonly widened: ReadonlySet<Expr>;
+  /**
+   * rsql@2: each common date form the caller wrote, by the expression, with what it is read as
+   * (11 «sql 里的常用日期写法»). Both are the caller's tree, not `query`'s; the result says each
+   * outermost one (`readAsShown`).
+   */
+  readonly readAs: ReadonlyMap<Expr, Expr>;
+  /** The forms of `readAs` the result names: those not inside another one. */
+  readonly readAsShown: readonly Expr[];
 }
 
 // --- scopes -------------------------------------------------------------------------------------
@@ -1588,7 +1596,20 @@ class SqlAnalyzer extends ExprTyper {
       tables: this.tables,
       resolved: this.resolved,
       widen: (e) => this.widenSet.has(e),
+      replace: this.readAs,
     };
+  }
+
+  get zoneLocs(): readonly number[] {
+    return this.zoneAt;
+  }
+
+  /** The zone of the slot a column of a table belongs to (a subquery's column has none). */
+  protected override zoneOf(e: Expr): string | undefined {
+    if (e.k !== "col") return undefined;
+    const r = this.resolved.get(e);
+    if (r === undefined || (r.kind !== "field" && r.kind !== "system")) return undefined;
+    return this.#slots.find((s) => s.slot === r.slot)?.timezone;
   }
 
   /** The scope an outer query's correlated references reach: none for the statement itself. */
@@ -1719,6 +1740,14 @@ export function columnOf(name: string, ty: Ty, loc: number): OutputColumn {
         `${name}: a timestamp cannot be a result column`,
         "<x>::date",
       );
+    case "interval":
+      return reject(
+        "rule_sql_rejected",
+        "type",
+        loc,
+        `${name}: an interval cannot be a result column`,
+        "add it to a date (d - INTERVAL '7 days') or to saveslot_now()",
+      );
   }
 }
 
@@ -1761,6 +1790,20 @@ export function analyzeQuery(input: AnalyzeQueryInput): SqlAnalysis {
       );
     }
   }
+  // A value worked out in "the" zone of the slots read needs them to have one (11 «sql 里的常用日期写法»).
+  const [firstZone] = a.zoneLocs;
+  if (firstZone !== undefined) {
+    const zones = new Set([...a.slotsRead.values()].map((s) => s.timezone));
+    if (zones.size > 1) {
+      reject(
+        "rule_sql_rejected",
+        "function",
+        firstZone,
+        "a date read in the time zone of the slots, which have different time zones",
+        "write an instant with an offset, or split the query",
+      );
+    }
+  }
   const columns = cols.map((c) => columnOf(c.name, c.ty, c.loc));
   // What is executed is a tree of its own: no name in it is left for the database to resolve.
   const bound = bind(
@@ -1778,5 +1821,20 @@ export function analyzeQuery(input: AnalyzeQueryInput): SqlAnalysis {
     warnings: a.warnings,
     slots: new Map([...a.slotsRead].map(([k, s]) => [k, { name: s.name, sv: s.sv }])),
     usesNow: a.now,
+    readAs: a.readAs,
+    readAsShown: outermost(a.readAs),
   };
+}
+
+/** The keys of `readAs` that are not inside the caller's expression of another key. */
+function outermost(readAs: ReadonlyMap<Expr, Expr>): Expr[] {
+  const inner = new Set<Expr>();
+  for (const e of readAs.keys()) {
+    walkExpr(e, {
+      expr: (x) => {
+        if (x !== e) inner.add(x);
+      },
+    });
+  }
+  return [...readAs.keys()].filter((e) => !inner.has(e));
 }

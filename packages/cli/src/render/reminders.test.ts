@@ -42,6 +42,13 @@ const WARNINGS: Record<Warning["code"], Warning> = {
   sv_fallback: { code: "sv_fallback", sv: 3, from_write: 41 } as Warning,
   item_ver_fallback: { code: "item_ver_fallback", item_ver: ID("iv") } as Warning,
   renamed: { code: "renamed", op: 0, table: "health.runs", from: "km", to: "distance" } as Warning,
+  read_as: {
+    code: "read_as",
+    line: 1,
+    from: "started >= '2026-11-01'",
+    to: "started >= '2026-11-01T00:00:00+08:00'",
+    timezone: "Asia/Shanghai",
+  } as Warning,
   multi_segment_unmapped: {
     code: "multi_segment_unmapped",
     op: 2,
@@ -150,6 +157,9 @@ describe("warnings and notices (06 §6.1)", () => {
     const one = (w: Warning, x: object) => text({ ...w, ...x } as Warning);
     expect(one(WARNINGS.rounded, { scale: 1 })).toContain("rounded to 1 decimal place:");
     expect(text(WARNINGS.rounded)).toContain("rounded to 2 decimal places:");
+    expect(text(WARNINGS.read_as)).toContain(
+      "line 1: started >= '2026-11-01' was read as started >= '2026-11-01T00:00:00+08:00' (in Asia/Shanghai)",
+    );
     expect(one(WARNINGS.evidence_unreferenced, { evidence: [1] })).toContain(
       "evidence segment 1 is cited by no op: stored as source data, but no value comes from it",
     );

@@ -40,6 +40,7 @@ import { computedAtRead } from "./at-read.ts";
 import { evaluateRule } from "./evaluate.ts";
 import type { Expr, FromItem, Query, SelectBody, TableRef, TimeClause, TimeOperand } from "./ir.ts";
 import type { SqlAnalysis, SqlSlot } from "./sql-analyze.ts";
+import { shown, VALUE_FN, valueParts, workOut } from "./sql-dates.ts";
 import { type PrintHooks, printQuery, quoteIdent } from "./sql-print.ts";
 import { type Walk, walkExpr, walkFrom, walkQuery } from "./sql-walk.ts";
 
@@ -94,8 +95,21 @@ export interface TableRead {
   readonly refs: readonly (Statement | undefined)[];
 }
 
+/** What a common date form was read as, for the result (11 «sql 里的常用日期写法»). */
+export interface ReadAs {
+  /** Byte offset of the form in the caller's text. */
+  readonly loc: number;
+  /** The form as the caller wrote it. */
+  readonly from: string;
+  /** What it was read as, with the values worked out for this call. */
+  readonly to: string;
+  /** The time zone the values were worked out in, when any was. */
+  readonly timezone?: string;
+}
+
 export interface Rewritten {
   readonly main: Statement;
+  readonly readAs: readonly ReadAs[];
   readonly tables: readonly TableRead[];
   /** The time conditions of the state table references, in the order printed. */
   readonly times: readonly { readonly slot: SlotId; readonly read: TimeRead }[];
@@ -324,6 +338,23 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     return `SELECT ${cols.join(", ")} FROM (${mergedSegments(t, business)}) AS "m" WHERE ${cond}`;
   }
 
+  /** The zone of the slots the query reads: the one zone saveslot_today() is taken in. */
+  const queryZone = (): string => {
+    const zones = new Set(
+      [...analysis.slots.keys()].map((id) => slotOf.get(id)?.timezone ?? "UTC"),
+    );
+    const [zone = "UTC"] = zones;
+    return zone;
+  };
+  const env = { param: call.param, now: call.now, today: call.today };
+  /** A `saveslot_value(…)` call worked out: its value, its type, and the zone it was read in. */
+  const workedOut = (e: Expr & { k: "func" }) => {
+    const parts = valueParts(e);
+    if (parts === undefined) throw new Error("not a value call");
+    const zone = parts.zone === "" ? queryZone() : parts.zone;
+    return { value: workOut(parts, zone, env), zone };
+  };
+
   const hooks = (book: Book, withIdentity: boolean): PrintHooks => {
     const guard = guardDivisor(new WeakSet());
     // An integer sum is numeric in PostgreSQL: cast back to bigint, so that a sum beyond 64 bits is
@@ -337,13 +368,8 @@ export function rewriteSql(input: RewriteInput): Rewritten {
       },
       func: (e) => {
         if (e.name === "saveslot_now") return book.add(call.now, "timestamptz");
-        if (e.name === "saveslot_today") {
-          const zones = new Set(
-            [...analysis.slots.keys()].map((id) => slotOf.get(id)?.timezone ?? "UTC"),
-          );
-          const [zone = "UTC"] = zones;
-          return book.add(call.today(zone), "date");
-        }
+        if (e.name === "saveslot_today") return book.add(call.today(queryZone()), "date");
+        if (e.name === VALUE_FN) return book.add(workedOut(e).value, "timestamptz");
         if (e.name === "saveslot_date") {
           throw new SqlNotImplemented(
             "saveslot_date needs the internal date column, not built yet",
@@ -366,6 +392,21 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const text = printQuery(positional(analysis.query), hooks(book, false));
     return { text, params: book.list };
   })();
+
+  const readAs: ReadAs[] = analysis.readAsShown.map((e) => {
+    let zone: string | undefined;
+    const to = shown(analysis.readAs.get(e) as Expr, {
+      rewrite: (x) => analysis.readAs.get(x),
+      func: (f) => {
+        if (f.name === "saveslot_today") zone = queryZone();
+        if (f.name !== VALUE_FN) return undefined;
+        const v = workedOut(f);
+        zone = v.zone;
+        return `'${v.value}'`;
+      },
+    });
+    return { loc: e.loc, from: shown(e), to, ...(zone !== undefined ? { timezone: zone } : {}) };
+  });
 
   // --- the read record ------------------------------------------------------------------------
 
@@ -490,6 +531,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
 
   return {
     main,
+    readAs,
     tables: [...byTable.values()].map(({ head, refs }) => ({ ...head, refs })),
     times: [...times.values()],
   };

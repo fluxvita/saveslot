@@ -92,6 +92,11 @@ export interface Bindings {
    * that a sum beyond 64 bits is an overflow, a runtime failure of the query (11 «确定性» 6).
    */
   readonly widen: (e: Expr) => boolean;
+  /**
+   * rsql@2: what a common date form is read as (11 «sql 里的常用日期写法»): the expression printed in
+   * its place. A replacement keeps the caller's sub-expressions, which are bound as any other.
+   */
+  readonly replace: ReadonlyMap<Expr, Expr>;
 }
 
 export interface Bound {
@@ -131,6 +136,8 @@ export function bind(q: Query, names: readonly string[], b: Bindings): Bound {
 
   /** An expression with every column written as above, and its subqueries bound. */
   const expr = (e: Expr): Expr => {
+    const r = b.replace.get(e);
+    if (r !== undefined) return expr(r);
     if (e.k === "col") {
       const c = b.boundCol.get(e);
       if (c === undefined)
@@ -151,7 +158,8 @@ export function bind(q: Query, names: readonly string[], b: Bindings): Bound {
   const deep = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(deep);
     if (!isObj(v)) return v;
-    if (v["k"] === "col" || v["k"] === "sublink") return expr(v as unknown as Expr);
+    if (v["k"] === "col" || v["k"] === "sublink" || b.replace.has(v as unknown as Expr))
+      return expr(v as unknown as Expr);
     const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)]));
     if ((v["k"] === "agg" || v["k"] === "win") && b.widen(v as unknown as Expr))
       widened.add(out as unknown as Expr);
