@@ -431,6 +431,11 @@ export type Change =
     }
   /** The key index: a table's entries cleared (a switch dropping or changing its key). */
   | { readonly kind: "external_keys_clear"; readonly table_id: string }
+  /**
+   * A derived table's mappings no longer held (09 §5.5: a switch changing its rule): its
+   * partitions' rows gone from `partitions`, to be registered again by the switch's `write.derived`.
+   */
+  | { readonly kind: "partitions_clear"; readonly table_id: string }
   /** A derived partition registered: its group key as JCS (`partitions`). */
   | {
       readonly kind: "partition_insert";

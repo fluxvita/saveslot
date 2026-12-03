@@ -173,13 +173,42 @@ export class FillFailed extends Error {
  * reading it reads it empty, from its physical tables made under a savepoint for the fill and
  * rolled back after it (a migration's trial has applied the switch already, and has them).
  */
+/**
+ * The mappings the derived tables a switch from `from` to `to` fills held before it, by table ID:
+ * group key (JCS) → partition ID. Only a derived table of the slot whose rule changed holds any; a
+ * group of the same key keeps its partition ID (06-derived «规则变了时»). Read before the switch is
+ * applied, which no longer holds them (09 §5.5).
+ */
+export async function heldMappings(
+  tx: ReadTx,
+  from: CompiledSchema,
+  to: CompiledSchema,
+): Promise<Map<string, Map<string, PartitionId>>> {
+  const held = new Map<string, Map<string, PartitionId>>();
+  for (const t of filledBySwitch(from, to)) {
+    if (!from.tables.some((x) => x.id === t.id && x.kind === "derived")) continue;
+    const r = await tx.query<{ group_key: string | null; partition_id: string }>(
+      "SELECT group_key, partition_id FROM partitions WHERE derived_table_id = $1",
+      [t.id],
+    );
+    const m = new Map<string, PartitionId>();
+    for (const x of r.rows)
+      if (x.group_key !== null) m.set(x.group_key, x.partition_id as PartitionId);
+    if (m.size > 0) held.set(t.id, m);
+  }
+  return held;
+}
+
 export async function switchFill(
   tx: Tx,
   from: CompiledSchema,
   to: CompiledSchema,
   switchedSeq: number,
+  /** The mappings held before the switch, when read before it was applied (a migration's trial). */
+  given?: Map<string, Map<string, PartitionId>>,
 ): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
   const filled = filledBySwitch(from, to);
+  const held = given ?? (await heldMappings(tx, from, to));
   const absent: CompiledBaseTable[] = [];
   if (filled.length > 0)
     for (const t of to.tables) {
@@ -195,11 +224,11 @@ export async function switchFill(
       );
       if (r.rows[0]?.ok !== true) absent.push(t);
     }
-  if (absent.length === 0) return fillOf(tx, filled, to, switchedSeq);
+  if (absent.length === 0) return fillOf(tx, filled, to, switchedSeq, held);
   await tx.query("SAVEPOINT switch_fill");
   try {
     await tx.exec(absent.map((t) => baseTableDdl(t)).join("\n"));
-    return await fillOf(tx, filled, to, switchedSeq);
+    return await fillOf(tx, filled, to, switchedSeq, held);
   } finally {
     await tx.query("ROLLBACK TO SAVEPOINT switch_fill");
     await tx.query("RELEASE SAVEPOINT switch_fill");
@@ -211,6 +240,7 @@ async function fillOf(
   filled: readonly CompiledDerivedTable[],
   to: CompiledSchema,
   switchedSeq: number,
+  held: ReadonlyMap<string, ReadonlyMap<string, PartitionId>>,
 ): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
   const out: NewEvent[] = [];
   const recomputed = new Map<PartitionId, RecomputedPartition>();
@@ -222,6 +252,7 @@ async function fillOf(
         schema: to,
         tables: [t],
         newPartitionId: () => `p_${randomCrockford(16)}` as PartitionId,
+        held,
         readPos: switchedSeq as Seq,
         recomputed,
       });

@@ -356,6 +356,11 @@ export interface FillWritesInput {
   /** The derived tables to fill (filledBySwitch), in order. */
   readonly tables: readonly CompiledDerivedTable[];
   readonly newPartitionId: () => PartitionId;
+  /**
+   * The mappings each table held before the switch, by table ID: group key (JCS) → partition ID.
+   * A group whose key the table held keeps its partition ID (06-derived «规则变了时»).
+   */
+  readonly held?: ReadonlyMap<string, ReadonlyMap<string, PartitionId>>;
   /** The `seq` of the `schema.switched` (09 §4.5: the `read_pos` of a switch's derived writes). */
   readonly readPos: Seq;
   /**
@@ -366,12 +371,13 @@ export interface FillWritesInput {
 }
 
 /**
- * The derived writes with which a switch fills derived tables new in it (09 §4.5): each table's
- * rule evaluated whole on the current base data, one write per group that has a row, each
- * registering its partition with a `key` block (every partition is new: a table new in the version,
- * or a base table never written now derived, has none registered). New partitions get their IDs
- * in the order of their keys' text, as a refresh gives them; within a table, writes by partition
- * ID. A rule failing on the data throws RuleEvaluationError (the caller's to report). Run before
+ * The derived writes with which a switch fills the derived tables built in it (09 §4.5): each
+ * table's rule evaluated whole on the current base data, one write per group that has a row, each
+ * registering its partition with a `key` block (§5.7: every partition of a switch registers again;
+ * a table new in the version, or made derived, has none held). A group whose key the table held a
+ * mapping for before the switch keeps that partition ID (06-derived «规则变了时»); the others get
+ * new IDs in the order of their keys' text, as a refresh gives them; within a table, writes by
+ * partition ID. A rule failing on the data throws RuleEvaluationError (the caller's to report). Run before
  * the switch is applied: the base tables it reads are the ones the switch keeps.
  */
 export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]> {
@@ -399,13 +405,14 @@ export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]
       .sort()
       .map((table) => ({ table }));
     const writes: DerivedWrite[] = [];
-    for (const [, c] of [...byKey].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const held = input.held?.get(t.id);
+    for (const [k, c] of [...byKey].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       writes.push({
         target: {
           table: t.id,
           rule: t.rule.id,
           rule_version: t.rule.version,
-          partition: input.newPartitionId(),
+          partition: held?.get(k) ?? input.newPartitionId(),
           read_pos: input.readPos,
           reads,
           emptied: false,

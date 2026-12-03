@@ -60,7 +60,13 @@ import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { backfillBlocks } from "./migration-positions.ts";
 import { brokenBy } from "./schema-change.ts";
 import { tightenedWithout } from "./schema-checks.ts";
-import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
+import {
+  FillFailed,
+  heldMappings,
+  switchFill,
+  tablesToBuild,
+  writtenTables,
+} from "./schema-common.ts";
 import { itemsSuperseded, premisesDropped } from "./schema-resolve.ts";
 
 /**
@@ -419,6 +425,9 @@ async function buildAndSwitch(
     ...followers,
   ];
 
+  // The mappings the derived tables it fills held, read before the trial applies the switch, which
+  // no longer holds them (09 §5.5): a group of the same key keeps its partition ID.
+  const held = await heldMappings(tx, from.compiled, to.compiled);
   // 2. The trial: applied with its checks cleared, counted, rolled back. A failure in it throws out
   // of the transaction (a failed statement leaves it failed).
   await tx.query("SAVEPOINT migration_trial");
@@ -452,7 +461,7 @@ async function buildAndSwitch(
   }
   let fill: Awaited<ReturnType<typeof switchFill>>;
   try {
-    fill = await switchFill(tx, from.compiled, to.compiled, switchedSeq);
+    fill = await switchFill(tx, from.compiled, to.compiled, switchedSeq, held);
   } catch (e) {
     if (!(e instanceof FillFailed)) throw e;
     throw new MigrationFailed(
