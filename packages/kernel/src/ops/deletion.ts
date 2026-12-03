@@ -310,6 +310,22 @@ export async function previewDeletion(
   );
 }
 
+/**
+ * A preview given again by its handle's binding (04-contract «deletion_preview», `{confirm}`).
+ */
+export async function repreviewDeletion(
+  _store: TenantStore,
+  _input: {
+    readonly binding: DeletionBinding;
+    readonly expired?: boolean;
+    readonly visibility?: Visibility;
+  },
+): Promise<PreviewOutcome> {
+  throw new WriteError("internal", "a preview by its handle is not implemented", {
+    reason: "not_implemented",
+  });
+}
+
 const verOf = (seq: Seq, rc: number) => `v${seq}.${rc}`;
 const itemVerOf = (id: string, seq: Seq, rc: number) => `iv_${id.slice(3)}.${seq}.${rc}`;
 

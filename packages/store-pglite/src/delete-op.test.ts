@@ -20,6 +20,7 @@ import {
   pending,
   policySet,
   previewDeletion,
+  repreviewDeletion,
   query,
   type ReadTx,
   readTail,
@@ -246,6 +247,91 @@ beforeEach(async () => {
 }, T);
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
+});
+
+describe("a preview given again by its handle: the same, or why not (04-contract «deletion_preview»)", () => {
+  const thrownBy = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as { code: string; detail: Record<string, unknown> };
+    }
+    return undefined;
+  };
+
+  it(
+    "nothing changed since: the same preview and the same binding",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const again = await repreviewDeletion(s.store, { binding: first.binding });
+      expect(again.binding).toEqual(first.binding);
+      expect(again.preview).toEqual(first.preview);
+    },
+    T,
+  );
+
+  it(
+    "already confirmed: handle_expired (executed), with the deletion",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      await confirm(first.binding);
+      const e = await thrownBy(repreviewDeletion(s.store, { binding: first.binding }));
+      expect([e?.code, e?.detail["reason"], e?.detail["deletion"]]).toEqual([
+        "handle_expired",
+        "executed",
+        first.binding.deletion,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "past its expiry: handle_expired (expired)",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: first.binding, expired: true }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+    },
+    T,
+  );
+
+  it(
+    "a row it lists written since: preview_outdated, with the new preview",
+    async () => {
+      const { row, second } = await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: second.ops[0].ver,
+            set: { amount: "36" },
+          },
+        ],
+        "36 in fact",
+      );
+      const e = await thrownBy(repreviewDeletion(s.store, { binding: first.binding }));
+      expect(e?.code).toBe("preview_outdated");
+      expect((e?.detail["binding"] as Any)?.hash).not.toBe(first.binding.hash);
+      expect(e?.detail["preview"]).toBeDefined();
+    },
+    T,
+  );
 });
 
 describe("a preview's sources: not visible, not there or pending deletion: not_found, each with its state", () => {
