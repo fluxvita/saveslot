@@ -512,7 +512,7 @@
 - **只有 `rows[]` 分页**；其余列表各自最多 50 条，另给总数。`totals` 总是全量；`dc_` 绑定的是整份预览，不随翻页变。
 - **删除 ID 在预览时预分配**，绑定在 `dc_` 里。认出"这个 `dc_` 已经执行过"靠的是按这个删除 ID 查删除表，不靠内容哈希。
 - **预览何时过期**：预览之后有写入、解决或删除改到了预览列出的任何一行 / 实体、事项或源数据（data-model「预览与回执要写明的内容」）。
-- 按 `{confirm}` 重出预览时的判定顺序：这个 `dc_` 已经执行过 → `handle_expired`（`executed`，附删除 ID）；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
+- 按 `{confirm}` 重出预览时的判定顺序：调用方当前看不全这个 `dc_` 绑定的 slot（第 12 节，含签发之后范围被收窄）→ 与本服务没签发过的 `dc_` 同样回答，`invalid_argument`（`malformed`）；这个 `dc_` 已经执行过 → `handle_expired`（`executed`，附删除 ID）；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
 
 ### `pending`
 
@@ -610,7 +610,7 @@
 0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`。0.4.0 起提供 `delete`，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；撤回删除尚未提供，本节讲它的部分是设计。
 
 - 参数只有 `confirm`（`deletion_preview` 返回的 `dc_`）。只执行，不预览。
-- **判定顺序**：这个 `dc_` 的目标所在的 slot 不在调用方当前的范围内（第 12 节，含签发 `dc_` 之后范围被收窄）→ `not_found`，已执行过的也不重放；这个 `dc_` 已经执行过 → 返回原结果，`replayed: true`；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
+- **判定顺序**：调用方当前看不全这个 `dc_` 绑定的 slot（第 12 节，含签发 `dc_` 之后范围被收窄）→ 与本服务没签发过的 `dc_` 同样回答，`invalid_argument`（`malformed`），排在一切之前，已执行过的也不重放，回答不透露它绑定了什么；这个 `dc_` 已经执行过 → 返回原结果，`replayed: true`；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
 - 结果 = 按确认时的状态重算的预览内容，加回执另给的项。预览里有的列表回执里都有，上限与总数同预览：总量；逐行结果（另带新 `ver`）；因删除生效的写入、转为待确认的写入（另带生成的事项）、被取代的事项；清除的分组键（`group_keys_cleared`）；仍引用被删行的行（`dangling_refs`）；不会删除的内容；删除后不再支撑任何数据的源数据（`orphaned_sources`）；前提的变化（`premise_affected`）；本机模式的推迟执行（`local_deferred`）。另给：删除 ID（与宽限期内的 `deletion` 事项是同一个对象）、到期时刻、撤回方法；受影响的派生值；每处的状态与时间；删除后保留的元数据。受影响的行有来源键时同样给 `external_key_resync`。不宣称"已从所有备份删除"。
 - 撤回走 `resolve`（`deletion` 事项、`cancel`）。撤销一行不是删除，用 `write` 的 `revoke`。
 

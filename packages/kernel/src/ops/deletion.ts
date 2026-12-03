@@ -8,8 +8,9 @@
 // service layer signs that as `dc_…` and checks its signature, principal and expiry; the kernel
 // checks the rest when it is confirmed, in this order:
 //
-// 0. `not_found`: the bound slot is out of the caller's range now (a user session narrowed it
-//    since the preview, 04-contract `delete`); a confirmed handle is not replayed either.
+// 0. A caller that does not see the bound slot whole now (also when a user session narrowed its
+//    range since the preview, 04-contract `delete`) gets the answer for a handle the service never
+//    gave (`seenOrNotGiven`), before anything else: a confirmed handle is not replayed either.
 // 1. `replayed`: the deletion table has the bound ID: this handle was confirmed already. Its
 //    receipt again, `replayed: true`, rebuilt from the event: each row's target, outcome and new
 //    `ver`, the totals; the rows' details are not (`omitted: ["rows"]`). Answered even past the
@@ -789,13 +790,6 @@ export async function confirmDeletion(
         idempotencyKey: ctx.idempotency_key_window,
       });
       const rc = await restoreCount(tx);
-      // 0. The handle's slot out of the caller's range now (a user session narrowed it since the
-      // preview; 04-contract `delete`): as if the target did not exist, a handle confirmed
-      // already not replayed either.
-      const v = ctx.visibility;
-      if (v.kind === "scoped" && !v.slots.some((s) => s.slot === input.binding.slot)) {
-        throw new WriteError("not_found", "no such source", { reason: "source", param: "confirm" });
-      }
       // 1. This handle confirmed already: its receipt again, rebuilt from the event (the rows'
       // details are not: `omitted`).
       const was = await confirmedAs(tx, input.binding.deletion);
