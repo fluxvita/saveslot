@@ -209,21 +209,17 @@ export interface RemoveInput {
 
 /**
  * Drops the physical tables of a version (09 §5.4 `slot.removed`): a base table with its version
- * table (its index goes with it), a derived table. Names are checked as when they were created.
+ * table (its index goes with it), a derived table; one statement each. Names are checked as when
+ * they were created.
  */
-function dropDdl(c: CompiledSchema): string {
-  return c.tables
-    .flatMap((t) => {
-      if (t.kind === "derived") return [`DROP TABLE "${derivedLayout(t).table}";`];
-      const name = t.physical.table;
-      if (
-        !new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name) ||
-        !/^t[1-9][0-9]{0,8}$/.test(t.id)
-      )
-        throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
-      return [`DROP TABLE "${name}__ver";`, `DROP TABLE "${name}";`];
-    })
-    .join("\n");
+function dropStatements(c: CompiledSchema): string[] {
+  return c.tables.flatMap((t) => {
+    if (t.kind === "derived") return [`DROP TABLE "${derivedLayout(t).table}";`];
+    const name = t.physical.table;
+    if (!new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name) || !/^t[1-9][0-9]{0,8}$/.test(t.id))
+      throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
+    return [`DROP TABLE "${name}__ver";`, `DROP TABLE "${name}";`];
+  });
 }
 
 /** The slot a switch is in, and the table IDs already used in the tenant, read by the caller. */
@@ -366,7 +362,7 @@ export function planSchema(
       if (r.currentSv !== t["sv"] || r.compiled === undefined)
         throw inconsistent(`slot ${String(slot)} is not at version ${String(t["sv"])}`);
       return [
-        { kind: "ddl", sql: dropDdl(r.compiled) },
+        { kind: "drop", statements: dropStatements(r.compiled) },
         { kind: "slot_remove", slot: slot as string, tables: r.compiled.tables.map((x) => x.id) },
       ];
     }

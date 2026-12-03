@@ -217,6 +217,12 @@ export type Change =
     }
   /** Physical tables of a version, from its compiled definition. */
   | { readonly kind: "ddl"; readonly sql: string }
+  /**
+   * Physical tables dropped, one statement each: with `ApplyOptions.dropWaitMs`, through the
+   * store's `execBounded`, waiting at most that long in all for the reads using them (other
+   * processes' on PostgreSQL); else one `exec` each (02-architecture §7 «删表有等待上限»).
+   */
+  | { readonly kind: "drop"; readonly statements: readonly string[] }
   | {
       readonly kind: "catalog_insert";
       readonly table_id: string;

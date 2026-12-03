@@ -346,3 +346,44 @@ describe("what removing does", () => {
     T,
   );
 });
+
+// Dropping a removed slot's tables (02-architecture §7 «删表有等待上限»): a live removal hands its
+// drop statements to the store with one bound, which the store times; the kernel reads no clock. The
+// store here records them and runs them as they are.
+describe("dropping a removed slot's tables", () => {
+  it(
+    "a live removal hands the store its drop statements, one a table, with a bound of 5 s",
+    async () => {
+      // Two base tables (two statements each) and a derived one: five statements.
+      const home = await draft();
+      const handed: { statements: readonly string[]; ms: number }[] = [];
+      const store = new Proxy(s.store, {
+        get(target, k) {
+          if (k === "write") {
+            return <T>(fn: (tx: never) => Promise<T>) =>
+              target.write((tx) =>
+                fn({
+                  query: (sql: string, params?: readonly unknown[]) =>
+                    tx.query(sql, params as never),
+                  exec: (sql: string) => tx.exec(sql),
+                  execBounded: async (statements: readonly string[], ms: number) => {
+                    handed.push({ statements, ms });
+                    for (const sql of statements) await tx.exec(sql);
+                  },
+                } as never),
+              );
+          }
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await removeSlot(store, ctx(USER), { slot_id: home.slot_id } as never);
+      expect(handed).toHaveLength(1);
+      expect(handed[0]?.ms).toBe(5_000);
+      expect(handed[0]?.statements).toHaveLength(5);
+      expect(handed[0]?.statements.every((x) => x.startsWith("DROP TABLE"))).toBe(true);
+      expect(await tables()).toEqual([]);
+    },
+    T,
+  );
+});

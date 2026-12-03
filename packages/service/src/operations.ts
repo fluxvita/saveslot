@@ -42,6 +42,7 @@ import {
   internalError,
   lostConnectionOf,
   RetryOnLostConnection,
+  slotTableGone,
 } from "./contract-error.ts";
 import type { CursorKeys } from "./cursor.ts";
 
@@ -492,13 +493,19 @@ export async function runOperation(o: {
       throw internalError(e, o.warn);
     }
     // A read meeting its tenant's connection gone, nothing given yet: once more, opened again.
+    // Or meeting a table another process dropped (its snapshot still had the slot): once more, on
+    // a new snapshot (02-architecture §7 «读到别的进程刚删掉的表»).
+    const cut = lostConnectionOf(e) === "connection_lost";
+    const dropped = !cut && slotTableGone(e);
     if (
       o.tenant.retryOnLost === true &&
       READ_ONLY_OPERATIONS.has(o.operation) &&
-      lostConnectionOf(e) === "connection_lost"
+      (cut || dropped)
     ) {
       // This try given up: logged here, whether or not the next one is answered.
-      o.warn("tenant_connection_lost", { tenant: o.tenant.tenant, code: "connection_lost" });
+      if (cut)
+        o.warn("tenant_connection_lost", { tenant: o.tenant.tenant, code: "connection_lost" });
+      else o.warn("tenant_table_gone", { tenant: o.tenant.tenant });
       throw new RetryOnLostConnection();
     }
     const c = contractError(e, o.warn, { tenant: o.tenant.tenant });

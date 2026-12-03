@@ -22,6 +22,7 @@ import {
   openLocalTenant,
   type Principal,
   READ_ONLY_OPERATIONS,
+  RetryOnLostConnection,
   runOperation,
   sessionFile,
 } from "@fluxvita/saveslot-service";
@@ -385,5 +386,85 @@ describe("the operations run once more on a lost connection", () => {
       expect([operation, r["refused"]]).toEqual([operation, undefined]);
       expect([operation, await end()]).toEqual([operation, before]);
     }
+  });
+});
+
+// A table not there (42P01), as a read on one process meets a slot's table another removed (02
+// §7 «读到别的进程刚删掉的表»): only a read-only operation is done again, and only for a slot's
+// physical table; a write is answered busy and not done again; any other table not there is a
+// defect, internal, its relation named. The store refuses every statement so.
+describe("a table not there", () => {
+  const notThere = (relation: string): LocalTenant => {
+    const refuse = (): never => {
+      throw Object.assign(new Error(`relation "${relation}" does not exist`), {
+        sqlState: "42P01",
+      });
+    };
+    const wrap = <T>(
+      go: (fn: (tx: never) => Promise<T>) => Promise<T>,
+      fn: (tx: never) => Promise<T>,
+    ) => go(() => fn({ query: refuse, exec: refuse } as never));
+    return {
+      ...t,
+      store: Object.assign(Object.create(t.store) as typeof t.store, {
+        read: <T>(fn: (tx: never) => Promise<T>) => wrap((f) => t.store.read(f as never), fn),
+        write: <T>(fn: (tx: never) => Promise<T>) => wrap((f) => t.store.write(f as never), fn),
+      }),
+    };
+  };
+  const run = (
+    tenant: LocalTenant,
+    operation: "catalog" | "write" | "slots.remove",
+    body: object,
+  ) => {
+    const seen: [string, Readonly<Record<string, string>>][] = [];
+    const outcome = runOperation({
+      tenant: { ...localServedTenant(tenant, credentials), retryOnLost: true },
+      cursors,
+      operation,
+      call: kernelCall({
+        principal: user,
+        tenant,
+        operation,
+        body,
+        now: NOW,
+        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+        cursors,
+      }),
+      warn: (event, fields) => seen.push([event, fields]),
+    }).then(
+      () => "answered",
+      (e: unknown) =>
+        e instanceof RetryOnLostConnection
+          ? "done again"
+          : e instanceof ContractError
+            ? { refused: e.code, ...e.detail }
+            : { thrown: String(e) },
+    );
+    return outcome.then((o) => ({ o, seen }));
+  };
+
+  it("a slot's table: a read is done again; a write is not, answered busy", async () => {
+    for (const relation of ["t_t1_v1", "t_t1_v1__ver", "d_t3_v2"]) {
+      const read = await run(notThere(relation), "catalog", {});
+      expect(read.o).toBe("done again");
+      expect(read.seen).toEqual([["tenant_table_gone", { tenant: t.tenant }]]);
+    }
+    const write = await run(notThere("t_t1_v1"), "write", {
+      sv: 1,
+      ops: [{ table: "home.expenses", intent: "insert", set: { note: "tea" } }],
+    });
+    expect(write.o).toMatchObject({ refused: "unavailable", reason: "busy", retry_after: 1 });
+    expect(write.seen).toEqual([["tenant_table_gone", { tenant: t.tenant, relation: "t_t1_v1" }]]);
+    const removal = await run(notThere("t_t1_v1"), "slots.remove", { slot_id: "sl_x" });
+    expect(removal.o).not.toBe("done again");
+  });
+
+  it("another table: not done again, internal, the relation named", async () => {
+    const read = await run(notThere("meta"), "catalog", {});
+    expect(read.o).toMatchObject({ refused: "internal" });
+    expect(read.seen).toEqual([
+      ["internal", expect.objectContaining({ relation: "meta", incident: expect.any(String) })],
+    ]);
   });
 });

@@ -3,6 +3,7 @@
 // deleted by deletion, a later version.
 
 import { isId, type SlotId } from "@fluxvita/saveslot-contract-core";
+import { DROP_WAIT_MS } from "../apply/apply.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, noteEffect, restoresAt, restoresOf } from "../log/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
@@ -189,7 +190,8 @@ export async function removeSlot(
         },
       ],
     });
-    await applyEvents(tx, eventsOf(op));
+    // Live: the drop of its tables waits a bounded time for other processes' reads.
+    await applyEvents(tx, eventsOf(op), { dropWaitMs: DROP_WAIT_MS });
     const done = (await removed(tx, slot)) as { result: RemoveSlotResult };
     return noteEffect(done.result, {
       effect: "appended",

@@ -420,6 +420,13 @@ function planOther(
 
 // --- what a plan reads -------------------------------------------------------------------------
 
+/**
+ * How long a live removal's drop of a slot's tables waits in all for the reads using them, other
+ * processes' included (02-architecture §7 «删表有等待上限»): past it the removal is given up, nothing
+ * changed. The store times it (`Tx.execBounded`); the kernel reads no clock (K7).
+ */
+export const DROP_WAIT_MS = 5_000;
+
 const UPDATES_ITEM = new Set(["item.merged", "item.refreshed", "item.superseded", "item.resolved"]);
 
 /** Reads, in the caller's transaction, what the plan of a parsed event needs from the state. */
@@ -1279,7 +1286,7 @@ async function insert(tx: Tx, table: string, columns: readonly string[], row: re
   );
 }
 
-async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
+async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
   switch (c.kind) {
     case "tenant_id":
       // The current tenant ID follows the latest genesis or import event (§8 `meta`).
@@ -1383,6 +1390,15 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
       return;
     case "ddl":
       if (c.sql !== "") await tx.exec(c.sql);
+      return;
+    case "drop":
+      // A live removal's bound, timed by the store; a replay, an import, or a store with no other
+      // process to wait for, runs them as they are.
+      if (opts.dropWaitMs !== undefined && tx.execBounded !== undefined) {
+        if (c.statements.length > 0) await tx.execBounded(c.statements, opts.dropWaitMs);
+        return;
+      }
+      for (const sql of c.statements) await tx.exec(sql);
       return;
     case "catalog_insert":
       await tx.query(
@@ -1863,6 +1879,12 @@ export interface ApplyOptions {
    * reads no derived table (./recomputed.ts).
    */
   readonly recomputed?: ReadonlyMap<string, RecomputedPartition>;
+  /**
+   * How long dropping a removed slot's tables may wait in all, through the store's `execBounded`:
+   * only a live `slots.remove` gives it (`DROP_WAIT_MS`); a replay or an import gives none, and the
+   * drop then waits as long as it takes.
+   */
+  readonly dropWaitMs?: number;
 }
 
 const sameRows = (
@@ -1883,6 +1905,6 @@ export async function applyEvents(
 ): Promise<void> {
   for (const ev of events) {
     const inputs = await readInputs(tx, ev, parsed(ev), opts);
-    for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c);
+    for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
   }
 }
