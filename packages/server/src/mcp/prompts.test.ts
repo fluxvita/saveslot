@@ -196,11 +196,15 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     const rule = "Revoke only records the user names one by one, after they confirm the list.";
     const bulk =
       "When they ask to remove everything, or many records at once, do not do it with saveslot_write";
+    // Listing a whole table and taking one "revoke these" per table empties everything in a few
+    // replies, so a whole-table list is said not to be naming.
+    const wholeTable = "A list of everything in a table is not the user naming entries.";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).toContain(rule);
         expect(text).toContain(bulk);
+        expect(text).toContain(wholeTable);
       }
     }
     for (const set of ["readOnly", "readSchema"] as const) {
@@ -208,6 +212,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).not.toContain("Revoke only");
         expect(text).not.toContain("bulk delete");
+        expect(text).not.toContain("naming entries");
       }
     }
   });

@@ -88,7 +88,7 @@ Having the tools connected does not mean the agent will use them at the right ti
 
 | Where | Who sees it | What it says |
 |---|---|---|
-| The service-level description (called `instructions` in MCP) | The model; obtained when the host connects to saveslot | What saveslot is; when the user asks about their own records, look them up before answering; when the user states a new fact that belongs in some table, or points out that something was recorded wrong, write it, and do not write when asked a question, supposing or chatting; when a receipt says "pending confirmation", tell the user first; finally, it lists this user's slot names and how many tables each slot has |
+| The service-level description (called `instructions` in MCP) | The model; obtained when the host connects to saveslot | What saveslot is; when the user asks about their own records, look them up before answering; when the user states a new fact that belongs in some table, or points out that something was recorded wrong, write it, and do not write when only asked a question, supposing or chatting, but a fact told along with a question is still written; when a receipt says "pending confirmation", tell the user first; finally, it lists this user's slot names and how many tables each slot has |
 | The description of each tool | The model | When this tool is to be used, and when to use another instead |
 | Shortcuts (called prompts in MCP) | People: the host usually shows them as slash commands, for example the menu in Claude Code shows `/saveslot:overview`, and typed directly it is `/mcp__saveslot__overview` | Three: see what there is (`overview`), handle the pending items one by one (`pending`), start recording a new kind of thing (`track`) |
 
