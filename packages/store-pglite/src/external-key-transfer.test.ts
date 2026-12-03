@@ -455,6 +455,75 @@ describe("the sync baseline after a transfer (09-references-conflict-sync «冲�
   );
 });
 
+describe("the latest sync of the row that yielded its key", () => {
+  it(
+    "synced 650 then 700, revoked and its key transferred: 700 is unchanged, 650 updated, as the reference says",
+    async () => {
+      const TIMELESS: TableSchema = {
+        kind: "timeless",
+        required: [],
+        // The reference names fields by ID; the names stand for them here.
+        groups: [["energy", "note"]] as never,
+      };
+      const f = (value: string, source: string) => ({ value, sources: [source] });
+      const S = await synced({ energy: 650 });
+      const s2 = await ops([byKey({ energy: 700 })]);
+      expect(s2.ops[0]).toMatchObject({ outcome: "updated", target: { row: S.row } });
+      const M = await byHand({ energy: 600 });
+      await ops([revoke(S.row, s2.ops[0].ver), addKey(M.row, M.ver)]);
+      // The reference: r_S's own log gives its latest sync, r_M's carries it on the key's op.
+      const fromS = evaluateLog(TIMELESS, [
+        {
+          kind: "write",
+          op: 1,
+          event: 2,
+          byKey: true,
+          fields: { energy: f("650", "a1") },
+        } as never,
+        {
+          kind: "write",
+          op: 3,
+          event: 4,
+          byKey: true,
+          fields: { energy: f("700", "a3") },
+        } as never,
+      ]).syncValues(["energy"] as never);
+      expect(fromS).toEqual({ energy: "700" });
+      const log: LogEntry[] = [
+        { kind: "write", op: 10, event: 11, fields: { energy: f("600", "u10") } } as never,
+        {
+          kind: "write",
+          op: 20,
+          event: 21,
+          seen: 10,
+          keyAdded: true,
+          keyFrom: { baseline: fromS },
+          fields: {},
+        } as never,
+      ];
+      const live: string[] = [];
+      const reference: (string | undefined)[] = [];
+      let op = 20;
+      for (const v of [700, 650]) {
+        op += 10;
+        const r = await ops([byKey({ energy: v })]);
+        log.push({
+          kind: "write",
+          op,
+          event: op + 1,
+          byKey: true,
+          fields: { energy: f(String(v), `a${op}`) },
+        } as never);
+        live.push(r.ops[0].outcome);
+        reference.push(evaluateLog(TIMELESS, log).steps.at(-1)?.outcome);
+      }
+      expect(live).toEqual(reference);
+      expect(live).toEqual(["unchanged", "updated"]);
+    },
+    T,
+  );
+});
+
 describe("a receipt replayed after the transfer (04-contract «幂等»)", () => {
   it(
     "the revoked row's earlier receipt still names the key it held then; the row given it, its own",
@@ -523,6 +592,16 @@ describe("against the reference evaluator (04-write-and-read «持有者怎么�
       const M = await byHand({ energy: 600, note: "salad" });
       await ops([revoke(S.row, S.ver)]);
       const t = await ops([addKey(M.row, M.ver)]);
+      // The revoked row's baseline values, as the reference works them out from its own log.
+      const fromS = evaluateLog(TIMELESS, [
+        {
+          kind: "write",
+          op: 1,
+          event: 2,
+          byKey: true,
+          fields: { energy: f("650", "a1") },
+        } as never,
+      ]).syncValues(["energy", "note"] as never);
       const log: LogEntry[] = [
         {
           kind: "write",
@@ -536,7 +615,7 @@ describe("against the reference evaluator (04-write-and-read «持有者怎么�
           event: 21,
           seen: 10,
           keyAdded: true,
-          keyFrom: { baseline: { energy: "650" } },
+          keyFrom: { baseline: fromS },
           fields: {},
         } as never,
       ];

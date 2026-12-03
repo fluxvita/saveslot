@@ -3090,6 +3090,17 @@ function restatedOnItsOwn(
  * writes in the grace period run on the state after the deletion); every deletion event replays
  * the whole log with the deleted set it leaves, keeping what the definition keeps as recorded.
  */
+/** By field, the value of a replay's latest sync contribution, where it has one. */
+const valuesOf =
+  (r: Replay) =>
+  (fields: readonly FieldId[]): Partial<Record<FieldId, FieldValue>> =>
+    Object.fromEntries(
+      fields.flatMap((f) => {
+        const b = r.syncBaseline(f, Number.MAX_SAFE_INTEGER as OpNumber);
+        return b.has ? [[f, b.value]] : [];
+      }),
+    );
+
 export function evaluateLog(
   schema: TableSchema,
   log: readonly LogEntry[],
@@ -3581,9 +3592,10 @@ export function evaluateLog(
       rec.rejudged.set(etKey(x.event, x.target), x.judged);
       rec.rejudgedAt.set(etKey(x.event, x.target), x.at);
     }
-    return { steps, final: replay(deletedNow()).result(), removed: [...rec.removed].sort() };
+    const r = replay(deletedNow());
+    return { steps, final: r.result(), removed: [...rec.removed].sort(), syncValues: valuesOf(r) };
   }
-  return { steps, final: prevState, removed: [...rec.removed].sort() };
+  return { steps, final: prevState, removed: [...rec.removed].sort(), syncValues: valuesOf(prev) };
 }
 
 /**

@@ -407,4 +407,10 @@ export interface LogEvaluation {
    * `<event>/<target>#<index in the item's history>`, sorted: what their lists of positions held.
    */
   readonly removed: readonly string[];
+  /**
+   * By field, the value of the row's latest sync contribution (09-references-conflict-sync
+   * «冲突判据»): what a row given this row's key by transfer takes as its baseline values
+   * (`WriteOp.keyFrom`). A field without one is not there.
+   */
+  syncValues(fields: readonly FieldId[]): Partial<Record<FieldId, FieldValue>>;
 }
