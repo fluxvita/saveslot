@@ -9,7 +9,7 @@ import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
-import { missingScope, sdkHeaders } from "./handler.ts";
+import { missingScope, sdkHeaders, withExample } from "./handler.ts";
 import { compose } from "./texts.ts";
 import { describe, TOOLS, type ToolName, toolsFor } from "./tools.ts";
 import { UNTRUSTED_FIELDS } from "./untrusted-fields.ts";
@@ -441,4 +441,96 @@ group("no outputSchema (05 §3)", () => {
       }
     }
   });
+});
+
+group("arguments sent without the schema in view (05 §2 «看不到 schema 时的写法»)", () => {
+  const tool = (name: ToolName) => {
+    const t = TOOLS.find((x) => x.name === name);
+    if (t === undefined) throw new Error(name);
+    return t;
+  };
+  const read = (name: ToolName, args: Record<string, unknown>) => tool(name).read?.(args) ?? args;
+
+  it("sql: the statement under query is read as sql; sql given wins, and is left as sent", () => {
+    expect(read("saveslot_sql", { query: "SELECT 1 AS n", max_rows: 5 })).toEqual({
+      sql: "SELECT 1 AS n",
+      max_rows: 5,
+    });
+    const both = { sql: "SELECT 1 AS n", query: "SELECT 2 AS n" };
+    expect(read("saveslot_sql", both)).toBe(both);
+    const notText = { query: 1 };
+    expect(read("saveslot_sql", notText)).toBe(notText);
+  });
+
+  it.each(["saveslot_query", "saveslot_history"] as const)(
+    "%s: slot and table apart are one name; slot alone is the table's name",
+    (name) => {
+      expect(read(name, { slot: "ledger", table: "expenses", limit: 5 })).toEqual({
+        table: "ledger.expenses",
+        limit: 5,
+      });
+      // The slot named twice, in either case: once.
+      expect(read(name, { slot: "Ledger", table: "ledger.expenses" })).toEqual({
+        table: "ledger.expenses",
+      });
+      // `slot.table` in slot, or a bare table name: the operation resolves it as any table name.
+      expect(read(name, { slot: "ledger.expenses" })).toEqual({ table: "ledger.expenses" });
+      expect(read(name, { slot: "expenses" })).toEqual({ table: "expenses" });
+      // Two slots named: left as sent, for the operation to refuse.
+      const two = { slot: "diary", table: "ledger.expenses" };
+      expect(read(name, two)).toBe(two);
+      // Nothing to read: as sent.
+      const plain = { table: "expenses" };
+      expect(read(name, plain)).toBe(plain);
+      const empty = { slot: "", table: "expenses" };
+      expect(read(name, empty)).toBe(empty);
+    },
+  );
+
+  it("the other tools take what they are sent", () => {
+    expect(TOOLS.filter((t) => t.read !== undefined).map((t) => t.name)).toEqual([
+      "saveslot_query",
+      "saveslot_sql",
+      "saveslot_history",
+    ]);
+  });
+
+  it("a refused argument comes with a whole call of the tool, the one with that parameter first", () => {
+    const refused = (param: string, reason = "malformed") => ({
+      code: "invalid_argument",
+      reason,
+      param,
+    });
+    const sql = tool("saveslot_sql");
+    expect(withExample(refused("params/0"), sql)["example"]).toEqual(
+      sql.examples.find((x) => "params" in x),
+    );
+    expect(withExample(refused("sql", "missing"), sql)["example"]).toEqual(sql.examples[0]);
+    // A parameter no example has: the first that has any.
+    const catalog = tool("saveslot_catalog");
+    expect(withExample(refused("slot"), catalog)["example"]).toEqual({ level: "list", limit: 10 });
+    expect(withExample(refused("query"), tool("saveslot_query"))["example"]).toEqual({
+      table: "ledger.expenses",
+    });
+  });
+
+  it("an example the service gives is kept; no other refusal gets one", () => {
+    const q = tool("saveslot_query");
+    const own = { code: "invalid_argument", reason: "malformed", param: "x", example: { a: 1 } };
+    expect(withExample(own, q)).toBe(own);
+    for (const e of [
+      { code: "invalid_argument", reason: "ambiguous_table", param: "table" },
+      { code: "invalid_argument", reason: "mode_mismatch", param: "row" },
+      { code: "unknown_table", param: "table" },
+      { code: "sql_rejected", param: "sql" },
+    ])
+      expect(withExample(e, q)).toBe(e);
+  });
+
+  it.each(TOOLS.map((t) => [t.name, t] as const))(
+    "%s: some example has an argument, to show",
+    (_, t) => {
+      expect(t.examples.some((x) => Object.keys(x).length > 0)).toBe(true);
+    },
+  );
 });
