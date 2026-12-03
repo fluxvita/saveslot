@@ -126,15 +126,22 @@ function read(file: readonly string[]) {
     return { ok: true as const, events, summary: r.end() };
   } catch (e) {
     if (!(e instanceof ImportRejected)) throw e;
-    return { ok: false as const, reason: e.reason, seq: e.seq, path: e.path };
+    return { ok: false as const, reason: e.reason, seq: e.seq, path: e.path, kind: e.kind };
   }
 }
 
-const rejected = (reason: ImportRejection, seq?: number, path?: string) => ({
+/** `kind` is given with `unsupported_format` only, `unrecognized` unless said otherwise. */
+const rejected = (
+  reason: ImportRejection,
+  seq?: number,
+  path?: string,
+  kind?: "newer_version" | "unrecognized",
+) => ({
   ok: false,
   reason,
   seq,
   path,
+  kind: reason === "unsupported_format" ? (kind ?? "unrecognized") : undefined,
 });
 
 /** A header as a line holds it: its keys in JCS order (the line is JCS, §8). */
@@ -207,8 +214,15 @@ describe("refused", () => {
   it("unsupported_format: a line not JSON, not an object, or a manifest of another format", () => {
     expect(read(["{"])).toEqual(rejected("unsupported_format"));
     expect(read(["[]"])).toEqual(rejected("unsupported_format"));
-    expect(read(fileOf(LINES, { saveslot_export: 2 }))).toEqual(rejected("unsupported_format"));
-    expect(read(fileOf(LINES, { event_format: 2 }))).toEqual(rejected("unsupported_format"));
+    // Above the version this program knows: a file a newer saveslot wrote (kind newer_version),
+    // whatever else its manifest holds.
+    const newer = rejected("unsupported_format", undefined, undefined, "newer_version");
+    expect(read(fileOf(LINES, { saveslot_export: 2 }))).toEqual(newer);
+    expect(read(fileOf(LINES, { event_format: 2 }))).toEqual(newer);
+    expect(read(fileOf(LINES, { event_format: 3, extra: 1 }))).toEqual(newer);
+    for (const old of [0, 1.5, "2"]) {
+      expect(read(fileOf(LINES, { event_format: old }))).toEqual(rejected("unsupported_format"));
+    }
     expect(read(fileOf(LINES, { pending_deletions: "maybe" }))).toEqual(
       rejected("unsupported_format"),
     );
@@ -400,7 +414,7 @@ describe("a later segment of an export format or event format the reader does no
     const first = fileOf(LINES.slice(0, 2));
     for (const other of [{ saveslot_export: 2 }, { event_format: 2 }]) {
       expect(read([...first, ...fileOf(LINES.slice(2), { after: 2, ...other })])).toEqual(
-        rejected("unsupported_format"),
+        rejected("unsupported_format", undefined, undefined, "newer_version"),
       );
     }
   });
@@ -472,6 +486,26 @@ describe("refused without echoing the file (04-contract-types §9: positions onl
       path: undefined,
       echoes: false,
     });
+  });
+
+  it("a header of a known type at a v above its versions: newer_version, whatever else it holds", () => {
+    // 09 §1.6: a file a newer saveslot wrote. Its other keys may be of that version, so a key this
+    // format does not have does not make it `unrecognized`; nothing of it is echoed either.
+    for (const h of [
+      { ...header, v: 9 },
+      { ...header, v: 9, note: "SECRET" },
+    ]) {
+      expect(read(withHeader(canonicalHeader(h)))).toEqual(
+        rejected("unsupported_format", 2, undefined, "newer_version"),
+      );
+      expect(refusal(withHeader(canonicalHeader(h)), "SECRET")).toMatchObject({ echoes: false });
+    }
+    // Below the first version, or not an integer: a header not of the format.
+    for (const v of [0, "9"]) {
+      expect(read(withHeader(canonicalHeader({ ...header, v })))).toEqual(
+        rejected("unsupported_format", 2),
+      );
+    }
   });
 
   it("a block path the type does not have: not given back as the path", () => {

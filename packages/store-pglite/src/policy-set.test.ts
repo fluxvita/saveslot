@@ -479,7 +479,7 @@ describe("the log replayed", () => {
 });
 
 // An export holding a change of the policy goes into an empty storage: the import checks each line's
-// header with the same table (`isEventHeader`) before it replays the events with `parseEvent`; a `v`
+// header with the same table (`headerCheck`) before it replays the events with `parseEvent`; a `v`
 // that FORMAT_VERSIONS does not list for the type is refused there, as a format it does not know.
 describe("export and import", () => {
   async function imported(edit?: (h: Record<string, unknown>) => void) {
@@ -497,7 +497,7 @@ describe("export and import", () => {
         () => "imported",
         (e: unknown) => {
           if (!(e instanceof ImportRejected)) throw e;
-          return { reason: e.reason, seq: e.seq };
+          return { reason: e.reason, seq: e.seq, kind: e.kind };
         },
       );
     } finally {
@@ -519,9 +519,9 @@ describe("export and import", () => {
       const r = await imported((h) => {
         h["v"] = 3;
       });
-      // The import checks each line's header first (`isEventHeader`, the same table): a version it
-      // does not know is a format it does not know, refused before anything is replayed.
-      expect(r).toEqual({ reason: "unsupported_format", seq: await tail() });
+      // The import checks each line's header first (`headerCheck`, the same table): a version above
+      // the ones it knows is a file a newer saveslot wrote, refused before anything is replayed.
+      expect(r).toEqual({ reason: "unsupported_format", seq: await tail(), kind: "newer_version" });
     },
     T,
   );

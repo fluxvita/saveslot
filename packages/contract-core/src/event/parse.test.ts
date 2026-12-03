@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { FORMAT_VERSIONS } from "./header.ts";
-import { CHECKED_SHAPES, type ParseResult, parseEvent } from "./parse.ts";
+import {
+  CHECKED_SHAPES,
+  headerCheck,
+  isEventHeader,
+  type ParseResult,
+  parseEvent,
+} from "./parse.ts";
 import { VOCABULARY } from "./vocabulary.ts";
 
 const ZERO = "0".repeat(64);
@@ -350,10 +356,33 @@ describe("parseEvent: strict parsing (§1.6)", () => {
     ]);
   });
 
-  it("rejects an unknown format version", () => {
-    expect(issues(parse(withHeader(revoked, { v: 2 })))).toEqual([
-      "header.v: unknown format version",
-    ]);
+  it("a known type at a v above its versions: unknown_version, nothing else checked (§1.6)", () => {
+    const newer = {
+      ok: false,
+      kind: "unknown_version",
+      issues: ["header.v: newer than this format"],
+    };
+    expect(parse(withHeader(revoked, { v: 2 }))).toEqual(newer);
+    expect(parse(withHeader(revoked, { v: 7 }))).toEqual(newer);
+    // The newer version's header and blocks are not known here, so they do not make it invalid.
+    expect(parse({ ...withHeader(revoked, { v: 2, extra: 1 }), blocks: { other: 1 } })).toEqual(
+      newer,
+    );
+    expect(headerCheck(withHeader(revoked, { v: 2 }).header)).toBe("unknown_version");
+    expect(headerCheck(revoked.header)).toBe("ok");
+    expect(isEventHeader(withHeader(revoked, { v: 2 }).header)).toBe(false);
+  });
+
+  it("a v that is no integer or below the first version, or an unknown type: invalid", () => {
+    for (const v of [0, -1, 1.5, "2", null]) {
+      expect(issues(parse(withHeader(revoked, { v })))).toEqual([
+        "header.v: unknown format version",
+      ]);
+      expect(headerCheck(withHeader(revoked, { v }).header)).toBe("invalid");
+    }
+    const unknownType = withHeader(revoked, { type: "principal.suspended", v: 2 });
+    expect(parse(unknownType)).toMatchObject({ ok: false, kind: "invalid" });
+    expect(headerCheck(unknownType.header)).toBe("invalid");
   });
 
   it("rejects an unknown event type", () => {
@@ -630,12 +659,10 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(withBlock(policyInitial, "ctx", ctx)))).toContain("ctx: only at v = 2");
   });
 
-  it("slot.policy_set at v = 3, and every other type at v = 2: unknown format version", () => {
-    expect(issues(parse(withHeader(policyChange, { v: 3 })))).toContain(
-      "header.v: unknown format version",
-    );
+  it("slot.policy_set at v = 3, and every other type at v = 2: unknown_version", () => {
+    expect(parse(withHeader(policyChange, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
     for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
-      expect(issues(parse(withHeader(s, { v: 2 })))).toContain("header.v: unknown format version");
+      expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
     // Every type but slot.policy_set has no version 2: the table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
@@ -651,7 +678,7 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     const kept = versions["slot.policy_set"] as readonly number[];
     versions["slot.policy_set"] = [1];
     try {
-      expect(issues(parse(policyChange))).toContain("header.v: unknown format version");
+      expect(parse(policyChange)).toMatchObject({ ok: false, kind: "unknown_version" });
     } finally {
       versions["slot.policy_set"] = kept;
     }
