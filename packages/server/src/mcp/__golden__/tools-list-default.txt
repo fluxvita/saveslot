@@ -641,7 +641,7 @@
                   "undo"
                 ],
                 "additionalProperties": false,
-                "description": "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped; `include_later: true` undoes that too, only when the user asks for it."
+                "description": "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped, and the receipt says so; when the user asks to undo that too, send the same `undo` again with `include_later: true`: it undoes the later writes as well, and waits for confirmation."
               },
               "valid_from": {
                 "type": "string",

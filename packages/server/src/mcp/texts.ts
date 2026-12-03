@@ -426,7 +426,7 @@ export const WRITE_OP_FIELDS = {
     "Required except with `revoke`, `revert`, and an `update` with only `premises`. Field name → value, only the fields to change; a value with a unit as `{value, unit}`; `null` clears an optional field.",
   ],
   revert: [
-    "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped; `include_later: true` undoes that too, only when the user asks for it.",
+    "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped, and the receipt says so; when the user asks to undo that too, send the same `undo` again with `include_later: true`: it undoes the later writes as well, and waits for confirmation.",
   ],
   valid_from: [
     "State tables only: from which day or moment, included. Not given: now. Pass it whenever the user says when it starts.",
