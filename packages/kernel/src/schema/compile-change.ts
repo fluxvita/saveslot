@@ -1018,8 +1018,11 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
    * (type, dimension, unit, precision): every rule reading them is compiled again (07 «依赖方»).
    */
   const reread = new Set<string>();
-  /** For each table in `reread`, the key of the draft whose change first made it so. */
-  const rereadAt = new Map<string, string>();
+  /**
+   * For each table in `reread`, the key of the draft that changed each field of it a rule reads, in
+   * the draft's order: where a rule compiled again is reported, at a field it reads itself.
+   */
+  const rereadAt = new Map<string, Map<string, string>>();
   /**
    * A field a derived rule reads, changed in what the rule computes from it. On a table never
    * written, the rules reading the table are compiled again, their versions one more, and their
@@ -1031,7 +1034,9 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     if (!readByRule(table, field)) return undefined;
     if (input.neverWritten(table as TableId)) {
       reread.add(table);
-      if (!rereadAt.has(table)) rereadAt.set(table, param);
+      const at = rereadAt.get(table) ?? new Map<string, string>();
+      if (!at.has(field)) at.set(field, param);
+      rereadAt.set(table, at);
       return undefined;
     }
     return fail({ code: "not_in_this_version", reason: "not_implemented", what, param });
@@ -1804,11 +1809,15 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       const d = dependents.find((x) => path === x.path || path.startsWith(`${x.path}/`));
       const id = d === undefined ? undefined : tableIds.get(d);
       const reads = current.tables.find((x) => x.id === id);
-      const read =
-        reads?.kind === "derived"
-          ? reads.rule.depends_on.map((x) => rereadAt.get(x.table)).find((x) => x !== undefined)
-          : undefined;
-      return read ?? path;
+      if (reads?.kind !== "derived") return path;
+      // The key that changed a field the rule reads; else, the rule reading only fields not
+      // changed of such a table, the first key that changed a field of it.
+      const deps = reads.rule.depends_on;
+      const own = deps.map((x) => rereadAt.get(x.table)?.get(x.field)).find((x) => x !== undefined);
+      const first = deps
+        .map((x) => rereadAt.get(x.table)?.values().next().value)
+        .find((x) => x !== undefined);
+      return own ?? first ?? path;
     };
     const stop =
       found === undefined
