@@ -55,6 +55,7 @@ const SPEC_PATHS: ReadonlyArray<readonly [string, string, "meta" | "data"]> = [
   ["schema.draft_submitted", "ctx", "meta"],
   ["principal.registered", "ctx", "meta"],
   ["principal.renamed", "ctx", "meta"],
+  ["principal.scope_changed", "ctx", "meta"],
   ["principal.revoked", "ctx", "meta"],
   ["slot.removed", "ctx", "meta"],
   ["item.resolved", "task", "data"],
@@ -81,6 +82,7 @@ const SPEC_PATHS: ReadonlyArray<readonly [string, string, "meta" | "data"]> = [
   ["principal.registered", "name", "data"],
   ["principal.renamed", "principal", "meta"],
   ["principal.renamed", "name", "data"],
+  ["principal.scope_changed", "principal", "meta"],
   ["principal.revoked", "principal", "meta"],
   // §5.4
   ["slot.policy_set", "ctx", "meta"],

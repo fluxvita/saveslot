@@ -95,6 +95,8 @@ export const TEXTS = {
       "  connections list          the connection instances, revoked ones too",
       "  connections revoke <name or ci_…> [--yes]",
       "  connections rename <name or ci_…> <new name>",
+      "  connections slots <name or ci_…> <slot>,… | --add <slot>,… --remove <slot>,… | --all [--yes]",
+      "                            change the slots a connection instance reaches",
       "  snippet [<host>] [--lang en|zh-CN]   reminder text and connecting message for a host",
       "  schema templates          the schema templates this saveslot ships",
       "",
@@ -820,6 +822,40 @@ export const TEXTS = {
   renamedFrom: s("was"),
   renameUnknown: s(
     "the connection broke before the answer: it is not known whether it was renamed. See saveslot connections list",
+  ),
+  slotsArgs: s(
+    "give the connection instance and one of: <slot>,… (the whole range), --add/--remove <slot>,…, or --all: saveslot connections slots <name or ci_…> …",
+  ),
+  slotsBoth: s("a slot is given to both --add and --remove"),
+  slotsRemoveFromAll: s(
+    "its range is all slots: give the whole range as a comma list instead of --remove",
+  ),
+  nameAmbiguousSlots: s(
+    "error: more than one connection instance has that name; give the ID of the one to change:",
+  ),
+  slotsInactive: s(
+    "error: the connection instance is revoked or disabled; its slot range cannot change. See saveslot connections list",
+  ),
+  slotsNoneLeft: s(
+    "error: no slot would be left in its range. To take all its access away, revoke it: saveslot connections revoke",
+  ),
+  slotsNoChange: s("its slot range is that already; nothing was done"),
+  slotsAdded: s("added:"),
+  slotsTaken: s("taken away:"),
+  slotsAfter: s("slot range after:"),
+  slotsNone: s("none"),
+  allSlotsLater: s("all slots, including those created later"),
+  slotsAndLater: s("and the slots created later"),
+  slotsTakenNote: s(
+    "the hosts and connectors using this connection instance no longer see the slots taken away, from their next request",
+  ),
+  slotsAsk: s("change the slot range of this connection instance?"),
+  slotsNoTerminal: s(
+    "not run: stdin is no terminal to ask on. Run this again with --yes to change the range without asking",
+  ),
+  slotsFromNext: s("from its next request; its token stays the same"),
+  slotsUnknown: s(
+    "the connection broke before the answer: it is not known whether its slot range changed. See saveslot connections list",
   ),
   revokeUnknown: s(
     "the connection broke before the answer: it is not known whether it was revoked. See saveslot connections list",

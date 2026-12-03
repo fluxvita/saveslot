@@ -272,7 +272,7 @@ saveslot connect claude-code --name "iMac · Claude Code" --scope -schema
 
 The first is read-only: removing `write` alone is not enough, since the `schema` left can still create slots. The second lets the agent read and write but not create slots.
 
-**Slot scope** is set with `--slots` and cannot be changed afterwards either. A slot outside the scope looks to that credential as if it did not exist. To change permissions or scope, revoke the credential and issue a new one under another name: the name of a revoked connection stays taken, so that in the history one name means one caller.
+**Slot scope** is set with `--slots`. A slot outside the scope looks to that credential as if it did not exist. The scope can be changed afterwards without a new token: `saveslot connections slots "<name>" <slot>,<slot>` (or `--all`); over HTTP it is `PATCH /v1/connections/{id}` with the body `{"slots": [...]}`, accepted from a user session only; it takes effect from the credential's next request. To change permissions, revoke the credential and issue a new one under another name: the name of a revoked connection stays taken, so that in the history one name means one caller.
 
 **Keeping the token:**
 

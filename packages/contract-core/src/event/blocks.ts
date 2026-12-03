@@ -261,6 +261,22 @@ export type RegisteredPrincipalBlock =
   | (RegisteredPrincipalBase & { readonly via: "token"; readonly client?: never })
   | (RegisteredPrincipalBase & { readonly via: "oauth"; readonly client: string });
 
+/**
+ * `principal.scope_changed` `principal` (meta): the connection's whole state after the change, not
+ * the difference. `scopes` and `slots` are written as in `principal.registered`, save that a restore
+ * may write an empty `slots`; at `v` = 1 `scopes` equals the connection's current scopes (only the
+ * slot range changes).
+ */
+export interface ScopeChangedPrincipalBlock {
+  readonly principal: ConnectionId;
+  readonly scopes: readonly Scope[];
+  /**
+   * Absent = all slots, including slots created later. Empty only by `system` with
+   * `trigger: "restore"`: the connection then sees no slot.
+   */
+  readonly slots?: readonly SlotId[];
+}
+
 /** `principal.renamed` / `principal.revoked` `principal` (meta). */
 export interface PrincipalRefBlock {
   readonly principal: ConnectionId;
@@ -1122,6 +1138,7 @@ export interface BlockShapes {
   ImportedExport: ImportedExportBlock;
   RegisteredPrincipal: RegisteredPrincipalBlock;
   PrincipalRef: PrincipalRefBlock;
+  ScopeChangedPrincipal: ScopeChangedPrincipalBlock;
   PrincipalName: PrincipalNameBlock;
   Policy: PolicyBlock;
   SlotRemovedTarget: SlotRemovedTargetBlock;

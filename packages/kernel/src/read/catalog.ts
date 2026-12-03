@@ -37,7 +37,7 @@ import { draftDocument, ruleTextsOf, slotDocument } from "./documents.ts";
 import { taskOf } from "./history.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
-import type { KeySpec } from "./rows.ts";
+import { type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import {
   type NamedTable,
@@ -354,6 +354,7 @@ export async function catalogInTx(
       identity,
       specs,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       latest,
     });
     const { page, next } = pageAfter(items, {
@@ -363,6 +364,7 @@ export async function catalogInTx(
       seq: position?.seq ?? latest,
       at: position?.at ?? input.now,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       limit,
     });
     const bySlot = new Map<VisibleSlot, CompiledTable[]>();

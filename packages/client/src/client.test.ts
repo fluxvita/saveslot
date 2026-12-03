@@ -333,6 +333,12 @@ describe("administration", () => {
       key: undefined,
       body: { name: "renamed" },
     });
+    expect(
+      req(await sent(() => client.connections.update({ id: CI, slots: ["health", "ledger"] }))),
+    ).toMatchObject({ method: "PATCH", body: { slots: ["health", "ledger"] } });
+    expect(
+      req(await sent(() => client.connections.update({ id: CI, slots: "all" }))),
+    ).toMatchObject({ method: "PATCH", url: `/v1/connections/${CI}`, body: { slots: "all" } });
     expect(req(await sent(() => client.connections.revoke({ id: CI })))).toEqual({
       method: "DELETE",
       url: `/v1/connections/${CI}`,

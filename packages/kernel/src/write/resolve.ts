@@ -541,8 +541,9 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
   // tables in range, as the write path takes them (04-contract «名字只在可见范围内解析»).
   const inRange = tableInRange(await visibleSlotRows(tx, input.visibility));
   if (hit !== undefined) {
-    // A decision taken on this item by this caller: out of range now only if the range changed,
-    // which it cannot (04-contract §12); refused as below all the same.
+    // A decision taken on this item by this caller: out of range now when a user session narrowed
+    // the caller's range since (04-contract §12, `resolve` step 1): refused as an item that does
+    // not exist, its result not replayed.
     if (!visible)
       throw new WriteError("not_found", "no such item", { reason: "item", param: "id" });
     return readResolution(tx, hit, {

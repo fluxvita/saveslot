@@ -26,6 +26,7 @@ import {
   overInterval,
   type Position,
   queryIdentity,
+  rangeOf,
   rowKeys,
   type ShownRow,
   shownRows,
@@ -394,6 +395,7 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
           identity,
           specs,
           restoreCount: restore,
+          range: rangeOf(input.visibility),
           latest,
           total: true,
           deletionChangedAt: await deletionChangedAt(tx),
@@ -441,6 +443,7 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
     ...(more && last !== undefined
       ? {
           next_position: encodePosition(identity, {
+            range: rangeOf(input.visibility),
             seq: asOf ?? latest,
             at: position?.at ?? plan.at,
             restoreCount: restore,

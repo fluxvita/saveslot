@@ -257,6 +257,76 @@ describe("connections in the contract's shape, and who may call what", () => {
     expect(await refusal([id.toLowerCase()])).toEqual(byName);
   });
 
+  it('connections.update takes the name or the slots, one a call; slots by name, by ID or "all"', async () => {
+    const document = {
+      slot: "Garden",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "plants",
+          kind: "base",
+          description: "one row per plant",
+          time: { type: "none" },
+          fields: [{ name: "note", type: "text", description: "which" }],
+        },
+      ],
+    };
+    const garden = String((await call(user, "schema_draft", { document }))["slot_id"]);
+    const issued = await call(user, "connections.issue", { name: "garden sensor" });
+    const id = issued["id"];
+    expect(await call(user, "connections.update", { id, name: "x", slots: "all" })).toEqual({
+      refused: "invalid_argument",
+      reason: "mutually_exclusive",
+      param: "slots",
+    });
+    expect(await call(user, "connections.update", { id })).toEqual({
+      refused: "invalid_argument",
+      reason: "missing",
+      param: "name",
+    });
+    for (const slots of ["garden", [1], null]) {
+      expect(await call(user, "connections.update", { id, slots })).toMatchObject({
+        refused: "invalid_argument",
+        reason: "malformed",
+        param: "slots",
+      });
+    }
+    // The connection first, then the slots (04-contract-types §8.1).
+    expect(
+      await call(user, "connections.update", { id: `ci_${"5".repeat(26)}`, slots: ["nowhere"] }),
+    ).toMatchObject({ refused: "not_found", reason: "connection" });
+    expect(await call(user, "connections.update", { id, slots: ["nowhere"] })).toEqual({
+      refused: "not_found",
+      reason: "slot",
+      param: "slots",
+    });
+    // By a folded name or by ID; the result lists the range by name.
+    const range = [{ slot: "Garden", slot_id: garden }];
+    expect((await call(user, "connections.update", { id, slots: ["gARDEN"] }))["slots"]).toEqual(
+      range,
+    );
+    expect((await call(user, "connections.update", { id, slots: [garden] }))["slots"]).toEqual(
+      range,
+    );
+    const listed = (await call(user, "connections.list", {}))["connections"] as Record<
+      string,
+      unknown
+    >[];
+    expect(listed.find((c) => c["id"] === id)?.["slots"]).toEqual(range);
+    // The connection's next request sees the new range.
+    const sensor = await principal(issued["token"] as string);
+    expect(sensor.visibility).toEqual({ kind: "scoped", slots: [{ slot: garden }] });
+    expect(await call(sensor, "connections.update", { id, slots: "all" })).toEqual({
+      refused: "insufficient_scope",
+      required_scope: "user_session",
+    });
+    expect(await call(user, "connections.update", { id, slots: "all" })).not.toHaveProperty(
+      "slots",
+    );
+    expect((await principal(issued["token"] as string)).visibility).toEqual({ kind: "all" });
+  });
+
   it("log.verify for the user session", async () => {
     expect(await call(user, "log.verify", {})).toMatchObject({ chain: { intact: true } });
   });

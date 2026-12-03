@@ -69,6 +69,10 @@ export const VOCABULARY = {
     { path: "principal", kind: "meta", shape: "PrincipalRef", always: true },
     { path: "name", kind: "data", shape: "PrincipalName", always: true },
   ],
+  "principal.scope_changed": [
+    { path: "ctx", kind: "meta", shape: "PrincipalCtx", always: true },
+    { path: "principal", kind: "meta", shape: "ScopeChangedPrincipal", always: true },
+  ],
   "principal.revoked": [
     { path: "ctx", kind: "meta", shape: "PrincipalCtx", always: true },
     { path: "principal", kind: "meta", shape: "PrincipalRef", always: true },

@@ -1,5 +1,6 @@
-// Connection instances: issue, rename, revoke (docs/zh-CN/spec/04-contract.md §12, §17;
-// docs/zh-CN/spec/04-contract-types.md §8.1; docs/zh-CN/spec/09-event-format.md §5.3).
+// Connection instances: issue, rename, change the slot range, revoke
+// (docs/zh-CN/spec/04-contract.md §12, §17; docs/zh-CN/spec/04-contract-types.md §8.1;
+// docs/zh-CN/spec/09-event-format.md §5.3).
 //
 // Management operations are for user sessions only; a revocation is also made by the connection
 // itself (its OAuth client revoked its grant) or by `system` (a refresh token replayed; 09 §5.3).
@@ -26,6 +27,7 @@ import {
   logPosition,
   pageAfter,
   positionOf,
+  rangeOf,
   restoreCount,
 } from "../read/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
@@ -278,6 +280,63 @@ export async function renameConnection(
 }
 
 /**
+ * `connections.update` with `slots`: changes a connection instance's slot range (04-contract §12;
+ * 09-event-format §5.3 `principal.scope_changed`). Its scopes stay as they are. In order: a
+ * connection that does not exist, `not_found`; a revoked or disabled one, `connection_inactive`;
+ * an empty list, `empty_slots`; a slot that does not exist or is out of the caller's range,
+ * `not_found` (`slot`). The same range as now appends nothing. Applies from the connection's next
+ * request: its range is read when a request authenticates.
+ */
+export async function changeConnectionSlots(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
+): Promise<ConnectionRecord> {
+  return store.write(async (tx) => {
+    const actor = await begin(tx, ctx);
+    const row = await connection(tx, params.id);
+    if (row.state !== "active") {
+      throw new OpsError("invalid_argument", `connection ${params.id} is ${row.state}`, {
+        reason: "connection_inactive",
+        param: "id",
+      });
+    }
+    const slots = params.slots === "all" ? undefined : await slotsOf(tx, ctx, params.slots);
+    // "The same as now": the stored range without the slots removed since (as `connections.list`
+    // gives it), against the new one; both all is the same too (04-contract-types §8.1).
+    const now = row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]);
+    const kept = now === undefined ? undefined : await existing(tx, now);
+    const same =
+      kept === undefined || slots === undefined
+        ? kept === slots
+        : kept.length === slots.length && kept.every((s, i) => s === slots[i]);
+    if (same) return noteEffect(record(row), { effect: "none" });
+    const seq = await commit(tx, ctx, actor, {
+      type: "principal.scope_changed",
+      blocks: {
+        ctx: ctxBlock(ctx),
+        principal: {
+          principal: params.id,
+          // At `v` = 1 the scopes stay: the current ones, written in full (09 §5.3).
+          scopes: JSON.parse(row.scopes ?? "[]") as Scope[],
+          ...(slots === undefined ? {} : { slots }),
+        },
+      },
+    });
+    return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
+  });
+}
+
+/** The slots of `ids` that are not removed, ascending. */
+async function existing(tx: ReadTx, ids: readonly SlotId[]): Promise<SlotId[]> {
+  const out: SlotId[] = [];
+  for (const id of [...ids].sort()) {
+    if ((await tx.query("SELECT 1 FROM slots WHERE id = $1", [id])).rows.length > 0) out.push(id);
+  }
+  return out;
+}
+
+/**
  * Who revokes (09 §5.3): an active user session (`connections.revoke`); the connection itself,
  * and no other (its OAuth client revoked its grant); or `system`, in the internal operation
  * `revokeOnRefreshReplay` only.
@@ -385,6 +444,7 @@ export async function listConnections(
       identity,
       specs: specs as never,
       restoreCount: restore,
+      range: rangeOf(ctx.visibility),
       latest,
     });
     const { page, next } = pageAfter(
@@ -396,6 +456,7 @@ export async function listConnections(
         seq: position?.seq ?? latest,
         at: position?.at ?? ctx.now,
         restoreCount: restore,
+        range: rangeOf(ctx.visibility),
         limit,
       },
     );

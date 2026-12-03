@@ -357,6 +357,17 @@ function planPrincipals(
       ];
     case "principal.revoked":
       return [{ kind: "principal_revoke", id: block("principal")["principal"] as string }];
+    case "principal.scope_changed": {
+      const p = block("principal");
+      return [
+        {
+          kind: "principal_scope_change",
+          id: p["principal"] as string,
+          scopes: canonicalize(p["scopes"] as JsonValue),
+          slots: p["slots"] === undefined ? null : canonicalize(p["slots"] as JsonValue),
+        },
+      ];
+    }
     default:
       return undefined;
   }
@@ -1377,6 +1388,46 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         `no connection ${c.id} to update`,
       );
       return;
+    case "principal_scope_change": {
+      // 09 §5.3 `principal.scope_changed`: an active connection registered before it; at `v` = 1
+      // its scopes stay as they are; every slot of the range is in the log and not removed (a
+      // removed slot is no longer in `slots`). The kernel writes none other: stop on it.
+      const r = await tx.query<{ kind: string; state: string; scopes: string | null }>(
+        "SELECT kind, state, scopes FROM principals WHERE id = $1",
+        [c.id],
+      );
+      const p = r.rows[0];
+      if (p?.kind !== "connection") {
+        throw new ApplyError("inconsistent", seq, `no connection ${c.id} to change`);
+      }
+      if (p.state !== "active") {
+        throw new ApplyError("inconsistent", seq, `connection ${c.id} is ${p.state}`);
+      }
+      if (p.scopes !== c.scopes) {
+        throw new ApplyError("inconsistent", seq, `the scopes of connection ${c.id} change`);
+      }
+      const ids = c.slots === null ? [] : (JSON.parse(c.slots) as string[]);
+      if (ids.length > 0) {
+        // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
+        // from `slots` when applied, so a count short of the list means one is missing or gone.
+        // This check relies on that; if removed slots ever stay as rows, filter them out here.
+        const found = await tx.query<{ n: unknown }>(
+          `SELECT count(*) AS n FROM slots WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(", ")})`,
+          ids,
+        );
+        if (Number(found.rows[0]?.n) !== ids.length) {
+          throw new ApplyError("inconsistent", seq, "the range names a slot not in the log");
+        }
+      }
+      await one(
+        tx,
+        seq,
+        "UPDATE principals SET slots = $1 WHERE id = $2 AND kind = 'connection'",
+        [c.slots, c.id],
+        `no connection ${c.id} to update`,
+      );
+      return;
+    }
     case "principals_disable":
       await tx.query(
         "UPDATE principals SET state = 'disabled' WHERE kind <> 'system' AND state = 'active'",

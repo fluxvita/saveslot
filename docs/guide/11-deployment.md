@@ -228,11 +228,11 @@ $ saveslot connect http --name "Wristband · Connector" --slots health
 - **For "A can write, B can only read", issue two connections.**
 - The first version can limit down to the slot; showing only some table or field to some agent is for later versions.
 
-The typical use is for connectors: a connector should touch only the slot it is responsible for. The connections issued by `saveslot setup` all have the range of all slots; to limit the range, issue one separately with `saveslot connect --slots`.
+The typical use is for connectors: a connector should touch only the slot it is responsible for. The connections issued by `saveslot setup` all have the range of all slots; to limit the range, issue one separately with `saveslot connect --slots`, or change its range afterwards with `saveslot connections slots`.
 
 Limits to be aware of:
 
-- **Neither the permissions nor the slot range can be changed after issuance.** To change them, revoke and issue again.
+- **The permissions cannot be changed after issuance; the slot range can.** To change the permissions, revoke and issue again; the slot range can be widened or narrowed at any time with `saveslot connections slots <name> <slot>,<slot>` (or `--all`), without a new token, and it takes effect from this connection's next request.
 - **The token is shown only once.** saveslot stores only its hash. If it is lost, revoke and issue again.
 - **Revocation takes effect immediately.** When a token has leaked, this is how to take the permissions back. Revocation only makes the requests that this credential makes afterwards be refused; it deletes nothing: the data it wrote is still there, still recorded under its name, and the name is shown followed by "revoked"; items it initiated that are not yet handled (conflicts, items awaiting confirmation and so on) stay as they are, to be handled by the user or by another connection with permission. After revocation its name is **still occupied**, and no connection with the same name can be issued: in history one name refers to only one principal.
 

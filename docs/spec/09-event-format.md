@@ -243,12 +243,12 @@ Which event types can be head events:
 | `schema.draft_submitted` | Submitting a schema draft |
 | `schema.switched`, `schema.migration_failed` | A migration reaches the switch or fails |
 | `slot.policy_set` | The slot policy. `v` = 1: the initial policy at slot creation, belonging to the operation of `schema.draft_submitted`; `v` = 2: a change of the policy (the contract's `policy.set`), a head event produced by a user session |
-| `principal.registered`, `principal.renamed`, `principal.revoked` | Principal management |
+| `principal.registered`, `principal.renamed`, `principal.scope_changed`, `principal.revoked` | Principal management |
 | `tenant.genesis`, `tenant.restored`, `tenant.imported` | Creating a tenant, restore, import into an empty tenant |
 
 `premise.changed` (§5.10) is not a head event: it appears only as a member of these kinds of operation: a write, a resolve, a deletion confirmation, a deletion cancellation, and a schema switch (when the new version deletes a field that a premise declaration declares).
 
-The head events that carry the metadata block `ctx` (§5.1): **all head events initiated by a caller** (`write.head`, `item.resolved`, `deletion.confirmed`, `deletion.cancelled`, `schema.draft_submitted`, the three `principal.*`, `slot.policy_set` at `v` = 2, `slot.removed`), and the `deletion.confirmed`, `deletion.cancelled` and `principal.revoked` that `system` produces. The other system-generated head events (`tenant.genesis`, `tenant.restored`, `deletion.executed`, `schema.switched`, `schema.migration_failed`) do not carry it. Although `tenant.imported` is initiated by a user session, like the genesis event it is an event that establishes the state of a tenant, does no judgement, has no slot, and does not carry it either. Those that carry a request key additionally have a `request_key` block.
+The head events that carry the metadata block `ctx` (§5.1): **all head events initiated by a caller** (`write.head`, `item.resolved`, `deletion.confirmed`, `deletion.cancelled`, `schema.draft_submitted`, the four `principal.*`, `slot.policy_set` at `v` = 2, `slot.removed`), and the `deletion.confirmed`, `deletion.cancelled`, `principal.scope_changed` and `principal.revoked` that `system` produces. The other system-generated head events (`tenant.genesis`, `tenant.restored`, `deletion.executed`, `schema.switched`, `schema.migration_failed`) do not carry it. Although `tenant.imported` is initiated by a user session, like the genesis event it is an event that establishes the state of a tenant, does no judgement, has no slot, and does not carry it either. Those that carry a request key additionally have a `request_key` block.
 
 ### 4.2 Writes
 
@@ -373,7 +373,7 @@ Example: adding a `budgets` table to `ledger` (version 1 → version 2; `add_tab
 
 ### 4.6 Background tasks and restore
 
-For an operation the kernel starts itself, the head event's `actor` is `system` and it carries a `trigger`. The first version has six kinds: physical erasure at expiry (`deletion.executed`); a migration switch or failure; the `tenant.restored` appended by the restore procedure; the deletion events the restore procedure adds from the deletion register (`deletion.confirmed`, `deletion.cancelled`, `deletion.executed`); the tombstone added at import for a placeholder pending deletion (`deletion.executed`, `trigger: "import"`); and the revocation of a connection when a refresh token is replayed (`principal.revoked`, `trigger: "oauth_refresh_replay"`). The `tenant.imported` of the import itself is made by the user principal that started the import, not by `system`.
+For an operation the kernel starts itself, the head event's `actor` is `system` and it carries a `trigger`. The first version has seven kinds: physical erasure at expiry (`deletion.executed`); a migration switch or failure; the `tenant.restored` appended by the restore procedure; the deletion events the restore procedure adds from the deletion register (`deletion.confirmed`, `deletion.cancelled`, `deletion.executed`); the connection range the restore procedure puts back (`principal.scope_changed`, `trigger: "restore"`, §5.3); the tombstone added at import for a placeholder pending deletion (`deletion.executed`, `trigger: "import"`); and the revocation of a connection when a refresh token is replayed (`principal.revoked`, `trigger: "oauth_refresh_replay"`). The `tenant.imported` of the import itself is made by the user principal that started the import, not by `system`.
 
 Persisting and cleaning up the read record, residue cleanup, advancing the high-water mark, replay comparison, log verification and export produce no events.
 
@@ -387,7 +387,7 @@ Each type gives: who produces it, the fields specific to its event header, the v
 
 | path | kind | content | notes |
 |---|---|---|---|
-| `ctx` | meta | see below | The call context and the judgement versions of this operation. All head events started by a caller have it; so do the deletion confirmations, deletion cancellations and revocations produced by `system`; the other system-generated head events do not (list in §4.1) |
+| `ctx` | meta | see below | The call context and the judgement versions of this operation. All head events started by a caller have it; so do the deletion confirmations, deletion cancellations, ranges put back and revocations produced by `system`; the other system-generated head events do not (list in §4.1) |
 | `task` | data | string | The task identifier the caller reports about itself. Its provenance is the same as that of `request_key` |
 | `request_key` | data | `{"key": <string>}` | The request key the server computes from "connection + task + normalized request". The normalized request includes the version seen resolved for each premise (including those obtained by fallback); the `ver` filled in by fallback for a write target is not included |
 | `idempotency` | data | `{"key": <string>, "fingerprint": <hash>}` | The idempotency key the caller gave explicitly, and the fingerprint of the request content (computed over the whole request body) |
@@ -486,7 +486,7 @@ It is not a judgement and **has no `ctx`**, and no `task` or `request_key` eithe
 
 ### 5.3 Principals
 
-All three are head events and carry the `ctx` of §5.1 (there is no slot, so it has only `now` and `ruleset_version`). The `actor` of `principal.registered` and `principal.renamed` is the user principal that started them; for the `actor` of `principal.revoked`, see the note under that type; the `ctx` has the same shape for all three kinds of initiator. **In the first version they carry no `task`, `request_key` or `idempotency`**: the contract's `connections.*` has no task identifier or idempotency key parameter, and principal management does no idempotent de-duplication.
+All four are head events and carry the `ctx` of §5.1 (there is no slot, so it has only `now` and `ruleset_version`). The `actor` of `principal.registered` and `principal.renamed` is the user principal that started them; for the `actor` of `principal.scope_changed` and `principal.revoked`, see the note under each type; the `ctx` has the same shape for every kind of initiator. **In the first version they carry no `task`, `request_key` or `idempotency`**: the contract's `connections.*` has no task identifier or idempotency key parameter, and principal management does no idempotent de-duplication.
 
 #### `principal.registered`
 
@@ -497,7 +497,7 @@ All three are head events and carry the `ctx` of §5.1 (there is no slot, so it 
 
 `scopes` has no duplicates, must contain `saveslot.read`, and is arranged in the order in which the `Scope` enumeration lists them (`saveslot.read`, `saveslot.write`, `saveslot.schema`, `saveslot.delete`): the same set of permissions has only one way of being written.
 
-`slots` is this connection's **slot range**: an array of slot IDs, in ascending ID order, without duplicates, not empty. **Omitted = all**, including slots created later (an omitted field is not encoded; a registration event with no range limit has no such key). The same `scopes` apply to every slot in the range. It holds only opaque IDs allocated by saveslot and is placed in the metadata block together with `scopes`; principal events are tenant-level events, the event header has no `slot`, and the range does not go into the event header either. A range cannot be changed after issuance; to change it, revoke and issue again. The service layer builds the visible range of the call context from the range recorded in `principals`; the control database does not keep a separate copy.
+`slots` is this connection's **slot range**: an array of slot IDs, in ascending ID order, without duplicates, not empty. **Omitted = all**, including slots created later (an omitted field is not encoded; a registration event with no range limit has no such key). The same `scopes` apply to every slot in the range. It holds only opaque IDs allocated by saveslot and is placed in the metadata block together with `scopes`; principal events are tenant-level events, the event header has no `slot`, and the range does not go into the event header either. `scopes` cannot be changed after issuance; the range can be changed afterwards by `principal.scope_changed`. The service layer builds the visible range of the call context from the range recorded in `principals`; the control database does not keep a separate copy.
 
 #### `principal.renamed`
 
@@ -505,6 +505,23 @@ All three are head events and carry the `ctx` of §5.1 (there is no slot, so it 
 |---|---|---|
 | `principal` | meta | `{"principal": <principal ID>}` |
 | `name` | data | `{"name": <new name>}` |
+
+#### `principal.scope_changed`
+
+| path | kind | content |
+|---|---|---|
+| `principal` | meta | `{"principal": <principal ID>, "scopes": [...], "slots": ["sl_4KTZ…"]}`: the **full** state after the change, not an increase or decrease. `scopes` and `slots` are written exactly as in `principal.registered`: `slots` omitted = all (including slots created later), and when given it is an array in ascending ID order, without duplicates; only the `system` writing below may be an empty array, every other one is not empty |
+
+Changes a connection's slot range. `actor` is one of two:
+
+- The user principal that started it (the contract's `connections.update` with `slots`), with no `trigger`. `slots` is not empty: the contract does not take an empty array (`empty_slots`); taking back all access is a revoke.
+- `system`, with `trigger: "restore"`: when a backup is restored, the restore process puts back the range changed after the backup, as the last range this connection had (#381). The range put back drops the slot IDs that have not appeared in the restored log or have been removed, and may be empty after that. **An empty array is allowed only in this writing**: the connection still authenticates, sees no slot, and cannot create a slot either (an empty array is a list; contract section 12, "a credential limited to a range cannot create a slot"), until the user changes its range or revokes it. It is not revoked, because the user kept it; the range at backup time is not kept, because that is exactly the widening being put back.
+
+Both writings have the same block shape and the same `apply`, and both are `v` = 1. `v` = 1 changes only the range: `scopes` is still recorded in full, and must equal the connection's current `scopes`. When changing the scope is opened up later, the `v` of this type goes up by one, so that a kernel that knows only `v` = 1 stops instead of quietly granting, from the `scopes` in the block, a permission it does not allow. Changing to the range it already has produces no event; a revoked or disabled connection cannot be changed and produces no event either.
+
+`apply`: overwrites this principal's scopes and slot range in `principals` with the `scopes` and `slots` in the block (an omitted `slots` overwrites to all). What it was before is found in the most recent `principal.registered` or `principal.scope_changed` for this principal before it. `apply` stops when any of these appears in the log (the kernel does not write such events): `actor` is neither a user principal nor `system` with `trigger: "restore"` (`system` with no `trigger` or with another value both count); `principal` was not registered before this event, is not a connection, or was already revoked or disabled; `scopes` differs from the connection's current `scopes` (the current ones are always a legal writing, so duplicates, a wrong order and a missing `saveslot.read` are all covered by this item); `actor` is a user principal and `slots` is an empty array; `slots` is not in ascending ID order, has duplicates, or holds a slot ID that has not appeared in the log before this event or has been removed (`slot.removed`).
+
+Narrowing a range does not reach back: a request whose range was fixed at authentication and is being processed finishes with the old range (contract section 12), so after this event the log may still hold events in which this connection wrote into a slot that has just been taken out. `apply` and `verify` do not check `actor` against the range: the range check at write time is done in the service layer and in the operations, and is not an invariant of the log.
 
 #### `principal.revoked`
 
@@ -514,7 +531,7 @@ All three are head events and carry the `ctx` of §5.1 (there is no slot, so it 
 
 `actor` has three cases: the user principal that started the revocation (`connections.revoke`); the revoked connection itself (revoking its own authorization through the OAuth revocation endpoint, [`05-surfaces.md`](05-surfaces.md) section 15), in which case `actor` must equal the principal in the `principal` block, a connection cannot revoke another principal, and `apply` stops when the log contains such an event; and `system`, with `trigger: "oauth_refresh_replay"` (the same refresh token is used a second time and is treated as a token leak). Those started by a user principal or by a connection carry no `trigger`. The `apply` of the three is the same. Revoking a principal that is already revoked or disabled produces no event, whoever starts it: a connection that is already revoked or disabled cannot write a revocation of itself either.
 
-`apply`: maintains `principals` (kind, name, scopes, slot range, status). The status is derived from events: after `principal.revoked` it is revoked (`revoked`); `tenant.imported` sets the principals registered before it that are still valid to disabled (`disabled`, §5.2), and those already revoked stay revoked; one with neither is valid. The token itself is not in the log; it is in the control database.
+`apply`: maintains `principals` (kind, name, scopes, slot range, status; the scopes and slot range come from the most recent `principal.registered` or `principal.scope_changed`). The status is derived from events: after `principal.revoked` it is revoked (`revoked`); `tenant.imported` sets the principals registered before it that are still valid to disabled (`disabled`, §5.2), and those already revoked stay revoked; one with neither is valid. The token itself is not in the log; it is in the control database.
 
 ### 5.4 Slot policy and removal
 
@@ -1546,7 +1563,7 @@ The judgement is made online, once, at the time: comparing "the value now" with 
 | operation | produces events? |
 |---|---|
 | `write`, `resolve`, `schema_draft`, `delete`, cancelling a deletion | Yes (above) |
-| issuing, renaming, revoking a connection | Yes (`principal.*`) |
+| issuing, renaming, changing the slot range, revoking a connection | Yes (`principal.*`); renaming to the current name or changing to the current range: No |
 | removing an empty slot | Yes (`slot.removed`); removing an already removed slot again: No |
 | changing a slot's policy | Yes (`slot.policy_set` at `v` = 2); the same as the current policy: No |
 | import into an empty tenant | Yes: the imported events are appended unchanged, followed by one `tenant.imported`, then one tombstone for each placeholder pending deletion (§5.2) |
@@ -1603,7 +1620,7 @@ Produced by the first version:
 | `tenant.genesis` | tenant genesis |
 | `tenant.restored` | restore |
 | `tenant.imported` | import into an empty tenant |
-| `principal.registered`, `principal.renamed`, `principal.revoked` | principals |
+| `principal.registered`, `principal.renamed`, `principal.scope_changed`, `principal.revoked` | principals |
 | `slot.policy_set` | slot policy |
 | `slot.removed` | removing an empty slot |
 | `schema.draft_submitted`, `schema.compiled`, `schema.confirmed`, `schema.rejected`, `schema.superseded`, `schema.migration_started`, `schema.switched`, `schema.migration_failed` | the schema lifecycle |
@@ -1748,7 +1765,7 @@ Reserved values: `evidence_deleted`, `migration_failed`.
 |---|---|
 | `deletion_expiry` | Physical erasure at expiry |
 | `migration` | The switch and the failure of a migration |
-| `restore` | `tenant.restored`; the deletion confirmations and cancellations that the restore process regenerates from the register |
+| `restore` | `tenant.restored`; the deletion confirmations and cancellations that the restore process regenerates from the register; the connection ranges that the restore process puts back (`principal.scope_changed`, §5.3) |
 | `restore_backfill` | Tombstones added by the restore process |
 | `import` | Tombstones added on import for placeholder items awaiting deletion |
 | `oauth_refresh_replay` | Revoking the connection of this authorization when a refresh token is replayed (`principal.revoked`) |
@@ -1926,7 +1943,7 @@ Privacy deletion empties only the content blocks. The event header stays on the 
 | Item kind, cause code, decision | That there was a conflict or a confirmation, and how it was handled afterwards | When the whole row an item targets is deleted, the `target` block is deleted with it |
 | Deletion ID, expiry time, position list | That a deletion happened, and which positions it cleared | Cannot be deleted: "a deletion does not come back" is guaranteed by tombstones and position lists |
 | Rule version, policy version, `now`, `today` | The versions and the entry time used in the judgement. `today` is the date of the entry time in the slot's time zone; it shows which day the time zone the user set for the slot falls on, and nothing else | Involves no user content |
-| The slot scope of a connection (`slots` of `principal.registered`) | Which slots a connection is authorized to access (only opaque IDs) | Involves no user content; the slot name is not here |
+| The slot scope of a connection (`slots` of `principal.registered` and `principal.scope_changed`) | Which slots a connection is authorized to access, and when that was changed (only opaque IDs) | Involves no user content; the slot name is not here |
 | The location and baseline of an external key (`by_external_key` and `key_from` of `ops/<i>/target`, `ops/<i>/baseline`, `request.op_count`) | That a write was located by external key and which row it landed on; from which row a row's external key was transferred; in which operation each field's sync baseline is; how many ops a sync request contained in total (including unchanged, skipped and those that did not enter an event). **The value of the external key is not here**: it is an ordinary data block of the key field and is deleted with the evidence | Handled as with the table ID and row ID entry: when a whole row is privacy-deleted, also list the `ops/<i>/target` and `ops/<i>/baseline` that involve that row in the position list. `op_count` is only a request-level count and is not deleted with any one row |
 | Premise declarations and state changes (`ops/<i>/premises/<j>`, `ops/<i>/premise_covers`, `ops/<i>/premises_cleared`, `premise.changed`) | That a write declared as its premise the value of a given row of a given table, a given field number, at a given version; that a write cleared premises; in which operation a declaration changed state. The premise's value, the value of the depended-on row and the valid time of the declaration cannot be seen (`premise_valid` is a data block) | Same as above: when a depended-on row is privacy-deleted as a whole row, also list its declaration blocks in the position list; no change to the event header |
 | Import records (`tenant` and `export` of `tenant.imported`) | From which tenant ID this log was imported, when it was exported, whether it contained content awaiting deletion | Involves no user content |
@@ -1996,7 +2013,7 @@ The first version produces none of the following. For each item, what is added w
 | Large write jobs | New event types `job.accepted` (the request content cut into blocks by op), `job.completed`, `job.failed`; `job` is added to `trigger`; the data flag `stale` |
 | Cleanup of retired tables | A new event type `schema.retired_purged` (`actor: "system"`, `trigger: "retired_purge"`) that lists the physical tables cleaned up |
 | High impact specified by policy | `high_impact` and `user_session_only` start to have content (the `v` of `slot.policy_set` increased once more); the cause code `policy_high_impact` |
-| Scope changes | A new event type `principal.scope_changed`; the slot scope changes together with it and no separate event is added |
+| Scope changes | The `scopes` of `principal.scope_changed` may start to differ from the current ones, and the `v` of this type goes up by one (the shape of the block does not change); `v` = 1 changes only the slot range, and stops when `scopes` differs from the current ones (§5.3) |
 | The external authority level (`external_authority`) | An optional key is added to the `principal` block of `principal.registered`, recording whether this connection has been granted the right to declare this level (granting can only be done by a user session at issuance); the reserved value `external_authority` of `target.level` of source data is enabled |
 | Premises on derived rows | An optional key `partition` is added to the target of `ops/<i>/premises/<j>`; `premise.changed` is triggered by derived writes |
 | The official schema (`extends` / `compatibility`) | An optional top-level key `extends` is added to `compiled`: `{"id", "version", "hash"}` (records only the identifier, the version and the content hash of the official definition; the full text of the definition is already in `tables`); an optional key `official` is added to tables and fields: `{"id"}` (a stable handle given by the official schema; field IDs are still assigned by saveslot); no key is reserved for `compatibility` for now, and it is added together with the upgrade process; the change code `declare_extends` is added (class `metadata`). `v` and `compiler` of a `schema.compiled` that uses these keys are increased by one. A draft that contains `extends` / `compatibility` is rejected as a whole with `not_in_this_version` until they are implemented |

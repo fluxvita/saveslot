@@ -37,6 +37,7 @@ export const OUTER_ERROR_REASONS = {
     "executed",
     "derived_changed",
     "deletion_changed",
+    "scope_changed",
     "format_changed",
   ],
   not_in_this_version: ["parameter", "value", "operation", "table_written", "not_implemented"],

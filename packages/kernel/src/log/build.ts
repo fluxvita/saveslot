@@ -162,6 +162,8 @@ function actorAllowed(rule: string, actor: string): boolean {
       return caller;
     case "system":
       return actor === "system";
+    case "user_or_system":
+      return user || actor === "system";
     case "caller_or_system":
       return caller || actor === "system";
     default:

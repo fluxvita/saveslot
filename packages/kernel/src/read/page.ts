@@ -1,9 +1,9 @@
 // One page of an ordered list, by `limit` and `position` (04-contract §13, §15), for the reads other
 // than `query` (`history`'s `timeline` and `as_of`, `reads.list`): the same unsigned position as
 // `query`'s (./rows.ts), binding a digest of the call's parameters, the first page's point (an
-// operation number, or for the read audit its last read record), its evaluation time and the
-// restore count, and carrying the last item's keys. The caller lists what the first page's point
-// fixes; this takes the items after the keys.
+// operation number, or for the read audit its last read record), its evaluation time, the
+// restore count and the caller's range, and carrying the last item's keys. The caller lists what
+// the first page's point fixes; this takes the items after the keys.
 
 import { createHash } from "node:crypto";
 import type { JsonValue } from "@fluxvita/saveslot-contract-core";
@@ -42,6 +42,8 @@ export async function positionOf(
     readonly specs: readonly KeySpec[];
     readonly restoreCount: number;
     readonly latest: number;
+    /** The caller's range now (`rangeOf` in ./rows.ts): a later page binds it. */
+    readonly range: string;
     readonly condition?: true;
     readonly since?: true;
     /** `reads.list`: the operation a read record's number stands for (its read's `pos`). */
@@ -73,6 +75,8 @@ export function pageAfter<T>(
     readonly seq: number;
     readonly at: string;
     readonly restoreCount: number;
+    /** The caller's range (`rangeOf` in ./rows.ts). */
+    readonly range: string;
     readonly limit: number;
     readonly condition?: Position["condition"];
     readonly since?: number;
@@ -94,6 +98,7 @@ export function pageAfter<T>(
           next: encodePosition(
             o.identity,
             {
+              range: o.range,
               seq: o.seq,
               at: o.at,
               restoreCount: o.restoreCount,

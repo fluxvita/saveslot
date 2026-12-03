@@ -8,6 +8,9 @@
 // service layer signs that as `dc_…` and checks its signature, principal and expiry; the kernel
 // checks the rest when it is confirmed, in this order:
 //
+// 0. A caller that does not see the bound slot whole now (also when a user session narrowed its
+//    range since the preview, 04-contract `delete`) gets the answer for a handle the service never
+//    gave (`seenOrNotGiven`), before anything else: a confirmed handle is not replayed either.
 // 1. `replayed`: the deletion table has the bound ID: this handle was confirmed already. Its
 //    receipt again, `replayed: true`, rebuilt from the event: each row's target, outcome and new
 //    `ver`, the totals; the rows' details are not (`omitted: ["rows"]`). Answered even past the
