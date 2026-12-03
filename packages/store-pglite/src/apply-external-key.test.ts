@@ -2,8 +2,8 @@
 // apply table: a key field's item in effect gives the row its entry, by the new values; a revoke
 // leaves it; §5.12; 04-write-and-read «持有者怎么定» 1). Hand-written events: the write path does
 // not write by key yet. An entry is only ever added here: freezing, unfreezing and a deletion's
-// recomputing of the holder (09 §5.9) come with the deletion phase, and transferring a key
-// (`key_from`) is not in this version.
+// recomputing of the holder (09 §5.9) come with the deletion phase. A key transferred (`key_from`)
+// moves the entry and marks the row it came from as having yielded it.
 
 import {
   appendOperation,
@@ -169,6 +169,43 @@ const byKey = (row: string, origin: string, id: string, energy: string) =>
     target: { intent: "update", by_external_key: true, created: true },
     set: { f1: origin, f2: id, f3: energy },
     fields: { f1: ["applied", origin], f2: ["applied", id], f3: ["applied", energy] },
+  });
+
+/** ROW created by key m-1 and revoked; ROW_C written by hand, without a key. */
+async function revokedHolder() {
+  await run(await byKey(ROW, "band_app", "m-1", "600"));
+  await run(
+    await writeOp({
+      table: "t1",
+      row: ROW,
+      target: { intent: "revoke", ver: { op: 4, restore_count: 0, basis: "explicit" } },
+      set: {},
+      fields: {},
+      existence: true,
+    }),
+  );
+  await run(
+    await writeOp({
+      table: "t1",
+      row: ROW_C,
+      target: { intent: "insert", created: true },
+      set: { f3: "500" },
+      fields: { f3: ["applied", "500"] },
+    }),
+  );
+}
+/** ROW_C given key m-1, the head naming `from` as the row it came from (09 §5.7 `key_from`). */
+const transfer = (from: string) =>
+  writeOp({
+    table: "t1",
+    row: ROW_C,
+    target: {
+      intent: "update",
+      key_from: from,
+      ver: { op: 12, restore_count: 0, basis: "explicit" },
+    },
+    set: { f1: "band_app", f2: "m-1" },
+    fields: { f1: ["applied", "band_app"], f2: ["applied", "m-1"] },
   });
 
 const entries = () =>
@@ -369,23 +406,29 @@ describe("the key index, as writes give rows their keys", () => {
   );
 
   it(
-    "a key transferred from a revoked row (key_from) is not in this version",
+    "a key transferred from a revoked row (key_from): the entry moves, the revoked row has yielded it",
     async () => {
-      const events = await writeOp({
-        table: "t1",
-        row: ROW_C,
-        target: {
-          intent: "update",
-          key_from: ROW,
-          ver: { op: 4, restore_count: 0, basis: "explicit" },
-        },
-        set: { f1: "band_app", f2: "m-1" },
-        fields: { f1: ["applied", "band_app"], f2: ["applied", "m-1"] },
-      });
-      expect(await stopped(run(events))).toMatch(
-        /^not_implemented: .*transferring an external key is not in this version/,
+      await revokedHolder();
+      await run(await transfer(ROW));
+      expect(await entries()).toEqual([
+        { ...entry("t1", ["band_app", "m-1"], ROW_C), yielded_row: ROW },
+      ]);
+      const r = await reconcileLog({ live: live.store, scratch: scratch.store });
+      expect(r.mismatches).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "key_from naming a row that does not hold the key: inconsistent, nothing written",
+    async () => {
+      await revokedHolder();
+      const before = await tail();
+      expect(await stopped(run(await transfer(ROW_B)))).toMatch(
+        new RegExp(`^inconsistent: .*${ROW_C} given a key of t1 that ${ROW_B} does not hold`),
       );
-      expect(await entries()).toEqual([]);
+      expect(await tail()).toBe(before);
+      expect(await entries()).toEqual([entry("t1", ["band_app", "m-1"], ROW)]);
     },
     T,
   );

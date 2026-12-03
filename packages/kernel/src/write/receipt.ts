@@ -1351,7 +1351,8 @@ export function keySummary(
 const unrecordedEntry = (i: number): OpReceipt => ({ op_index: i }) as unknown as OpReceipt;
 
 /**
- * The external key a row holds, by field name: its entry in the key index (§5.12). With `asOf`,
+ * The external key a row holds, by field name: its entry in the key index (§5.12), or, with
+ * `asOf` before the transfer, the entry it yielded. With `asOf`,
  * only if the row had it by that operation (its first key field's first cell with a value opened
  * no later; a row's key fields have empty cells from its creation): a key
  * added since is not the row's then.
@@ -1377,7 +1378,27 @@ export async function externalKeyOf(
     "SELECT key_values FROM external_keys WHERE table_id = $1 AND holder_row = $2",
     [table.id, row],
   );
-  const held = r.rows[0];
+  let held = r.rows[0];
+  // A row that yielded its key (04-write-and-read «持有者怎么定») held it before the operation that
+  // gave it to the row holding it now: that row's first key cell opened there. A receipt of the
+  // yielding row's earlier operation, replayed, names the key as the first one did (04-contract
+  // §14); from that operation on it holds none.
+  if (held === undefined && asOf !== undefined) {
+    const y = await tx.query<{ key_values: string; holder_row: string }>(
+      "SELECT key_values, holder_row FROM external_keys WHERE table_id = $1 AND yielded_row = $2",
+      [table.id, row],
+    );
+    const e = y.rows[0];
+    if (e !== undefined) {
+      const moved = await tx.query<{ v: unknown }>(
+        `SELECT min(rec_from) AS v FROM "${table.physical.table}__ver"
+         WHERE row_id = $1 AND field_id = $2 AND "f_${ids[0]}" IS NOT NULL`,
+        [e.holder_row, ids[0]],
+      );
+      const at = moved.rows[0]?.v;
+      if (at !== null && at !== undefined && asOf < Number(at)) held = e;
+    }
+  }
   if (held === undefined) return undefined;
   const values = JSON.parse(held.key_values) as FieldValue[];
   return Object.fromEntries(

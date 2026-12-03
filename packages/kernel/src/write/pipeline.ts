@@ -74,12 +74,13 @@ import {
   seenOf,
   stateFromRecord,
   syncOutcome,
+  syncValues,
   type TableShape,
   type Unit,
   unitEntries,
   view,
 } from "../judge/index.ts";
-import { type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
+import { type EffectSlot, type NewEvent, readEvents, readTail } from "../log/index.ts";
 import {
   contentBlocks,
   type ItemContents,
@@ -1145,6 +1146,55 @@ async function keyHolder(
   return r.rows[0]?.holder_row;
 }
 
+/**
+ * Whether a row holding a key got it when it was created by that key (04-write-and-read
+ * «给没有来源键的行补键»: only such a row yields its key), not by a later op giving it the key:
+ * the op that first gave its first key field a value located the row by external key.
+ */
+async function createdWithKey(tx: ReadTx, table: CompiledBaseTable, row: string): Promise<boolean> {
+  const first = table.external_key?.[0];
+  if (first === undefined) return false;
+  const since = await tx.query<{ v: unknown }>(
+    `SELECT min(rec_from) AS v FROM "${table.physical.table}__ver"
+     WHERE row_id = $1 AND field_id = $2 AND "f_${first}" IS NOT NULL`,
+    [row, first],
+  );
+  const op = since.rows[0]?.v;
+  if (op === null || op === undefined) return false;
+  const head = (await readEvents(tx, Number(op) as Seq, Number(op) as Seq))[0];
+  if (head === undefined || head.header["type"] !== "write.head") return false;
+  for (const [path, b] of head.blocks) {
+    if (!/^ops\/\d+\/target$/.test(path) || b.state !== "present") continue;
+    const t = b.value as { row?: string; by_external_key?: true; created?: true };
+    if (t.row === row) return t.by_external_key === true && t.created === true;
+  }
+  return false;
+}
+
+/**
+ * The row holding the key a row yielded (the key index's `yielded_row`, 04-write-and-read
+ * «持有者怎么定»), if it yielded one.
+ */
+export async function yieldedTo(
+  tx: ReadTx,
+  table: string,
+  row: string,
+): Promise<string | undefined> {
+  const r = await tx.query<{ holder_row: string }>(
+    "SELECT holder_row FROM external_keys WHERE table_id = $1 AND yielded_row = $2",
+    [table, row],
+  );
+  return r.rows[0]?.holder_row;
+}
+
+/** A row that gave its key up made to exist again: refused, the row holding the key named. */
+export const keyTransferred = (param: string | undefined, holder: string): WriteError =>
+  new WriteError("invalid_argument", "the row's external key was transferred to another row", {
+    reason: "external_key_transferred",
+    ...(param !== undefined ? { param } : {}),
+    holder,
+  });
+
 /** An external key as the request gives it, by field name: its values as written. */
 function keyAsGiven(
   table: CompiledBaseTable,
@@ -1700,6 +1750,9 @@ async function writeIn(
       : req.ops.filter((o) => o.evidence === undefined && nothing?.has(o.index) !== true);
   // Keys this request added to rows, by row: the index learns them only once applied.
   const keysAddedHere = new Map<string, string>();
+  // Rows this request transferred a key from (04-write-and-read «给没有来源键的行补键»), each with
+  // the row it went to: the index learns it only once applied.
+  const keysYieldedHere = new Map<string, string>();
   // Writes by key: what each came to; those that left nothing (this time).
   const outcomes = new Map<number, KeyedOutcome>();
   const leftNothing = new Set<number>();
@@ -2091,6 +2144,8 @@ async function writeIn(
     let keyIds: readonly FieldId[] = [];
     let byExternalKey: RowId | undefined;
     let createsByExternalKey = false;
+    // The revoked row the key located by came from, when it was transferred.
+    let yieldedBy: string | undefined;
     if (external !== undefined) {
       const now_ = slot.tables.find((t) => t.id === table.id);
       const declared = now_?.kind === "base" ? (now_ as CompiledBaseTable).external_key : undefined;
@@ -2104,8 +2159,12 @@ async function writeIn(
       }
       keyIds = declared;
       const values = canonicalize(keyIds.map((f) => (external[f]?.value ?? null) as JsonValue));
-      const held = await tx.query<{ holder_row: string; state: string }>(
-        "SELECT holder_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
+      const held = await tx.query<{
+        holder_row: string;
+        yielded_row: string | null;
+        state: string;
+      }>(
+        "SELECT holder_row, yielded_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
         [table.id, values],
       );
       // A frozen entry (a deletion in its grace period) has no path to it in this version: the
@@ -2117,6 +2176,7 @@ async function writeIn(
         });
       }
       const holder = held.rows[0]?.holder_row;
+      yieldedBy = held.rows[0]?.yielded_row ?? undefined;
       if (holder !== undefined) byExternalKey = holder as RowId;
       else {
         byExternalKey = input.newId("row") as RowId;
@@ -2168,11 +2228,13 @@ async function writeIn(
     }
     // A key added to a row (04-write-and-read «给没有来源键的行补键»): the row holds it already
     // (the same: nothing to add; another: `key_field_changed`), or the key's state decides — held by
-    // no row: added; by a row not revoked: `external_key_in_use`; by a revoked row: a transfer, not
-    // in this version. A revoke earlier in this request counts; so does a key this request added.
+    // no row: added; by a row not revoked: `external_key_in_use`; by a revoked row created with it:
+    // transferred (`key_from`); by a revoked row given it: `external_key_not_transferable`. A revoke
+    // earlier in this request counts; so does a key this request added.
     // The key fields join the op's fields: to add the key, or (the row holding it already) to be
     // judged a no-op, the same value.
     let addsKey = false;
+    let keyFrom: string | undefined;
     if (o.externalKey !== undefined) {
       // The row first (04-write-and-read «给没有来源键的行补键»: "the row is unrevoked"): a revoked
       // row is `revoked`, whatever the key's state, as any update naming it.
@@ -2204,8 +2266,8 @@ async function writeIn(
       }
       if (own === undefined) {
         const entry = (
-          await tx.query<{ holder_row: string; state: string }>(
-            "SELECT holder_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
+          await tx.query<{ holder_row: string; yielded_row: string | null; state: string }>(
+            "SELECT holder_row, yielded_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
             [table.id, values],
           )
         ).rows[0];
@@ -2231,16 +2293,24 @@ async function writeIn(
                   )
                 ).rows[0]?.revoked === true;
           if (revoked) {
-            throw new WriteError("not_in_this_version", "transferring an external key", {
-              reason: "parameter",
+            // Not transferred again (04-write-and-read «给没有来源键的行补键», "不连环转移"): the
+            // holder got the key by a transfer, or was given it.
+            if (entry?.yielded_row !== null || !(await createdWithKey(tx, table, holder))) {
+              throw new WriteError("invalid_argument", "the external key cannot be transferred", {
+                reason: "external_key_not_transferable",
+                param: `${param}/external_key`,
+                holder,
+              });
+            }
+            keyFrom = holder;
+            keysYieldedHere.set(holder, id);
+          } else {
+            throw new WriteError("invalid_argument", "the external key is held by another row", {
+              reason: "external_key_in_use",
               param: `${param}/external_key`,
+              holder,
             });
           }
-          throw new WriteError("invalid_argument", "the external key is held by another row", {
-            reason: "external_key_in_use",
-            param: `${param}/external_key`,
-            holder,
-          });
         }
         keysAddedHere.set(id, values);
       }
@@ -2530,6 +2600,15 @@ async function writeIn(
             at: { upTo: (op - 1) as OpNumber, request: { op, below: o.index } },
           })
         : [];
+    // A key transferred to the row hit (09-references-conflict-sync «冲突判据»): the revoked row it
+    // came from gives the baseline values of the fields this row has no sync contribution on.
+    let inherited: Partial<Record<FieldId, FieldValue>> | undefined;
+    if (external !== undefined && !isNew && yieldedBy !== undefined) {
+      const from =
+        rows.get(yieldedBy) ??
+        (await loadRow(tx, { ...work.ctx, target: { row: yieldedBy as RowId } }, param));
+      inherited = syncValues(from.state, Object.keys(fields ?? {}) as FieldId[]);
+    }
     const judgeInput: JudgeInput =
       o.kind === "write"
         ? {
@@ -2550,7 +2629,13 @@ async function writeIn(
             ),
             ...(ack ? { acknowledge: true } : {}),
             ...(external !== undefined
-              ? { sync: { keyFields: keyIds, ...(isNew ? { creates: true as const } : {}) } }
+              ? {
+                  sync: {
+                    keyFields: keyIds,
+                    ...(isNew ? { creates: true as const } : {}),
+                    ...(inherited !== undefined ? { inherited } : {}),
+                  },
+                }
               : {}),
           }
         : o.kind === "revoke"
@@ -2622,6 +2707,12 @@ async function writeIn(
     // change a candidate or awaiting: 04-contract §2 `ver`) does not make it the latest written: the
     // stored entities rank by their latest version, and this one keeps its place among them.
     const changed = isState && givesVersion(work.state, judged);
+    // A row that gave its key up exists again by no write (04-write-and-read «给没有来源键的行补键»):
+    // an undo of its revoke, an include_later taking the revoke back with it.
+    if (!isState && work.state.revoked(EVERYTHING) && !judged.state.revoked(EVERYTHING)) {
+      const holder = keysYieldedHere.get(id) ?? (await yieldedTo(tx, table.id, id));
+      if (holder !== undefined) throw keyTransferred(param, holder);
+    }
     work.state = judged.state;
     if (changed) {
       writtenHere.delete(id as EntityId);
@@ -2727,6 +2818,7 @@ async function writeIn(
       intent: intent as "insert" | "update" | "correct" | "revoke",
       ...(o.target.kind === "entity_key" ? { byEntityKey: true as const } : {}),
       ...(j.created ? { created: true as const } : {}),
+      ...(keyFrom !== undefined ? { keyFrom } : {}),
       raw,
       literal: literalOf(table, raw, indexOf, literalDone),
       restoreCount: restore,

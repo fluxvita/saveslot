@@ -201,16 +201,17 @@
 - **给没有来源键的行补一次键**：普通的 `update`，带 `row` 与 `ver`（可以同时带 `set` 改别的字段），另带 `external_key`；只有这种写法能同时给 `row` 与 `external_key`。这一行须未撤销、全部键字段都没有值；行已有键时，与已有的键相同是无操作，不同报 `key_field_changed`。键的状态决定结果：
   - 有宽限期内的删除会去掉这个键在任何一行上的贡献（键被冻结）：`invalid_argument`（`external_key_in_use`，附冻结它的全部删除 ID）。
   - 被一行未撤销的行占着：`invalid_argument`（`external_key_in_use`，附占着它的行 ID）。要转，先撤销它。
-  - 被一行已撤销的行占着：键的转移是后续，见下面「转移来源键（后续）」。
+  - 被一行已撤销的行占着：创建时就带着这个键的，键转到这一行；键是补键得来的，报 `external_key_not_transferable`。见下面「转移来源键」。
   - 没被占用：补上。之后这一行的键不可改。
 
-##### 转移来源键（后续）
+##### 转移来源键
 
-第一版不做转移：键被一行已撤销的行占着时（下面第一、二种），一律报 `not_in_this_version`（`param` 指 `ops/<i>/external_key`）。转移的规则如下。
+规则的权威定义在 data-model「给没有来源键的行补键」与「持有者怎么定」。
 
 - 被一行已撤销、创建时就带着这个键的行占着：键转到这一行。
 - 被一行已撤销、键是补键得来的行占着：`invalid_argument`（`external_key_not_transferable`，附占着它的行 ID）。不连环转移。
-- **让出了键的被撤销行不能再重新存在**：`undo` 那次撤销、带 `include_later` 的回退连带回掉它、确认一项这样的待确认回退，生效时报 `invalid_argument`（`external_key_transferred`，附现在持有这个键的行 ID）。`external_key_transferred` 目前没有任何路径会报出它，只在类型文件的错误码表里定义。
+- **让出了键的被撤销行不能再重新存在**：`undo` 那次撤销、带 `include_later` 的回退连带回掉它、确认一项这样的待确认回退、采纳一个会让它重新存在的候选（`take_candidate`），生效时报 `invalid_argument`（`external_key_transferred`，附现在持有这个键的行 ID）。带 `include_later` 的回退连带回掉撤销是高影响，先进待确认，写入照常接受，**在确认时拒绝**；转移之前就已在待确认里的回退同样在确认时拒绝。被拒的确认与采纳不改任何东西，事项仍未决，可以拒绝（`reject`）或保持生效值（`keep_effective`）。
+- **回执里的来源键按操作结束时算**：补键 op 的回执与普通 `update` 相同，`target.external_key` 是补上（或转来）的键。回执里一行的 `external_key` 是这次操作结束时这一行持有的键：让出了键的行，转移之前各次操作的回执（含重放）照给它当时的键；转移那次操作里它已不再持有，同一请求里撤销它的那个 op 不给键。
 
 #### 写入的前提
 

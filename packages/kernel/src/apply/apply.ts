@@ -406,18 +406,7 @@ function planOther(
     }
     // §5.7: its premise declarations and what they cover; its request key is added by the caller.
     case "write.head": {
-      // §5.7: a key transferred from a revoked row (`key_from`) is not in this version; the key
-      // index's yielded rows stay empty.
-      for (const [path, v] of Object.entries(present)) {
-        if (!/^ops\/\d+\/target$/.test(path)) continue;
-        if ("key_from" in (v as Obj)) {
-          throw new ApplyError(
-            "not_implemented",
-            seq,
-            `${path}: transferring an external key is not in this version`,
-          );
-        }
-      }
+      // A key transferred (`key_from`) is moved by the op's `write.base`, which reads it here.
       return planHeadPremises(seq, actor, present, inputs.covered ?? new Map(), inputs.restoreAt);
     }
     case "premise.changed":
@@ -1211,6 +1200,7 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
     [rowId],
   );
   const written = await writtenInterval(tx, ev, p, table);
+  const keyFrom = await keyFromOf(tx, ev, p);
   return {
     table,
     items,
@@ -1220,7 +1210,25 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
     knownSv,
     rowTable: origin.rows[0]?.table_id ?? null,
     ...(written !== undefined ? { written } : {}),
+    ...(keyFrom !== undefined ? { keyFrom } : {}),
   };
+}
+
+/**
+ * The row a caller's op took its key from (the head's `ops/<i>/target.key_from`, 09 §5.7), if the
+ * op is one giving a row its key by transfer. Only a caller's write has it: a revert's write-backs
+ * and a decision's write never give a key.
+ */
+async function keyFromOf(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<string | undefined> {
+  if (p.present["revert"] !== undefined) return undefined;
+  const index = (p.present["target"] as Obj)["op_index"];
+  if (typeof index !== "number") return undefined;
+  const op = Number(ev.header["op"]);
+  const stored = (await readEvents(tx, op, op))[0];
+  if (stored === undefined || stored.header["type"] !== "write.head") return undefined;
+  const t = parsed(stored).present[`ops/${index}/target`] as Obj | undefined;
+  const from = t?.["key_from"];
+  return typeof from === "string" ? from : undefined;
 }
 
 /**
@@ -1718,6 +1726,19 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         );
       return;
     }
+    case "external_key_transfer":
+      // The entry the revoked row holds, not yielded and not frozen, moves to the row given the
+      // key (09 §5.7); anything else is no log the write path makes.
+      await one(
+        tx,
+        seq,
+        `UPDATE external_keys SET holder_row = $3, yielded_row = $4
+         WHERE table_id = $1 AND key_values = $2 AND holder_row = $4 AND yielded_row IS NULL
+           AND state = 'present'`,
+        [c.table_id, c.key_values, c.holder_row, c.yielded_row],
+        `${c.holder_row} given a key of ${c.table_id} that ${c.yielded_row} does not hold to yield`,
+      );
+      return;
     case "external_keys_clear":
       await tx.query("DELETE FROM external_keys WHERE table_id = $1", [c.table_id]);
       return;

@@ -395,11 +395,8 @@ describe("planEvent: what this phase stops on, never skips", () => {
   });
 
   it.each([
-    [
-      "key_from",
-      { key_from: `r_${"5".repeat(26)}` },
-      "not_implemented: ops/0/target: transferring an external key is not in this version",
-    ],
+    // A key transferred: the head plans nothing for it; the op's write.base moves the entry.
+    ["key_from", { key_from: `r_${"5".repeat(26)}` }, "applied"],
     // Creating its row: an op by key hitting one has a ver and a baseline (09 §5.7).
     ["by_external_key", { by_external_key: true, created: true }, "applied"],
   ])("a write.head whose op has %s", (_, extra, expected) => {

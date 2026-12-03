@@ -1084,7 +1084,8 @@ class Replay {
    * value of the latest sync contribution, and the operation of the latest one in effect (applied
    * or corroborated, not registered as reverted); with none in effect, the operation the row got
    * its key from (the write by key that created it, or the key added to it); with none of those
-   * either (the op creating the row), the state just before `n`.
+   * either (the op creating the row), the state just before `n`. A key transferred to the row
+   * (`keyFrom`): a field without a sync contribution of its own takes the revoked row's value.
    */
   syncBaseline(
     f: FieldId,
@@ -1102,7 +1103,17 @@ class Replay {
       )
       .map((o) => o.op);
     const position = inEffect.at(-1)?.op ?? (keyed.length > 0 ? Math.min(...keyed) : n - 1);
-    return last?.content.kind === "value"
+    // A key transferred to this row: with no sync contribution of its own on `f`, the revoked
+    // row's latest one gives the baseline value; the position is still this row's.
+    if (last === undefined) {
+      const from = this.ops.find(
+        (o): o is WriteOp => o.kind === "write" && o.op < n && o.keyFrom !== undefined,
+      )?.keyFrom?.baseline[f];
+      return from !== undefined
+        ? { has: true, value: from, position }
+        : { has: false, value: null, position };
+    }
+    return last.content.kind === "value"
       ? { has: true, value: last.content.value, position }
       : { has: false, value: null, position };
   }

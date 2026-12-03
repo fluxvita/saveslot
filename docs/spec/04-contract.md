@@ -201,16 +201,17 @@ For event tables and timeless tables when the schema declares `external_key`; th
 - **Adding a key once to a row that has none**: an ordinary `update`, carrying `row` and `ver` (it may carry `set` at the same time to change other fields), and in addition `external_key`; only this form can give `row` and `external_key` together. The row must be unrevoked and have no value in any of the key fields; when the row already has a key, one equal to the existing key is a no-op and a different one reports `key_field_changed`. The state of the key decides the result:
   - A deletion within the grace period will remove the contributions of this key on any row (the key is frozen): `invalid_argument` (`external_key_in_use`, with the IDs of all the deletions that freeze it attached).
   - Held by an unrevoked row: `invalid_argument` (`external_key_in_use`, with the ID of the row holding it attached). To transfer it, revoke that row first.
-  - Held by a revoked row: transfer of a key is later; see "Transferring an external key (later)" below.
+  - Held by a revoked row: one that had this key from creation gives it to this row; one whose key came from adding a key reports `external_key_not_transferable`. See "Transferring an external key" below.
   - Not held: it is added. After that the key of this row cannot be changed.
 
-##### Transferring an external key (later)
+##### Transferring an external key
 
-The first version does not do transfer: when the key is held by a revoked row (the first and second cases below), `not_in_this_version` is always reported (`param` pointing to `ops/<i>/external_key`). The rules of transfer are as follows.
+The authoritative rules are in data-model "Adding keys to rows that have none" and "How the holder is decided".
 
 - Held by a revoked row that had this key from creation: the key moves to this row.
 - Held by a revoked row whose key came from adding a key: `invalid_argument` (`external_key_not_transferable`, with the ID of the row holding it attached). No chained transfer.
-- **A revoked row that gave up its key cannot exist again**: an `undo` of that revoke, a revert with `include_later` that reverts it along with others, or confirming such an awaiting-confirmation revert reports `invalid_argument` (`external_key_transferred`, with the ID of the row that now holds the key attached) when it would take effect. No path currently reports `external_key_transferred`; it is only defined in the error code table of the types file.
+- **A revoked row that gave up its key cannot exist again**: an `undo` of that revoke, a revert with `include_later` that reverts it along with others, confirming such an awaiting-confirmation revert, or taking a candidate that would make it exist again (`take_candidate`) reports `invalid_argument` (`external_key_transferred`, with the ID of the row that now holds the key attached) when it would take effect. A revert with `include_later` that reverts a revoke along with others is high impact and awaits confirmation first: the write is accepted as usual and **refused at confirmation**; a revert already awaiting confirmation before the transfer is likewise refused at confirmation. A refused confirmation or take changes nothing, and the item stays open: it can be rejected (`reject`) or the value in effect kept (`keep_effective`).
+- **The external key in a receipt is as of the end of the operation**: the receipt of an op adding a key is that of an ordinary `update`, its `target.external_key` being the key added (or transferred). A row's `external_key` in a receipt is the key the row holds at the end of that operation: for a row that gave up its key, the receipts of its operations before the transfer (replays included) give the key it held then; in the operation of the transfer it no longer holds it, and the op revoking it in the same request gives no key.
 
 #### The premises of a write
 
