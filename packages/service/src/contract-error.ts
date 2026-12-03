@@ -179,22 +179,17 @@ const TABLE_GONE = "42P01";
 /**
  * A slot's physical table, as `slot.removed` drops it: a base table (`t_<id>_v<sv>`), its version
  * table (`…__ver`), a derived table (`d_<id>_v<sv>`). The names are the kernel's, never a caller's.
+ * Found anywhere in a message, not glued to more of an identifier on either side.
  */
 const SLOT_TABLE =
-  /^(t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}(__ver)?|d_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8})$/;
+  /(?<![A-Za-z0-9_$])(t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}(?:__ver)?|d_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8})(?![A-Za-z0-9_$])/;
 
-/**
- * The relation a "not there" error (42P01) names, from the error in the chain that carries that
- * SQLSTATE: `relation "<name>" does not exist`. Undefined when it is no such error, or names none.
- */
-export function missingRelation(e: unknown): string | undefined {
+/** The message of the error in the chain that carries 42P01; undefined when none does. */
+function tableGoneMessage(e: unknown): string | undefined {
   let at: unknown = e;
   for (let depth = 0; depth < 8 && at !== null && typeof at === "object"; depth++) {
     if ((at as { sqlState?: unknown }).sqlState === TABLE_GONE) {
-      const m = /relation "([^"]+)" does not exist/.exec(
-        String((at as { message?: unknown }).message),
-      );
-      return m?.[1];
+      return String((at as { message?: unknown }).message);
     }
     at = (at as { cause?: unknown }).cause;
   }
@@ -202,14 +197,28 @@ export function missingRelation(e: unknown): string | undefined {
 }
 
 /**
+ * The relation a "not there" error (42P01) names: a slot's physical table found in its message in
+ * whatever language the database reports (lc_messages, which only a superuser may set, the
+ * server's choice); else the one an English message names (`relation "<name>" does not exist`).
+ * Undefined when it is no such error, or its relation cannot be told: for the log only.
+ */
+export function missingRelation(e: unknown): string | undefined {
+  const message = tableGoneMessage(e);
+  if (message === undefined) return undefined;
+  return SLOT_TABLE.exec(message)?.[1] ?? /relation "([^"]+)" does not exist/.exec(message)?.[1];
+}
+
+/**
  * Whether `e` is a slot's physical table not there: one another process dropped under a read
- * whose snapshot still had the slot (02-architecture §7 «读到别的进程刚删掉的表»). Any other table
- * not there is a defect, not this.
+ * whose snapshot still had the slot (02-architecture §7 «读到别的进程刚删掉的表»). Told by the
+ * table's name in the message, whatever its language. Any other table not there is a defect, not
+ * this.
  */
 export function slotTableGone(e: unknown): boolean {
-  const name = missingRelation(e);
-  return name !== undefined && SLOT_TABLE.test(name);
+  const message = tableGoneMessage(e);
+  return message !== undefined && SLOT_TABLE.test(message);
 }
+
 /** A lock not had within its timeout (55P03): a slot's tables dropped past their wait. */
 const LOCK_NOT_AVAILABLE = "55P03";
 

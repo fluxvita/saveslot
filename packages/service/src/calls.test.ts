@@ -334,6 +334,33 @@ describe("contractError", () => {
     ]);
   });
 
+  it("whatever language the database reports in, a slot's table not there is taken as dropped, and named", () => {
+    warnings.length = 0;
+    const gone = (message: string) => Object.assign(new Error(message), { sqlState: "42P01" });
+    // As a server with lc_messages other than English words it: the name is there, quoted its way.
+    for (const message of [
+      "Relation „t_t1_v1“ existiert nicht",
+      '关系 "t_t1_v1__ver" 不存在',
+      'отношение "d_t2_v3" не существует',
+    ]) {
+      const c = contractError(gone(message), warn, { tenant: "tn_x" });
+      expect([c.code, c.detail]).toEqual(["unavailable", { reason: "busy", retry_after: 1 }]);
+    }
+    expect(warnings).toEqual([
+      ["tenant_table_gone", { tenant: "tn_x", relation: "t_t1_v1" }],
+      ["tenant_table_gone", { tenant: "tn_x", relation: "t_t1_v1__ver" }],
+      ["tenant_table_gone", { tenant: "tn_x", relation: "d_t2_v3" }],
+    ]);
+    // A name that only starts like one is not one; another table, in another language, is internal.
+    warnings.length = 0;
+    for (const message of [
+      "Relation „t_t1_v1_extra“ existiert nicht",
+      "Relation „meta“ existiert nicht",
+    ]) {
+      expect(contractError(gone(message), warn).code).toBe("internal");
+    }
+  });
+
   it("any other table not there is a defect: internal, the relation named; another SQLSTATE: internal", () => {
     warnings.length = 0;
     const missing = Object.assign(new Error('relation "meta" does not exist'), {
