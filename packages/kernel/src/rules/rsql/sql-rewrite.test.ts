@@ -521,6 +521,17 @@ describe("what `sql` reads as another form is executed as that form (11 «时间
     expect(ref?.params).toEqual(["2026-12-01T00:00:00.000Z"]);
   });
 
+  it("two slots in different zones: each zoned column against a date in its own slot's zone", () => {
+    const london = health({ slot: "sl_l", name: "l", timezone: "Europe/London" });
+    const r = rewrite(
+      "SELECT count(*) FROM health.runs a JOIN l.runs b ON a.laps = b.laps WHERE a.started >= '2026-11-01' AND b.started >= '2026-11-01'",
+      {},
+      [health(), london],
+    );
+    // Midnight in Asia/Shanghai (+08:00), then midnight in Europe/London (+00:00 in November).
+    expect(r.main.params).toEqual(["2026-10-31T16:00:00.000Z", "2026-11-01T00:00:00.000Z"]);
+  });
+
   it("tells the caller of each, once, with the expression as written and what it was read as", () => {
     const r = rewrite(
       "SELECT date_trunc('month', date) AS m,\n  CURRENT_DATE AS d\nFROM runs\nWHERE started >= CURRENT_DATE - 7",
