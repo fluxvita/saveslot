@@ -50,6 +50,7 @@ import {
 import type { ReadTx } from "../store/ports.ts";
 import { readableContentOf } from "../store/readable-content.ts";
 import { isCorrection } from "./correction.ts";
+import { taskOf } from "./history.ts";
 import { digest, limitOf, positionOf } from "./page.ts";
 import { encodePosition, type KeySpec } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
@@ -67,9 +68,9 @@ type Mode = "list" | "search" | "get";
 
 /** The parameters each mode takes. */
 const KEYS: Readonly<Record<Mode, ReadonlySet<string>>> = {
-  list: new Set(["mode", "slot", "kind", "from", "to", "limit", "position"]),
-  search: new Set(["mode", "slot", "kind", "from", "to", "q", "limit", "position"]),
-  get: new Set(["mode", "id"]),
+  list: new Set(["mode", "slot", "kind", "from", "to", "limit", "position", "task"]),
+  search: new Set(["mode", "slot", "kind", "from", "to", "q", "limit", "position", "task"]),
+  get: new Set(["mode", "id", "task"]),
 };
 const ALL_KEYS = new Set([...KEYS.list, ...KEYS.search, ...KEYS.get]);
 
@@ -294,6 +295,8 @@ export async function sourcesInTx(
     if (KEYS[mode].has(k)) continue;
     throw invalid(ALL_KEYS.has(k) ? "mode_mismatch" : "malformed", k);
   }
+  // `task` is a common parameter (04-contract-types `CommonParams`), as on the other reads.
+  const task = taskOf(params, input.task);
   const slots = await visibleSlots(tx, input.visibility);
   // Only the slots the caller sees whole: a source belongs to a slot, and its text (an evidence
   // text, an `api_call`'s request) may name any table of it, so in this version a slot seen only
@@ -304,7 +307,7 @@ export async function sourcesInTx(
   const entryOf = (o: { pos: number; slot?: SlotId; source?: SourceId }): ReadEntry => ({
     read: input.read as never,
     actor: input.actor as never,
-    task: input.task,
+    task,
     at: input.now as never,
     pos: o.pos as never,
     operation: "sources",

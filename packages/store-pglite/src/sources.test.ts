@@ -394,4 +394,48 @@ describe("the read record", () => {
     },
     T,
   );
+  it(
+    "takes `task` in every mode, and keeps it",
+    async () => {
+      await said("a phrase to find", [
+        { intent: "insert", table: "ledger.lunch", set: { note: "x" } },
+      ]);
+      const found = await list({ mode: "search", q: "phrase to find", task: "weekly-review" });
+      expect(found.sources).toHaveLength(1);
+      await list({ mode: "list", task: "weekly-review" });
+      await list({ mode: "get", id: found.sources[0]?.id, task: "weekly-review" });
+      // Without it, the context's: none here, so null (not "", which would read as a task).
+      await list({ mode: "list" });
+      expect(await refusal(() => list({ mode: "list", task: "" }))).toMatchObject({
+        reason: "malformed",
+        param: "task",
+      });
+      await flushReads(
+        s.store,
+        createOpsContext({
+          tenant: TENANT,
+          actor: "system",
+          trigger: "flushReads",
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: "2026-11-05T06:00:00.000Z",
+          confirmation: null,
+        }),
+      );
+      const rows = await s.store.read((tx) =>
+        tx.query<{ task: string | null }>(
+          "SELECT task FROM read_log WHERE operation = 'sources' ORDER BY n",
+        ),
+      );
+      expect(rows.rows.map((r) => r.task)).toEqual([
+        "weekly-review",
+        "weekly-review",
+        "weekly-review",
+        null,
+      ]);
+    },
+    T,
+  );
 });

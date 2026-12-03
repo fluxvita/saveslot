@@ -326,6 +326,34 @@ describe("MCP's own", () => {
     await c.close();
   });
 
+  it("every read tool that lists `task` takes it: its examples with a task are not refused (#378)", async () => {
+    // Reads only: a write's example taken here would be taken again by the case below.
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const taking = TOOLS.filter(
+      (t) => t.annotations.readOnlyHint === true && Object.hasOwn(t.params, "task"),
+    );
+    expect(taking.map((t) => t.name)).toContain("saveslot_sources");
+    for (const tool of taking) {
+      for (const example of tool.examples) {
+        const args = { ...example, task: "weekly-review" };
+        const r = await c.callTool({ name: tool.name, arguments: args });
+        textOnly(r);
+        const seen = s.obs.last();
+        const code = r.isError === true ? (seen as { error: { code: string } }).error.code : null;
+        expect({
+          tool: tool.name,
+          args,
+          refused: code !== null && code !== "not_found" ? seen : null,
+        }).toEqual({
+          tool: tool.name,
+          args,
+          refused: null,
+        });
+      }
+    }
+    await c.close();
+  });
+
   it("every tool's examples are taken as they stand", async () => {
     // The examples name rows and items that need not exist: not found is fine; any other refusal
     // (of the arguments, of the values, of this version) is not.
