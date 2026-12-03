@@ -9,12 +9,19 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "./control-plane.ts";
+import type { DerivedKeys } from "./cursor.ts";
 import { type IdentityProvider, UserSessionError, writeUserSession } from "./identity.ts";
 import type { ClientFetcher } from "./oauth-client.ts";
 import { CLIENT_FETCH_BOUNDS, ClientFetchLimits } from "./oauth-client-limits.ts";
 import type { OAuthDeps } from "./oauth-server.ts";
 import { initOAuthTables, type OAuthStore, openOAuthStore } from "./oauth-store.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
+
+/** Fictional refresh keys (`OAuthDeps.refreshKeys`) for tests. */
+export const TEST_REFRESH_KEYS: DerivedKeys = {
+  current: "k1",
+  byId: new Map([["k1", Buffer.alloc(32, 7)]]),
+};
 
 /** What a test of the authorization server's HTTP side needs: real tables, a tenant, deps. */
 export interface OAuthTestBed {
@@ -129,6 +136,7 @@ export async function oauthTestBed(o: {
     windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
     // A test file's requests all come from one address: not bounded per source here.
     clientFetches: new ClientFetchLimits({ ...CLIENT_FETCH_BOUNDS, perSource: 1_000_000 }),
+    refreshKeys: TEST_REFRESH_KEYS,
   };
   return {
     control,

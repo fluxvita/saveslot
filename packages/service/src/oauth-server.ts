@@ -13,7 +13,7 @@
 //
 // The pages, the cookies and the HTTP shapes are the server package's (oauth routes).
 
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import {
   createOpsContext,
   type OpsContext,
@@ -28,6 +28,7 @@ import type {
   TenantId,
   UserId,
 } from "./control-plane.ts";
+import type { DerivedKeys } from "./cursor.ts";
 import { type IdentityProvider, UserSessionError } from "./identity.ts";
 import { audienceOf, pkceMatches } from "./oauth-authorize.ts";
 import {
@@ -54,6 +55,14 @@ export const CODE_SECONDS = 60;
 export const ACCESS_TOKEN_SECONDS = 60 * 60;
 /** How long a refresh token works unused. */
 export const REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
+/**
+ * How long after a refresh the refresh token it used, presented again, gives the same new refresh
+ * token instead of being taken as a replay (05-surfaces §15 «远程授权», 刷新): a host that retries a
+ * refresh whose answer it lost does not end the grant.
+ */
+export const REFRESH_RETRY_SECONDS = 60;
+/** The handle keys' derivation for a refresh token's successor (`CursorKeys.derive`). */
+export const REFRESH_KEY_PURPOSE = "oauth-refresh";
 /** How long a CLI sign-in lasts at most, refreshed or not; a connection's grant has no limit. */
 export const CLI_SIGN_IN_SECONDS = 90 * 24 * 60 * 60;
 /**
@@ -92,6 +101,12 @@ export interface OAuthDeps {
    * off, and then a dynamically registered client ID is never taken.
    */
   readonly registration?: RegistrationKeys;
+  /**
+   * The keys a refresh token's successor is derived with (`REFRESH_KEY_PURPOSE`), so that the
+   * refresh token a retried exchange gives is the one the first gave, and only the server can
+   * compute it.
+   */
+  readonly refreshKeys: DerivedKeys;
 }
 
 export const after = (now: string, seconds: number) =>
@@ -110,15 +125,33 @@ export function newRefreshToken(
   grantExpiresAt: string | undefined,
 ): { readonly token: string; readonly entry: RefreshEntry } {
   const token = `slr_${randomBytes(32).toString("base64url")}`;
+  return { token, entry: refreshEntry(token, grant, now, grantExpiresAt) };
+}
+
+/**
+ * The refresh token an exchange of `token` gives, under the key `keyId` of `keys`: HMAC-SHA256 of
+ * the token, so that an exchange retried gives the same one again, and one who holds `token` only
+ * cannot compute it.
+ */
+export function successorRefreshToken(keys: DerivedKeys, keyId: string, token: string): string {
+  const key = keys.byId.get(keyId);
+  if (key === undefined) throw new Error(`no refresh key ${keyId}`);
+  return `slr_${createHmac("sha256", key).update(token, "utf8").digest("base64url")}`;
+}
+
+/** The entry of `token`, the successor of a token exchanged at `now`. */
+export function refreshEntry(
+  token: string,
+  grant: string,
+  now: string,
+  grantExpiresAt: string | undefined,
+): RefreshEntry {
   return {
-    token,
-    entry: {
-      hash: tokenHash(token),
-      grant,
-      issuedAt: now,
-      expiresAt: after(now, REFRESH_TOKEN_SECONDS),
-      ...(grantExpiresAt === undefined ? {} : { grantExpiresAt }),
-    },
+    hash: tokenHash(token),
+    grant,
+    issuedAt: now,
+    expiresAt: after(now, REFRESH_TOKEN_SECONDS),
+    ...(grantExpiresAt === undefined ? {} : { grantExpiresAt }),
   };
 }
 
