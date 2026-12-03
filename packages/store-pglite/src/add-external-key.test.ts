@@ -1,7 +1,7 @@
 // A key added to a row through the write path (03-data-model/04-write-and-read.md «给没有来源键的行
 // 补键»; 04-contract §5.1): added, then hit by a sync; the row holding it or another; the key held
-// by a row not revoked or revoked (a transfer, not in this version), a revoke in the same request
-// too; a revoked row; two keys for one row in a request; an undo never taking the key back.
+// by a row not revoked (a revoked one transfers it: external-key-transfer.test.ts); a revoked row;
+// two keys for one row in a request; an undo never taking the key back.
 
 import {
   createOpsContext,
@@ -219,42 +219,6 @@ describe("a key added to a row", () => {
         reason: "external_key_in_use",
         param: "ops/0/external_key",
         holder: synced.ops[0].target.row,
-      });
-    },
-    T,
-  );
-
-  it(
-    "held by a revoked row, revoked before or in the same request: a transfer, not in this version",
-    async () => {
-      const synced = await w({ sv: 1, ops: [byKey("m-2", { energy: 650 })] });
-      const s0 = synced.ops[0];
-      const m = await byHand(500);
-      const notYet = {
-        code: "not_in_this_version",
-        reason: "parameter",
-        param: "ops/1/external_key",
-      };
-      // In the same request: the revoke first, then the key.
-      const before = await tail();
-      expect(
-        await refused({
-          sv: 1,
-          ops: [
-            { intent: "revoke", table: "meals", row: s0.target.row, ver: s0.ver },
-            addKey(m.row, m.ver),
-          ],
-        }),
-      ).toEqual(notYet);
-      expect(await tail()).toBe(before);
-      // Revoked before.
-      await w({
-        sv: 1,
-        ops: [{ intent: "revoke", table: "meals", row: s0.target.row, ver: s0.ver }],
-      });
-      expect(await refused({ sv: 1, ops: [addKey(m.row, m.ver)] })).toEqual({
-        ...notYet,
-        param: "ops/0/external_key",
       });
     },
     T,

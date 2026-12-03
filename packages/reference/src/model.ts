@@ -38,9 +38,11 @@
 // Writes by source key (`external_key`, 04-write-and-read «按来源键写入») are modelled on event and
 // timeless tables: `WriteOp.byKey` is such an op, judged against the field's sync baseline
 // (09-references-conflict-sync «冲突判据», last part), and `LogStep.outcome` says what it came to.
-// Key fields are not modelled (they take no part in the baseline or in revert records), nor is a
-// key transferred from a revoked row (not in the first version); a log with both ops by key and
-// deletion events is refused as not modelled (deletions meeting sync are P3).
+// Key fields are not modelled (they take no part in the baseline or in revert records). A key
+// transferred from a revoked row is modelled on the row given it only: `WriteOp.keyFrom` carries the
+// revoked row's latest sync values, its baseline values where this row has no sync of its own. A log
+// with both ops by key and deletion events is refused as not modelled (deletions meeting sync are
+// P3).
 //
 // Not modelled in this first version: schema switches and constant backfill, premises, `ref`
 // fields and high impact ②, system rulings, deletion of evidence and deletion by row (07-scope-v1:
@@ -126,6 +128,12 @@ export interface WriteOp extends OpBase {
    * only the operation from which the row has its key (a baseline position when nothing else is).
    */
   readonly keyAdded?: true;
+  /**
+   * The key added was transferred from a revoked row (09 §5.7 `key_from`): by field, the value of
+   * that row's latest sync contribution (09-references-conflict-sync «冲突判据»), the baseline value
+   * of a field this row has no sync contribution on. `keyAdded` only.
+   */
+  readonly keyFrom?: { readonly baseline: Readonly<Partial<Record<FieldId, FieldValue>>> };
 }
 
 export interface RevokeOp extends OpBase {
@@ -399,4 +407,10 @@ export interface LogEvaluation {
    * `<event>/<target>#<index in the item's history>`, sorted: what their lists of positions held.
    */
   readonly removed: readonly string[];
+  /**
+   * By field, the value of the row's latest sync contribution (09-references-conflict-sync
+   * «冲突判据»): what a row given this row's key by transfer takes as its baseline values
+   * (`WriteOp.keyFrom`). A field without one is not there.
+   */
+  syncValues(fields: readonly FieldId[]): Partial<Record<FieldId, FieldValue>>;
 }

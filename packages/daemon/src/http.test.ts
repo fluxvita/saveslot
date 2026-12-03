@@ -1055,7 +1055,7 @@ describe("writes by source key over HTTP (04-write-and-read «按来源键写入
   );
 
   it(
-    "a key added to a row written by hand, then hit by a sync; a transfer is not in this version; a replay gives an op that entered no event by its index",
+    "a key added to a row written by hand, then hit by a sync; a key transferred from a revoked row; a replay gives an op that entered no event by its index",
     async () => {
       const hand = await post([{ intent: "insert", table: "synced.rides", set: { fare: 20 } }]);
       const row = target(hand).row;
@@ -1072,7 +1072,8 @@ describe("writes by source key over HTTP (04-write-and-read «按来源键写入
       const hit = await post([byKey("k-2", 21)]);
       expect([op(hit)["outcome"], target(hit).row]).toEqual(["updated", row]);
 
-      // k-1 is held by the row revoked above: adding it to another row would transfer it.
+      // k-1 is held by the row revoked above, created with it: added to another row, transferred;
+      // a sync of k-1 hits that row now.
       const other = await post([{ intent: "insert", table: "synced.rides", set: { fare: 30 } }]);
       const transfer = await post([
         {
@@ -1085,9 +1086,10 @@ describe("writes by source key over HTTP (04-write-and-read «按来源键写入
       ]);
       expect([
         transfer.status,
-        transfer.body.error?.["code"],
-        transfer.body.error?.["param"],
-      ]).toEqual([501, "not_in_this_version", "ops/0/external_key"]);
+        (target(transfer) as Record<string, unknown>)["external_key"],
+      ]).toEqual([200, { origin: "app", external_id: "k-1" }]);
+      const moved = await post([byKey("k-1", 31)]);
+      expect([op(moved)["outcome"], target(moved).row]).toEqual(["updated", target(other).row]);
 
       // One op by key unchanged, one ordinary: sent twice with one key, the second a replay.
       const ops = [

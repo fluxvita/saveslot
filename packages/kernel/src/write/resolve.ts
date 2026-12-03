@@ -33,7 +33,14 @@ import type {
 import { ApplyError, confirmationHash, entryChecksums, internalDetailOf } from "../apply/index.ts";
 import { lastRead, type ReadId } from "../audit/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
-import { JudgeError, type JudgeInput, judgeOp, reaches, type Unit } from "../judge/index.ts";
+import {
+  EVERYTHING,
+  JudgeError,
+  type JudgeInput,
+  judgeOp,
+  reaches,
+  type Unit,
+} from "../judge/index.ts";
 import {
   type ActorAsOf as Actor,
   actorsAsOf,
@@ -60,6 +67,7 @@ import { WriteError } from "./errors.ts";
 import { settleFlagged } from "./flagged.ts";
 import {
   judgeFailure,
+  keyTransferred,
   liveCandidates,
   loadRow,
   type RowWork,
@@ -72,6 +80,7 @@ import {
   settleItems,
   type TrackedItem,
   type WriteInput,
+  yieldedTo,
 } from "./pipeline.ts";
 import { tableShape, todayIn, writable } from "./plan.ts";
 import {
@@ -790,6 +799,17 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     throw new WriteError("internal", "an awaiting undo with nothing to revert is still open", {
       reason: "inconsistent",
     });
+  }
+  // A row that gave its key up exists again by no decision (04-write-and-read
+  // «给没有来源键的行补键»): confirming an undo that restores it, taking a candidate that would.
+  if (
+    judged !== undefined &&
+    table.time.type !== "state" &&
+    work.state.revoked(EVERYTHING) &&
+    !judged.state.revoked(EVERYTHING)
+  ) {
+    const holder = await yieldedTo(tx, table.id, item.row as string);
+    if (holder !== undefined) throw keyTransferred(undefined, holder);
   }
   if (judged !== undefined) work.state = judged.state;
   // The intent the triggered write carries on (09 §6.1 «意图»): the taken candidate's write, the

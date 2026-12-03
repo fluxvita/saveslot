@@ -435,6 +435,18 @@ export type Change =
       readonly key_values: string;
       readonly holder_row: string;
     }
+  /**
+   * The key index: a key transferred (04-write-and-read «持有者怎么定»; 09 §5.7 `key_from`): the
+   * entry the revoked row `yielded_row` holds now names `holder_row`, and the revoked row has
+   * yielded it.
+   */
+  | {
+      readonly kind: "external_key_transfer";
+      readonly table_id: string;
+      readonly key_values: string;
+      readonly holder_row: string;
+      readonly yielded_row: string;
+    }
   /** The key index: a table's entries cleared (a switch dropping or changing its key). */
   | { readonly kind: "external_keys_clear"; readonly table_id: string }
   /**
