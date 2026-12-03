@@ -432,7 +432,7 @@ My own things (numbers, plans, habits, progress, what happened before) are recor
 - 只撤销我逐条点名、并确认过清单的记录。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。
 ```
 
-文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。四件事要问用户：建新 slot 或改它的表和字段前先展示草稿、回执里有待确认项、涉及删除、撤销记录（只撤销用户逐条点名、确认过清单的）。它们与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些，例外是 `saveslot_schema_draft` 与 `saveslot_delete` 各保留一句（05 第 4.3 节「`instructions` 与工具描述的分工」的两处例外）；不交出 `instructions` 的宿主只能从这里拿到其余几类。
+文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。四件事要问用户：建新 slot 或对表和字段做当场生效的改动前先展示草稿、回执里有待确认项（改名这类改动先提交、在这里问）、涉及删除、撤销记录（只撤销用户逐条点名、确认过清单的）。它们与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些，例外是 `saveslot_schema_draft` 与 `saveslot_delete` 各保留一句（05 第 4.3 节「`instructions` 与工具描述的分工」的两处例外）；不交出 `instructions` 的宿主只能从这里拿到其余几类。
 
 **接入收尾：连上并读回一次后，由 Agent 自己存好。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
 
