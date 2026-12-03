@@ -494,7 +494,7 @@ Four modes, with parameters distinguished by mode (for how MCP's `inputSchema` w
 
 ### `deletion_preview`
 
-Not provided in 0.2.0 yet: `deletion_preview` (including the `dc_` handle) reports `not_in_this_version`; this section is design ([`07-scope-v1.md`](07-scope-v1.md) section 7).
+Not provided in 0.2.0 yet: `deletion_preview` (including the `dc_` handle) reports `not_in_this_version`; provided from 0.4.0 on, the cases this version refuses as a whole being in [`07-scope-v1.md`](07-scope-v1.md) section 7.
 
 **It deletes nothing.** Two ways of calling: give `{kind, sources}` to produce a preview; or give only `{confirm}` to produce the preview again for the target bound to an existing `dc_` (what is returned is still the same `dc_`, and its validity period is unchanged).
 
@@ -510,7 +510,7 @@ Not provided in 0.2.0 yet: `deletion_preview` (including the `dc_` handle) repor
 - **Only `rows[]` is paged**; the other lists each have at most 50 entries, with the total given in addition. `totals` is always the full amount; `dc_` is bound to the whole preview and does not change with paging.
 - **The deletion ID is pre-allocated at preview time** and bound in `dc_`. Recognizing that "this `dc_` has already been executed" relies on looking up the deletion table by this deletion ID, not on a content hash.
 - **When a preview expires**: after the preview, a write, a resolution or a deletion changed any of the rows / entities, items or source data the preview lists ("What the preview and the receipt must state" in the data model).
-- The order of judgement when producing the preview again by `{confirm}`: this `dc_` has already been executed → `handle_expired` (`executed`, with the deletion ID); the signature has expired or the restore count does not match → `handle_expired`; a write later than the preview within the scope of impact → `preview_outdated` (with the new preview).
+- The order of judgement when producing the preview again by `{confirm}`: this `dc_` has already been executed → `handle_expired` (`executed`, with the deletion ID); the signature has expired or the restore count does not match → `handle_expired`; a write later than the preview within the scope of impact → `preview_outdated` (with the new preview and a new `dc_`).
 
 ### `pending`
 
@@ -606,7 +606,7 @@ Not provided in 0.2.0 yet: migrations that require rebuilding the physical table
 
 ### `delete`
 
-Not provided in 0.2.0 yet: `delete` and canceling a deletion (`resolve` with `deletion` · `cancel`) report `not_in_this_version`; this section is the design ([`07-scope-v1.md`](07-scope-v1.md), section 7).
+Not provided in 0.2.0 yet: `delete` and canceling a deletion (`resolve` with `deletion` · `cancel`) report `not_in_this_version`. `delete` is provided from 0.4.0 on, the cases this version refuses as a whole being in [`07-scope-v1.md`](07-scope-v1.md) section 7; canceling a deletion is not provided yet, and what this section says of it is the design.
 
 - The only parameter is `confirm` (the `dc_` returned by `deletion_preview`). It only executes and does not preview.
 - **Order of judgement**: this `dc_` has already been executed → returns the original result, `replayed: true`; the signature has expired or the restore count does not match → `handle_expired`; there is a write within the affected scope later than the preview → `preview_outdated` (with the new preview and a new `dc_`).
@@ -719,7 +719,7 @@ For the shape of the error object, the fields each error code carries, and which
 
 - **Default values of scope**:
   - When `connections.issue` (including `saveslot setup` and `saveslot connect` on the local machine) is given no scope, the default is `saveslot.read saveslot.write saveslot.schema`: it can read and write and can create slots, but cannot delete.
-  - When an OAuth authorization request requests no scope, all four scopes are offered (`saveslot.read saveslot.write saveslot.schema saveslot.delete`), all preselected on the authorization page, and the user unticks what they will not give; `saveslot.delete` takes effect only once deletion is available ([`05-surfaces.md`](05-surfaces.md) section 15).
+  - When an OAuth authorization request requests no scope, all four scopes are offered (`saveslot.read saveslot.write saveslot.schema saveslot.delete`), all preselected on the authorization page, and the user unticks what they will not give; an app holding `saveslot.delete` confirms a deletion without the user being asked again ([`05-surfaces.md`](05-surfaces.md) section 15).
   - On `connections.issue`, `saveslot.delete` is always added explicitly.
 
 - **Every connection must have `saveslot.read`**: a write has to read first (`ver`, `sv`, the item detail), and a connection without read permission cannot get through any flow. Issuing without `saveslot.read` reports `invalid_argument` (`missing_read_scope`). A read-only connection is one that has only `saveslot.read`.

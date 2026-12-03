@@ -24,6 +24,7 @@ import {
   type ReadTx,
   readTail,
   reconcileLog,
+  repreviewDeletion,
   resolve as resolve$,
   schemaDraft,
   write,
@@ -248,7 +249,393 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe("a preview given again by its handle: the same, or why not (04-contract «deletion_preview»)", () => {
+  const thrownBy = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as { code: string; detail: Record<string, unknown> };
+    }
+    return undefined;
+  };
+
+  it(
+    "a preview names its slot by name, as the contract's results do",
+    async () => {
+      await lunch();
+      const out = await previewDeletion(s.store, { sources: [await sourceId("no, lunch was 35")] });
+      expect(out.preview.slot).toBe("home");
+    },
+    T,
+  );
+
+  it(
+    "nothing changed since: the same preview and the same binding",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const again = await repreviewDeletion(s.store, { binding: first.binding });
+      expect(again.binding).toEqual(first.binding);
+      expect(again.preview).toEqual(first.preview);
+    },
+    T,
+  );
+
+  it(
+    "already confirmed: handle_expired (executed), with the deletion",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      await confirm(first.binding);
+      const e = await thrownBy(repreviewDeletion(s.store, { binding: first.binding }));
+      expect([e?.code, e?.detail["reason"], e?.detail["deletion"]]).toEqual([
+        "handle_expired",
+        "executed",
+        first.binding.deletion,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "restored since the preview: handle_expired (restored)",
+    async () => {
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 } }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "restored"]);
+    },
+    T,
+  );
+
+  it(
+    "restored and past its expiry: handle_expired (expired), the order the contract gives",
+    async () => {
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 }, expired: true }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+    },
+    T,
+  );
+
+  it(
+    "past its expiry: handle_expired (expired)",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: first.binding, expired: true }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+    },
+    T,
+  );
+
+  it(
+    "a row it lists written since: preview_outdated, with the new preview",
+    async () => {
+      const { row, second } = await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: second.ops[0].ver,
+            set: { amount: "36" },
+          },
+        ],
+        "36 in fact",
+      );
+      const e = await thrownBy(repreviewDeletion(s.store, { binding: first.binding }));
+      expect(e?.code).toBe("preview_outdated");
+      expect((e?.detail["binding"] as Any)?.hash).not.toBe(first.binding.hash);
+      expect(e?.detail["preview"]).toBeDefined();
+    },
+    T,
+  );
+});
+
+describe("a preview's sources: not visible, not there or pending deletion: not_found, each with its state", () => {
+  const thrownBy = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as { code: string; detail: Record<string, unknown> };
+    }
+    return undefined;
+  };
+  const UNKNOWN = `s_${"0".repeat(26)}`;
+
+  it(
+    "an ID no source has: unknown",
+    async () => {
+      await lunch();
+      const e = await thrownBy(previewDeletion(s.store, { sources: [UNKNOWN] }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id: UNKNOWN, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a source in a slot the caller does not see: the same as one that is not there",
+    async () => {
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const scoped = {
+        kind: "scoped" as const,
+        slots: [{ slot: `sl_${"9".repeat(16)}` as never }],
+      };
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }, { visibility: scoped }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a caller that sees only some tables of the slot: the same as one that is not there",
+    async () => {
+      // The lunches table alone of the slot: the slot is not seen whole, and a deletion's targets
+      // are wherever its sources reach in it.
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const { slot, table } = await s.store.read(async (tx) => {
+        const r = await tx.query<{ slot_id: string; body: string }>(
+          `SELECT v.slot_id, c.body FROM schema_versions v
+           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           WHERE v.state = 'current'`,
+        );
+        const x = r.rows[0] as { slot_id: string; body: string };
+        const t = (JSON.parse(x.body) as { tables: { id: string; name: string }[] }).tables.find(
+          (y) => y.name === "lunches",
+        );
+        return { slot: x.slot_id, table: t?.id as string };
+      });
+      const some = {
+        kind: "scoped" as const,
+        slots: [{ slot: slot as never, tables: [{ table: table as never }] }],
+      };
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }, { visibility: some }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a source a confirmed deletion still holds: pending_deletion, with the deletion",
+    async () => {
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const { binding } = await previewDeletion(s.store, { sources: [id] });
+      const receipt = await confirm(binding);
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "pending_deletion", deletion: receipt.deletion.id }],
+      ]);
+    },
+    T,
+  );
+});
+
+describe("a slot with a derived table", () => {
+  it(
+    "a deletion on a table no derived table reads is previewed (the derived table has no time to read)",
+    async () => {
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "sums",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            { ...LUNCH, name: "spends" },
+            { ...LUNCH, name: "asides" },
+            {
+              name: "spent",
+              kind: "derived",
+              description: "what was spent",
+              rule: {
+                sql: "SELECT amount AS a, count(*) AS n FROM spends GROUP BY 1",
+                time_dependency: "none",
+              },
+              fields: [
+                { name: "a", description: "the amount" },
+                { name: "n", description: "how many" },
+              ],
+            },
+          ],
+        },
+      });
+      await w([{ intent: "insert", table: "sums.asides", set: { amount: "7" } }], "an aside of 7");
+      const { preview } = await previewDeletion(s.store, {
+        sources: [await sourceId("an aside of 7")],
+      });
+      expect(preview).toMatchObject({ slot: "sums", totals: { sources: 1, rows: 1 } });
+    },
+    T,
+  );
+});
+
 describe("a deletion previewed and confirmed", () => {
+  it(
+    "what it does not delete, the receipt's own fields, and the receipt's rows cut at 200",
+    async () => {
+      // A file the user sent, and 201 lunches read from it.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          {
+            kind: "file_ref",
+            name: "receipts.pdf",
+            mime: "application/pdf",
+            size: 10,
+            sha256: "A".repeat(64),
+          },
+        ],
+        ops: Array.from({ length: 201 }, (_, i) => ({
+          intent: "insert",
+          table: "lunches",
+          set: { amount: String(i) },
+        })),
+      });
+      const file = await s.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ source_id: string }>(
+              "SELECT source_id FROM sources WHERE kind = 'file_ref'",
+            )
+          ).rows[0]?.source_id as string,
+      );
+      const notDeleted = [
+        { kind: "external_file", sources: [file] },
+        { kind: "schema_text" },
+        { kind: "retained_metadata" },
+        { kind: "connection_names" },
+        { kind: "operation_labels" },
+      ];
+      const { preview, binding } = await previewDeletion(s.store, { sources: [file] });
+      expect([preview.total, preview.rows.length]).toEqual([201, 201]);
+      expect(preview.not_deleted).toEqual(notDeleted);
+      const receipt = await confirm(binding);
+      expect(receipt).toMatchObject({
+        rows_total: 201,
+        derived: [],
+        derived_total: 0,
+        retained_metadata: ["event_headers", "row_existence", "actors_and_intents"],
+        not_deleted: notDeleted,
+      });
+      expect(receipt.rows).toHaveLength(200);
+      expect("total" in receipt).toBe(false);
+      // Replayed: the same, rebuilt from the event.
+      const again = await confirm(binding);
+      expect(again).toMatchObject({
+        replayed: true,
+        rows_total: 201,
+        derived: [],
+        derived_total: 0,
+        retained_metadata: receipt.retained_metadata,
+        not_deleted: notDeleted,
+      });
+      expect(again.rows).toHaveLength(200);
+    },
+    T,
+  );
+
+  it(
+    "a preview of words alone: the kinds no deletion removes, no external file",
+    async () => {
+      await lunch();
+      const { preview } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      expect(preview.not_deleted).toEqual([
+        { kind: "schema_text" },
+        { kind: "retained_metadata" },
+        { kind: "connection_names" },
+        { kind: "operation_labels" },
+      ]);
+      expect(preview.total).toBe(preview.rows.length);
+    },
+    T,
+  );
+
+  it(
+    "its task and explicit idempotency key are recorded on its event; the key used for another request is refused",
+    async () => {
+      const head = (seq: number) =>
+        s.store.read(async (tx) => {
+          const r = await tx.query<{ path: string; body: string }>(
+            "SELECT path, body FROM content WHERE seq = $1 AND path IN ('task', 'idempotency', 'request_key')",
+            [seq],
+          );
+          return Object.fromEntries(r.rows.map((x) => [x.path, JSON.parse(x.body)]));
+        });
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      const by = (b: DeletionBinding, handle: string) =>
+        confirmDeletion(
+          s.store,
+          anchor,
+          { ...ctx(), task: "forget-lunch" },
+          {
+            binding: b,
+            handle,
+            idempotencyKey: "forget-1",
+          },
+        );
+      const receipt = await by(binding, "dc_one");
+      const blocks = await head(receipt.seq);
+      expect(blocks["task"]).toBe("forget-lunch");
+      expect(Object.keys(blocks).sort()).toEqual(["idempotency", "task"]);
+      // The same request again: replayed.
+      expect(await by(binding, "dc_one")).toMatchObject({ seq: receipt.seq, replayed: true });
+      // The key for another request: refused, nothing appended.
+      const other = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const at = await tail();
+      expect((await thrown(() => by(other.binding, "dc_two")))?.detail).toMatchObject({
+        reason: "idempotency_key_reuse",
+        param: "idempotency_key",
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
   it(
     "a row listed whose cells the deletion leaves as they were: the receipt gives its ver as it is, and a write with it goes on",
     async () => {
@@ -496,8 +883,9 @@ describe("at confirmation: replayed, then handle_expired, then preview_outdated"
       const e = await thrown(() => confirm(first.binding));
       expect(e?.code).toBe("preview_outdated");
       expect(e?.detail?.preview_refused).toMatchObject({
-        code: "invalid_argument",
-        reason: "pending_deletion_source",
+        code: "not_found",
+        reason: "source",
+        sources: [{ id, state: "pending_deletion" }],
       });
     },
     T,
@@ -1733,9 +2121,10 @@ describe("the shapes this version refuses, before anything is appended", () => {
       const id = await sourceId("no, lunch was 35");
       await confirm((await previewDeletion(s.store, { sources: [id] })).binding);
       const e3 = await thrown(() => previewDeletion(s.store, { sources: [id] }));
-      expect([e3?.code, e3?.detail?.reason]).toEqual([
-        "invalid_argument",
-        "pending_deletion_source",
+      expect([e3?.code, e3?.detail?.reason, e3?.detail?.sources?.[0]?.state]).toEqual([
+        "not_found",
+        "source",
+        "pending_deletion",
       ]);
     },
     T,

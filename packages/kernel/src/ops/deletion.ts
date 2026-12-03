@@ -30,10 +30,12 @@
 // Not reachable from any surface yet: the external entry waits until every read hides what a
 // pending deletion lists.
 
+import { createHash } from "node:crypto";
 import type { CompiledBaseTable, JsonValue, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { encodeDeletion } from "../delete/index.ts";
 import type { NewEvent } from "../log/build.ts";
+import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, readEvents } from "../log/log.ts";
 import {
   actorsNow,
@@ -42,6 +44,8 @@ import {
   impactOut,
   type Naming,
 } from "../pending/index.ts";
+import type { Visibility } from "../read/slots.ts";
+import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
@@ -50,7 +54,7 @@ import { valueOut } from "../time/zone.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
 import { intervalOut } from "../write/receipt.ts";
-import { type RequestKey, requestKeyOf } from "../write/request-key.ts";
+import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
 import type { ItemEventsOut } from "./deletion-items.ts";
 import { type DeletionPlan, type PreviewRow, planDeletion, previewRows } from "./deletion-plan.ts";
@@ -60,6 +64,23 @@ import { randomCrockford } from "./ids.ts";
 export const GRACE_MS = 24 * 60 * 60 * 1000;
 
 /** What a confirmation handle binds (02-architecture §5), besides the tenant and principal. */
+/** What a confirmation handle that is not one of the service's is answered with (`malformed`). */
+export const CONFIRM_NOT_GIVEN = "the confirmation is not one this service gave";
+
+/**
+ * A handle whose targets the caller does not all see: answered as one the service never gave,
+ * byte for byte, so that it tells nothing of what it binds (04-contract §12, «deletion_preview»).
+ * Every target is in the binding's slot, and a preview needs that slot seen whole.
+ */
+function seenOrNotGiven(visibility: Visibility, binding: DeletionBinding): void {
+  if (!seesWhole(visibility, binding.slot)) {
+    throw new WriteError("invalid_argument", CONFIRM_NOT_GIVEN, {
+      reason: "malformed",
+      param: "confirm",
+    });
+  }
+}
+
 export interface DeletionBinding {
   /** The deletion's ID, allocated at the preview: a confirmed handle is known by it. */
   readonly deletion: string;
@@ -115,17 +136,65 @@ export interface SupersededItem {
 const LIST_LIMIT = 50;
 
 /** The preview (04-contract-types §4.7 `DeletionPreviewResult`): the lists this version works out; the handle is the service's. */
+/**
+ * What a deletion does not delete (04-contract «deletion_preview» `not_deleted`; 03-deletion
+ * «预览与回执要写明的内容»): the kinds no deletion ever removes, each time, and the external files
+ * the deleted sources refer to, when they do.
+ */
+export interface NotDeleted {
+  readonly kind:
+    | "external_file"
+    | "schema_text"
+    | "retained_metadata"
+    | "connection_names"
+    | "operation_labels";
+  readonly sources?: readonly string[];
+}
+
+/** The kinds of what no deletion removes, listed in every preview and receipt. */
+const NEVER_DELETED = [
+  "schema_text",
+  "retained_metadata",
+  "connection_names",
+  "operation_labels",
+] as const;
+
+/** What the deletion of sources `ids` (external IDs) does not delete. */
+async function notDeletedOf(tx: ReadTx, ids: readonly string[]): Promise<NotDeleted[]> {
+  const r = await tx.query<{ source_id: string }>(
+    "SELECT source_id FROM sources WHERE source_id = ANY($1) AND kind = 'file_ref' ORDER BY source_id",
+    [[...ids]] as never,
+  );
+  const files = r.rows.map((x) => x.source_id);
+  return [
+    ...(files.length > 0 ? [{ kind: "external_file" as const, sources: files }] : []),
+    ...NEVER_DELETED.map((kind) => ({ kind })),
+  ];
+}
+
+/** The longest `rows` of a receipt (04-contract-types `DeleteResult`); `rows_total` is all. */
+const RECEIPT_ROWS = 200;
+
+/**
+ * The metadata a deletion keeps (03-deletion «删除后保留的元数据»): the event headers, which row and
+ * whether it existed, who did what with which intent.
+ */
+const RETAINED_METADATA = ["event_headers", "row_existence", "actors_and_intents"] as const;
+
 export interface DeletionPreview {
   readonly slot: string;
   readonly kind: "privacy";
   readonly totals: { readonly sources: number; readonly rows: number; readonly derived: number };
   readonly rows: readonly PreviewRow[];
+  /** The number of `rows` (`PageResult.total`): all of them, as this version does not page. */
+  readonly total: number;
   readonly now_effective: readonly NowEffective[];
   readonly now_effective_total: number;
   readonly now_awaiting: readonly NowAwaiting[];
   readonly now_awaiting_total: number;
   readonly superseded: readonly SupersededItem[];
   readonly superseded_total: number;
+  readonly not_deleted: readonly NotDeleted[];
 }
 
 export interface PreviewOutcome {
@@ -134,7 +203,8 @@ export interface PreviewOutcome {
 }
 
 /** The receipt (04-contract-types §5.4 `DeleteResult`): the lists this version works out. */
-export interface DeletionReceipt extends Omit<DeletionPreview, "slot" | "rows" | "now_awaiting"> {
+export interface DeletionReceipt
+  extends Omit<DeletionPreview, "slot" | "rows" | "total" | "now_awaiting"> {
   readonly now_awaiting: readonly NowAwaitingOpened[];
   readonly deletion: {
     readonly id: string;
@@ -149,6 +219,13 @@ export interface DeletionReceipt extends Omit<DeletionPreview, "slot" | "rows" |
   readonly seq: Seq;
   readonly rows: readonly (PreviewRow & { readonly ver?: string })[];
   readonly rows_total: number;
+  /**
+   * The derived values the deletion changes: none, as a deletion reaching a table a derived table
+   * reads is refused in this version (`derived`).
+   */
+  readonly derived: readonly never[];
+  readonly derived_total: 0;
+  readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
   /** A replayed receipt rebuilt from the event: the rows' details are not (04-contract-types §5.4). */
   readonly omitted?: readonly ("rows" | "lists")[];
@@ -185,7 +262,12 @@ interface Writers {
   readonly who: ReadonlyMap<string, unknown>;
 }
 
-function previewOf(plan: DeletionPlan, writers: Writers, items = plan.items): DeletionPreview {
+function previewOf(
+  plan: DeletionPlan,
+  writers: Writers,
+  notDeleted: readonly NotDeleted[],
+  items = plan.items,
+): DeletionPreview {
   const rows = previewRows(plan);
   const nowEffective: NowEffective[] = [];
   const nowAwaiting: (NowAwaiting & { readonly opened: string })[] = [];
@@ -269,18 +351,35 @@ function previewOf(plan: DeletionPlan, writers: Writers, items = plan.items): De
     kind: "privacy",
     totals: { sources: plan.sources.length, rows: rows.length, derived: 0 },
     rows,
+    total: rows.length,
     now_effective: byFirst(nowEffective),
     now_effective_total: nowEffective.length,
     now_awaiting: byFirst(nowAwaiting).map(({ opened: _, ...x }) => x),
     now_awaiting_total: nowAwaiting.length,
     superseded: superseded.slice(0, LIST_LIMIT),
     superseded_total: superseded.length,
+    not_deleted: notDeleted,
   };
 }
 
 async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome> {
+  // The result names the slot as every result does (04-contract-types `DeletionPreviewResult`);
+  // the binding keeps its ID.
+  const name = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name;
+  if (name === undefined) {
+    throw new WriteError("internal", "the deletion's slot has no current schema", {
+      reason: "inconsistent",
+    });
+  }
   return {
-    preview: previewOf(plan, await writersOf(tx, impactOps(plan.items))),
+    preview: {
+      ...previewOf(
+        plan,
+        await writersOf(tx, impactOps(plan.items)),
+        await notDeletedOf(tx, plan.sourceIds),
+      ),
+      slot: name,
+    },
     binding: {
       deletion: `pi_${randomCrockford(16)}`,
       slot: plan.slot,
@@ -296,10 +395,75 @@ async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome
 export async function previewDeletion(
   store: TenantStore,
   params: { readonly sources: readonly string[] },
+  o: { readonly visibility?: Visibility } = {},
 ): Promise<PreviewOutcome> {
   return store.read(async (tx) =>
-    outcomeOf(tx, await planDeletion(tx, { sourceIds: params.sources })),
+    outcomeOf(
+      tx,
+      await planDeletion(tx, {
+        sourceIds: params.sources,
+        ...(o.visibility !== undefined ? { visibility: o.visibility } : {}),
+      }),
+    ),
   );
+}
+
+/**
+ * A preview given again by its handle's binding (04-contract «deletion_preview», `{confirm}`): in
+ * the order the contract gives, a handle already confirmed is `handle_expired` (`executed`, with
+ * the deletion ID); one past its expiry or of another restore count is `handle_expired`; one whose
+ * impact changed since is `preview_outdated`, with the preview worked out now. Otherwise the same
+ * preview and the same binding: the handle stays the one given, its expiry as it was.
+ */
+export async function repreviewDeletion(
+  store: TenantStore,
+  input: {
+    readonly binding: DeletionBinding;
+    readonly expired?: boolean;
+    readonly visibility?: Visibility;
+  },
+): Promise<PreviewOutcome> {
+  return store.read(async (tx) => {
+    seenOrNotGiven(input.visibility ?? { kind: "all" }, input.binding);
+    if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
+      throw new WriteError("handle_expired", "this deletion was confirmed already", {
+        reason: "executed",
+        deletion: input.binding.deletion,
+      });
+    }
+    if (input.expired === true) {
+      throw new WriteError("handle_expired", "the confirmation has expired; preview again", {
+        reason: "expired",
+      });
+    }
+    if (input.binding.restoreCount !== (await restoreCount(tx))) {
+      throw new WriteError("handle_expired", "the tenant was restored since the preview", {
+        reason: "restored",
+      });
+    }
+    let plan: DeletionPlan;
+    try {
+      plan = await planDeletion(tx, {
+        sourceIds: input.binding.sources,
+        ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
+      });
+    } catch (e) {
+      if (!(e instanceof WriteError)) throw e;
+      throw new WriteError("preview_outdated", "what the preview lists has changed", {
+        preview_refused: { code: e.code, ...(e.detail as Record<string, unknown>) },
+      } as never);
+    }
+    const now = await outcomeOf(tx, plan);
+    if (plan.hash !== input.binding.hash || plan.slot !== input.binding.slot) {
+      throw new WriteError("preview_outdated", "what the preview lists has changed", {
+        preview: now.preview as unknown as JsonValue,
+        binding: now.binding as unknown as JsonValue,
+      } as never);
+    }
+    // The same impact: the preview as it is now, under the handle's own binding (its deletion ID,
+    // seq and restore count), so that the handle given back is the one the caller holds.
+    return { preview: now.preview, binding: input.binding };
+  });
 }
 
 const verOf = (seq: Seq, rc: number) => `v${seq}.${rc}`;
@@ -314,7 +478,7 @@ function receiptOf(
   /** The items opened, in the order of `now_awaiting` (the item events'). */
   opened: readonly string[] = [],
 ): DeletionReceipt {
-  const { slot: _slot, rows, now_awaiting, ...rest } = preview;
+  const { slot: _slot, rows, total: _total, now_awaiting, ...rest } = preview;
   return {
     deletion: {
       id: d.id,
@@ -330,12 +494,15 @@ function receiptOf(
       item: { id: opened[i] as string, item_ver: itemVerOf(opened[i] as string, d.seq, d.rc) },
       impact: x.impact,
     })),
-    rows: rows.map((r) => {
+    rows: rows.slice(0, RECEIPT_ROWS).map((r) => {
       const id = r.target.row ?? r.target.entity ?? "";
       const v = vers.get(id);
       return v !== undefined ? { ...r, ver: verOf(v as Seq, d.rc) } : r;
     }),
     rows_total: rows.length,
+    derived: [],
+    derived_total: 0,
+    retained_metadata: RETAINED_METADATA,
     ...(replayed ? { replayed: true as const } : {}),
   };
 }
@@ -583,16 +750,27 @@ export async function confirmDeletion(
     readonly handle: string;
     /** The handle verified but past its expiry: refused after a replay is answered. */
     readonly expired?: boolean;
+    /** The caller's explicit idempotency key (04-contract «幂等»). */
+    readonly idempotencyKey?: string;
   },
 ): Promise<DeletionReceipt> {
+  const content = JSON.stringify({ confirm: input.handle });
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, {
-    content: JSON.stringify({ confirm: input.handle }),
+    content,
+    ...(input.idempotencyKey !== undefined
+      ? {
+          idempotencyKey: input.idempotencyKey,
+          fingerprint: createHash("sha256").update(content, "utf8").digest("hex"),
+        }
+      : {}),
   });
-  const { receipt, registered } = await store.write(
+  const { receipt, registered, effect } = await store.write(
     async (
       tx,
     ): Promise<{
       receipt: DeletionReceipt;
+      /** What the call did to the log (log/effect.ts): appended, or a replay of the confirmation. */
+      effect: CallEffect;
       registered?: {
         id: string;
         seq: Seq;
@@ -601,6 +779,13 @@ export async function confirmDeletion(
         sources: readonly Seq[];
       };
     }> => {
+      seenOrNotGiven(ctx.visibility, input.binding);
+      // An explicit idempotency key used for another request is refused. A hit of this request is
+      // this handle's confirmation, answered by its deletion ID below as any resend is.
+      await findRequest(tx, key, ctx.now, {
+        requestKey: ctx.idempotency_window,
+        idempotencyKey: ctx.idempotency_key_window,
+      });
       const rc = await restoreCount(tx);
       // 1. This handle confirmed already: its receipt again, rebuilt from the event (the rows'
       // details are not: `omitted`).
@@ -621,7 +806,7 @@ export async function confirmDeletion(
         );
         const lists = await replayedItems(tx, input.binding.slot, was.seq, rc);
         const preview: DeletionPreview = {
-          ...replayedPreview(input.binding),
+          ...replayedPreview(input.binding, await notDeletedOf(tx, input.binding.sources)),
           totals: { sources: was.sources, rows: rows.length, derived: 0 },
           rows,
           superseded: lists.superseded.slice(0, LIST_LIMIT),
@@ -635,6 +820,7 @@ export async function confirmDeletion(
             now_effective_total: lists.now_effective_total,
             omitted: lists.now_effective_known ? ["rows"] : ["rows", "lists"],
           },
+          effect: { effect: "replayed", seq: was.seq, restores: rc },
         };
       }
       // 2. Expired, or restored since the preview.
@@ -655,7 +841,10 @@ export async function confirmDeletion(
         new WriteError("preview_outdated", "what the preview lists has changed", detail as never);
       let plan: DeletionPlan;
       try {
-        plan = await planDeletion(tx, { sourceIds: input.binding.sources });
+        plan = await planDeletion(tx, {
+          sourceIds: input.binding.sources,
+          visibility: ctx.visibility,
+        });
       } catch (e) {
         if (!(e instanceof WriteError)) throw e;
         throw outdated({
@@ -700,13 +889,19 @@ export async function confirmDeletion(
       );
       return {
         receipt: receiptOf(
-          previewOf(plan, await writersOf(tx, impactOps(items)), items),
+          previewOf(
+            plan,
+            await writersOf(tx, impactOps(items)),
+            await notDeletedOf(tx, input.binding.sources),
+            items,
+          ),
           { id, seq, dueAt, rc },
           vers,
           false,
           items.flatMap((out) => out.opened.map((o) => o.id)),
         ),
         registered: { id, seq, dueAt, positions: plan.positions, sources: plan.sources },
+        effect: { effect: "appended", seq, restores: rc },
       };
     },
   );
@@ -727,7 +922,7 @@ export async function confirmDeletion(
       // Normal opening's reconciliation moves intent to pending (the log has the event).
     }
   }
-  return receipt;
+  return noteEffect(receipt, effect);
 }
 
 /**
@@ -799,17 +994,19 @@ export async function appendDeletion(
  * What a replayed request's receipt lists besides the deletion: the sources are pending deletion
  * now, so the plan is not worked out again; the receipt names the deletion and its event.
  */
-function replayedPreview(b: DeletionBinding): DeletionPreview {
+function replayedPreview(b: DeletionBinding, notDeleted: readonly NotDeleted[]): DeletionPreview {
   return {
     slot: b.slot,
     kind: "privacy",
     totals: { sources: b.sources.length, rows: 0, derived: 0 },
     rows: [],
+    total: 0,
     now_effective: [],
     now_effective_total: 0,
     now_awaiting: [],
     now_awaiting_total: 0,
     superseded: [],
     superseded_total: 0,
+    not_deleted: notDeleted,
   };
 }

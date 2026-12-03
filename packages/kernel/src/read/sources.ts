@@ -221,7 +221,7 @@ function pendingKnown(
  * The pending deletion of each of these sources pending deletion: the one listing its blocks, the
  * one confirmed first when several do; its ID and when it falls due.
  */
-async function pendingDeletions(
+export async function pendingDeletions(
   tx: ReadTx,
   seqs: readonly number[],
 ): Promise<Map<number, { item: string; expiresAt: string }>> {
@@ -264,7 +264,7 @@ async function corrections(tx: ReadTx, seqs: readonly number[]): Promise<Set<num
 }
 
 /** Whether `visibility` gives the caller every table of `slot`. */
-function seesWhole(visibility: Visibility, slot: string): boolean {
+export function seesWhole(visibility: Visibility, slot: string): boolean {
   if (visibility.kind === "all") return true;
   return visibility.slots.some((x) => x.slot === slot && x.tables === undefined);
 }

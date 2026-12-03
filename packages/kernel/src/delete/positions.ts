@@ -309,7 +309,10 @@ async function tablesOf(
   for (const x of r.rows) {
     const byTable = new Map<string, { type: string; field?: string }>();
     for (const t of (JSON.parse(x.body) as { tables: Obj[] }).tables) {
-      const time = t["time"] as Obj;
+      // A derived table has no time of its own; no deletion position is on one (a deletion
+      // reaching a table a derived table reads is refused, `derived`).
+      const time = t["time"] as Obj | undefined;
+      if (time === undefined) continue;
       byTable.set(t["id"] as string, {
         type: time["type"] as string,
         ...(typeof time["field"] === "string" ? { field: time["field"] } : {}),

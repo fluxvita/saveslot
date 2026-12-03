@@ -7,6 +7,9 @@ import {
   type CallEffect,
   type ConnectionRecord,
   catalog,
+  confirmDeletion,
+  type DeletionBinding,
+  type DeletionPreview,
   effectOf,
   exportLog,
   type Fit,
@@ -16,15 +19,18 @@ import {
   logVerify,
   NothingKept,
   type NoticeRefs,
+  type OpsContext,
   pending,
   pendingItemsNotices,
   pendingItemType,
   policyGet,
   policySet,
+  previewDeletion,
   query,
   readsList,
   removeSlot,
   renameConnection,
+  repreviewDeletion,
   resolve,
   schemaDraft,
   schemaUpdatedNotices,
@@ -208,6 +214,32 @@ const keysOnly = (p: Obj, keys: readonly string[]) => {
   }
 };
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/**
+ * `task` or `idempotency_key` where the service reads the parameters itself (04-contract «task»
+ * and «幂等»): non-empty, well-formed, at most 256 code points, no control characters, as the
+ * kernel's request normalizing has them; otherwise `invalid_argument` (`malformed`).
+ */
+const label = (p: Obj, k: "task" | "idempotency_key"): string | undefined => {
+  const v = p[k];
+  if (v === undefined) return undefined;
+  if (
+    typeof v !== "string" ||
+    v === "" ||
+    !v.isWellFormed() ||
+    [...v].length > 256 ||
+    CONTROL.test(v)
+  ) {
+    throw new ContractError("invalid_argument", `${k}: not a well-formed label`, {
+      reason: "malformed",
+      param: k,
+    });
+  }
+  return v;
+};
+
 /** A required, non-empty string parameter. */
 const text = (p: Obj, k: string) => {
   const v = p[k];
@@ -280,7 +312,108 @@ export const APPENDING_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "connections.revoke",
   "slots.remove",
   "policy.set",
+  "delete",
 ]);
+
+/**
+ * `deletion_preview` (04-contract «deletion_preview»): by its sources, or given again by a handle
+ * this service signed (the same handle back, its expiry as it was). The result is the kernel's
+ * preview with the handle that confirms it.
+ */
+async function deletionPreview(
+  o: { readonly tenant: ServedTenant; readonly cursors: CursorKeys },
+  ctx: OpsContext,
+  params: Obj,
+): Promise<unknown> {
+  const store = o.tenant.store;
+  const shown = (p: DeletionPreview, handle: string, expiresAt: string) => {
+    const { slot, ...rest } = p;
+    return { confirm: handle, confirm_expires_at: expiresAt, slot, ...rest };
+  };
+  // Paging the rows is not in this version: the preview gives them all, by its sources or by its
+  // handle (07-scope-v1 §7). Checked before the request's shape.
+  for (const k of ["limit", "cursor"]) {
+    if (params[k] !== undefined) {
+      throw new ContractError("not_in_this_version", "paging a deletion preview's rows", {
+        reason: "parameter",
+        param: k,
+      });
+    }
+  }
+  // A task is taken as every operation's is (04-contract «task»); a preview appends nothing.
+  label(params, "task");
+  if (params["confirm"] !== undefined) {
+    keysOnly(params, ["confirm", "task"]);
+    const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
+    const again = await outdatedSigned(o, ctx, () =>
+      repreviewDeletion(store, {
+        binding: v.binding as unknown as DeletionBinding,
+        ...(v.expired ? { expired: true } : {}),
+        visibility: ctx.visibility,
+      }),
+    );
+    return shown(again.preview, params["confirm"] as string, v.expiresAt);
+  }
+  keysOnly(params, ["kind", "sources", "task"]);
+  if (params["kind"] !== "privacy") {
+    throw new ContractError(
+      params["kind"] === "evidence" ? "not_in_this_version" : "invalid_argument",
+      "kind: privacy is the deletion this version does",
+      params["kind"] === "evidence"
+        ? { reason: "value", param: "kind", value: "evidence" }
+        : { reason: params["kind"] === undefined ? "missing" : "malformed", param: "kind" },
+    );
+  }
+  const ids = params["sources"];
+  if (!Array.isArray(ids) || ids.some((x) => typeof x !== "string")) {
+    throw new ContractError("invalid_argument", "sources: a list of source IDs", {
+      reason: ids === undefined ? "missing" : "malformed",
+      param: "sources",
+    });
+  }
+  const out = await previewDeletion(
+    store,
+    { sources: ids as string[] },
+    { visibility: ctx.visibility },
+  );
+  const signed = o.cursors.signConfirm(
+    out.binding as unknown as Record<string, unknown>,
+    o.tenant.tenant,
+    ctx.now,
+  );
+  return shown(out.preview, signed.handle, signed.expiresAt);
+}
+
+/**
+ * A kernel deletion call whose `preview_outdated` carries the preview worked out now and its
+ * binding: the binding is given to the caller as a new handle (04-contract
+ * «delete»: the new preview and the new `dc_`).
+ */
+async function outdatedSigned<T>(
+  o: { readonly tenant: ServedTenant; readonly cursors: CursorKeys },
+  ctx: OpsContext,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    const d = (e as { code?: string; detail?: Record<string, unknown> }).detail;
+    if ((e as { code?: string }).code !== "preview_outdated" || d?.["binding"] === undefined) {
+      throw e;
+    }
+    const { binding, ...rest } = d;
+    const signed = o.cursors.signConfirm(
+      binding as Record<string, unknown>,
+      o.tenant.tenant,
+      ctx.now,
+    );
+    throw new ContractError("preview_outdated", (e as Error).message, {
+      ...rest,
+      confirm: signed.handle,
+      confirm_expires_at: signed.expiresAt,
+    } as never);
+  }
+}
 
 /**
  * The operations that only read: run once more on the tenant opened again when they meet its
@@ -295,6 +428,8 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "pending",
   "policy.get",
   "sources",
+  // A preview deletes nothing (04-contract «deletion_preview»), by its sources or by its handle.
+  "deletion_preview",
   "connections.list",
   "reads.list",
   "log.verify",
@@ -361,6 +496,27 @@ export async function runOperation(o: {
           return policyGet(store, ctx, params);
         case "sources":
           return sources(store, ctx, params, fit);
+        case "deletion_preview":
+          return await deletionPreview(o, ctx, params);
+        case "delete": {
+          keysOnly(params, ["confirm", "task", "idempotency_key"]);
+          // The task goes into the deletion's context: recorded on its event, and part of the
+          // request key (04-contract «幂等»).
+          const task = label(params, "task");
+          const idempotencyKey = label(params, "idempotency_key");
+          const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
+          const withTask = task !== undefined ? { ...ctx, task } : ctx;
+          return noted(
+            await outdatedSigned(o, withTask, () =>
+              confirmDeletion(store, o.tenant.anchor, withTask, {
+                binding: v.binding as unknown as DeletionBinding,
+                handle: params["confirm"] as string,
+                ...(v.expired ? { expired: true } : {}),
+                ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+              }),
+            ),
+          );
+        }
         case "write":
           return noted(await write(store, ctx, params));
         case "resolve":

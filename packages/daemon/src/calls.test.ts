@@ -359,6 +359,8 @@ describe("the operations run once more on a lost connection", () => {
     pending: {},
     "policy.get": { slot: "household" },
     sources: {},
+    // The source the write below records is given when it is known.
+    deletion_preview: { kind: "privacy" },
     "connections.list": {},
     "reads.list": {},
     "log.verify": {},
@@ -378,11 +380,25 @@ describe("the operations run once more on a lost connection", () => {
         },
       ],
     });
+    // A source to preview the deletion of, on a table no derived table reads (one that does is
+    // refused in this version).
+    await call(user, "write", {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "the shop took the kettle back" }],
+      ops: [{ intent: "insert", table: "household.refunds", set: { note: "kettle" } }],
+    });
+    const listed = (await call(user, "sources", { mode: "search", q: "kettle back" }))[
+      "sources"
+    ] as { id: string }[];
+    const params = (operation: string) =>
+      operation === "deletion_preview"
+        ? { ...PARAMS[operation], sources: [listed[0]?.id] }
+        : PARAMS[operation];
     const end = async () => (await call(user, "log.end", {}))["seq"];
     const before = await end();
     expect(before).toEqual(expect.any(Number));
     for (const operation of READ_ONLY_OPERATIONS) {
-      const r = await call(user, operation, PARAMS[operation]);
+      const r = await call(user, operation, params(operation));
       expect([operation, r["refused"]]).toEqual([operation, undefined]);
       expect([operation, await end()]).toEqual([operation, before]);
     }

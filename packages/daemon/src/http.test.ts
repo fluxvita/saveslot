@@ -207,10 +207,135 @@ describe("HTTP's own", () => {
     ]);
   });
 
+  it("a deletion: the preview 200, its rows not paged in this version, the confirmation 202", async () => {
+    const said = "a taxi ride the user wants forgotten";
+    const w = await http({
+      method: "POST",
+      path: "/v1/writes",
+      token: session,
+      body: JSON.stringify({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: said }],
+        ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-16" } }],
+      }),
+    });
+    expect(w.status).toBe(200);
+    const listed = JSON.parse(
+      (
+        await http({
+          method: "GET",
+          path: `/v1/sources?q=${encodeURIComponent("taxi ride")}`,
+          token: session,
+        })
+      ).body,
+    ) as { sources: { id: string }[] };
+    const id = listed.sources[0]?.id as string;
+    const paged = await http({
+      method: "POST",
+      path: "/v1/deletions/preview",
+      token: session,
+      body: JSON.stringify({ kind: "privacy", sources: [id], limit: 1 }),
+    });
+    expect([paged.status, err(paged)["code"], err(paged)["param"]]).toEqual([
+      501,
+      "not_in_this_version",
+      "limit",
+    ]);
+    const preview = await http({
+      method: "POST",
+      path: "/v1/deletions/preview",
+      token: session,
+      headers: { "x-task-id": "forget-the-taxi" },
+      body: JSON.stringify({ kind: "privacy", sources: [id] }),
+    });
+    expect(preview.status).toBe(200);
+    const confirm = (JSON.parse(preview.body) as { confirm: string }).confirm;
+    // Paging a preview by its handle: refused as this version's too, before the request's shape
+    // (07-scope-v1 §7): a cursor as well as a limit.
+    for (const [body, param] of [
+      [{ confirm, limit: 1 }, "limit"],
+      [{ confirm, cursor: "cur_x" }, "cursor"],
+      [{ kind: "privacy", sources: [id], cursor: "cur_x" }, "cursor"],
+    ] as const) {
+      const r = await http({
+        method: "POST",
+        path: "/v1/deletions/preview",
+        token: session,
+        body: JSON.stringify(body),
+      });
+      expect([r.status, err(r)["code"], err(r)["param"]]).toEqual([
+        501,
+        "not_in_this_version",
+        param,
+      ]);
+    }
+    // A task and an explicit idempotency key, as on every write (04-contract «幂等»).
+    const headers = { "x-task-id": "forget-the-taxi", "idempotency-key": "forget-1" };
+    const done = await http({
+      method: "POST",
+      path: "/v1/deletions",
+      token: session,
+      headers,
+      body: JSON.stringify({ confirm }),
+    });
+    expect(done.status).toBe(202);
+    expect(JSON.parse(done.body)).toMatchObject({ kind: "privacy" });
+    const again = await http({
+      method: "POST",
+      path: "/v1/deletions",
+      token: session,
+      headers,
+      body: JSON.stringify({ confirm }),
+    });
+    expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([202, true]);
+    // The same key for another request (another source's deletion): refused.
+    const w2 = await http({
+      method: "POST",
+      path: "/v1/writes",
+      token: session,
+      body: JSON.stringify({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a bus ride the user wants forgotten" }],
+        ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-17" } }],
+      }),
+    });
+    expect(w2.status).toBe(200);
+    const bus = (
+      JSON.parse(
+        (
+          await http({
+            method: "GET",
+            path: `/v1/sources?q=${encodeURIComponent("bus ride")}`,
+            token: session,
+          })
+        ).body,
+      ) as { sources: { id: string }[] }
+    ).sources[0]?.id as string;
+    const second = await http({
+      method: "POST",
+      path: "/v1/deletions/preview",
+      token: session,
+      body: JSON.stringify({ kind: "privacy", sources: [bus] }),
+    });
+    expect(second.status).toBe(200);
+    const other = await http({
+      method: "POST",
+      path: "/v1/deletions",
+      token: session,
+      headers,
+      body: JSON.stringify({ confirm: (JSON.parse(second.body) as { confirm: string }).confirm }),
+    });
+    expect([other.status, err(other)["code"], err(other)["reason"]]).toEqual([
+      400,
+      "invalid_argument",
+      "idempotency_key_reuse",
+    ]);
+  });
+
   it("an unknown route is 404 (route); a route of a later version is 501", async () => {
     const r = await http({ method: "GET", path: "/v1/nowhere", token: session });
     expect([r.status, err(r)["code"], err(r)["reason"]]).toEqual([404, "not_found", "route"]);
-    const later = await http({ method: "POST", path: "/v1/deletions", token: session, body: "{}" });
+    const later = await http({ method: "POST", path: "/v1/claims", token: session, body: "{}" });
     // The whole error: a route of a later version is the operation's, not a parameter's.
     expect([later.status, err(later)]).toEqual([
       501,
@@ -605,6 +730,9 @@ describe("HTTP's own", () => {
       // No such item: the operation answers (404 not_found, item), not the router.
       ["GET", `/v1/pending/${ITEM}`, undefined, 404],
       ["GET", `/v1/deletions/${ITEM}`, undefined, 404],
+      // The operation answers: no kind, no confirmation handle.
+      ["POST", "/v1/deletions/preview", "{}", 400],
+      ["POST", "/v1/deletions", "{}", 400],
       [
         "POST",
         `/v1/pending/${ITEM}/resolution`,
@@ -645,8 +773,6 @@ describe("HTTP's own", () => {
       });
     }
     const later: [string, string][] = [
-      ["POST", "/v1/deletions/preview"],
-      ["POST", "/v1/deletions"],
       ["POST", "/v1/claims"],
       ["POST", "/v1/claims/ls_1/results"],
       ["GET", "/v1/jobs"],
@@ -795,7 +921,7 @@ describe("connections a response is sent on before the request arrived whole", (
     "a route of a later version with a body still coming: 501 and closed",
     async () => {
       const r = await raw([
-        head({ method: "POST", path: "/v1/deletions", token: session, length: 8 * 1024 * 1024 }),
+        head({ method: "POST", path: "/v1/claims", token: session, length: 8 * 1024 * 1024 }),
         "{",
       ]);
       expect(r.closed).toBe(true);

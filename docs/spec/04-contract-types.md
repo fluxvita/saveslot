@@ -981,7 +981,7 @@ Example:
   "now_awaiting": [], "now_awaiting_total": 0,
   "superseded": [], "superseded_total": 0,
   "dangling_refs": [], "dangling_refs_total": 0,
-  "not_deleted": [{ "kind": "retained_metadata" }],
+  "not_deleted": [{ "kind": "schema_text" }, { "kind": "retained_metadata" }, { "kind": "connection_names" }, { "kind": "operation_labels" }],
   "orphaned_sources": [], "orphaned_sources_total": 0,
   "local_deferred": true
 }
@@ -1843,7 +1843,7 @@ Example:
   "now_awaiting": [], "now_awaiting_total": 0,
   "superseded": [], "superseded_total": 0,
   "dangling_refs": [], "dangling_refs_total": 0,
-  "not_deleted": [{ "kind": "retained_metadata" }],
+  "not_deleted": [{ "kind": "schema_text" }, { "kind": "retained_metadata" }, { "kind": "connection_names" }, { "kind": "operation_labels" }],
   "orphaned_sources": [], "orphaned_sources_total": 0,
   "local_deferred": true,
   "derived": [{ "table": "ledger.monthly_total", "key": { "month": "2026-11-01" }, "field": "total",

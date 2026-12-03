@@ -335,8 +335,11 @@ const ROUTES: readonly Route[] = [
   // Served when the context has `import` (the local mode, the server mode); not an operation.
   route("POST", "/v1/import", "import"),
   // Later versions.
-  route("POST", "/v1/deletions/preview", "deletion_preview"),
-  route("POST", "/v1/deletions", "deletions"),
+  route("POST", "/v1/deletions/preview", "deletion_preview", {
+    operation: "deletion_preview",
+    body: true,
+  }),
+  route("POST", "/v1/deletions", "deletions", { operation: "delete", body: true }),
   route("POST", "/v1/claims", "claims"),
   route("POST", "/v1/claims/{}/results", "claim_results"),
   route("GET", "/v1/jobs", "jobs"),
@@ -845,9 +848,12 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         });
       });
       if (result === STREAMED) return;
-      send(req, res, 200, result);
+      // A confirmed deletion is accepted, its grace period, erasure and backups later states
+      // (05-surfaces §15): 202. Every other result is 200.
+      const ok = operation === "delete" ? 202 : 200;
+      send(req, res, ok, result);
       record?.({ ok: true, ...(effect !== undefined ? { effect } : {}) });
-      finish(200);
+      finish(ok);
     } catch (e) {
       const c = contractError(e, ctx.warn);
       finish(sendError(req, res, c));

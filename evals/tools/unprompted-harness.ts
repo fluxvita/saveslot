@@ -98,6 +98,7 @@ class LiveInstance implements ToolExecutor {
     const served: ServedTenant = {
       tenant: tenant.tenant,
       store: tenant.store,
+      anchor: tenant.anchor,
       connections: {
         // Local mode handles connections through the store; eval agent calls only read/write slots.
         issue: async () => {
@@ -348,6 +349,7 @@ export class ProfileHarness {
     const served: ServedTenant = {
       tenant: tenant.tenant,
       store: tenant.store,
+      anchor: tenant.anchor,
       connections: undefined as never,
     };
     const userPrincipal: Principal = {

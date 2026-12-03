@@ -29,6 +29,11 @@ interface OperationRule {
   /** Pages by `cursor`. */
   readonly paged?: true;
   /**
+   * Pages by `cursor` in the contract, not in this version: the cursor is left to the operation,
+   * which refuses it as `not_in_this_version`.
+   */
+  readonly pagedLater?: true;
+  /**
    * A management operation that a connection may call (04-contract: management operations take no
    * task), as `user_session` ones do not take one either.
    */
@@ -45,6 +50,9 @@ export const OPERATIONS = {
   // A management operation that any credential with saveslot.read may call (04-contract «policy.get»).
   "policy.get": { scope: "saveslot.read", management: true },
   sources: { scope: "saveslot.read", paged: true },
+  // A preview deletes nothing and is a read (04-contract «deletion_preview»): any credential that
+  // reads; its handle confirms only with saveslot.delete.
+  deletion_preview: { scope: "saveslot.read", pagedLater: true },
   write: { scope: "saveslot.write", write: true },
   // A decision's scope goes by the item's type (04-contract §6): any of the three lets the call
   // in; the one the item needs is checked by its type before the kernel decides (operations.ts).
@@ -54,6 +62,7 @@ export const OPERATIONS = {
     write: true,
   },
   schema_draft: { scope: "saveslot.schema", write: true },
+  delete: { scope: "saveslot.delete", write: true },
   "connections.issue": { scope: "user_session" },
   "connections.list": { scope: "user_session", paged: true },
   "connections.update": { scope: "user_session" },
@@ -122,7 +131,7 @@ export function kernelCall(o: {
     if (rule.write === undefined) throw invalid("idempotency_key");
     params["idempotency_key"] = o.idempotencyKey;
   }
-  if (Object.hasOwn(params, "cursor")) {
+  if (Object.hasOwn(params, "cursor") && rule.pagedLater === undefined) {
     if (rule.paged === undefined) throw invalid("cursor");
     params["position"] = o.cursors.verify(params["cursor"], o.principal.actor, o.now);
     delete params["cursor"];

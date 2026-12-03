@@ -495,7 +495,7 @@
 
 ### `deletion_preview`
 
-0.2.0 尚未提供：`deletion_preview`（含 `dc_` 句柄）报 `not_in_this_version`；本节是设计（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
+0.2.0 尚未提供：`deletion_preview`（含 `dc_` 句柄）报 `not_in_this_version`；0.4.0 起提供，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
 
 **不删任何东西。** 两种调用：给 `{kind, sources}` 出预览；或只给 `{confirm}`，按已有的 `dc_` 绑定的目标重新给出预览（返回的仍是同一个 `dc_`，有效期不变）。
 
@@ -511,7 +511,7 @@
 - **只有 `rows[]` 分页**；其余列表各自最多 50 条，另给总数。`totals` 总是全量；`dc_` 绑定的是整份预览，不随翻页变。
 - **删除 ID 在预览时预分配**，绑定在 `dc_` 里。认出"这个 `dc_` 已经执行过"靠的是按这个删除 ID 查删除表，不靠内容哈希。
 - **预览何时过期**：预览之后有写入、解决或删除改到了预览列出的任何一行 / 实体、事项或源数据（data-model「预览与回执要写明的内容」）。
-- 按 `{confirm}` 重出预览时的判定顺序：这个 `dc_` 已经执行过 → `handle_expired`（`executed`，附删除 ID）；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览）。
+- 按 `{confirm}` 重出预览时的判定顺序：这个 `dc_` 已经执行过 → `handle_expired`（`executed`，附删除 ID）；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
 
 ### `pending`
 
@@ -606,7 +606,7 @@
 
 ### `delete`
 
-0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`；本节是设计（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
+0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`。0.4.0 起提供 `delete`，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；撤回删除尚未提供，本节讲它的部分是设计。
 
 - 参数只有 `confirm`（`deletion_preview` 返回的 `dc_`）。只执行，不预览。
 - **判定顺序**：这个 `dc_` 已经执行过 → 返回原结果，`replayed: true`；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
@@ -719,7 +719,7 @@
 
 - **scope 的默认值**：
   - `connections.issue`（含本机 `saveslot setup` 与 `saveslot connect`）没给 scope 时，默认 `saveslot.read saveslot.write saveslot.schema`：能读写、能新建 slot，不能删除。
-  - 一次 OAuth 授权请求没有请求 scope 时，提供全部四个 scope（`saveslot.read saveslot.write saveslot.schema saveslot.delete`），授权页上都预选，用户去掉不给的；`saveslot.delete` 在删除上线之后才生效（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。
+  - 一次 OAuth 授权请求没有请求 scope 时，提供全部四个 scope（`saveslot.read saveslot.write saveslot.schema saveslot.delete`），授权页上都预选，用户去掉不给的；持有 `saveslot.delete` 的应用确认删除时不再问用户（[`05-surfaces.md`](05-surfaces.md) 第 15 节）。
   - `connections.issue` 上 `saveslot.delete` 总要显式加上。
 
 - **每个连接实例都必须有 `saveslot.read`**：写入要先读（`ver`、`sv`、事项详情），没有读权限的连接实例走不通任何流程。签发时不含 `saveslot.read` 报 `invalid_argument`（`missing_read_scope`）。只读的连接实例就是只有 `saveslot.read`。
