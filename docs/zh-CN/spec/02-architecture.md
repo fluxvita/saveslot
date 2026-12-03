@@ -895,7 +895,7 @@ interface AnchorStore {
 服务进程写给部署方的运行日志：标准输出上是请求行与调用记录（上一节），标准错误上是事件。部署方用它们看流量、把一个请求与托管平台那一侧对上、事后查清出过什么状况；业务事实在租户自己的日志里，不复制到这里。
 
 - **每行一个 JSON 对象**，都带 `at`（写这一行的时刻，UTC）与 `v`（这种行的格式版本，现在都是 `1`），靠一个字段分开：请求行 `record` 为 `"request"`，调用记录 `record` 为 `"call"`，事件带 `event`（事件名）。
-- **不进日志的**：用户的内容、令牌、租户与账户的名字、请求体与应答体、数据库的报错原文（只写 SQLSTATE，与控制面库升级的那几行相同）。关于一个租户的事件可以带租户 ID；内部表的名字可以出现（不是调用方起的）。
+- **不进日志的**：用户的内容、令牌、租户与账户的名字、请求体与应答体（例外只有下面 `oauth.register_refused` 的客户端名字）、数据库的报错原文（只写 SQLSTATE，与控制面库升级的那几行相同）。关于一个租户的事件可以带租户 ID；内部表的名字可以出现（不是调用方起的）。
 - **请求 ID**：每个请求有一个 ID，在 `X-Request-Id` 头里。请求带了这个头、来自可信代理（`SAVESLOT_TRUSTED_PROXIES`，与认定来源地址的是同一份）、值是 1 到 128 个 `[A-Za-z0-9._:-]` 时，就用它；否则（或者没带）生成一个：`req_` 加 32 位十六进制。每个应答都带回这个头，`/health`、`/ready` 也带。它只用于日志：进请求行的 `request` 与调用记录的 `request`（调用 ID `call` 照旧，一个 `/mcp` 请求可以有几次调用，两者不混）；不用于幂等、不做任何键、不进错误体。
 - **请求行**：每个请求一行，在应答之后写。
 
@@ -915,19 +915,46 @@ interface AnchorStore {
   | `tenant_open_failed` | 打开一个租户失败（这次使用回了错误） | `tenant`、`reason`（存储的错误码）、`sql_state`（有的话） |
   | `shutdown_step` | 下线的每一步做完（[`06-cli.md`](06-cli.md) §4.1 `server start`） | `step`（`drain`、`in_flight`、`close`）、`ms`、`left`（这一步结束时还开着的请求数） |
 
-  此外本文各处提到的警告（控制面库的升级、配置指纹、连接、租户的重新打开与封存解除、`internal`、`not_implemented`、调用记录丢失等）都是这一份清单里的事件，名字照旧，字段照各处所写。其余的事件：
+  其余的事件，名字与字段照本文各处所写；本文别处讲过的，这里只写一句并指过去：
 
   | `event` | 什么时候 |
   |---|---|
   | `tenant_pool_full` | 打开租户的名额满了：使用等不到（`why` 为 `wait`），或数据库没有连接可给（`database`） |
+  | `tenant_reopened` | 一个打开着的租户在使用前被关掉重新打开（`why`：连接没了、库换了、封存没人负责，§7「重新打开」） |
+  | `tenant_connection_lost` | 一次使用撞上租户的连接已断开（`code`，§7「使用中途撞上连接断开」） |
+  | `tenant_table_gone` | 一次读撞上别的进程刚删掉的 slot 物理表（`relation`，§7「读到别的进程刚删掉的表」） |
+  | `tenant_drop_waited` | 移除 slot 时删表等不到锁，放弃了这次移除（§7「删表有等待上限」） |
+  | `tenant_seal_lifted` | 打开租户时解除了一个没有导入为它负责的封存（§8「跨进程的占有」） |
   | `tenant_close_failed` | 关闭一个租户的某一步失败（`step`），租户留着、下次再试 |
   | `tenant_staging_left` | 导入留下的暂存库在打开租户时没能删掉，下次打开再试 |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
+  | `upgrading` | 打开租户时开始升级它的存储格式（§8） |
+  | `upgrade_step` | 租户存储格式升级的一步做完（§8） |
+  | `upgraded` | 租户存储格式升级做完（§8） |
+  | `upgrade_failed` | 租户存储格式升级的一步失败（步骤与 SQLSTATE，§8） |
   | `migration_deferred` | 打开租户时接手的一次迁移被推迟（带 SQLSTATE） |
+  | `migration_failed` | 打开租户时接手的一次迁移构建失败（迁移 ID 与失败的种类） |
+  | `control_upgrading` | 开始升级控制面库的一组表（§8「控制面库的升级」） |
+  | `control_upgrade_step` | 控制面库一组表升级的一步做完（带这一步的计数） |
+  | `control_upgraded` | 控制面库一组表升级做完 |
+  | `control_upgrade_failed` | 控制面库一组表升级的一步失败（步骤与 SQLSTATE） |
+  | `control_database_lost` | 控制面库的连接断了（§9「一个部署多个进程」） |
+  | `keepalive_refused` | 一条控制面库连接设不了 TCP keepalive（`connection`），退回服务器自己的 |
+  | `config_fingerprint_changed` | 独占地启动时，各进程相同的配置变了（只带变了的项名，[`06-cli.md`](06-cli.md) §4.1） |
+  | `call_record_failed` | 这一分钟丢掉了调用记录（上一节「调用记录」） |
+  | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
-  | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
+  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码） |
+  | `not_implemented` | 契约调用走到这一版没有做的路径，回 `not_in_this_version`（按结构写出的参数路径） |
   | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
+  | `oauth.authorize_failed` | 授权页以没有处理的错误结束 |
+  | `oauth.device_verify_failed` | 设备码验证页以没有处理的错误结束 |
+  | `oauth.token_failed` | 令牌端点以没有处理的错误结束 |
+  | `oauth.revoke_failed` | 吊销端点以没有处理的错误结束 |
+  | `oauth.device_failed` | 设备码端点以没有处理的错误结束 |
+  | `oauth.register_failed` | 动态登记端点以没有处理的错误结束 |
+  | `oauth.register_refused` | 一次动态登记被拒（错误码与原因）；带客户端自报的名字（`client_name`，截到 64 个字符），好让登记不上的宿主在用户报告之前就出现在日志里。这是「请求体不进日志」的唯一例外：它是客户端程序起的名字，不是用户的内容 |
   | `oauth_sweep_failed` | 授权服务器的定期清理失败，下次再试 |
   | `server_request_failed` | 一个请求以没有处理的错误结束，回了 500 |
   | `shutdown_connections_cut` | 下线第 ② 步到时，仍开着、被断开的连接数 |
