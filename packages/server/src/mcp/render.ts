@@ -43,6 +43,7 @@ import {
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
 import type { ToolName } from "./names.ts";
+import { BUDGET } from "./result-budget.ts";
 import {
   code,
   handle,
@@ -470,6 +471,17 @@ function rowsOf(rows: readonly unknown[], historical = false): Line[] {
 const ofTotal = (shown: number, total: unknown): Part[] =>
   int(total) !== undefined ? t`${num(shown)} of ${num(int(total) as number)}` : t`${num(shown)}`;
 
+/** Why a result shows fewer than asked: cut at the result budget (05 §3 «结果预算»). */
+const cutAt = (r: R): Part[] =>
+  isObj(r["truncated"]) ? t` (cut at the result limit of ${num(BUDGET)} bytes)` : [];
+
+/** In sql, the latest rows first. */
+const sqlLatest = (): Part[] => t`ORDER BY the date DESC with a condition on it`;
+
+/** How a read cut at the budget gets the latest rows instead (05 §3 «结果预算»). */
+const latestOf = (r: R, how: () => Part[]): Part[] =>
+  isObj(r["truncated"]) ? t`; for the latest first, ${how()}` : [];
+
 /**
  * The page's end (05 §4.2 `truncated`): shown of the result's own total, and the next page's
  * handle, as the service signed it.
@@ -480,11 +492,13 @@ function pageOf(
   unit: () => Part[],
   /** What the request can be narrowed by; by default a date range or fewer fields. */
   narrow: () => Part[] = () => t`a date range, fewer fields`,
+  /** How to read the latest first, where the result is not already in that order. */
+  latest?: () => Part[],
 ): Line[] {
   const next = str(r["next_cursor"]);
   if (next === undefined && !isObj(r["truncated"])) return [];
   return [
-    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${next !== undefined ? t`; next page: cursor=${as(next, handle)}` : []}; or narrow the request (${narrow()})`,
+    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, handle)}` : []}; or narrow the request (${narrow()})${latest !== undefined ? latestOf(r, latest) : []}`,
   ];
 }
 
@@ -922,7 +936,13 @@ function query(r: R, now: Date): Line[] {
     t`${tableOf(r["table"])} · ${tableOf(r["slot"])} schema v${count(r["sv"])}${entity !== undefined ? t` · entity ${namedValues(entity)}` : []} · ${ofTotal(rows.length, r["total"])} rows`,
     ...columnsOf(rows),
     ...rowsOf(rows),
-    ...pageOf(r, rows.length, () => t`rows`),
+    ...pageOf(
+      r,
+      rows.length,
+      () => t`rows`,
+      undefined,
+      () => t`pass order with the table's date field and dir desc`,
+    ),
     ...remindersOf(r, now),
   ];
 }
@@ -1089,8 +1109,8 @@ function sql(r: R, now: Date): Table {
       ...(more
         ? [
             total !== undefined
-              ? t`Showing the first ${num(rows.length)} of ${num(total)} rows. Add conditions or aggregate (max_rows is at most 1,000).`
-              : t`Showing the first ${num(rows.length)} rows; there are more. Add conditions or aggregate (max_rows is at most 1,000).`,
+              ? t`Showing the first ${num(rows.length)} of ${num(total)} rows${cutAt(r)}. Add conditions or aggregate (max_rows is at most 1,000)${latestOf(r, sqlLatest)}.`
+              : t`Showing the first ${num(rows.length)} rows${cutAt(r)}; there are more. Add conditions or aggregate (max_rows is at most 1,000)${latestOf(r, sqlLatest)}.`,
           ]
         : []),
       ...remindersOf(r, now),

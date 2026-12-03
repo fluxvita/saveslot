@@ -56,6 +56,11 @@ export interface UnpromptedProfile {
   readonly split: ProfileSplit;
   readonly timezone: string;
   readonly clock: string;
+  /**
+   * Where the conversation takes place, put in the system prompt after the base lines (for a
+   * conversation others can read, such as a group chat); absent for a one-to-one conversation.
+   */
+  readonly context?: string;
   readonly slots: readonly UnpromptedSlotSpec[];
   readonly seed: readonly UnpromptedSeedSpec[];
   readonly cases: readonly UnpromptedCase[];
@@ -136,6 +141,11 @@ export function validateProfile(raw: unknown, file: string): UnpromptedProfile {
   const clock = asNonEmptyString(obj["clock"], `${file}: clock`);
   if (Number.isNaN(Date.parse(clock))) {
     throw new Error(`${file}: clock "${clock}" is not a valid timestamp`);
+  }
+  const context =
+    obj["context"] !== undefined ? asNonEmptyString(obj["context"], `${file}: context`) : undefined;
+  if (context !== undefined && SAVESLOT_MENTION.test(context)) {
+    throw new Error(`${file}: context must not name saveslot`);
   }
 
   if (!Array.isArray(obj["slots"]) || obj["slots"].length === 0) {
@@ -227,6 +237,7 @@ export function validateProfile(raw: unknown, file: string): UnpromptedProfile {
     split,
     timezone,
     clock,
+    ...(context !== undefined ? { context } : {}),
     slots,
     seed,
     cases: [],

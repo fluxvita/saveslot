@@ -151,7 +151,10 @@ describe("reads as text: what the samples do not show", () => {
       "Showing the first 2 rows; there are more. Add conditions or aggregate (max_rows is at most 1,000).",
     );
     const cut = { ...base, truncated: { shown: 2 } };
-    expect(text("saveslot_sql", cut)).toContain("Showing the first 2 rows; there are more.");
+    // Cut at the budget: said why.
+    expect(text("saveslot_sql", cut)).toContain(
+      "Showing the first 2 rows (cut at the result limit of 36000 bytes); there are more. Add conditions or aggregate (max_rows is at most 1,000); for the latest first, ORDER BY the date DESC with a condition on it.",
+    );
     // With one, the total.
     const counted = text("saveslot_sql", { ...more, total: 5 });
     expect(counted.split("\n")[1]).toBe("ledger schema v1 · 2 of 5 rows");

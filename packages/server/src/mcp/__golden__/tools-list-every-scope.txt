@@ -59,7 +59,7 @@
   {
     "name": "saveslot_query",
     "title": "Look up this user's records",
-    "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: saveslot_pending gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved. Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect. Totals and joins across tables are for saveslot_sql. How a row came to be as it is is in saveslot_history. The evidence (the user's words, tool results, files) is in saveslot_sources: here there are only the records of the tables.",
+    "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: saveslot_pending gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved. Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect. A result holds at most 36,000 bytes; past that it shows the rows that fit and a cursor for the rest. On a long table ask for a period first (`valid_during`, or a `where` on its date). Totals and joins across tables are for saveslot_sql. How a row came to be as it is is in saveslot_history. The evidence (the user's words, tool results, files) is in saveslot_sources: here there are only the records of the tables.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -203,7 +203,7 @@
   {
     "name": "saveslot_sql",
     "title": "Summarize or compare this user's records (read-only SQL)",
-    "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`, and only a summary of the marks. Reading a table row by row, or a row you mean to change, is for saveslot_query. Looking back at what was recorded when is for saveslot_history. The evidence, such as the user's words, is in saveslot_sources.",
+    "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`, and only a summary of the marks. A result holds at most 36,000 bytes; past that it shows the first rows that fit. On a long table select a period in the WHERE, or aggregate. Reading a table row by row, or a row you mean to change, is for saveslot_query. Looking back at what was recorded when is for saveslot_history. The evidence, such as the user's words, is in saveslot_sources.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -253,7 +253,7 @@
   {
     "name": "saveslot_history",
     "title": "See how this user's record changed and its past values",
-    "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. The current values only are in saveslot_query. Finding or reading what the user said or the files they gave, by content rather than starting from a record, is for saveslot_sources.",
+    "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. A result holds at most 36,000 bytes; past that it shows the entries that fit and a cursor for the rest. For a long history ask for a period (`since`, `until` with `changes`) or a smaller `limit`. The current values only are in saveslot_query. Finding or reading what the user said or the files they gave, by content rather than starting from a record, is for saveslot_sources.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -387,7 +387,7 @@
   {
     "name": "saveslot_sources",
     "title": "Find what this user originally said (sources)",
-    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. This is the evidence, not the records: what the user recorded is in the tables. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
+    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. This is the evidence, not the records: what the user recorded is in the tables. A result holds at most 36,000 bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (`from`, `to`) or a slot first. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
     "inputSchema": {
       "type": "object",
       "properties": {

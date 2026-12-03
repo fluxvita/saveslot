@@ -13,6 +13,7 @@
 
 import { FIELD_TYPES } from "@fluxvita/saveslot-contract";
 import type { ToolName } from "./names.ts";
+import { BUDGET_TEXT } from "./result-budget.ts";
 
 /** A tool's texts: the name a host shows a person (05 §8), its description, its parameters'. */
 interface ToolTexts {
@@ -154,6 +155,7 @@ export const QUERY = {
       needs: "saveslot_pending",
     },
     "Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the rows that fit and a cursor for the rest. On a long table ask for a period first (\`valid_during\`, or a \`where\` on its date).`,
     { text: "Totals and joins across tables are for saveslot_sql.", needs: "saveslot_sql" },
     {
       text: "How a row came to be as it is is in saveslot_history.",
@@ -208,6 +210,7 @@ export const SQL = {
     "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name.",
     'NOW() is not taken: for "today" write saveslot_today() (saveslot_now() for the moment), which go by `at`.',
     "The result has no `ver`, and only a summary of the marks.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the first rows that fit. On a long table select a period in the WHERE, or aggregate.`,
     {
       text: "Reading a table row by row, or a row you mean to change, is for saveslot_query.",
       needs: "saveslot_query",
@@ -242,6 +245,7 @@ export const HISTORY = {
   description: [
     "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`).",
     "Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the entries that fit and a cursor for the rest. For a long history ask for a period (\`since\`, \`until\` with \`changes\`) or a smaller \`limit\`.`,
     {
       text: "Which records a change was based on is in `timeline` too.",
       later: "P2",
@@ -292,6 +296,7 @@ export const SOURCES = {
       later: "P3",
     },
     "This is the evidence, not the records: what the user recorded is in the tables.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (\`from\`, \`to\`) or a slot first.`,
     {
       text: "Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
       needs: ["saveslot_catalog", "saveslot_query", "saveslot_sql", "saveslot_history"],
@@ -543,8 +548,13 @@ export const INSTRUCTIONS = {
       "When to read: when the user asks about their own records, numbers, progress or past, and the answer may be in one of the slots listed below, check saveslot before answering, and answer from what you find, not from your impression of the conversation.",
     ],
     [
+      // Shared conversations (05 §9 «服务器的 instructions»): only the host knows who can read the
+      // replies, so every credential is told, whatever it can do.
+      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there, and give only what they asked; do not look up their records for anyone else, bring them up, or record what they mention in passing.",
+    ],
+    [
       {
-        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it, and say so in your reply.",
+        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.",
         needs: "saveslot_write",
       },
       {
