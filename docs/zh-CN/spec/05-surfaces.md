@@ -527,7 +527,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot" |
 | `rate_limited` | 多久后重试 |
 | `not_in_this_version` | "这个版本不支持 mode: job"，有替代做法时写出（"请拆成多批提交"）；`table_written`："budgets 已有写入，改时间类型只在从未写入的表上支持" |
-| `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"。带 `retry_after` 时给出秒数，不带时写"稍后重试" |
+| `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"；`outdated` → "这台 saveslot 服务器比数据的存储格式旧，正在被换下，N 秒后重试"。带 `retry_after` 时给出秒数，不带时写"稍后重试" |
 | `internal` | "saveslot 内部出错（编号 …），这次调用是否生效不确定；先读一下相关的状态，再决定要不要重发" |
 | `referenced`、`lease_expired`（后续） | 列出引用方与可改用的做法；按 `reason` 说明租约为什么失效 |
 
@@ -966,6 +966,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 - **401 的 `WWW-Authenticate`**：`Bearer resource_metadata="<对外地址>/.well-known/oauth-protected-resource"`；令牌无效或过期时另带 `error="invalid_token"`。远程 MCP 的客户端凭它发现授权服务器（RFC 9728）。本机模式（unix socket、本地令牌）同样返回 401 与 `unauthenticated`，不带 `resource_metadata`。
 - `/mcp` 端点的 401 / 403 同上，只是 401 的 `resource_metadata` 指向 MCP 端点自己的那份：`<对外地址>/.well-known/oauth-protected-resource/mcp`，其中 `resource` 是 `<对外地址>/mcp`。RFC 9728 要求客户端核对元数据的 `resource` 与它访问的地址一致，有的客户端连路径一起比，只给根路径那份时这类客户端不接着授权；服务暂时不可用（启动中、停止中、连接已满）时 `/mcp` 同样回 503 与 `Retry-After`，响应体是契约错误；除此之外 MCP 的错误都在工具结果里（第 3 节）。
 - **`Retry-After`**：错误带 `retry_after` 时（`rate_limited` 总带，`unavailable` 可重试时带），响应头 `Retry-After` 是同一个整秒数。按租户的限流见 architecture §5「限流与配额」。
+- **`outdated` 的应答关掉连接**（服务器模式）：带 `Connection: close`。`/mcp` 上，一个请求里有工具调用回了 `outdated`，这个请求的应答同样关掉连接。用处只在按连接转发的负载均衡器（四层的，或对后端复用长连接的）：在同一条连接上重试，它还会把请求交给同一个旧进程；连接关了，重试只能新开连接，才有机会落到新进程上。按请求挑后端的代理本来就会把重试分散开，关连接对它无害。服务器只讲 HTTP/1.1，TLS 与 HTTP/2 在前置代理上终止；关掉的是代理到 saveslot 的那一段连接，客户端与代理之间的连接不受影响。
 - **服务器模式里带了 `Origin` 而不是对外地址的请求报 403**，不进入 MCP 与 `/v1`：浏览器里别的网站的页面发来的请求（防 DNS 重绑定）。宿主从自己的服务端调用，不带 `Origin`。响应体是普通文本，不是契约错误：请求还没到契约那一层。`/v1` 另收 `SAVESLOT_ALLOWED_ORIGINS` 列出的来源（第 13 节），`/mcp` 不收。
 
 ## 15. 只在 HTTP 的端点（管理类操作与授权）
