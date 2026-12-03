@@ -207,6 +207,58 @@ describe("HTTP's own", () => {
     ]);
   });
 
+  it("a deletion: the preview 200, its rows not paged in this version, the confirmation 202", async () => {
+    const said = "a taxi ride the user wants forgotten";
+    const w = await http({
+      method: "POST",
+      path: "/v1/writes",
+      token: session,
+      body: JSON.stringify({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: said }],
+        ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-16" } }],
+      }),
+    });
+    expect(w.status).toBe(200);
+    const listed = JSON.parse(
+      (
+        await http({
+          method: "GET",
+          path: `/v1/sources?q=${encodeURIComponent("taxi ride")}`,
+          token: session,
+        })
+      ).body,
+    ) as { sources: { id: string }[] };
+    const id = listed.sources[0]?.id as string;
+    const paged = await http({
+      method: "POST",
+      path: "/v1/deletions/preview",
+      token: session,
+      body: JSON.stringify({ kind: "privacy", sources: [id], limit: 1 }),
+    });
+    expect([paged.status, err(paged)["code"], err(paged)["param"]]).toEqual([
+      501,
+      "not_in_this_version",
+      "limit",
+    ]);
+    const preview = await http({
+      method: "POST",
+      path: "/v1/deletions/preview",
+      token: session,
+      body: JSON.stringify({ kind: "privacy", sources: [id] }),
+    });
+    expect(preview.status).toBe(200);
+    const confirm = (JSON.parse(preview.body) as { confirm: string }).confirm;
+    const done = await http({
+      method: "POST",
+      path: "/v1/deletions",
+      token: session,
+      body: JSON.stringify({ confirm }),
+    });
+    expect(done.status).toBe(202);
+    expect(JSON.parse(done.body)).toMatchObject({ kind: "privacy" });
+  });
+
   it("an unknown route is 404 (route); a route of a later version is 501", async () => {
     const r = await http({ method: "GET", path: "/v1/nowhere", token: session });
     expect([r.status, err(r)["code"], err(r)["reason"]]).toEqual([404, "not_found", "route"]);

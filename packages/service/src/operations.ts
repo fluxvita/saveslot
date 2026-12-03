@@ -315,6 +315,15 @@ async function deletionPreview(
     );
     return shown(again.preview, params["confirm"] as string, v.expiresAt);
   }
+  // Paging the rows is not in this version: the preview gives them all (07-scope-v1 §7).
+  for (const k of ["limit", "cursor"]) {
+    if (params[k] !== undefined) {
+      throw new ContractError("not_in_this_version", "paging a deletion preview's rows", {
+        reason: "parameter",
+        param: k,
+      });
+    }
+  }
   keysOnly(params, ["kind", "sources"]);
   if (params["kind"] !== "privacy") {
     throw new ContractError(

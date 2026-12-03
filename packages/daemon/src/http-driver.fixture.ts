@@ -142,7 +142,8 @@ export const httpDriver =
       ...(r.body ? { body: JSON.stringify(p) } : {}),
     });
     const json = JSON.parse(reply.body) as Record<string, unknown>;
-    if (reply.status === 200) return { result: json };
+    // 202: a confirmed deletion (05-surfaces §15); every other result 200.
+    if (reply.status === 200 || reply.status === 202) return { result: json };
     const { message: _, ...error } = json["error"] as Record<string, unknown>;
     return { error } as Outcome;
   };
