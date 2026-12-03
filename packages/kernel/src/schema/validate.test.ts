@@ -50,6 +50,24 @@ describe("names", () => {
     );
   });
 
+  it("a slot name of the shape of a slot ID, in any ASCII case, is refused (10 «名字»)", () => {
+    for (const name of [
+      "sl_0123456789ABCDEF",
+      "sl_0123456789abcdef",
+      "SL_0123456789ABCDEF",
+      "Sl_0123456789aBcDeF",
+    ]) {
+      rejects(
+        edit((d) => (d.slot = name)),
+        "slot reserved_name",
+      );
+    }
+    // One character more or less, or one not of Crockford base32 (U): a name like any other.
+    for (const name of ["sl_0123456789ABCDE", "sl_0123456789ABCDEF0", "sl_0123456789ABCDEU"]) {
+      accepts(edit((d) => (d.slot = name)));
+    }
+  });
+
   it("slot names are unique in the tenant without ASCII case", () => {
     accepts(
       edit(() => {}),

@@ -105,7 +105,7 @@ describe("schema drafts as text: what the samples do not show", () => {
     };
     const text = fixed(renderError(error));
     const guide =
-      "    a name is letters, digits and underscores, a letter first, at most 63; a field is not named valid, valid_from, valid_to, row_id or entity_id";
+      "    a name is letters, digits and underscores, a letter first, at most 63; a field is not named valid, valid_from, valid_to, row_id or entity_id; a slot is not named like a slot ID (sl_ and 16 letters or digits)";
     expect(text.split("\n").filter((l) => l === guide)).toHaveLength(2);
   });
 

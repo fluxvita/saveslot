@@ -193,6 +193,18 @@ export function isId(kind: IdKind, s: string): boolean {
   return ID_PATTERNS[kind].test(s);
 }
 
+const SLOT_ID_SHAPE = new RegExp(ID_PATTERNS.slot.source, "i");
+
+/**
+ * Whether a name has the shape of a slot ID without ASCII case (03-data-model/10-types-and-units
+ * «名字»): `sl_` and 16 Crockford characters. A slot name is compared without case, so a name of
+ * that shape in any case is refused when a slot is created or renamed: a `slot` parameter taking
+ * a name or a `slot_id` tells them apart by shape.
+ */
+export function hasSlotIdShape(name: string): boolean {
+  return SLOT_ID_SHAPE.test(name);
+}
+
 const INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HASH_RE = /^[0-9a-f]{64}$/;

@@ -278,6 +278,10 @@ export const TEXTS = {
         : "no record of a cold start",
     ].join("; "),
   doctorScaleOk: "every table within the comfortable line",
+  doctorSlotNamesOk: "no slot name has the shape of a slot ID",
+  doctorSlotNameLikeId: (name: string, id: string) =>
+    `the slot ${name} (${id}) has a name of the shape of a slot ID: where a name or an ID is taken, that name is read as an ID`,
+  doctorSlotNameLikeIdFix: "rename the slot: submit a schema draft with rename_to",
   doctorScale: (table: string, rows: number, level: string) =>
     `${table}: ${rows} rows, ${level === "beyond_tested" ? "beyond the largest size tested" : "over the comfortable line"}; saveslot is built for records at a person's pace: keep summaries, and the raw series where it comes from`,
   // `saveslot server …` (06 §4.1 «服务器自部署的运维命令», «服务器模式的配置»). A text names a

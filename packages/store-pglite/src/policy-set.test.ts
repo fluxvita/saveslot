@@ -255,16 +255,22 @@ describe("policy.set", () => {
   it(
     "a slot named like a slot ID is found by its name, by policy.get and policy.set alike; another slot's ID names no slot but the one named so",
     async () => {
+      // Such a name can no longer be given (10 «名字»): a slot so named is one a store holds from
+      // before, made here in the slot's row as such a store would have it. `policy.get` and
+      // `policy.set` take a name only (04-contract «slot»), and still find it by that name.
       const named = async (slot: string, table: string) => {
-        const d = (await schemaDraft(s.store, ctx(`create ${slot}`), {
+        const d = (await schemaDraft(s.store, ctx(`create ${table}`), {
           document: {
-            slot,
+            slot: table,
             base_version: null,
             timezone: "Asia/Shanghai",
             tables: [{ ...NOTES, name: table }],
           },
         })) as Any;
         expect(d.outcome).toBe("applied");
+        await s.store.write((tx) =>
+          tx.query("UPDATE slots SET name = $1 WHERE id = $2", [slot, d.slot_id]),
+        );
         return d.slot_id as string;
       };
       const version = async (slot: string) =>

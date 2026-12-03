@@ -1436,8 +1436,10 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     ]);
   });
 
-  it("a name that is another slot's ID: the slot of that name, not the one of that ID", async () => {
-    // The slot named like home's ID is another slot (its own ID); the name wins.
+  it("a name that is another slot's ID: the slot of that ID; the one so named by its own ID", async () => {
+    // A slot named like home's ID, from before such names were refused (10 «名字»): the string is
+    // home's ID (04-contract «slot»). The other is found by its own ID and sent by its name, as
+    // `policy.set` takes a name only.
     serve(ALL, [
       ["home", ID],
       [ID, OTHER],
@@ -1448,8 +1450,11 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       asked,
     });
     expect(r.code).toBe(0);
-    expect(asked[0]).toContain(`${TEXTS.policySetAsk.toString()} ${ID} (${OTHER})?`);
+    expect(asked[0]).toContain(`${TEXTS.policySetAsk.toString()} home (${ID})?`);
+    const byOwnId = await cli(["policy", "set", OTHER, "--deny", "description", "--yes"]);
+    expect(byOwnId.code).toBe(0);
     expect(sent()).toEqual([
+      ["/v1/slots/home/policy", { auto_apply: ALL.filter((c) => c !== "description") }],
       [`/v1/slots/${ID}/policy`, { auto_apply: ALL.filter((c) => c !== "description") }],
     ]);
   });
