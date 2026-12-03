@@ -66,7 +66,7 @@ import { taskOf } from "./history.ts";
 import { type Piece, piecesOver, rowCellsAsOf, rowOf } from "./item-state.ts";
 import { rebuildEstimate } from "./migration-estimate.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import type { KeySpec } from "./rows.ts";
+import { type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
 import { actors } from "./timeline.ts";
@@ -421,7 +421,13 @@ async function listOf(
     { type: "text", dir: "asc" },
     { type: "text", dir: "asc" },
   ];
-  const position = await positionOf(tx, params, { identity, specs, restoreCount: restore, latest });
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    range: rangeOf(visibility),
+    latest,
+  });
   const upTo = position?.seq ?? latest;
   const r = await tx.query<ItemRow>(`${ITEMS} WHERE e.op <= $1 ORDER BY h.at, p.id`, [upTo]);
   const kept = r.rows.flatMap((x) => {
@@ -439,6 +445,7 @@ async function listOf(
     seq: upTo,
     at: position?.at ?? now,
     restoreCount: restore,
+    range: rangeOf(visibility),
     limit,
   });
   const entries = await itemEntries(

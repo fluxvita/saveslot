@@ -65,7 +65,7 @@ import {
   QUERY_KEYS,
 } from "./params.ts";
 import type { QueryInput, QueryOutput } from "./query-io.ts";
-import { cmpKeys, type KeySpec, keyType, keyValue, spansMeet } from "./rows.ts";
+import { cmpKeys, type KeySpec, keyType, keyValue, rangeOf, spansMeet } from "./rows.ts";
 import {
   changedPremiseCovers,
   conditionSql,
@@ -304,7 +304,13 @@ export async function queryDerived(
     })),
     order: order.map((o) => ({ field: o.field.id, dir: o.dir })),
   } as JsonValue);
-  const position = await positionOf(tx, params, { identity, specs, restoreCount: restore, latest });
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    range: rangeOf(input.visibility),
+    latest,
+  });
   const atRead = computedAtRead(t);
   const bases = named.slot.compiled.tables.filter(
     (b): b is CompiledBaseTable =>
@@ -387,6 +393,7 @@ export async function queryDerived(
     seq,
     at: evaluatedAt,
     restoreCount: restore,
+    range: rangeOf(input.visibility),
     limit,
   });
 

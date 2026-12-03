@@ -1,0 +1,477 @@
+// A connection instance's slot range changed after it was issued (04-contract §12, §15, §17;
+// 04-contract-types §8.1; 09-event-format §5.3 `principal.scope_changed`): the order of refusals,
+// the event and what `apply` makes of it, "the same range" without removed slots, a page bound to
+// the range it began with, a write sent again after its slot left the range, the stop conditions
+// of `apply`, and the log replayed and imported with it. Fictional IDs and names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  appendOperation,
+  applyEvents,
+  type ConnectionRecord,
+  changeConnectionSlots,
+  createOpsContext,
+  createTenant,
+  effectOf,
+  eventsOf,
+  importIntoStaging,
+  issueConnection,
+  KERNEL_TABLES,
+  listConnections,
+  OpsError,
+  query,
+  ReadError,
+  type ReadTx,
+  readEvents,
+  readTail,
+  removeSlot,
+  renameConnection,
+  revokeConnection,
+  SchemaDraftError,
+  schemaDraft,
+  type TenantStore,
+  verifyLog,
+  WriteError,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bodyOf, exportFileOf } from "./testing/export-file.fixture.ts";
+import { testBackend } from "./testing/test-backend.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"8".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+
+let minute = 0;
+type Visibility = { kind: "all" } | { kind: "scoped"; slots: { slot: string }[] };
+const ctx = (actor: string, visibility: Visibility = { kind: "all" }) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: null,
+    visibility,
+    idempotency_key_window: 86_400_000,
+    idempotency_window: 86_400_000,
+    now: `2026-11-10T0${Math.floor(++minute / 60)}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  } as never);
+
+/** The context a request of `c` gets, its range read as the service reads it (auth.ts). */
+const as = (c: ConnectionRecord) =>
+  ctx(
+    c.id,
+    c.slots === undefined
+      ? { kind: "all" }
+      : { kind: "scoped", slots: c.slots.map((slot) => ({ slot })) },
+  );
+
+const roots: string[] = [];
+const stores: TenantStore[] = [];
+async function open(name: string): Promise<TenantStore> {
+  const root = mkdtempSync(join(tmpdir(), `saveslot-slot-range-${name}-`));
+  roots.push(root);
+  const s = await testBackend().open(
+    { kind: "pglite", dir: join(root, "tenant") },
+    { create: true },
+  );
+  stores.push(s);
+  return s;
+}
+
+const refusal = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    if (
+      e instanceof OpsError ||
+      e instanceof ReadError ||
+      e instanceof WriteError ||
+      e instanceof SchemaDraftError
+    )
+      return { code: e.code, ...e.detail };
+    throw e;
+  }
+  return "accepted";
+};
+
+/** A slot with one timeless table `runs` (or `table`), created by the user; its ID. */
+async function slot(name: string, table = "runs"): Promise<string> {
+  const r = (await schemaDraft(store, ctx(USER), {
+    document: {
+      slot: name,
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: table,
+          kind: "base",
+          description: "one row each",
+          time: { type: "none" },
+          fields: [{ name: "note", type: "text", description: "what" }],
+        },
+      ],
+    },
+  } as never)) as unknown as { slot_id: string };
+  return r.slot_id;
+}
+
+const tail = (s: TenantStore) => s.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+const connection = async (id: string) =>
+  (await listConnections(store, ctx(USER), { include_revoked: true })).connections.find(
+    (c) => c.id === id,
+  ) as ConnectionRecord;
+const change = (id: string, slots: readonly string[] | "all") =>
+  changeConnectionSlots(store, ctx(USER), { id: id as never, slots: slots as never });
+
+let store: TenantStore;
+let health: string;
+let gym: string;
+let ledger: string;
+let x: ConnectionRecord;
+
+beforeAll(async () => {
+  store = await open("main");
+  await createTenant(store, ctx(USER));
+  health = await slot("health");
+  gym = await slot("gym");
+  ledger = await slot("ledger", "expenses");
+  x = await issueConnection(store, ctx(USER), {
+    name: "watch · connector",
+    slots: [health as never],
+    via: "token",
+  });
+}, T);
+
+afterAll(async () => {
+  await Promise.allSettled(stores.map((s) => s.close()));
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
+}, T);
+
+describe("connections.update with slots: what is refused, in order, and appends nothing", () => {
+  it.each([
+    [
+      "a connection that does not exist, before an empty list",
+      () => change(`ci_${"5".repeat(26)}`, []),
+      { code: "not_found", reason: "connection", param: "id" },
+    ],
+    [
+      "an empty list, before a slot that does not exist",
+      () => change(x.id, []),
+      { code: "invalid_argument", reason: "empty_slots", param: "slots" },
+    ],
+    [
+      "a slot that does not exist",
+      () => change(x.id, [health, `sl_${"0".repeat(16)}`]),
+      { code: "not_found", reason: "slot", param: "slots" },
+    ],
+    [
+      "a connection changing its own range",
+      () => changeConnectionSlots(store, as(x), { id: x.id, slots: "all" }),
+      { code: "insufficient_scope", required_scope: "user_session" },
+    ],
+  ])("%s", async (_, run, expected) => {
+    const before = await tail(store);
+    expect(await refusal(run())).toEqual(expected);
+    expect(await tail(store)).toBe(before);
+  });
+});
+
+describe("the range changes, and principal.scope_changed records the whole new state", () => {
+  it("widened to a list: the slot IDs ascending and once; the scopes as they were", async () => {
+    const before = await tail(store);
+    const r = await change(x.id, [ledger, health, ledger]);
+    expect(r.slots).toEqual([health, ledger].sort());
+    expect(r.scopes).toEqual(x.scopes);
+    const [ev] = await store.read((tx) => readEvents(tx, before + 1, before + 1));
+    expect(ev?.header).toMatchObject({ type: "principal.scope_changed", v: 1, actor: USER });
+    expect(ev?.blocks.get("principal")).toEqual({
+      state: "present",
+      value: { principal: x.id, scopes: x.scopes, slots: [health, ledger].sort() },
+    });
+    expect([...(ev?.blocks.keys() ?? [])].sort()).toEqual(["ctx", "principal"]);
+    expect((await connection(x.id)).slots).toEqual([health, ledger].sort());
+  });
+
+  it("the same range again, in another order: nothing appended", async () => {
+    const before = await tail(store);
+    expect((await change(x.id, [ledger, health])).slots).toEqual([health, ledger].sort());
+    expect(await tail(store)).toBe(before);
+  });
+
+  it('to "all": no slots in the event; "all" again appends nothing', async () => {
+    const before = await tail(store);
+    const r = await change(x.id, "all");
+    expect(r).not.toHaveProperty("slots");
+    const [ev] = await store.read((tx) => readEvents(tx, before + 1, before + 1));
+    expect(ev?.blocks.get("principal")).toEqual({
+      state: "present",
+      value: { principal: x.id, scopes: x.scopes },
+    });
+    await change(x.id, "all");
+    expect(await tail(store)).toBe(before + 1);
+  });
+
+  it("a slot removed from the range does not count: the range without it is the same", async () => {
+    const spare = await slot("spare");
+    await change(x.id, [health, spare]);
+    await removeSlot(store, ctx(USER), { slot_id: spare } as never);
+    const before = await tail(store);
+    expect((await change(x.id, [health])).slots).toEqual([health, spare].sort());
+    expect(await tail(store)).toBe(before);
+    // The removed slot itself is no slot to give.
+    expect(await refusal(change(x.id, [health, spare]))).toEqual({
+      code: "not_found",
+      reason: "slot",
+      param: "slots",
+    });
+    await change(x.id, [health, gym]);
+    expect((await connection(x.id)).slots).toEqual([health, gym].sort());
+  });
+
+  it("a revoked connection is refused (connection_inactive); its name still changes", async () => {
+    const y = await issueConnection(store, ctx(USER), { name: "old tablet", via: "token" });
+    await revokeConnection(store, ctx(USER), { id: y.id });
+    const before = await tail(store);
+    expect(await refusal(change(y.id, [health]))).toEqual({
+      code: "invalid_argument",
+      reason: "connection_inactive",
+      param: "id",
+    });
+    expect(await tail(store)).toBe(before);
+    expect(
+      await renameConnection(store, ctx(USER), { id: y.id, name: "older tablet" }),
+    ).toMatchObject({ name: "older tablet", state: "revoked" });
+  });
+});
+
+describe("a limited range and slot creation", () => {
+  it('a list cannot create a slot; moved to "all", it can; moved back, it cannot', async () => {
+    const draft = (c: ConnectionRecord, name: string) =>
+      schemaDraft(store, as(c), {
+        document: {
+          slot: name,
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "notes",
+              kind: "base",
+              description: "notes",
+              time: { type: "none" },
+              fields: [{ name: "note", type: "text", description: "what" }],
+            },
+          ],
+        },
+      } as never);
+    let c = await change(x.id, [health]);
+    expect(await refusal(draft(c, "journal"))).toEqual({
+      code: "insufficient_scope",
+      required_scope: "all_slots",
+    });
+    c = await change(x.id, "all");
+    expect(await draft(c, "journal")).toMatchObject({ slot_id: expect.stringMatching(/^sl_/) });
+    c = await change(x.id, [health]);
+    expect(await refusal(draft(c, "diary"))).toEqual({
+      code: "insufficient_scope",
+      required_scope: "all_slots",
+    });
+  });
+});
+
+describe("a later page is bound to the range of its first page (04-contract §15)", () => {
+  it("the range changed since: handle_expired (scope_changed), widened or narrowed", async () => {
+    for (const note of ["a", "b", "c"]) {
+      await write(store, ctx(USER), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "health.runs", set: { note } }],
+      });
+    }
+    const page = (c: ConnectionRecord, position?: string) =>
+      query(store, as(c), {
+        table: "health.runs",
+        limit: 1,
+        ...(position !== undefined ? { position } : {}),
+      }) as unknown as Promise<{ next_position: string }>;
+    // Widened since the first page.
+    let c = await change(x.id, [health]);
+    let first = await page(c);
+    expect(first.next_position).toEqual(expect.any(String));
+    expect(await refusal(page(c, first.next_position))).toBe("accepted");
+    c = await change(x.id, [health, gym]);
+    expect(await refusal(page(c, first.next_position))).toEqual({
+      code: "handle_expired",
+      reason: "scope_changed",
+      param: "position",
+    });
+    // Narrowed since the first page.
+    first = await page(c);
+    c = await change(x.id, [health]);
+    expect(await refusal(page(c, first.next_position))).toEqual({
+      code: "handle_expired",
+      reason: "scope_changed",
+      param: "position",
+    });
+  });
+
+  it("a range of all slots: slots created or removed since do not expire the page", async () => {
+    const first = (await query(store, ctx(USER), {
+      table: "health.runs",
+      limit: 1,
+    })) as unknown as {
+      next_position: string;
+    };
+    const temp = await slot("temp");
+    await removeSlot(store, ctx(USER), { slot_id: temp } as never);
+    expect(
+      await refusal(
+        query(store, ctx(USER), { table: "health.runs", limit: 1, position: first.next_position }),
+      ),
+    ).toBe("accepted");
+  });
+
+  it("a position from before positions bound the range is expired, not malformed", async () => {
+    const first = (await query(store, ctx(USER), {
+      table: "health.runs",
+      limit: 1,
+    })) as unknown as {
+      next_position: string;
+    };
+    const o = JSON.parse(Buffer.from(first.next_position, "base64url").toString("utf8"));
+    delete o.w;
+    const old = Buffer.from(JSON.stringify(o), "utf8").toString("base64url");
+    expect(
+      await refusal(query(store, ctx(USER), { table: "health.runs", limit: 1, position: old })),
+    ).toEqual({ code: "handle_expired", reason: "scope_changed", param: "position" });
+  });
+});
+
+describe("a write sent again after its slot left the range (04-contract §5.4)", () => {
+  it("is not replayed, and not written again in a slot of the new range with that table name", async () => {
+    let c = await change(x.id, [health]);
+    const request = {
+      sv: 1,
+      idempotency_key: "sync-0042",
+      ops: [{ intent: "insert", table: "runs", set: { note: "morning run" } }],
+    };
+    expect(effectOf(await write(store, as(c), request))).toMatchObject({ effect: "appended" });
+    expect(effectOf(await write(store, as(c), request))).toMatchObject({ effect: "replayed" });
+    // `runs` in the new range is gym's.
+    c = await change(x.id, [gym]);
+    const before = await tail(store);
+    expect(await refusal(write(store, as(c), request))).toMatchObject({
+      code: "unknown_table",
+      name: "runs",
+      param: "ops/0/table",
+    });
+    expect(await tail(store)).toBe(before);
+    expect(
+      ((await query(store, ctx(USER), { table: "gym.runs" })) as unknown as { total: number })
+        .total,
+    ).toBe(0);
+    await change(x.id, [health]);
+  });
+});
+
+describe("apply stops on a principal.scope_changed the kernel never writes (09 §5.3)", () => {
+  const appendChange = (principal: Record<string, unknown>, actor = USER) =>
+    store.write(async (tx) => {
+      const op = await appendOperation(tx, {
+        actor: actor as never,
+        now: "2026-11-10T09:00:00.000Z" as never,
+        events: [
+          {
+            type: "principal.scope_changed",
+            blocks: {
+              ctx: { now: "2026-11-10T09:00:00.000Z", ruleset_version: 1 },
+              principal,
+            },
+          } as never,
+        ],
+      });
+      await applyEvents(tx, eventsOf(op));
+    });
+
+  it.each([
+    ["other scopes", () => ({ principal: x.id, scopes: ["saveslot.read"], slots: [health] })],
+    [
+      "a slot not in the log",
+      () => ({ principal: x.id, scopes: x.scopes, slots: [`sl_${"3".repeat(16)}`] }),
+    ],
+    [
+      "a connection never registered",
+      () => ({ principal: `ci_${"4".repeat(26)}`, scopes: x.scopes }),
+    ],
+  ])("%s", async (_, principal) => {
+    const before = await tail(store);
+    await expect(appendChange(principal())).rejects.toThrow();
+    expect(await tail(store)).toBe(before);
+  });
+
+  it("a revoked connection", async () => {
+    const z = await issueConnection(store, ctx(USER), { name: "gone", via: "token" });
+    await revokeConnection(store, ctx(USER), { id: z.id });
+    await expect(appendChange({ principal: z.id, scopes: z.scopes })).rejects.toThrow(/revoked/);
+  });
+});
+
+/** Every row of every materialized table, in a fixed order. */
+async function materialized(tx: ReadTx): Promise<Record<string, unknown[]>> {
+  const out: Record<string, unknown[]> = {};
+  for (const t of KERNEL_TABLES.filter((t) => t.class === "materialized")) {
+    const r = await tx.query(`SELECT * FROM ${t.name}`);
+    out[t.name] = r.rows
+      .map((row) => JSON.stringify(row, (_, v) => (typeof v === "bigint" ? String(v) : v)))
+      .sort();
+  }
+  return out;
+}
+
+describe("replayed, verified and imported with the event", () => {
+  it(
+    "the log is intact; replayed from the start into an empty storage, the same principals",
+    async () => {
+      expect(await store.read((tx) => verifyLog(tx))).toMatchObject({ chain: { intact: true } });
+      const replica = await open("replica");
+      const events = await store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+      const content = await store.read((tx) =>
+        tx.query("SELECT * FROM content ORDER BY seq, path"),
+      );
+      await replica.write(async (tx) => {
+        for (const rows of [
+          ["events", events.rows],
+          ["content", content.rows],
+        ] as const) {
+          for (const r of rows[1]) {
+            const cols = Object.keys(r);
+            await tx.query(
+              `INSERT INTO ${rows[0]} (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
+              Object.values(r) as never,
+            );
+          }
+        }
+        await applyEvents(tx, await readEvents(tx, 1, (await readTail(tx))?.seq ?? 0));
+      });
+      const live = await store.read(materialized);
+      const again = await replica.read(materialized);
+      expect(again["principals"]).toEqual(live["principals"]);
+    },
+    T,
+  );
+
+  it(
+    "an export of it imports: the staging storage has the same principals",
+    async () => {
+      const file = await exportFileOf(store, TENANT);
+      expect(file.some((l) => l.includes('"principal.scope_changed"'))).toBe(true);
+      const staging = await open("staging");
+      await importIntoStaging({ staging, body: bodyOf(file, 999) });
+      const rows = (s: TenantStore) =>
+        s.read(async (tx) => (await tx.query("SELECT * FROM principals ORDER BY id")).rows);
+      expect(await rows(staging)).toEqual(await rows(store));
+    },
+    T,
+  );
+});

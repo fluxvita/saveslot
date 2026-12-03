@@ -179,6 +179,16 @@ export type Change =
   | { readonly kind: "principal_insert"; readonly row: PrincipalRow }
   | { readonly kind: "principal_rename"; readonly id: string; readonly name: string | null }
   | { readonly kind: "principal_revoke"; readonly id: string }
+  /**
+   * `principal.scope_changed`: the connection's scopes and slot range, as the event's `principal`
+   * block gives them (canonical JSON; `slots` null: all slots).
+   */
+  | {
+      readonly kind: "principal_scope_change";
+      readonly id: string;
+      readonly scopes: string;
+      readonly slots: string | null;
+    }
   /** `tenant.imported`: every active principal registered before it is disabled, `system` aside. */
   | { readonly kind: "principals_disable" }
   /** `tenant.imported`: its user, registered by it or already by the imported log, is active. */

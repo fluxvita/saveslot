@@ -54,7 +54,7 @@ import { rowDetails } from "./detail.ts";
 import { type CellEnds, stretchEnds } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { bizPoint, kindOf, type TableKind } from "./params.ts";
-import { cmpText, correctedWithin, type KeySpec } from "./rows.ts";
+import { cmpText, correctedWithin, type KeySpec, rangeOf } from "./rows.ts";
 import {
   correctSpansOf,
   decode,
@@ -650,6 +650,7 @@ export async function asOfInTx(
     identity,
     specs,
     restoreCount: restore,
+    range: rangeOf(input.visibility),
     latest,
     condition: true,
     version,
@@ -932,6 +933,7 @@ export async function asOfInTx(
       logAt: position?.logAt ?? latest,
       at: position?.at ?? input.now,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       limit: limitOf(params),
       ...(condition !== undefined ? { condition } : {}),
       version,

@@ -18,7 +18,7 @@ import {
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import type { KeySpec } from "./rows.ts";
+import { type KeySpec, rangeOf } from "./rows.ts";
 import { restoreCount } from "./select.ts";
 import { visibleSlots } from "./slots.ts";
 import { actors } from "./timeline.ts";
@@ -236,6 +236,8 @@ export async function readsListInTx(
     identity,
     specs,
     restoreCount: restore,
+    // For user sessions only: the range is all slots.
+    range: rangeOf({ kind: "all" }),
     latest,
     // The state the first page's last read record read: no later than the first page, so a
     // deletion changed since then only ever expires the position once too often, never misses.
@@ -252,6 +254,7 @@ export async function readsListInTx(
       seq: upTo,
       at: position?.at ?? input.now,
       restoreCount: restore,
+      range: rangeOf({ kind: "all" }),
       limit: limitOf(params),
     },
   );

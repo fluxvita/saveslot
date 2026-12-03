@@ -97,10 +97,12 @@ import {
   type NormalizedField,
   type NormalizedOp,
   type NormalizedWrite,
+  nearest,
   normalizeWrite,
   type RequestError,
   requestContent,
   resolveWriteSlot,
+  splitTableName,
   tag,
   type Visibility,
   visibleTables,
@@ -1614,6 +1616,7 @@ async function writeIn(
   const byKeyOnly = req.ops.every((o) => o.target.kind === "external_key");
   const keyed = !byKeyOnly || req.requestKey.idempotencyKey !== undefined;
   const found = keyed ? await findWriteRequest(tx, rk, now, input.windows) : undefined;
+  if (found !== undefined) await inRangeOrRefused(tx, found.op, input.params, visible);
   // The original write a pending deletion lists: not written again, nothing of it given back
   // (03-deletion «宽限期内重发»).
   if (found?.deletion !== undefined) return deletedReceipt(tx, found.op, found.deletion);
@@ -3243,6 +3246,42 @@ function inlineNotStored(
 }
 
 /**
+ * A request sent again is replayed only while the slot its original write is in stays in the
+ * caller's range (04-contract §5.4 «重放之前先核可见范围»): a connection whose range was narrowed
+ * since gets no receipt of a slot that no longer exists for it. It is refused as a table that does
+ * not exist, and its names are not resolved again within the current range (a bare table name could
+ * now be another slot's table of that name), so nothing more is written under its request key.
+ */
+async function inRangeOrRefused(
+  tx: ReadTx,
+  op: number,
+  params: unknown,
+  visible: readonly SeenSlot[],
+): Promise<void> {
+  const r = await tx.query<{ slot: string | null }>(
+    "SELECT slot FROM events WHERE op = $1 AND type = 'write.head'",
+    [op],
+  );
+  const slot = r.rows[0]?.slot ?? undefined;
+  if (slot === undefined || visible.some((s) => s.slot === slot)) return;
+  const ops = isObj(params) ? get(params, "ops") : undefined;
+  const first = Array.isArray(ops) && isObj(ops[0]) ? get(ops[0], "table") : undefined;
+  const name = typeof first === "string" ? first : "";
+  const [prefix] = splitTableName(name);
+  const named = visible.flatMap((s) =>
+    s.tables.map((t) => ({
+      name: prefix === undefined ? t.name : `${s.name}.${t.name}`,
+      aliases: (t.aliases ?? []).map((a) => (prefix === undefined ? a : `${s.name}.${a}`)),
+    })),
+  );
+  throw new WriteError("unknown_table", "the request is refused: unknown_table", {
+    param: "ops/0/table",
+    name,
+    nearest: nearest(name, named),
+  });
+}
+
+/**
  * The first receipt of a request sent again, found before the request is resolved against the
  * current definition (04-write-and-read «重发时返回什么»; 04-contract §14): its request key worked
  * out from the request as sent (`requestContent`, as normalizing does; an explicit idempotency key
@@ -3318,6 +3357,7 @@ async function replayBeforeResolving(
     throw e;
   }
   if (found === undefined) return undefined;
+  await inRangeOrRefused(tx, found.op, raw, visible);
   if (found.deletion !== undefined && explicit !== undefined) return undefined;
   // The original write: its slot, the version it was sent at, the tables it wrote.
   const head = await tx.query<{ slot: string | null; path: string; body: string | null }>(

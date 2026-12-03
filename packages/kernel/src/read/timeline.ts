@@ -30,7 +30,7 @@ import {
 import { intervalOf } from "./interval.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { declaringOps } from "./premise-entries.ts";
-import { cmpKeys, type KeySpec } from "./rows.ts";
+import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
 import { decode, INSTANT_TEXT, logPosition, physical, restoreCount, selectOf } from "./select.ts";
 import {
   type Actor,
@@ -183,7 +183,13 @@ export async function timelineInTx(
     { type: "count", dir: "desc" },
     { type: "count", dir: "desc" },
   ];
-  const position = await positionOf(tx, params, { identity, specs, restoreCount: restore, latest });
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    range: rangeOf(input.visibility),
+    latest,
+  });
   const upTo = position?.seq ?? latest;
   const events = (await baseEvents(tx, t.id, target.id)).filter((e) => e.op <= upTo);
   // The premises declared on the row, by op; a restatement or clearing has no base write.
@@ -583,6 +589,7 @@ export async function timelineInTx(
       seq: upTo,
       at: position?.at ?? input.now,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       limit: limitOf(params),
     },
   );

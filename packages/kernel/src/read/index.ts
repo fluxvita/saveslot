@@ -50,6 +50,7 @@ export {
 } from "./profile.ts";
 export { fingerprint, type QueryInput, type QueryOutput, queryInTx } from "./query.ts";
 export { type ReadsListResult, readsListInTx } from "./reads-list.ts";
+export { rangeOf } from "./rows.ts";
 export { logPosition, restoreCount } from "./select.ts";
 export {
   slotCreators,

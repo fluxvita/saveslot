@@ -52,7 +52,7 @@ import { readableContentOf } from "../store/readable-content.ts";
 import { isCorrection } from "./correction.ts";
 import { taskOf } from "./history.ts";
 import { digest, limitOf, positionOf } from "./page.ts";
-import { encodePosition, type KeySpec } from "./rows.ts";
+import { encodePosition, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
 import { type Actor, invalid, notImplemented, ReadError } from "./types.ts";
@@ -379,7 +379,13 @@ export async function sourcesInTx(
     // The search text stays out of the position: only that it is the same text.
     q: needle === undefined ? null : digest(needle),
   });
-  const position = await positionOf(tx, params, { identity, specs, restoreCount: restore, latest });
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    range: rangeOf(input.visibility),
+    latest,
+  });
   const upTo = position?.seq ?? latest;
   const at = position?.at ?? input.now;
   const after = position?.keys[0] as number | undefined;
@@ -562,7 +568,13 @@ export async function sourcesInTx(
   const lastKey = needle !== undefined && taken.length < limit ? scannedTo : taken.at(-1)?.row.seq;
   const next =
     more && lastKey !== undefined
-      ? encodePosition(identity, { seq: upTo, at, restoreCount: restore, keys: [lastKey] })
+      ? encodePosition(identity, {
+          range: rangeOf(input.visibility),
+          seq: upTo,
+          at,
+          restoreCount: restore,
+          keys: [lastKey],
+        })
       : undefined;
   return {
     result: {
