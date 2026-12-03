@@ -12,7 +12,7 @@
 import type { ListedSlot } from "@fluxvita/saveslot-service";
 import type { ToolName } from "./names.ts";
 import { type Line, name, num, renderWithin, t, untrusted } from "./text.ts";
-import { compose, FIXED_INSTRUCTIONS, INSTRUCTIONS } from "./texts.ts";
+import { compose, FIXED_INSTRUCTIONS, FIXED_WRITE_LINE, INSTRUCTIONS, type Text } from "./texts.ts";
 
 /** The slot list at most, its lead included, in code points (05 §9 «slot 清单» 3). */
 export const SLOT_LIST_MAX = 660;
@@ -97,8 +97,17 @@ if (READ_LINE < 0) throw new Error("INSTRUCTIONS has no line on when to read");
  * says where to see the slots; no user content goes in.
  */
 export function fixedInstructions(all: ReadonlySet<ToolName>): string {
+  // The line on writing asks for no words of the user's (05 §15 «客户端配置»).
+  const ownWrite = (l: Text): Text =>
+    l.map((p) =>
+      typeof p !== "string" && p.text.startsWith("When to write:")
+        ? { ...p, text: FIXED_WRITE_LINE }
+        : p,
+    );
   const lines = INSTRUCTIONS.lines
-    .map((l, i) => (i === READ_LINE ? FIXED_INSTRUCTIONS.read : compose(l, all, { range: "all" })))
+    .map((l, i) =>
+      i === READ_LINE ? FIXED_INSTRUCTIONS.read : compose(ownWrite(l), all, { range: "all" }),
+    )
     .filter((l) => l !== "");
   return [...lines, FIXED_INSTRUCTIONS.slots].join("\n");
 }

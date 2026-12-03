@@ -1064,6 +1064,9 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
     - `instructions` 对所有账户、所有凭证都是同一份：按全部工具、能看到全部 slot 组成，不带 slot 清单，清单的位置说明 slot 与表因人而异、用 `saveslot_catalog` 查看；不含任何用户内容。
     - 工具的参数格式只用 OpenAPI 模式对象那个子集里有的写法（只认这个子集的函数调用接口遇到别的关键字会拒收整个工具）：不用 `additionalProperties`、`prefixItems`、`oneOf`、`const` 与类型列表；能为空写成 `nullable`，`oneOf` 写成 `anyOf`，定长数组写成 `items` 加 `minItems`、`maxItems`。参数照旧按契约校验，格式放宽不多收任何参数。
     - 工具的结果只说事实和接下来可以做什么（比如待确认的项可以用 `saveslot_resolve` 确认或拒绝、由用户决定），不告诉模型要对用户说什么、问什么，也不写「用户同意之后再调某个工具」这类指令；空目录时说明 slot 怎么建。报错仍可以给出下一步。
+    - 写入工具 `saveslot_write` 不收 `evidence`，不要用户的原话：改收可选的 `source`，至多 80 个字符，用几个字说事实从哪来，记成一段 `agent_note`。op 里没有 `premises` 与 `evidence_refs`，参数里就没有对象数组套对象数组。带了这几个参数的报 `invalid_argument`。不给 `source` 的写入照常成立，记录没有来源，读、改、撤销都不受影响。`instructions` 的「何时写」一条相应地只提 `source`。
+    - `saveslot_catalog` 看一个 slot 全部定义的那一级叫 `document`（默认配置叫 `schema`），参数、结果与报错里都用这个名字；`schema` 在这里不是级别。
+    - `saveslot_sql` 的说明开头写明方言与上限：只读，一条 PostgreSQL 写法的 `SELECT`，用于联表、汇总与时间窗口，每页至多 1000 行。
     - 列出哪些工具仍按凭证的 scope 裁剪，与默认配置相同。
 - **退出登录**：一次登录退出时（本地账户在网页上退出，或平台的退出通知），它签发的东西随之作废；网页登录过期不作废它们（[`02-architecture.md`](02-architecture.md) §12「身份提供者」的「退出登录」）：这次登录同意过、还没兑换的授权码，批准过、还没取走的设备码（删掉；再来兑换报 `invalid_grant`，与登录已经结束时相同），以及来自它的用户会话（CLI 登录的与工作台的：授权作废，访问令牌与刷新令牌删掉，日志里没有事件）。**连接实例不随退出作废**：它是用户交给应用的长期访问，不是一次登录；要停掉它，由用户吊销，或停用账户。
   - **本地账户**：在网页上退出（`POST /account/logout`）时，作废这一次网页登录签发的。

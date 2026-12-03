@@ -629,6 +629,41 @@ export const INSTRUCTIONS = {
 } as const;
 
 /**
+ * The fixed profile's own wording of its tools (05 §15 «客户端配置»): catalog's `schema` level under
+ * another name, so it does not read as a generic schema lookup; a flatter write, with no evidence
+ * segments or premises and an optional short `source` in their place, never the user's words; the
+ * SQL tool's dialect and bounds stated.
+ */
+export const FIXED_TOOLS = {
+  /** catalog's `schema` level as the fixed profile names it. */
+  documentLevel: "document",
+  write: {
+    /** The longest `source` taken, in characters. */
+    sourceMax: 80,
+    source: [
+      "Optional: where the facts came from, in a few words, such as `stated in chat` or `from a receipt photo`. At most 80 characters. Never the user's words or a summary of them.",
+    ],
+    ops: [
+      'One or more operations on one slot, in order; all succeed or none does. Each: `intent`; `table`; `row` (`r_…`, an existing row of an event table or a table without time), or `entity` / `entity_key` (a state table); `ver` as read; `set` (field name → value; a value with a unit as `{value, unit}`; `null` clears an optional field); for state tables `valid_from` (included) and `valid_to` (not included; `next_change` by default, or `open`); `revert: {undo: n, include_later?}` instead of `set`. Tell "it changed" (`update`) from "it was recorded wrongly" (`correct`).',
+      "`external_key`: the record's key in the system it comes from.",
+    ],
+    set: [
+      "Required except with `revoke` and `revert`. Field name → value, only the fields to change; a value with a unit as `{value, unit}`; `null` clears an optional field.",
+    ],
+    /** The default description's pieces the fixed profile leaves out: they speak of what it does not take. */
+    leftOut: ["When what you write was decided from other records in saveslot"],
+  },
+  sql: {
+    dialect:
+      "Restricted SQL, read-only: one SELECT in PostgreSQL's syntax, with only the functions, operators and aggregates on saveslot's list; no writes, no schema statements, no NOW(). For joins, aggregates and time windows; tables and fields by name. At most 1,000 rows a page (`max_rows`, default 100).",
+  },
+} as const;
+
+/** The fixed profile's line on when to write: no request for the user's own words. */
+export const FIXED_WRITE_LINE =
+  "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write; its `source` may say in a few words where the facts came from, never the user's words. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.";
+
+/**
  * The fixed profile's `instructions` (05 §15 «客户端配置»): the same for every account and every
  * credential, so the slot list's place says where to see the slots, and the line on reading does
  * not point to a list. The other lines are the default profile's, composed for a credential with

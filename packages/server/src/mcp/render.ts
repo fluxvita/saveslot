@@ -847,10 +847,10 @@ export interface RenderFor {
  * Whether the result being rendered is for the fixed profile: set by renderStrict for the one
  * synchronous render it runs, and read where a sentence tells the model what to say or ask.
  */
-let factsOnly = false;
+let fixedProfile = false;
 
 /** The sentence that directs the model, or for the fixed profile the one that states the facts. */
-const directed = (says: Line, facts: Line): Line => (factsOnly ? facts : says);
+const directed = (says: Line, facts: Line): Line => (fixedProfile ? facts : says);
 
 /**
  * The next step when the credential sees no slot: the sentence `instructions` has in place of the
@@ -2547,7 +2547,9 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
   out.push(...changeLines(r["changes"], !applied, "  "), schemaImpactLine(r["impact"], ""));
   if (applied) {
     out.push(
-      t`Its whole schema now: saveslot_catalog with level "schema". Write with sv ${count(r["sv"])}.`,
+      fixedProfile
+        ? t`Its whole schema now: saveslot_catalog with level "document". Write with sv ${count(r["sv"])}.`
+        : t`Its whole schema now: saveslot_catalog with level "schema". Write with sv ${count(r["sv"])}.`,
     );
   } else {
     out.push(
@@ -2655,14 +2657,14 @@ export function renderStrict(
 ): string {
   const f = RENDER.get(tool);
   if (f === undefined) throw new Error("no renderer");
-  factsOnly = who?.fixed === true;
+  fixedProfile = who?.fixed === true;
   try {
     const out = f(result, now, who);
     if (Array.isArray(out)) return render(out);
     if ("table" in out) return renderTable(out.lead, out.header, out.rows, out.tail);
     return renderJson(out.lead, result);
   } finally {
-    factsOnly = false;
+    fixedProfile = false;
   }
 }
 
@@ -2714,7 +2716,9 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
     schema_incompatible: () =>
       t`The slot's schema changed since the version this request was written for: read it again with saveslot_catalog, and write with the sv it gives.`,
     draft_outdated: () =>
-      t`Get the slot's current document with saveslot_catalog (level "schema"), make the change on it, and submit it again.`,
+      fixedProfile
+        ? t`Get the slot's current document with saveslot_catalog (level "document"), make the change on it, and submit it again.`
+        : t`Get the slot's current document with saveslot_catalog (level "schema"), make the change on it, and submit it again.`,
     field_unmatched: () =>
       t`A table you change lists all its fields: to rename a field, keep it with its id; to drop it, list it in the table's drop_fields.`,
     confirmation_mismatch: () =>
@@ -3153,7 +3157,9 @@ function ownNext(error: R): Part[] | undefined {
     reason === "base_version" &&
     int(error["current_sv"]) !== undefined
   ) {
-    return t`The slot is at schema v${count(error["current_sv"])} now: get its current document with saveslot_catalog (level "schema"), make the change on it, and submit it again.`;
+    return fixedProfile
+      ? t`The slot is at schema v${count(error["current_sv"])} now: get its current document with saveslot_catalog (level "document"), make the change on it, and submit it again.`
+      : t`The slot is at schema v${count(error["current_sv"])} now: get its current document with saveslot_catalog (level "schema"), make the change on it, and submit it again.`;
   }
   if (c === "draft_outdated" && reason === "table_written") {
     return t`A table this draft changes has been written since the draft was submitted, so its change, made for a table never written, cannot be confirmed: reject the draft, or submit a new one.`;
@@ -3247,10 +3253,17 @@ function readFirstNext(error: R): Part[] {
 }
 
 /** A contract error as text (05 §7): what was refused, and the next step; never no text. */
-export function renderError(error: R, now: Date = new Date()): string {
+export function renderError(
+  error: R,
+  now: Date = new Date(),
+  who?: Pick<RenderFor, "fixed">,
+): string {
+  fixedProfile = who?.fixed === true;
   try {
     return render(errorLines(error, now));
   } catch {
     return renderJson([], asPlain({ error }, { error: { code: "internal" } }));
+  } finally {
+    fixedProfile = false;
   }
 }

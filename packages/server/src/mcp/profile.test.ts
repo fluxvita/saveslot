@@ -17,9 +17,10 @@ import type { ApiContext } from "../api.ts";
 import { type LocalListener, listenLocal } from "../local.ts";
 import { fixedInstructions } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
-import { renderStrict } from "./render.ts";
+import { renderError, renderStrict } from "./render.ts";
 import { OUTSIDE_SUBSET, subsetSchema } from "./schema-subset.ts";
-import { describe as describeTool, TOOLS } from "./tools.ts";
+import { FIXED_TOOLS, FIXED_WRITE_LINE } from "./texts.ts";
+import { describe as describeTool, fixedTool, TOOLS, type Tool } from "./tools.ts";
 
 const ALL = new Set(TOOLS.map((t) => t.name));
 const golden = (file: string) => `./__golden__/${file}`;
@@ -252,5 +253,84 @@ describe("over /mcp, chosen by the caller's profile", () => {
     expect(tools).toEqual(
       TOOLS.filter((t) => principal.scopes.includes(t.scope)).map((t) => describeTool(t, names)),
     );
+  });
+});
+
+describe("the fixed profile's tools", () => {
+  const fixedOf = (name: string) => fixedTool(TOOLS.find((t) => t.name === name) as Tool);
+  const listed = TOOLS.map((t) => describeTool(fixedTool(t), ALL));
+  const texts = JSON.stringify(listed);
+
+  it("ask for no words of the user's, and name catalog's level by its new name", () => {
+    for (const words of [/own words/i, /not rewritten/i]) expect(texts).not.toMatch(words);
+    // The history and sources tools still filter by evidence kind; the write tool asks for none.
+    const write = JSON.stringify(listed.find((t) => t.name === "saveslot_write"));
+    for (const words of [/user_message/, /`evidence`/]) expect(write).not.toMatch(words);
+    expect(texts).not.toMatch(/level[:]? \\?"schema\\?"/);
+    expect(texts).toContain(`level: \\"${FIXED_TOOLS.documentLevel}\\"`);
+    expect(fixedInstructions(ALL)).toContain(FIXED_WRITE_LINE);
+    expect(fixedInstructions(ALL)).not.toMatch(/own words/i);
+  });
+
+  it("the write tool: no array of objects inside another array of objects", () => {
+    const nested = (v: unknown, inArrayOfObjects: boolean): boolean => {
+      if (typeof v !== "object" || v === null) return false;
+      const o = v as Record<string, unknown>;
+      const items = o["items"] as Record<string, unknown> | undefined;
+      const ofObjects = o["type"] === "array" && items?.["type"] === "object";
+      if (ofObjects && inArrayOfObjects) return true;
+      return Object.entries(o).some(([k, x]) =>
+        k === "properties" && typeof x === "object" && x !== null
+          ? Object.values(x).some((p) => nested(p, inArrayOfObjects))
+          : nested(x, inArrayOfObjects || ofObjects),
+      );
+    };
+    const write = listed.find((t) => t.name === "saveslot_write");
+    expect(nested(write?.inputSchema, false)).toBe(false);
+    // The default one has such nesting (ops → premises): the check would see it.
+    const plain = describeTool(TOOLS.find((t) => t.name === "saveslot_write") as Tool, ALL);
+    expect(nested(plain.inputSchema, false)).toBe(true);
+  });
+
+  it("the write tool: a short source becomes the agent's note; evidence and premises are refused", () => {
+    const w = fixedOf("saveslot_write");
+    const op = { intent: "insert", table: "ledger.expenses", set: { note: "tea" } };
+    expect(w.read?.({ source: "stated in chat", ops: [op] })).toEqual({
+      ops: [op],
+      evidence: [{ kind: "agent_note", text: "stated in chat" }],
+    });
+    // None given: no evidence; the write stands without it.
+    expect(w.read?.({ ops: [op] })).toEqual({ ops: [op] });
+    expect(() => w.read?.({ ops: [op], evidence: [] })).toThrow("not a parameter");
+    expect(() => w.read?.({ ops: [op], source: "x".repeat(81) })).toThrow("at most 80");
+    expect(w.refuse?.({ ops: [{ ...op, premises: [] }] })).toBe("ops/0/premises");
+    expect(w.refuse?.({ ops: [{ ...op, evidence_refs: [0] }] })).toBe("ops/0/evidence_refs");
+    for (const x of w.examples) expect(() => w.read?.(x)).not.toThrow();
+  });
+
+  it("the catalog: `document` is read as the contract's `schema`; `schema` is no level of it", () => {
+    const c = fixedOf("saveslot_catalog");
+    expect(c.read?.({ level: "document", slot: "ledger" })).toEqual({
+      level: "schema",
+      slot: "ledger",
+    });
+    expect(() => c.read?.({ level: "schema", slot: "ledger" })).toThrow("not a parameter");
+  });
+
+  it("the SQL tool states its dialect and bounds", () => {
+    const sql = listed.find((t) => t.name === "saveslot_sql");
+    expect(sql?.description).toMatch(
+      /^Restricted SQL, read-only: one SELECT in PostgreSQL's syntax/,
+    );
+    expect(sql?.description).toMatch(/bytes/);
+  });
+
+  it("a result and an error that point to the catalog's document use its new name", () => {
+    const text = renderError(
+      { code: "schema_conflict", reason: "draft_outdated", current_sv: 3, message: "x" },
+      new Date(),
+      { fixed: true },
+    );
+    expect(text).not.toMatch(/level "schema"/);
   });
 });

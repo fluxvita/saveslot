@@ -4,7 +4,12 @@
 // named in `withheld`.
 
 import { SOURCE_KINDS } from "@fluxvita/saveslot-contract";
-import type { Operation, Principal, Scope } from "@fluxvita/saveslot-service";
+import {
+  ContractError,
+  type Operation,
+  type Principal,
+  type Scope,
+} from "@fluxvita/saveslot-service";
 import type { JSONObject } from "@modelcontextprotocol/server";
 import type { ToolName } from "./names.ts";
 import {
@@ -12,6 +17,7 @@ import {
   COMMON,
   compose,
   DRAFT_IDEMPOTENCY_KEY,
+  FIXED_TOOLS,
   HISTORY,
   IDEMPOTENCY_KEY,
   PENDING,
@@ -665,4 +671,144 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
     // `annotations.title`, then `name`, and some hosts read only the annotations.
     annotations: { title: tool.title, ...tool.annotations },
   };
+}
+
+// --- the fixed profile (05 §15 «客户端配置») ---------------------------------------------------
+
+/** catalog's `schema` level as the fixed profile names it, in a text. */
+export function withDocumentLevel(text: string): string {
+  const d = FIXED_TOOLS.documentLevel;
+  return text
+    .replaceAll('level: "schema"', `level: "${d}"`)
+    .replaceAll('level "schema"', `level "${d}"`)
+    .replaceAll('level \\"schema\\"', `level \\"${d}\\"`)
+    .replaceAll("with `schema`", `with \`${d}\``)
+    .replaceAll("`schema`: the full", `\`${d}\`: the full`);
+}
+
+const documentLevel = (text: Text): Text =>
+  text.map((p) =>
+    typeof p === "string" ? withDocumentLevel(p) : { ...p, text: withDocumentLevel(p.text) },
+  );
+
+const notAParameter = (param: string) =>
+  new ContractError("invalid_argument", "not a parameter of this tool", {
+    reason: "malformed",
+    param,
+  });
+
+/** A write op on the fixed profile: no premises and no evidence indexes, so no nested objects. */
+const {
+  premises: _premises,
+  evidence_refs: _refs,
+  ...FIXED_OP_PROPERTIES
+} = (WRITE_OP as { properties: Record<string, JsonSchema> }).properties;
+const { premises: _p, evidence_refs: _r, set: _set, ...FIXED_OP_TEXTS } = WRITE_OP_FIELDS;
+
+function fixedWrite(t: Tool): Tool {
+  const { evidence: _evidence, ops, ...params } = t.params;
+  const w = FIXED_TOOLS.write;
+  return {
+    ...t,
+    description: t.description.filter(
+      (p) => !w.leftOut.some((x) => (typeof p === "string" ? p : p.text).startsWith(x)),
+    ),
+    params: {
+      ...params,
+      source: { schema: { type: "string", maxLength: w.sourceMax }, text: w.source },
+      ops: {
+        ...(ops as Param),
+        schema: {
+          type: "array",
+          minItems: 1,
+          items: { ...WRITE_OP, properties: FIXED_OP_PROPERTIES },
+        },
+        text: w.ops,
+        fields: { ...FIXED_OP_TEXTS, set: w.set },
+      },
+    },
+    // A source is a short note of the agent's, kept as such: the contract's `agent_note`.
+    read: (args) => {
+      if (Object.hasOwn(args, "evidence")) throw notAParameter("evidence");
+      const { source, ...rest } = args;
+      if (source !== undefined) {
+        if (typeof source !== "string" || Array.from(source).length > w.sourceMax) {
+          throw new ContractError(
+            "invalid_argument",
+            `source is a string of at most ${w.sourceMax} characters`,
+            { reason: "malformed", param: "source" },
+          );
+        }
+      }
+      const read = t.read?.(rest) ?? rest;
+      return source === undefined || source === ""
+        ? read
+        : { ...read, evidence: [{ kind: "agent_note", text: source }] };
+    },
+    refuse: (args) => {
+      const ops = Array.isArray(args["ops"]) ? (args["ops"] as unknown[]) : [];
+      for (const [i, op] of ops.entries()) {
+        for (const k of ["premises", "evidence_refs"]) {
+          if (op !== null && typeof op === "object" && k in op) return `ops/${i}/${k}`;
+        }
+      }
+      return t.refuse?.(args);
+    },
+    examples: [
+      {
+        sv: 1,
+        source: "stated in chat",
+        ops: [
+          { intent: "insert", table: "ledger.expenses", set: { date: "2026-11-16", note: "tea" } },
+        ],
+        task: "examples",
+      },
+    ],
+  };
+}
+
+function fixedCatalog(t: Tool): Tool {
+  const level = t.params["level"] as Param;
+  const d = FIXED_TOOLS.documentLevel;
+  return {
+    ...t,
+    description: documentLevel(t.description),
+    params: {
+      ...Object.fromEntries(
+        Object.entries(t.params).map(([k, p]) => [k, { ...p, text: documentLevel(p.text) }]),
+      ),
+      level: {
+        ...level,
+        schema: { type: "string", enum: ["list", "table", d] },
+        text: documentLevel(level.text),
+      },
+    },
+    // The level by its contract name; `schema` itself is no level of this profile's.
+    read: (args) => {
+      if (args["level"] === "schema") throw notAParameter("level");
+      return args["level"] === d ? { ...args, level: "schema" } : args;
+    },
+  };
+}
+
+/** A tool as the fixed profile lists and calls it. */
+export function fixedTool(t: Tool): Tool {
+  switch (t.name) {
+    case "saveslot_catalog":
+      return fixedCatalog(t);
+    case "saveslot_write":
+      return fixedWrite(t);
+    case "saveslot_schema_draft":
+      return {
+        ...t,
+        description: documentLevel(t.description),
+        params: Object.fromEntries(
+          Object.entries(t.params).map(([k, p]) => [k, { ...p, text: documentLevel(p.text) }]),
+        ),
+      };
+    case "saveslot_sql":
+      return { ...t, description: [FIXED_TOOLS.sql.dialect, ...t.description.slice(1)] };
+    default:
+      return t;
+  }
 }

@@ -59,7 +59,15 @@ import { fixedInstructions, instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
 import { renderError, renderResult } from "./render.ts";
 import { subsetSchema } from "./schema-subset.ts";
-import { describe, mayCall, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
+import {
+  describe,
+  fixedTool,
+  mayCall,
+  TOOLS,
+  type Tool,
+  type ToolName,
+  toolsFor,
+} from "./tools.ts";
 
 /** How long a `server/discover` result may be cached (05 §11; 08-open-questions). */
 const DISCOVER_TTL_MS = 5 * 60_000;
@@ -154,15 +162,16 @@ export function createMcpAdapter(o: { readonly version: () => string }): McpAdap
  */
 async function serverFor(caller: Caller, version: string): Promise<Server> {
   const { principal, tenant } = caller;
-  const listed = toolsFor(principal);
+  // The fixed profile (05 §15 «客户端配置»): its own wording and shapes of the same tools.
+  const fixed = caller.profile === "fixed";
+  const listed = fixed ? toolsFor(principal).map(fixedTool) : toolsFor(principal);
   const names = new Set<ToolName>(listed.map((t) => t.name));
   const scoped = principal.visibility.kind === "scoped";
   // The slots it sees, by name and table count: read outside any operation, so no read is
   // recorded (05 §9 «slot 清单» 7, §10.1 rule 1).
   const slots = () => slotList(tenant, principal.visibility);
-  // The fixed profile (05 §15 «客户端配置»): the same instructions for every account and credential,
-  // and the input schemas in the subset function-calling APIs take.
-  const fixed = caller.profile === "fixed";
+  // The fixed profile: the same instructions for every account and credential, and the input
+  // schemas in the subset function-calling APIs take.
   const instructions = !caller.handshake
     ? undefined
     : fixed
@@ -312,7 +321,12 @@ async function call(
   if ("error" in outcome) {
     return {
       isError: true,
-      content: [{ type: "text", text: renderError(outcome.error, new Date(ctx.now())) }],
+      content: [
+        {
+          type: "text",
+          text: renderError(outcome.error, new Date(ctx.now()), { fixed: profile === "fixed" }),
+        },
+      ],
     };
   }
   // The text only, inside the untrusted boundary (05 §3, §5): no structuredContent, whose
