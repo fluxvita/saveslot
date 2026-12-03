@@ -20,6 +20,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -1493,3 +1494,51 @@ describe("a request sent again across a switch that dropped its field: its first
     T,
   );
 });
+
+// Two processes opening one tenant at once, each taking up the migration a crash left started
+// (08-schema-migration «失败与崩溃»; 02-architecture §7 «锁与格式核对»): the build and switch are one
+// write transaction, every write transaction takes the tenant's write lock first, and the second,
+// once it holds it, finds the migration over. On PostgreSQL only: PGlite has one connection to a
+// database.
+describe.skipIf(TEST_BACKEND !== "postgres")(
+  "two processes taking up one migration on opening",
+  () => {
+    it.each([0, 1, 2, 3, 4])(
+      "round %i: built and switched once, one of them telling it, the log with one switch, replayed the same",
+      async (round) => {
+        await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+        const slot = await draftMetres();
+        await confirmOnly(slot, `m_${"7".repeat(15)}${round}`);
+        const before = (await one<{ seq: number }>("SELECT max(seq)::int AS seq FROM events"))[0]
+          ?.seq;
+        const other = await testBackend().open({ kind: "pglite", dir: s.dir }, {});
+        try {
+          const [a, b] = await Promise.all([
+            resumeMigrations(s.store, { now: now() }),
+            resumeMigrations(other, { now: now() }),
+          ]);
+          // Each tells how the migration stands once it held the lock: switched, by one of them.
+          expect([...a, ...b].map((x: Any) => x.outcome)).toEqual(["switched", "switched"]);
+        } finally {
+          await other.close();
+        }
+        // One switch since the two opened, to version 2.
+        expect(
+          await one(
+            "SELECT count(*)::int AS n FROM events WHERE type = 'schema.switched' AND seq > $1",
+            [before],
+          ),
+        ).toEqual([{ n: 1 }]);
+        expect(await one("SELECT state FROM migrations")).toEqual([{ state: "switched" }]);
+        expect(
+          await one("SELECT tablename FROM pg_tables WHERE tablename LIKE 't_t1_v2%' ORDER BY 1"),
+        ).toEqual([{ tablename: "t_t1_v2" }, { tablename: "t_t1_v2__ver" }]);
+        expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+          { value: "5000", unit: "m" },
+        ]);
+        await replaysTheSame();
+      },
+      T,
+    );
+  },
+);
