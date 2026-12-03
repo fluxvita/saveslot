@@ -184,7 +184,12 @@ const rejection = (p: Promise<unknown>) =>
     () => undefined,
     (e: unknown) => {
       if (!(e instanceof ImportRejected)) throw e;
-      return { reason: e.reason, seq: e.seq, path: e.path };
+      return {
+        reason: e.reason,
+        seq: e.seq,
+        path: e.path,
+        ...(e.kind !== undefined && e.kind !== "unrecognized" ? { kind: e.kind } : {}),
+      };
     },
   );
 
@@ -288,38 +293,69 @@ describe("a file replayed into an empty storage", () => {
 });
 
 describe("a file apply cannot replay", () => {
+  /** The source's export with one event of the operation given after the log's end. */
+  async function withEvent(given: Parameters<typeof buildOperation>[1]["events"][number]) {
+    const lines = await source.read((tx) => exportLinesOf(tx));
+    const tail = await source.read(readTail);
+    if (tail === undefined) throw new Error("no log");
+    const op = buildOperation(tail, {
+      actor: USER as never,
+      now: "2026-11-10T06:00:00.000Z" as never,
+      events: [given],
+    });
+    const event = op.events[0];
+    if (event === undefined) throw new Error("no event");
+    const line = {
+      h: JSON.parse(event.header),
+      c: Object.fromEntries(
+        event.blocks.map((b) => [b.path, { v: JSON.parse(b.body), sum: b.checksum }]),
+      ),
+    };
+    return { event, file: segmentOf([...lines, line], { tenant: TENANT }) };
+  }
+
+  it(
+    "an event recording a version string this kernel does not know: unsupported_format, newer_version",
+    async () => {
+      // 09 §1.6: a ruleset version above the kernel's is a file a newer saveslot wrote, as a newer
+      // format version is; the file's lines are right, only apply tells.
+      const { event, file } = await withEvent({
+        type: "principal.revoked",
+        blocks: {
+          ctx: { now: CTX.now, ruleset_version: 99 },
+          principal: { principal: `ci_${"6".repeat(26)}` },
+        },
+      });
+      const reader = new ExportFileReader();
+      for (const l of file) reader.line(l);
+      expect(reader.end().upto).toBe(event.seq);
+      await staging.reset();
+      expect(
+        await rejection(importIntoStaging({ staging: staging.store, body: bodyOf(file) })),
+      ).toEqual({
+        reason: "unsupported_format",
+        seq: event.seq,
+        path: undefined,
+        kind: "newer_version",
+      });
+    },
+    T,
+  );
+
   it(
     "is refused as replay_failed at the event apply stopped at, its batch not written",
     async () => {
       // Apply has no deletion events in this version: a deletion confirmed after the log's end.
-      const lines = await source.read((tx) => exportLinesOf(tx));
-      const tail = await source.read(readTail);
-      if (tail === undefined) throw new Error("no log");
-      const op = buildOperation(tail, {
-        actor: USER as never,
-        now: "2026-11-10T06:00:00.000Z" as never,
-        events: [
-          {
-            type: "deletion.confirmed",
-            slot: SLOT,
-            blocks: {
-              ctx: CTX,
-              target: { deletion: `pi_${"5".repeat(26)}`, sources: [7], due_at: CTX.now },
-              positions: [{ seq: 7, path: "ops/0/set/f2" }],
-            },
-          },
-        ],
+      const { event: deletion, file } = await withEvent({
+        type: "deletion.confirmed",
+        slot: SLOT,
+        blocks: {
+          ctx: CTX,
+          target: { deletion: `pi_${"5".repeat(26)}`, sources: [7], due_at: CTX.now },
+          positions: [{ seq: 7, path: "ops/0/set/f2" }],
+        },
       });
-      const deletion = op.events[0];
-      if (deletion === undefined) throw new Error("no event");
-      const line = {
-        h: JSON.parse(deletion.header),
-        c: Object.fromEntries(
-          deletion.blocks.map((b) => [b.path, { v: JSON.parse(b.body), sum: b.checksum }]),
-        ),
-      };
       // The file is right: only apply stops at it.
-      const file = segmentOf([...lines, line], { tenant: TENANT });
       const reader = new ExportFileReader();
       for (const l of file) reader.line(l);
       expect(reader.end().upto).toBe(deletion.seq);

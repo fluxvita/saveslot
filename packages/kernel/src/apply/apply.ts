@@ -170,6 +170,15 @@ function parsed(ev: ApplyEvent): Parsed {
     else removed.push(path);
   }
   const r = parseEvent(ev.header, present, removed);
+  // A format version newer than this kernel knows is a log a newer kernel wrote, as is a version
+  // string below (09 §1.6): `unknown_version`, apart from a malformed event.
+  if (!r.ok && r.kind === "unknown_version") {
+    throw new ApplyError(
+      "unknown_version",
+      ev.seq,
+      `unknown format version ${String(ev.header["v"])}`,
+    );
+  }
   if (!r.ok) throw new ApplyError("invalid", ev.seq, `invalid event: ${r.issues.join("; ")}`);
   const ctx = present["ctx"] as Obj | undefined;
   if (ctx !== undefined && !isKnownRulesetVersion(ctx["ruleset_version"] as number)) {
