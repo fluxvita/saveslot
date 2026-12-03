@@ -106,6 +106,12 @@ export interface DerivedWritesInput {
    * apply of those `write.derived` events, on the same state, can take it instead of recomputing.
    */
   readonly recomputed?: Map<PartitionId, RecomputedPartition>;
+  /**
+   * A deletion's confirmation (and its cancellation): a write for every partition recomputed, its
+   * result changed or not (03-deletion «结果怎么落进日志»; 09 §5.7: "结果没变也有"). Otherwise only
+   * the partitions whose result changed.
+   */
+  readonly everyPartition?: boolean;
 }
 
 const keyText = (values: readonly FieldValue[]) => canonicalize(values as unknown as JcsValue);
@@ -237,11 +243,16 @@ async function refreshTable(
     const key = r["group_key"];
     if (typeof id !== "string" || !id.startsWith("p_"))
       throw new Error("a partition without an ID");
-    // A key cleared by a deletion: registering again belongs with deletion, not in this version.
-    if (typeof key !== "string") throw new Error(`partition ${id}: its key was cleared`);
+    // A key a deletion cleared once its block was removed (03-deletion «由源数据派生出的内容»):
+    // the partition has no mapping; the same key with rows again is a new partition.
+    if (key === null) continue;
+    if (typeof key !== "string") throw new Error(`partition ${id}: a key not of text`);
     if (registered.has(key)) throw new Error(`two partitions of ${t.id} with one key`);
     registered.set(key, id as PartitionId);
   }
+  // The partitions whose mapping is held by a `key` block a deletion lists (pending): a write with
+  // rows again registers it anew, keeping its ID (09 §5.7 "key 只在三种情况下有").
+  const reRegister = await keysPending(query, [...registered.values()]);
   const rows = derivedRowsQuery(t, affected === undefined ? undefined : [...registered.values()]);
   const stored = new Map<PartitionId, StoredDerivedRow>();
   for (const r of (await query(rows.sql, rows.params)).rows) {
@@ -293,11 +304,12 @@ async function refreshTable(
       // Only the fields whose value differs: a new row's before is null, so a field it leaves null
       // is not listed.
       .filter((x) => !sameValue(x.before, x.after));
-    // The same result: no write (06: results that did not change are not passed on).
-    if (before !== undefined && changes.length === 0) continue;
+    // The same result: no write (06: results that did not change are not passed on), but for a
+    // deletion's, which writes every partition it recomputes.
+    if (before !== undefined && changes.length === 0 && input.everyPartition !== true) continue;
     writes.push({
       target: target(partition, false),
-      ...(known === undefined ? { key: { values: c.key } } : {}),
+      ...(known === undefined || reRegister.has(known) ? { key: { values: c.key } } : {}),
       checksum: { checksum: rowChecksum(c.values) as ChecksumBlock["checksum"] },
       groupKey: c.key,
       changes,
@@ -331,6 +343,29 @@ async function refreshTable(
   return writes.sort((a, b) =>
     a.target.partition < b.target.partition ? -1 : a.target.partition > b.target.partition ? 1 : 0,
   );
+}
+
+/**
+ * Of `partitions`, those whose mapping is held by a `key` block a pending deletion lists: the
+ * latest `write.derived` of the partition with a `key` block holds it (09 §5.7: "映射由最近一次
+ * 登记它的 key 块持有"), found by its `derived_reads` rows.
+ */
+async function keysPending(
+  query: Query,
+  partitions: readonly PartitionId[],
+): Promise<Set<PartitionId>> {
+  if (partitions.length === 0) return new Set();
+  const r = await query(
+    `SELECT h.partition_id FROM (
+       SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
+       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       WHERE d.partition_id = ANY($1)
+       ORDER BY d.partition_id, d.derived_seq DESC
+     ) h
+     WHERE EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = h.derived_seq AND p.path = 'key')`,
+    [[...partitions]],
+  );
+  return new Set(r.rows.map((x) => x["partition_id"] as PartitionId));
 }
 
 /**

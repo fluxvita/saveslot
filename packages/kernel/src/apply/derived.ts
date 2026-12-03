@@ -14,7 +14,9 @@
 //   `checksum` must equal the checksum of the recomputed row;
 // - `read_pos` lies within the operation: not before its head, before this event;
 // - a partition's first write registers it with a `key` block; a registered partition's writes
-//   carry none (registering again after a deletion cleared the key belongs with deletion);
+//   carry none, but for one registering it again under the same key once the block holding the
+//   mapping is pending deletion (registering again after a deletion cleared the key, at expiry,
+//   belongs with the tombstone's apply);
 // - the derived row is set to the recomputed values with `ver` = the operation, or removed when
 //   emptied; `partitions` and `derived_reads` are kept.
 //
@@ -55,6 +57,11 @@ export interface DerivedInput {
     | undefined;
   /** Whether the derived table has a row for the partition now. */
   readonly exists: boolean;
+  /**
+   * Whether the `key` block holding the partition's mapping is one a pending deletion lists: the
+   * event may then carry the same key again, registering the mapping anew (09 §5.7).
+   */
+  readonly heldPending?: boolean;
 }
 
 const T = 'TEXT COLLATE "C"';
@@ -136,7 +143,17 @@ export function planDerived(
     if (input.registered.groupKey === null) {
       throw new ApplyError("not_implemented", seq, `partition ${partition}: its key was cleared`);
     }
-    if (keyBlock !== undefined) throw inconsistent(`partition ${partition} is registered already`);
+    // Registered again, under the same key, once the block holding the mapping is pending
+    // deletion (09 §5.7 "key 只在三种情况下有"): the mapping is the same; the new block holds it.
+    if (
+      keyBlock !== undefined &&
+      !(
+        input.heldPending === true &&
+        input.registered.groupKey === canonicalize(keyBlock["values"] as JsonValue)
+      )
+    ) {
+      throw inconsistent(`partition ${partition} is registered already`);
+    }
   }
 
   // The partition recomputed.

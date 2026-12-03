@@ -337,6 +337,19 @@ export function withDerived(
   compiled: CompiledSchema,
   slotName: string,
 ): WriteReceipt {
+  const all = derivedChangesOf(writes, compiled, slotName);
+  return { ...receipt, derived: all.slice(0, DERIVED_SHOWN), derived_total: all.length };
+}
+
+/**
+ * The derived changes of `writes` (04-contract-types `DerivedChange`), all of them: a write's and
+ * a deletion's receipt give the first `DERIVED_SHOWN` and count them all.
+ */
+export function derivedChangesOf(
+  writes: readonly DerivedWrite[],
+  compiled: CompiledSchema,
+  slotName: string,
+): DerivedChange[] {
   const all: DerivedChange[] = [];
   for (const w of writes) {
     const t = compiled.tables.find((x) => x.id === w.target.table);
@@ -359,7 +372,7 @@ export function withDerived(
       });
     }
   }
-  return { ...receipt, derived: all.slice(0, DERIVED_SHOWN), derived_total: all.length };
+  return all;
 }
 
 /**

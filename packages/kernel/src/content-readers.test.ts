@@ -156,10 +156,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
     },
     "apply/apply.ts": {
-      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); else metadata",
+      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); else metadata",
       readers: {
         readInputs: 5,
-        readDerived: 1,
+        readDerived: 2,
         readDeletion: 4,
         readCancellation: 5,
         lastGiven: 1,
@@ -203,6 +203,14 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",
       readers: { readPendingTargets: 1 },
+    },
+    "derive/refresh.ts": {
+      why: "whether a partition's mapping is held by a `key` block a pending deletion lists (keysPending): the block's address and state only, never its body",
+      readers: { keysPending: 1 },
+    },
+    "ops/deletion-derived.ts": {
+      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose",
+      readers: { derivedPositions: 2 },
     },
     "ops/deletion-row.ts": {
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",

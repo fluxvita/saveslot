@@ -746,6 +746,23 @@ async function readDerived(
       }
     }
   }
+  // Whether the `key` block holding the partition's mapping before this event is one a pending
+  // deletion lists (09 §5.7): a write with rows again then registers it anew.
+  const heldPending =
+    registered !== undefined && keyBlock !== undefined
+      ? (
+          await tx.query(
+            `SELECT 1 FROM (
+               SELECT d.derived_seq FROM derived_reads d
+               JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+               WHERE d.partition_id = $1 AND d.derived_seq < $2
+               ORDER BY d.derived_seq DESC LIMIT 1
+             ) h
+             WHERE EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = h.derived_seq AND p.path = 'key')`,
+            [partition, ev.seq],
+          )
+        ).rows.length > 0
+      : false;
   return {
     schema,
     registered,
@@ -753,6 +770,7 @@ async function readDerived(
     ...(idTakenBy !== undefined ? { idTakenBy } : {}),
     recomputed,
     exists,
+    heldPending,
   };
 }
 

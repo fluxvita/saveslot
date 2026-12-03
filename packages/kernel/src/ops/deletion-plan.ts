@@ -28,7 +28,6 @@
 // - `premise`: a premise declaration names an affected row, as its target or its dependent row
 //   (premises with deletion: the forecast and `premise.changed`);
 // - `schema_const`: an affected row holds a schema constant's backfill (not applied with deletion);
-// - `derived`: a derived table depends on an affected table (its `write.derived` events);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
 // - `referenced_revoke_awaiting`: an affected row refers to a row whose revoke awaits for its
@@ -53,6 +52,7 @@ import {
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { positionsOf, readPositionIndex } from "../delete/positions.ts";
 import { type BaseCitations, readCitations, takenAway } from "../delete/taken.ts";
+import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { stateFromRecord, view } from "../judge/index.ts";
@@ -80,7 +80,6 @@ export type RefusedKind =
   | "schema_const"
   /** A row written before a schema switch that rebuilt its table: the replay does not model it. */
   | "schema_switch"
-  | "derived"
   | "item_numbered_anew"
   | "pending_items_touched"
   | "items_restored"
@@ -125,10 +124,23 @@ export interface AffectedSet {
     readonly version: number;
     readonly standing: string;
   }[];
+  /**
+   * The derived partitions the deletion writes, as its trial worked them out (./deletion.ts
+   * `planWithDerived`): by group key (JCS), not partition ID, which a new partition gets at random.
+   * Absent when no derived table reads an affected row: the hash is then as before.
+   */
+  readonly derived?: readonly {
+    readonly table: string;
+    readonly key: string;
+    readonly emptied: boolean;
+    readonly checksum: string | null;
+  }[];
 }
 
 export interface DeletionPlan {
   readonly slot: string;
+  /** The slot's current definition, the one the plan was worked out in. */
+  readonly schema: CompiledSchema;
   /** The slot's policy version now: the deletion's `ctx` and its items record it (09 §5.1). */
   readonly policyVersion: number;
   readonly sources: readonly Seq[];
@@ -145,6 +157,8 @@ export interface DeletionPlan {
   /** The deletion event's own seq, if it were appended now. */
   readonly self: Seq;
   readonly positions: readonly BlockAddress[];
+  /** The derived writes the deletion appends, as its trial worked them out; none without one. */
+  readonly derived?: readonly DerivedWrite[];
   readonly affected: AffectedSet;
   /** SHA-256 of the JCS of `affected`, hex. */
   readonly hash: string;
@@ -409,13 +423,6 @@ export async function planDeletionOf(
     if (table.external_key !== undefined) {
       throw refuse("external_key", "on a table with an external key", { table: tableId });
     }
-    if (
-      compiled.tables.some(
-        (t) => t.kind === "derived" && t.rule.depends_on.some((d) => d.table === tableId),
-      )
-    ) {
-      throw refuse("derived", "on a table a derived table depends on", { table: tableId });
-    }
     if (await inPremise(tx, id)) {
       throw refuse("premise", "on a row a premise declaration names", { row: id });
     }
@@ -625,6 +632,7 @@ export async function planDeletionOf(
   };
   return {
     slot,
+    schema: compiled,
     policyVersion: slotRow.policyVersion,
     sources: seqs,
     sourceIds: [...(input.sourceIds ?? [])],

@@ -1986,7 +1986,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
   );
 
   it(
-    "a table a derived table depends on: derived",
+    "a table a derived table depends on, a whole aggregate: not refused; the aggregate emptied, replayed the same",
     async () => {
       await schemaDraft(s.store, ctx(), {
         document: {
@@ -2016,7 +2016,15 @@ describe("the shapes this version refuses, before anything is appended", () => {
         evidence: [{ kind: "user_message", text: "spent 8" }],
         ops: [{ intent: "insert", table: "ledger.spends", set: { amount: "8" } }],
       });
-      await refusedAs([await sourceId("spent 8")], "derived");
+      // Once refused (`derived`); now confirmed, the aggregate's one partition emptied
+      // (03-deletion «结果怎么落进日志»), as a replay from nothing gives it.
+      const p = (await previewDeletion(s.store, { sources: [await sourceId("spent 8")] })) as Any;
+      expect(p.preview.totals).toMatchObject({ sources: 1, rows: 1 });
+      await confirm(p.binding);
+      expect(
+        ((await query(s.store, ctx(), { table: "ledger.spend_count" } as never)) as Any).rows,
+      ).toEqual([]);
+      await replaysTheSame();
     },
     T,
   );
