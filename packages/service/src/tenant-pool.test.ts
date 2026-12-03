@@ -1312,4 +1312,34 @@ describe("TenantPool: opening reconciles the deletion registry with the log", ()
     },
     T,
   );
+
+  it(
+    "an entry the log cannot have reached: the tenant does not serve, the deletion and both states named",
+    async () => {
+      const e = await tenantOf(owner());
+      const lost = `pi_${"Y".repeat(16)}` as never;
+      await cp.anchors.putDeletion(e.id, {
+        deletion: lost,
+        kind: "privacy",
+        state: "pending",
+        dueAt: NOW as never,
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      });
+      const p = pool();
+      const err = await p
+        .use(e.id, async () => {})
+        .then(
+          () => undefined,
+          (x: unknown) => x as { code?: string; message?: string },
+        );
+      expect(err?.code).toBe("log_behind_deletion_registry");
+      expect(err?.message).toContain(`${lost} (registry pending, log none)`);
+      // Nothing corrected: the entry is as it was.
+      expect((await cp.anchors.read(e.id)).deletions.map((d) => d.state)).toEqual(["pending"]);
+      await p.closeAll();
+    },
+    T,
+  );
 });

@@ -15,7 +15,12 @@
 // database's Wasm instance in a long-running process is what the process model avoids (§7).
 
 import { dirname } from "node:path";
-import type { AnchorStore, RestorePoint, TenantStore } from "@fluxvita/saveslot-kernel";
+import type {
+  AnchorStore,
+  RegistryMismatch,
+  RestorePoint,
+  TenantStore,
+} from "@fluxvita/saveslot-kernel";
 import {
   abortImportOnOpen,
   createOpsContext,
@@ -27,6 +32,7 @@ import {
   type OpsContext,
   openTenant,
   readTail,
+  reconcileDeletionRegistry,
   restorePoint,
   resumeMigrations,
 } from "@fluxvita/saveslot-kernel";
@@ -80,7 +86,15 @@ export interface LocalTenant {
 export type OpenLocalTenantResult =
   | { readonly ok: true; readonly tenant: LocalTenant }
   /** The storage is closed again; nothing of the tenant serves. */
-  | { readonly ok: false; readonly failure: LocalTenantFailure };
+  | {
+      readonly ok: false;
+      readonly failure: LocalTenantFailure;
+      /**
+       * `log_behind_deletion_registry`: each deletion whose registry entry and log normal running
+       * cannot have left so, with both states. IDs and states only.
+       */
+      readonly mismatches?: readonly RegistryMismatch[];
+    };
 
 /**
  * Opens the local tenant, in the data directory the tenant directory records, and decides whether
@@ -201,8 +215,17 @@ export async function openLocalTenant(o: {
     }
     // What imports left next to the data directory, now that none is in progress.
     removeImportLeftovers(dir.dataDir, undefined, o.onLeftover);
-    // `openTenant` steps 4 and 5 (reconcile deletion entries with the log, run tasks that fell
-    // due) come here with the deletion flows.
+    // `openTenant` step 4: the deletion registry reconciled with the log, before the tenant
+    // serves. Step 5 (running tasks that fell due) comes with the deletion flows.
+    const registry = await reconcileDeletionRegistry({ store, anchor, tenant: dir.tenant });
+    if (registry.kind === "log_behind_registry") {
+      await store.close();
+      return {
+        ok: false,
+        failure: "log_behind_deletion_registry",
+        mismatches: registry.mismatches,
+      };
+    }
     // A migration a crash left started: built and switched, or its failure recorded, before the
     // tenant serves (08-schema-migration «失败与崩溃»).
     for (const r of await resumeMigrations(store, {

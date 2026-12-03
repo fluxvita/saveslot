@@ -95,6 +95,7 @@ import {
   type OpenTenantStop,
   openTenant,
   readTail,
+  reconcileDeletionRegistry,
   resumeMigrations,
   type StorageBackend,
   type TenantStore,
@@ -1094,7 +1095,18 @@ export class TenantPool {
         const what = decision.kind === "not_implemented" ? decision.what : "import_in_progress";
         throw new TenantPoolError(what, `the tenant does not serve: ${what}`);
       }
-      // `openTenant` steps 4 and 5 come here with the deletion flows, as in the local mode.
+      // `openTenant` step 4: the control plane's deletion registry reconciled with the log, before
+      // the tenant serves, as in the local mode. Step 5 comes with the deletion flows.
+      const registry = await reconcileDeletionRegistry({ store, anchor: control.anchors, tenant });
+      if (registry.kind === "log_behind_registry") {
+        const what = registry.mismatches
+          .map((m) => `${m.deletion} (registry ${m.registry}, log ${m.log})`)
+          .join(", ");
+        throw new TenantPoolError(
+          "log_behind_deletion_registry",
+          `the tenant does not serve: its deletion registry has what its log cannot have reached: ${what}`,
+        );
+      }
       // A migration a crash left started: built and switched, or its failure recorded, before the
       // tenant serves (08-schema-migration «失败与崩溃»). Its write transactions take the tenant's
       // write lock, not a lock of their own.
