@@ -302,6 +302,36 @@ describe("a preview given again by its handle: the same, or why not (04-contract
   );
 
   it(
+    "restored since the preview: handle_expired (restored)",
+    async () => {
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 } }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "restored"]);
+    },
+    T,
+  );
+
+  it(
+    "restored and past its expiry: handle_expired (expired), the order the contract gives",
+    async () => {
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 }, expired: true }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+    },
+    T,
+  );
+
+  it(
     "past its expiry: handle_expired (expired)",
     async () => {
       await lunch();
@@ -379,6 +409,39 @@ describe("a preview's sources: not visible, not there or pending deletion: not_f
         slots: [{ slot: `sl_${"9".repeat(16)}` as never }],
       };
       const e = await thrownBy(previewDeletion(s.store, { sources: [id] }, { visibility: scoped }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a caller that sees only some tables of the slot: the same as one that is not there",
+    async () => {
+      // The lunches table alone of the slot: the slot is not seen whole, and a deletion's targets
+      // are wherever its sources reach in it.
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const { slot, table } = await s.store.read(async (tx) => {
+        const r = await tx.query<{ slot_id: string; body: string }>(
+          `SELECT v.slot_id, c.body FROM schema_versions v
+           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           WHERE v.state = 'current'`,
+        );
+        const x = r.rows[0] as { slot_id: string; body: string };
+        const t = (JSON.parse(x.body) as { tables: { id: string; name: string }[] }).tables.find(
+          (y) => y.name === "lunches",
+        );
+        return { slot: x.slot_id, table: t?.id as string };
+      });
+      const some = {
+        kind: "scoped" as const,
+        slots: [{ slot: slot as never, tables: [{ table: table as never }] }],
+      };
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }, { visibility: some }));
       expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
         "not_found",
         "source",
