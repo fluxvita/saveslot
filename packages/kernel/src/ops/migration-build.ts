@@ -36,25 +36,14 @@
 //
 // The two passes are the shape a batched build keeps: only how the rows are gone through changes.
 
-import type {
-  CompiledSchema,
-  FieldId,
-  FieldValue,
-  JsonValue,
-  Seq,
-} from "@fluxvita/saveslot-contract-core";
+import type { CompiledSchema, JsonValue } from "@fluxvita/saveslot-contract-core";
 import { type ApplyEvent, applyEvents, eventsOf } from "../apply/apply.ts";
 import { tableMapOf, tightenedOf } from "../apply/convert.ts";
 import { RebuildFailed } from "../apply/model.ts";
 import { tableChecksum } from "../apply/rebuild.ts";
-import {
-  contentThrough,
-  mapsBetween,
-  type SlotVersion,
-  slotVersions,
-  versionAt,
-} from "../apply/shapes.ts";
+import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
+import { firstUnconverted, versionOf } from "../schema/migration-failure.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { backfillBlocks } from "./migration-positions.ts";
@@ -71,8 +60,8 @@ import { itemsSuperseded, premisesDropped } from "./schema-resolve.ts";
 
 /**
  * Throws `build_failed` for the first value a `write.base` event wrote on one of `tables` that does
- * not convert to version `to`: through the switches since it was written to version `from`, then
- * from `from` to `to`. The message names the table, field and row, and the kind of failure.
+ * not convert to version `to` (`firstUnconverted`). The message names the table, field and row, and
+ * the kind of failure.
  */
 async function valuesConvert(
   tx: Tx,
@@ -81,50 +70,13 @@ async function valuesConvert(
   to: { readonly compiled: CompiledSchema; readonly changes: SlotVersion["changes"] },
   tables: readonly string[],
 ): Promise<void> {
-  let versions: SlotVersion[] | undefined;
-  for (const t of tables) {
-    const was = from.compiled.tables.find((x) => x.id === t);
-    const next = to.compiled.tables.find((x) => x.id === t);
-    if (was?.kind !== "base" || next?.kind !== "base") continue;
-    const map = tableMapOf(was, next, tightenedOf(to.changes, t));
-    // Only the fields this switch converts: the pass goes with them, not with the whole table.
-    const converted = [...map.fields].flatMap(([f, m]) => (m.op === "convert" ? [f] : []));
-    if (converted.length === 0) continue;
-    versions ??= await slotVersions(tx, slot);
-    const r = await tx.query<{
-      seq: unknown;
-      op: unknown;
-      row: string;
-      path: string;
-      body: string;
-    }>(
-      `SELECT e.seq, e.op, e.target_row AS row, c.path, c.body
-       FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
-       WHERE e.type = 'write.base' AND e.target_table = $1 AND c.path LIKE 'fields/%'
-         AND split_part(c.path, '/', 2) = ANY($2) AND c.body IS NOT NULL
-       ORDER BY e.seq, c.path`,
-      [t, converted as never],
-    );
-    for (const x of r.rows) {
-      const field = x.path.split("/")[1] as FieldId;
-      const item = JSON.parse(x.body) as { value?: FieldValue };
-      if (item.value === undefined) continue;
-      const sv = versionAt(versions, Number(x.seq) as Seq);
-      const maps = [...mapsBetween(versions, t, sv, from.sv), map];
-      const c = contentThrough(maps, field, { kind: "value", value: item.value });
-      if (!c.ok) {
-        const sources = await sourcesOf(
-          tx,
-          Number(x.seq),
-          `sources/${x.path.slice("fields/".length)}`,
-        );
-        throw new MigrationFailed(
-          "build_failed",
-          `table ${t}, row ${x.row}: field ${field} written in operation ${Number(x.op)} (event ${Number(x.seq)}, sources ${sources.length > 0 ? sources.join(" ") : "none"}) does not convert (${c.why})`,
-        );
-      }
-    }
-  }
+  const x = await firstUnconverted(tx, slot, from, to, tables);
+  if (x === undefined) return;
+  const sources = await sourcesOf(tx, x.seq, `sources/${x.path.slice("fields/".length)}`);
+  throw new MigrationFailed(
+    "build_failed",
+    `table ${x.table}, row ${x.row}: field ${x.field} written in operation ${x.op} (event ${x.seq}, sources ${sources.length > 0 ? sources.join(" ") : "none"}) does not convert (${x.why})`,
+  );
 }
 
 /**
@@ -278,30 +230,6 @@ export async function startedMigrations(tx: ReadTx): Promise<string[]> {
     "SELECT id FROM migrations WHERE state = 'started' ORDER BY id",
   );
   return r.rows.map((x) => x.id);
-}
-
-/** A version's compiled definition and its draft's changes (metadata). */
-async function versionOf(
-  tx: ReadTx,
-  slot: string,
-  sv: number,
-): Promise<{
-  compiled: CompiledSchema;
-  changes: { change: string; target: Record<string, unknown>; as_never_written?: true }[];
-}> {
-  const r = await tx.query<{ compiled: string; changes: string | null }>(
-    `SELECT c.body AS compiled, ch.body AS changes FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     LEFT JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
-     WHERE v.slot_id = $1 AND v.sv = $2`,
-    [slot, sv],
-  );
-  const x = r.rows[0];
-  if (x === undefined) throw new Error(`no version ${sv} of slot ${slot}`);
-  return {
-    compiled: JSON.parse(x.compiled) as CompiledSchema,
-    changes: x.changes === null ? [] : JSON.parse(x.changes),
-  };
 }
 
 /** A placeholder of a `tables/<t>` block for the trial switch, which clears it before applying. */

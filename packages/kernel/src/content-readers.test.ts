@@ -230,8 +230,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/schema-common.ts": { why: META, readers: { numbering: 1 } },
     "ops/migration-build.ts": {
       why: META,
-      readers: { versionOf: 2, standing: 1, migrationOfItem: 1 },
+      readers: { standing: 1, migrationOfItem: 1 },
     },
+    "schema/migration-failure.ts": { why: META, readers: { versionOf: 2 } },
     "ops/schema-resolve.ts": {
       why: META,
       readers: { draftOf: 5, readSchemaResolution: 3, itemsSuperseded: 1 },

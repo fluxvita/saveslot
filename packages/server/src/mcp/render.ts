@@ -2414,6 +2414,31 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
   return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }
 
+/** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */
+const failureWhy = (x: unknown): Part[] =>
+  x === "out_of_range"
+    ? t`out of the new field's range`
+    : x === "unit_dimension"
+      ? t`in a unit of another dimension`
+      : [untrusted(String(x ?? ""))];
+
+/**
+ * A migration that failed, as an item's detail gives it: the first recorded value that does not
+ * convert, by table, field and row, worked out again as it is read; never the value.
+ */
+function migrationLines(x: unknown): Line[] {
+  const m = obj(x);
+  if (m["state"] !== "failed") return [];
+  const f = obj(m["failure"]);
+  if (f["table"] === undefined)
+    return [
+      t`  The migration to schema v${count(m["target_sv"])} failed; the slot stays as it is.`,
+    ];
+  return [
+    t`  The migration to schema v${count(m["target_sv"])} failed; the slot stays as it is. ${tableOf(f["table"])}.${fieldOf(f["field"])} in row ${idOf(f["row"])} does not convert: ${failureWhy(f["reason"])} (the first such value as of now).`,
+  ];
+}
+
 /**
  * A `schema_change` item's detail (04-contract-types §4.8 `SchemaChangeDetail`; 05 §4): its
  * draft and the version it compiles to, each change as the draft's receipt writes it, the impact
@@ -2429,6 +2454,7 @@ function schemaChangeItem(r: R, now: Date): Line[] {
     t`  Draft ${idOf(r["draft"])} → schema v${count(r["target_sv"])}`,
     ...changeLines(r["changes"], open, "    "),
     schemaImpactLine(r["impact"], "  "),
+    ...migrationLines(r["migration"]),
     ...closedLines(r),
   ];
   if (open) {
