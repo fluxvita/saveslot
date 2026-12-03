@@ -1364,8 +1364,8 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       if (p.scopes !== c.scopes) {
         throw new ApplyError("inconsistent", seq, `the scopes of connection ${c.id} change`);
       }
-      if (c.slots !== null) {
-        const ids = JSON.parse(c.slots) as string[];
+      const ids = c.slots === null ? [] : (JSON.parse(c.slots) as string[]);
+      if (ids.length > 0) {
         // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
         // from `slots` when applied, so a count short of the list means one is missing or gone.
         // This check relies on that; if removed slots ever stay as rows, filter them out here.

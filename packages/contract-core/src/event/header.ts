@@ -93,8 +93,13 @@ export type TenantImportedHeader = CallerHead<"tenant.imported", UserId> &
 
 export type PrincipalRegisteredHeader = CallerHead<"principal.registered", UserId> & TenantLevel;
 export type PrincipalRenamedHeader = CallerHead<"principal.renamed", UserId> & TenantLevel;
-export type PrincipalScopeChangedHeader = CallerHead<"principal.scope_changed", UserId> &
-  TenantLevel;
+/**
+ * By a user principal (`connections.update`), or by `system` when a restore puts back the range a
+ * connection last had (only that writing may carry an empty range, checked by `parseEvent`).
+ */
+export type PrincipalScopeChangedHeader =
+  | (CallerHead<"principal.scope_changed", UserId> & TenantLevel)
+  | (SystemHead<"principal.scope_changed", "restore"> & TenantLevel);
 /**
  * By a user principal; by the connection revoked, only itself (its `principal` block names its
  * actor, checked by `parseEvent`); or by `system` when a refresh token is replayed.
@@ -225,7 +230,7 @@ export type HeaderField = (typeof HEADER_FIELDS)[number];
  * - `head`: whether the event is a head event (`op` absent), a member (`op` required), or either
  *   (`schema.switched`: a head event only when produced by `system` with `trigger: "migration"`).
  * - `actor`: who may be the actor of a head event: `user` (a user principal), `caller` (user or
- *   connection), `system`, or `caller_or_system`. Members take the head event's actor (`any`).
+ *   connection), `system`, `user_or_system`, or `caller_or_system`. Members take the head event's actor (`any`).
  * - `slot`: whether `slot` is required (otherwise it is absent).
  * - `triggers`: the triggers a head event by `system` may carry; `trigger` is present exactly when
  *   the head event's actor is `system`.
@@ -251,9 +256,9 @@ export const HEADER_RULES = {
   "principal.renamed": { head: "head", actor: "user", slot: false, triggers: [], extra: [] },
   "principal.scope_changed": {
     head: "head",
-    actor: "user",
+    actor: "user_or_system",
     slot: false,
-    triggers: [],
+    triggers: ["restore"],
     extra: [],
   },
   "principal.revoked": {
@@ -320,7 +325,7 @@ export const HEADER_RULES = {
   keyof EventHeaders,
   {
     head: "head" | "member" | "either";
-    actor: "user" | "caller" | "system" | "caller_or_system" | "any";
+    actor: "user" | "caller" | "system" | "user_or_system" | "caller_or_system" | "any";
     slot: boolean;
     triggers: readonly Trigger[];
     extra: readonly HeaderField[];
@@ -380,7 +385,7 @@ export const VERSIONED_HEADER_RULES: {
 /** One type's header rules (see HEADER_RULES). */
 export interface HeaderRule {
   readonly head: "head" | "member" | "either";
-  readonly actor: "user" | "caller" | "system" | "caller_or_system" | "any";
+  readonly actor: "user" | "caller" | "system" | "user_or_system" | "caller_or_system" | "any";
   readonly slot: boolean;
   readonly triggers: readonly Trigger[];
   readonly extra: readonly HeaderField[];

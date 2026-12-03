@@ -49,7 +49,12 @@ export type ParseResult =
  * §5.3 `scopes` and `slots` of a principal block: known scopes, including saveslot.read, unique, in
  * the order SCOPES lists them; slot IDs ascending, unique, non-empty, absent meaning all slots.
  */
-function grantChecks(v: { readonly [k: string]: Json }, at: string, issues: Issues): void {
+function grantChecks(
+  v: { readonly [k: string]: Json },
+  at: string,
+  issues: Issues,
+  emptySlots = false,
+): void {
   // Known scopes, including saveslot.read, unique, in the order SCOPES lists them.
   const scopes = v["scopes"];
   const order = (s: Json) => (SCOPES as readonly Json[]).indexOf(s);
@@ -62,11 +67,12 @@ function grantChecks(v: { readonly [k: string]: Json }, at: string, issues: Issu
     issues,
   );
   if ("slots" in v) {
-    // Slot IDs, ascending, unique, non-empty; absent = all slots.
+    // Slot IDs, ascending, unique, non-empty (empty only where the caller allows it); absent = all
+    // slots.
     const slots = v["slots"];
     check(
       Array.isArray(slots) &&
-        slots.length > 0 &&
+        (emptySlots || slots.length > 0) &&
         slots.every(
           (s, i) => str(s) && isId("slot", s) && (i === 0 || (slots[i - 1] as string) < s),
         ),
@@ -150,7 +156,8 @@ const SHAPES: Partial<Record<string, ShapeChecker>> = {
   ScopeChangedPrincipal(v, at, issues) {
     if (!keys(v, at, ["principal", "scopes"], ["slots"], issues)) return;
     check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
-    grantChecks(v, at, issues);
+    // An empty range only by `system` with `trigger: "restore"`, checked with the header below.
+    grantChecks(v, at, issues, true);
   },
   PrincipalRef(v, at, issues) {
     if (!keys(v, at, ["principal"], [], issues)) return;
@@ -261,9 +268,11 @@ function parseHeader(h: Json, issues: Issues): EventType | undefined {
           ? isCaller
           : actorRule === "system"
             ? actor === "system"
-            : actorRule === "caller_or_system"
-              ? isCaller || actor === "system"
-              : true;
+            : actorRule === "user_or_system"
+              ? isUser || actor === "system"
+              : actorRule === "caller_or_system"
+                ? isCaller || actor === "system"
+                : true;
     check(allowed, "header.actor", "not allowed for this type", issues);
     if (actor === "system") {
       check(
@@ -377,6 +386,14 @@ export function parseEvent(
     const p = blocks["principal"];
     if (str(actor) && isId("connection", actor) && isObject(p) && p["principal"] !== actor) {
       issues.push("principal: a connection revokes no principal but itself");
+    }
+  }
+  // §5.3: only `system` (a restore putting back a range) leaves a connection an empty range.
+  if (type === "principal.scope_changed") {
+    const actor = (header as Readonly<Record<string, Json>>)["actor"];
+    const p = blocks["principal"];
+    if (actor !== "system" && isObject(p) && Array.isArray(p["slots"]) && p["slots"].length === 0) {
+      issues.push("principal: an empty slot range only by system");
     }
   }
   for (const entry of VOCABULARY[type] as readonly VocabularyEntry[]) {

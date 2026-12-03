@@ -459,7 +459,7 @@ describe("a result replayed after its slot left the range (04-contract `resolve`
 });
 
 describe("apply stops on a principal.scope_changed the kernel never writes (09 ยง5.3)", () => {
-  const appendChange = (principal: Record<string, unknown>, actor = USER) =>
+  const appendChange = (principal: Record<string, unknown>, actor = USER, trigger?: string) =>
     store.write(async (tx) => {
       const op = await appendOperation(tx, {
         actor: actor as never,
@@ -467,6 +467,7 @@ describe("apply stops on a principal.scope_changed the kernel never writes (09 ย
         events: [
           {
             type: "principal.scope_changed",
+            ...(trigger === undefined ? {} : { trigger }),
             blocks: {
               ctx: { now: "2026-11-10T09:00:00.000Z", ruleset_version: 1 },
               principal,
@@ -497,6 +498,37 @@ describe("apply stops on a principal.scope_changed the kernel never writes (09 ย
     const z = await issueConnection(store, ctx(USER), { name: "gone", via: "token" });
     await revokeConnection(store, ctx(USER), { id: z.id });
     await expect(appendChange({ principal: z.id, scopes: z.scopes })).rejects.toThrow(/revoked/);
+  });
+
+  it.each([
+    ["an empty range by a user", USER, undefined],
+    ["system without a trigger", "system", undefined],
+    ["system with another trigger", "system", "migration"],
+  ])("%s", async (_, actor, trigger) => {
+    const before = await tail(store);
+    await expect(
+      appendChange({ principal: x.id, scopes: x.scopes, slots: [] }, actor, trigger),
+    ).rejects.toThrow();
+    expect(await tail(store)).toBe(before);
+  });
+
+  it("system with trigger restore: an empty range is applied, and the connection sees no slot", async () => {
+    const z = await issueConnection(store, ctx(USER), {
+      name: "restored",
+      slots: [gym as never],
+      via: "token",
+    });
+    const before = await tail(store);
+    await appendChange({ principal: z.id, scopes: z.scopes, slots: [] }, "system", "restore");
+    expect(await tail(store)).toBe(before + 1);
+    const sql = "SELECT slots FROM principals WHERE id = $1";
+    const row = await store.read(
+      async (tx) => (await tx.query<{ slots: string | null }>(sql, [z.id])).rows[0],
+    );
+    expect(JSON.parse(row?.slots ?? "null")).toEqual([]);
+    // The same writing with a slot in it is taken as well.
+    await appendChange({ principal: z.id, scopes: z.scopes, slots: [gym] }, "system", "restore");
+    expect((await connection(z.id)).slots).toEqual([gym]);
   });
 });
 

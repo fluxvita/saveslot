@@ -482,7 +482,7 @@ describe("parseEvent: required and forbidden parts", () => {
     ["a user as the principal", { principal: USER }, "principal: principal"],
     ["no read scope", { scopes: ["saveslot.write"] }, "principal: scopes"],
     ["scopes out of order", { scopes: ["saveslot.write", "saveslot.read"] }, "principal: scopes"],
-    ["empty slots", { slots: [] }, "principal: slots"],
+    ["empty slots", { slots: [] }, "principal: an empty slot range only by system"],
     ["unsorted slots", { slots: [SLOT_B, SLOT_A] }, "principal: slots"],
     ["repeated slots", { slots: [SLOT_A, SLOT_A] }, "principal: slots"],
     ["a kind, as a registration has", { kind: "connection" }, "principal: unknown key kind"],
@@ -492,9 +492,40 @@ describe("parseEvent: required and forbidden parts", () => {
     expect(issues(parse(withBlock(scopeChanged, "principal", p)))).toEqual([issue]);
   });
 
-  it("rejects a changed range made by a connection or by system", () => {
-    expect(issues(parse(withHeader(scopeChanged, { actor: CONN })))).not.toEqual([]);
-    expect(issues(parse(withHeader(scopeChanged, { actor: "system" })))).not.toEqual([]);
+  it("rejects a changed range made by a connection", () => {
+    expect(issues(parse(withHeader(scopeChanged, { actor: CONN })))).toContain(
+      "header.actor: not allowed for this type",
+    );
+  });
+
+  // 09 §5.3: a restore puts back the range a connection last had, as system with trigger restore;
+  // only that writing may leave the connection an empty range.
+  const byRestore = withHeader(scopeChanged, { actor: "system", trigger: "restore" });
+
+  it("accepts a changed range put back by a restore, empty or not", () => {
+    const ok = { ok: true, type: "principal.scope_changed" };
+    expect(parse(byRestore)).toEqual(ok);
+    const empty = { ...scopeChanged.blocks.principal, slots: [] };
+    expect(parse(withBlock(byRestore, "principal", empty))).toEqual(ok);
+  });
+
+  it.each([
+    ["without a trigger", { actor: "system" }],
+    ["with another trigger", { actor: "system", trigger: "migration" }],
+  ])("rejects a changed range by system %s", (_, patch) => {
+    expect(issues(parse(withHeader(scopeChanged, patch)))).toEqual([
+      "header.trigger: missing or not allowed",
+    ]);
+  });
+
+  it("rejects unsorted or repeated slots put back by a restore", () => {
+    for (const slots of [
+      [SLOT_B, SLOT_A],
+      [SLOT_A, SLOT_A],
+    ]) {
+      const p = { ...scopeChanged.blocks.principal, slots };
+      expect(issues(parse(withBlock(byRestore, "principal", p)))).toEqual(["principal: slots"]);
+    }
   });
 
   it("rejects a name that is not a string", () => {
