@@ -1,6 +1,6 @@
 # Governance
 
-saveslot is developed by FluxVita in the open, under [Apache-2.0](LICENSE). This page says who decides
+saveslot is developed by Fluxvita Corporation in the open, under [Apache-2.0](LICENSE). This page says who decides
 what, and how someone takes part in deciding.
 
 ## Roles
