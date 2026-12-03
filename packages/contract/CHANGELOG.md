@@ -1,5 +1,21 @@
 # @fluxvita/saveslot-contract
 
+## 0.3.0-rc.0
+
+### Minor Changes
+
+- 3656884: `history` `as_of` on a state table leaves out a stretch's start or end that came from content a pending deletion removed, and marks the stretch `partially_deleted`; a stretch with nothing left is not listed, and the result carries `partially_deleted`, a new optional field of `AsOfResult`. A `valid_at` hits only by the ends given. Paging positions of `as_of` on a state table have a new format, and one of the format before is answered `handle_expired` with the new reason `format_changed`: read again from the first page. MCP and the CLI write a missing end as "(deleted)". Privacy deletion is not offered in this version, so no read gives it yet.
+- b26c23a: A schema draft on a slot that already has data can add a derived table, change a derived table's description and aliases, or turn a base table that was never written into a derived one. The new derived table is computed in full from the data already there when the draft takes effect, so its first read is complete. A rule that fails on the data refuses the draft (`validation_failed`, `rule_sql_rejected`); when it fails only on data written while the draft waited, the confirmation is refused with `draft_outdated` and the new reason `rule_eval_failed`, and the draft stays pending. When the same draft also rebuilds a table that has been written, the derived table is filled in the migration's switch, and a rule that fails on the data then fails the migration (`build_failed`). The draft's receipt gives the rows each such derived table gets in `impact.derived_changed`. A new derived table that reads a field the same draft adds or changes on a written table is not provided yet (`not_in_this_version`): add the field first. Changing a derived table's rule or fields on such a slot is still not provided.
+- cf42915: Server mode: a process older than a tenant's storage format, during a rolling update, now answers `unavailable` with the reason `outdated` (no longer `stopping`, which again means only that the service is stopping), `retry_after` 1, and closes the connection (`Connection: close`, on `/v1` and on `/mcp` when a tool call of the request answered so), so that a retry behind a load balancer forwarding by connection may reach a newer process. A client retries after `retry_after`; still `outdated` after a while, an older version is still deployed or the service was rolled back, which is for the operator. The MCP wording says the server is older than the data's storage format and is being replaced. `outdated` is added to the contract's `unavailable` reasons.
+- eeea3ad: `policy.set` is reachable: `PUT /v1/slots/{slot}/policy` with `{"auto_apply": [...]}` changes which schema changes a slot applies without a confirmation, for a user session only (a connection gets `insufficient_scope`); the slot by name only. The client has `slots.setPolicy`, and the command line `saveslot policy set <slot> --allow <class> --deny <class>`, which works out the whole set from the policy as it is, shows the change and asks first, and sends it by the slot's name. Given a name that no slot has but that is a slot's ID, the command line uses that slot; a name that looks like another slot's ID names its own slot. An `Idempotency-Key` is refused, as for `slots.remove`.
+
+### Patch Changes
+
+- c4280d9: `pending` gives each item the schema version its values, units and field names are in (`sv`): the current one for an open item, and for a closed one the version current when it was last open. A closed item keeps that version's units and names after a schema switch that rebuilt its table, a dropped field's name included.
+- Updated dependencies [b26c23a]
+- Updated dependencies [00e072f]
+  - @fluxvita/saveslot-contract-core@0.3.0-rc.0
+
 ## 0.2.2
 
 ### Patch Changes

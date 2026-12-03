@@ -1,5 +1,43 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.3.0-rc.0
+
+### Minor Changes
+
+- 8d23cf5: Server mode with more than one process: a read whose snapshot still saw a slot another process removed, and that found one of the slot's physical tables gone, is no longer answered `internal`; any other table not there still is, its relation named in the log. It is done once more on a new snapshot when nothing has been given yet, and answered by the slot removed (for a query on its table, `unknown_table`); meeting it again, `unavailable` (`busy`). Removing a slot waits at most 5 seconds in all to drop its tables while reads on other processes use them, each statement bounded by what is left; past that the removal is given up with nothing changed, and answered `unavailable` (`busy`, `retry_after` 1). Logged as `tenant_table_gone` (with the relation) and `tenant_drop_waited`. The store times the bound (`Tx.execBounded`, PostgreSQL's), not the kernel; a replay or an import drops as it always did.
+- 5f7c63f: Server mode: an import holds its tenant across processes. Step ④ seals the target database (`PostgresTenantStore.seal`, a write under the tenant's lock that checks the log holds the genesis event only): from then on a write of the tenant from any process is refused (`unavailable`, `importing`), one waiting on the lock included. Before step ①, the import takes the tenant's holder lock on a control database connection of its own and writes `tenants.import_holder`; another process's import is `rate_limited` (`busy`), and a use of the tenant elsewhere reads the mark and gets `importing` while the lock is held. When the import's process ended midway, the next use takes the lock, finishes or rolls the import back by the re-entry rules, lifts the seal, and clears the mark last. A staging database is dropped on opening only with no holder; the database a swap replaced no longer pushes the high water when closed. Each import uses one more connection to the control database. The kernel's `TenantStore` port gains the optional `seal` and `unseal`, `abortImportOnOpen` an optional `unseal`, `TenantPool` the `holders` option, and `TenantEntry` `importHolder`; `controlImportHolders` and `holderLockKey` are added. An import whose holder connection goes away while its process lives stops before its seal and its swap (`ImportHoldLost`): it confirms its hold on that connection right before ④ and swaps in the same transaction as the confirmation. ①'s staging database and ④'s marker are written on that connection too, each in a transaction with the confirmation, and ⑤ swaps in only the import's own staging database. An import that fails leaving ④'s marker or a seal behind keeps its mark and releases the lock, so that the next use in any process finishes it; a hold clears only its own mark (`ImportHold.clear` takes the import ID). An opening that would take up the anchor's import marker or lift a seal takes the holder lock first and reads the directory row again under it. An opening lifts a seal that neither the anchor's import marker nor a holder's mark accounts for (`tenant_seal_lifted`), and an open tenant whose write was refused as sealed with no holder's mark is opened again by the next use (`tenant_reopened`, reason `sealed`). `swapInStagingIn`, `setStagingIn` and `controlAnchorsOn` are added. The connection a process opens to finish an import or lift a seal is one at a time in a process, another tenant to finish meanwhile answered `unavailable` (`importing`): the connection budget counts 6 fixed connections per process, not 4: one control database connection and one tenant database connection for finishing. A seal is lifted only by the import ID it records: the kernel's `TenantStore.unseal` takes the import ID (PGlite implements neither `seal` nor `unseal`), and `seal` replaces a seal already there with its own ID. A finisher writes the anchor's markers on its holder connection, each in one transaction with a check that it still holds the lock, and confirms the lock before each lift of a seal, as an import taking up an earlier one does; holder connections turn `idle_session_timeout` off.
+
+### Patch Changes
+
+- 8fd027c: The storage port's `purgeResidue(tables)` cleans up the residue a physical deletion leaves, in place, on both backends: the tables rewritten, the statistics and the write-ahead log, then a check. It answers whether it got done (`ok: false` with `dead_not_removable` or `snapshot_timeout` is no failure), and refuses a name that is not one of the tenant's tables. PGlite now runs with `wal_recycle=off`. A PostgreSQL store reports at open whether its role and instance allow the in-place clean-up (`residueMode`), and a step refused for want of a grant throws `purge_permission`. Nothing calls it yet: privacy deletion is not offered in this version.
+- Updated dependencies [919a21e]
+- Updated dependencies [3656884]
+- Updated dependencies [a83edc8]
+- Updated dependencies [72b2266]
+- Updated dependencies [68abd35]
+- Updated dependencies [d66b74f]
+- Updated dependencies [b26c23a]
+- Updated dependencies [8d23cf5]
+- Updated dependencies [75bb9d1]
+- Updated dependencies [d7497fe]
+- Updated dependencies [24cb128]
+- Updated dependencies [c4280d9]
+- Updated dependencies [00e072f]
+- Updated dependencies [8fd027c]
+- Updated dependencies [5ecbe55]
+- Updated dependencies [2d408da]
+- Updated dependencies [f828f4d]
+- Updated dependencies [098bdd3]
+- Updated dependencies [13d4485]
+- Updated dependencies [5f7c63f]
+- Updated dependencies [a87354c]
+- Updated dependencies [b05cfa6]
+- Updated dependencies [d149419]
+- Updated dependencies [9549778]
+- Updated dependencies [18df5ab]
+- Updated dependencies [75bb9d1]
+  - @fluxvita/saveslot-kernel@0.3.0-rc.0
+
 ## 0.2.2
 
 ### Patch Changes
