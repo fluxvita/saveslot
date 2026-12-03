@@ -650,7 +650,7 @@ ledger: 2 张表
 
 **`saveslot_schema_draft`**：用一份 schema 文档新建 slot（表、字段与单位），或改已有 slot 的 schema。先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用它：新 slot 编译通过即生效，下面所说自动生效的改动（如新增表）也当场生效，之后都没有确认这一步。改已有 slot 时，交 `saveslot_catalog` 以 `level: "schema"` 给出的文档、改好，ID 与 `base_version` 原样保留；slot 策略定为自动生效的改动（新增表、说明、别名、放宽约束）当场生效，其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。新建 slot 时写一句 slot 的说明（`description`：它记什么、不记什么），之后别的 Agent 靠它分清该写进哪个 slot。带单位的字段用单位词表里的代码（如 `km`、`min`、`CNY`）；每分钟的次数（如心率）写 `/min`。返回新 slot 编译后的各表与 schema 版本 `sv: 1`；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕用 `saveslot_write` 写入时带上这个 `sv`。
 
-**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，这一版移除不了。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。
+**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，这一版移除不了。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。默认策略下，带 `saveslot.schema` 的连接改一个 slot 的说明也当场生效，而工具描述让 Agent 靠它决定写进哪个 slot；与表的说明性质相同，放在同一道不可信边界里，不进 `instructions`。
 
 新建 slot 与自动生效的改动没有待确认这一道，`instructions` 里"先给用户看、他同意后才提交"那句是收到 `instructions` 的宿主上的闸，改措辞时它要保持比别的句子重。描述里"先给用户看、他同意后才调用"那句是 4.3「分工」明说的例外，是不交出 `instructions` 的宿主上的闸：对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留它时没有（10-evals 第 15.2 节）。改措辞时这句不能删、不能弱化，也不能换成只写事实。改已有 slot 开放（07-scope-v1 P4）后，描述改为：提交 schema 草稿（新建 slot，或在 `saveslot_catalog` 取回的完整文档上修改）。返回编译结果、每项改动的类别与影响预览；新建 slot 直接生效；不改动已有数据的小改动（加表、加可选字段、改说明与别名、没人在用的改名、放宽约束）按 slot 策略自动生效，其余生成待确认事项。表还没写过数据时，可以直接改它的时间类型、键与引用。带单位的字段用单位词表里的代码（如 `km`、`min`、`CNY`）。新提交的草稿会取代尚未确认的旧草稿。
 

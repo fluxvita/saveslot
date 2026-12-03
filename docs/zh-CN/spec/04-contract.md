@@ -593,7 +593,7 @@
 
   | 明细码 | 什么时候 |
   |---|---|
-  | `description_missing` | 表、字段、派生字段没写说明（`description` 必填），或写成空串、全是空白 |
+  | `description_missing` | 表、字段、派生字段没写说明（`description` 必填），或写成空串、全是空白；slot 的说明可以不写，写了是空串、全是空白时同样报它 |
   | `unknown_type` | 字段的 `type` 不是 types 4.2 的 `FieldType` 之一。明细带 `allowed_values`：全部 `FieldType` |
   | `entity_key_not_required` | `entity_key` 列出的字段不是必填字段 |
   | `unknown_reference` | 文档里按名字指向的东西不存在：`time.field`、`entity_key`、`external_key`、`together`、`duplicate_keys` 里的字段名，`ref.table` 里的表名 |

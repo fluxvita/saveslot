@@ -1,6 +1,6 @@
 # 决定：slot 的可选说明
 
-> 待审。不改 K1–K14，不改存储格式。事件格式：`schema.compiled` 的 `compiled` 顶层加一个可选键 `description`，slot 一级的改动多一种改动码 `change_description`；用到它们的 `schema.compiled` 的 `v` 加一，带这个键的定义 `compiler` 加一（09 §1.6、§7）。操作契约：schema 文档 slot 一级加一个可选键，`catalog` 多一个可选输出。审过之后按第 6 节落进规格与代码。
+> 已审（2026-12-01，PR #272），按第 6 节落进规格与代码（PR #455）。不改 K1–K14，不改存储格式。事件格式：`schema.compiled` 的 `compiled` 顶层加一个可选键 `description`，slot 一级的改动多一种改动码 `change_description`；用到它们的 `schema.compiled` 的 `v` 加一，带这个键的定义 `compiler` 加一（09 §1.6、§7）。操作契约：schema 文档 slot 一级加一个可选键，`catalog` 多一个可选输出。
 
 要定的（#267）：给 slot 一个可选的说明，让 Agent 分得清每个 slot 记什么；它要不要改事件格式，改的话怎么改；读回在哪里给；怎么改它、要不要确认。
 
@@ -43,6 +43,7 @@
   - `changes` 里 slot 一级的 `change_description`。
 - 带 `description` 的定义 `compiler` 为 2；不带的照旧为 1。`v` = 2 的事件里两种 `compiler` 都可以出现（例如一次去掉说明：有 slot 一级的 `change_description`，定义里没有 `description`）。
 - `schema.draft_submitted` 不变：`draft` 块是提交的文档全文，本来就原样存。
+- 写过 slot 说明的存储，旧版本打不开；退回旧版本只能恢复写第一句说明之前的备份，与改 slot 策略（`slot.policy_set` 的 `v` = 2）相同。0.3.x 还没有 09 §1.6 里「版本不认识」与「事件不合法」的区分，报的是事件不合法，发版说明写明这是要升级。
 - 版本表（`FORMAT_VERSIONS`）里 `schema.compiled` 列为 `[1, 2]`；`apply` 对 `v` = 2 的处理与 `v` = 1 相同，定义里的 `description` 只供读取，不参与任何判定与重放的计算。
 - 服务器模式里同时有新旧进程时，按 [`server-more-than-one-process.md`](server-more-than-one-process.md) 第 8 条分两个版本走：先发读得懂 `v` = 2 的版本，再发会写它的版本。今天服务器的锁仍是独占的，只有一个进程；到这个改动发布时若已开放多进程，照此办。
 - 隐私删除：说明是 schema 作者写的文字，与表名、表的说明一样不在级联范围内（09 §9.4 "schema 草稿与编译结果里的文字"一行已经覆盖，列举里加上 slot 的说明）。
