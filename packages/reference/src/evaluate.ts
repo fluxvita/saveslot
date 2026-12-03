@@ -296,6 +296,12 @@ class Replay {
   readonly unitsInConflict = new Set<string>();
   /** Units judged as in conflict (conflict criterion ⑤), while a write's group is judged again. */
   readonly forcedUnits = new Set<string>();
+  /**
+   * Fields of the write being judged whose corroboration had a changed part that merged: on the
+   * current state that part may be gone, the field then left with no applied item. In a group in
+   * conflict it is judged again all the same (05-time «用同样的值写», 09-references «所见区间»).
+   */
+  readonly mergedChanges = new Set<FieldId>();
   readonly takeFilled = new Map<OpNumber, Set<string>>();
   readonly decidedItems = new Map<OpNumber, Set<string>>();
   /** Candidate fields judged in this replay: whether the conflict met a revoke (see `Recorded`). */
@@ -1110,6 +1116,7 @@ class Replay {
     const seen = o.seenCurrent ? n - 1 : (o.seen ?? n - 1);
     const cur = n - 1;
     const fresh: Item[] = [];
+    this.mergedChanges.clear();
     // Where this write itself makes the entity begin to exist, at the position compared (the
     // version seen, or the current one for whether a corroboration still holds): every required
     // field given by it (not empty) or with a value there already (with none required, any field
@@ -1156,11 +1163,15 @@ class Replay {
     // with the unit forced; their corroborated parts stay as they are.
     const groupsHit = [...this.unitsInConflict].filter((u) => u.includes(","));
     this.unitsInConflict.clear();
+    const merged = new Set(this.mergedChanges);
+    this.mergedChanges.clear();
     if (groupsHit.length > 0) {
+      // A field with an applied part, or whose corroboration's changed part merged: judged again,
+      // that part a candidate over its seen interval, though on the current state it was gone.
       const again = (Object.keys(o.fields) as FieldId[]).filter(
         (f) =>
           groupsHit.includes(this.unitOf(f).join(",")) &&
-          fresh.some((x) => x.target === f && x.status === "applied"),
+          (merged.has(f) || fresh.some((x) => x.target === f && x.status === "applied")),
       );
       if (again.length > 0) {
         for (const f of again) {
@@ -1176,6 +1187,7 @@ class Replay {
         } finally {
           this.forcedUnits.clear();
           this.unitsInConflict.clear();
+          this.mergedChanges.clear();
         }
       }
     }
@@ -1317,6 +1329,7 @@ class Replay {
       // judge has it: under the rules as they are the interval ends at the field's next blocking
       // point, so it is all the same or all changed; kept as a cut so that it stays right if
       // what blocks a default end changes.
+      this.mergedChanges.add(f);
       const now = this.resolve(o.valid, f, cur, o.now);
       if (now === null) return;
       const nowSegs = this.segments([now.valid]).filter((s) => covers(now.valid, s));
