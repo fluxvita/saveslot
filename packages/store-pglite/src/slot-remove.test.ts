@@ -16,7 +16,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -342,6 +342,91 @@ describe("what removing does", () => {
       } finally {
         await replica.close();
       }
+    },
+    T,
+  );
+});
+
+// Dropping a removed slot's tables (02-architecture §7 «删表有等待上限»): one bound of 5 s for all of
+// its statements, each statement's lock_timeout what is left of it, none begun once nothing is; the
+// lock_timeout the connection had is what it has after. Time is the case's: each DROP advances it.
+describe("dropping a removed slot's tables", () => {
+  /** The store, its write transactions' DROP statements each taking `stepMs`; the timeouts set. */
+  const timed = (stepMs: number) => {
+    let now = 1_000_000;
+    const set: string[] = [];
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const store = new Proxy(s.store, {
+      get(target, k) {
+        if (k === "write") {
+          return <T>(fn: (tx: never) => Promise<T>) =>
+            target.write((tx) =>
+              fn({
+                query: (sql: string, params?: readonly unknown[]) => {
+                  if (sql.includes("set_config('lock_timeout'")) set.push(String(params?.[0]));
+                  return tx.query(sql, params as never);
+                },
+                exec: async (sql: string) => {
+                  if (sql.startsWith("DROP TABLE")) now += stepMs;
+                  return tx.exec(sql);
+                },
+              } as never),
+            );
+        }
+        const v = Reflect.get(target, k);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    return { store, set, restore: () => clock.mockRestore() };
+  };
+
+  it(
+    "each statement waits at most what is left of 5 s; none is begun once nothing is left, nothing changed",
+    async () => {
+      // Two base tables (two statements each) and a derived one: five statements.
+      const home = await draft();
+      const before = await tables();
+      expect(before).toHaveLength(5);
+      const t = timed(2_000);
+      try {
+        await expect(
+          removeSlot(t.store, ctx(USER), { slot_id: home.slot_id } as never),
+        ).rejects.toMatchObject({
+          sqlState: "55P03",
+        });
+        // 5 s, then what is left after each statement of 2 s; the fourth not begun.
+        expect(t.set).toEqual(["5000ms", "3000ms", "1000ms"]);
+      } finally {
+        t.restore();
+      }
+      expect(await tables()).toEqual(before);
+      expect(await slotNames()).toContain("home");
+    },
+    T,
+  );
+
+  it(
+    "within the bound, removed; the connection's lock_timeout after is what it was before",
+    async () => {
+      const home = await draft();
+      await s.store.write((tx) => tx.query("SET lock_timeout = '1234ms'"));
+      const setting = () =>
+        s.store.read(
+          async (tx) =>
+            (await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v")).rows[0]
+              ?.v,
+        );
+      expect(await setting()).toBe("1234ms");
+      const t = timed(100);
+      try {
+        await removeSlot(t.store, ctx(USER), { slot_id: home.slot_id } as never);
+        expect(t.set).toEqual(["5000ms", "4900ms", "4800ms", "4700ms", "4600ms", "1234ms"]);
+      } finally {
+        t.restore();
+      }
+      expect(await tables()).toEqual([]);
+      expect(await setting()).toBe("1234ms");
+      await s.store.write((tx) => tx.query("SET lock_timeout = 0"));
     },
     T,
   );

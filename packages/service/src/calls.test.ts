@@ -313,27 +313,39 @@ describe("contractError", () => {
     });
   });
 
-  it("a table another process dropped, or a drop past its wait: unavailable (busy), found under a cause, told by name only", () => {
+  it("a slot's table another process dropped, or a drop past its wait: unavailable (busy), found under a cause, the relation named", () => {
     warnings.length = 0;
-    const store = (sqlState: string) =>
-      Object.assign(new Error(`relation "t_t1_v1" on db.example.internal`), { sqlState });
+    const store = (sqlState: string, message: string) =>
+      Object.assign(new Error(message), { sqlState });
+    const gone = (relation: string) => store("42P01", `relation "${relation}" does not exist`);
     const over = (cause: unknown) => Object.assign(new Error("raised over"), { cause });
     for (const [e, tenant] of [
-      [store("42P01"), "tn_x"],
-      [over(store("42P01")), undefined],
-      [over(over(store("55P03"))), "tn_x"],
+      [gone("t_t1_v1"), "tn_x"],
+      [over(gone("d_t2_v3")), undefined],
+      [over(over(store("55P03", "canceling statement due to lock timeout"))), "tn_x"],
     ] as const) {
       const c = contractError(e, warn, tenant !== undefined ? { tenant } : {});
       expect([c.code, c.detail]).toEqual(["unavailable", { reason: "busy", retry_after: 1 }]);
-      expect(c.message).not.toContain("example");
     }
     expect(warnings).toEqual([
-      ["tenant_table_gone", { tenant: "tn_x" }],
-      ["tenant_table_gone", {}],
+      ["tenant_table_gone", { tenant: "tn_x", relation: "t_t1_v1" }],
+      ["tenant_table_gone", { relation: "d_t2_v3" }],
       ["tenant_drop_waited", { tenant: "tn_x" }],
     ]);
-    // Another SQLSTATE is not this: internal, as before.
-    expect(contractError(store("42703"), warn).code).toBe("internal");
+  });
+
+  it("any other table not there is a defect: internal, the relation named; another SQLSTATE: internal", () => {
+    warnings.length = 0;
+    const missing = Object.assign(new Error('relation "meta" does not exist'), {
+      sqlState: "42P01",
+    });
+    const c = contractError(missing, warn);
+    expect(c.code).toBe("internal");
+    expect(warnings).toEqual([
+      ["internal", expect.objectContaining({ relation: "meta", incident: c.detail["incident"] })],
+    ]);
+    const column = Object.assign(new Error('column "x" does not exist'), { sqlState: "42703" });
+    expect(contractError(column, warn).code).toBe("internal");
   });
 
   it("a read whose record could not be written: unavailable (busy), told by the cause's name and code only", () => {

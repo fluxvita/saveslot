@@ -218,11 +218,11 @@ export type Change =
   /** Physical tables of a version, from its compiled definition. */
   | { readonly kind: "ddl"; readonly sql: string }
   /**
-   * Physical tables dropped, waiting at most `DROP_WAIT_MS` for the reads using them (other
-   * processes' on PostgreSQL), then failing with SQLSTATE 55P03, the transaction left to roll back
-   * (02-architecture §7 «删表有等待上限»).
+   * Physical tables dropped, one statement each, waiting at most `DROP_WAIT_MS` in all for the
+   * reads using them (other processes' on PostgreSQL), then failing with SQLSTATE 55P03, the
+   * transaction left to roll back (02-architecture §7 «删表有等待上限»).
    */
-  | { readonly kind: "drop"; readonly sql: string }
+  | { readonly kind: "drop"; readonly statements: readonly string[] }
   | {
       readonly kind: "catalog_insert";
       readonly table_id: string;

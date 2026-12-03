@@ -42,8 +42,7 @@ import {
   internalError,
   lostConnectionOf,
   RetryOnLostConnection,
-  sqlStateIn,
-  TABLE_GONE,
+  slotTableGone,
 } from "./contract-error.ts";
 import type { CursorKeys } from "./cursor.ts";
 
@@ -497,7 +496,7 @@ export async function runOperation(o: {
     // Or meeting a table another process dropped (its snapshot still had the slot): once more, on
     // a new snapshot (02-architecture §7 «读到别的进程刚删掉的表»).
     const cut = lostConnectionOf(e) === "connection_lost";
-    const dropped = !cut && sqlStateIn(e) === TABLE_GONE;
+    const dropped = !cut && slotTableGone(e);
     if (
       o.tenant.retryOnLost === true &&
       READ_ONLY_OPERATIONS.has(o.operation) &&

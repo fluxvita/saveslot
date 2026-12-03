@@ -173,8 +173,43 @@ export function sqlStateIn(e: unknown): string | undefined {
   return undefined;
 }
 
-/** A table not there (42P01): one another process dropped under a read (02-architecture §7). */
-export const TABLE_GONE = "42P01";
+/** A table not there (42P01). */
+const TABLE_GONE = "42P01";
+
+/**
+ * A slot's physical table, as `slot.removed` drops it: a base table (`t_<id>_v<sv>`), its version
+ * table (`…__ver`), a derived table (`d_<id>_v<sv>`). The names are the kernel's, never a caller's.
+ */
+const SLOT_TABLE =
+  /^(t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}(__ver)?|d_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8})$/;
+
+/**
+ * The relation a "not there" error (42P01) names, from the error in the chain that carries that
+ * SQLSTATE: `relation "<name>" does not exist`. Undefined when it is no such error, or names none.
+ */
+export function missingRelation(e: unknown): string | undefined {
+  let at: unknown = e;
+  for (let depth = 0; depth < 8 && at !== null && typeof at === "object"; depth++) {
+    if ((at as { sqlState?: unknown }).sqlState === TABLE_GONE) {
+      const m = /relation "([^"]+)" does not exist/.exec(
+        String((at as { message?: unknown }).message),
+      );
+      return m?.[1];
+    }
+    at = (at as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/**
+ * Whether `e` is a slot's physical table not there: one another process dropped under a read
+ * whose snapshot still had the slot (02-architecture §7 «读到别的进程刚删掉的表»). Any other table
+ * not there is a defect, not this.
+ */
+export function slotTableGone(e: unknown): boolean {
+  const name = missingRelation(e);
+  return name !== undefined && SLOT_TABLE.test(name);
+}
 /** A lock not had within its timeout (55P03): a slot's tables dropped past their wait. */
 const LOCK_NOT_AVAILABLE = "55P03";
 
@@ -268,9 +303,12 @@ export function contractError(
   // tables were not dropped within their wait (02-architecture §7 «读到别的进程刚删掉的表»,
   // «删表有等待上限»): nothing was changed, and to retry is the answer.
   const state = sqlStateIn(e);
-  if (state === TABLE_GONE || state === LOCK_NOT_AVAILABLE) {
-    warn(state === TABLE_GONE ? "tenant_table_gone" : "tenant_drop_waited", {
+  const gone = slotTableGone(e);
+  if (gone || state === LOCK_NOT_AVAILABLE) {
+    const relation = missingRelation(e);
+    warn(gone ? "tenant_table_gone" : "tenant_drop_waited", {
       ...(o.tenant !== undefined ? { tenant: o.tenant } : {}),
+      ...(gone && relation !== undefined ? { relation } : {}),
     });
     return new ContractError("unavailable", "the tenant is busy; try again", {
       reason: "busy",
@@ -306,13 +344,20 @@ export function contractError(
     }
     if (e.code !== "internal") return new ContractError(e.code as ErrorCode, e.message, detail);
   }
-  return internalError(e, warn);
+  // Another table not there is a defect (a name wrong in our own SQL, a table a migration did not
+  // make): internal, the relation named (an internal table's name, no caller's content).
+  const relation = state === TABLE_GONE ? missingRelation(e) : undefined;
+  return internalError(e, warn, relation !== undefined ? { relation } : {});
 }
 
-/** `internal`, with a new incident told to `warn` by the error's name and code, never its text. */
+/**
+ * `internal`, with a new incident told to `warn` by the error's name and code, never its text;
+ * `more`, names of the service's own (never a caller's content), added to the line.
+ */
 export function internalError(
   e: unknown,
   warn: (event: string, fields: Readonly<Record<string, string>>) => void,
+  more: Readonly<Record<string, string>> = {},
 ): ContractError {
   const incident = newIncident();
   // The error it was caused by, if any: by name and code too (an internal error raised over
@@ -324,6 +369,7 @@ export function internalError(
     ...(isKernelError(e) ? { code: e.code } : {}),
     ...(cause instanceof Error ? { cause: cause.name } : {}),
     ...(isKernelError(cause) ? { cause_code: cause.code } : {}),
+    ...more,
   });
   return new ContractError("internal", "internal error", { incident });
 }

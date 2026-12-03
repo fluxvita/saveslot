@@ -426,6 +426,18 @@ function planOther(
  */
 export const DROP_WAIT_MS = 5_000;
 
+/**
+ * A removed slot's tables not all dropped within DROP_WAIT_MS: refused as a lock not had in time
+ * (SQLSTATE 55P03, as PostgreSQL's own `lock_timeout` is), the transaction left to roll back.
+ */
+export class DropWaitExceeded extends Error {
+  override readonly name = "DropWaitExceeded";
+  readonly sqlState = "55P03";
+  constructor() {
+    super("a removed slot's tables were not dropped within their wait");
+  }
+}
+
 const UPDATES_ITEM = new Set(["item.merged", "item.refreshed", "item.superseded", "item.resolved"]);
 
 /** Reads, in the caller's transaction, what the plan of a parsed event needs from the state. */
@@ -1391,11 +1403,18 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
       if (c.sql !== "") await tx.exec(c.sql);
       return;
     case "drop": {
-      if (c.sql === "") return;
-      // Bounded for these statements only: the setting the transaction had is put back after.
+      if (c.statements.length === 0) return;
+      // One bound for all of them: each statement waits at most what is left of DROP_WAIT_MS, and
+      // none is begun once nothing is left. For these statements only: the setting the transaction
+      // had is put back after.
       const was = await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v");
-      await tx.query("SELECT set_config('lock_timeout', $1, true)", [`${DROP_WAIT_MS}ms`]);
-      await tx.exec(c.sql);
+      const until = performance.now() + DROP_WAIT_MS;
+      for (const sql of c.statements) {
+        const left = Math.floor(until - performance.now());
+        if (left <= 0) throw new DropWaitExceeded();
+        await tx.query("SELECT set_config('lock_timeout', $1, true)", [`${left}ms`]);
+        await tx.exec(sql);
+      }
       await tx.query("SELECT set_config('lock_timeout', $1, true)", [was.rows[0]?.v ?? "0"]);
       return;
     }
