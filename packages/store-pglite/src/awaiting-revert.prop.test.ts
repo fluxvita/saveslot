@@ -889,8 +889,8 @@ describe.each(Object.keys(TABLES) as TableName[])(
             const afterCells = await cellsOf(table, id as string);
             // Later than the operation undone; when that operation is a proposal confirmed since,
             // than its confirmation, the write that took effect on this row (09 §5.7, `undo` of an
-            // operation that is itself a revert; 05-time «高影响写入» ④: "between the operation
-            // undone and this revert"). Only proposed, the proposal.
+            // operation that is itself a revert; 05-time «高影响写入» ④: the hidden write's
+            // operation is "操作号在被撤回的操作与本次回掉之间"). Only proposed, the proposal.
             const undoneAt =
               [...confirmed].find(([, proposal]) => proposal === at.undone)?.[0] ?? at.undone;
             const want = changedWrites(
