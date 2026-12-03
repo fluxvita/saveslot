@@ -123,6 +123,25 @@ const cell = testCell();
 
 describe.skipIf(cell === undefined)("against a server", () => {
   const pg = testPostgres(cell);
+
+  /**
+   * The server processes left on `db` once its connections were closed: a server process ends a
+   * moment after its client closed the connection, and its row in pg_stat_activity stays until then,
+   * so the count is taken again until it is none, for at most 10 s. A connection never closed stays
+   * counted.
+   */
+  async function connectionsLeft(db: string): Promise<number | undefined> {
+    const count = async () =>
+      (await pg.admin("SELECT count(*)::int4 AS n FROM pg_stat_activity WHERE datname = $1", [db]))
+        .rows[0]?.["n"] as number | undefined;
+    const until = Date.now() + 10_000;
+    let n = await count();
+    while (n !== 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 50));
+      n = await count();
+    }
+    return n;
+  }
   const { backend } = pg;
 
   async function withStore<T>(db: string, f: (s: PostgresTenantStore) => Promise<T>): Promise<T> {
@@ -534,21 +553,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         await withStore(db, async () => {});
         await pg.sql(db, "UPDATE meta SET value = '99' WHERE key = $1", [META_KEYS.storageFormat]);
         expect(await codeOf(backend.open(pg.ref(db), {}))).toBe("format_too_new");
-        // The open ended its connections; a server process ends a moment after its client closed
-        // the connection, so its row in pg_stat_activity is waited for, up to a bound.
-        const left = async () =>
-          (
-            await pg.admin("SELECT count(*)::int4 AS n FROM pg_stat_activity WHERE datname = $1", [
-              db,
-            ])
-          ).rows[0]?.["n"];
-        const until = Date.now() + 10_000;
-        let n = await left();
-        while (n !== 0 && Date.now() < until) {
-          await new Promise((r) => setTimeout(r, 50));
-          n = await left();
-        }
-        expect(n).toBe(0);
+        // The open ended its connections.
+        expect(await connectionsLeft(db)).toBe(0);
       },
       T,
     );
@@ -1674,11 +1680,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         await closing;
         await s.close();
         expect(await codeOf(s.read(async () => {}))).toBe("store_closed");
-        const left = await pg.admin(
-          "SELECT count(*)::int4 AS n FROM pg_stat_activity WHERE datname = $1",
-          [db],
-        );
-        expect(left.rows[0]?.["n"]).toBe(0);
+        // Closed: its connection ended.
+        expect(await connectionsLeft(db)).toBe(0);
         expect((await pg.sql(db, "SELECT count(*)::int4 AS n FROM t")).rows[0]?.["n"]).toBe(1);
       },
       T,
