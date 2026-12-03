@@ -352,6 +352,27 @@ describe("reads as text: what the samples do not show", () => {
     expect(line).not.toContain("untrusted-data-N></untrusted-data-N");
   });
 
+  it("a schema_change item whose migration failed: the first value that does not convert, by name, never the value", () => {
+    const item = sample("pending-schema-change-open");
+    const row = `r_${"7".repeat(26)}`;
+    const failed = text("saveslot_pending", {
+      ...item,
+      migration: {
+        target_sv: 2,
+        state: "failed",
+        item: item["id"],
+        failure: { table: "runs", field: "distance", row, reason: "out_of_range" },
+      },
+    });
+    expect(failed).toContain(
+      `  The migration to schema v2 failed; the slot stays as it is. runs.distance in row ${row} does not convert: out of the new field's range (the first such value as of now).`,
+    );
+    expect(
+      text("saveslot_pending", { ...item, migration: { target_sv: 2, state: "failed" } }),
+    ).toContain("  The migration to schema v2 failed; the slot stays as it is.");
+    expect(text("saveslot_pending", item)).not.toContain("migration to schema");
+  });
+
   void ACTOR;
 });
 

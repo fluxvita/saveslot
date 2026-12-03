@@ -49,6 +49,8 @@ const INTENTS: ReadonlySet<string> = new Set<string>(VERSION_INTENTS);
 const CAUSES: ReadonlySet<string> = new Set<string>(CANDIDATE_CAUSES);
 const SUPERSEDED: ReadonlySet<string> = new Set<string>(SUPERSEDED_REASONS);
 const codeOf = (x: unknown, set: ReadonlySet<string>): Part => code(String(x ?? ""), set);
+/** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */
+const CONVERT_FAILURES: ReadonlySet<string> = new Set(["out_of_range", "unit_dimension"]);
 
 /** How long since `opened` (06 §5.1 "opened 3 h ago"): minutes, hours or days, whole. */
 export function openFor(opened: unknown, now: Date): Part[] {
@@ -250,6 +252,17 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       out.push(
         t`  confirming pauses saveslot for about ${num(seconds)} s while the tables are rebuilt (estimated on the data when the draft was submitted)`,
       );
+    // A failed build: the first value that does not convert, as of now (04-contract-types
+    // `MigrationStatus`), never the value.
+    const m = obj(x["migration"]);
+    if (m["state"] === "failed") {
+      const f = obj(m["failure"]);
+      out.push(
+        f["table"] === undefined
+          ? t`  the migration to schema v${count(m["target_sv"])} failed; the slot stays as it is`
+          : t`  the migration to schema v${count(m["target_sv"])} failed; the slot stays as it is: ${name(String(f["table"]))}.${name(String(f["field"]))} in row ${idOf(f["row"])} does not convert (${codeOf(f["reason"], CONVERT_FAILURES)}; the first such value as of now)`,
+      );
+    }
   }
   if (type === "deletion") {
     const totals = obj(x["totals"]);

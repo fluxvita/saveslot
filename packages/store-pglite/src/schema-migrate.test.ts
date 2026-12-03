@@ -294,6 +294,16 @@ describe("confirmed through resolve: built and switched at once", () => {
         new RegExp(`table t1, row ${row}: field f1 .*\\(out_of_range\\)`),
       );
       expect(told[0]?.[1]).not.toContain("1000000000000000");
+      // The item's detail says it too, worked out again as it is read (04-contract-types
+      // `MigrationStatus`): by name, with the row and the kind, not the value.
+      const detail: Any = await pending(s.store, ctx(), { id: d.item.id });
+      expect(detail.migration).toEqual({
+        target_sv: 2,
+        state: "failed",
+        item: d.item.id,
+        failure: { table: "runs", field: "distance", row, reason: "out_of_range" },
+      });
+      expect(JSON.stringify(detail)).not.toContain("1000000000000000");
       expect(
         await one(
           "SELECT sv, state FROM schema_versions WHERE slot_id = (SELECT slot_id FROM schema_versions WHERE sv = 2) ORDER BY sv",

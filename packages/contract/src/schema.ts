@@ -21,6 +21,7 @@ import type {
   Instant,
   ItemId,
   ItemVer,
+  RowId,
   Seq,
   SlotId,
   SlotName,
@@ -48,6 +49,17 @@ export interface MigrationStatus {
   progress?: { done: number; total: number };
   /** The `schema_change` item. */
   item?: ItemId;
+  /**
+   * A failed build, in an item's detail: the first recorded value that does not convert, worked out
+   * again as the item is read (it may be another one, or none, after a deletion). Where it is and
+   * why, never the value; names as the version migrated from has them.
+   */
+  failure?: {
+    table: TableName;
+    field: FieldName;
+    row: RowId;
+    reason: "out_of_range" | "unit_dimension";
+  };
 }
 
 /** 04-contract-types §8.2 `PolicyGetParams`. */

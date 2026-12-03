@@ -53,7 +53,12 @@ import {
   keysOf,
   visibleTables,
 } from "../request/index.ts";
-import { changesByName, type SlotVersion, slotVersions } from "../schema/index.ts";
+import {
+  changesByName,
+  migrationFailure,
+  type SlotVersion,
+  slotVersions,
+} from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
@@ -841,6 +846,19 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
       submitted.draft_id,
     ])
   ).rows[0]?.state;
+  // A failed build: the value it fails on, worked out again now (08 «失败与崩溃»), named as the
+  // version migrated from has it.
+  const failed = m === "failed" ? await migrationFailure(tx, submitted.draft_id) : undefined;
+  const failedTable = earlier.tables.find((t) => t.id === failed?.table);
+  const failure =
+    failed !== undefined && failedTable?.kind === "base"
+      ? {
+          table: failedTable.name,
+          field: failedTable.fields.find((f) => f.id === failed.field)?.name ?? failed.field,
+          row: failed.row,
+          reason: failed.why,
+        }
+      : undefined;
   return {
     draft: submitted.draft_id,
     target_sv: compiled.sv,
@@ -856,6 +874,7 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
             target_sv: compiled.sv,
             state: m === "failed" ? ("failed" as const) : ("building" as const),
             item: item as never,
+            ...(failure !== undefined ? { failure } : {}),
           },
         }
       : {}),

@@ -512,6 +512,12 @@ interface MigrationStatus {
   state: "building" | "failed";
   progress?: { done: number; total: number };  // @later: in the first version the build is one transaction, with no progress before it commits
   item?: ItemId;                 // the corresponding schema_change (or @later migration_diff) item
+  failure?: {                    // only in an item's detail, the build having failed on a value that does not convert: where the first such value is, worked out again on the log as it is when read (data model "Failure and crash"); never the value
+    table: TableName;            // by its name in the version migrated from
+    field: FieldName;
+    row: RowId;
+    reason: "out_of_range" | "unit_dimension";
+  };
 }
 ```
 

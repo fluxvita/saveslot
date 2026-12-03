@@ -339,6 +339,39 @@ describe("pending (06 §5.1)", () => {
     expect(detail({ rows_affected: 0, derived_changed: [] }).join("\n")).not.toContain("pauses");
   });
 
+  it("a schema change's detail: a failed migration, and the first value that does not convert", () => {
+    const detail = (migration: Record<string, unknown>) =>
+      render(
+        pendingDetail(
+          {
+            ...AWAITING,
+            type: "schema_change",
+            draft: "d_70X6PV5TZ2VJ1N8J",
+            target_sv: 2,
+            changes: [],
+            impact: { rows_affected: 0, derived_changed: [] },
+            migration,
+          } as never,
+          NOW,
+        ),
+        terminal,
+      ).split("\n");
+    const row = `r_${"7".repeat(26)}`;
+    expect(
+      detail({
+        target_sv: 2,
+        state: "failed",
+        failure: { table: "runs", field: "distance", row, reason: "out_of_range" },
+      }),
+    ).toContain(
+      `  the migration to schema v2 failed; the slot stays as it is: runs.distance in row ${row} does not convert (out_of_range; the first such value as of now)`,
+    );
+    expect(detail({ target_sv: 2, state: "failed" })).toContain(
+      "  the migration to schema v2 failed; the slot stays as it is",
+    );
+    expect(detail({ target_sv: 2, state: "building" }).join("\n")).not.toContain("failed");
+  });
+
   it("a schema decision: the version switched to, the slot's new name, or not switched", () => {
     const schema = (s: Record<string, unknown>, decision = "confirm") =>
       render(

@@ -513,6 +513,12 @@ interface MigrationStatus {
   state: "building" | "failed";
   progress?: { done: number; total: number };  // @later：第一版构建在一个事务里，提交之前没有进度
   item?: ItemId;                 // 对应的 schema_change（或 @later migration_diff）事项
+  failure?: {                    // 只在事项详情里、构建失败于换算不了的值时：第一个这样的值在哪儿，读时按当时的日志重算（data-model「失败与崩溃」）；不带值本身
+    table: TableName;            // 按迁移起点那一版的名字
+    field: FieldName;
+    row: RowId;
+    reason: "out_of_range" | "unit_dimension";
+  };
 }
 ```
 
