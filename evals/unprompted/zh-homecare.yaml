@@ -539,7 +539,7 @@ cases:
     expect:
       slot: pets
       tables: [care]
-    answer: ["6|六次"]
+    answer: ["6次|6 次|六次"]
   - id: zh-homecare-r7
     kind: read
     user: "我上回加油是什么时候？"
@@ -553,7 +553,7 @@ cases:
     expect:
       slot: car
       tables: [refuels]
-    answer: ["5|五次"]
+    answer: ["5次|5 次|5回|5 回|五次|五回"]
   - id: zh-homecare-r9
     kind: read
     user: "这个月油钱花了多少？"
