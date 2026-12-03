@@ -20,6 +20,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, fsyncSync, openSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { CONFIRM_NOT_GIVEN } from "@fluxvita/saveslot-kernel";
 import { ContractError } from "./contract-error.ts";
 import { ensureDir, readPrivate, writePrivate } from "./control-files.ts";
 import { controlDir } from "./local-tenant.ts";
@@ -41,6 +42,16 @@ const CONFIRM_FORM = /^dc_([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/;
 export const CONFIRM_TTL_MS = 10 * 60 * 1000;
 /** The longest confirmation handle taken: it binds the sources' IDs (about 20 characters each). */
 export const MAX_CONFIRM = 1 << 20;
+
+/**
+ * A confirmation handle that is not one of this service's: the kernel answers a handle whose
+ * targets the caller does not all see with the same bytes.
+ */
+export const notGiven = (): ContractError =>
+  new ContractError("invalid_argument", CONFIRM_NOT_GIVEN, {
+    reason: "malformed",
+    param: "confirm",
+  });
 
 /** `control/keys/cursor.json` is not of its form. */
 export class CursorKeysCorrupt extends Error {
@@ -312,18 +323,19 @@ export class CursorKeys {
   /**
    * The deletion confirmation handle `dc_…` of what the kernel's preview binds (02-architecture §5:
    * the deletion, slot and sources, impact summary hash, the preview's seq and the restore count),
-   * for `principal` of `tenant`, good for 10 minutes from `now`. Signed with the same keys as
-   * `cur_`, its MAC under another prefix, so neither handle verifies as the other.
+   * of `tenant`, good for 10 minutes from `now`. It binds no caller: the user and credential that
+   * confirm are recorded in the confirmation (04-contract §15), and a handle previewed by one
+   * caller is confirmed by another (05-surfaces §12). Signed with the same keys as `cur_`, its MAC
+   * under another prefix, so neither handle verifies as the other.
    */
   signConfirm(
     binding: Readonly<Record<string, unknown>>,
     tenant: string,
-    principal: string,
     now: string,
   ): { readonly handle: string; readonly expiresAt: string } {
     const expiresAt = new Date(Date.parse(now) + CONFIRM_TTL_MS).toISOString();
     const payload = Buffer.from(
-      JSON.stringify({ v: 1, k: this.#current, t: tenant, a: principal, b: binding, x: expiresAt }),
+      JSON.stringify({ v: 1, k: this.#current, t: tenant, b: binding, x: expiresAt }),
       "utf8",
     ).toString("base64url");
     const handle = `dc_${payload}.${this.#mac(this.#current, payload, "dc_v1").toString("base64url")}`;
@@ -336,16 +348,16 @@ export class CursorKeys {
   }
 
   /**
-   * What a confirmation handle this service gave `principal` of `tenant` binds, if it verifies;
-   * whether it is past its expiry. Expired, it is still given back: the kernel answers a handle
-   * already confirmed (`replayed`, with its deletion) before it refuses an expired one
-   * (04-contract «判定顺序»). Not one of this service's, or given to another principal or tenant:
-   * `invalid_argument` (`malformed`, `param: "confirm"`).
+   * What a confirmation handle this service gave for `tenant` binds, if it verifies; whether it is
+   * past its expiry. Expired, it is still given back: the kernel answers a handle already confirmed
+   * (`replayed`, with its deletion) before it refuses an expired one (04-contract «判定顺序»). Not
+   * one of this service's, or of another tenant: `invalid_argument` (`malformed`,
+   * `param: "confirm"`), as `notGiven` has it. Whether the caller sees what it binds is the
+   * kernel's to check.
    */
   verifyConfirm(
     handle: unknown,
     tenant: string,
-    principal: string,
     now: string,
   ): {
     readonly binding: Readonly<Record<string, unknown>>;
@@ -353,11 +365,7 @@ export class CursorKeys {
     /** When it expires (or expired), as it was signed. */
     readonly expiresAt: string;
   } {
-    const bad = () =>
-      new ContractError("invalid_argument", "the confirmation is not one this service gave", {
-        reason: "malformed",
-        param: "confirm",
-      });
+    const bad = notGiven;
     if (typeof handle !== "string" || handle.length > MAX_CONFIRM) throw bad();
     const m = CONFIRM_FORM.exec(handle);
     if (m === null) throw bad();
@@ -370,15 +378,15 @@ export class CursorKeys {
     } catch {
       throw bad();
     }
-    if (Object.keys(o).sort().join(",") !== "a,b,k,t,v,x" || o["v"] !== 1) throw bad();
+    if (Object.keys(o).sort().join(",") !== "b,k,t,v,x" || o["v"] !== 1) throw bad();
     const id = o["k"];
     if (typeof id !== "string" || !this.#keys.has(id)) throw bad();
     const given = Buffer.from(m[2] as string, "base64url");
     if (given.toString("base64url") !== m[2]) throw bad();
     const want = this.#mac(id, payload, "dc_v1");
     if (given.length !== want.length || !timingSafeEqual(given, want)) throw bad();
-    const { a, b, t, x } = o;
-    if (a !== principal || t !== tenant) throw bad();
+    const { b, t, x } = o;
+    if (t !== tenant) throw bad();
     if (b === null || typeof b !== "object" || Array.isArray(b) || typeof x !== "string") {
       throw bad();
     }

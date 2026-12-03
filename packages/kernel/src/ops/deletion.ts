@@ -44,6 +44,7 @@ import {
   type Naming,
 } from "../pending/index.ts";
 import type { Visibility } from "../read/slots.ts";
+import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
@@ -62,6 +63,23 @@ import { randomCrockford } from "./ids.ts";
 export const GRACE_MS = 24 * 60 * 60 * 1000;
 
 /** What a confirmation handle binds (02-architecture §5), besides the tenant and principal. */
+/** What a confirmation handle that is not one of the service's is answered with (`malformed`). */
+export const CONFIRM_NOT_GIVEN = "the confirmation is not one this service gave";
+
+/**
+ * A handle whose targets the caller does not all see: answered as one the service never gave,
+ * byte for byte, so that it tells nothing of what it binds (04-contract §12, «deletion_preview»).
+ * Every target is in the binding's slot, and a preview needs that slot seen whole.
+ */
+function seenOrNotGiven(visibility: Visibility, binding: DeletionBinding): void {
+  if (!seesWhole(visibility, binding.slot)) {
+    throw new WriteError("invalid_argument", CONFIRM_NOT_GIVEN, {
+      reason: "malformed",
+      param: "confirm",
+    });
+  }
+}
+
 export interface DeletionBinding {
   /** The deletion's ID, allocated at the preview: a confirmed handle is known by it. */
   readonly deletion: string;
@@ -335,6 +353,7 @@ export async function repreviewDeletion(
   },
 ): Promise<PreviewOutcome> {
   return store.read(async (tx) => {
+    seenOrNotGiven(input.visibility ?? { kind: "all" }, input.binding);
     if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
       throw new WriteError("handle_expired", "this deletion was confirmed already", {
         reason: "executed",
@@ -677,6 +696,7 @@ export async function confirmDeletion(
         sources: readonly Seq[];
       };
     }> => {
+      seenOrNotGiven(ctx.visibility, input.binding);
       const rc = await restoreCount(tx);
       // 1. This handle confirmed already: its receipt again, rebuilt from the event (the rows'
       // details are not: `omitted`).

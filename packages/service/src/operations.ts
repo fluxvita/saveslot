@@ -305,7 +305,7 @@ async function deletionPreview(
   };
   if (params["confirm"] !== undefined) {
     keysOnly(params, ["confirm"]);
-    const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.actor, ctx.now);
+    const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
     const again = await outdatedSigned(o, ctx, () =>
       repreviewDeletion(store, {
         binding: v.binding as unknown as DeletionBinding,
@@ -349,7 +349,6 @@ async function deletionPreview(
   const signed = o.cursors.signConfirm(
     out.binding as unknown as Record<string, unknown>,
     o.tenant.tenant,
-    ctx.actor,
     ctx.now,
   );
   return shown(out.preview, signed.handle, signed.expiresAt);
@@ -357,7 +356,7 @@ async function deletionPreview(
 
 /**
  * A kernel deletion call whose `preview_outdated` carries the preview worked out now and its
- * binding: the binding is given to the caller as a new handle, signed for it (04-contract
+ * binding: the binding is given to the caller as a new handle (04-contract
  * «delete»: the new preview and the new `dc_`).
  */
 async function outdatedSigned<T>(
@@ -376,7 +375,6 @@ async function outdatedSigned<T>(
     const signed = o.cursors.signConfirm(
       binding as Record<string, unknown>,
       o.tenant.tenant,
-      ctx.actor,
       ctx.now,
     );
     throw new ContractError("preview_outdated", (e as Error).message, {
@@ -470,7 +468,7 @@ export async function runOperation(o: {
           return await deletionPreview(o, ctx, params);
         case "delete": {
           keysOnly(params, ["confirm"]);
-          const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.actor, ctx.now);
+          const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
           return noted(
             await outdatedSigned(o, ctx, () =>
               confirmDeletion(store, o.tenant.anchor, ctx, {

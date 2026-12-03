@@ -931,32 +931,51 @@ export function contractSuite(
     });
     const handle = preview["confirm"] as string;
     expect(handle).toMatch(/^dc_/);
-    // Given again by the handle: the same preview, the same handle; another credential's: refused.
+    // Given again by the handle: the same preview, the same handle, whoever gives it (the handle
+    // binds no caller, 04-contract §15).
     const again = result(await driver(reads, "deletion_preview", { confirm: handle }));
     expect(again).toEqual(preview);
-    expect(await driver(writer, "deletion_preview", { confirm: handle })).toEqual({
-      error: expect.objectContaining({ code: "invalid_argument", param: "confirm" }),
-    });
-    // Confirming needs saveslot.delete; the handle is the reader's own, so the session previews.
+    expect(result(await driver(writer, "deletion_preview", { confirm: handle }))).toEqual(preview);
+    // Confirming needs saveslot.delete.
     expect(await driver(reads, "delete", { confirm: handle })).toEqual({
       error: expect.objectContaining({ code: "insufficient_scope" }),
     });
-    const own = result(
-      await driver(session, "deletion_preview", { kind: "privacy", sources: [id] }),
-    );
-    const receipt = result(await driver(session, "delete", { confirm: own["confirm"] }));
+    // A caller that does not see the slot: the handle is answered byte for byte as one this
+    // service never gave, whatever state it is in.
+    const [payload, mac] = handle.slice(3).split(".") as [string, string];
+    const forged = `dc_${payload}.${mac.startsWith("A") ? "B" : "A"}${mac.slice(1)}`;
+    const notGiven = {
+      delete: await driver(scoped, "delete", { confirm: forged }),
+      deletion_preview: await driver(scoped, "deletion_preview", { confirm: forged }),
+    };
+    expect(notGiven.delete).toEqual({
+      error: expect.objectContaining({
+        code: "invalid_argument",
+        reason: "malformed",
+        param: "confirm",
+      }),
+    });
+    expect(notGiven.deletion_preview).toEqual(notGiven.delete);
+    expect(await driver(scoped, "deletion_preview", { confirm: handle })).toEqual(notGiven.delete);
+    expect(await driver(scoped, "delete", { confirm: handle })).toEqual(notGiven.delete);
+    // The user session confirms the reader's handle: an agent previews, the user confirms
+    // (05-surfaces §12).
+    const receipt = result(await driver(session, "delete", { confirm: handle }));
     expect(receipt).toMatchObject({
       kind: "privacy",
       deletion: { cancel_with: { op: "resolve", decision: "cancel" } },
     });
     // The same handle again: the receipt, replayed; the preview by it: executed.
-    expect(result(await driver(session, "delete", { confirm: own["confirm"] }))).toMatchObject({
+    expect(result(await driver(session, "delete", { confirm: handle }))).toMatchObject({
       deletion: receipt["deletion"],
       replayed: true,
     });
-    expect(await driver(session, "deletion_preview", { confirm: own["confirm"] })).toEqual({
+    expect(await driver(reads, "deletion_preview", { confirm: handle })).toEqual({
       error: expect.objectContaining({ code: "handle_expired", reason: "executed" }),
     });
+    // Replayed and executed, to the caller that does not see the slot: not one of this service's.
+    expect(await driver(scoped, "delete", { confirm: handle })).toEqual(notGiven.delete);
+    expect(await driver(scoped, "deletion_preview", { confirm: handle })).toEqual(notGiven.delete);
     // The row the slip made is gone, its source pending deletion.
     const read = result(await driver(session, "query", { table: "forgets.slips" }));
     expect((read["rows"] as { row: string }[]).map((x) => x.row)).not.toContain(row);
