@@ -69,6 +69,27 @@ describe("what the fingerprint is", () => {
   });
 });
 
+describe("what `sql` reads in a time zone (11 «时间»)", () => {
+  it("keeps the comparison as written, the values the call fixes as placeholders", () => {
+    expect(fp("SELECT laps FROM runs WHERE started >= '2026-12-01'")).toBe(
+      `SELECT "t1"."f6" FROM "sl_health"."t1" AS "t1" WHERE ("t1"."f8" >= $1)`,
+    );
+    expect(fp("SELECT laps FROM runs WHERE started = CURRENT_DATE - INTERVAL '1 month'")).toBe(
+      fp("SELECT laps FROM runs WHERE started = $1", ["2026-12-01"]),
+    );
+    expect(fp("SELECT now() - INTERVAL '2 hours' AS t")).toBe(
+      fp("SELECT now() - INTERVAL '3 days' AS t"),
+    );
+    expect(fp("SELECT laps FROM runs WHERE started < '2026-12-01 08:00'")).not.toContain("2026");
+  });
+
+  it("is the same for a $n compared with a zoned column whether the call gives it a date or an instant", () => {
+    const asDate = fp("SELECT laps FROM runs WHERE started >= $1", ["2026-12-01"]);
+    expect(asDate).toBe(fp("SELECT laps FROM runs WHERE started >= $1", ["2026-12-01T08:00:00Z"]));
+    expect(asDate).toBe(`SELECT "t1"."f6" FROM "sl_health"."t1" AS "t1" WHERE ("t1"."f8" >= $1)`);
+  });
+});
+
 describe("what it does not have", () => {
   it("is the same for the same query written with other names, aliases, spellings and values", () => {
     const base = fp("SELECT r.laps AS n FROM runs r WHERE r.feeling = 'a' AND r.laps > 1");

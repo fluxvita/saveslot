@@ -223,7 +223,12 @@ export type Warning =
   | { code: "external_key_skipped"; ops: number[] }
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }
   | { code: "single_field_external_key"; table: TableName }
-  | { code: "group_key_free_text"; table: TableName };
+  | { code: "group_key_free_text"; table: TableName }
+  /**
+   * `sql` read an expression as another form (11-restricted-sql.md «时间»): `from` is the caller's
+   * expression as written, `to` what it was read as, `line` its line in the caller's text.
+   */
+  | { code: "sql_rewritten"; from: string; to: string; line?: number };
 
 /** 04-contract-types §7 the `Warning` codes. */
 export const WARNING_CODES = [
@@ -247,6 +252,7 @@ export const WARNING_CODES = [
   "external_key_resync",
   "single_field_external_key",
   "group_key_free_text",
+  "sql_rewritten",
 ] as const satisfies readonly Warning["code"][];
 
 /** 04-contract-types §7 `Notice`: hints about this call, at most 3, within the caller's visible slots. */

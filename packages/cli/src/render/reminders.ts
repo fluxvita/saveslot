@@ -126,6 +126,10 @@ const WARNINGS = {
     t`${table(String(w["table"] ?? ""))}: the source key has one field, so IDs from several source systems may collide`,
   group_key_free_text: (w) =>
     t`${table(String(w["table"] ?? ""))}: a derived table groups by a free-text field, so deleting it clears the whole group`,
+  // The caller's expression and what it was read as (11-restricted-sql «时间»), both inside the
+  // boundary: the first is the caller's own text.
+  sql_rewritten: (w) =>
+    t`${int(w["line"]) !== undefined ? t`line ${count(w["line"])}: ` : []}${untrusted(String(w["from"] ?? ""))} was read as ${untrusted(String(w["to"] ?? ""))}`,
 } satisfies Record<Warning["code"], (w: R) => Part[]>;
 
 /** Each notice's sentence and the command that shows more (05 §4.3; here a CLI command). */
@@ -169,6 +173,7 @@ const NEEDS: Readonly<Record<Warning["code"] | Notice["code"], readonly string[]
   external_key_resync: ["rows", "rows_total"],
   single_field_external_key: ["table"],
   group_key_free_text: ["table"],
+  sql_rewritten: ["from", "to"],
   pending_items: ["slot", "count", "oldest_opened_at"],
   schema_updated: ["slot", "from", "to", "changed"],
   migration_progress: ["slot", "target_sv", "done", "total"],

@@ -4,8 +4,9 @@
 //
 // - a slot, table and field is its ID; a system column its fixed name; an output column of a
 //   subquery or a CTE its position;
-// - every constant, `$n`, number of an IN list's items, operand of a time clause and frame offset is
-//   a placeholder `$1, $2 …` numbered in the order printed; an IN list is one placeholder. A
+// - every constant, `$n`, number of an IN list's items, operand of a time clause, frame offset and
+//   value a zoned date-time is compared with (11 «时间») is a placeholder `$1, $2 …` numbered in the
+//   order printed; an IN list is one placeholder. A
 //   position in ORDER BY, GROUP BY or DISTINCT ON is no value and stays;
 // - the callers' output column names and window names are not in it: an output column has no AS, a
 //   window is `w1, w2 …` by first appearance. The aliases of FROM items and CTEs are the analysis's
@@ -60,6 +61,9 @@ export function fingerprintOf(analysis: SqlAnalysis): string {
     },
     frameOffset: () => holder(),
     foldIn: () => holder(),
+    // What `sql` reads in a time zone (11 «时间»): the values are the call's, the shape stays.
+    atCall: () => holder(),
+    callValue: (v) => (v.k === "expr" ? undefined : holder()),
   };
   return printQuery(analysis.query, hooks);
 }

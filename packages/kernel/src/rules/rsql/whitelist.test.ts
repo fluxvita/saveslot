@@ -65,13 +65,13 @@ const byName = (
   );
 
 describe("the whitelist in code is the spec's", () => {
-  it("nodes: 32 kinds, with their contexts", () => {
+  it("nodes: 33 kinds, with their contexts", () => {
     const spec = new Map(
       table("#### 语法树节点").flatMap((r) =>
         ticks(r[0] ?? "").map((n) => [n, letters(r[2] ?? "").sort()] as const),
       ),
     );
-    expect(spec.size).toBe(32);
+    expect(spec.size).toBe(33);
     expect(byName(NODES)).toEqual(spec);
   });
 
@@ -93,7 +93,7 @@ describe("the whitelist in code is the spec's", () => {
       spec.set(nameOf(ticks(r[0] ?? "")[0] ?? ""), ctx.sort());
     }
     expect(byName(FUNCTIONS)).toEqual(spec);
-    expect(FUNCTIONS.length).toBe(24);
+    expect(FUNCTIONS.length).toBe(25);
   });
 
   it("aggregates, with their contexts", () => {
@@ -151,9 +151,11 @@ describe("the whitelist in code is the spec's", () => {
       ),
     );
     expect(sorted(code)).toEqual(sorted(spec));
-    // The one cast not in that table: the typed literal DATE '…' (11 «类型 · 字面量»).
+    // The casts not in that table: the typed literals DATE '…' and, in S, INTERVAL '…' (11 «类型 ·
+    // 字面量»).
     expect(CASTS.filter((c) => c.from === "unknown")).toEqual([
       { from: "unknown", to: "date", contexts: ["S", "D", "M"] },
+      { from: "unknown", to: "interval", contexts: ["S"] },
     ]);
   });
 });
@@ -201,6 +203,7 @@ const FUNCTION_SAMPLES: ReadonlyMap<string, string> = new Map([
   ["rtrim", "rtrim(feeling)"],
   ["replace", "replace(feeling, 'a', 'b')"],
   ["split_part", "split_part(feeling, ',', 2)"],
+  ["now", "started < now()"],
   ["saveslot_now", "started < saveslot_now()"],
   ["saveslot_today", "date < saveslot_today()"],
   ["saveslot_date", "saveslot_date(started)"],
@@ -258,7 +261,14 @@ describe("the data decides what derived rules admit", () => {
     const r = compileDerivedRule(
       rule(`SELECT count(${e}) AS x FROM runs WHERE laps > 0`, ["x"], usesNow ? "now" : "none"),
     );
-    expect(outcome(r)).toBe(d ? "compiled" : "rule_sql_rejected/function");
+    // `now()` is refused in a derived rule as not determined by the data (it is S's spelling).
+    expect(outcome(r)).toBe(
+      d
+        ? "compiled"
+        : name === "now"
+          ? "nondeterministic_function/function"
+          : "rule_sql_rejected/function",
+    );
   });
 
   it.each(NOT_IN_DATA)("function %s, not in the data: refused", (name) => {
@@ -347,6 +357,7 @@ describe("the data decides what derived rules admit", () => {
     ["date→timestamp", "date::timestamp"],
     ["timestamp→date", "date::timestamp::date"],
     ["unknown→date", "DATE '2026-01-01'"],
+    ["unknown→interval", "INTERVAL '1 day'"],
     ["text→numeric", "feeling::numeric"],
     ["text→bigint", "feeling::bigint"],
     ["text→boolean", "feeling::boolean"],
@@ -417,6 +428,13 @@ describe("the data decides what derived rules admit", () => {
     ["List", ["SELECT count(laps) AS x FROM runs WHERE laps IN (1, 2)", "compiled"]],
     ["A_Star", ["SELECT * FROM runs", "rule_sql_rejected/node"]],
     ["ParamRef", ["SELECT count(laps) AS x FROM runs WHERE laps > $1", "rule_sql_rejected/node"]],
+    [
+      "SQLValueFunction",
+      [
+        "SELECT count(laps) AS x FROM runs WHERE date < CURRENT_DATE",
+        "nondeterministic_function/node",
+      ],
+    ],
   ]);
 
   it("every node in the data has a sample", () => {
@@ -429,7 +447,7 @@ describe("the data decides what derived rules admit", () => {
       const [sql, expected] = NODE_SAMPLES.get(name) as readonly [string, string];
       const got = outcome(compileDerivedRule(rule(sql, ["x"])));
       expect(got).toBe(expected);
-      expect(d).toBe(expected !== "rule_sql_rejected/node");
+      expect(d).toBe(!expected.endsWith("/node"));
     },
   );
 

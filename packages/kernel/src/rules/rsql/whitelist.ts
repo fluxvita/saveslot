@@ -1,4 +1,4 @@
-// The whitelist of restricted SQL, version `rsql@1` (docs/zh-CN/spec/03-data-model/11-restricted-sql.md
+// The whitelist of restricted SQL, version `rsql@2` (docs/zh-CN/spec/03-data-model/11-restricted-sql.md
 // «白名单»), as data: every node, function, aggregate, window function, operator and type cast, with
 // the contexts it is allowed in (S = `sql`, D = derived rules, M = transformation expressions).
 //
@@ -10,7 +10,16 @@
 
 export type Context = "S" | "D" | "M";
 
-export const RSQL_VERSION = "rsql@1";
+/** The whitelist version `sql` runs with (11 «白名单的版本与变更»). */
+export const RSQL_VERSION = "rsql@2";
+
+/**
+ * The version compiled definitions record (a derived rule's `rule.rsql`): the last version that
+ * changed what derived rules (D) and conversion expressions (M) take. `rsql@2` adds items of S
+ * only, so a definition compiled now records `rsql@1`, and a kernel that knows only `rsql@1` still
+ * reads it (11 «白名单的版本与变更»).
+ */
+export const COMPILED_RSQL_VERSION = "rsql@1";
 
 interface Entry {
   readonly name: string;
@@ -24,7 +33,7 @@ const SD = ["S", "D"] as const;
 const SM = ["S", "M"] as const;
 const SDM = ["S", "D", "M"] as const;
 
-/** «语法树节点»: 32 kinds. */
+/** «语法树节点»: 33 kinds. */
 export const NODES: readonly Entry[] = [
   { name: "RawStmt", contexts: SDM },
   { name: "SelectStmt", contexts: SDM },
@@ -44,6 +53,8 @@ export const NODES: readonly Entry[] = [
   { name: "CoalesceExpr", contexts: SDM },
   { name: "MinMaxExpr", contexts: SDM },
   { name: "FuncCall", contexts: SDM },
+  // `CURRENT_DATE` and `CURRENT_TIMESTAMP` only, read as saveslot_today() and saveslot_now().
+  { name: "SQLValueFunction", contexts: S },
   { name: "SubLink", contexts: SD },
   { name: "RangeVar", contexts: SD },
   { name: "Alias", contexts: SD },
@@ -61,7 +72,7 @@ export const NODES: readonly Entry[] = [
   { name: "List", contexts: SDM },
 ];
 
-/** «函数»: 24 functions (synonyms and SQL-syntax spellings not counted). */
+/** «函数»: 25 functions (synonyms and SQL-syntax spellings not counted). */
 export const FUNCTIONS: readonly Entry[] = [
   { name: "abs", contexts: SDM },
   { name: "round", contexts: SDM },
@@ -84,6 +95,8 @@ export const FUNCTIONS: readonly Entry[] = [
   { name: "rtrim", contexts: SDM },
   { name: "replace", contexts: SDM },
   { name: "split_part", contexts: SDM },
+  // Read as saveslot_now() (S only).
+  { name: "now", contexts: S },
   { name: "saveslot_now", contexts: SD },
   { name: "saveslot_today", contexts: SD },
   { name: "saveslot_date", contexts: SD },
@@ -129,7 +142,10 @@ export const OPERATORS: readonly Entry[] = [
   { name: "!~~", contexts: SDM },
 ];
 
-/** Value types of restricted SQL («类型»); `timestamp` only from `date::timestamp`. */
+/**
+ * Value types of restricted SQL («类型»); `timestamp` only from `date::timestamp`, `interval` only
+ * as a constant added to or taken from a date or saveslot_now() (S).
+ */
 export type SqlType =
   | "bigint"
   | "numeric"
@@ -137,7 +153,8 @@ export type SqlType =
   | "boolean"
   | "date"
   | "timestamptz"
-  | "timestamp";
+  | "timestamp"
+  | "interval";
 
 /** «类型转换»: source → target, per context. `unknown` is a string literal. */
 export const CASTS: readonly {
@@ -150,8 +167,10 @@ export const CASTS: readonly {
   { from: "numeric", to: "numeric", contexts: SDM },
   { from: "date", to: "timestamp", contexts: SDM },
   { from: "timestamp", to: "date", contexts: SDM },
-  // `DATE '…'`: the only typed literal outside window frames.
+  // `DATE '…'`: a typed literal (with `INTERVAL '…'` below, S only).
   { from: "unknown", to: "date", contexts: SDM },
+  // `INTERVAL '…'`, `'…'::interval`: a constant added to or taken from a date or saveslot_now().
+  { from: "unknown", to: "interval", contexts: S },
   { from: "text", to: "numeric", contexts: ["M"] },
   { from: "text", to: "bigint", contexts: ["M"] },
   { from: "text", to: "boolean", contexts: ["M"] },

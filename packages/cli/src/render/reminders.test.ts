@@ -83,6 +83,12 @@ const WARNINGS: Record<Warning["code"], Warning> = {
   } as Warning,
   single_field_external_key: { code: "single_field_external_key", table: "health.runs" } as Warning,
   group_key_free_text: { code: "group_key_free_text", table: "health.weekly" } as Warning,
+  sql_rewritten: {
+    code: "sql_rewritten",
+    from: "date - INTERVAL '1 month'",
+    to: "(date::timestamp - interval '1 month')::date",
+    line: 3,
+  } as Warning,
 };
 const NOTICES: Record<Notice["code"], Notice> = {
   pending_items: {

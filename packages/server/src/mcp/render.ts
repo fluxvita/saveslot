@@ -517,6 +517,7 @@ const WARNINGS = textsBy<Warning["code"]>({
     t`the source key has one field: IDs from several source systems may collide`,
   group_key_free_text: () =>
     t`a derived table groups by a free-text field: deleting it clears the whole group`,
+  sql_rewritten: () => t`an expression of the query was read in another form`,
 });
 
 /** Where a fallback version came from (04-contract-types §7 `FallbackOrigin`). */
@@ -566,6 +567,13 @@ function warningDetail(w: R): Part[] | undefined {
     if (w["from"] === undefined || w["to"] === undefined) return undefined;
     const table = w["table"] !== undefined ? t`${tableOf(w["table"])}: ` : [];
     return t`${table}${tableOf(w["from"])} was renamed to ${tableOf(w["to"])}`;
+  }
+  // The caller's expression and what it was read as (11-restricted-sql «时间»): the first is the
+  // caller's own text, both inside the boundary.
+  if (c === "sql_rewritten") {
+    if (w["from"] === undefined || w["to"] === undefined) return undefined;
+    const line = int(w["line"]);
+    return t`${line !== undefined ? t`line ${num(line)}: ` : []}${untrusted(String(w["from"]))} was read as ${untrusted(String(w["to"]))}`;
   }
   if (c === "multi_segment_unmapped") {
     const fields = arr(w["fields"]).map((f) => fieldOf(f));
@@ -653,11 +661,14 @@ function remindersOf(r: R, now: Date): Line[] {
   const out: Line[] = [];
   const groups = new Map<string, R[]>();
   for (const w of arr(r["warnings"]).map(obj)) {
-    // A renamed warning is about one name: each name its own (two renames are not one note).
+    // A renamed warning is about one name: each name its own (two renames are not one note). A
+    // rewritten expression is about one expression: each its own line.
     const about =
       w["code"] === "renamed"
         ? [w["table"] ?? null, w["from"] ?? null, w["to"] ?? null]
-        : (w["field"] ?? null);
+        : w["code"] === "sql_rewritten"
+          ? [w["line"] ?? null, w["from"] ?? null, w["to"] ?? null]
+          : (w["field"] ?? null);
     const k = JSON.stringify([String(w["code"]), about]);
     groups.set(k, [...(groups.get(k) ?? []), w]);
   }
