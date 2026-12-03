@@ -1366,6 +1366,9 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       }
       if (c.slots !== null) {
         const ids = JSON.parse(c.slots) as string[];
+        // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
+        // from `slots` when applied, so a count short of the list means one is missing or gone.
+        // This check relies on that; if removed slots ever stay as rows, filter them out here.
         const found = await tx.query<{ n: unknown }>(
           `SELECT count(*) AS n FROM slots WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(", ")})`,
           ids,
