@@ -170,12 +170,16 @@ describe("parseEvent: valid events", () => {
         "SystemPrincipal",
         "UserPrincipal",
         // deletion events (parse-deletion.test.ts)
+        "ConfirmedRef",
         "DeletionCancelledTarget",
         "DeletionConfirmedTarget",
         "DeletionExecutedTarget",
+        "DeletionRefs",
         "ItemIdList",
         "KeptEffective",
         "KeptSuperseded",
+        "ListedDeletion",
+        "MaxIds",
         "Positions",
         "Recreated",
         "Restated",
@@ -724,16 +728,17 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(withBlock(policyInitial, "ctx", ctx)))).toContain("ctx: only at v = 2");
   });
 
-  it("slot.policy_set at v = 3, and every other type but schema.compiled at v = 2: unknown_version", () => {
+  it("slot.policy_set at v = 3, and every type at v = 2 but those the table lists: unknown_version", () => {
     expect(parse(withHeader(policyChange, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
     for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    // Every type but slot.policy_set and schema.compiled has no version 2: the table says so.
+    // These have a version 2 (a whole slot's deletion form, §5.9, for the two deletion events);
+    // every other type has none: the table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
-    ).toEqual(["slot.policy_set", "schema.compiled"]);
+    ).toEqual(["slot.policy_set", "schema.compiled", "deletion.confirmed", "deletion.executed"]);
   });
 
   it("a parser knowing slot.policy_set at v = 1 only (as before this version) refuses v = 2: it does not read it as 1", () => {
