@@ -919,7 +919,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   now_awaiting_total: number;
   /** 删除让连接实例在 undo_revoke_others 为 user_confirms 时做过的事，此前没有去掉、现在会去掉别的主体写下的段（contract §10 deletion_preview）：
    *  已经生效的撤回、撤销（seq 是那次写入），或 take_candidate、take_previous、已标记事项的 revoke（seq 是那次 resolve，另给 item 与 decision）。
-   *  writers：被去掉的段的写入者里不是那个连接实例的。照记录生效，单列只供确认删除的一方在确认之前看到；现算，不进删除事件。没有时不给，最多 50 条，另给总数。 */
+   *  writers：被去掉的段的写入者里不是那个连接实例的，也就是 undo_revoke_others 的判定里所说的别的主体（data-model「撤回某次写入（`undo`）」的写入者）；那个连接实例自己写下的段不计。照记录生效，单列只供确认删除的一方在确认之前看到；现算，不进删除事件。没有时不给，最多 50 条，另给总数。 */
   now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
   now_removes_others_total?: number;
   /** 将因删除被取代的事项。 */

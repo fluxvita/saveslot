@@ -917,7 +917,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   now_awaiting_total: number;
   /** What a connection did under undo_revoke_others = user_confirms that did not remove segments another principal wrote before and will after the deletion (contract §10 deletion_preview):
    *  undos and revokes already in effect (seq is that write), or take_candidate, take_previous, revoke on a flagged item (seq is that resolve, with item and decision).
-   *  writers: the writers of the segments removed other than that connection. They take effect as recorded; listed only so that the side confirming the deletion sees them first; computed, not in the deletion event. Not given when there are none; at most 50, with the total. */
+   *  writers: the writers of the segments removed other than that connection, that is, the other principals the undo_revoke_others check speaks of (the writer in data-model "Undoing a write (`undo`)"); segments that connection wrote itself are not counted. They take effect as recorded; listed only so that the side confirming the deletion sees them first; computed, not in the deletion event. Not given when there are none; at most 50, with the total. */
   now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
   now_removes_others_total?: number;
   /** Items that will be superseded because of the deletion. */

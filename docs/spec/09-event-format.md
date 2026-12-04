@@ -1764,6 +1764,7 @@ Reserved values: `evidence_deleted`, `migration_failed`.
 | `kind` of an entry under `sources/…` | `value` (from source data, or carried with `carried`), `schema_const` (from a schema constant) |
 | `effective_value_rule` of `slot.policy_set` | `keep_current` |
 | `auto_apply` of `slot.policy_set` | The eight change-class values, see §5.4 |
+| `undo_revoke_others` of `slot.policy_set` | `user_confirms` (present only at `v` = 3; a missing key means `apply`, see §5.4) |
 | The fixed value of an item's `target.unit` | `"existence"` (when the target is "existence", `unit` is written `["existence"]`; in use in the first version, not a reserved value) |
 | Enumerations in the compiled definition (§7) | The table `kind`, `time.type`, `granularity`, `rule.time_dependency`, `rule.scope.kind`, `rounding`, `ref.target`: the values are listed in the tables of §7 |
 | `pending_deletions` of the export manifest (§8) | The values are listed in §8 |

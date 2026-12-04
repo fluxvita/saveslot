@@ -1764,6 +1764,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `sources/…` 条目的 `kind` | `value`（来自源数据，或带 `carried` 的搬运）、`schema_const`（出自 schema 常量） |
 | `slot.policy_set` 的 `effective_value_rule` | `keep_current` |
 | `slot.policy_set` 的 `auto_apply` | 八个改动类取值，见 §5.4 |
+| `slot.policy_set` 的 `undo_revoke_others` | `user_confirms`（只在 `v` = 3 出现；缺这个键即 `apply`，见 §5.4） |
 | 事项 `target.unit` 的固定值 | `"existence"`（目标是"存在"时 `unit` 写 `["existence"]`；第一版在用，不是保留值） |
 | 编译后定义（§7）里的枚举 | 表的 `kind`、`time.type`、`granularity`、`rule.time_dependency`、`rule.scope.kind`、`rounding`、`ref.target`：取值列在 §7 的表里 |
 | 导出清单（§8）的 `pending_deletions` | 取值列在 §8 |

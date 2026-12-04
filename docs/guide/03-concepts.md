@@ -332,7 +332,7 @@ The reason for the second rule: the party reading data sees only the value in ef
 
 **A confirmation is bound to its content.** When handling an item, the caller passes back the item version (`item_ver`) it read. If the content of the item changed in the meantime, the version does not match, and saveslot refuses and returns the current content. This guarantees that "what is confirmed is what is executed": it cannot happen that the user agrees to one piece of content and another is actually executed. The deletion confirmation handle `dc_` follows the same idea.
 
-Who handles it? A person (in the first version through the command line) or an agent (through MCP) can. saveslot cannot tell whether a confirmation actually came from a person or an agent; whether the user's consent was really obtained is the responsibility of the calling agent. What saveslot is responsible for is recording who made each confirmation and what content was confirmed.
+Who handles it? A person (in the first version through the command line) or an agent (through MCP) can. saveslot cannot tell whether a confirmation actually came from a person or an agent; whether the user's consent was really obtained is the responsibility of the calling agent. What saveslot is responsible for is recording who made each confirmation and what content was confirmed. There is one kind of exception: once the user turns on `undo_revoke_others` for a slot, an agent's undo or revoke of values someone else wrote can be confirmed only by the user in person (chapter 5, section 9).
 
 Specification: [`../spec/03-data-model/01-objects.md`](../spec/03-data-model/01-objects.md), "Pending items: one unified object"; [`../spec/04-contract.md`](../spec/04-contract.md), section 6.
 
