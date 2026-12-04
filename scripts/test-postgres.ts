@@ -35,6 +35,8 @@ export const TESTED = [
   "packages/service/src/server-connections.test.ts",
   // The server mode's import: its staging databases, the swap in the directory, the drop.
   "packages/service/src/server-import.test.ts",
+  // Two processes' stores of one tenant reaching the same due deletion: carried out once.
+  "packages/service/src/due-deletions-processes.test.ts",
   // `saveslot server init` on the control database.
   "packages/daemon/src/server-commands.test.ts",
   // `saveslot server start`: the process, and the contract tests over it.
