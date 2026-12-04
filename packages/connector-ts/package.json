@@ -1,9 +1,15 @@
 {
   "name": "@fluxvita/saveslot-connector-ts",
   "version": "0.0.1",
-  "private": true,
   "description": "TypeScript SDK for writing saveslot connectors (the TypeScript side; other platforms have their own SDKs).",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fluxvita/saveslot.git",
+    "directory": "packages/connector-ts"
+  },
+  "homepage": "https://github.com/fluxvita/saveslot#readme",
+  "bugs": "https://github.com/fluxvita/saveslot/issues",
   "type": "module",
   "exports": {
     ".": {
@@ -14,12 +20,20 @@
   },
   "files": [
     "dist",
-    "!dist/.tsbuildinfo"
+    "!dist/**/*.fixture.*",
+    "!dist/.tsbuildinfo",
+    "NOTICE"
   ],
   "engines": {
-    "node": ">=24"
+    "node": ">=24.22.1 <25 || >=26.12.1"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
   }
 }

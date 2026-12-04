@@ -15,7 +15,7 @@ on:
       line:
         description: The version line to release
         type: choice
-        options: [connector-core]
+        options: [connector-core, connector-ts]
 
 permissions:
   contents: read

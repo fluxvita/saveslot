@@ -32,9 +32,7 @@ import {
   type DeclaredSchema,
   SchemaBuilder,
 } from "../schema/schema-builder.ts";
-
-/** This SDK's version, sent in `User-Agent`. */
-export const SDK_VERSION = "0.0.1";
+import { SDK_VERSION } from "../version.ts";
 
 /** Ops in one write: more records go in several writes. */
 export const RECORDS_PER_WRITE = 100;

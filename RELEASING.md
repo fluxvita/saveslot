@@ -17,7 +17,7 @@ version line").
 | `cli`, `daemon` | Yes | The entry depends on them: the command line and the service. |
 | `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `schema-core`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
 | `connector-core` | Yes, on its own line | What a host server embeds to take connectors' reports and sync them into subscribed slots; nothing the entry needs. |
-| `connector-ts` | No | The connector SDK; nothing the entry needs. Released on its own later. |
+| `connector-ts` | Yes, on its own line | The connector SDK, which connector authors install; nothing the entry needs. |
 | `reference`, `test-backend` | No | Test-only: the reference evaluator and the tests' storage backend. |
 
 The server mode is also published as a container image, `ghcr.io/fluxvita/saveslot:<version>` (see
@@ -127,7 +127,8 @@ repository and a GitHub-hosted runner, so it starts with the first release from 
 ## Packages on their own version line
 
 A package that people use apart from saveslot, and that depends on none of the workspace's
-packages, can be released on a version line of its own: `connector-core`, from 0.1.0. Such a
+packages, can be released on a version line of its own: `connector-core` and `connector-ts`, each
+from 0.1.0. Such a
 package is listed in `OWN_LINES` (`scripts/smoke-install.ts`), is not in the fixed group, ships the
 root's `LICENSE` and `NOTICE`, and its README does not call it internal; `pnpm check` checks this
 (`releaseProblems`). Its versions follow its own changes, not saveslot's: before 1.0 a minor
@@ -140,7 +141,8 @@ version may change its interface, a patch version does not.
 - **A release** is made from `main`, not from a release branch:
   1. A maintainer opens a pull request `chore(release): <line> <version>` (`chore(release):
      connector-core 0.1.0`) made by `pnpm release:line version <line>`: `changeset version` for that
-     package alone, its version and changelog. Not while `.changeset/pre.json` exists: in pre mode
+     package alone, its version and changelog (for connector-ts also `SDK_VERSION` in
+     `src/version.ts`, which the SDK sends in `User-Agent` without reading a file). Not while `.changeset/pre.json` exists: in pre mode
      every line would be versioned as a prerelease.
   2. Once it is merged and `ci` has passed on that commit of `main`, the maintainer runs the
      `release-line` workflow (`.github/workflows/release-line.yml`) by hand on `main`, with the
@@ -209,7 +211,8 @@ The image holds no credential; the workflow pushes with its own token, scoped to
   2. An owner of the `@fluxvita` scope adds, for each package on its own line, the trusted publisher
      on npm (the package's Settings → Trusted publishing → GitHub Actions): repository
      `fluxvita/saveslot`, workflow file `release-line.yml`, environment `npm`. It is set up shortly
-     before the line's first release.
+     before the line's first release (`connector-ts` is on npm already, 0.0.1, so its trusted
+     publisher can be set up first).
 
   Where npm sets up a trusted publisher only for a package that is on npm already, that first
   version is published by an owner by hand instead, with two-factor authentication, from the
