@@ -17,11 +17,14 @@ import {
   type SyncedEvent,
 } from "./index.ts";
 import {
+  call,
   connected,
   KEY,
+  layoutDocument,
   nightOp,
   revokeOp,
   serviceBackend,
+  sleepTable,
   type TestDatabase,
   testDb,
   write,
@@ -302,6 +305,35 @@ describe("subscribing", () => {
     expect(table["external_key"]).toEqual(["origin", "record_id"]);
     // The event time is kept when its field is chosen.
     expect(table["time"]).toMatchObject({ type: "event", field: "started_at" });
+  });
+
+  it("creates the target table without the connector's labels, which a slot's schema has no place for", async () => {
+    const { token, connection: made } = await core.connect({
+      account: "acc_ada",
+      source: "health-connect",
+      installation: "inst_pixel",
+      label: "Pixel 9a",
+    });
+    const t = sleepTable();
+    const draft = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: layoutDocument("health", [
+        {
+          ...t,
+          labels: { en: "Sleep", "zh-CN": "睡眠" },
+          fields: t.fields.map((f) => ({ ...f, labels: { en: f.name, "zh-CN": f.name } })),
+        },
+      ]),
+    });
+    expect(draft.status).toBe(200);
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    const sub = await subscribe(made.sourceAccount, slot, { fields: ["started_at", "minutes"] });
+    expect(sub).toMatchObject({ lastError: null, skipped: 0 });
+    const table = await schemaTable(slot, "sleep");
+    expect(JSON.stringify(table)).not.toContain('"labels"');
+    expect(table["description"]).toBe("One night's sleep");
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
   });
 
   it("names the target table and its fields as the host says, in the person's language", async () => {

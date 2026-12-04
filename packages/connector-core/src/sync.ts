@@ -85,7 +85,10 @@ export async function callService(
   return parsed;
 }
 
-/** The target table a subscription writes: the chosen fields, the source key and the origin. */
+/**
+ * The target table a subscription writes: the chosen fields, the source key and the origin. A
+ * slot's schema has no labels (the service refuses the key), so the connector's are left out.
+ */
 export function targetTable(
   source: TableDocument,
   fields: readonly string[],
@@ -95,7 +98,7 @@ export function targetTable(
   const keep = new Set([...source.external_key, ...fields]);
   const chosen = source.fields
     .filter((f) => keep.has(f.name))
-    .map((f) => {
+    .map(({ labels: _, ...f }) => {
       const label = labels.fields?.[f.name];
       return label ? { ...f, description: label } : f;
     });

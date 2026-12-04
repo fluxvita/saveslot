@@ -28,6 +28,7 @@ connector-core 是**库，不是服务**。宿主服务创建它，把它挂在�
 - [连接连接器](#连接连接器)
 - [连接器上报的数据](#连接器上报的数据)
 - [查看来源的记录](#查看来源的记录)
+- [各语言里的名字](#各语言里的名字)
 - [订阅](#订阅)
 - [变化怎么同步到 slot](#变化怎么同步到-slot)
 - [API](#api)
@@ -148,11 +149,12 @@ const page = await core.records(account, sources[0].id, {
 });
 // { records: [{ key: { record_id: "w1" }, fields: { record_id: "w1", start_at: "…", kg: 61.2 },
 //               deleted: false, updatedAt: "2026-12-01T08:00:00.000Z", seq: 17 }],
+//   table: { name: "weight", fields: [...], labels: { en: "Weight", "zh-CN": "体重" }, ... },
 //   next: "eyJzIjoi…" }   // 最后一页是 null
 ```
 
 - 只能读这个账号自己的来源账户：别的账号的返回 `404 not_found`（`reason: source_account`），和不存在一样。结构里没有的 slot 或表返回 `404 not_found`（`reason: source_table`）；slot 和表名不分大小写。
-- `fields` 是连接器写的值，用宿主的密钥解开，含来源键的字段。
+- `fields` 是连接器写的值，用宿主的密钥解开，含来源键的字段。`table` 是连接器声明的这张表，用来给列起名（见[各语言里的名字](#各语言里的名字)）和读字段的类型。
 - 来源删掉的记录也列出，标 `deleted: true`，字段只有来源键（来源删除时数据就丢掉了），页面可以显示为已删除。
 - 记录按来源键排序（按字节）。游标是不透明的，只对给出它的那个来源账户的那张表有效；别的返回 `400 invalid_argument`（`reason: cursor`）。翻页时每条记录只出现一次，翻页过程中记录有变化也一样：记录位置不变，变了的读到那一页时显示新值。
 - `limit` 不在 1–200 之间返回 `400 invalid_argument`（`reason: limit`）。
@@ -165,6 +167,21 @@ const page = await core.records(account, sources[0].id, {
 ```
 
 `records` 是保存着的条数；`deleted` 是来源删掉的条数，`records(…)` 也会列出它们。
+
+## 各语言里的名字
+
+连接器可以写出它的表和字段在各种语言里叫什么：布局里表或字段上的 `labels`，按 BCP 47 语言标签（`{ en: "Weight", "zh-CN": "体重" }`；即连接器 SDK 的 `labels`，以及它给很多数据源共有的字段准备的 `commonFields`）。connector-core 把它们和布局一起保存，在 `sources()`（每张表、每个字段）和 `records()` 的每一页（`table`）里给出。草稿里的 labels 不是按语言标签给的名字、或不在 1–200 个字符之间，返回 `400 invalid_argument`（`reason: malformed`，`param` 指出位置）。
+
+`displayName(item, language)` 挑出表或字段要显示的名字：这个语言的 label，然后是标签缩短后的（`zh-Hant-TW`、`zh-Hant`、`zh`），然后是 `en` 的，然后是描述，最后是名字。连接器没给 labels 也有名字可显示：描述，没有描述就是字段名。
+
+```ts
+import { displayName } from "@fluxvita/saveslot-connector-core";
+
+const columns = page.table.fields.map((f) => ({ field: f.name, title: displayName(f, "zh-CN") }));
+// [{ field: "kg", title: "体重" }, { field: "start_at", title: "开始时间" }, ...]
+```
+
+slot 的 schema 没有 labels，服务也不接受这个键：订阅建的目标表里不带它们（目标表的说明来自 `subscribe` 自己的 `labels`，见下文）。单位不需要 labels：单位取自单位词表，宿主给所有数据源统一起一次名就行。
 
 ## 订阅
 
@@ -195,7 +212,7 @@ const subscription = await core.subscribe({
 
 `subscribe` 在 slot 里建目标表，包括：
 
-- 选中的字段，定义和连接器声明的一样；
+- 选中的字段，定义和连接器声明的一样，但不带 `labels`；
 - 来源键，加一个标明来源账户的 `origin` 字段；
 - 用 `origin` 加来源键作这张表的来源键，两个来源不会互相覆盖；
 - 选了来源表的时间字段，就用它作事件时间，否则不带时间；
@@ -240,7 +257,7 @@ sequenceDiagram
 | `connections(account)` | 账号的连接，新的在前：`id`、`sourceAccount`、`source`、`installation`、`label`、`status`、`createdAt`、`lastReportAt`。 |
 | `disconnect(account, id)` | 停用一个连接；不是这个账号的返回 `404`。已上报的数据保留。 |
 | `sources(account)` | 来源账户、记录数、结构、表和字段，以及每张表的 `counts`（保存着的 `records`、来源删掉的 `deleted`）。 |
-| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | 一张表的记录，只读，分页：`{ records: [{ key, fields, deleted, updatedAt, seq }], next }`。来源删掉的也列出并标记；按来源键排序；`limit` 默认 50，最多 200。 |
+| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | 一张表的记录，只读，分页：`{ records: [{ key, fields, deleted, updatedAt, seq }], table, next }`。来源删掉的也列出并标记；按来源键排序；`limit` 默认 50，最多 200。 |
 | `subscribe(request)` | 建目标表并回填，返回订阅。 |
 | `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）、`skipped`（slot 拒收的记录数）、`connection`（它写入用的服务连接，宿主据此把它和用户自己的 Agent、密钥区分开）。 |
 | `skipped(account, id)` | 订阅的 slot 拒收的记录：`recordKey`、服务的 `code` 和 `message`、`at`。 |
@@ -248,6 +265,12 @@ sequenceDiagram
 | `catchUp()` | 同步所有落后的订阅；清掉过期的幂等键。 |
 | `idle()` | 等进行中的同步结束（测试、停机时用）。 |
 | `forgetAccount(account)` | 删除为这个账号保存的一切：连接、记录、订阅。返回 `{ connections }`：它的订阅用的服务连接，要吊销。 |
+
+### 辅助函数
+
+| 函数 | |
+|---|---|
+| `displayName(item, language)` | 表或字段（`{ name, description?, labels? }`）在某个 BCP 47 语言里要显示的名字：见[各语言里的名字](#各语言里的名字)。 |
 
 ### 数据库适配器
 
