@@ -1002,10 +1002,21 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const db = pg.name();
         // One that began after the deletion, held through the tables' rewrite and let go before
         // ANALYZE (whose dead statistics rows it could still see); one that begins after the second
-        // wait, held through the rewrite of pg_statistic and past the end.
-        // Neither holds a wait, so it is given time: the run's other files' transactions, of any
-        // database, may hold one for a moment.
-        const after: { deletion?: Connection | undefined; analyze?: Connection | undefined } = {};
+        // wait, held through the rewrite of pg_statistic and past the end. Neither may hold a wait.
+        // The run's other files' write transactions, of any database, hold every clean-up on the
+        // instance, one of them past a whole wait at times, and so does autovacuum on this case's
+        // own table (the count is conservative: PostgreSQL itself leaves a vacuum's snapshot out).
+        // An attempt held only by such is made again, from the deletion on (a new reference would
+        // find this case's own snapshots older than it), at most ATTEMPTS times. Held by one of
+        // this case's own connections: fails at once.
+        const ATTEMPTS = 5;
+        const after: {
+          deletion?: Connection | undefined;
+          analyze?: Connection | undefined;
+        } = {};
+        const own = new Set<unknown>();
+        const pidOf = async (c: Connection) =>
+          (await c.run("SELECT pg_backend_pid() AS pid")).rows[0]?.["pid"];
         const b = new PostgresBackend({
           cells: { [CELL]: pg.cell },
           purgeSnapshotWaitMs: 30_000,
@@ -1017,53 +1028,73 @@ describe.skipIf(cell === undefined)("against a server", () => {
             }
             if (step === "rewrite_statistics" && after.analyze === undefined) {
               after.analyze = await Connection.connect(pg.cell, db);
+              own.add(await pidOf(after.analyze));
               await after.analyze.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
               await after.analyze.run("SELECT count(*) FROM pg_class");
             }
           },
         });
-        const s = await b.open(pg.ref(db), { create: true });
-        try {
-          const { su, off } = await expectedMode(db);
-          if (!su || !off) ctx.skip();
-          await s.write(async (tx) => {
-            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
-            await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
-          });
-          await s.write((tx) => tx.exec("DELETE FROM notes"));
-          // After the deletion by its xmin, not only by when it began: a snapshot taken while
-          // another file's transaction from before the deletion still runs reaches back past it,
-          // and does hold the wait. Taken again until it does not.
-          const ref = (
-            await pg.sql(db, "SELECT xid(pg_snapshot_xmax(pg_current_snapshot()))::text AS x")
-          ).rows[0]?.["x"] as string;
-          after.deletion = await Connection.connect(pg.cell, db);
-          let later = false;
-          for (let i = 0; i < 100 && !later; i++) {
-            await after.deletion.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
-            const r = await after.deletion.run(
-              "SELECT age(xid(pg_snapshot_xmin(pg_current_snapshot()))) <= age($1::xid) AS later",
-              [ref],
-            );
-            later = r.rows[0]?.["later"] === true;
-            if (!later) {
-              await after.deletion.run("ROLLBACK");
-              await new Promise((f) => setTimeout(f, 100));
-            }
-          }
-          expect(later).toBe(true);
-          expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
-          expect(after.analyze).toBeDefined();
-          expect(await onDisk(db)).toBe(false);
-        } finally {
+        const letGo = async () => {
           for (const c of [after.deletion, after.analyze]) {
             await c?.run("ROLLBACK").catch(() => {});
             await c?.end();
           }
+          after.deletion = undefined;
+          after.analyze = undefined;
+        };
+        const s = await b.open(pg.ref(db), { create: true });
+        try {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          await s.write((tx) => tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)"));
+          for (let attempt = 1; ; attempt++) {
+            await s.write((tx) =>
+              tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)"),
+            );
+            await s.write((tx) => tx.exec("DELETE FROM notes"));
+            // After the deletion by its xmin, not only by when it began: a snapshot taken while
+            // another file's transaction from before the deletion still runs reaches back past it,
+            // and does hold the wait. Taken again until it does not.
+            const ref = (
+              await pg.sql(db, "SELECT xid(pg_snapshot_xmax(pg_current_snapshot()))::text AS x")
+            ).rows[0]?.["x"] as string;
+            after.deletion = await Connection.connect(pg.cell, db);
+            own.add(await pidOf(after.deletion));
+            let later = false;
+            for (let i = 0; i < 100 && !later; i++) {
+              await after.deletion.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
+              const r = await after.deletion.run(
+                "SELECT age(xid(pg_snapshot_xmin(pg_current_snapshot()))) <= age($1::xid) AS later",
+                [ref],
+              );
+              later = r.rows[0]?.["later"] === true;
+              if (!later) {
+                await after.deletion.run("ROLLBACK");
+                await new Promise((f) => setTimeout(f, 100));
+              }
+            }
+            expect(later).toBe(true);
+            const r = await s.purgeResidue(["notes"]);
+            if (r.ok) break;
+            // Not done: only ever for holders that are not this case's.
+            expect(r.why).toBe("snapshot_timeout");
+            const holders = r.why === "snapshot_timeout" ? r.holders : [];
+            expect(holders.filter((h) => own.has(h.pid))).toEqual([]);
+            if (attempt >= ATTEMPTS) {
+              throw new Error(
+                `held by other files' transactions in each of ${ATTEMPTS} attempts: ${JSON.stringify(holders)}`,
+              );
+            }
+            await letGo();
+          }
+          expect(after.analyze).toBeDefined();
+          expect(await onDisk(db)).toBe(false);
+        } finally {
+          await letGo();
           await s.close();
         }
       },
-      TP,
+      TP * 2,
     );
 
     it(
@@ -1136,12 +1167,14 @@ describe.skipIf(cell === undefined)("against a server", () => {
     }
 
     /**
-     * The clean-up of table `notes` until done, a few tries a second apart: the run's other files'
-     * short transactions, of any database, may hold a wait for a moment.
+     * The clean-up of table `notes` until done, tried again a second apart for at most two minutes:
+     * the run's other files' write transactions, of any database, hold every clean-up on the
+     * instance, one of them for most of a minute at times.
      */
     async function doneSoon(s: PostgresTenantStore) {
+      const until = performance.now() + 120_000;
       let r = await s.purgeResidue(["notes"]);
-      for (let i = 0; i < 10 && !r.ok && r.why === "snapshot_timeout"; i++) {
+      while (!r.ok && r.why === "snapshot_timeout" && performance.now() < until) {
         await new Promise((f) => setTimeout(f, 1000));
         r = await s.purgeResidue(["notes"]);
       }
@@ -1261,6 +1294,10 @@ describe.skipIf(cell === undefined)("against a server", () => {
           const on = of === "this database" ? db : (pg.cell.maintenanceDatabase ?? "postgres");
           const holder: { conn?: Connection | undefined } = {};
           let made = false;
+          // Other files' write transactions may hold the first wait past its end, before the slot
+          // is made: such an attempt is made again, the slot (temporary) gone with its connection,
+          // at most 5 times.
+          const ATTEMPTS = 5;
           const b = new PostgresBackend({
             cells: { [CELL]: pg.cell },
             purgeSnapshotWaitMs: 300,
@@ -1285,9 +1322,29 @@ describe.skipIf(cell === undefined)("against a server", () => {
               await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
             });
             await s.write((tx) => tx.exec("DELETE FROM notes"));
-            expect(await s.purgeResidue(["notes"])).toEqual(
-              heldBy({ kind: "slot", database: on, name: slot }),
-            );
+            const ours = { kind: "slot", database: on, name: slot };
+            for (let attempt = 1; ; attempt++) {
+              const r = await s.purgeResidue(["notes"]);
+              const named = !r.ok && r.why === "snapshot_timeout" ? r.holders : [];
+              if (named.some((h) => h.kind === "slot" && h.name === slot)) {
+                expect(r).toEqual(heldBy(ours));
+                break;
+              }
+              // Not held by the slot: only by other files' transactions, at the first wait, before
+              // the slot was made. A slot made and not named would be the second wait missing it.
+              expect({ outcome: outcomeOf(r), made }).toEqual({
+                outcome: "snapshot_timeout",
+                made: false,
+              });
+              if (attempt >= ATTEMPTS) {
+                throw new Error(
+                  `held before the slot was made in each of ${ATTEMPTS} attempts: ${JSON.stringify(named)}`,
+                );
+              }
+              await holder.conn?.end();
+              holder.conn = undefined;
+              made = false;
+            }
             const slots = await pg.admin(
               "SELECT count(*)::int AS n FROM pg_replication_slots WHERE slot_name = $1",
               [slot],
