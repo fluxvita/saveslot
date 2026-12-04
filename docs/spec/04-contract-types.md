@@ -1052,7 +1052,7 @@ interface ItemBase {
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
   /** Decisions accepted only from a user session: derived from the judgement when the slot policy undo_revoke_others is user_confirms (contract §6), not recorded on their own.
    *  confirm of awaiting_confirmation; take_candidate and take_previous of conflict; revoke of flagged. reject, keep_effective and keep are never here.
-   *  Listed by the state when viewed and the current policy, for reference only: the judgement can change between viewing and resolve, and the judgement at resolve is what counts. The decisions a connection sees do not list them. Not given when there are none. */
+   *  Listed by the state when viewed and the current policy, for reference only: the judgement can change between viewing and resolve, and the judgement at resolve is what counts. It does not change with the viewer: take_candidate, take_previous and revoke are listed only when no connection instance can do them (contract §6). The decisions a connection sees do not list them, nor decisions only another connection instance can do. Not given when there are none. */
   user_session_only?: Decision[];
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded

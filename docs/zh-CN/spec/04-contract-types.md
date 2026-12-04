@@ -1054,7 +1054,7 @@ interface ItemBase {
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
   /** 只接受用户会话的处理方式：slot 策略 undo_revoke_others 为 user_confirms 时由判定推出（contract §6），不另记。
    *  awaiting_confirmation 的 confirm；conflict 的 take_candidate、take_previous；flagged 的 revoke。reject、keep_effective、keep 不会在这里。
-   *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。连接实例看到的 decisions 不列它们。没有时不给。 */
+   *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。不随查看者变：take_candidate、take_previous、revoke 只在任何连接实例都做不了时列出（contract §6）。连接实例看到的 decisions 不列它们，也不列只有别的连接实例做得了的处理。没有时不给。 */
   user_session_only?: Decision[];
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
