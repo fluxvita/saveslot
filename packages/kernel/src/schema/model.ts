@@ -229,6 +229,11 @@ export interface CompileChangeInput {
    */
   readonly nextFieldNumber?: (table: string) => number;
   /**
+   * The tenant's next free rule number (rule IDs are never reused). Read only when the draft adds a
+   * derived table or makes a base table derived.
+   */
+  readonly nextRuleNumber?: number;
+  /**
    * A constant `backfill` as the canonical value of field `f` (the caller's normalization of
    * values), or the finding against it at `path`. Called only for a constant the draft gives.
    */
@@ -340,6 +345,8 @@ export interface DocDerivedTable {
 export interface DocSlot {
   readonly slot: string;
   readonly timezone: string;
+  /** The slot's description, when the document writes one (07 «schema 文档格式»). */
+  readonly description?: string;
   readonly tables: readonly (DocTable | DocDerivedTable)[];
 }
 

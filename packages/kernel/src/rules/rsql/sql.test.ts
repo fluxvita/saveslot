@@ -35,7 +35,7 @@ import {
   TYPE_EXPR,
 } from "./sql-cases.fixture.ts";
 import { variations } from "./sql-mutate.fixture.ts";
-import { POSITIVE } from "./sql-positive.fixture.ts";
+import { POSITIVE, REWRITTEN } from "./sql-positive.fixture.ts";
 import { printQuery } from "./sql-print.ts";
 import {
   AGGREGATES,
@@ -70,7 +70,7 @@ function columns(sql: string, params: unknown[] = [], slots = [health()]): strin
 }
 
 describe("queries the spec and the guide give, and one of each form S has", () => {
-  it.each(POSITIVE.map((p) => [p.name, p] as const))("%s", (_name, p) => {
+  it.each([...POSITIVE, ...REWRITTEN].map((p) => [p.name, p] as const))("%s", (_name, p) => {
     const r = check(p.sql, [...(p.params ?? [])], p.ledger === true ? both : [health()]);
     if (!r.ok) throw new Error(`${p.sql}\n→ ${JSON.stringify(r.error)}`);
     expect(r.paramCount).toBe(p.params?.length ?? 0);
@@ -115,7 +115,10 @@ describe("functions, operators and casts: `function`, by 11 «确定性» 1–4 
   });
 
   it("refuses each name of the list of functions refused for not being determined", () => {
+    // `now()` is read as saveslot_now() in a query (11 «时间»); a derived rule refuses it.
+    expect(outcome(check(inRuns("now()")))).toBe("ok");
     for (const f of NONDETERMINISTIC_FUNCTIONS) {
+      if (f === "now") continue;
       expect({ f, got: outcome(check(inRuns(`${f}()`))) }).toEqual({
         f,
         got: "sql_rejected/function",
@@ -125,7 +128,7 @@ describe("functions, operators and casts: `function`, by 11 «确定性» 1–4 
 
   it("says the function's name", () => {
     expect(refusal(inRuns("lower(feeling)"))).toMatchObject({ reason: "function", node: "lower" });
-    expect(refusal(inRuns("now()"))).toMatchObject({ reason: "function", node: "now" });
+    expect(refusal(inRuns("random()"))).toMatchObject({ reason: "function", node: "random" });
     expect(refusal(inRuns("feeling ILIKE 'a'"))).toMatchObject({ reason: "function", node: "~~*" });
   });
 });
@@ -1415,7 +1418,7 @@ describe("whitelist entry by entry: every entry of S is reached by an accepted q
     return seen;
   }
 
-  it("nodes: all 32, in some statement of the positive list", () => {
+  it("nodes: all 33, in some statement of the positive list", () => {
     const seen = new Set<string>();
     for (const p of POSITIVE) {
       const r = readSql(p.sql);
@@ -1423,6 +1426,8 @@ describe("whitelist entry by entry: every entry of S is reached by an accepted q
       // The printed statement (time clauses are read by the scanner, not the parser).
       if (p.sql.includes("VALID_TIME") || p.sql.toLowerCase().includes("valid_time")) continue;
       nodes(rsqlParser().parse(printQuery(r.query)), seen);
+      // And the text itself: CURRENT_DATE is printed as what it is read as.
+      nodes(rsqlParser().parse(p.sql), seen);
     }
     const missing = NODES.filter((n) => n.contexts.includes("S") && !seen.has(n.name)).map(
       (n) => n.name,

@@ -1,5 +1,5 @@
 // The HTTP status of each contract error code (docs/zh-CN/spec/05-surfaces.md §14 «错误的状态码»).
-// A synchronous result is always 200 (202 only for `delete`, later); errors carry `{error}` and
+// A synchronous result is 200, but `delete`, which is 202 (api.ts); errors carry `{error}` and
 // these codes. `not_in_this_version` is 501: a parameter or value of a later version, and also a
 // path the kernel has not implemented yet in this one (the service layer turns those into it).
 

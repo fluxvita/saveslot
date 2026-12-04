@@ -57,6 +57,7 @@ import {
 import { type ReadTx, type SqlValue, sqlStateOf } from "../store/ports.ts";
 import { formerVersions } from "./former.ts";
 import { digest } from "./page.ts";
+import { checkRange, rangeOf } from "./rows.ts";
 import {
   changedPremiseCovers,
   deletionChangedAt,
@@ -204,6 +205,8 @@ function failed(e: unknown, elapsed: number, log: (e: unknown) => void): Error {
 // --- the position of a later page ---------------------------------------------------------------
 
 interface Position {
+  /** The caller's range at the first page (`rangeOf` in ./rows.ts). */
+  readonly range: string;
   readonly seq: number;
   readonly at: Instant;
   readonly restoreCount: number;
@@ -212,14 +215,28 @@ interface Position {
 
 function encodePosition(identity: string, p: Position): string {
   return Buffer.from(
-    JSON.stringify({ v: 1, q: identity, s: p.seq, t: p.at, r: p.restoreCount, o: p.offset }),
+    JSON.stringify({
+      v: 1,
+      q: identity,
+      s: p.seq,
+      t: p.at,
+      r: p.restoreCount,
+      w: p.range,
+      o: p.offset,
+    }),
     "utf8",
   ).toString("base64url");
 }
 
 function decodePosition(
   text: string,
-  check: { identity: string; restoreCount: number; latest: number; deletionChangedAt: number },
+  check: {
+    identity: string;
+    restoreCount: number;
+    latest: number;
+    range: string;
+    deletionChangedAt: number;
+  },
 ): Position {
   const bad = () => invalid("malformed", "position");
   if (!/^[A-Za-z0-9_-]+$/.test(text) || text.length > 4096) throw bad();
@@ -229,7 +246,14 @@ function decodePosition(
   } catch {
     throw bad();
   }
-  if (!isObj(o) || [...keysOf(o)].sort().join(",") !== "o,q,r,s,t,v" || get(o, "v") !== 1)
+  if (
+    !isObj(o) ||
+    [...keysOf(o)]
+      .filter((k) => k !== "w")
+      .sort()
+      .join(",") !== "o,q,r,s,t,v" ||
+    get(o, "v") !== 1
+  )
     throw bad();
   const seq = get(o, "s");
   const at = get(o, "t");
@@ -247,6 +271,7 @@ function decodePosition(
       param: "position",
     });
   }
+  checkRange(get(o, "w"), check.range, "position");
   // A deletion confirmed or cancelled since the first page (04-contract §15), before the write
   // check below, which it would meet too, so that the reason says so.
   if (check.deletionChangedAt > seq) {
@@ -267,7 +292,7 @@ function decodePosition(
       param: "position",
     });
   }
-  return { seq, at: at as Instant, restoreCount: r, offset };
+  return { range: check.range, seq, at: at as Instant, restoreCount: r, offset };
 }
 
 // --- former names -------------------------------------------------------------------------------
@@ -544,6 +569,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
         identity,
         restoreCount: restore,
         latest,
+        range: rangeOf(input.visibility),
         deletionChangedAt: await deletionChangedAt(tx),
       })
     : undefined;
@@ -610,6 +636,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     ...(fetched.length > rowsPerPage
       ? {
           next_position: encodePosition(identity, {
+            range: rangeOf(input.visibility),
             seq: position?.seq ?? latest,
             at,
             restoreCount: restore,
@@ -623,6 +650,8 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   const outWarnings = [
     ...analysis.warnings,
     ...new Map(warnings.map((w) => [JSON.stringify(w), w])).values(),
+    // One for each expression read as another form, in the order of the text.
+    ...rewritten.warnings,
   ];
   const valid = validOf(rewritten.times);
   const slotsRead = [...analysis.slots];

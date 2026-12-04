@@ -10,10 +10,14 @@
 //    (./migration-positions.ts);
 // 2. a trial switch under a savepoint: the operation appended with the `tables/<t>` blocks cleared
 //    (a block not there is not checked), applied, each rebuilt table's rows counted and checksummed
-//    (09 §5.13), then rolled back to the savepoint;
-// 3. the switch: the same operation with the counts and checksums, appended and applied; `apply`
-//    rebuilds by the same code (apply/rebuild.ts, by row) and checks them, so building and replaying
-//    from empty are one piece of code.
+//    (09 §5.13), and the derived tables the switch fills computed on the rebuilt tables
+//    (06-derived «schema 切换时怎么填»; a rule failing on the data fails the build), then rolled
+//    back to the savepoint;
+// 3. the switch: the same operation with the counts and checksums, and the fill's `write.derived`
+//    right after `schema.switched`, appended and applied; `apply` rebuilds by the same code
+//    (apply/rebuild.ts, by row) and checks them, so building and replaying from empty are one piece
+//    of code. It takes the partitions the trial computed: the rebuilt tables they were computed on
+//    are the ones it builds, by the same code and checked against the same counts.
 //
 // A build that fails is not recorded in its own transaction: a statement that fails marks the
 // transaction failed for good, and it rolls back whole. It is thrown out, and the failure is
@@ -32,37 +36,32 @@
 //
 // The two passes are the shape a batched build keeps: only how the rows are gone through changes.
 
-import type {
-  CompiledSchema,
-  FieldId,
-  FieldValue,
-  JsonValue,
-  Seq,
-} from "@fluxvita/saveslot-contract-core";
+import type { CompiledSchema, JsonValue } from "@fluxvita/saveslot-contract-core";
 import { type ApplyEvent, applyEvents, eventsOf } from "../apply/apply.ts";
 import { tableMapOf, tightenedOf } from "../apply/convert.ts";
 import { RebuildFailed } from "../apply/model.ts";
 import { tableChecksum } from "../apply/rebuild.ts";
-import {
-  contentThrough,
-  mapsBetween,
-  type SlotVersion,
-  slotVersions,
-  versionAt,
-} from "../apply/shapes.ts";
+import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
+import { firstUnconverted, versionOf } from "../schema/migration-failure.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { backfillBlocks } from "./migration-positions.ts";
 import { brokenBy } from "./schema-change.ts";
 import { tightenedWithout } from "./schema-checks.ts";
-import { tablesToBuild, writtenTables } from "./schema-common.ts";
+import {
+  FillFailed,
+  heldMappings,
+  switchFill,
+  tablesToBuild,
+  writtenTables,
+} from "./schema-common.ts";
 import { itemsSuperseded, premisesDropped } from "./schema-resolve.ts";
 
 /**
  * Throws `build_failed` for the first value a `write.base` event wrote on one of `tables` that does
- * not convert to version `to`: through the switches since it was written to version `from`, then
- * from `from` to `to`. The message names the table, field and row, and the kind of failure.
+ * not convert to version `to` (`firstUnconverted`). The message names the table, field and row, and
+ * the kind of failure.
  */
 async function valuesConvert(
   tx: Tx,
@@ -71,50 +70,13 @@ async function valuesConvert(
   to: { readonly compiled: CompiledSchema; readonly changes: SlotVersion["changes"] },
   tables: readonly string[],
 ): Promise<void> {
-  let versions: SlotVersion[] | undefined;
-  for (const t of tables) {
-    const was = from.compiled.tables.find((x) => x.id === t);
-    const next = to.compiled.tables.find((x) => x.id === t);
-    if (was?.kind !== "base" || next?.kind !== "base") continue;
-    const map = tableMapOf(was, next, tightenedOf(to.changes, t));
-    // Only the fields this switch converts: the pass goes with them, not with the whole table.
-    const converted = [...map.fields].flatMap(([f, m]) => (m.op === "convert" ? [f] : []));
-    if (converted.length === 0) continue;
-    versions ??= await slotVersions(tx, slot);
-    const r = await tx.query<{
-      seq: unknown;
-      op: unknown;
-      row: string;
-      path: string;
-      body: string;
-    }>(
-      `SELECT e.seq, e.op, e.target_row AS row, c.path, c.body
-       FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
-       WHERE e.type = 'write.base' AND e.target_table = $1 AND c.path LIKE 'fields/%'
-         AND split_part(c.path, '/', 2) = ANY($2) AND c.body IS NOT NULL
-       ORDER BY e.seq, c.path`,
-      [t, converted as never],
-    );
-    for (const x of r.rows) {
-      const field = x.path.split("/")[1] as FieldId;
-      const item = JSON.parse(x.body) as { value?: FieldValue };
-      if (item.value === undefined) continue;
-      const sv = versionAt(versions, Number(x.seq) as Seq);
-      const maps = [...mapsBetween(versions, t, sv, from.sv), map];
-      const c = contentThrough(maps, field, { kind: "value", value: item.value });
-      if (!c.ok) {
-        const sources = await sourcesOf(
-          tx,
-          Number(x.seq),
-          `sources/${x.path.slice("fields/".length)}`,
-        );
-        throw new MigrationFailed(
-          "build_failed",
-          `table ${t}, row ${x.row}: field ${field} written in operation ${Number(x.op)} (event ${Number(x.seq)}, sources ${sources.length > 0 ? sources.join(" ") : "none"}) does not convert (${c.why})`,
-        );
-      }
-    }
-  }
+  const x = await firstUnconverted(tx, slot, from, to, tables);
+  if (x === undefined) return;
+  const sources = await sourcesOf(tx, x.seq, `sources/${x.path.slice("fields/".length)}`);
+  throw new MigrationFailed(
+    "build_failed",
+    `table ${x.table}, row ${x.row}: field ${x.field} written in operation ${x.op} (event ${x.seq}, sources ${sources.length > 0 ? sources.join(" ") : "none"}) does not convert (${x.why})`,
+  );
 }
 
 /**
@@ -270,30 +232,6 @@ export async function startedMigrations(tx: ReadTx): Promise<string[]> {
   return r.rows.map((x) => x.id);
 }
 
-/** A version's compiled definition and its draft's changes (metadata). */
-async function versionOf(
-  tx: ReadTx,
-  slot: string,
-  sv: number,
-): Promise<{
-  compiled: CompiledSchema;
-  changes: { change: string; target: Record<string, unknown>; as_never_written?: true }[];
-}> {
-  const r = await tx.query<{ compiled: string; changes: string | null }>(
-    `SELECT c.body AS compiled, ch.body AS changes FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     LEFT JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
-     WHERE v.slot_id = $1 AND v.sv = $2`,
-    [slot, sv],
-  );
-  const x = r.rows[0];
-  if (x === undefined) throw new Error(`no version ${sv} of slot ${slot}`);
-  return {
-    compiled: JSON.parse(x.compiled) as CompiledSchema,
-    changes: x.changes === null ? [] : JSON.parse(x.changes),
-  };
-}
-
 /** A placeholder of a `tables/<t>` block for the trial switch, which clears it before applying. */
 const TRIAL_CHECK = { rows: 0, checksum: "0".repeat(64) };
 
@@ -391,7 +329,10 @@ async function buildAndSwitch(
   const premises = await premisesDropped(tx, from.compiled, to.compiled, switchedSeq);
   if (premises !== undefined)
     followers.push({ type: "premise.changed", slot: m.slot, blocks: premises as never } as never);
-  const events = (checks: Record<string, JsonValue>): NewEvent[] => [
+  const events = (
+    checks: Record<string, JsonValue>,
+    fill: readonly NewEvent[] = [],
+  ): NewEvent[] => [
     {
       type: "schema.switched",
       slot: m.slot,
@@ -408,9 +349,13 @@ async function buildAndSwitch(
         ...fills,
       },
     } as never,
+    ...fill,
     ...followers,
   ];
 
+  // The mappings the derived tables it fills held, read before the trial applies the switch, which
+  // no longer holds them (09 §5.5): a group of the same key keeps its partition ID.
+  const held = await heldMappings(tx, from.compiled, to.compiled);
   // 2. The trial: applied with its checks cleared, counted, rolled back. A failure in it throws out
   // of the transaction (a failed statement leaves it failed).
   await tx.query("SAVEPOINT migration_trial");
@@ -442,6 +387,16 @@ async function buildAndSwitch(
     const next = to.compiled.tables.find((x) => x.id === t);
     if (next?.kind === "base") checks[`tables/${t}`] = await tableChecksum(tx, next);
   }
+  let fill: Awaited<ReturnType<typeof switchFill>>;
+  try {
+    fill = await switchFill(tx, from.compiled, to.compiled, switchedSeq, held);
+  } catch (e) {
+    if (!(e instanceof FillFailed)) throw e;
+    throw new MigrationFailed(
+      "build_failed",
+      `derived table ${e.table.id}: its rule fails on the rebuilt data`,
+    );
+  }
   await tx.query("ROLLBACK TO SAVEPOINT migration_trial");
   await tx.query("RELEASE SAVEPOINT migration_trial");
   if (testing?.checks !== undefined) checks = testing.checks(checks);
@@ -450,10 +405,10 @@ async function buildAndSwitch(
   const op = await appendOperation(tx, {
     actor: "system" as never,
     now: now as never,
-    events: events(checks),
+    events: events(checks, fill.events),
   });
   await inject("switch");
-  await applyEvents(tx, eventsOf(op));
+  await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed });
   await clearCount(tx, m.id);
   return { outcome: "switched", migration: m.id, to: m.to };
 }

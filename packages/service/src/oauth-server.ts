@@ -56,8 +56,17 @@ export const ACCESS_TOKEN_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
 /** How long a CLI sign-in lasts at most, refreshed or not; a connection's grant has no limit. */
 export const CLI_SIGN_IN_SECONDS = 90 * 24 * 60 * 60;
-/** The scopes offered when a request asks for none (contract §12's default). */
-export const DEFAULT_SCOPES: readonly Scope[] = ["saveslot.read", "saveslot.write"];
+/**
+ * The scopes offered, all ticked, when a request asks for none (contract §12's default): every
+ * scope, as hosts that send no `scope` (ChatGPT among them) would otherwise get a connection that
+ * cannot make a slot. The user unticks what they will not give.
+ */
+export const DEFAULT_SCOPES: readonly Scope[] = [
+  "saveslot.read",
+  "saveslot.write",
+  "saveslot.schema",
+  "saveslot.delete",
+];
 
 const NAME_MAX = 100;
 
@@ -70,8 +79,9 @@ export interface OAuthDeps {
   /**
    * Issues user sessions: the CLI's, from the login a code was consented under, and the console's,
    * from an assertion it takes (`acceptAssertion`, only a provider that takes assertions has it).
+   * Says whether an account is active (`userState`), for a connection's redemption and refresh.
    */
-  readonly identity: Pick<IdentityProvider, "issueUserSession" | "acceptAssertion">;
+  readonly identity: Pick<IdentityProvider, "issueUserSession" | "acceptAssertion" | "userState">;
   /** The external address (configuration): the issuer and the tokens' audience. */
   readonly external: string;
   readonly windows: { readonly requestKey: number; readonly idempotencyKey: number };
@@ -213,6 +223,8 @@ export async function issueCode(
     readonly user: UserId;
     /** The login the consent was given under (`currentUser`'s `session`). */
     readonly login: string;
+    /** That login's platform session (`currentUser`'s `sid`; external login only). */
+    readonly loginSid?: string;
     readonly tenant: TenantId;
     readonly requestedScopes?: readonly Scope[];
     /** For a connection: the scopes ticked (checked by `consentScopes`) and the name. */
@@ -229,6 +241,7 @@ export async function issueCode(
     resource: o.resource,
     user: o.user,
     login: o.login,
+    ...(o.loginSid === undefined ? {} : { loginSid: o.loginSid }),
     tenant: o.tenant,
     ...(o.requestedScopes === undefined ? {} : { requestedScopes: o.requestedScopes }),
     scopes: o.scopes,
@@ -327,8 +340,9 @@ export function grantGuardedControl(
  * presented a second time voids the grant its first redemption recorded: its credentials go, and a
  * credential or a principal recorded after that is refused (`grantGuardedControl`,
  * `setGrantPrincipal`), or for a user session deleted once written. Then the CLI's user is signed
- * in from the login the code was consented under (ended: `invalid_grant`), or the connection
- * instance issued; the grant's first refresh token is recorded with the grant (the CLI's) or with
+ * in from the login the code was consented under (ended: `invalid_grant`), or, while the account of
+ * the code's tenant is active (else `invalid_grant`, the grant voided), the connection instance
+ * issued; the grant's first refresh token is recorded with the grant (the CLI's) or with
  * its connection.
  */
 export async function redeemCode(
@@ -404,6 +418,17 @@ export async function redeemCode(
     throw new TokenError("invalid_grant", "the code is not valid");
   }
   const c = taken.code;
+  // A connection's account (its tenant's owner) not active, or its tenant gone: refused as a
+  // refresh is, before the tenant is opened and anything registered; the code is used up and its
+  // grant voided, as a CLI's code is when its account is disabled.
+  if (taken.grant.kind === "connection") {
+    const tenant = await deps.control.tenant(c.tenant);
+    const state = tenant === undefined ? "unknown" : await deps.identity.userState(tenant.owner);
+    if (state !== "active") {
+      await deps.store.voidGrant(id, now);
+      throw new TokenError("invalid_grant", "the account is not active");
+    }
+  }
   await hooks.beforeCredential?.();
   const control = grantGuardedControl(deps.control, deps.store, id, hooks.afterCredential);
   const expiresAt = after(now, ACCESS_TOKEN_SECONDS);

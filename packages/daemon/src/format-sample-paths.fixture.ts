@@ -11,16 +11,17 @@ import { resolve } from "node:path";
 export const CURRENT_FORMAT = 5;
 
 /**
- * The control database's format this version writes (the service's CONTROL_FORMAT, which this
- * file does not import; format-sample-server.test.ts checks they agree). A server sample made
- * with one past 1 is filed as `<format>/server-control-<control format>` (02-architecture §8
- * «控制面库的升级»).
+ * The formats of the control database's four groups of tables this version writes (the
+ * service's, which this file does not import; format-sample-server.test.ts checks they agree).
  */
-export const CURRENT_CONTROL_FORMAT = 2;
+export const CURRENT_TABLE_FORMATS = { control: 4, oauth: 4, accounts: 1, external: 2 } as const;
 
-/** The directory name of a server sample made now, before any variant's suffix. */
-export const serverSampleName = (controlFormat: number): string =>
-  controlFormat > 1 ? `server-control-${controlFormat}` : "server";
+/**
+ * The directory name of a server sample, before any variant's suffix: the release it was made
+ * from, as `server-<version>` (02-architecture §8 «控制面库的升级»). One sample holds a format of
+ * each group of the control database's tables made in it, recorded in its `expected.json`.
+ */
+export const serverSampleName = (version: string): string => `server-${version}`;
 
 /** Where the samples are kept, from the repository root. */
 export const SAMPLES_DIR = "packages/test-backend/fixtures/storage-format";

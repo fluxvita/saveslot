@@ -22,6 +22,7 @@ import {
   openLocalTenant,
   type Principal,
   READ_ONLY_OPERATIONS,
+  RetryOnLostConnection,
   runOperation,
   sessionFile,
 } from "@fluxvita/saveslot-service";
@@ -256,6 +257,76 @@ describe("connections in the contract's shape, and who may call what", () => {
     expect(await refusal([id.toLowerCase()])).toEqual(byName);
   });
 
+  it('connections.update takes the name or the slots, one a call; slots by name, by ID or "all"', async () => {
+    const document = {
+      slot: "Garden",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "plants",
+          kind: "base",
+          description: "one row per plant",
+          time: { type: "none" },
+          fields: [{ name: "note", type: "text", description: "which" }],
+        },
+      ],
+    };
+    const garden = String((await call(user, "schema_draft", { document }))["slot_id"]);
+    const issued = await call(user, "connections.issue", { name: "garden sensor" });
+    const id = issued["id"];
+    expect(await call(user, "connections.update", { id, name: "x", slots: "all" })).toEqual({
+      refused: "invalid_argument",
+      reason: "mutually_exclusive",
+      param: "slots",
+    });
+    expect(await call(user, "connections.update", { id })).toEqual({
+      refused: "invalid_argument",
+      reason: "missing",
+      param: "name",
+    });
+    for (const slots of ["garden", [1], null]) {
+      expect(await call(user, "connections.update", { id, slots })).toMatchObject({
+        refused: "invalid_argument",
+        reason: "malformed",
+        param: "slots",
+      });
+    }
+    // The connection first, then the slots (04-contract-types §8.1).
+    expect(
+      await call(user, "connections.update", { id: `ci_${"5".repeat(26)}`, slots: ["nowhere"] }),
+    ).toMatchObject({ refused: "not_found", reason: "connection" });
+    expect(await call(user, "connections.update", { id, slots: ["nowhere"] })).toEqual({
+      refused: "not_found",
+      reason: "slot",
+      param: "slots",
+    });
+    // By a folded name or by ID; the result lists the range by name.
+    const range = [{ slot: "Garden", slot_id: garden }];
+    expect((await call(user, "connections.update", { id, slots: ["gARDEN"] }))["slots"]).toEqual(
+      range,
+    );
+    expect((await call(user, "connections.update", { id, slots: [garden] }))["slots"]).toEqual(
+      range,
+    );
+    const listed = (await call(user, "connections.list", {}))["connections"] as Record<
+      string,
+      unknown
+    >[];
+    expect(listed.find((c) => c["id"] === id)?.["slots"]).toEqual(range);
+    // The connection's next request sees the new range.
+    const sensor = await principal(issued["token"] as string);
+    expect(sensor.visibility).toEqual({ kind: "scoped", slots: [{ slot: garden }] });
+    expect(await call(sensor, "connections.update", { id, slots: "all" })).toEqual({
+      refused: "insufficient_scope",
+      required_scope: "user_session",
+    });
+    expect(await call(user, "connections.update", { id, slots: "all" })).not.toHaveProperty(
+      "slots",
+    );
+    expect((await principal(issued["token"] as string)).visibility).toEqual({ kind: "all" });
+  });
+
   it("log.verify for the user session", async () => {
     expect(await call(user, "log.verify", {})).toMatchObject({ chain: { intact: true } });
   });
@@ -358,6 +429,8 @@ describe("the operations run once more on a lost connection", () => {
     pending: {},
     "policy.get": { slot: "household" },
     sources: {},
+    // The source the write below records is given when it is known.
+    deletion_preview: { kind: "privacy" },
     "connections.list": {},
     "reads.list": {},
     "log.verify": {},
@@ -379,13 +452,169 @@ describe("the operations run once more on a lost connection", () => {
         },
       ],
     });
+    // A source to preview the deletion of, on a table no derived table reads (one that does is
+    // refused in this version).
+    await call(user, "write", {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "the shop took the kettle back" }],
+      ops: [{ intent: "insert", table: "household.refunds", set: { note: "kettle" } }],
+    });
+    const listed = (await call(user, "sources", { mode: "search", q: "kettle back" }))[
+      "sources"
+    ] as { id: string }[];
+    const params = (operation: string) =>
+      operation === "deletion_preview"
+        ? { ...PARAMS[operation], sources: [listed[0]?.id] }
+        : PARAMS[operation];
     const end = async () => (await call(user, "log.end", {}))["seq"];
     const before = await end();
     expect(before).toEqual(expect.any(Number));
     for (const operation of READ_ONLY_OPERATIONS) {
-      const r = await call(user, operation, PARAMS[operation]);
+      const r = await call(user, operation, params(operation));
       expect([operation, r["refused"]]).toEqual([operation, undefined]);
       expect([operation, await end()]).toEqual([operation, before]);
     }
+  });
+});
+
+// A table not there (42P01), as a read on one process meets a slot's table another removed (02
+// §7 «读到别的进程刚删掉的表»): only a read-only operation is done again, and only for a slot's
+// physical table; a write is answered busy and not done again; any other table not there is a
+// defect, internal, its relation named. The store refuses every statement so.
+describe("a table not there", () => {
+  const notThere = (relation: string): LocalTenant => {
+    const refuse = (): never => {
+      throw Object.assign(new Error(`relation "${relation}" does not exist`), {
+        sqlState: "42P01",
+      });
+    };
+    const wrap = <T>(
+      go: (fn: (tx: never) => Promise<T>) => Promise<T>,
+      fn: (tx: never) => Promise<T>,
+    ) => go(() => fn({ query: refuse, exec: refuse } as never));
+    return {
+      ...t,
+      store: Object.assign(Object.create(t.store) as typeof t.store, {
+        read: <T>(fn: (tx: never) => Promise<T>) => wrap((f) => t.store.read(f as never), fn),
+        write: <T>(fn: (tx: never) => Promise<T>) => wrap((f) => t.store.write(f as never), fn),
+      }),
+    };
+  };
+  const run = (
+    tenant: LocalTenant,
+    operation: "catalog" | "write" | "slots.remove",
+    body: object,
+  ) => {
+    const seen: [string, Readonly<Record<string, string>>][] = [];
+    const outcome = runOperation({
+      tenant: { ...localServedTenant(tenant, credentials), retryOnLost: true },
+      cursors,
+      operation,
+      call: kernelCall({
+        principal: user,
+        tenant,
+        operation,
+        body,
+        now: NOW,
+        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+        cursors,
+      }),
+      warn: (event, fields) => seen.push([event, fields]),
+    }).then(
+      () => "answered",
+      (e: unknown) =>
+        e instanceof RetryOnLostConnection
+          ? "done again"
+          : e instanceof ContractError
+            ? { refused: e.code, ...e.detail }
+            : { thrown: String(e) },
+    );
+    return outcome.then((o) => ({ o, seen }));
+  };
+
+  it("a slot's table: a read is done again; a write is not, answered busy", async () => {
+    for (const relation of ["t_t1_v1", "t_t1_v1__ver", "d_t3_v2"]) {
+      const read = await run(notThere(relation), "catalog", {});
+      expect(read.o).toBe("done again");
+      expect(read.seen).toEqual([["tenant_table_gone", { tenant: t.tenant }]]);
+    }
+    const write = await run(notThere("t_t1_v1"), "write", {
+      sv: 1,
+      ops: [{ table: "home.expenses", intent: "insert", set: { note: "tea" } }],
+    });
+    expect(write.o).toMatchObject({ refused: "unavailable", reason: "busy", retry_after: 1 });
+    expect(write.seen).toEqual([["tenant_table_gone", { tenant: t.tenant, relation: "t_t1_v1" }]]);
+    const removal = await run(notThere("t_t1_v1"), "slots.remove", { slot_id: "sl_x" });
+    expect(removal.o).not.toBe("done again");
+  });
+
+  it("another table: not done again, internal, the relation named", async () => {
+    const read = await run(notThere("meta"), "catalog", {});
+    expect(read.o).toMatchObject({ refused: "internal" });
+    expect(read.seen).toEqual([
+      ["internal", expect.objectContaining({ relation: "meta", incident: expect.any(String) })],
+    ]);
+  });
+});
+
+describe("a deletion preview reaching a derived table, by a connection that may only read", () => {
+  it("is answered with what the derived values become; confirming it is not this connection's", async () => {
+    const document = {
+      slot: "Diary",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "meals",
+          kind: "base",
+          description: "one row per meal",
+          time: { type: "event", field: "date" },
+          fields: [
+            { name: "date", type: "date", required: true, description: "the day" },
+            { name: "kcal", type: "integer", required: true, description: "energy" },
+          ],
+        },
+        {
+          name: "daily",
+          kind: "derived",
+          description: "energy per day",
+          rule: {
+            sql: "SELECT date, sum(kcal) AS total FROM meals GROUP BY date",
+            time_dependency: "bucketed",
+          },
+          fields: [
+            { name: "date", description: "the day" },
+            { name: "total", description: "energy that day" },
+          ],
+        },
+      ],
+    };
+    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
+    for (const [kcal, said] of [
+      [500, "a breakfast of 500 the user wants forgotten"],
+      [700, "a lunch of 700"],
+    ] as const) {
+      expect(
+        await call(user, "write", {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: said }],
+          ops: [{ intent: "insert", table: "Diary.meals", set: { date: "2026-11-01", kcal } }],
+        }),
+      ).not.toHaveProperty("refused");
+    }
+    const found = await call(user, "sources", { mode: "search", q: "breakfast of 500" });
+    const id = (found["sources"] as { id: string }[])[0]?.id as string;
+    const issued = await call(user, "connections.issue", {
+      name: "reader",
+      scopes: ["saveslot.read"],
+    });
+    const reader = await principal(issued["token"] as string);
+    // A write transaction under the preview (its trial, rolled back) asks no more than a read.
+    const preview = await call(reader, "deletion_preview", { kind: "privacy", sources: [id] });
+    expect(preview).not.toHaveProperty("refused");
+    expect(preview["totals"]).toEqual({ sources: 1, rows: 1, derived: 1 });
+    expect(await call(reader, "delete", { confirm: preview["confirm"] as string })).toMatchObject({
+      refused: "insufficient_scope",
+    });
   });
 });

@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 import {
   buildTenant,
+  buildZoned,
   LEDGER,
   MARK,
   NOW,
@@ -530,5 +531,135 @@ describe("the call itself", () => {
     });
     // Not a read of a row's version for the fallback: only the slot's `sv`.
     expect(entry?.lastRead.some((x) => x.kind === "ver")).toBe(false);
+  });
+});
+
+describe("forms read as others (11 «时间»), in a slot time zone with daylight saving time", () => {
+  let z: ReusableStore;
+  beforeAll(async () => {
+    z = await openReusable("saveslot-sqldates-", { buffered: true });
+    await buildZoned(z);
+  }, 300_000);
+  afterAll(async () => {
+    await z?.close();
+  }, 120_000);
+  const zrun = (p: Params, o: Parameters<typeof runSql>[2] = {}) => runSql(z, p, o);
+  const zrows = async (sql: string, params?: unknown[], more: Partial<Params> = {}) =>
+    (await zrun({ sql, ...(params !== undefined ? { params } : {}), ...more })).result.rows;
+  const who = async (where: string, params?: unknown[]) =>
+    (await zrows(`SELECT who FROM visits WHERE ${where} ORDER BY at`, params)).map((r) => r[0]);
+
+  it("a date's date_trunc starts a week on Monday; an interval moves a date, a month end clamped", async () => {
+    expect(
+      await zrows(
+        "SELECT date, date_trunc('week', date), date_trunc('month', date)::date FROM spend ORDER BY date",
+      ),
+    ).toEqual([
+      ["2024-03-31", "2024-03-25", "2024-03-01"],
+      ["2026-03-30", "2026-03-30", "2026-03-01"],
+      ["2026-04-05", "2026-03-30", "2026-04-01"],
+    ]);
+    expect(
+      await zrows(
+        "SELECT date - INTERVAL '1 month', date + INTERVAL '1 year', date - '2 weeks'::interval, CAST('1 day' AS interval) + date FROM spend WHERE note = 'month end'",
+      ),
+    ).toEqual([["2024-02-29", "2025-03-31", "2024-03-17", "2024-04-01"]]);
+    expect(await zrows("SELECT DATE '2026-01-31' + INTERVAL '1 month' AS d")).toEqual([
+      ["2026-02-28"],
+    ]);
+  });
+
+  it("CURRENT_DATE is the day of the call in the slot's zone, and now() the instant", async () => {
+    // 2026-07-01T23:30Z is 00:30 BST on 2026-07-02 in London.
+    const r = await zrun(
+      { sql: "SELECT CURRENT_DATE, now(), CURRENT_TIMESTAMP FROM spend LIMIT 1" },
+      { now: "2026-07-01T23:30:00.000Z" },
+    );
+    expect(r.result.rows).toEqual([
+      ["2026-07-02", "2026-07-01T23:30:00.000Z", "2026-07-01T23:30:00.000Z"],
+    ]);
+  });
+
+  it("with no table read, CURRENT_DATE and a move by days take the day in UTC", async () => {
+    // At the same instant as above, London is on 2026-07-02 but UTC still on 2026-07-01.
+    const r = await zrun(
+      { sql: "SELECT CURRENT_DATE AS d, now() - INTERVAL '1 day' AS t" },
+      { now: "2026-07-01T23:30:00.000Z" },
+    );
+    expect(r.result.rows).toEqual([["2026-07-01", "2026-06-30T23:30:00.000Z"]]);
+  });
+
+  it("a zoned date-time and a date: the day's start in the slot's zone, on a transition day too", async () => {
+    // 2026-03-29 runs from 00:00 GMT to 00:00 BST the next day: 23 hours.
+    expect(await who("at = '2026-03-29'")).toEqual(["start", "skipped", "late"]);
+    expect(await who("at = $1", ["2026-03-29"])).toEqual(["start", "skipped", "late"]);
+    expect(await who("at BETWEEN DATE '2026-03-29' AND '2026-03-29'")).toEqual([
+      "start",
+      "skipped",
+      "late",
+    ]);
+    expect(await who("at <= '2026-03-28'")).toEqual(["before"]);
+    expect(await who("at < '2026-03-29'")).toEqual(["before"]);
+    expect(await who("'2026-03-29' < at AND at < '2026-04-01'")).toEqual(["next"]);
+    expect(await who("at <> '2026-03-29' AND at < '2026-04-01'")).toEqual(["before", "next"]);
+    expect(await who("at NOT BETWEEN '2026-03-29' AND '2026-10-24'")).toEqual([
+      "before",
+      "first",
+      "second",
+    ]);
+    // A parameter that is an instant is compared as it is.
+    expect(await who("at = $1", ["2026-03-29T00:00:00Z"])).toEqual(["start"]);
+  });
+
+  it("a local time: a skipped one later by the gap, a repeated one the earlier", async () => {
+    // 01:30 does not exist on 2026-03-29: read as 02:30 BST, 01:30 UTC.
+    expect(await who("at = '2026-03-29 01:30'")).toEqual(["skipped"]);
+    // 01:30 occurs twice on 2026-10-25: read as the first, BST, 00:30 UTC.
+    expect(await who("at = '2026-10-25T01:30'")).toEqual(["first"]);
+    expect(await who("at > '2026-10-25 01:30:00'")).toEqual(["second"]);
+  });
+
+  it("saveslot_now() moved: hours exactly, days by the calendar of the zone", async () => {
+    // 13:00 BST on 2026-03-29; a day earlier is 13:00 GMT, 25 hours before.
+    expect(
+      await zrows(
+        "SELECT now() - INTERVAL '1 day', saveslot_now() - INTERVAL '24 hours', CURRENT_TIMESTAMP + INTERVAL '1 week' FROM spend LIMIT 1",
+        undefined,
+        { at: "2026-03-29T12:00:00Z" },
+      ),
+    ).toEqual([
+      ["2026-03-28T13:00:00.000Z", "2026-03-28T12:00:00.000Z", "2026-04-05T12:00:00.000Z"],
+    ]);
+    expect(
+      await zrows(
+        "SELECT who FROM visits WHERE at > now() - INTERVAL '1 day' ORDER BY at",
+        undefined,
+        {
+          at: "2026-03-30T00:30:00Z",
+        },
+      ),
+      // 01:30 BST on 2026-03-30: a day earlier is 01:30 on 2026-03-29, skipped, read as 02:30 BST.
+    ).toEqual([["late"], ["next"], ["first"], ["second"]]);
+  });
+
+  it("tells the caller of each expression read as another form, one each, with the expression only", async () => {
+    const r = await zrun({
+      sql: "SELECT who,\n  date_trunc('week', CURRENT_DATE) AS w\nFROM visits\nWHERE at = '2026-03-29' AND who <> 'x'",
+    });
+    expect(r.result.warnings).toEqual([
+      {
+        code: "sql_rewritten",
+        from: "date_trunc('week', CURRENT_DATE)",
+        to: "date_trunc('week', saveslot_today()::timestamp)::date (saveslot_today() in Europe/London)",
+        line: 2,
+      },
+      {
+        code: "sql_rewritten",
+        from: "at = '2026-03-29'",
+        to: "at >= '2026-03-29T00:00:00.000Z' AND at < '2026-03-29T23:00:00.000Z' (in Europe/London)",
+        line: 4,
+      },
+    ]);
+    expect(r.result.rows.map((x) => x[0])).toEqual(["start", "skipped", "late"]);
   });
 });

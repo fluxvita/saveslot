@@ -182,13 +182,36 @@ export type CompiledTable = CompiledBaseTable | CompiledDerivedTable;
 
 /** The whole compiled definition of one schema version: every table, not only the changed ones. */
 export interface CompiledSchema {
-  /** Compiler output format version. v1 knows only 1; unknown values stop `apply` (§1.6). */
-  readonly compiler: 1;
+  /**
+   * Compiler output format version: 2 for a definition with the slot's `description`, else 1;
+   * unknown values stop `apply` (§1.6, §7).
+   */
+  readonly compiler: 1 | 2;
   /** Restricted SQL whitelist version (e.g. `rsql@1`); unknown versions stop `apply`. */
   readonly rsql: string;
   readonly slot: SlotId;
   readonly name: string;
   readonly sv: VersionNumber;
   readonly timezone: TimeZoneName;
+  /**
+   * The slot's description (§7): absent when the schema document has none, never an empty string.
+   * Read only: no judgement and no replay computation uses it.
+   */
+  readonly description?: string;
   readonly tables: readonly CompiledTable[];
+}
+
+/**
+ * The format version of a `schema.compiled` event (§1.6, §5.5): 2 when its definition has the
+ * slot's `description` or its changes have a slot-level `change_description`, else 1, so that an
+ * event using neither keeps the bytes it had before either existed.
+ */
+export function compiledEventVersion(
+  compiled: { readonly description?: string },
+  changes: readonly { readonly target: object; readonly change: string }[],
+): 1 | 2 {
+  const slotDescription = changes.some(
+    (c) => "slot" in c.target && c.change === "change_description",
+  );
+  return compiled.description !== undefined || slotDescription ? 2 : 1;
 }

@@ -194,7 +194,8 @@ export function describeError(
     if (e.code === "permissions" && e.path !== undefined) {
       lines.push(t`  ${words(TEXTS.credentialRefusedPath)} ${untrusted(e.path)}`);
     }
-    return { lines, exit: e.code === "busy" ? 7 : 6 };
+    // A profile that is not there is not found (4), as a name the contract does not find (06 §6.2).
+    return { lines, exit: e.code === "busy" ? 7 : e.code === "unknown_profile" ? 4 : 6 };
   }
   if (busyAnswer(e)) return { lines: [[words(TEXTS.busy(o.remote === true))]], exit: 7 };
   // A sign-in's renewal refused for another reason than its end (that one is `refresh_refused`).

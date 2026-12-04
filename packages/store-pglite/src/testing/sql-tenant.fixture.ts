@@ -401,3 +401,56 @@ export async function refusal(run: Promise<unknown>): Promise<Record<string, unk
   }
   throw new Error("not refused");
 }
+
+/**
+ * A tenant of one visible slot, `ledger` with the tables above, in a time zone with daylight saving
+ * time (Europe/London: forward on 2026-03-29 at 01:00 UTC, back on 2026-10-25 at 01:00 UTC), for the
+ * forms `sql` reads in a slot time zone (11-restricted-sql «时间»). The visits are at instants on
+ * either side of the start of a day on a transition day, and at the instants of a skipped and of a
+ * repeated local time. Fictional data.
+ */
+export async function buildZoned(s: ReusableStore): Promise<void> {
+  await s.reset();
+  readBufferOf(s.store).take();
+  minute = 0;
+  await createTenant(s.store, ctxOf("2026-11-05T00:00:00.000Z"));
+  const compiled = { ...LEDGER_SCHEMA, timezone: "Europe/London" };
+  const events = createSlotEvents({
+    compiled: compiled as never,
+    changes: changesOf(compiled as never) as never,
+  });
+  await s.store.write(async (tx) => {
+    const op = await appendOperation(tx, {
+      actor: USER as never,
+      now: "2026-11-05T00:00:30.000Z" as never,
+      events,
+    });
+    await applyEvents(tx, eventsOf(op));
+  });
+  const w = (ops: unknown[]) => write(s.store, ctxOf(clock()), { sv: 1, ops });
+  const visit = (at: string, who: string) => ({
+    intent: "insert",
+    table: "visits",
+    set: { at, who },
+  });
+  await w([
+    visit("2026-03-28T23:59:59+00:00", "before"),
+    visit("2026-03-29T00:00:00+00:00", "start"),
+    visit("2026-03-29T01:30:00+00:00", "skipped"),
+    visit("2026-03-29T23:59:59+01:00", "late"),
+    visit("2026-03-30T00:00:00+01:00", "next"),
+    visit("2026-10-25T01:30:00+01:00", "first"),
+    visit("2026-10-25T01:30:00+00:00", "second"),
+  ]);
+  const day = (date: string, note: string) => ({
+    intent: "insert",
+    table: "spend",
+    set: { date, category: "food", note },
+  });
+  await w([
+    day("2024-03-31", "month end"),
+    day("2026-03-30", "monday"),
+    day("2026-04-05", "sunday"),
+  ]);
+  readBufferOf(s.store).take();
+}

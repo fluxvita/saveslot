@@ -32,6 +32,8 @@ export interface IdentityRequest {
   readonly remote: string;
   /** An `application/x-www-form-urlencoded` body, parsed. */
   readonly form?: Fields;
+  /** The names `form` had more than once (it keeps the first value of each). */
+  readonly formRepeated?: ReadonlySet<string>;
 }
 
 /** A cookie to set: always `HttpOnly`; written by `setCookieHeader` only. */
@@ -92,6 +94,13 @@ export type IdentityResponse =
       readonly html: string;
       readonly headers?: readonly (readonly [string, string])[];
       readonly cookies?: readonly SetCookie[];
+    }
+  | {
+      /** A status, its headers and a JSON body when there is one, else none (the sign-out's). */
+      readonly kind: "status";
+      readonly status: number;
+      readonly headers?: readonly (readonly [string, string])[];
+      readonly json?: unknown;
     };
 
 /** The person a browser's request is from. */
@@ -106,6 +115,12 @@ export interface CurrentUser {
   readonly name: string;
   /** When this login expires, an instant in `toISOString` form. */
   readonly expiresAt: string;
+  /**
+   * This login's platform session (external login only: its assertion's `sid`). Codes and device
+   * codes record it, and the grants made from them, so that a sign-out finds them (02-architecture
+   * §5 `oauth_grants`).
+   */
+  readonly sid?: string;
 }
 
 export interface IdentityProvider {
@@ -130,19 +145,22 @@ export interface IdentityProvider {
   /** The account's state: disabled refuses every credential of its tenant; unknown is refused too. */
   userState(user: UserId): Promise<"active" | "disabled" | "unknown">;
   /**
-   * An identity assertion for a session (the hosted console's), verified: its user and a session ID;
-   * undefined when it does not verify. Only the external login has it.
+   * An identity assertion for a session (the hosted console's), verified: its user, a session ID,
+   * and the assertion's platform session (`sid`) and issue time (`iat`, seconds since the epoch, by
+   * the platform's clock), which a session issued from it is checked against; undefined when it
+   * does not verify. Only the external login has it.
    */
   acceptAssertion?(
     assertion: string,
     /** Where the request came from: a user first seen this way gets a tenant, counted by source. */
     remote: string,
-  ): Promise<{ user: UserId; session: string } | undefined>;
+  ): Promise<{ user: UserId; session: string; sid: string; iat: number } | undefined>;
   /**
    * Issues a user session for `user`: its token, shown this once; the control plane keeps only its
    * hash. `grant` names the authorization it came from, when it came from one. In one transaction of
-   * the control database, the account's row is locked and then the login's, the order every path
-   * that changes them keeps (a password change, a disable, a sign-out). Nothing is issued, from any
+   * the control database, the account's row is locked, then the login's, then the grant's, all
+   * shared, the order every path that changes them keeps (a password change, a disable, a
+   * sign-out); a grant voided is `login_ended`. Nothing is issued, from any
    * source, for an account that exists but is not active (`account_inactive`: not now, it may be
    * enabled again; the account's row is checked first); nor for an account the provider does not
    * know, from a login that has ended or expired, or for a refresh of a session granted before the
@@ -155,13 +173,14 @@ export interface IdentityProvider {
     o: {
       /**
        * What it is issued from: a login (`currentUser`'s `session`), an assertion
-       * `acceptAssertion` has just taken (only a provider that has it takes this), or a refresh of
+       * `acceptAssertion` has just taken, with its `sid` and `iat` (only a provider that has it
+       * takes this; it refuses one its platform has signed out since), or a refresh of
        * a session whose grant was made at `grantedAt` (an instant in `toISOString` form), which has
        * no login left to lock.
        */
       readonly from:
         | { readonly login: string }
-        | { readonly assertion: true }
+        | { readonly assertion: { readonly sid: string; readonly iat: number } }
         | { readonly refresh: { readonly grantedAt: string } };
       readonly grant?: string;
       /** When the session expires, and the time now: instants as `toISOString` writes them. */
@@ -189,8 +208,11 @@ export class UserSessionError extends Error {
 
 /**
  * A user session written for `user` in the transaction given, which has taken the provider's locks:
- * its token. The user's tenant must be active (else `unknown_user`, `tenant_not_active`); the
- * session is a row of the control plane's `credentials`, in the same database.
+ * its token. Its grant, when it has one, is locked last, shared, and must not be voided (else
+ * `login_ended`): a voiding that commits first is seen here, and one that comes later waits for this
+ * transaction and then deletes the session (02-architecture «写凭证时核授权»). The user's tenant must
+ * be active (else `unknown_user`, `tenant_not_active`); the session is a row of the control plane's
+ * `credentials`, in the same database.
  */
 export async function writeUserSession(
   tx: Tx,
@@ -199,6 +221,13 @@ export async function writeUserSession(
 ): Promise<string> {
   if (!isInstant(o.expiresAt)) {
     throw new Error("a session's expiry is an instant as toISOString writes it");
+  }
+  if (o.grant !== undefined) {
+    const g = await tx.query(
+      "SELECT 1 FROM oauth_grants WHERE id = $1 AND voided_at IS NULL FOR SHARE",
+      [o.grant],
+    );
+    if (g.rows.length === 0) throw new UserSessionError("login_ended", "the grant is void");
   }
   const t = await tx.query<{ id: string; state: string }>(
     "SELECT id, state FROM tenants WHERE owner = $1",

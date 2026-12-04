@@ -37,10 +37,19 @@ export const OUTER_ERROR_REASONS = {
     "executed",
     "derived_changed",
     "deletion_changed",
+    "scope_changed",
     "format_changed",
   ],
   not_in_this_version: ["parameter", "value", "operation", "table_written", "not_implemented"],
-  unavailable: ["busy", "restoring", "importing", "reconciling", "starting", "stopping"],
+  unavailable: [
+    "busy",
+    "restoring",
+    "importing",
+    "reconciling",
+    "starting",
+    "stopping",
+    "outdated",
+  ],
   internal: [],
   import_rejected: [
     "unsupported_format",
@@ -82,7 +91,10 @@ export interface ErrorDetails {
   ops?: number[];
   /** `external_key_*`: the row holding the key. */
   holder?: RowId;
-  /** `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions). */
+  /**
+   * `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions);
+   * `not_in_this_version` (a write with a version seen before deletions that changed its target).
+   */
   deletions?: ItemId[];
 
   // unknown_table / unknown_field
@@ -183,6 +195,8 @@ export interface ErrorDetails {
   // import_rejected
   seq?: number;
   path?: string;
+  /** With `unsupported_format` only: a file a newer saveslot wrote, or one not recognized. */
+  kind?: "newer_version" | "unrecognized";
 }
 
 /** 04-contract-types §9 `ErrorObject`, with the per-code fields of `ErrorDetails`. */

@@ -209,21 +209,17 @@ export interface RemoveInput {
 
 /**
  * Drops the physical tables of a version (09 §5.4 `slot.removed`): a base table with its version
- * table (its index goes with it), a derived table. Names are checked as when they were created.
+ * table (its index goes with it), a derived table; one statement each. Names are checked as when
+ * they were created.
  */
-function dropDdl(c: CompiledSchema): string {
-  return c.tables
-    .flatMap((t) => {
-      if (t.kind === "derived") return [`DROP TABLE "${derivedLayout(t).table}";`];
-      const name = t.physical.table;
-      if (
-        !new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name) ||
-        !/^t[1-9][0-9]{0,8}$/.test(t.id)
-      )
-        throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
-      return [`DROP TABLE "${name}__ver";`, `DROP TABLE "${name}";`];
-    })
-    .join("\n");
+function dropStatements(c: CompiledSchema): string[] {
+  return c.tables.flatMap((t) => {
+    if (t.kind === "derived") return [`DROP TABLE "${derivedLayout(t).table}";`];
+    const name = t.physical.table;
+    if (!new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name) || !/^t[1-9][0-9]{0,8}$/.test(t.id))
+      throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
+    return [`DROP TABLE "${name}__ver";`, `DROP TABLE "${name}";`];
+  });
 }
 
 /** The slot a switch is in, and the table IDs already used in the tenant, read by the caller. */
@@ -366,7 +362,7 @@ export function planSchema(
       if (r.currentSv !== t["sv"] || r.compiled === undefined)
         throw inconsistent(`slot ${String(slot)} is not at version ${String(t["sv"])}`);
       return [
-        { kind: "ddl", sql: dropDdl(r.compiled) },
+        { kind: "drop", statements: dropStatements(r.compiled) },
         { kind: "slot_remove", slot: slot as string, tables: r.compiled.tables.map((x) => x.id) },
       ];
     }
@@ -470,8 +466,10 @@ function physicalShape(t: CompiledTable): string {
  * their physical tables; a table it drops stays as a retired table.
  *
  * Only that: what else a switch could bring stops, never skipped (an empty or stale table would
- * leave the state silently behind the log). Not implemented: a new derived table (built empty,
- * while its sources have rows), a kept derived table whose rule changed (not evaluated again), a
+ * leave the state silently behind the log). A derived table new in the version (or a base table
+ * never written made derived) gets its physical table empty, filled by the switch's `write.derived`
+ * (09 §4.5); so does a derived table whose rule changed, its mappings no longer held (§5.5).
+ * Not implemented: a kept derived table whose rule changed without a physical table of its own, a
  * time zone other than the earlier version's (nothing here recomputes the dates and derived
  * tables that depend on it). Inconsistent: a table kept from an earlier version that the earlier
  * version does not have, or has with other physical tables or field columns; a table of the earlier
@@ -518,24 +516,40 @@ function planSwitchFrom(
   )
     throw inconsistent(`slot ${String(slot)} renamed to ${c.name}, the name of another slot`);
   const { base: built, derived } = admit(seq, c);
-  const [newDerived] = derived;
-  if (newDerived !== undefined)
-    throw notYet(`a switch adding derived table ${newDerived.id} (built from its sources)`);
   // A table of the earlier version with a physical table of this one, not rebuilt from the log:
-  // restructured while never written (08 «物理做法»). Its new physical table is built empty, as a
-  // new table's; it keeps its counts row; the earlier one is retired with the version. Whether it
-  // was never written is judged when compiling and confirming, not here.
+  // restructured while never written (08 «物理做法»), a base table made derived included (07
+  // «从未被写入的表上改结构»). Its new physical table is built empty, as a new table's; it keeps its
+  // counts row; the earlier one is retired with the version. Whether it was never written is judged
+  // when compiling and confirming, not here. A derived table built in this version is filled by the
+  // switch's `write.derived` that follow (09 §4.5), applied as any.
+  // A derived table of the earlier version with a physical table of this one: its rule changed,
+  // compiled again (`change_rule`, or a rule reading a field that changed, 07 «依赖方»), its
+  // version one more. Its new physical table is built empty and its mappings are no longer held
+  // (09 §5.5); the switch's `write.derived` that follow fill it and register every partition again.
   const recreated = new Set<string>();
-  for (const x of built) {
+  const reruled = new Set<string>();
+  for (const x of [...built, ...derived]) {
     if (!s.tables.has(x.id)) continue;
-    if (!prev.tables.some((y) => y.id === x.id && y.kind === "base"))
-      throw inconsistent(`table ${x.id} already exists`);
+    const was = prev.tables.find((y) => y.id === x.id);
+    if (was?.kind === "derived" && x.kind === "derived") {
+      if (x.rule.id !== was.rule.id || x.rule.version !== was.rule.version + 1)
+        throw inconsistent(
+          `derived table ${x.id} built anew with rule ${x.rule.id}@${x.rule.version}, not ${was.rule.id}@${was.rule.version + 1}`,
+        );
+      reruled.add(x.id);
+      continue;
+    }
+    if (was?.kind !== "base") throw inconsistent(`table ${x.id} already exists`);
     recreated.add(x.id);
   }
-  const isNew = new Set(built.filter((x) => !recreated.has(x.id)).map((x) => x.id));
+  const isNew = new Set(
+    [...built, ...derived]
+      .filter((x) => !recreated.has(x.id) && !reruled.has(x.id))
+      .map((x) => x.id),
+  );
   // The tables kept: as the earlier version has them, physically.
   for (const x of c.tables) {
-    if (isNew.has(x.id) || recreated.has(x.id)) continue;
+    if (isNew.has(x.id) || recreated.has(x.id) || reruled.has(x.id)) continue;
     const was = prev.tables.find((y) => y.id === x.id);
     if (was === undefined)
       throw inconsistent(`table ${x.id} is kept, but version ${prev.sv} does not have it`);
@@ -608,6 +622,7 @@ function planSwitchFrom(
   }
   return [
     ...cleared.map((y): Change => ({ kind: "external_keys_clear", table_id: y.id })),
+    ...[...reruled].map((id): Change => ({ kind: "partitions_clear", table_id: id })),
     {
       kind: "ddl",
       sql: [

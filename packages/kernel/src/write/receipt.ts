@@ -70,6 +70,7 @@ function valueIn(v: FieldValue): ValueOut {
 
 import { slotVersions } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { namedAsWritten } from "./named-as-written.ts";
@@ -77,6 +78,9 @@ import { tableShape } from "./plan.ts";
 import { eventsAt, rowEvents } from "./reads.ts";
 import { decodeRecords, type StoredEvent } from "./record.ts";
 import { recordsInShape } from "./switched.ts";
+
+/** The versions of a version-table row `v` (../store/version-ops.ts). */
+const VER_AT = versionOps("v", "$2");
 
 export type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop";
 
@@ -333,6 +337,19 @@ export function withDerived(
   compiled: CompiledSchema,
   slotName: string,
 ): WriteReceipt {
+  const all = derivedChangesOf(writes, compiled, slotName);
+  return { ...receipt, derived: all.slice(0, DERIVED_SHOWN), derived_total: all.length };
+}
+
+/**
+ * The derived changes of `writes` (04-contract-types `DerivedChange`), all of them: a write's and
+ * a deletion's receipt give the first `DERIVED_SHOWN` and count them all.
+ */
+export function derivedChangesOf(
+  writes: readonly DerivedWrite[],
+  compiled: CompiledSchema,
+  slotName: string,
+): DerivedChange[] {
   const all: DerivedChange[] = [];
   for (const w of writes) {
     const t = compiled.tables.find((x) => x.id === w.target.table);
@@ -355,7 +372,7 @@ export function withDerived(
       });
     }
   }
-  return { ...receipt, derived: all.slice(0, DERIVED_SHOWN), derived_total: all.length };
+  return all;
 }
 
 /**
@@ -762,8 +779,8 @@ async function verAsOf(
   restoreCount: number,
 ): Promise<string | undefined> {
   const r = await tx.query<{ v: unknown }>(
-    `SELECT max(rec_from) AS v FROM "${table.physical.table}__ver"
-     WHERE row_id = $1 AND rec_from <= $2 AND intent <> 'schema_switch'`,
+    `SELECT max(${VER_AT.op}) AS v FROM "${table.physical.table}__ver" v
+     WHERE v.row_id = $1 AND ${VER_AT.where}`,
     [row, op],
   );
   const v = r.rows[0]?.v;
@@ -1347,7 +1364,8 @@ export function keySummary(
 const unrecordedEntry = (i: number): OpReceipt => ({ op_index: i }) as unknown as OpReceipt;
 
 /**
- * The external key a row holds, by field name: its entry in the key index (§5.12). With `asOf`,
+ * The external key a row holds, by field name: its entry in the key index (§5.12), or, with
+ * `asOf` before the transfer, the entry it yielded. With `asOf`,
  * only if the row had it by that operation (its first key field's first cell with a value opened
  * no later; a row's key fields have empty cells from its creation): a key
  * added since is not the row's then.
@@ -1369,11 +1387,26 @@ export async function externalKeyOf(
     const first = since.rows[0]?.v;
     if (first === null || first === undefined || Number(first) > asOf) return undefined;
   }
-  const r = await tx.query<{ key_values: string }>(
-    "SELECT key_values FROM external_keys WHERE table_id = $1 AND holder_row = $2",
+  // The entry the row holds, or the one it yielded (04-write-and-read «持有者怎么定»), in one read.
+  const r = await tx.query<{ key_values: string; holder_row: string }>(
+    "SELECT key_values, holder_row FROM external_keys WHERE table_id = $1 AND (holder_row = $2 OR yielded_row = $2)",
     [table.id, row],
   );
-  const held = r.rows[0];
+  let held: { key_values: string } | undefined = r.rows.find((e) => e.holder_row === row);
+  // A row that yielded its key held it before the operation that gave it to the row holding it
+  // now: that row's first key cell opened there. A receipt of the yielding row's earlier operation,
+  // replayed, names the key as the first one did (04-contract §14); from that operation on it holds
+  // none.
+  const e = held === undefined && asOf !== undefined ? r.rows[0] : undefined;
+  if (e !== undefined) {
+    const moved = await tx.query<{ v: unknown }>(
+      `SELECT min(rec_from) AS v FROM "${table.physical.table}__ver"
+       WHERE row_id = $1 AND field_id = $2 AND "f_${ids[0]}" IS NOT NULL`,
+      [e.holder_row, ids[0]],
+    );
+    const at = moved.rows[0]?.v;
+    if (at !== null && at !== undefined && asOf !== undefined && asOf < Number(at)) held = e;
+  }
   if (held === undefined) return undefined;
   const values = JSON.parse(held.key_values) as FieldValue[];
   return Object.fromEntries(

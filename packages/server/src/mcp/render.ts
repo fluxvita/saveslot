@@ -43,6 +43,7 @@ import {
   type WriteResult,
 } from "@fluxvita/saveslot-contract";
 import type { ToolName } from "./names.ts";
+import { BUDGET } from "./result-budget.ts";
 import {
   code,
   handle,
@@ -470,6 +471,17 @@ function rowsOf(rows: readonly unknown[], historical = false): Line[] {
 const ofTotal = (shown: number, total: unknown): Part[] =>
   int(total) !== undefined ? t`${num(shown)} of ${num(int(total) as number)}` : t`${num(shown)}`;
 
+/** Why a result shows fewer than asked: cut at the result budget (05 §3 «结果预算»). */
+const cutAt = (r: R): Part[] =>
+  isObj(r["truncated"]) ? t` (cut at the result limit of ${num(BUDGET)} bytes)` : [];
+
+/** In sql, the latest rows first. */
+const sqlLatest = (): Part[] => t`ORDER BY the date DESC with a condition on it`;
+
+/** How a read cut at the budget gets the latest rows instead (05 §3 «结果预算»). */
+const latestOf = (r: R, how: () => Part[]): Part[] =>
+  isObj(r["truncated"]) ? t`; for the latest first, ${how()}` : [];
+
 /**
  * The page's end (05 §4.2 `truncated`): shown of the result's own total, and the next page's
  * handle, as the service signed it.
@@ -480,11 +492,13 @@ function pageOf(
   unit: () => Part[],
   /** What the request can be narrowed by; by default a date range or fewer fields. */
   narrow: () => Part[] = () => t`a date range, fewer fields`,
+  /** How to read the latest first, where the result is not already in that order. */
+  latest?: () => Part[],
 ): Line[] {
   const next = str(r["next_cursor"]);
   if (next === undefined && !isObj(r["truncated"])) return [];
   return [
-    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${next !== undefined ? t`; next page: cursor=${as(next, handle)}` : []}; or narrow the request (${narrow()})`,
+    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, handle)}` : []}; or narrow the request (${narrow()})${latest !== undefined ? latestOf(r, latest) : []}`,
   ];
 }
 
@@ -517,6 +531,7 @@ const WARNINGS = textsBy<Warning["code"]>({
     t`the source key has one field: IDs from several source systems may collide`,
   group_key_free_text: () =>
     t`a derived table groups by a free-text field: deleting it clears the whole group`,
+  sql_rewritten: () => t`an expression of the query was read in another form`,
 });
 
 /** Where a fallback version came from (04-contract-types §7 `FallbackOrigin`). */
@@ -566,6 +581,13 @@ function warningDetail(w: R): Part[] | undefined {
     if (w["from"] === undefined || w["to"] === undefined) return undefined;
     const table = w["table"] !== undefined ? t`${tableOf(w["table"])}: ` : [];
     return t`${table}${tableOf(w["from"])} was renamed to ${tableOf(w["to"])}`;
+  }
+  // The caller's expression and what it was read as (11-restricted-sql «时间»): the first is the
+  // caller's own text, both inside the boundary.
+  if (c === "sql_rewritten") {
+    if (w["from"] === undefined || w["to"] === undefined) return undefined;
+    const line = int(w["line"]);
+    return t`${line !== undefined ? t`line ${num(line)}: ` : []}${untrusted(String(w["from"]))} was read as ${untrusted(String(w["to"]))}`;
   }
   if (c === "multi_segment_unmapped") {
     const fields = arr(w["fields"]).map((f) => fieldOf(f));
@@ -653,11 +675,14 @@ function remindersOf(r: R, now: Date): Line[] {
   const out: Line[] = [];
   const groups = new Map<string, R[]>();
   for (const w of arr(r["warnings"]).map(obj)) {
-    // A renamed warning is about one name: each name its own (two renames are not one note).
+    // A renamed warning is about one name: each name its own (two renames are not one note). A
+    // rewritten expression is about one expression: each its own line.
     const about =
       w["code"] === "renamed"
         ? [w["table"] ?? null, w["from"] ?? null, w["to"] ?? null]
-        : (w["field"] ?? null);
+        : w["code"] === "sql_rewritten"
+          ? [w["line"] ?? null, w["from"] ?? null, w["to"] ?? null]
+          : (w["field"] ?? null);
     const k = JSON.stringify([String(w["code"]), about]);
     groups.set(k, [...(groups.get(k) ?? []), w]);
   }
@@ -837,9 +862,10 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     return {
       json: true,
       lead: [
-        // Changing a slot comes with 07-scope-v1 P4; then this line goes on: "To change the
-        // schema, edit the document and submit it without the tags." (05 §9 «这一版不出现的句子»)
-        t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
+        // For a credential that can submit a draft, how to change the schema (05 §5 «JSON 原文结果»).
+        who?.schema === true
+          ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON. To change the schema, edit this document and submit it without the tags.`
+          : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
       ],
     };
   }
@@ -882,8 +908,11 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   const out: Line[] = [];
   for (const s of arr(r["slots"])) {
     const slot = obj(s);
+    // The slot's description after its time zone, inside the boundary (05 §6 `saveslot_catalog`).
+    const described =
+      typeof slot["description"] === "string" ? t` · ${stored(slot["description"])}` : [];
     out.push(
-      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}`,
+      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
     );
     for (const x of arr(slot["tables"])) {
       const tb = obj(x);
@@ -921,7 +950,13 @@ function query(r: R, now: Date): Line[] {
     t`${tableOf(r["table"])} · ${tableOf(r["slot"])} schema v${count(r["sv"])}${entity !== undefined ? t` · entity ${namedValues(entity)}` : []} · ${ofTotal(rows.length, r["total"])} rows`,
     ...columnsOf(rows),
     ...rowsOf(rows),
-    ...pageOf(r, rows.length, () => t`rows`),
+    ...pageOf(
+      r,
+      rows.length,
+      () => t`rows`,
+      undefined,
+      () => t`pass order with the table's date field and dir desc`,
+    ),
     ...remindersOf(r, now),
   ];
 }
@@ -1088,8 +1123,8 @@ function sql(r: R, now: Date): Table {
       ...(more
         ? [
             total !== undefined
-              ? t`Showing the first ${num(rows.length)} of ${num(total)} rows. Add conditions or aggregate (max_rows is at most 1,000).`
-              : t`Showing the first ${num(rows.length)} rows; there are more. Add conditions or aggregate (max_rows is at most 1,000).`,
+              ? t`Showing the first ${num(rows.length)} of ${num(total)} rows${cutAt(r)}. Add conditions or aggregate (max_rows is at most 1,000)${latestOf(r, sqlLatest)}.`
+              : t`Showing the first ${num(rows.length)} rows${cutAt(r)}; there are more. Add conditions or aggregate (max_rows is at most 1,000)${latestOf(r, sqlLatest)}.`,
           ]
         : []),
       ...remindersOf(r, now),
@@ -2393,6 +2428,31 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
   return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }
 
+/** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */
+const failureWhy = (x: unknown): Part[] =>
+  x === "out_of_range"
+    ? t`out of the new field's range`
+    : x === "unit_dimension"
+      ? t`in a unit of another dimension`
+      : [untrusted(String(x ?? ""))];
+
+/**
+ * A migration that failed, as an item's detail gives it: the first recorded value that does not
+ * convert, by table, field and row, worked out again as it is read; never the value.
+ */
+function migrationLines(x: unknown): Line[] {
+  const m = obj(x);
+  if (m["state"] !== "failed") return [];
+  const f = obj(m["failure"]);
+  if (f["table"] === undefined)
+    return [
+      t`  The migration to schema v${count(m["target_sv"])} failed; the slot stays as it is.`,
+    ];
+  return [
+    t`  The migration to schema v${count(m["target_sv"])} failed; the slot stays as it is. ${tableOf(f["table"])}.${fieldOf(f["field"])} in row ${idOf(f["row"])} does not convert: ${failureWhy(f["reason"])} (the first such value as of now).`,
+  ];
+}
+
 /**
  * A `schema_change` item's detail (04-contract-types §4.8 `SchemaChangeDetail`; 05 §4): its
  * draft and the version it compiles to, each change as the draft's receipt writes it, the impact
@@ -2408,6 +2468,7 @@ function schemaChangeItem(r: R, now: Date): Line[] {
     t`  Draft ${idOf(r["draft"])} → schema v${count(r["target_sv"])}`,
     ...changeLines(r["changes"], open, "    "),
     schemaImpactLine(r["impact"], "  "),
+    ...migrationLines(r["migration"]),
     ...closedLines(r),
   ];
   if (open) {
@@ -2693,7 +2754,7 @@ function detailGuide(x: R): Line[] {
   // A name not of a name's form and a reserved name are one code (03-data-model/10 «名字»).
   if (x["code"] === "reserved_name") {
     lines.push(
-      t`    a name is letters, digits and underscores, a letter first, at most 63; a field is not named valid, valid_from, valid_to, row_id or entity_id`,
+      t`    a name is letters, digits and underscores, a letter first, at most 63; a field is not named valid, valid_from, valid_to, row_id or entity_id; a slot is not named like a slot ID (sl_ and 16 letters or digits)`,
     );
   }
   // A ref field's value (03-data-model/04 «引用字段（ref）»).
@@ -2996,6 +3057,8 @@ function ownNext(error: R): Part[] | undefined {
         return t`saveslot is busy; ${when}.`;
       case "stopping":
         return t`saveslot is stopping; ${when}.`;
+      case "outdated":
+        return t`This saveslot server is older than the data's storage format and is being replaced; ${when}.`;
       case "starting":
         return t`saveslot is starting; ${when}.`;
       case "reconciling":
@@ -3096,6 +3159,9 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "handle_expired" && reason === "format_changed") {
     return t`The cursor is of an older format than this version of saveslot reads: read again from the first page, without cursor.`;
+  }
+  if (c === "handle_expired" && reason === "scope_changed") {
+    return t`This connection's slot range changed since the first page: read again from the first page, without cursor.`;
   }
   if (c === "handle_expired" && reason === "derived_changed") {
     return t`The derived table was refreshed since the first page: read again from the first page, without cursor.`;

@@ -33,9 +33,10 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
-import { readEvents } from "../log/log.ts";
+import { readEvents, type StoredEvent } from "../log/log.ts";
 import {
   type DerivedRow,
+  derivedLayout,
   evaluateRule,
   evaluating,
   type RecomputedPartition,
@@ -170,6 +171,15 @@ function parsed(ev: ApplyEvent): Parsed {
     else removed.push(path);
   }
   const r = parseEvent(ev.header, present, removed);
+  // A format version newer than this kernel knows is a log a newer kernel wrote, as is a version
+  // string below (09 §1.6): `unknown_version`, apart from a malformed event.
+  if (!r.ok && r.kind === "unknown_version") {
+    throw new ApplyError(
+      "unknown_version",
+      ev.seq,
+      `unknown format version ${String(ev.header["v"])}`,
+    );
+  }
   if (!r.ok) throw new ApplyError("invalid", ev.seq, `invalid event: ${r.issues.join("; ")}`);
   const ctx = present["ctx"] as Obj | undefined;
   if (ctx !== undefined && !isKnownRulesetVersion(ctx["ruleset_version"] as number)) {
@@ -348,6 +358,17 @@ function planPrincipals(
       ];
     case "principal.revoked":
       return [{ kind: "principal_revoke", id: block("principal")["principal"] as string }];
+    case "principal.scope_changed": {
+      const p = block("principal");
+      return [
+        {
+          kind: "principal_scope_change",
+          id: p["principal"] as string,
+          scopes: canonicalize(p["scopes"] as JsonValue),
+          slots: p["slots"] === undefined ? null : canonicalize(p["slots"] as JsonValue),
+        },
+      ];
+    }
     default:
       return undefined;
   }
@@ -397,18 +418,7 @@ function planOther(
     }
     // §5.7: its premise declarations and what they cover; its request key is added by the caller.
     case "write.head": {
-      // §5.7: a key transferred from a revoked row (`key_from`) is not in this version; the key
-      // index's yielded rows stay empty.
-      for (const [path, v] of Object.entries(present)) {
-        if (!/^ops\/\d+\/target$/.test(path)) continue;
-        if ("key_from" in (v as Obj)) {
-          throw new ApplyError(
-            "not_implemented",
-            seq,
-            `${path}: transferring an external key is not in this version`,
-          );
-        }
-      }
+      // A key transferred (`key_from`) is moved by the op's `write.base`, which reads it here.
       return planHeadPremises(seq, actor, present, inputs.covered ?? new Map(), inputs.restoreAt);
     }
     case "premise.changed":
@@ -419,6 +429,13 @@ function planOther(
 }
 
 // --- what a plan reads -------------------------------------------------------------------------
+
+/**
+ * How long a live removal's drop of a slot's tables waits in all for the reads using them, other
+ * processes' included (02-architecture §7 «删表有等待上限»): past it the removal is given up, nothing
+ * changed. The store times it (`Tx.execBounded`); the kernel reads no clock (K7).
+ */
+export const DROP_WAIT_MS = 5_000;
 
 const UPDATES_ITEM = new Set(["item.merged", "item.refreshed", "item.superseded", "item.resolved"]);
 
@@ -600,7 +617,19 @@ async function readInputs(
       })),
     };
   }
-  if (p.type === "deletion.confirmed") return { deletion: await readDeletion(tx, ev, p) };
+  if (p.type === "deletion.confirmed") {
+    const deletion = await readDeletion(tx, ev, p);
+    return {
+      deletion: {
+        ...deletion,
+        retiredDerived: await retiredDerivedOf(
+          tx,
+          ev.header["slot"] as string,
+          new Set(deletion.rows.map((r) => r.table.id as string)),
+        ),
+      },
+    };
+  }
   if (p.type === "deletion.cancelled") return { cancellation: await readCancellation(tx, ev, p) };
   if (p.type === "write.derived") {
     const derived = await readDerived(tx, ev, p, opts.recomputed);
@@ -730,6 +759,23 @@ async function readDerived(
       }
     }
   }
+  // Whether the `key` block holding the partition's mapping before this event is one a pending
+  // deletion lists (09 §5.7): a write with rows again then registers it anew.
+  const heldPending =
+    registered !== undefined && keyBlock !== undefined
+      ? (
+          await tx.query(
+            `SELECT 1 FROM (
+               SELECT d.derived_seq FROM derived_reads d
+               JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+               WHERE d.partition_id = $1 AND d.derived_seq < $2
+               ORDER BY d.derived_seq DESC LIMIT 1
+             ) h
+             WHERE EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = h.derived_seq AND p.path = 'key')`,
+            [partition, ev.seq],
+          )
+        ).rows.length > 0
+      : false;
   return {
     schema,
     registered,
@@ -737,6 +783,7 @@ async function readDerived(
     ...(idTakenBy !== undefined ? { idTakenBy } : {}),
     recomputed,
     exists,
+    heldPending,
   };
 }
 
@@ -744,6 +791,37 @@ type FieldValueOf = DerivedRow["key"][number];
 
 /** A restatement that gives the item's content itself (09 §5.9 `restated/<k>`). */
 export { givesContent };
+
+/**
+ * The derived physical tables a deletion's confirmation empties (`derived_rows_clear`): those of
+ * the slot's retired versions that the current version does not use, whose rule reads one of
+ * `tables`, by name, sorted.
+ */
+async function retiredDerivedOf(
+  tx: ReadTx,
+  slot: string,
+  tables: ReadonlySet<string>,
+): Promise<string[]> {
+  if (tables.size === 0) return [];
+  const r = await tx.query<{ state: string; body: string | null }>(
+    `SELECT s.state, c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+     WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
+    [slot],
+  );
+  const inUse = new Set<string>();
+  const out = new Set<string>();
+  for (const x of r.rows) {
+    if (x.body == null) continue;
+    const c = JSON.parse(x.body) as CompiledSchema;
+    for (const t of c.tables) {
+      if (t.kind !== "derived") continue;
+      const name = derivedLayout(t).table;
+      if (x.state === "current") inUse.add(name);
+      else if (t.rule.depends_on.some((d) => tables.has(d.table))) out.add(name);
+    }
+  }
+  return [...out].filter((n) => !inUse.has(n)).sort();
+}
 
 /**
  * What a `deletion.confirmed` touches (./deletion.ts): every row with an item whose own block it
@@ -1195,6 +1273,7 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
     [rowId],
   );
   const written = await writtenInterval(tx, ev, p, table);
+  const keyFrom = await keyFromOf(tx, ev, p, table);
   return {
     table,
     items,
@@ -1204,8 +1283,62 @@ async function readRow(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<WriteBase
     knownSv,
     rowTable: origin.rows[0]?.table_id ?? null,
     ...(written !== undefined ? { written } : {}),
+    ...(keyFrom !== undefined ? { keyFrom } : {}),
   };
 }
+
+/**
+ * The row a caller's op took its key from (the head's `ops/<i>/target.key_from`, 09 §5.7), if the
+ * op is one giving a row its key by transfer. Only a caller's write giving a row without a key its
+ * key has it: one with a key field's item that did not create its row. A revert's write-backs, a
+ * decision's write and a write by key creating its row never do, and their head is not read.
+ */
+async function keyFromOf(
+  tx: ReadTx,
+  ev: ApplyEvent,
+  p: Parsed,
+  table: CompiledBaseTable,
+): Promise<string | undefined> {
+  const keyFields = table.time.type !== "state" ? table.external_key : undefined;
+  if (keyFields === undefined || p.present["revert"] !== undefined) return undefined;
+  const target = p.present["target"] as Obj;
+  const index = target["op_index"];
+  if (typeof index !== "number" || target["created"] === true) return undefined;
+  const givesKey = p.paths.some((path) => {
+    const m = /^fields\/([^/]+)\/\d+$/.exec(path);
+    return m !== null && (keyFields as readonly string[]).includes(m[1] as string);
+  });
+  if (!givesKey) return undefined;
+  const head = await headOf(tx, Number(ev.header["op"]));
+  const t = head?.present[`ops/${index}/target`] as Obj | undefined;
+  const from = t?.["key_from"];
+  return typeof from === "string" ? from : undefined;
+}
+
+/**
+ * The operation's `write.head`, parsed, if its first event is one: read once an operation in a
+ * transaction, however many of its `write.base` events ask (a request of N ops would otherwise read
+ * and parse a head growing with N, N times). The last operation asked is kept, by transaction, for
+ * one call of `applyEvents`: a head's blocks do not change while its own operation is applied.
+ */
+const heads = new WeakMap<
+  ReadTx,
+  { op: number; head: Parsed | undefined; stored: StoredEvent | undefined }
+>();
+async function headEventOf(
+  tx: ReadTx,
+  op: number,
+): Promise<{ head: Parsed | undefined; stored: StoredEvent | undefined }> {
+  const kept = heads.get(tx);
+  if (kept !== undefined && kept.op === op) return kept;
+  const stored = (await readEvents(tx, op as Seq, op as Seq))[0];
+  const head =
+    stored !== undefined && stored.header["type"] === "write.head" ? parsed(stored) : undefined;
+  const entry = { op, head, stored: head !== undefined ? stored : undefined };
+  heads.set(tx, entry);
+  return entry;
+}
+const headOf = async (tx: ReadTx, op: number) => (await headEventOf(tx, op)).head;
 
 /**
  * A caller's write or revoke on a state table (05-time «佐证端点»): its interval as written (the
@@ -1232,10 +1365,8 @@ async function writtenInterval(
   if (table.time.type !== "state" || p.present["revert"] !== undefined) return undefined;
   const index = (p.present["target"] as Obj)["op_index"];
   if (typeof index !== "number") return undefined;
-  const op = Number(ev.header["op"]);
-  const stored = (await readEvents(tx, op, op))[0];
-  if (stored === undefined || stored.header["type"] !== "write.head") return undefined;
-  const head = parsed(stored);
+  const { head, stored } = await headEventOf(tx, Number(ev.header["op"]));
+  if (head === undefined || stored === undefined) return undefined;
   const ctx = head.present["ctx"] as { now: string; today: string };
   const path = `ops/${index}/valid`;
   const block = stored.blocks.get(path);
@@ -1279,7 +1410,7 @@ async function insert(tx: Tx, table: string, columns: readonly string[], row: re
   );
 }
 
-async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
+async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
   switch (c.kind) {
     case "tenant_id":
       // The current tenant ID follows the latest genesis or import event (§8 `meta`).
@@ -1319,6 +1450,46 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
         `no connection ${c.id} to update`,
       );
       return;
+    case "principal_scope_change": {
+      // 09 §5.3 `principal.scope_changed`: an active connection registered before it; at `v` = 1
+      // its scopes stay as they are; every slot of the range is in the log and not removed (a
+      // removed slot is no longer in `slots`). The kernel writes none other: stop on it.
+      const r = await tx.query<{ kind: string; state: string; scopes: string | null }>(
+        "SELECT kind, state, scopes FROM principals WHERE id = $1",
+        [c.id],
+      );
+      const p = r.rows[0];
+      if (p?.kind !== "connection") {
+        throw new ApplyError("inconsistent", seq, `no connection ${c.id} to change`);
+      }
+      if (p.state !== "active") {
+        throw new ApplyError("inconsistent", seq, `connection ${c.id} is ${p.state}`);
+      }
+      if (p.scopes !== c.scopes) {
+        throw new ApplyError("inconsistent", seq, `the scopes of connection ${c.id} change`);
+      }
+      const ids = c.slots === null ? [] : (JSON.parse(c.slots) as string[]);
+      if (ids.length > 0) {
+        // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
+        // from `slots` when applied, so a count short of the list means one is missing or gone.
+        // This check relies on that; if removed slots ever stay as rows, filter them out here.
+        const found = await tx.query<{ n: unknown }>(
+          `SELECT count(*) AS n FROM slots WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(", ")})`,
+          ids,
+        );
+        if (Number(found.rows[0]?.n) !== ids.length) {
+          throw new ApplyError("inconsistent", seq, "the range names a slot not in the log");
+        }
+      }
+      await one(
+        tx,
+        seq,
+        "UPDATE principals SET slots = $1 WHERE id = $2 AND kind = 'connection'",
+        [c.slots, c.id],
+        `no connection ${c.id} to update`,
+      );
+      return;
+    }
     case "principals_disable":
       await tx.query(
         "UPDATE principals SET state = 'disabled' WHERE kind <> 'system' AND state = 'active'",
@@ -1383,6 +1554,15 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
       return;
     case "ddl":
       if (c.sql !== "") await tx.exec(c.sql);
+      return;
+    case "drop":
+      // A live removal's bound, timed by the store; a replay, an import, or a store with no other
+      // process to wait for, runs them as they are.
+      if (opts.dropWaitMs !== undefined && tx.execBounded !== undefined) {
+        if (c.statements.length > 0) await tx.execBounded(c.statements, opts.dropWaitMs);
+        return;
+      }
+      for (const sql of c.statements) await tx.exec(sql);
       return;
     case "catalog_insert":
       await tx.query(
@@ -1693,6 +1873,19 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
         );
       return;
     }
+    case "external_key_transfer":
+      // The entry the revoked row holds, not yielded and not frozen, moves to the row given the
+      // key (09 §5.7); anything else is no log the write path makes.
+      await one(
+        tx,
+        seq,
+        `UPDATE external_keys SET holder_row = $3, yielded_row = $4
+         WHERE table_id = $1 AND key_values = $2 AND holder_row = $4 AND yielded_row IS NULL
+           AND state = 'present'`,
+        [c.table_id, c.key_values, c.holder_row, c.yielded_row],
+        `${c.holder_row} given a key of ${c.table_id} that ${c.yielded_row} does not hold to yield`,
+      );
+      return;
     case "external_keys_clear":
       await tx.query("DELETE FROM external_keys WHERE table_id = $1", [c.table_id]);
       return;
@@ -1766,6 +1959,16 @@ async function write(tx: Tx, seq: Seq, c: Change): Promise<void> {
         [c.table_id, c.delta],
         `no count of ${c.table_id}`,
       );
+      return;
+    case "derived_rows_clear":
+      for (const t of c.tables) {
+        if (!/^d_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}$/.test(t))
+          throw new Error(`not a derived physical table: ${JSON.stringify(t)}`);
+        await tx.query(`DELETE FROM "${t}"`);
+      }
+      return;
+    case "partitions_clear":
+      await tx.query("DELETE FROM partitions WHERE derived_table_id = $1", [c.table_id]);
       return;
     case "partition_insert":
       await tx.query(
@@ -1860,6 +2063,12 @@ export interface ApplyOptions {
    * reads no derived table (./recomputed.ts).
    */
   readonly recomputed?: ReadonlyMap<string, RecomputedPartition>;
+  /**
+   * How long dropping a removed slot's tables may wait in all, through the store's `execBounded`:
+   * only a live `slots.remove` gives it (`DROP_WAIT_MS`); a replay or an import gives none, and the
+   * drop then waits as long as it takes.
+   */
+  readonly dropWaitMs?: number;
 }
 
 const sameRows = (
@@ -1878,8 +2087,14 @@ export async function applyEvents(
   events: Iterable<ApplyEvent>,
   opts: ApplyOptions = {},
 ): Promise<void> {
-  for (const ev of events) {
-    const inputs = await readInputs(tx, ev, parsed(ev), opts);
-    for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c);
+  // A head read for this call's write.base events is kept for this call only (`headEventOf`).
+  heads.delete(tx);
+  try {
+    for (const ev of events) {
+      const inputs = await readInputs(tx, ev, parsed(ev), opts);
+      for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
+    }
+  } finally {
+    heads.delete(tx);
   }
 }

@@ -239,6 +239,31 @@ export function renamedLines(c: Connection, was: string | undefined): Line[] {
       ];
 }
 
+/**
+ * `saveslot connections slots` (06 §4.4): the slots added, the slots taken away (each "none" when
+ * none), and the range after the change. `added` undefined: the range becomes all slots; `fromAll`:
+ * it was all slots, so slots created later are taken away too.
+ */
+export function rangeChangeLines(
+  added: readonly string[] | undefined,
+  taken: readonly string[],
+  after: readonly string[] | undefined,
+  fromAll: boolean,
+): Line[] {
+  const names = (xs: readonly string[]) =>
+    xs.length === 0
+      ? [words(TEXTS.slotsNone)]
+      : join(
+          xs.map((x) => [name(x)]),
+          t`,`,
+        );
+  return [
+    t`  ${words(TEXTS.slotsAdded)} ${added === undefined ? [words(TEXTS.allSlotsLater)] : names(added)}`,
+    t`  ${words(TEXTS.slotsTaken)} ${names(taken)}${fromAll ? t` ${words(TEXTS.slotsAndLater)}` : []}`,
+    t`  ${words(TEXTS.slotsAfter)} ${after === undefined ? [words(TEXTS.allSlotsLater)] : names(after)}`,
+  ];
+}
+
 /** `saveslot slot remove`: the slot removed, by name and ID. */
 export function slotRemovedLines(r: { name: unknown; slot_id: unknown }): Line[] {
   return [

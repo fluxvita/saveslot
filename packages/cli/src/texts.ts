@@ -95,6 +95,8 @@ export const TEXTS = {
       "  connections list          the connection instances, revoked ones too",
       "  connections revoke <name or ci_…> [--yes]",
       "  connections rename <name or ci_…> <new name>",
+      "  connections slots <name or ci_…> <slot>,… | --add <slot>,… --remove <slot>,… | --all [--yes]",
+      "                            change the slots a connection instance reaches",
       "  snippet [<host>] [--lang en|zh-CN]   reminder text and connecting message for a host",
       "  schema templates          the schema templates this saveslot ships",
       "",
@@ -148,7 +150,17 @@ export const TEXTS = {
         "error: saveslot's home, its credentials/ or a credentials file is open to others, or not this user's; saveslot will not use them. Make the home and credentials/ 0700 and the files in it 0600.",
       ),
       malformed: s(
-        "error: SAVESLOT_TOKEN, the session file, profiles.json or a profile's credentials file does not hold what it should. Unset SAVESLOT_TOKEN to run as the user session; sign in again with saveslot login.",
+        "error: the session file, profiles.json or a profile's credentials file does not hold what it should. Sign in again with saveslot login; for the session file: saveslot stop, then saveslot init --rotate-session.",
+      ),
+      // SAVESLOT_TOKEN set: never passed over for the user session (06 §2), so say it is the cause.
+      token_empty: s(
+        "error: SAVESLOT_TOKEN is set but empty. Set it to a connection instance token (saveslot connect issues one), or unset it to run as the user session.",
+      ),
+      token_session: s(
+        "error: SAVESLOT_TOKEN holds the user session token; it takes a connection instance token (saveslot connect issues one). Unset it to run as the user session.",
+      ),
+      token_malformed: s(
+        "error: SAVESLOT_TOKEN does not hold a connection instance token (slt_ and 43 characters). Set it to one from saveslot connect, or unset it to run as the user session.",
       ),
       unknown_profile: s("error: no such profile. See saveslot profile list."),
       signed_out: s(
@@ -811,6 +823,40 @@ export const TEXTS = {
   renameUnknown: s(
     "the connection broke before the answer: it is not known whether it was renamed. See saveslot connections list",
   ),
+  slotsArgs: s(
+    "give the connection instance and one of: <slot>,… (the whole range), --add/--remove <slot>,…, or --all: saveslot connections slots <name or ci_…> …",
+  ),
+  slotsBoth: s("a slot is given to both --add and --remove"),
+  slotsRemoveFromAll: s(
+    "its range is all slots: give the whole range as a comma list instead of --remove",
+  ),
+  nameAmbiguousSlots: s(
+    "error: more than one connection instance has that name; give the ID of the one to change:",
+  ),
+  slotsInactive: s(
+    "error: the connection instance is revoked or disabled; its slot range cannot change. See saveslot connections list",
+  ),
+  slotsNoneLeft: s(
+    "error: no slot would be left in its range. To take all its access away, revoke it: saveslot connections revoke",
+  ),
+  slotsNoChange: s("its slot range is that already; nothing was done"),
+  slotsAdded: s("added:"),
+  slotsTaken: s("taken away:"),
+  slotsAfter: s("slot range after:"),
+  slotsNone: s("none"),
+  allSlotsLater: s("all slots, including those created later"),
+  slotsAndLater: s("and the slots created later"),
+  slotsTakenNote: s(
+    "the hosts and connectors using this connection instance no longer see the slots taken away, from their next request",
+  ),
+  slotsAsk: s("change the slot range of this connection instance?"),
+  slotsNoTerminal: s(
+    "not run: stdin is no terminal to ask on. Run this again with --yes to change the range without asking",
+  ),
+  slotsFromNext: s("from its next request; its token stays the same"),
+  slotsUnknown: s(
+    "the connection broke before the answer: it is not known whether its slot range changed. See saveslot connections list",
+  ),
   revokeUnknown: s(
     "the connection broke before the answer: it is not known whether it was revoked. See saveslot connections list",
   ),
@@ -829,8 +875,10 @@ export const TEXTS = {
           "## saveslot",
           "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
           "- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.",
-          "- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence.",
-          "- Before creating a slot (show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first.",
+          "- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
+          "- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.",
+          "- Before creating a slot or making a change to its tables or fields that takes effect at once (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.",
+          "- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, and offer to revoke the entries I name.",
         ] as const
       ).map(s),
     ],
@@ -841,8 +889,10 @@ export const TEXTS = {
           "## saveslot",
           "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
           "- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。",
-          "- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上。",
-          "- 建新 slot 前（先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续。",
+          "- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
+          "- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。",
+          "- 建新 slot 或对它的表和字段做当场生效的改动前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；要等我确认的改动（如改名），我要求了就可以直接提交。",
+          "- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
         ] as const
       ).map(s),
     ],

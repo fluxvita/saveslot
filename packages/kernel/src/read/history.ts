@@ -46,6 +46,7 @@ import {
 import { computedAtRead } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
 import { danglingOf, revokedTargets } from "./dangling.ts";
@@ -53,7 +54,7 @@ import { rowDetails } from "./detail.ts";
 import { type CellEnds, stretchEnds } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { bizPoint, kindOf, type TableKind } from "./params.ts";
-import { cmpText, correctedWithin, type KeySpec } from "./rows.ts";
+import { cmpText, correctedWithin, type KeySpec, rangeOf } from "./rows.ts";
 import {
   correctSpansOf,
   decode,
@@ -76,6 +77,9 @@ import {
   type Values,
 } from "./types.ts";
 import { readableCell, segmentsOf } from "./versions.ts";
+
+/** The versions of a version-table row `v` (../store/version-ops.ts). */
+const VER_AT = versionOps("v", "$2");
 
 export interface HistoryInput {
   readonly actor: PrincipalId;
@@ -493,8 +497,8 @@ async function versionAsOf(
 ): Promise<{ op: number; corrected: boolean } | undefined> {
   const { versions } = physical(t);
   const r = await tx.query<{ v: unknown; c: boolean | null }>(
-    `SELECT max(rec_from) AS v, bool_or(intent = 'correct') AS c FROM ${versions}
-     WHERE row_id = $1 AND rec_from <= $2 AND intent <> 'schema_switch'`,
+    `SELECT max(${VER_AT.op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+     WHERE v.row_id = $1 AND ${VER_AT.where}`,
     [id, s],
   );
   const x = r.rows[0];
@@ -522,20 +526,16 @@ async function svAsOf(tx: ReadTx, slot: string, s: number, current: number): Pro
 }
 
 /**
- * The slot's name and the table as a version defines them, for naming what was read
- * (08 «状态机 · 已退役»: by that version's compiled definition): `then`, that version's definition;
- * `now`, the slot's name and the table as the current version has them. Where that version answers
- * from the same physical table as the current one (a rename, a description). A table answered then
- * by another physical table that is empty (`thenEmpty`: restructured while never written,
- * 08 «物理做法») had no row then: named as that version has it. Another table rebuilt since is
- * `not_in_this_version` (reading retired physical tables comes with the migrations that make them);
- * a table not in that version had no row then and is named as now; a definition missing is
- * `internal`.
+ * The slot's name and the table as a version defines them, for reading and naming what was there
+ * (05-time «返回契约»; 08 «物理做法»: by that version's compiled definition, from its physical
+ * tables, the retired ones once a switch rebuilt the table or restructured it while never
+ * written): `then`, that version's definition; `now`, the slot's name and the table as the current
+ * version has them. A table not in that version had no row then and is named as now; a definition
+ * missing is `internal`.
  */
 export function namedAsOf(
   then: CompiledSchema | undefined,
   now: { readonly slot: string; readonly table: CompiledBaseTable },
-  thenEmpty = false,
 ): { slot: string; table: CompiledBaseTable } {
   // A version switched to is in the log with its definition: none read is the log at odds with
   // itself, not a reason to name it as now.
@@ -546,17 +546,6 @@ export function namedAsOf(
   const was = then.tables.find((x) => x.id === now.table.id);
   // A table that version has not: no row of it then, nothing to name otherwise.
   if (was === undefined || was.kind !== "base") return { slot: now.slot, table: now.table };
-  // Another physical table answers for that version: reading it comes with the migrations that
-  // build it; naming the current one's rows by it would be wrong.
-  if (was.physical.table !== now.table.physical.table && !thenEmpty)
-    throw new ReadError(
-      "not_in_this_version",
-      "as_of on a version answered by another physical table",
-      {
-        reason: "not_implemented",
-        param: "as_of",
-      },
-    );
   return { slot: then.name, table: was };
 }
 
@@ -578,20 +567,11 @@ async function shownAs(
     [slot.slot, sv],
   );
   const body = r.rows[0]?.body;
-  const then = body == null ? undefined : (JSON.parse(body) as CompiledSchema);
-  // Another physical table then: an empty one (the table restructured while never written) had
-  // no row then, whatever the current one holds now.
-  const was = then?.tables.find((x) => x.id === t.id);
-  let thenEmpty = false;
-  if (was !== undefined && was.kind === "base" && was.physical.table !== t.physical.table) {
-    if (!PHYSICAL_NAME.test(was.physical.table))
-      throw new ReadError("internal", "not a physical table name", { reason: "inconsistent" });
-    const rows = await tx.query<{ any: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM "${was.physical.table}") AS any`,
-    );
-    thenEmpty = rows.rows[0]?.any === false;
-  }
-  return namedAsOf(then, now, thenEmpty);
+  const shown = namedAsOf(body == null ? undefined : (JSON.parse(body) as CompiledSchema), now);
+  // Its physical table goes into SQL: checked first.
+  if (shown.table !== t && !PHYSICAL_NAME.test(shown.table.physical.table))
+    throw new ReadError("internal", "not a physical table name", { reason: "inconsistent" });
+  return shown;
 }
 
 /** A row's values by the names of `t`'s fields: only the fields `t` has. */
@@ -670,6 +650,7 @@ export async function asOfInTx(
     identity,
     specs,
     restoreCount: restore,
+    range: rangeOf(input.visibility),
     latest,
     condition: true,
     version,
@@ -752,11 +733,13 @@ export async function asOfInTx(
     if (condition.during !== undefined) during = [condition.during[0], condition.during[1]];
   }
 
-  const recorded = await versionAsOf(tx, t, target.id, point.seq);
-  // Named as the version in effect then defines them: the answer's `sv`, its names and its fields
-  // are of one version.
+  // Answered by the version in effect then (05-time «返回契约»; 08 «物理做法», the retired
+  // tables): its `sv`, its names, its fields, and its physical tables, which are the retired ones
+  // once a switch rebuilt the table. A row that version has not is not found there.
   const sv = await svAsOf(tx, target.named.slot.slot, point.seq, target.named.slot.sv);
   const shown = await shownAs(tx, target.named.slot, t, sv);
+  const src = shown.table;
+  const recorded = await versionAsOf(tx, src, target.id, point.seq);
   const qualified = `${shown.slot}.${shown.table.name}`;
   const rows: Row[] = [];
   // Each row's paging keys; and whether anything a deletion removed was left out of the result.
@@ -769,25 +752,25 @@ export async function asOfInTx(
     to?: string | null;
   }[] = [];
   if (recorded !== undefined) {
-    const cells = await cellsAsOf(tx, t, target.id, point.seq);
+    const cells = await cellsAsOf(tx, src, target.id, point.seq);
     const ver = `h${recorded.op}.${restore}`;
     // Ref values naming a target revoked then (`dangling_ref`), in tables the caller can see.
     const gone = (values: Readonly<Record<string, unknown>>[]) =>
       revokedTargets(
         tx,
-        t,
+        src,
         target.named.slot.tables,
         values.map((v) => ({ values: v })),
         point.seq,
       );
     if (target.kind === "state") {
-      const date = t.time.type === "state" && t.time.granularity === "date";
-      const correct = (await correctSpansOf(tx, t, [target.id], point.seq)).get(target.id);
-      const readAll = new Set<string>(t.fields.map((f) => f.id));
-      const segments = segmentsOf(t, cells);
+      const date = src.time.type === "state" && src.time.granularity === "date";
+      const correct = (await correctSpansOf(tx, src, [target.id], point.seq)).get(target.id);
+      const readAll = new Set<string>(src.fields.map((f) => f.id));
+      const segments = segmentsOf(src, cells);
       // Which ends came from content a deletion still pending removed: judged on the stretches
       // as merged (the decision on interval ends, §1, §2).
-      const ends = stretchEnds(t, cells, segments);
+      const ends = stretchEnds(src, cells, segments);
       const revoked = await gone(segments.map((s) => s.values));
       // Each stretch kept, with its ends; in order: by start, those whose start is withheld after
       // the others, in their real order (§4).
@@ -861,7 +844,7 @@ export async function asOfInTx(
             : {}),
           // By segment, as query gives it: every field is read.
           ...((): { marks?: Marks } => {
-            const dangling = danglingOf(t, s.values, revoked);
+            const dangling = danglingOf(src, s.values, revoked);
             const m: Marks = {
               ...(correctedWithin(correct, readAll, s.from, s.to)
                 ? { corrected: true as const }
@@ -879,14 +862,14 @@ export async function asOfInTx(
     } else if (cells.length > 0) {
       const values: Record<string, FieldValue> = Object.create(null);
       let withheld = false;
-      for (const f of t.fields) {
+      for (const f of src.fields) {
         const c = cells.find((x) => x.field_id === f.id);
         // A value a removed contribution gave then: not given (03-deletion «版本表»).
         if (c?.withheld === true) withheld = true;
         else values[f.id] = c === undefined ? null : cellValue(f, c);
       }
       const revoke = cells.find((c) => c.field_id === "existence" && c.revoked === true);
-      const dangling = danglingOf(t, values, await gone([values]));
+      const dangling = danglingOf(src, values, await gone([values]));
       const marks: Marks = {
         ...(recorded.corrected ? { corrected: true as const } : {}),
         ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),
@@ -910,7 +893,7 @@ export async function asOfInTx(
   let detailRead: ReadRow[] = [];
   if (detailed && recorded !== undefined && rows.length > 0) {
     const d = await rowDetails(tx, {
-      table: t,
+      table: src,
       fields: shown.table.fields as readonly CompiledBaseField[],
       visible: target.named.slot.tables,
       page: sources.map((x) => ({
@@ -950,6 +933,7 @@ export async function asOfInTx(
       logAt: position?.logAt ?? latest,
       at: position?.at ?? input.now,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       limit: limitOf(params),
       ...(condition !== undefined ? { condition } : {}),
       version,

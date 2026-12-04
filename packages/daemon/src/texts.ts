@@ -36,6 +36,14 @@ const SETTABLE_KEYS = [...KEYS]
  * Why a process had the server lock only shared: a server running, or another start at the same
  * moment, the two not told apart (02-architecture §9 «取不到独占就等»).
  */
+/** The control database's groups of tables, as an error names them. */
+const TABLES = {
+  control: "control plane",
+  oauth: "remote authorization",
+  accounts: "local accounts",
+  external: "external login",
+} as const;
+
 const NOT_ALONE =
   "another saveslot server runs on this control database, or another saveslot server start was starting at the same moment.";
 
@@ -270,6 +278,10 @@ export const TEXTS = {
         : "no record of a cold start",
     ].join("; "),
   doctorScaleOk: "every table within the comfortable line",
+  doctorSlotNamesOk: "no slot name has the shape of a slot ID",
+  doctorSlotNameLikeId: (name: string, id: string) =>
+    `the slot ${name} (${id}) has a name of the shape of a slot ID: where a name or an ID is taken, that name is read as an ID`,
+  doctorSlotNameLikeIdFix: "rename the slot: submit a schema draft with rename_to",
   doctorScale: (table: string, rows: number, level: string) =>
     `${table}: ${rows} rows, ${level === "beyond_tested" ? "beyond the largest size tested" : "over the comfortable line"}; saveslot is built for records at a person's pace: keep summaries, and the raw series where it comes from`,
   // `saveslot server …` (06 §4.1 «服务器自部署的运维命令», «服务器模式的配置»). A text names a
@@ -343,11 +355,8 @@ export const TEXTS = {
     initAccountFinished: (name: string, tenant: string) =>
       `Finished the account ${name}, which an earlier run left without its tenant · tenant ${tenant}`,
     initNoUser: "No account made: add one with saveslot server user add <name>",
-    startRefused: (
-      set: "control" | "oauth" | "accounts" | "external",
-      reason: "not_initialized" | "format",
-    ) =>
-      `error: the control database's ${{ control: "control plane", oauth: "authorization server", accounts: "local accounts", external: "external login" }[set]} tables ${
+    startRefused: (set: keyof typeof TABLES, reason: "not_initialized" | "format") =>
+      `error: the control database's ${TABLES[set]} tables ${
         reason === "format"
           ? "are of a format this saveslot does not know; nothing was changed"
           : "are not there; run saveslot server init first"
@@ -383,14 +392,24 @@ export const TEXTS = {
       "error: the control database (SAVESLOT_CONTROL_DATABASE_URL) could not be reached",
     controlLost:
       "error: the connection to the control database (SAVESLOT_CONTROL_DATABASE_URL) went away, and the server lock with it; the server has stopped (start it again)",
-    controlFormat:
-      "error: the control database's tables are of a format this saveslot does not know; nothing was changed",
     controlReady: "The control database's tables are in place",
-    controlUpgraded: (from: number, to: number) =>
-      `Upgraded the control database from format ${from} to ${to}`,
-    controlUpgradeNeedsAlone: `error: the control database is of an older format, upgraded only by a process that has the server lock alone, and this one did not: ${NOT_ALONE} With no other server running, try again; with other servers running, stop every server, then run saveslot server start or saveslot server init. Nothing was changed`,
-    controlUpgradeFailed: (step: string, sqlState: string | undefined) =>
-      `error: step ${step} of the control database's upgrade failed${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}; the database is left at the format of its last step done, and the next start goes on from there`,
+    /** One step of an upgrade, under its group's line: what it counted, named as its log line names it. */
+    controlUpgradeStep: (step: string, counts?: Readonly<Record<string, number>>) =>
+      counts === undefined || Object.keys(counts).length === 0
+        ? `  ${step}`
+        : `  ${step}: ${Object.entries(counts)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(", ")}`,
+    controlUpgraded: (tables: keyof typeof TABLES, from: number, to: number) =>
+      `Upgraded the control database's ${TABLES[tables]} tables from format ${from} to ${to}`,
+    controlUpgradeNeedsAlone: (tables: keyof typeof TABLES) =>
+      `error: the control database's ${TABLES[tables]} tables are of an older format, upgraded only by a process that has the server lock alone, and this one did not: ${NOT_ALONE} With no other server running, try again; with other servers running, stop every server, then run saveslot server start or saveslot server init. Nothing was changed`,
+    controlUpgradeFailed: (
+      tables: keyof typeof TABLES,
+      step: string,
+      sqlState: string | undefined,
+    ) =>
+      `error: step ${step} of the upgrade of the control database's ${TABLES[tables]} tables failed${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}; they are left at the format of their last step done, the tables after them as they were, and the next start goes on from there`,
     cellUnreachable:
       "error: the database server of SAVESLOT_CELL_DATABASE_URL could not be reached to tell which it is",
     cellIdentityRefused: (sqlState: string | undefined) =>
@@ -425,8 +444,8 @@ export const TEXTS = {
       "error: a saveslot server is running on this control database; stop it first, then run saveslot server restore again. Nothing was done",
     restoreControlNotReady:
       "error: the control database has no tables of this saveslot, or tables of a format it does not know; nothing was done",
-    restoreControlOld:
-      "error: the control database is of an older format: run saveslot server start or saveslot server init first, which upgrade it. Nothing was done",
+    controlTablesOld: (tables: keyof typeof TABLES) =>
+      `error: the control database's ${TABLES[tables]} tables are of an older format: run saveslot server start or saveslot server init first, with no other server running, which upgrade them. Nothing was done`,
     /** A tenant's creation that waited past its turn (02-architecture §7 «连接»). */
     creatingBusy:
       "error: another tenant was being created by this process, and this one waited too long for its turn. Nothing more was done; run the command again in a moment: it finishes what was begun.",
@@ -534,7 +553,11 @@ export const TEXTS = {
   // `saveslot mcp`: stderr gets event names and reason codes only; the error texts go to the host
   // in JSON-RPC errors. None holds a token, a path, or anything of a request or an answer.
   mcpNoToken:
-    "saveslot mcp: no_token: SAVESLOT_TOKEN must be a connection instance token (slt_…). Issue one with saveslot connect.",
+    "saveslot mcp: no_token: SAVESLOT_TOKEN is not set, or empty; it must be a connection instance token (slt_…). Issue one with saveslot connect.",
+  mcpSessionToken:
+    "saveslot mcp: session_token: SAVESLOT_TOKEN holds the user session token; the bridge takes a connection instance token (slt_…). Issue one with saveslot connect.",
+  mcpMalformedToken:
+    "saveslot mcp: malformed_token: SAVESLOT_TOKEN is not of a connection instance token's form (slt_ and 43 characters). Issue one with saveslot connect.",
   mcpEvent: (event: string) => `saveslot mcp: ${event}`,
   mcpVersionMismatch:
     "saveslot mcp: version_mismatch: the running saveslot service is another version; restart it (saveslot stop, then saveslot start).",

@@ -5,7 +5,7 @@ import type {
   SchemaChangeRecord,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
-import { canonicalize } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, compiledEventVersion } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, applyEvents, eventsOf, internalDetailOf } from "../apply/index.ts";
 import {
   appendOperation,
@@ -273,6 +273,8 @@ export async function schemaDraft(
       },
       {
         type: "schema.compiled",
+        // 2 when it uses the slot's description (09 §5.5), else 1 with the bytes it always had.
+        v: compiledEventVersion(compiled, result.changes),
         slot: slotId,
         blocks: {
           target: { draft_id: draft, target_version: 1, outcome: "applied" },

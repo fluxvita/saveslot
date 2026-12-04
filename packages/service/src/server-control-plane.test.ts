@@ -18,15 +18,22 @@ import {
 } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import {
-  CONTROL_FORMAT,
-  ControlPlaneError,
   type ControlUpgradeEvent,
+  TableFormatError,
+  upgradeTableGroup,
+  upgradeTables,
+} from "./control-tables.ts";
+import {
+  CONTROL_FORMAT,
+  CONTROL_TABLES,
+  ControlPlaneError,
   DATABASE_NAME,
   INIT_LOCK,
   initControlPlane,
   openControlPlane,
+  raiseServerGeneration,
   type ServerControlPlane,
-  upgradeControlPlane,
+  serverGeneration,
 } from "./server-control-plane.ts";
 
 const T = 120_000;
@@ -111,8 +118,9 @@ describe("initControlPlane", () => {
         ]),
       );
       await expect(initControlPlane(db)).rejects.toMatchObject({
-        name: ControlPlaneError.name,
+        name: TableFormatError.name,
         code: "control_format_mismatch",
+        tables: "control",
       });
       await expect(openControlPlane(db)).rejects.toMatchObject({
         code: "control_format_mismatch",
@@ -140,7 +148,7 @@ describe("initControlPlane", () => {
 async function asFormat1(db: TenantStore): Promise<void> {
   await db.write((tx) =>
     tx.exec(
-      "ALTER TABLE tenants DROP COLUMN import_holder; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
     ),
   );
 }
@@ -161,9 +169,51 @@ const hasHolder = async (db: TenantStore): Promise<boolean> =>
     )
   ).rows.length === 1;
 
+// The server generation (02-architecture §7 «控制面库断开»): a row of control_meta, from 0, raised by
+// one each time the "server is running" lock is taken alone; a server that reconnects after a break
+// compares it with the one it kept.
+describe("the server generation", () => {
+  it(
+    "starts at 0 in a control database made, and each raise adds one",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      expect(await serverGeneration(db)).toBe(0n);
+      expect(await raiseServerGeneration(db)).toBe(1n);
+      expect(await raiseServerGeneration(db)).toBe(2n);
+      expect(await serverGeneration(db)).toBe(2n);
+    },
+    T,
+  );
+
+  it(
+    "is 0 in a control database upgraded from format 3, by the step 3 -> 4",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      await db.write((tx) =>
+        tx.exec(
+          "DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+        ),
+      );
+      const told: ControlUpgradeEvent[] = [];
+      await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
+      expect(told).toContainEqual({
+        event: "control_upgrade_step",
+        tables: "control",
+        step: "3->4",
+      });
+      expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
+      expect(await serverGeneration(db)).toBe(0n);
+      expect(await raiseServerGeneration(db)).toBe(1n);
+    },
+    T,
+  );
+});
+
 describe("the control database's upgrade (02-architecture §8 «控制面库的升级»)", () => {
   it(
-    "format 1 is refused as to be upgraded first, unless upgrading; upgraded, its rows are kept and it is format 2",
+    "format 1 is refused as to be upgraded first, unless upgrading; upgraded, its rows are kept and it is this version's format",
     async () => {
       const { db } = await database();
       await initControlPlane(db);
@@ -178,18 +228,21 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       await expect(openControlPlane(db)).rejects.toMatchObject({ code: "control_format_old" });
       expect(await formatIn(db)).toBe("1");
       const told: ControlUpgradeEvent[] = [];
-      const cp = await initControlPlane(db, { upgrade: true, onEvent: (e) => told.push(e) });
+      await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
+      const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", from: 1, to: 2 },
-        { event: "control_upgrade_step", step: "1->2" },
-        { event: "control_upgraded", from: 1, to: 2 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 4 },
+        { event: "control_upgrade_step", tables: "control", step: "1->2" },
+        { event: "control_upgrade_step", tables: "control", step: "2->3" },
+        { event: "control_upgrade_step", tables: "control", step: "3->4" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 4 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
       expect((await cp.tenant(TENANT))?.owner).toBe(USER);
       // Nothing to do the second time: nothing told.
       told.length = 0;
-      await initControlPlane(db, { upgrade: true, onEvent: (e) => told.push(e) });
+      await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       expect(told).toEqual([]);
       await openControlPlane(db);
     },
@@ -203,20 +256,22 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       await initControlPlane(db);
       // Format 1 recorded, the column there already: the step's statement fails (42701).
       await db.write((tx) => tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"));
-      const e = await upgradeControlPlane(db).catch((x: unknown) => x);
-      expect(e).toBeInstanceOf(ControlPlaneError);
-      expect(e).toMatchObject({ code: "control_upgrade_failed", step: "1->2" });
+      const e = await upgradeTableGroup(db, CONTROL_TABLES).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(TableFormatError);
+      expect(e).toMatchObject({ code: "control_upgrade_failed", tables: "control", step: "1->2" });
       if (TEST_BACKEND === "postgres") expect(e).toMatchObject({ sqlState: "42701" });
       expect((e as Error).message).not.toContain("import_holder");
       expect(await formatIn(db)).toBe("1");
-      // Newer than this version's, or not a number: left alone, refused by the check.
+      // Newer than this version's, or not a number: refused, left as it is.
       for (const v of [String(CONTROL_FORMAT + 1), "0", "x"]) {
         await db.write((tx) =>
           tx.query("UPDATE control_meta SET value = $1 WHERE key = 'format'", [v]),
         );
-        await upgradeControlPlane(db);
+        await expect(upgradeTables(db, [CONTROL_TABLES])).rejects.toMatchObject({
+          code: "control_format_mismatch",
+        });
         expect(await formatIn(db)).toBe(v);
-        await expect(initControlPlane(db, { upgrade: true })).rejects.toMatchObject({
+        await expect(initControlPlane(db)).rejects.toMatchObject({
           code: "control_format_mismatch",
         });
       }
@@ -744,8 +799,8 @@ describe.runIf(TEST_BACKEND === "postgres")("two connections to one control data
         try {
           // A step done twice would fail: its column is there after the first.
           const results = await Promise.allSettled([
-            initControlPlane(a, { upgrade: true }),
-            initControlPlane(b, { upgrade: true }),
+            upgradeTables(a, [CONTROL_TABLES]).then(() => initControlPlane(a)),
+            upgradeTables(b, [CONTROL_TABLES]).then(() => initControlPlane(b)),
           ]);
           expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
           expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));

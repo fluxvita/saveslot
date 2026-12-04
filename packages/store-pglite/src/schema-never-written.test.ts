@@ -381,43 +381,118 @@ const DAILY = {
   ],
 };
 
-describe("a table never written that a derived rule reads", () => {
+describe("a table never written that a derived rule reads (07 «依赖方»)", () => {
+  const changing = async (energy: Record<string, unknown>) => {
+    await draft({
+      slot: "diet",
+      base_version: null,
+      timezone: "Asia/Shanghai",
+      tables: [MEALS, DAILY],
+    });
+    const c = (await catalog(s.store, ctx("schema"), { level: "schema", slot: "diet" })) as Any;
+    const id = c.document.tables.find((t: Any) => t.name === "meals").id;
+    return draft({
+      slot: "diet",
+      base_version: 1,
+      timezone: "Asia/Shanghai",
+      tables: [
+        {
+          ...MEALS,
+          id,
+          fields: [
+            { ...MEALS.fields[0], id: "f1" },
+            { name: "energy", id: "f2", description: "energy", ...energy },
+          ],
+        },
+      ],
+    });
+  };
+
   it.each([
-    ["a dimension", { type: "quantity", unit: "m" }, "tables/0/fields/1/unit"],
-    ["a type", { type: "text" }, "tables/0/fields/1/type"],
-    ["a unit of the same dimension", { type: "quantity", unit: "kJ" }, "tables/0/fields/1/unit"],
+    ["a dimension", { type: "quantity", unit: "m" }, "change_dimension", "m"],
+    ["a unit of the same dimension", { type: "quantity", unit: "kJ" }, "change_unit", "kJ"],
   ])(
-    "%s changed on the field it reads: not_in_this_version, nothing logged (the rule would be compiled again)",
-    async (_, energy, param) => {
+    "%s changed on the field it reads: the rule compiled again, its output's unit with it, listed and confirmed",
+    async (_, energy, change, unit) => {
+      const d: Any = await answer(() => changing(energy));
+      expect(d.outcome).toBe("pending");
+      expect(d.changes.map((x: Any) => [x.change, x.target])).toEqual([
+        [change, { table: "meals", field: "energy" }],
+        ["change_rule", { table: "daily_energy", rule: true }],
+      ]);
+      expect(await confirm(d)).toMatchObject({ status: "resolved" });
+      const c = (await catalog(s.store, ctx("schema"), { level: "schema", slot: "diet" })) as Any;
+      const daily = c.document.tables.find((t: Any) => t.name === "daily_energy");
+      expect(daily.rule.version).toBe(2);
+      expect(daily.fields.find((f: Any) => f.name === "total")).toMatchObject({ unit });
+    },
+    T,
+  );
+
+  it(
+    "a type changed on the field it reads, which the rule cannot take: validation_failed at the rule, nothing logged",
+    async () => {
+      const r: Any = await answer(() => changing({ type: "text" }));
+      // The rule is not in the draft: reported at the key whose change brought it about.
+      expect(r).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "tables/0/fields/1/type", code: "rule_sql_rejected" }],
+      });
+    },
+    T,
+  );
+
+  it(
+    "two fields of the table changed, each read by its own rule: the one that does not take it is reported at the field it reads",
+    async () => {
+      const water = { name: "water", type: "quantity", unit: "mL", description: "water drunk" };
+      const meals = { ...MEALS, fields: [MEALS.fields[0], water, MEALS.fields[1]] };
+      const dailyWater = {
+        name: "daily_water",
+        kind: "derived",
+        description: "water per day",
+        rule: {
+          sql: "SELECT date, sum(water) AS total FROM meals GROUP BY date",
+          time_dependency: "bucketed",
+        },
+        fields: [
+          { name: "date", description: "the day" },
+          { name: "total", description: "water that day" },
+        ],
+      };
       await draft({
         slot: "diet",
         base_version: null,
         timezone: "Asia/Shanghai",
-        tables: [MEALS, DAILY],
+        tables: [meals, DAILY, dailyWater],
       });
       const c = (await catalog(s.store, ctx("schema"), { level: "schema", slot: "diet" })) as Any;
-      const id = c.document.tables.find((t: Any) => t.name === "meals").id;
-      const before = await tail();
-      expect(
-        await answer(() =>
-          draft({
-            slot: "diet",
-            base_version: 1,
-            timezone: "Asia/Shanghai",
-            tables: [
-              {
-                ...MEALS,
-                id,
-                fields: [
-                  { ...MEALS.fields[0], id: "f1" },
-                  { name: "energy", id: "f2", description: "energy", ...energy },
-                ],
-              },
-            ],
-          }),
-        ),
-      ).toEqual({ code: "not_in_this_version", reason: "not_implemented", param });
-      expect(await tail()).toBe(before);
+      const t = c.document.tables.find((x: Any) => x.name === "meals");
+      const idOf = (name: string) => t.fields.find((f: Any) => f.name === name).id;
+      const r: Any = await answer(() =>
+        draft({
+          slot: "diet",
+          base_version: 1,
+          timezone: "Asia/Shanghai",
+          tables: [
+            {
+              ...meals,
+              id: t.id,
+              fields: [
+                { ...MEALS.fields[0], id: idOf("date") },
+                // Changed first, and the rule reading it takes the change.
+                { ...water, id: idOf("water"), unit: "L" },
+                { name: "energy", id: idOf("energy"), type: "text", description: "energy" },
+              ],
+            },
+          ],
+        }),
+      );
+      // daily_energy reads energy, not water: the key that brought its rule about is energy's.
+      expect(r).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "tables/0/fields/2/type", code: "rule_sql_rejected" }],
+      });
     },
     T,
   );

@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { join } from "node:path";
 import {
+  ACCOUNTS_FORMAT,
   addLocalUser,
   CALL_RECORD_FIELDS,
   CLIENT_FETCH_BOUNDS,
@@ -23,9 +24,12 @@ import {
   initExternalLogin,
   initLocalAccounts,
   initOAuthTables,
+  OAUTH_FORMAT,
   openOAuthStore,
   type ServerControlPlane,
+  serverGeneration,
   stagingDatabaseOf,
+  type TableFormatOverrides,
   type TenantId,
   type TenantPoolOptions,
   tokenHash,
@@ -40,9 +44,14 @@ import {
   PostgresBackend,
   PostgresStoreError,
 } from "@fluxvita/saveslot-store-postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
-import { TEST_KEY } from "../../service/src/external-assertion.fixture.ts";
+import {
+  goodLogoutClaims,
+  LOGOUT_HEADER,
+  signAssertion,
+  TEST_KEY,
+} from "../../service/src/external-assertion.fixture.ts";
 import { cellFromEnv } from "../../store-postgres/src/testing/server.fixture.ts";
 import { testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
 import {
@@ -51,10 +60,13 @@ import {
   testBackend,
 } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
+import { LEDGER } from "./contract-suite.fixture.ts";
 import { SAMPLE_SLOT } from "./format-sample.fixture.ts";
+import { httpDriver } from "./http-driver.fixture.ts";
 import {
   CellIdentityRefused,
   CellUnreachable,
+  ControlUpgradeFailed,
   ControlUpgradeNeedsAlone,
   cellBackend,
   cellDiscarder,
@@ -98,6 +110,15 @@ const stores: Store[] = [];
 beforeAll(() => useScryptForTests({ N: 2 ** 10, r: 8, p: 1 }));
 afterAll(() => useScryptForTests(undefined));
 
+// A test's own control databases are closed once it ends, so that their connections do not add up
+// over the file; those a describe's beforeAll opened, shared by its tests, at the end of the file.
+let ownFrom = 0;
+beforeEach(() => {
+  ownFrom = stores.length;
+});
+afterEach(async () => {
+  for (const s of stores.splice(ownFrom)) await tmp.closeWarned("a control database", s);
+}, T);
 afterAll(async () => {
   for (const s of stores) await tmp.closeWarned("a control database", s);
 }, T);
@@ -464,6 +485,8 @@ describe("runServer: what answers which request", () => {
           clientId: "saveslot-cli",
           resource,
           createdAt: NOW,
+          // A CLI sign-in's source: the web login it was approved under.
+          login: "lg-for-this-test",
         });
         return c.store.write((tx) =>
           writeUserSession(tx, user, { grant: id, expiresAt: "2099-01-01T00:00:00.000Z" }),
@@ -587,7 +610,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -596,14 +619,108 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { from: "1", to: "2" }],
-        ["control_upgrade_step", { step: "1->2" }],
-        ["control_upgraded", { from: "1", to: "2" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "4" }],
+        ["control_upgrade_step", { tables: "control", step: "1->2" }],
+        ["control_upgrade_step", { tables: "control", step: "2->3" }],
+        ["control_upgrade_step", { tables: "control", step: "3->4" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "4" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
       );
-      expect(f.rows[0]?.value).toBe("2");
+      expect(f.rows[0]?.value).toBe("4");
+    },
+    T,
+  );
+
+  it(
+    "another group of an older format is upgraded at start too, its steps logged with the group and what they counted (02-architecture §8)",
+    async () => {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: tenants().backend,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing: {
+          tableFormats: {
+            oauth: {
+              current: OAUTH_FORMAT + 1,
+              steps: [{ from: OAUTH_FORMAT, run: async () => ({ grants_voided: 2 }) }],
+            },
+          },
+        },
+      });
+      await s.close();
+      const step = `${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`;
+      expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
+        [
+          "control_upgrading",
+          { tables: "oauth", from: String(OAUTH_FORMAT), to: String(OAUTH_FORMAT + 1) },
+        ],
+        ["control_upgrade_step", { tables: "oauth", step, grants_voided: "2" }],
+        [
+          "control_upgraded",
+          { tables: "oauth", from: String(OAUTH_FORMAT), to: String(OAUTH_FORMAT + 1) },
+        ],
+      ]);
+      const f = await c.store.read((tx) =>
+        tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'oauth_format'"),
+      );
+      expect(f.rows[0]?.value).toBe(String(OAUTH_FORMAT + 1));
+    },
+    T,
+  );
+
+  it(
+    "a step of a group's upgrade that fails: the start refused, the group, the step and the SQLSTATE in the log, the group left as it was",
+    async () => {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const step = `${OAUTH_FORMAT}->${OAUTH_FORMAT + 1}`;
+      const e = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: tenants().backend,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing: {
+          tableFormats: {
+            oauth: {
+              current: OAUTH_FORMAT + 1,
+              steps: [{ from: OAUTH_FORMAT, run: "SELECT 1/0" }],
+            },
+          },
+        },
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ControlUpgradeFailed);
+      expect(e).toMatchObject({ tables: "oauth", step });
+      const failed = warned.filter(([event]) => event === "control_upgrade_failed");
+      expect(failed).toEqual([
+        [
+          "control_upgrade_failed",
+          {
+            tables: "oauth",
+            step,
+            sql_state: "22012",
+          },
+        ],
+      ]);
+      // Begun, not done: no step told, nothing upgraded.
+      expect(warned.map(([event]) => event).filter((x) => x.startsWith("control_upgrad"))).toEqual([
+        "control_upgrading",
+        "control_upgrade_failed",
+      ]);
+      const f = await c.store.read((tx) =>
+        tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'oauth_format'"),
+      );
+      expect(f.rows[0]?.value).toBe(String(OAUTH_FORMAT));
     },
     T,
   );
@@ -753,6 +870,102 @@ describe("runServer: a trusted proxy range", () => {
         expect(await failedLogin(s, "203.0.113.41", "kai")).toBe(401);
       } finally {
         await s.close();
+      }
+    },
+    T,
+  );
+});
+
+// The request ID and the request line (02-architecture §9 «服务日志»; 05-surfaces §14): taken from
+// X-Request-Id only from a trusted proxy and only in its shape, else made; echoed on every answer;
+// in the request line (record "request", v, at) and in the call record.
+describe("runServer: the request ID", () => {
+  async function serving(over: Partial<ServerConfig>) {
+    const c = await controlDb();
+    const t = tenants();
+    const cfg = config({ callRecords: true, ...over });
+    await CursorKeys.createFile(cfg.handleKeyFile);
+    const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+      control: c.cp as ServerControlPlane,
+      backend: t.backend,
+      name: "remy",
+      password: "correct horse battery",
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: NOW,
+    });
+    const token = await sessionFor(c.store, user);
+    const logged: Record<string, unknown>[] = [];
+    const lines: string[] = [];
+    const s = await runServer({
+      config: cfg,
+      version: "0.0.0-test",
+      openControl: async () => c.db,
+      backend: t.backend,
+      now: () => NOW,
+      log: (f) => logged.push({ ...f }),
+      callRecordSink: async (line) => {
+        lines.push(line);
+      },
+    });
+    const records = async (n: number) => {
+      for (let i = 0; i < 200 && lines.length < n; i++) await new Promise((r) => setTimeout(r, 5));
+      return lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    };
+    const get = (path: string, id?: string) =>
+      send(s, {
+        path,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(id !== undefined ? { "x-request-id": id } : {}),
+        },
+      });
+    return { s, logged, records, get };
+  }
+  const MADE = /^req_[0-9a-f]{32}$/;
+
+  it(
+    "from a trusted proxy, one of its shape is taken, echoed, and in the request line and the call record",
+    async () => {
+      // The loopback connection is a trusted proxy here.
+      const x = await serving({ trustedProxies: ["127.0.0.0/8"] });
+      try {
+        expect((await x.get("/health", "lb-7.a:b_c")).headers["x-request-id"]).toBe("lb-7.a:b_c");
+        const r = await x.get("/v1/slots", "edge:42");
+        expect(r.status).toBe(200);
+        expect(r.headers["x-request-id"]).toBe("edge:42");
+        const line = x.logged.find((l) => l["route"] !== undefined && l["request"] === "edge:42");
+        expect(line).toMatchObject({ record: "request", v: 1, request: "edge:42", status: 200 });
+        expect(String(line?.["at"])).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
+        const [call] = await x.records(1);
+        expect(call).toMatchObject({ record: "call", request: "edge:42" });
+        // Not of its shape: one is made in its place.
+        for (const bad of ["has space", "a".repeat(129), "", "semi;colon"]) {
+          expect(String((await x.get("/v1/slots", bad)).headers["x-request-id"])).toMatch(MADE);
+        }
+        expect((await x.get("/v1/slots", "a".repeat(128))).headers["x-request-id"]).toBe(
+          "a".repeat(128),
+        );
+      } finally {
+        await x.s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "from anyone else, one is made: each request its own, on every answer",
+    async () => {
+      const x = await serving({ trustedProxies: [] });
+      try {
+        const a = await x.get("/v1/slots", "chosen-by-the-client");
+        const b = await x.get("/ready", "chosen-by-the-client");
+        const ids = [a.headers["x-request-id"], b.headers["x-request-id"]].map(String);
+        for (const id of ids) expect(id).toMatch(MADE);
+        expect(ids[0]).not.toBe(ids[1]);
+        expect(x.logged.some((l) => l["request"] === "chosen-by-the-client")).toBe(false);
+      } finally {
+        await x.s.close();
       }
     },
     T,
@@ -1242,6 +1455,88 @@ describe("runServer: remote MCP, end to end", () => {
     },
     T,
   );
+
+  it(
+    "a host that asks for no scope: all four ticked, and the connection it gets can make slots",
+    async () => {
+      // As ChatGPT starts its authorization: no `scope` parameter (05 §15 «授权页的默认值»).
+      const asm = (await (
+        await fetch(`${base}/.well-known/oauth-authorization-server`)
+      ).json()) as { authorization_endpoint: string; token_endpoint: string };
+      const q = new URLSearchParams({
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT,
+        response_type: "code",
+        code_challenge: CHALLENGE,
+        code_challenge_method: "S256",
+        resource: `${PUBLIC}/mcp`,
+        state: "st-none",
+      }).toString();
+      const pageUrl = `${local(asm.authorization_endpoint)}?${q}`;
+      const out = await fetch(pageUrl, { redirect: "manual" });
+      const loginAt = new URL(out.headers.get("location") as string, base);
+      const form = await fetch(`${base}${loginAt.pathname}${loginAt.search}`);
+      const formToken = /name="form_token" value="([^"]+)"/.exec(await form.text())?.[1] as string;
+      const formCookie = (form.headers.get("set-cookie") ?? "").split(";")[0] as string;
+      const login = await fetch(`${base}/account/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { ...FORM, cookie: formCookie },
+        body: new URLSearchParams({
+          form_token: formToken,
+          return_to: loginAt.searchParams.get("return_to") as string,
+          name: "robin",
+          password: "correct horse battery",
+        }).toString(),
+      });
+      expect(login.status).toBe(303);
+      const cookie = login.headers
+        .getSetCookie()
+        .find((x) => x.startsWith("saveslot_login="))
+        ?.split(";")[0] as string;
+
+      // The page ticks all four; the answer gives what it ticked, as a user who changes nothing.
+      const page = await (await fetch(pageUrl, { headers: { cookie } })).text();
+      const ticked = [...page.matchAll(/name="scope" value="([^"]+)" checked/g)].map((m) => m[1]);
+      expect(ticked).toEqual(["saveslot.write", "saveslot.schema", "saveslot.delete"]);
+      const consentToken = /name="form_token" value="([^"]+)"/.exec(page)?.[1] as string;
+      const answer = await fetch(pageUrl, {
+        method: "POST",
+        redirect: "manual",
+        headers: { ...FORM, cookie },
+        body: new URLSearchParams([
+          ["form_token", consentToken],
+          ["decision", "allow"],
+          ["name", "Phone · Example Host"],
+          ["scope", "saveslot.read"],
+          ...ticked.map((x): [string, string] => ["scope", x as string]),
+        ]).toString(),
+      });
+      const back = await wayBack(answer);
+      expect(back.searchParams.get("state")).toBe("st-none");
+      const t = await fetch(local(asm.token_endpoint), {
+        method: "POST",
+        headers: FORM,
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: back.searchParams.get("code") as string,
+          code_verifier: VERIFIER,
+          client_id: CLIENT_ID,
+          redirect_uri: REDIRECT,
+          resource: `${PUBLIC}/mcp`,
+        }).toString(),
+      });
+      expect(t.status).toBe(200);
+      const body = (await t.json()) as { access_token: string; scope: string };
+      expect(body.scope).toBe("saveslot.read saveslot.write saveslot.schema saveslot.delete");
+      await result(await initialize(body.access_token));
+      const tools = (await result(await rpc(body.access_token, "tools/list", {})))["tools"] as {
+        name: string;
+      }[];
+      expect(tools.map((x) => x.name)).toContain("saveslot_schema_draft");
+    },
+    T,
+  );
 });
 
 // A connection instance an OAuth host was authorized for, revoked by its user through /v1
@@ -1445,17 +1740,58 @@ describe("runServer: the identity provider", () => {
       const cfg = config({ identity: externalSettings() });
       await CursorKeys.createFile(cfg.handleKeyFile);
       const before = await tableNames(c.store);
+      const warned: [string, Readonly<Record<string, string>>][] = [];
       const s = await runServer({
         config: cfg,
         version: "0.0.0-test",
         openControl: async () => c.db,
         backend: tenants().backend,
         now: () => NOW,
+        warn: (event, fields) => warned.push([event, fields]),
       });
       try {
         expect((await send(s, { path: LOGIN_PAGE })).status).toBe(404);
         expect((await send(s, { path: "/oauth/identity/callback" })).status).not.toBe(404);
         expect(await tableNames(c.store)).toEqual(before);
+        // The platform's sign-out: a POSTed form, answered with a status and JSON or nothing.
+        const logout = (body: string) =>
+          send(s, {
+            method: "POST",
+            path: "/oauth/identity/logout",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body,
+          });
+        expect((await send(s, { path: "/oauth/identity/logout" })).status).toBe(405);
+        const bad = await logout("logout_token=not-a-token");
+        expect([bad.status, JSON.parse(bad.body)]).toEqual([400, { error: "invalid_request" }]);
+        const token = signAssertion(LOGOUT_HEADER, {
+          ...goodLogoutClaims(Date.parse(NOW), { sub: "acct_unknown_here" }),
+          iss: "https://platform.example",
+          aud: PUBLIC,
+        });
+        const twice = await logout(`logout_token=${token}&logout_token=${token}`);
+        expect(twice.status).toBe(400);
+        // A body past the form limit is a malformed sign-out: 400, as the platform reads only 400,
+        // 200 and 503; another identity path answers it 413.
+        const huge = `logout_token=${token}&pad=${"a".repeat(16 * 1024)}`;
+        const tooLarge = await logout(huge);
+        expect([tooLarge.status, JSON.parse(tooLarge.body)]).toEqual([
+          400,
+          { error: "invalid_request" },
+        ]);
+        const callback = await send(s, {
+          method: "POST",
+          path: "/oauth/identity/callback",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: huge,
+        });
+        expect(callback.status).toBe(413);
+        const ok = await logout(`logout_token=${token}`);
+        expect([ok.status, ok.body, ok.headers["cache-control"]]).toEqual([200, "", "no-store"]);
+        expect(warned).toContainEqual([
+          "external_logout_unknown_account",
+          { issuer: "https://platform.example" },
+        ]);
       } finally {
         await s.close();
       }
@@ -1579,7 +1915,7 @@ describe("runServer: what it refuses to start on", () => {
   );
 
   it(
-    "no authorization server tables: refused, naming them; none made (that is server init's)",
+    "no remote authorization tables: refused, naming them; none made (that is server init's)",
     async () => {
       const c = await controlDb({ oauth: false });
       const cfg = config();
@@ -2254,20 +2590,45 @@ describe("runServer: closing in three steps", () => {
     });
     const token = await sessionFor(c.store, user);
     const warned: string[] = [];
+    const events: [string, Readonly<Record<string, string>>][] = [];
     const s = await runServer({
       config: cfg,
       version: "0.0.0-test",
       openControl: async () => c.db,
       backend: t.backend,
       now: () => NOW,
-      warn: (event) => warned.push(event),
+      warn: (event, fields) => {
+        warned.push(event);
+        events.push([event, fields]);
+      },
       testing,
     });
-    return { s, token, warned, c, t };
+    return { s, token, warned, events, c, t };
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const state = async (s: RunningServer) =>
     (JSON.parse((await send(s, { path: "/health" })).body) as { state: string }).state;
+
+  it(
+    "each step done is told (02-architecture §9 «服务日志»): drain, in_flight, close, how long each took and the requests still open",
+    async () => {
+      const { s, events } = await serverWithUser({
+        drainMs: 50,
+        timeoutMs: 1_000,
+        tenantsCloseMs: 1_000,
+      });
+      await s.close();
+      const steps = events.filter(([e]) => e === "shutdown_step").map(([, f]) => f);
+      expect(steps.map((f) => f["step"])).toEqual(["drain", "in_flight", "close"]);
+      for (const f of steps) {
+        expect(Object.keys(f).sort()).toEqual(["left", "ms", "step"]);
+        expect(f["ms"]).toMatch(/^\d+$/);
+        expect(f["left"]).toBe("0");
+      }
+      expect(Number(steps[0]?.["ms"])).toBeGreaterThanOrEqual(45);
+    },
+    T,
+  );
 
   it(
     "during the drain: /ready 503 and /health stopping, while /v1 and MCP are served as before; then new connections are refused",
@@ -2710,7 +3071,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server lock, shared
       try {
         const lock = sql.findIndex((q) => q.includes("pg_try_advisory_lock"));
         expect(lock).toBeGreaterThanOrEqual(0);
-        expect(sql.slice(lock + 1, lock + 1 + HOLD_KEEPALIVE.length)).toEqual([...HOLD_KEEPALIVE]);
+        // After the lock: the server generation raised (had alone), then the keepalive settings.
+        const keepalive = sql.slice(lock + 1).filter((q) => q.startsWith("SET tcp_keepalives"));
+        expect(keepalive).toEqual([...HOLD_KEEPALIVE]);
       } finally {
         await s.close();
       }
@@ -2800,7 +3163,11 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
     const processOn = (
       c: Awaited<ReturnType<typeof controlDb>>,
       cfg: ServerConfig,
-      o: { warn?: (event: string) => void; sharedWaitMs?: number } = {},
+      o: {
+        warn?: (event: string) => void;
+        sharedWaitMs?: number;
+        tableFormats?: TableFormatOverrides;
+      } = {},
     ) =>
       runServer({
         config: cfg,
@@ -2808,7 +3175,10 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         openControl: () => secondConnection(c.dir),
         backend: tenants().backend,
         ...(o.warn !== undefined ? { warn: (event: string) => o.warn?.(event) } : {}),
-        ...(o.sharedWaitMs !== undefined ? { testing: { sharedWaitMs: o.sharedWaitMs } } : {}),
+        testing: {
+          ...(o.sharedWaitMs !== undefined ? { sharedWaitMs: o.sharedWaitMs } : {}),
+          ...(o.tableFormats !== undefined ? { tableFormats: o.tableFormats } : {}),
+        },
       });
     const restoreOn = async (c: Awaited<ReturnType<typeof controlDb>>, cfg: ServerConfig) =>
       serverRestore(
@@ -2896,6 +3266,10 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) =>
+          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
+        );
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -2998,6 +3372,39 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       T,
     );
 
+    it(
+      "a second server finding another group of an older format does not upgrade it: it does not start, the group named",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        const a = await processOn(c, cfg);
+        const ran: string[] = [];
+        try {
+          const e = await processOn(c, cfg, {
+            tableFormats: {
+              accounts: {
+                current: ACCOUNTS_FORMAT + 1,
+                steps: [{ from: ACCOUNTS_FORMAT, run: async () => void ran.push("step") }],
+              },
+            },
+          }).catch((x: unknown) => x);
+          expect(e).toBeInstanceOf(ControlUpgradeNeedsAlone);
+          expect(e).toMatchObject({ tables: "accounts" });
+          expect(ran).toEqual([]);
+          const f = await c.store.read((tx) =>
+            tx.query<{ value: string }>(
+              "SELECT value FROM control_meta WHERE key = 'accounts_format'",
+            ),
+          );
+          expect(f.rows[0]?.value).toBe(String(ACCOUNTS_FORMAT));
+        } finally {
+          await a.close();
+        }
+      },
+      T,
+    );
+
     const readMeta = async (c: Awaited<ReturnType<typeof controlDb>>, key: string) =>
       (
         await c.store.read((tx) =>
@@ -3014,6 +3421,10 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) =>
+          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
+        );
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -3997,81 +4408,527 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
 
 // What `server start` stands on: the lock is its control database connection's. PostgreSQL only,
 // which can end a connection from outside.
-describe.skipIf(TEST_BACKEND !== "postgres")(
-  "runServer: the control database's connection lost",
-  () => {
-    const pg = testPostgres(cellFromEnv());
+describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation", () => {
+  const pg = testPostgres(cellFromEnv());
 
-    it(
-      "it fails at once: health failed, nothing else served, `failed` resolves; the lock is free",
-      async () => {
-        const name = pg.name();
-        const db = await openControlDatabase(pg.cell, name, { create: true });
-        const cp = await initControlPlane(db);
-        void cp;
-        await initOAuthTables(db);
-        await initLocalAccounts(db);
-        const cfg = config();
-        await CursorKeys.createFile(cfg.handleKeyFile);
-        const warned: string[] = [];
-        const s = await runServer({
+  it(
+    "the server generation: raised by a process that starts alone, left by one that starts beside it",
+    async () => {
+      const name = pg.name();
+      const db = await openControlDatabase(pg.cell, name, { create: true });
+      await initControlPlane(db);
+      await initOAuthTables(db);
+      await initLocalAccounts(db);
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const before = await serverGeneration(db);
+      const first = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => db,
+        backend: tenants().backend,
+      });
+      try {
+        const other = await openControlDatabase(pg.cell, name);
+        expect(await serverGeneration(other)).toBe(before + 1n);
+        const beside = await runServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => other,
+          backend: tenants().backend,
+        });
+        try {
+          expect(await serverGeneration(db)).toBe(before + 1n);
+        } finally {
+          await beside.close();
+        }
+      } finally {
+        await first.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "raised before anything is upgraded: a start alone that upgrades the tables, then fails, has raised it",
+    async () => {
+      const name = pg.name();
+      const db = await openControlDatabase(pg.cell, name, { create: true });
+      await initControlPlane(db);
+      await initOAuthTables(db);
+      await initLocalAccounts(db);
+      // Back to format 3, which has no generation yet: the start upgrades it to 4.
+      await db.write(async (tx) => {
+        await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
+        await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
+      });
+      // No handle key file: the start fails after the upgrade.
+      const cfg = config();
+      await expect(
+        runServer({
           config: cfg,
           version: "0.0.0-test",
           openControl: async () => db,
           backend: tenants().backend,
-          warn: (event) => warned.push(event),
+        }),
+      ).rejects.toThrow();
+      const after = await openControlDatabase(pg.cell, name);
+      try {
+        const format = await after.read((tx) =>
+          tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
+        );
+        expect({
+          format: format.rows[0]?.value,
+          generation: await serverGeneration(after),
+        }).toEqual({
+          format: "4",
+          generation: 1n,
         });
-        const other = await openControlDatabase(pg.cell, name);
-        const tryLock = () =>
-          other.write(async (tx) => {
-            const r = await tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
-              SERVER_LOCK.toString(),
-            ]);
-            return r.rows[0]?.got === true;
+      } finally {
+        await after.close();
+      }
+    },
+    T,
+  );
+});
+
+// A break of the control database's connection (02-architecture §7 «控制面库断开»): the server cuts
+// its tenants and takes nothing new while it opens the database again, takes the lock shared again,
+// checks the server generation, and serves on; or gives up and stops (exit 7 by its host). The
+// connection is cut from another session (`pg_terminate_backend` on the one holding the lock);
+// opening it again is held back by the case until it lets it through. PostgreSQL only: PGlite has
+// one connection to a database.
+describe.skipIf(TEST_BACKEND !== "postgres")(
+  "runServer: the control database's connection breaks",
+  () => {
+    const LOCK_HI = (BigInt.asUintN(64, SERVER_LOCK) >> 32n).toString();
+    const LOCK_LO = (BigInt.asUintN(64, SERVER_LOCK) & 0xffff_ffffn).toString();
+
+    /**
+     * A server over real connections to the control database, its reopening gated by `mode`: let
+     * through, refused, or left unanswered. The tenants' stores record being severed.
+     */
+    async function broken(reconnectMs = 30_000) {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const gate = { mode: "pass" as "pass" | "fail" | "hang" | "hang_keepalive", opened: 0 };
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const t = tenants();
+      const severed: string[] = [];
+      // The next store opened holds its `nth` read until `release` (`holdOpen`): an opening caught
+      // between the backend's open and the pool's lending it.
+      let hold:
+        | { readonly nth: number; readonly reached: () => void; readonly release: Promise<void> }
+        | undefined;
+      const holdOpen = (nth: number) => {
+        let reached!: () => void;
+        let release!: () => void;
+        const at = new Promise<void>((r) => {
+          reached = r;
+        });
+        hold = { nth, reached, release: new Promise<void>((r) => (release = r)) };
+        return { at, release };
+      };
+      const backend: TenantPoolOptions["backend"] = {
+        open: async (ref, opts) => {
+          const held = hold;
+          hold = undefined;
+          const store = await t.backend.open(ref, opts);
+          let reads = 0;
+          return new Proxy(store, {
+            get(target, k) {
+              if (k === "read" && held !== undefined) {
+                return async <R>(fn: Parameters<typeof target.read<R>>[0]) => {
+                  if (++reads === held.nth) {
+                    held.reached();
+                    await held.release;
+                  }
+                  return target.read(fn);
+                };
+              }
+              if (k === "sever") {
+                return () => {
+                  severed.push(ref.kind === "postgres" ? ref.database : "");
+                  target.sever?.();
+                };
+              }
+              const v = Reflect.get(target, k);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
           });
+        },
+      };
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: c.cp as ServerControlPlane,
+        backend,
+        name: "drew",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const token = await sessionFor(c.store, user);
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => {
+          gate.opened++;
+          if (gate.opened > 1 && gate.mode === "fail") throw new Error("not reachable now");
+          if (gate.opened > 1 && gate.mode === "hang") return new Promise<never>(() => {});
+          const conn = await secondConnection(c.dir);
+          if (gate.opened === 1 || gate.mode !== "hang_keepalive") return conn;
+          // Opened, the lock and the generation read; its keepalive settings never answered.
+          return new Proxy(conn, {
+            get(target, k) {
+              if (k === "write") {
+                return <R>(fn: Parameters<typeof target.write<R>>[0]) =>
+                  target.write((tx) =>
+                    fn(
+                      new Proxy(tx, {
+                        get(t, q) {
+                          if (q === "query") {
+                            return (sql: string, ...rest: unknown[]) =>
+                              sql.startsWith("SET tcp_keepalives")
+                                ? new Promise<never>(() => {})
+                                : (t.query as (...a: unknown[]) => unknown)(sql, ...rest);
+                          }
+                          const v = Reflect.get(t, q);
+                          return typeof v === "function" ? v.bind(t) : v;
+                        },
+                      }),
+                    ),
+                  );
+              }
+              const v = Reflect.get(target, k);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
+          });
+        },
+        backend,
+        now: () => NOW,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing: { reconnectMs },
+      });
+      const other = await secondConnection(c.dir);
+      /** Cuts the server's control connection: the session holding the server lock. */
+      const cut = async () => {
+        const r = await other.write((tx) =>
+          tx.query<{ ok: boolean }>(
+            `SELECT pg_terminate_backend(pid) AS ok FROM pg_locks
+               WHERE locktype = 'advisory' AND granted AND classid = $1::oid AND objid = $2::oid
+                 AND objsubid = 1
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+            [LOCK_HI, LOCK_LO],
+          ),
+        );
+        expect(r.rows.map((x) => x.ok)).toEqual([true]);
+      };
+      const until = async (what: () => Promise<boolean>) => {
+        for (let i = 0; i < 1000; i++) {
+          if (await what()) return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error("never so");
+      };
+      const health = async () => JSON.parse((await send(s, { path: "/health" })).body);
+      const slots = () =>
+        send(s, { path: "/v1/slots", headers: { authorization: `Bearer ${token}` } });
+      const close = async () => {
+        await s.close();
+        await other.close();
+      };
+      return {
+        c,
+        s,
+        gate,
+        warned,
+        other,
+        cut,
+        until,
+        health,
+        slots,
+        severed,
+        close,
+        token,
+        holdOpen,
+      };
+    }
+
+    it(
+      "cut and opened again: its tenants cut, meanwhile starting, /ready 503, /v1 unavailable (starting); then ready, serving on",
+      async () => {
+        const b = await broken();
         try {
-          expect(await tryLock()).toBe(false);
-          let failed = false;
-          void s.failed.then(() => {
-            failed = true;
+          // A tenant opened by a request: open when the connection is cut.
+          expect((await b.slots()).status).toBe(200);
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          expect(b.severed).toHaveLength(1);
+          expect(await b.health()).toMatchObject({
+            state: "starting",
+            reason: "control_database_lost",
           });
-          await pg.admin(
-            `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-             WHERE datname = $1 AND pid <> pg_backend_pid()
-               AND pid IN (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted)`,
-            [name],
+          expect((await send(b.s, { path: "/ready" })).status).toBe(503);
+          const refused = await b.slots();
+          expect(refused.status).toBe(503);
+          expect(JSON.parse(refused.body)).toMatchObject({
+            error: { code: "unavailable", reason: "starting", retry_after: 1 },
+          });
+          expect((await send(b.s, { path: LOGIN_PAGE })).status).toBe(503);
+          b.gate.mode = "pass";
+          await b.until(async () => (await send(b.s, { path: "/ready" })).status === 200);
+          expect(await b.health()).not.toHaveProperty("reason");
+          // Served on a new connection, the tenant opened again: the credential looked up again.
+          expect((await b.slots()).status).toBe(200);
+          const events = b.warned.map(([e]) => e);
+          expect(events).toEqual(
+            expect.arrayContaining(["control_database_lost", "control_database_reconnected"]),
           );
-          await s.failed;
-          expect(failed).toBe(true);
-          expect(warned).toContain("control_database_lost");
-          const health = await send(s, { path: "/health" });
-          expect(JSON.parse(health.body)).toMatchObject({
+          expect(events).not.toContain("control_database_given_up");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a tenant being opened at the break is cut too: its use fails retryable, nothing written without the lock",
+      async () => {
+        const b = await broken();
+        try {
+          // The request's tenant is opened for the first time: held after the backend opened it,
+          // at the opening's third read (past the log's tail, before the pool lends it).
+          const held = b.holdOpen(3);
+          const w = send(b.s, {
+            method: "POST",
+            path: "/v1/drafts",
+            headers: { authorization: `Bearer ${b.token}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              document: {
+                slot: "ledger",
+                base_version: null,
+                timezone: "Asia/Shanghai",
+                tables: [
+                  {
+                    name: "expenses",
+                    kind: "base",
+                    description: "one row per expense",
+                    time: { type: "none" },
+                    fields: [{ name: "note", type: "text", description: "what for" }],
+                  },
+                ],
+              },
+            }),
+          });
+          await held.at;
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          // Another session has the lock alone meanwhile, as a restore would.
+          const alone = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(alone.rows[0]?.got).toBe(true);
+          held.release();
+          const r = await w;
+          await b.other.write((tx) =>
+            tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
+          );
+          expect({ status: r.status, error: JSON.parse(r.body).error?.code }).toEqual({
+            status: 503,
+            error: "unavailable",
+          });
+          expect(b.severed).toHaveLength(1);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "the lock taken alone by another meanwhile: gives up (lock_taken), the server stops",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          const got = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(got.rows[0]?.got).toBe(true);
+          b.gate.mode = "pass";
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "lock_taken" }]);
+          expect((await b.health()).state).toBe("failed");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "another process holding the lock shared meanwhile: it takes it shared too, and serves on",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          await b.other.write((tx) =>
+            tx.query("SELECT pg_advisory_lock_shared($1)", [SERVER_LOCK.toString()]),
+          );
+          b.gate.mode = "pass";
+          await b.until(async () => (await send(b.s, { path: "/ready" })).status === 200);
+          expect(b.warned.map(([e]) => e)).not.toContain("control_database_given_up");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "the server generation raised meanwhile (the lock had alone and let go, as a restore does): gives up (generation)",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          await b.other.write(async (tx) => {
+            await tx.query("SELECT pg_advisory_lock($1)", [SERVER_LOCK.toString()]);
+            await tx.query(
+              "UPDATE control_meta SET value = ((value)::bigint + 1)::text WHERE key = 'server_generation'",
+            );
+            await tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]);
+          });
+          b.gate.mode = "pass";
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "generation" }]);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "not reachable for the whole window: gives up (unreachable) and stops as before; the lock is free",
+      async () => {
+        const b = await broken(1_500);
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+          expect(await b.health()).toMatchObject({
             state: "failed",
             reason: "control_database_lost",
           });
-          expect((await send(s, { path: "/ready" })).status).toBe(503);
+          expect((await send(b.s, { path: "/ready" })).status).toBe(503);
           // On /v1/ the contract's error: the server is stopping (05-surfaces §13, §14).
-          const v1 = await send(s, { path: "/v1/slots" });
+          const v1 = await send(b.s, { path: "/v1/slots" });
           expect(v1.status).toBe(503);
-          expect(v1.headers["retry-after"]).toBe("1");
-          expect(JSON.parse(v1.body).error).toEqual({
+          expect(JSON.parse(v1.body).error).toMatchObject({
             code: "unavailable",
             reason: "stopping",
             retry_after: 1,
-            message: "the server is stopping",
           });
-          expect((await send(s, { path: LOGIN_PAGE })).status).toBe(503);
-          expect((await send(s, { path: "/.well-known/oauth-authorization-server" })).status).toBe(
-            503,
+          const got = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
           );
-          // The lock went with the connection: another server may take it now.
-          expect(await tryLock()).toBe(true);
-          await other.write((tx) =>
+          expect(got.rows[0]?.got).toBe(true);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a try that hangs, opening or reading the generation, is bounded by the window: gives up (unreachable)",
+      async () => {
+        // Opening never answers.
+        const a = await broken(1_500);
+        try {
+          a.gate.mode = "hang";
+          const at = performance.now();
+          await a.cut();
+          await a.s.failed;
+          expect(performance.now() - at).toBeLessThan(10_000);
+          expect(a.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+        } finally {
+          await a.close();
+        }
+        // Opened, the generation's row held by another session's lock: its read waits.
+        const b = await broken(1_500);
+        const holder = await secondConnection(b.c.dir);
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let locked!: () => void;
+        const isLocked = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+        const holding = holder.write(async (tx) => {
+          await tx.query("LOCK TABLE control_meta IN ACCESS EXCLUSIVE MODE");
+          locked();
+          await held;
+        });
+        try {
+          await isLocked;
+          const at = performance.now();
+          await b.cut();
+          await b.s.failed;
+          expect(performance.now() - at).toBeLessThan(10_000);
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+          // The try given up does not keep its shared hold while its read still hangs: a restore
+          // gets the lock alone within moments, the read's table still locked (its statement ends
+          // on the server at the window's end, then its connection closes).
+          let alone = false;
+          for (let i = 0; i < 100 && !alone; i++) {
+            const r = await b.other.write((tx) =>
+              tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+                SERVER_LOCK.toString(),
+              ]),
+            );
+            alone = r.rows[0]?.got === true;
+            if (!alone) await new Promise((f) => setTimeout(f, 50));
+          }
+          expect(alone).toBe(true);
+          await b.other.write((tx) =>
             tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
           );
         } finally {
-          await s.close();
-          await other.close();
+          release();
+          await holding;
+          await holder.close();
+          await b.close();
+        }
+        // Opened, the lock and the generation read, then its keepalive settings never answered.
+        const k = await broken(1_500);
+        try {
+          k.gate.mode = "hang_keepalive";
+          const at = performance.now();
+          await k.cut();
+          await k.s.failed;
+          expect(performance.now() - at).toBeLessThan(10_000);
+          expect(k.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+        } finally {
+          await k.close();
         }
       },
       T,
@@ -4080,18 +4937,21 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
 );
 
 // A tenant's storage of a newer format than this version knows (02-architecture §7): another version
-// upgraded it. The call is answered unavailable (stopping), to retry elsewhere, and logged; the
-// process stays ready, for its other tenants. The store's refusal stood in for by a wrapped store.
+// upgraded it. The call is answered unavailable (outdated), its connection closed, to retry
+// elsewhere, and logged; the process stays ready, for its other tenants. The store's refusal stood in
+// for by a wrapped store.
 describe("runServer: a storage newer than this version", () => {
   it(
-    "the call is unavailable (stopping, retry_after 1) and logged; /ready stays 200",
+    "the call is unavailable (outdated, retry_after 1), its connection closed, on /v1 and /mcp, and logged; /ready stays 200",
     async () => {
       const c = await controlDb();
       const t = tenants();
       let newer = false;
+      // Store transactions let through before the refusals start (a request's authentication).
+      let passFirst = 0;
       type Store = Awaited<ReturnType<TenantPoolOptions["backend"]["open"]>>;
       const refuse = <T>(go: () => Promise<T>): Promise<T> =>
-        newer
+        newer && passFirst-- <= 0
           ? Promise.reject(
               Object.assign(new Error("storage format 6 is newer than this version's"), {
                 code: "format_too_new",
@@ -4133,16 +4993,50 @@ describe("runServer: a storage newer than this version", () => {
         warn: (event) => warned.push(event),
       });
       const auth = { authorization: `Bearer ${token}` };
+      const mcp = () =>
+        send(s, {
+          method: "POST",
+          path: "/mcp",
+          headers: {
+            ...auth,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2025-11-25",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "saveslot_catalog", arguments: {} },
+          }),
+        });
       try {
-        expect((await send(s, { path: "/v1/slots", headers: auth })).status).toBe(200);
+        const served = await send(s, { path: "/v1/slots", headers: auth });
+        expect(served.status).toBe(200);
+        expect(served.headers["connection"]).not.toBe("close");
         expect((await send(s, { path: "/ready" })).status).toBe(200);
         newer = true;
         const refused = await send(s, { path: "/v1/slots", headers: auth });
         expect(refused.status).toBe(503);
         expect(JSON.parse(refused.body)).toMatchObject({
-          error: { code: "unavailable", reason: "stopping", retry_after: 1 },
+          error: { code: "unavailable", reason: "outdated", retry_after: 1 },
         });
+        // Closed, so that a retry opens a new connection, which may reach a newer process
+        // (05-surfaces §14).
+        expect(refused.headers["connection"]).toBe("close");
         expect(warned).toContain("tenant_format_too_new");
+        // On /mcp: refused at authentication, as /v1 is; or, authenticated, in the tool call, whose
+        // result says so, and the request's answer closes the connection too.
+        const atAuth = await mcp();
+        expect(atAuth.status).toBe(503);
+        expect(JSON.parse(atAuth.body)).toMatchObject({ error: { reason: "outdated" } });
+        expect(atAuth.headers["connection"]).toBe("close");
+        passFirst = 1;
+        const called = await mcp();
+        expect(called.status).toBe(200);
+        expect(called.body).toContain('"isError":true');
+        expect(called.body).toContain("older than the data's storage format");
+        expect(called.headers["connection"]).toBe("close");
         const ready = await send(s, { path: "/ready" });
         expect(ready.status).toBe(200);
         expect(JSON.parse(ready.body)).not.toHaveProperty("reason");
@@ -4282,8 +5176,10 @@ describe("runServer: call records", () => {
           seq: (r[2] as { seq: number }).seq,
           restores: 0,
         });
-        // The request lines are as they were: no `record` field there.
-        expect(x.logged.some((l) => "record" in l)).toBe(false);
+        // The request lines are told from the call records by `record` (02-architecture §9
+        // «服务日志»): each is "request".
+        expect(x.logged.length).toBeGreaterThan(0);
+        expect(x.logged.every((l) => l["record"] === "request")).toBe(true);
         expect(JSON.stringify(r)).not.toContain(MARK);
       } finally {
         await x.s.close();
@@ -4738,4 +5634,149 @@ describe("runServer: the cell's server told apart", () => {
     expect(refused).toBeInstanceOf(CellIdentityRefused);
     expect(refused).toMatchObject({ sqlState: "XX000" });
   });
+});
+
+// Two processes on one tenant, one removing a slot while the other reads it (02-architecture §7
+// «读到别的进程刚删掉的表», «删表有等待上限»): the reading process's store holds its read
+// transaction at a statement on the slot's physical table, before it runs or after. PostgreSQL only:
+// PGlite has one connection to a database.
+describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by another process", () => {
+  /** Two servers on one control database; the first's reads held at the slot's table as `gate` says. */
+  async function twoProcesses() {
+    const c = await controlDb();
+    const cfg = config();
+    await CursorKeys.createFile(cfg.handleKeyFile);
+    const t = tenants();
+    const gate = {
+      at: undefined as "before" | "after" | undefined,
+      reached: () => {},
+      release: () => {},
+    };
+    type Store = Awaited<ReturnType<TenantPoolOptions["backend"]["open"]>>;
+    type Tx = Parameters<Parameters<Store["read"]>[0]>[0];
+    const holding: TenantPoolOptions["backend"] = {
+      open: async (ref, opts) => {
+        const store = await t.backend.open(ref, opts);
+        const held = (tx: Tx): Tx => ({
+          ...tx,
+          query: (async (sql: string, params?: readonly unknown[]) => {
+            const onTable = gate.at !== undefined && /\bt_t\d+_v\d+\b/.test(sql);
+            const at = onTable ? gate.at : undefined;
+            if (at !== undefined) gate.at = undefined;
+            if (at === "before") {
+              gate.reached();
+              await new Promise<void>((resolve) => {
+                gate.release = resolve;
+              });
+            }
+            const r = await tx.query(sql, params as never);
+            if (at === "after") {
+              gate.reached();
+              await new Promise<void>((resolve) => {
+                gate.release = resolve;
+              });
+            }
+            return r;
+          }) as Tx["query"],
+        });
+        return new Proxy(store, {
+          get(target, k) {
+            if (k === "read")
+              return (fn: (tx: Tx) => Promise<unknown>) => target.read((tx) => fn(held(tx)));
+            const v = Reflect.get(target, k);
+            return typeof v === "function" ? v.bind(target) : v;
+          },
+        });
+      },
+    };
+    const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+      control: c.cp as ServerControlPlane,
+      backend: t.backend,
+      name: "sasha",
+      password: "correct horse battery",
+      cell: CELL,
+      cells: new Set([CELL]),
+      now: NOW,
+    });
+    const session = await sessionFor(c.store, user);
+    const start = (backend: TenantPoolOptions["backend"]) =>
+      runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: () => secondConnection(c.dir),
+        backend,
+        now: () => NOW,
+      });
+    const reader = await start(holding);
+    const remover = await start(t.backend);
+    const on = (s: RunningServer) => httpDriver(() => s.address);
+    const made = await on(remover)(session, "schema_draft", { document: LEDGER });
+    if (!("result" in made)) throw new Error(`no slot made: ${JSON.stringify(made)}`);
+    const slotId = made.result["slot_id"] as string;
+    /** The reader's next read held at the slot's table, `at` it; resolves once it is held there. */
+    const hold = (at: "before" | "after") =>
+      new Promise<void>((resolve) => {
+        gate.reached = resolve;
+        gate.at = at;
+      });
+    const close = async () => {
+      gate.release();
+      await reader.close();
+      await remover.close();
+    };
+    return { reader: on(reader), remover: on(remover), session, slotId, hold, gate, close };
+  }
+
+  it(
+    "a read whose snapshot still had the slot meets its table gone: done again, answered as the slot removed (unknown_table)",
+    async () => {
+      const p = await twoProcesses();
+      try {
+        const held = p.hold("before");
+        const reading = p.reader(p.session, "query", { table: "ledger.expenses" });
+        await held;
+        expect(await p.remover(p.session, "slots.remove", { slot_id: p.slotId })).toMatchObject({
+          result: expect.anything(),
+        });
+        p.gate.release();
+        // Answered as the slot removed: its table is a name that is not there (04-contract
+        // `unknown_table`), not an internal error.
+        const r = await reading;
+        expect(r).toMatchObject({ error: { code: "unknown_table" } });
+      } finally {
+        await p.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a removal waits at most 5 s for a read using the table: busy, nothing changed; once the read ends, removed",
+    async () => {
+      const p = await twoProcesses();
+      try {
+        const held = p.hold("after");
+        const reading = p.reader(p.session, "query", { table: "ledger.expenses" });
+        await held;
+        const at = performance.now();
+        const r = await p.remover(p.session, "slots.remove", { slot_id: p.slotId });
+        const waited = performance.now() - at;
+        expect(r).toMatchObject({
+          error: { code: "unavailable", reason: "busy", retry_after: 1 },
+        });
+        expect(waited).toBeGreaterThan(4_000);
+        expect(waited).toBeLessThan(15_000);
+        p.gate.release();
+        expect(await reading).toMatchObject({ result: expect.anything() });
+        // Nothing changed: the slot is there, and goes on a second try.
+        expect(JSON.stringify(await p.remover(p.session, "catalog", {}))).toContain(p.slotId);
+        expect(await p.remover(p.session, "slots.remove", { slot_id: p.slotId })).toMatchObject({
+          result: expect.anything(),
+        });
+      } finally {
+        await p.close();
+      }
+    },
+    T,
+  );
 });

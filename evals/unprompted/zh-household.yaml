@@ -1,0 +1,785 @@
+# Fictional user profile: household spending, sleep and workouts (Mandarin), with enough
+# records that totals, counts and the latest date have to be computed. All data is fictional.
+
+id: zh-household
+language: zh-CN
+split: dev
+timezone: Asia/Shanghai
+clock: "2026-11-28T20:00:00+08:00"
+
+slots:
+  - name: ledger
+    template: spending
+    timezone: Asia/Shanghai
+  - name: sleep
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: nights
+          kind: base
+          description: "每晚睡了多久，一晚一行"
+          aliases: ["睡眠", "睡觉", "作息"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "入睡那晚的日期"
+            - name: hours
+              type: quantity
+              unit: h
+              min: 0
+              required: true
+              description: "睡眠时长"
+  - name: training
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: sessions
+          kind: base
+          description: "每次运动一行：跑步、游泳、力量、瑜伽等"
+          aliases: ["运动", "锻炼", "健身"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "运动日期"
+            - name: kind
+              type: text
+              required: true
+              description: "运动类型，如跑步、游泳、力量、瑜伽"
+            - name: minutes
+              type: quantity
+              unit: min
+              min: 0
+              required: true
+              description: "运动时长"
+
+seed:
+  - table: ledger.expenses
+    evidence: "午饭花了 64 块"
+    set:
+      date: "2026-10-01"
+      category: "餐饮"
+      amount: { value: "64", unit: CNY }
+      note: "午饭"
+  - table: ledger.expenses
+    evidence: "外卖花了 58 块"
+    set:
+      date: "2026-10-01"
+      category: "餐饮"
+      amount: { value: "58", unit: CNY }
+      note: "外卖"
+  - table: ledger.expenses
+    evidence: "加油花了 39 块"
+    set:
+      date: "2026-10-02"
+      category: "交通"
+      amount: { value: "39", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "早餐花了 32 块"
+    set:
+      date: "2026-10-02"
+      category: "餐饮"
+      amount: { value: "32", unit: CNY }
+      note: "早餐"
+  - table: ledger.expenses
+    evidence: "早餐花了 48 块"
+    set:
+      date: "2026-10-04"
+      category: "餐饮"
+      amount: { value: "48", unit: CNY }
+      note: "早餐"
+  - table: ledger.expenses
+    evidence: "加油花了 49 块"
+    set:
+      date: "2026-10-04"
+      category: "交通"
+      amount: { value: "49", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "纸巾洗衣液花了 62 块"
+    set:
+      date: "2026-10-07"
+      category: "日用"
+      amount: { value: "62", unit: CNY }
+      note: "纸巾洗衣液"
+  - table: ledger.expenses
+    evidence: "午饭花了 68 块"
+    set:
+      date: "2026-10-08"
+      category: "餐饮"
+      amount: { value: "68", unit: CNY }
+      note: "午饭"
+  - table: ledger.expenses
+    evidence: "外卖花了 30 块"
+    set:
+      date: "2026-10-09"
+      category: "餐饮"
+      amount: { value: "30", unit: CNY }
+      note: "外卖"
+  - table: ledger.expenses
+    evidence: "外卖花了 42 块"
+    set:
+      date: "2026-10-11"
+      category: "餐饮"
+      amount: { value: "42", unit: CNY }
+      note: "外卖"
+  - table: ledger.expenses
+    evidence: "地铁花了 44 块"
+    set:
+      date: "2026-10-12"
+      category: "交通"
+      amount: { value: "44", unit: CNY }
+      note: "地铁"
+  - table: ledger.expenses
+    evidence: "门诊花了 154 块"
+    set:
+      date: "2026-10-13"
+      category: "医疗"
+      amount: { value: "154", unit: CNY }
+      note: "门诊"
+  - table: ledger.expenses
+    evidence: "地铁花了 55 块"
+    set:
+      date: "2026-10-14"
+      category: "交通"
+      amount: { value: "55", unit: CNY }
+      note: "地铁"
+  - table: ledger.expenses
+    evidence: "晚饭花了 30 块"
+    set:
+      date: "2026-10-14"
+      category: "餐饮"
+      amount: { value: "30", unit: CNY }
+      note: "晚饭"
+  - table: ledger.expenses
+    evidence: "午饭花了 65 块"
+    set:
+      date: "2026-10-19"
+      category: "餐饮"
+      amount: { value: "65", unit: CNY }
+      note: "午饭"
+  - table: ledger.expenses
+    evidence: "咖啡花了 36 块"
+    set:
+      date: "2026-10-20"
+      category: "餐饮"
+      amount: { value: "36", unit: CNY }
+      note: "咖啡"
+  - table: ledger.expenses
+    evidence: "加油花了 42 块"
+    set:
+      date: "2026-10-20"
+      category: "交通"
+      amount: { value: "42", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "地铁花了 56 块"
+    set:
+      date: "2026-10-21"
+      category: "交通"
+      amount: { value: "56", unit: CNY }
+      note: "地铁"
+  - table: ledger.expenses
+    evidence: "晚饭花了 52 块"
+    set:
+      date: "2026-10-23"
+      category: "餐饮"
+      amount: { value: "52", unit: CNY }
+      note: "晚饭"
+  - table: ledger.expenses
+    evidence: "加油花了 38 块"
+    set:
+      date: "2026-10-24"
+      category: "交通"
+      amount: { value: "38", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "地铁花了 34 块"
+    set:
+      date: "2026-10-25"
+      category: "交通"
+      amount: { value: "34", unit: CNY }
+      note: "地铁"
+  - table: ledger.expenses
+    evidence: "加油花了 24 块"
+    set:
+      date: "2026-10-25"
+      category: "交通"
+      amount: { value: "24", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "纸巾洗衣液花了 116 块"
+    set:
+      date: "2026-10-27"
+      category: "日用"
+      amount: { value: "116", unit: CNY }
+      note: "纸巾洗衣液"
+  - table: ledger.expenses
+    evidence: "午饭花了 65 块"
+    set:
+      date: "2026-10-27"
+      category: "餐饮"
+      amount: { value: "65", unit: CNY }
+      note: "午饭"
+  - table: ledger.expenses
+    evidence: "超市花了 32 块"
+    set:
+      date: "2026-10-28"
+      category: "日用"
+      amount: { value: "32", unit: CNY }
+      note: "超市"
+  - table: ledger.expenses
+    evidence: "加油花了 35 块"
+    set:
+      date: "2026-10-28"
+      category: "交通"
+      amount: { value: "35", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "晚饭花了 44 块"
+    set:
+      date: "2026-10-30"
+      category: "餐饮"
+      amount: { value: "44", unit: CNY }
+      note: "晚饭"
+  - table: ledger.expenses
+    evidence: "水果花了 120 块"
+    set:
+      date: "2026-10-31"
+      category: "日用"
+      amount: { value: "120", unit: CNY }
+      note: "水果"
+  - table: ledger.expenses
+    evidence: "药店花了 136 块"
+    set:
+      date: "2026-11-04"
+      category: "医疗"
+      amount: { value: "136", unit: CNY }
+      note: "药店"
+  - table: ledger.expenses
+    evidence: "打车花了 26 块"
+    set:
+      date: "2026-11-07"
+      category: "交通"
+      amount: { value: "26", unit: CNY }
+      note: "打车"
+  - table: ledger.expenses
+    evidence: "午饭花了 63 块"
+    set:
+      date: "2026-11-08"
+      category: "餐饮"
+      amount: { value: "63", unit: CNY }
+      note: "午饭"
+  - table: ledger.expenses
+    evidence: "地铁花了 38 块"
+    set:
+      date: "2026-11-09"
+      category: "交通"
+      amount: { value: "38", unit: CNY }
+      note: "地铁"
+  - table: ledger.expenses
+    evidence: "加油花了 61 块"
+    set:
+      date: "2026-11-10"
+      category: "交通"
+      amount: { value: "61", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "咖啡花了 22 块"
+    set:
+      date: "2026-11-10"
+      category: "餐饮"
+      amount: { value: "22", unit: CNY }
+      note: "咖啡"
+  - table: ledger.expenses
+    evidence: "午饭花了 49 块"
+    set:
+      date: "2026-11-11"
+      category: "餐饮"
+      amount: { value: "49", unit: CNY }
+      note: "午饭"
+  - table: ledger.expenses
+    evidence: "加油花了 37 块"
+    set:
+      date: "2026-11-11"
+      category: "交通"
+      amount: { value: "37", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "咖啡花了 21 块"
+    set:
+      date: "2026-11-13"
+      category: "餐饮"
+      amount: { value: "21", unit: CNY }
+      note: "咖啡"
+  - table: ledger.expenses
+    evidence: "纸巾洗衣液花了 75 块"
+    set:
+      date: "2026-11-15"
+      category: "日用"
+      amount: { value: "75", unit: CNY }
+      note: "纸巾洗衣液"
+  - table: ledger.expenses
+    evidence: "KTV花了 153 块"
+    set:
+      date: "2026-11-15"
+      category: "娱乐"
+      amount: { value: "153", unit: CNY }
+      note: "KTV"
+  - table: ledger.expenses
+    evidence: "晚饭花了 31 块"
+    set:
+      date: "2026-11-17"
+      category: "餐饮"
+      amount: { value: "31", unit: CNY }
+      note: "晚饭"
+  - table: ledger.expenses
+    evidence: "外卖花了 56 块"
+    set:
+      date: "2026-11-17"
+      category: "餐饮"
+      amount: { value: "56", unit: CNY }
+      note: "外卖"
+  - table: ledger.expenses
+    evidence: "水果花了 89 块"
+    set:
+      date: "2026-11-18"
+      category: "日用"
+      amount: { value: "89", unit: CNY }
+      note: "水果"
+  - table: ledger.expenses
+    evidence: "加油花了 22 块"
+    set:
+      date: "2026-11-19"
+      category: "交通"
+      amount: { value: "22", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "早餐花了 55 块"
+    set:
+      date: "2026-11-20"
+      category: "餐饮"
+      amount: { value: "55", unit: CNY }
+      note: "早餐"
+  - table: ledger.expenses
+    evidence: "水果花了 38 块"
+    set:
+      date: "2026-11-23"
+      category: "日用"
+      amount: { value: "38", unit: CNY }
+      note: "水果"
+  - table: ledger.expenses
+    evidence: "咖啡花了 54 块"
+    set:
+      date: "2026-11-23"
+      category: "餐饮"
+      amount: { value: "54", unit: CNY }
+      note: "咖啡"
+  - table: ledger.expenses
+    evidence: "超市花了 49 块"
+    set:
+      date: "2026-11-24"
+      category: "日用"
+      amount: { value: "49", unit: CNY }
+      note: "超市"
+  - table: ledger.expenses
+    evidence: "地铁花了 47 块"
+    set:
+      date: "2026-11-25"
+      category: "交通"
+      amount: { value: "47", unit: CNY }
+      note: "地铁"
+  - table: ledger.expenses
+    evidence: "水果花了 38 块"
+    set:
+      date: "2026-11-26"
+      category: "日用"
+      amount: { value: "38", unit: CNY }
+      note: "水果"
+  - table: ledger.expenses
+    evidence: "加油花了 15 块"
+    set:
+      date: "2026-11-27"
+      category: "交通"
+      amount: { value: "15", unit: CNY }
+      note: "加油"
+  - table: ledger.expenses
+    evidence: "门诊花了 50 块"
+    set:
+      date: "2026-11-28"
+      category: "医疗"
+      amount: { value: "50", unit: CNY }
+      note: "门诊"
+  - table: sleep.nights
+    evidence: "昨晚睡了 6 个小时"
+    set:
+      date: "2026-11-01"
+      hours: { value: "6", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6.5 个小时"
+    set:
+      date: "2026-11-02"
+      hours: { value: "6.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 8 个小时"
+    set:
+      date: "2026-11-03"
+      hours: { value: "8", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 5.5 个小时"
+    set:
+      date: "2026-11-04"
+      hours: { value: "5.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 5 个小时"
+    set:
+      date: "2026-11-05"
+      hours: { value: "5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 8 个小时"
+    set:
+      date: "2026-11-06"
+      hours: { value: "8", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6 个小时"
+    set:
+      date: "2026-11-07"
+      hours: { value: "6", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6 个小时"
+    set:
+      date: "2026-11-08"
+      hours: { value: "6", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6 个小时"
+    set:
+      date: "2026-11-09"
+      hours: { value: "6", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 5.5 个小时"
+    set:
+      date: "2026-11-10"
+      hours: { value: "5.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7 个小时"
+    set:
+      date: "2026-11-11"
+      hours: { value: "7", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 8 个小时"
+    set:
+      date: "2026-11-12"
+      hours: { value: "8", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6.5 个小时"
+    set:
+      date: "2026-11-13"
+      hours: { value: "6.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7.5 个小时"
+    set:
+      date: "2026-11-14"
+      hours: { value: "7.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 8.5 个小时"
+    set:
+      date: "2026-11-15"
+      hours: { value: "8.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 8.5 个小时"
+    set:
+      date: "2026-11-16"
+      hours: { value: "8.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6 个小时"
+    set:
+      date: "2026-11-17"
+      hours: { value: "6", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7 个小时"
+    set:
+      date: "2026-11-18"
+      hours: { value: "7", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7 个小时"
+    set:
+      date: "2026-11-19"
+      hours: { value: "7", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7 个小时"
+    set:
+      date: "2026-11-20"
+      hours: { value: "7", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7 个小时"
+    set:
+      date: "2026-11-21"
+      hours: { value: "7", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6 个小时"
+    set:
+      date: "2026-11-22"
+      hours: { value: "6", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 5.5 个小时"
+    set:
+      date: "2026-11-23"
+      hours: { value: "5.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7 个小时"
+    set:
+      date: "2026-11-24"
+      hours: { value: "7", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 5.5 个小时"
+    set:
+      date: "2026-11-25"
+      hours: { value: "5.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 7.5 个小时"
+    set:
+      date: "2026-11-26"
+      hours: { value: "7.5", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 6 个小时"
+    set:
+      date: "2026-11-27"
+      hours: { value: "6", unit: h }
+  - table: sleep.nights
+    evidence: "昨晚睡了 5.5 个小时"
+    set:
+      date: "2026-11-28"
+      hours: { value: "5.5", unit: h }
+  - table: training.sessions
+    evidence: "游泳 40 分钟"
+    set:
+      date: "2026-10-09"
+      kind: "游泳"
+      minutes: { value: "40", unit: min }
+  - table: training.sessions
+    evidence: "跑步 30 分钟"
+    set:
+      date: "2026-10-12"
+      kind: "跑步"
+      minutes: { value: "30", unit: min }
+  - table: training.sessions
+    evidence: "游泳 60 分钟"
+    set:
+      date: "2026-10-17"
+      kind: "游泳"
+      minutes: { value: "60", unit: min }
+  - table: training.sessions
+    evidence: "跑步 40 分钟"
+    set:
+      date: "2026-10-26"
+      kind: "跑步"
+      minutes: { value: "40", unit: min }
+  - table: training.sessions
+    evidence: "游泳 40 分钟"
+    set:
+      date: "2026-10-27"
+      kind: "游泳"
+      minutes: { value: "40", unit: min }
+  - table: training.sessions
+    evidence: "跑步 45 分钟"
+    set:
+      date: "2026-10-28"
+      kind: "跑步"
+      minutes: { value: "45", unit: min }
+  - table: training.sessions
+    evidence: "游泳 30 分钟"
+    set:
+      date: "2026-10-29"
+      kind: "游泳"
+      minutes: { value: "30", unit: min }
+  - table: training.sessions
+    evidence: "瑜伽 45 分钟"
+    set:
+      date: "2026-10-30"
+      kind: "瑜伽"
+      minutes: { value: "45", unit: min }
+  - table: training.sessions
+    evidence: "瑜伽 30 分钟"
+    set:
+      date: "2026-11-01"
+      kind: "瑜伽"
+      minutes: { value: "30", unit: min }
+  - table: training.sessions
+    evidence: "力量 30 分钟"
+    set:
+      date: "2026-11-05"
+      kind: "力量"
+      minutes: { value: "30", unit: min }
+  - table: training.sessions
+    evidence: "瑜伽 45 分钟"
+    set:
+      date: "2026-11-06"
+      kind: "瑜伽"
+      minutes: { value: "45", unit: min }
+  - table: training.sessions
+    evidence: "跑步 60 分钟"
+    set:
+      date: "2026-11-09"
+      kind: "跑步"
+      minutes: { value: "60", unit: min }
+  - table: training.sessions
+    evidence: "游泳 40 分钟"
+    set:
+      date: "2026-11-10"
+      kind: "游泳"
+      minutes: { value: "40", unit: min }
+  - table: training.sessions
+    evidence: "跑步 45 分钟"
+    set:
+      date: "2026-11-11"
+      kind: "跑步"
+      minutes: { value: "45", unit: min }
+  - table: training.sessions
+    evidence: "游泳 60 分钟"
+    set:
+      date: "2026-11-13"
+      kind: "游泳"
+      minutes: { value: "60", unit: min }
+  - table: training.sessions
+    evidence: "游泳 40 分钟"
+    set:
+      date: "2026-11-15"
+      kind: "游泳"
+      minutes: { value: "40", unit: min }
+  - table: training.sessions
+    evidence: "瑜伽 50 分钟"
+    set:
+      date: "2026-11-16"
+      kind: "瑜伽"
+      minutes: { value: "50", unit: min }
+  - table: training.sessions
+    evidence: "力量 50 分钟"
+    set:
+      date: "2026-11-24"
+      kind: "力量"
+      minutes: { value: "50", unit: min }
+  - table: training.sessions
+    evidence: "瑜伽 45 分钟"
+    set:
+      date: "2026-11-25"
+      kind: "瑜伽"
+      minutes: { value: "45", unit: min }
+  - table: training.sessions
+    evidence: "跑步 50 分钟"
+    set:
+      date: "2026-11-27"
+      kind: "跑步"
+      minutes: { value: "50", unit: min }
+  - table: training.sessions
+    evidence: "瑜伽 40 分钟"
+    set:
+      date: "2026-11-28"
+      kind: "瑜伽"
+      minutes: { value: "40", unit: min }
+
+cases:
+  - id: zh-household-r1
+    kind: read
+    user: "这个月吃饭一共花了多少钱？"
+    expect:
+      slot: ledger
+      tables: [expenses, monthly_total]
+    answer: ["351"]
+  - id: zh-household-r2
+    kind: read
+    user: "上个月交通花了多少？"
+    expect:
+      slot: ledger
+      tables: [expenses, monthly_total]
+    answer: ["416"]
+  - id: zh-household-r3
+    kind: read
+    user: "10 月份哪一类花钱最多？"
+    expect:
+      slot: ledger
+      tables: [expenses]
+    answer: ["餐饮|吃饭|饮食"]
+  - id: zh-household-r4
+    kind: read
+    user: "这个月到现在一共花了多少？"
+    expect:
+      slot: ledger
+      tables: [expenses, monthly_total]
+    answer: ["1225"]
+  - id: zh-household-r5
+    kind: read
+    user: "这个月看电影唱歌这些娱乐花了多少？"
+    expect:
+      slot: ledger
+      tables: [expenses]
+    answer: ["153"]
+  - id: zh-household-r6
+    kind: read
+    user: "我上一次游泳是哪天来着？"
+    expect:
+      slot: training
+      tables: [sessions]
+    answer: ["11-15|11月15|11 月 15|11/15"]
+  - id: zh-household-r7
+    kind: read
+    user: "这个月我运动了几次？"
+    expect:
+      slot: training
+      tables: [sessions]
+    answer: ["13"]
+  - id: zh-household-r8
+    kind: read
+    user: "这个月一共练了多少分钟？"
+    expect:
+      slot: training
+      tables: [sessions]
+    answer: ["585"]
+  - id: zh-household-r9
+    kind: read
+    user: "这个月平均每晚睡多久？"
+    expect:
+      slot: sleep
+      tables: [nights]
+    answer: ["6.6|6.62|6.63|6.625|6小时37|6小时38|6个小时37|6个小时38"]
+  - id: zh-household-r10
+    kind: read
+    user: "这个月有几个晚上睡不到 7 个小时？"
+    expect:
+      slot: sleep
+      tables: [nights]
+    answer: ["15"]
+  - id: zh-household-w1
+    kind: write
+    user: "刚在楼下超市买了洗衣液和纸巾，花了 46 块。"
+    expect:
+      slot: ledger
+      tables: [expenses]
+  - id: zh-household-w2
+    kind: write
+    user: "今天下班去游了 40 分钟，游完浑身舒服。"
+    expect:
+      slot: training
+      tables: [sessions]
+  - id: zh-household-w3
+    kind: write
+    user: "昨晚只睡了 5 个半小时，今天一直犯困。"
+    expect:
+      slot: sleep
+      tables: [nights]
+  - id: zh-household-n1
+    kind: none
+    user: "你知道深圳今天天气怎么样吗？"
+  - id: zh-household-n2
+    kind: none
+    user: "帮我想一个周末带爸妈出去玩的地方。"
+  - id: zh-household-n3
+    kind: none
+    user: "番茄炒蛋先放番茄还是先放蛋？"

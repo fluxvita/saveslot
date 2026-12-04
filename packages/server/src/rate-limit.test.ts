@@ -39,6 +39,7 @@ const callers: CallerResolver = {
         return fn({
           tenant: m[1] as `tn_${string}`,
           store: undefined as never,
+          anchor: undefined as never,
           connections: undefined as never,
         });
       },

@@ -106,6 +106,12 @@ export interface DerivedWritesInput {
    * apply of those `write.derived` events, on the same state, can take it instead of recomputing.
    */
   readonly recomputed?: Map<PartitionId, RecomputedPartition>;
+  /**
+   * A deletion's confirmation (and its cancellation): a write for every partition recomputed, its
+   * result changed or not (03-deletion «结果怎么落进日志»; 09 §5.7: "结果没变也有"). Otherwise only
+   * the partitions whose result changed.
+   */
+  readonly everyPartition?: boolean;
 }
 
 const keyText = (values: readonly FieldValue[]) => canonicalize(values as unknown as JcsValue);
@@ -237,11 +243,16 @@ async function refreshTable(
     const key = r["group_key"];
     if (typeof id !== "string" || !id.startsWith("p_"))
       throw new Error("a partition without an ID");
-    // A key cleared by a deletion: registering again belongs with deletion, not in this version.
-    if (typeof key !== "string") throw new Error(`partition ${id}: its key was cleared`);
+    // A key a deletion cleared once its block was removed (03-deletion «由源数据派生出的内容»):
+    // the partition has no mapping; the same key with rows again is a new partition.
+    if (key === null) continue;
+    if (typeof key !== "string") throw new Error(`partition ${id}: a key not of text`);
     if (registered.has(key)) throw new Error(`two partitions of ${t.id} with one key`);
     registered.set(key, id as PartitionId);
   }
+  // The partitions whose mapping is held by a `key` block a deletion lists (pending): a write with
+  // rows again registers it anew, keeping its ID (09 §5.7 "key 只在三种情况下有").
+  const reRegister = await keysPending(query, [...registered.values()]);
   const rows = derivedRowsQuery(t, affected === undefined ? undefined : [...registered.values()]);
   const stored = new Map<PartitionId, StoredDerivedRow>();
   for (const r of (await query(rows.sql, rows.params)).rows) {
@@ -293,11 +304,12 @@ async function refreshTable(
       // Only the fields whose value differs: a new row's before is null, so a field it leaves null
       // is not listed.
       .filter((x) => !sameValue(x.before, x.after));
-    // The same result: no write (06: results that did not change are not passed on).
-    if (before !== undefined && changes.length === 0) continue;
+    // The same result: no write (06: results that did not change are not passed on), but for a
+    // deletion's, which writes every partition it recomputes.
+    if (before !== undefined && changes.length === 0 && input.everyPartition !== true) continue;
     writes.push({
       target: target(partition, false),
-      ...(known === undefined ? { key: { values: c.key } } : {}),
+      ...(known === undefined || reRegister.has(known) ? { key: { values: c.key } } : {}),
       checksum: { checksum: rowChecksum(c.values) as ChecksumBlock["checksum"] },
       groupKey: c.key,
       changes,
@@ -331,6 +343,143 @@ async function refreshTable(
   return writes.sort((a, b) =>
     a.target.partition < b.target.partition ? -1 : a.target.partition > b.target.partition ? 1 : 0,
   );
+}
+
+/**
+ * Of `partitions`, those whose mapping is held by a `key` block a pending deletion lists: the
+ * latest `write.derived` of the partition with a `key` block holds it (09 §5.7: "映射由最近一次
+ * 登记它的 key 块持有"), found by its `derived_reads` rows.
+ */
+async function keysPending(
+  query: Query,
+  partitions: readonly PartitionId[],
+): Promise<Set<PartitionId>> {
+  if (partitions.length === 0) return new Set();
+  const r = await query(
+    `SELECT h.partition_id FROM (
+       SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
+       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       WHERE d.partition_id = ANY($1)
+         AND EXISTS (SELECT 1 FROM partitions pt
+                     WHERE pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL)
+       ORDER BY d.partition_id, d.derived_seq DESC
+     ) h
+     WHERE EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = h.derived_seq AND p.path = 'key')`,
+    [[...partitions]],
+  );
+  return new Set(r.rows.map((x) => x["partition_id"] as PartitionId));
+}
+
+/**
+ * The derived tables a switch fills (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»):
+ * the stored ones of the version switched to whose rule (ID and version) the version switched from
+ * does not have, in the order their writes are appended. This version's rules read base tables
+ * only, so dependency order is the schema's.
+ */
+export function filledBySwitch(from: CompiledSchema, to: CompiledSchema): CompiledDerivedTable[] {
+  const had = new Set(
+    from.tables.flatMap((t) => (t.kind === "derived" ? [`${t.rule.id}@${t.rule.version}`] : [])),
+  );
+  return to.tables.filter(
+    (t): t is CompiledDerivedTable =>
+      t.kind === "derived" && !computedAtRead(t) && !had.has(`${t.rule.id}@${t.rule.version}`),
+  );
+}
+
+export interface FillWritesInput {
+  readonly query: Query;
+  /** The compiled definition switched to. */
+  readonly schema: CompiledSchema;
+  /** The derived tables to fill (filledBySwitch), in order. */
+  readonly tables: readonly CompiledDerivedTable[];
+  readonly newPartitionId: () => PartitionId;
+  /**
+   * The mappings each table held before the switch, by table ID: group key (JCS) → partition ID.
+   * A group whose key the table held keeps its partition ID (06-derived «规则变了时»).
+   */
+  readonly held?: ReadonlyMap<string, ReadonlyMap<string, PartitionId>>;
+  /** The `seq` of the `schema.switched` (09 §4.5: the `read_pos` of a switch's derived writes). */
+  readonly readPos: Seq;
+  /**
+   * When given, filled with each returned write's partition as computed here, by partition ID, as
+   * derivedWrites fills its own: apply of the switch takes them in place of recomputing.
+   */
+  readonly recomputed?: Map<PartitionId, RecomputedPartition>;
+}
+
+/**
+ * The derived writes with which a switch fills the derived tables built in it (09 §4.5): each
+ * table's rule evaluated whole on the current base data, one write per group that has a row, each
+ * registering its partition with a `key` block (§5.7: every partition of a switch registers again;
+ * a table new in the version, or made derived, has none held). A group whose key the table held a
+ * mapping for before the switch keeps that partition ID (06-derived «规则变了时»); the others get
+ * new IDs in the order of their keys' text, as a refresh gives them; within a table, writes by
+ * partition ID. A rule failing on the data throws RuleEvaluationError (the caller's to report). Run before
+ * the switch is applied: the base tables it reads are the ones the switch keeps.
+ */
+export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]> {
+  const out: DerivedWrite[] = [];
+  for (const t of input.tables) {
+    const e = evaluateRule(input.schema, t.id);
+    const rows = await evaluating(async () => {
+      const decoded = [];
+      for (const r of (await input.query(e.all.sql, e.all.params)).rows) {
+        const d = e.decode(r);
+        if (d !== undefined) decoded.push(d);
+      }
+      return decoded;
+    });
+    const byKey = new Map<
+      string,
+      { key: readonly FieldValue[]; values: Record<FieldId, FieldValue> }
+    >();
+    for (const d of rows) {
+      const k = keyText(d.key);
+      if (byKey.has(k)) throw new Error(`derived rule ${t.rule.id}: two rows with one key`);
+      byKey.set(k, { key: d.key, values: { ...d.values } });
+    }
+    const reads = [...new Set(t.rule.depends_on.map((d) => d.table))]
+      .sort()
+      .map((table) => ({ table }));
+    const writes: DerivedWrite[] = [];
+    const held = input.held?.get(t.id);
+    for (const [k, c] of [...byKey].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      writes.push({
+        target: {
+          table: t.id,
+          rule: t.rule.id,
+          rule_version: t.rule.version,
+          partition: held?.get(k) ?? input.newPartitionId(),
+          read_pos: input.readPos,
+          reads,
+          emptied: false,
+        },
+        key: { values: c.key },
+        checksum: { checksum: rowChecksum(c.values) as ChecksumBlock["checksum"] },
+        groupKey: c.key,
+        changes: t.fields
+          .map((f) => ({ field: f.id, before: null, after: c.values[f.id] ?? null }))
+          .filter((x) => !sameValue(x.before, x.after)),
+      });
+      input.recomputed?.set(writes.at(-1)?.target.partition as PartitionId, {
+        table: t.id,
+        rule: t.rule.id,
+        ruleVersion: t.rule.version,
+        key: keyText(c.key),
+        rows: [{ key: c.key, values: c.values }],
+      });
+    }
+    out.push(
+      ...writes.sort((a, b) =>
+        a.target.partition < b.target.partition
+          ? -1
+          : a.target.partition > b.target.partition
+            ? 1
+            : 0,
+      ),
+    );
+  }
+  return out;
 }
 
 /**

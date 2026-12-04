@@ -14,7 +14,9 @@
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
-**saveslot 是所有 AI 共用的开源数据库。** 跟一个 Agent 说你跑了 5 公里，再问另一个这周跑了多少。每个值都带着出处和历史，数据归你。
+**各个 AI 共用的开源数据库**
+
+让 Agent 把邮件、文档、对话和业务数据整理成结构化记录，用 SQL 查询；每次更新都像 Git 提交一样留下版本，可以回滚。
 
 ## 上手
 

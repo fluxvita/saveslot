@@ -51,6 +51,8 @@ import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
 
 /** The authorization page's path. */
 const OAUTH_AUTHORIZE = "/oauth/authorize";
+/** The scopes the page marks as the ones to think twice about (05 §15 «授权页的默认值»). */
+const THINK_TWICE: readonly Scope[] = ["saveslot.schema", "saveslot.delete"];
 /** The answer form's body limit. */
 export const CONSENT_BODY_MAX_BYTES = 16 * 1024;
 /** How long an answer form stays good. */
@@ -347,9 +349,12 @@ export function handOff(
 }
 
 export function identityResponse(res: ServerResponse, r: IdentityResponse): number {
-  return r.kind === "redirect"
-    ? redirect(res, r.location, r.cookies)
-    : sendPage(res, r.status, r.html, r.cookies, r.headers);
+  if (r.kind === "redirect") return redirect(res, r.location, r.cookies);
+  if (r.kind === "page") return sendPage(res, r.status, r.html, r.cookies, r.headers);
+  // A status is answered only to the provider's own paths; a sign-in sent here has none.
+  res.writeHead(r.status, { ...Object.fromEntries(r.headers ?? []), "content-length": 0 });
+  res.end();
+  return r.status;
 }
 
 /** An answer form of at most `CONSENT_BODY_MAX_BYTES`; undefined when it is not one. */
@@ -469,9 +474,7 @@ async function consentPage(
           `<input type="hidden" name="scope" value="saveslot.read">`,
         );
       } else {
-        const risk = DEFAULT_SCOPES.includes(scope)
-          ? ""
-          : '<b class="risk" aria-hidden="true">!</b>';
+        const risk = THINK_TWICE.includes(scope) ? '<b class="risk" aria-hidden="true">!</b>' : "";
         parts.push(
           `<label class="scope"><input type="checkbox" name="scope" value="${scope}"${ticked.includes(scope) ? " checked" : ""}><span>${escapeHtml(t.scope[scope])}</span>${risk}</label>`,
         );
@@ -684,6 +687,7 @@ export async function handleAuthorize(
     resource: r.resource,
     user: who.user,
     login: who.session,
+    ...(who.sid === undefined ? {} : { loginSid: who.sid }),
     tenant: tenant.id,
     ...(r.scopes === undefined ? {} : { requestedScopes: r.scopes }),
     scopes,

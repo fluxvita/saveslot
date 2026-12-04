@@ -1,12 +1,13 @@
 [
   {
     "name": "saveslot_catalog",
-    "title": "Browse slots and tables",
-    "description": "See which slots, tables and fields this user's saveslot has. Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since. Start with the default `list` for the overview, then `level: \"table\"` for the fields, units, relations and data overview of a few tables. Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases. It does not return the data itself. To read the data, use saveslot_query.",
+    "title": "See what this user has recorded (start here)",
+    "description": "See which slots, tables and fields this user's saveslot has. Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since. Start with the default `list` for the overview; it also gives each slot's description (what it records and what it does not), to look at when deciding which slot to write to. Then `level: \"table\"` for the fields, units, relations and data overview of a few tables. Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases. It does not return the data itself. To read the data, use saveslot_query.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "level": {
+          "type": "string",
           "enum": [
             "list",
             "table",
@@ -27,6 +28,10 @@
           "maxItems": 10,
           "description": "Required with `table`: 1 to 10 table names, written as `ledger.expenses`, or `expenses` alone when no other slot you can see has a table of that name. Names, not aliases."
         },
+        "draft": {
+          "type": "string",
+          "description": "Only with `schema`: a draft ID (`d_…`): the document of that draft with the IDs it was given, not the current version. A draft can be read whatever its state."
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -45,15 +50,16 @@
       "additionalProperties": false
     },
     "annotations": {
-      "title": "Browse slots and tables",
+      "title": "See what this user has recorded (start here)",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_query",
-    "title": "Read records",
-    "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). For aggregates and joins, use saveslot_sql. To see how a row came to be as it is, use saveslot_history.",
+    "title": "Look up this user's records",
+    "description": "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on. Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row. It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on). A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: saveslot_pending gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved. Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect. A result holds at most 36,000 bytes; past that it shows the rows that fit and a cursor for the rest. On a long table ask for a period first (`valid_during`, or a `where` on its date). Totals and joins across tables are for saveslot_sql. How a row came to be as it is is in saveslot_history. The evidence (the user's words, tool results, files) is in saveslot_sources: here there are only the records of the tables.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -70,6 +76,7 @@
                 "type": "string"
               },
               "op": {
+                "type": "string",
                 "enum": [
                   "=",
                   "!=",
@@ -101,6 +108,7 @@
                 "type": "string"
               },
               "dir": {
+                "type": "string",
                 "enum": [
                   "asc",
                   "desc"
@@ -159,6 +167,7 @@
           "description": "`true` also returns revoked rows (marked as revoked). Default: they are not returned."
         },
         "detail": {
+          "type": "string",
           "enum": [
             "concise"
           ],
@@ -185,15 +194,16 @@
       "additionalProperties": false
     },
     "annotations": {
-      "title": "Read records",
+      "title": "Look up this user's records",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_sql",
-    "title": "Run a read-only SQL query",
-    "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`. To change a row, read it first with saveslot_query. To look back at what was recorded when, use saveslot_history.",
+    "title": "Summarize or compare this user's records (read-only SQL)",
+    "description": "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name. NOW() is not taken: for \"today\" write saveslot_today() (saveslot_now() for the moment), which go by `at`. The result has no `ver`, and only a summary of the marks. A result holds at most 36,000 bytes; past that it shows the first rows that fit. On a long table select a period in the WHERE, or aggregate. Reading a table row by row, or a row you mean to change, is for saveslot_query. Looking back at what was recorded when is for saveslot_history. The evidence, such as the user's words, is in saveslot_sources.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -234,19 +244,21 @@
       "additionalProperties": false
     },
     "annotations": {
-      "title": "Run a read-only SQL query",
+      "title": "Summarize or compare this user's records (read-only SQL)",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_history",
-    "title": "See history and past values",
-    "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. For the current values only, use saveslot_query.",
+    "title": "See how this user's record changed and its past values",
+    "description": "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`). Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo. A result holds at most 36,000 bytes; past that it shows the entries that fit and a cursor for the rest. For a long history ask for a period (`since`, `until` with `changes`) or a smaller `limit`. The current values only are in saveslot_query. Finding or reading what the user said or the files they gave, by content rather than starting from a record, is for saveslot_sources.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "mode": {
+          "type": "string",
           "enum": [
             "timeline",
             "as_of",
@@ -339,6 +351,7 @@
           "description": "Only with `changes`: where to stop looking, included: an operation number or a moment. Default: the latest."
         },
         "detail": {
+          "type": "string",
           "enum": [
             "concise"
           ],
@@ -365,19 +378,21 @@
       "additionalProperties": false
     },
     "annotations": {
-      "title": "See history and past values",
+      "title": "See how this user's record changed and its past values",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_sources",
-    "title": "Read source data",
-    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
+    "title": "Find what this user originally said (sources)",
+    "description": "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced. This is the evidence, not the records: what the user recorded is in the tables. A result holds at most 36,000 bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (`from`, `to`) or a slot first. Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "mode": {
+          "type": "string",
           "enum": [
             "list",
             "search",
@@ -390,6 +405,7 @@
           "description": "Only the source data of this slot."
         },
         "kind": {
+          "type": "string",
           "enum": [
             "user_message",
             "agent_note",
@@ -433,15 +449,16 @@
       "additionalProperties": false
     },
     "annotations": {
-      "title": "Read source data",
+      "title": "Find what this user originally said (sources)",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
   {
     "name": "saveslot_pending",
-    "title": "List pending items",
-    "description": "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version. Use it when a receipt or a read names a pending item, or the user asks what is waiting for them. Schema changes awaiting confirmation are pending items too.",
+    "title": "See what is waiting for this user's decision",
+    "description": "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version. Use it when a receipt or a read names a pending item, or the user asks what is waiting for them. Schema changes awaiting confirmation are pending items too. The list shows only open items by default; a resolved item can still be read by its ID (to list them, pass `status: \"resolved\"` or `\"all\"`), its detail saying how it was resolved, when, by whom and in which operation (#n). The values after it are read with saveslot_query.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -454,6 +471,7 @@
           "description": "Only the items of this slot."
         },
         "type": {
+          "type": "string",
           "enum": [
             "conflict",
             "awaiting_confirmation",
@@ -464,6 +482,7 @@
           "description": "Only one type: `conflict` or `awaiting_confirmation`. Also `schema_change`."
         },
         "status": {
+          "type": "string",
           "enum": [
             "open",
             "resolved",
@@ -490,8 +509,9 @@
       "additionalProperties": false
     },
     "annotations": {
-      "title": "List pending items",
+      "title": "See what is waiting for this user's decision",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
@@ -512,6 +532,7 @@
     "annotations": {
       "title": "See how to make a page",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   },
@@ -544,6 +565,7 @@
     "annotations": {
       "title": "Read pages",
       "readOnlyHint": true,
+      "destructiveHint": false,
       "openWorldHint": false
     }
   }

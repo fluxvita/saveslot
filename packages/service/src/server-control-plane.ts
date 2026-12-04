@@ -34,6 +34,14 @@ import type {
   TenantId,
   UserId,
 } from "./control-plane.ts";
+import {
+  formatState,
+  hasControlMeta,
+  refusalOf,
+  type TableFormat,
+  type TableFormatError,
+  type UpgradeStep,
+} from "./control-tables.ts";
 
 /**
  * The control database as the service needs it: read and write transactions, as a tenant's, each
@@ -51,27 +59,36 @@ export interface ControlDb {
 
 /**
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
- * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9).
+ * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
+ * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
+ * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»).
  */
-export const CONTROL_FORMAT = 2;
+export const CONTROL_FORMAT = 4;
+
+/**
+ * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
+ * A holder of the lock alone raises the generation before upgrading (`raiseServerGeneration`), so
+ * the row may be there already, raised: kept.
+ */
+const SERVER_GENERATION_ROW =
+  "INSERT INTO control_meta (key, value) VALUES ('server_generation', '0') ON CONFLICT (key) DO NOTHING";
+
+/** The index format 3 adds: the same statement where the tables are made and where they upgrade. */
+const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (grant_id)";
 
 /** The oldest control format this version upgrades: 1, the first, made by 0.1.0. */
 export const OLDEST_CONTROL_FORMAT = 1;
 
 /**
- * A step of the control database's upgrade: from format `from` to `from + 1`, its statements run
- * in one transaction whose last statement sets the format (02-architecture §8 «控制面库的升级»).
- * A step only adds: it changes and drops nothing an older version reads, and rewrites no table.
+ * The steps of the control plane's tables' upgrade, in order: the `n`th takes format
+ * `OLDEST_CONTROL_FORMAT + n` to the next (02-architecture §8 «控制面库的升级»). A step only adds:
+ * it changes and drops nothing an older version reads, and rewrites no table.
  */
-export interface ControlUpgradeStep {
-  readonly from: number;
-  readonly sql: string;
-}
-
-/** The steps, in order: the `n`th takes format `OLDEST_CONTROL_FORMAT + n` to the next. */
-export const CONTROL_UPGRADE_STEPS: readonly ControlUpgradeStep[] = [
+export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
-  { from: 1, sql: "ALTER TABLE tenants ADD COLUMN import_holder text" },
+  { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
+  { from: 2, run: CREDENTIALS_GRANT_INDEX },
+  { from: 3, run: SERVER_GENERATION_ROW },
 ];
 
 const DDL = `
@@ -99,6 +116,7 @@ CREATE TABLE credentials (
   grant_id text
 );
 CREATE INDEX credentials_principal ON credentials (tenant, principal);
+${CREDENTIALS_GRANT_INDEX};
 CREATE TABLE anchors (
   tenant text PRIMARY KEY,
   high_water bigint NOT NULL,
@@ -135,9 +153,6 @@ CREATE TABLE anchor_deletions (
  *   (an import whose hold was lost, and another's recorded since).
  */
 export type ControlPlaneErrorCode =
-  | "control_format_mismatch"
-  | "control_format_old"
-  | "control_upgrade_failed"
   | "control_not_initialized"
   | "oauth_not_initialized"
   | "invalid_credential"
@@ -151,23 +166,24 @@ export type ControlPlaneErrorCode =
 export class ControlPlaneError extends Error {
   override readonly name = "ControlPlaneError";
   readonly code: ControlPlaneErrorCode;
-  /** `control_upgrade_failed`: the step (`1->2`) and the database's SQLSTATE, when it gave one. */
-  readonly step?: string;
-  readonly sqlState?: string;
-  constructor(
-    code: ControlPlaneErrorCode,
-    message: string,
-    o: { readonly step?: string; readonly sqlState?: string } = {},
-  ) {
+  constructor(code: ControlPlaneErrorCode, message: string) {
     super(message);
     this.code = code;
-    if (o.step !== undefined) this.step = o.step;
-    if (o.sqlState !== undefined) this.sqlState = o.sqlState;
   }
 }
 
 /** The advisory lock initializations take turns on: two processes starting at once. */
 export const INIT_LOCK = 0x5ab05107;
+
+/** The control plane's tables as a group of the control database (02-architecture §8). */
+export const CONTROL_TABLES: TableFormat = {
+  tables: "control",
+  key: "format",
+  lock: String(INIT_LOCK),
+  current: CONTROL_FORMAT,
+  oldest: OLDEST_CONTROL_FORMAT,
+  steps: CONTROL_UPGRADE_STEPS,
+};
 /**
  * The advisory lock the directory's writes of database names take turns on: a name is looked for
  * among the tenants' databases and staging databases, then written, and two such writes at once
@@ -219,147 +235,96 @@ export const isInstant = (v: string): boolean =>
 const sqlStateOf = (e: unknown): string | undefined =>
   (e as { sqlState?: unknown })?.sqlState as string | undefined;
 
-/** The control database's format, as `control_meta` records it; undefined when not a number. */
-async function formatOf(tx: ReadTx): Promise<number | undefined> {
-  const f = await tx.query<{ value: string }>(
-    "SELECT value FROM control_meta WHERE key = 'format'",
-  );
-  const v = f.rows[0]?.value;
-  return v !== undefined && /^[1-9][0-9]{0,8}$/.test(v) ? Number(v) : undefined;
-}
-
-/** Refuses a format other than this version's: an older one it upgrades as `control_format_old`. */
-function refuseFormat(format: number | undefined): void {
-  if (format === CONTROL_FORMAT) return;
-  if (format !== undefined && format >= OLDEST_CONTROL_FORMAT && format < CONTROL_FORMAT) {
-    throw new ControlPlaneError(
-      "control_format_old",
-      `the control database's format ${format} is to be upgraded to ${CONTROL_FORMAT} first`,
-    );
-  }
-  throw new ControlPlaneError(
-    "control_format_mismatch",
-    `the control database's format is not ${CONTROL_FORMAT}`,
-  );
-}
-
-async function checkFormat(tx: ReadTx): Promise<void> {
-  refuseFormat(await formatOf(tx));
-}
-
-/** What an upgrade of the control database tells as it goes (02-architecture §8 «控制面库的升级»). */
-export type ControlUpgradeEvent =
-  | { readonly event: "control_upgrading"; readonly from: number; readonly to: number }
-  | { readonly event: "control_upgrade_step"; readonly step: string }
-  | { readonly event: "control_upgraded"; readonly from: number; readonly to: number };
-
-/**
- * Upgrades a control database of an older format to this version's, step by step: each step one
- * transaction under `INIT_LOCK`, the format read again under it first (a step another process did
- * is skipped), the format set by its last statement. A step that fails leaves the format of the
- * last step done; the next run goes on from there. The caller holds the server lock alone
- * (06-cli §4.1): no server of an older version runs meanwhile. Nothing to do: nothing told.
- */
-export async function upgradeControlPlane(
-  db: ControlDb,
-  onEvent: (e: ControlUpgradeEvent) => void = () => {},
-): Promise<void> {
-  const start = await db.read(async (tx) => ((await hasControlMeta(tx)) ? formatOf(tx) : null));
-  // No tables, or this version's format, or one not upgraded here: left to the check that follows.
-  if (
-    start === null ||
-    start === undefined ||
-    start === CONTROL_FORMAT ||
-    start < OLDEST_CONTROL_FORMAT ||
-    start > CONTROL_FORMAT
-  ) {
-    return;
-  }
-  onEvent({ event: "control_upgrading", from: start, to: CONTROL_FORMAT });
-  for (const step of CONTROL_UPGRADE_STEPS) {
-    if (step.from < start) continue;
-    const name = `${step.from}->${step.from + 1}`;
-    onEvent({ event: "control_upgrade_step", step: name });
-    try {
-      await db.write(async (tx) => {
-        await tx.query("SELECT pg_advisory_xact_lock($1)", [INIT_LOCK]);
-        const now = await formatOf(tx);
-        if (now !== step.from) {
-          // Done by another meanwhile; anything else is not this step's to judge.
-          if (now !== undefined && now > step.from && now <= CONTROL_FORMAT) return;
-          refuseFormat(now);
-        }
-        await tx.exec(step.sql);
-        await tx.query("UPDATE control_meta SET value = $1 WHERE key = 'format'", [
-          String(step.from + 1),
-        ]);
-      });
-    } catch (e) {
-      if (e instanceof ControlPlaneError) throw e;
-      const sqlState = sqlStateOf(e);
-      throw new ControlPlaneError(
-        "control_upgrade_failed",
-        `step ${name} of the control database's upgrade failed${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}`,
-        { step: name, ...(sqlState !== undefined ? { sqlState } : {}) },
-      );
-    }
-  }
-  onEvent({ event: "control_upgraded", from: start, to: CONTROL_FORMAT });
-}
-
-/**
- * Whether `control_meta` is there, in a schema of the search path, as an unqualified name finds it.
- * Read from the catalog with this statement's snapshot, not with `to_regclass`: that answers from
- * the connection's catalog cache, which can keep a "no such table" from an earlier lookup (a
- * refused `openControlPlane`, say) after another process made the tables while this one waited for
- * `INIT_LOCK`.
- */
-async function hasControlMeta(tx: ReadTx): Promise<boolean> {
-  const r = await tx.query<{ ok: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-       WHERE n.nspname = ANY (current_schemas(false)) AND c.relname = 'control_meta'
-     ) AS ok`,
-  );
-  return r.rows[0]?.ok === true;
-}
-
 /**
  * Makes the control database's tables and records its format; on a database that has them, checks
  * the format and does nothing more, so that running it again is safe, and two processes running it
- * at once take turns. With `upgrade` (the caller holds the server lock alone), a control database
- * of an older format is upgraded first; without, it is refused (`control_format_old`). Gives the
- * control plane over it.
+ * at once take turns. Upgrades nothing: an older format is refused (`control_format_old`), to be
+ * upgraded first by `upgradeTables` in a process holding the server lock alone. Gives the control
+ * plane over it. `o.format`: the group's format, another for tests only.
  */
 export async function initControlPlane(
   db: ControlDb,
-  o: {
-    readonly upgrade?: boolean;
-    readonly onEvent?: (e: ControlUpgradeEvent) => void;
-  } = {},
+  o: { readonly format?: TableFormat } = {},
 ): Promise<ServerControlPlane> {
-  if (o.upgrade === true) await upgradeControlPlane(db, o.onEvent);
+  const t = o.format ?? CONTROL_TABLES;
   await db.write(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock($1)", [INIT_LOCK]);
-    if (!(await hasControlMeta(tx))) {
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
+    const s = await formatState(tx, t);
+    if (s.state === "absent") {
+      if (await hasControlMeta(tx)) {
+        throw refusalOf(t, { state: "unknown" }) as TableFormatError;
+      }
       await tx.exec(DDL);
-      await tx.query("INSERT INTO control_meta (key, value) VALUES ('format', $1)", [
-        String(CONTROL_FORMAT),
+      await tx.query(SERVER_GENERATION_ROW);
+      await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
+        t.key,
+        String(t.current),
       ]);
       return;
     }
-    await checkFormat(tx);
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
   });
   return ServerControlPlane.over(db);
 }
 
-/** The control plane over a control database `initControlPlane` made; its format checked first. */
-export async function openControlPlane(db: ControlDb): Promise<ServerControlPlane> {
+/**
+ * Raises the server generation by one and gives its new value (02-architecture §7 «控制面库断开»):
+ * done by every holder that takes the "server is running" lock alone, as soon as it has it, before
+ * it upgrades or records anything (a starting server, `server restore`, `server init`). A server
+ * whose control database's connection broke serves on, once connected again, only while the
+ * generation is the one it kept: else someone held the lock alone meanwhile, and may have changed
+ * what this server rests on, even if that holder failed after the change. Raised first, a format
+ * the generation's row is not in yet (before 4) gets it, at 1; a database with no control tables
+ * yet (`server init` on a new one), on which no server can have been running, is left as it is:
+ * undefined.
+ */
+export async function raiseServerGeneration(db: ControlDb): Promise<bigint | undefined> {
+  return db.write(async (tx) => {
+    const made = await tx.query<{ made: boolean }>(
+      "SELECT to_regclass('control_meta') IS NOT NULL AS made",
+    );
+    if (made.rows[0]?.made !== true) return undefined;
+    const r = await tx.query<{ value: string }>(
+      `INSERT INTO control_meta (key, value) VALUES ('server_generation', '1')
+         ON CONFLICT (key) DO UPDATE SET value = ((control_meta.value)::bigint + 1)::text
+         RETURNING value`,
+    );
+    const v = r.rows[0]?.value;
+    if (v === undefined) throw new Error("the control database gave no server generation");
+    return BigInt(v);
+  });
+}
+
+/** The server generation as recorded (a control database of format 4 or later has one). */
+export async function serverGeneration(db: ControlDb): Promise<bigint> {
+  return db.read(async (tx) => {
+    const r = await tx.query<{ value: string }>(
+      "SELECT value FROM control_meta WHERE key = 'server_generation'",
+    );
+    const v = r.rows[0]?.value;
+    if (v === undefined) throw new Error("the control database has no server generation");
+    return BigInt(v);
+  });
+}
+
+/**
+ * The control plane over a control database `initControlPlane` made; its format checked first.
+ * `o.format`: the group's format, another for tests only.
+ */
+export async function openControlPlane(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<ServerControlPlane> {
+  const t = o.format ?? CONTROL_TABLES;
   await db.read(async (tx) => {
-    if (!(await hasControlMeta(tx))) {
+    const s = await formatState(tx, t);
+    if (s.state === "absent") {
+      if (await hasControlMeta(tx)) throw refusalOf(t, { state: "unknown" }) as TableFormatError;
       throw new ControlPlaneError("control_not_initialized", "the control database has no tables");
     }
-    await checkFormat(tx);
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
   });
   return ServerControlPlane.over(db);
 }

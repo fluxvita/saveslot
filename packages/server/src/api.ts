@@ -41,6 +41,7 @@ import {
   type Operation,
   type Principal,
   releaseWithResponse,
+  requestIdFor,
   runExport,
   runOperation,
   type ServedTenant,
@@ -353,8 +354,11 @@ const ROUTES: readonly Route[] = [
   // Served when the context has `import` (the local mode, the server mode); not an operation.
   route("POST", "/v1/import", "import"),
   // Later versions.
-  route("POST", "/v1/deletions/preview", "deletion_preview"),
-  route("POST", "/v1/deletions", "deletions"),
+  route("POST", "/v1/deletions/preview", "deletion_preview", {
+    operation: "deletion_preview",
+    body: true,
+  }),
+  route("POST", "/v1/deletions", "deletions", { operation: "delete", body: true }),
   route("POST", "/v1/claims", "claims"),
   route("POST", "/v1/claims/{}/results", "claim_results"),
   route("GET", "/v1/jobs", "jobs"),
@@ -559,6 +563,14 @@ function insufficientScopeChallenge(e: ContractError): string {
     : 'Bearer error="insufficient_scope"';
 }
 
+/**
+ * Whether an error's answer closes its connection: `unavailable` (`outdated`), from a process older
+ * than the tenant's storage (05-surfaces §14).
+ */
+export function closesConnection(e: ContractError): boolean {
+  return e.code === "unavailable" && e.detail["reason"] === "outdated";
+}
+
 export function sendError(req: IncomingMessage, res: ServerResponse, e: ContractError): number {
   const status = HTTP_STATUS[e.code];
   const retryAfter = e.detail["retry_after"];
@@ -573,6 +585,9 @@ export function sendError(req: IncomingMessage, res: ServerResponse, e: Contract
         : {}),
       // 05-surfaces §14: `rate_limited`, and `unavailable` when it says when to try again.
       ...(typeof retryAfter === "number" ? { "retry-after": String(retryAfter) } : {}),
+      // An older process (05-surfaces §14): the connection closed, so that a retry opens a new one,
+      // which a load balancer forwarding by connection may hand to a newer process.
+      ...(closesConnection(e) ? { connection: "close" } : {}),
     },
   );
   return status;
@@ -642,6 +657,12 @@ export function textHeader(req: IncomingMessage, name: string, param: string): s
  * Handles `req` when it is a `/v1/` request: true when it did (the response is sent or being
  * sent), false for any other path.
  */
+/** The request's ID as a request line's field (02-architecture §9 «服务日志»), when it has one. */
+export function requestField(req: IncomingMessage): { readonly request?: string } {
+  const id = requestIdFor(req);
+  return id !== undefined ? { request: id } : {};
+}
+
 export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): boolean {
   const url = new URL(req.url ?? "/", "http://local");
   if (!url.pathname.startsWith("/v1/")) return false;
@@ -650,7 +671,13 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
   /** Writes this call's record, once it has a tenant and a route (02-architecture §9). */
   let record: ((end: CallEnd) => void) | undefined;
   const finish = (status: number) =>
-    api.log({ method: req.method ?? "", route: name, status, ms: Date.now() - started });
+    api.log({
+      ...requestField(req),
+      method: req.method ?? "",
+      route: name,
+      status,
+      ms: Date.now() - started,
+    });
 
   void (async () => {
     const ctx = api.ready();
@@ -713,6 +740,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           ctx.callRecords?.write(
             callRecord({
               call,
+              ...requestField(req),
               at: new Date().toISOString(),
               started: t0,
               now: performance.now(),
@@ -852,9 +880,12 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         });
       });
       if (result === STREAMED) return;
-      send(req, res, 200, result);
+      // A confirmed deletion is accepted, its grace period, erasure and backups later states
+      // (05-surfaces §15): 202. Every other result is 200.
+      const ok = operation === "delete" ? 202 : 200;
+      send(req, res, ok, result);
       record?.({ ok: true, ...(effect !== undefined ? { effect } : {}) });
-      finish(200);
+      finish(ok);
     } catch (e) {
       const c = contractError(e, ctx.warn);
       finish(sendError(req, res, c));

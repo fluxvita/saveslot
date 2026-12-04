@@ -180,6 +180,30 @@ describe("a slot the caller sees only in part", () => {
   );
 });
 
+describe("the slot parameter", () => {
+  it(
+    "a string of a slot ID's shape is an ID, never a name, even of a slot so named from before (04-contract «slot»)",
+    async () => {
+      await said("noodles, 18", [
+        { intent: "insert", table: "ledger.lunch", set: { note: "noodles", amount: 18 } },
+      ]);
+      const id = (await list({ limit: 1 })).sources[0]?.id as string;
+      // A name such a store may hold from before these names were refused (10 «名字»), and no
+      // slot's ID.
+      const named = `sl_${"9".repeat(16)}`;
+      await s.store.write((tx) =>
+        tx.query("UPDATE slots SET name = $1 WHERE id = $2", [named, SLOT]),
+      );
+      expect(await refusal(() => list({ slot: named }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+      });
+      expect((await list({ slot: SLOT })).sources.map((x) => x.id)).toEqual([id]);
+    },
+    T,
+  );
+});
+
 describe("a correction's sources", () => {
   it(
     "the source a correct write took its value from is marked; the first one is not",
@@ -391,6 +415,50 @@ describe("the read record", () => {
       const text = JSON.stringify(rows.rows);
       expect(text).toContain("search");
       expect(text).not.toContain("phrase");
+    },
+    T,
+  );
+  it(
+    "takes `task` in every mode, and keeps it",
+    async () => {
+      await said("a phrase to find", [
+        { intent: "insert", table: "ledger.lunch", set: { note: "x" } },
+      ]);
+      const found = await list({ mode: "search", q: "phrase to find", task: "weekly-review" });
+      expect(found.sources).toHaveLength(1);
+      await list({ mode: "list", task: "weekly-review" });
+      await list({ mode: "get", id: found.sources[0]?.id, task: "weekly-review" });
+      // Without it, the context's: none here, so null (not "", which would read as a task).
+      await list({ mode: "list" });
+      expect(await refusal(() => list({ mode: "list", task: "" }))).toMatchObject({
+        reason: "malformed",
+        param: "task",
+      });
+      await flushReads(
+        s.store,
+        createOpsContext({
+          tenant: TENANT,
+          actor: "system",
+          trigger: "flushReads",
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: "2026-11-05T06:00:00.000Z",
+          confirmation: null,
+        }),
+      );
+      const rows = await s.store.read((tx) =>
+        tx.query<{ task: string | null }>(
+          "SELECT task FROM read_log WHERE operation = 'sources' ORDER BY n",
+        ),
+      );
+      expect(rows.rows.map((r) => r.task)).toEqual([
+        "weekly-review",
+        "weekly-review",
+        "weekly-review",
+        null,
+      ]);
     },
     T,
   );

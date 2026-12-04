@@ -123,6 +123,25 @@ const cell = testCell();
 
 describe.skipIf(cell === undefined)("against a server", () => {
   const pg = testPostgres(cell);
+
+  /**
+   * The server processes left on `db` once its connections were closed: a server process ends a
+   * moment after its client closed the connection, and its row in pg_stat_activity stays until then,
+   * so the count is taken again until it is none, for at most 10 s. A connection never closed stays
+   * counted.
+   */
+  async function connectionsLeft(db: string): Promise<number | undefined> {
+    const count = async () =>
+      (await pg.admin("SELECT count(*)::int4 AS n FROM pg_stat_activity WHERE datname = $1", [db]))
+        .rows[0]?.["n"] as number | undefined;
+    const until = Date.now() + 10_000;
+    let n = await count();
+    while (n !== 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 50));
+      n = await count();
+    }
+    return n;
+  }
   const { backend } = pg;
 
   async function withStore<T>(db: string, f: (s: PostgresTenantStore) => Promise<T>): Promise<T> {
@@ -534,21 +553,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         await withStore(db, async () => {});
         await pg.sql(db, "UPDATE meta SET value = '99' WHERE key = $1", [META_KEYS.storageFormat]);
         expect(await codeOf(backend.open(pg.ref(db), {}))).toBe("format_too_new");
-        // The open ended its connections; a server process ends a moment after its client closed
-        // the connection, so its row in pg_stat_activity is waited for, up to a bound.
-        const left = async () =>
-          (
-            await pg.admin("SELECT count(*)::int4 AS n FROM pg_stat_activity WHERE datname = $1", [
-              db,
-            ])
-          ).rows[0]?.["n"];
-        const until = Date.now() + 10_000;
-        let n = await left();
-        while (n !== 0 && Date.now() < until) {
-          await new Promise((r) => setTimeout(r, 50));
-          n = await left();
-        }
-        expect(n).toBe(0);
+        // The open ended its connections.
+        expect(await connectionsLeft(db)).toBe(0);
       },
       T,
     );
@@ -571,6 +577,36 @@ describe.skipIf(cell === undefined)("against a server", () => {
           expect(await count(s, "t")).toBe(3);
         });
         await withStore(db, async (s) => expect(await count(s, "t")).toBe(3));
+      },
+      T,
+    );
+
+    it(
+      "severed, the connection ends at once: the write in progress and the one queued fail, not committed",
+      async () => {
+        const db = pg.name();
+        await withStore(db, async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE t (n INT)"));
+          let inside!: () => void;
+          const started = new Promise<void>((resolve) => {
+            inside = resolve;
+          });
+          const writing = s.write(async (tx) => {
+            await tx.query("INSERT INTO t VALUES (1)");
+            inside();
+            await tx.query("SELECT pg_sleep(10)");
+          });
+          const queued = s.write((tx) => tx.query("INSERT INTO t VALUES (2)"));
+          await started;
+          const at = performance.now();
+          s.sever();
+          expect(await codeOf(writing)).toBe("connection_lost");
+          expect(await codeOf(queued)).toBe("connection_lost");
+          // Not the sleep's ten seconds: the connection was ended under it.
+          expect(performance.now() - at).toBeLessThan(5000);
+          expect(s.usable).toBe(false);
+        });
+        await withStore(db, async (s) => expect(await count(s, "t")).toBe(0));
       },
       T,
     );
@@ -1651,6 +1687,106 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
   });
 
+  // Statements run with one bound on their lock waits (Tx.execBounded; 02-architecture §7
+  // «删表有等待上限»): each statement's lock_timeout what is left, none begun once nothing is, the
+  // setting put back. Other sessions hold the tables' locks.
+  describe("execBounded", () => {
+    /** A session of its own holding `table` in ACCESS SHARE until `release`. */
+    async function holding(db: string, table: string) {
+      const c = await Connection.connect(pg.cell, db);
+      await c.run("BEGIN");
+      await c.run(`LOCK TABLE ${table} IN ACCESS SHARE MODE`);
+      return {
+        release: async () => {
+          await c.run("COMMIT").catch(() => {});
+          await c.end();
+        },
+      };
+    }
+    const tablesIn = async (db: string) =>
+      (
+        await pg.sql(
+          db,
+          "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('b_one', 'b_two') ORDER BY 1",
+        )
+      ).rows.map((r) => r["tablename"]);
+
+    it(
+      "waits at most the bound in all: a wait that ended spends it, the next is refused (55P03) when it runs out, nothing dropped",
+      async () => {
+        const db = pg.name();
+        await withStore(db, async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE b_one (x INT); CREATE TABLE b_two (x INT)"));
+          const one = await holding(db, "b_one");
+          const two = await holding(db, "b_two");
+          try {
+            // The first lock comes free after 600 ms, the second not at all: with one bound of
+            // 1000 ms the second waits only what is left (400 ms); with 1000 ms each it would wait
+            // 1000 ms more.
+            const freed = new Promise((r) => setTimeout(r, 600)).then(() => one.release());
+            const at = performance.now();
+            const e = await s
+              .write((tx) =>
+                (tx.execBounded as NonNullable<typeof tx.execBounded>)(
+                  ["DROP TABLE b_one", "DROP TABLE b_two"],
+                  1000,
+                ),
+              )
+              .then(
+                () => undefined,
+                (x: unknown) => x,
+              );
+            const waited = performance.now() - at;
+            await freed;
+            expect(e).toMatchObject({ sqlState: "55P03" });
+            expect(waited).toBeGreaterThan(800);
+            expect(waited).toBeLessThan(1400);
+          } finally {
+            await one.release();
+            await two.release();
+          }
+          expect(await tablesIn(db)).toEqual(["b_one", "b_two"]);
+        });
+      },
+      T,
+    );
+
+    it(
+      "within the bound, done; the setting the session had is what it has after; a bound of nothing begins none",
+      async () => {
+        const db = pg.name();
+        await withStore(db, async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE b_one (x INT); CREATE TABLE b_two (x INT)"));
+          await s.write((tx) => tx.exec("SET lock_timeout = '1234ms'"));
+          const setting = () =>
+            s.read(async (tx) =>
+              String(
+                (await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v"))
+                  .rows[0]?.v,
+              ),
+            );
+          await s.write((tx) =>
+            (tx.execBounded as NonNullable<typeof tx.execBounded>)(["DROP TABLE b_one"], 1000),
+          );
+          expect(await setting()).toBe("1234ms");
+          expect(await tablesIn(db)).toEqual(["b_two"]);
+          const e = await s
+            .write((tx) =>
+              (tx.execBounded as NonNullable<typeof tx.execBounded>)(["DROP TABLE b_two"], 0),
+            )
+            .then(
+              () => undefined,
+              (x: unknown) => x,
+            );
+          expect(e).toMatchObject({ sqlState: "55P03" });
+          expect(await tablesIn(db)).toEqual(["b_two"]);
+          expect(await setting()).toBe("1234ms");
+        });
+      },
+      T,
+    );
+  });
+
   describe("closing", () => {
     it(
       "waits for the transaction in progress, refuses what is asked after, and may be asked twice",
@@ -1674,11 +1810,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         await closing;
         await s.close();
         expect(await codeOf(s.read(async () => {}))).toBe("store_closed");
-        const left = await pg.admin(
-          "SELECT count(*)::int4 AS n FROM pg_stat_activity WHERE datname = $1",
-          [db],
-        );
-        expect(left.rows[0]?.["n"]).toBe(0);
+        // Closed: its connection ended.
+        expect(await connectionsLeft(db)).toBe(0);
         expect((await pg.sql(db, "SELECT count(*)::int4 AS n FROM t")).rows[0]?.["n"]).toBe(1);
       },
       T,

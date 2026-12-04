@@ -296,6 +296,12 @@ class Replay {
   readonly unitsInConflict = new Set<string>();
   /** Units judged as in conflict (conflict criterion ⑤), while a write's group is judged again. */
   readonly forcedUnits = new Set<string>();
+  /**
+   * Fields of the write being judged whose corroboration had a changed part that merged: on the
+   * current state that part may be gone, the field then left with no applied item. In a group in
+   * conflict it is judged again all the same (05-time «用同样的值写», 09-references «所见区间»).
+   */
+  readonly mergedChanges = new Set<FieldId>();
   readonly takeFilled = new Map<OpNumber, Set<string>>();
   readonly decidedItems = new Map<OpNumber, Set<string>>();
   /** Candidate fields judged in this replay: whether the conflict met a revoke (see `Recorded`). */
@@ -696,9 +702,9 @@ class Replay {
       if (originals.length > 1) segmentStats.merged++;
       it.k = originals[0]?.k ?? -1;
     }
-    // An original index with no readable block left (every block of it removed by deletions
-    // carried out; restated as dropped, now a contribution again) takes its number back, by
-    // start, before new numbers are given.
+    // An index as written with no readable block left (every block of it removed by deletions
+    // carried out) takes its number back, by start, before new numbers are given. An index a
+    // deletion numbered never does (09 §5.7).
     const readable = new Set(base.map((b) => b.k));
     const back = [
       ...new Set(
@@ -710,9 +716,13 @@ class Replay {
           .map((h) => h.k),
       ),
     ]
-      .filter((k) => !readable.has(k))
+      .filter((k) => !readable.has(k) && writeTime.some((w) => w.k === k))
       .sort((a, b) => a - b);
-    let next = Math.max(-1, ...base.map((b) => b.k), ...back) + 1;
+    // The largest index used, by the block each index was last given, a restatement as dropped
+    // included (09 §5.7): a cancelled deletion's blocks are not counted, the cancellation's
+    // restatement as dropped of an index only it gave is.
+    const used = hist.filter((h) => !this.rec.cancelled.has(h.by)).map((h) => h.k);
+    let next = Math.max(-1, ...base.map((b) => b.k), ...back, ...used) + 1;
     for (const it of fresh) {
       if (it.k >= 0) continue;
       const k = back.shift();
@@ -1074,7 +1084,8 @@ class Replay {
    * value of the latest sync contribution, and the operation of the latest one in effect (applied
    * or corroborated, not registered as reverted); with none in effect, the operation the row got
    * its key from (the write by key that created it, or the key added to it); with none of those
-   * either (the op creating the row), the state just before `n`.
+   * either (the op creating the row), the state just before `n`. A key transferred to the row
+   * (`keyFrom`): a field without a sync contribution of its own takes the revoked row's value.
    */
   syncBaseline(
     f: FieldId,
@@ -1092,7 +1103,17 @@ class Replay {
       )
       .map((o) => o.op);
     const position = inEffect.at(-1)?.op ?? (keyed.length > 0 ? Math.min(...keyed) : n - 1);
-    return last?.content.kind === "value"
+    // A key transferred to this row: with no sync contribution of its own on `f`, the revoked
+    // row's latest one gives the baseline value; the position is still this row's.
+    if (last === undefined) {
+      const from = this.ops.find(
+        (o): o is WriteOp => o.kind === "write" && o.op < n && o.keyFrom !== undefined,
+      )?.keyFrom?.baseline[f];
+      return from !== undefined
+        ? { has: true, value: from, position }
+        : { has: false, value: null, position };
+    }
+    return last.content.kind === "value"
       ? { has: true, value: last.content.value, position }
       : { has: false, value: null, position };
   }
@@ -1106,6 +1127,7 @@ class Replay {
     const seen = o.seenCurrent ? n - 1 : (o.seen ?? n - 1);
     const cur = n - 1;
     const fresh: Item[] = [];
+    this.mergedChanges.clear();
     // Where this write itself makes the entity begin to exist, at the position compared (the
     // version seen, or the current one for whether a corroboration still holds): every required
     // field given by it (not empty) or with a value there already (with none required, any field
@@ -1152,11 +1174,15 @@ class Replay {
     // with the unit forced; their corroborated parts stay as they are.
     const groupsHit = [...this.unitsInConflict].filter((u) => u.includes(","));
     this.unitsInConflict.clear();
+    const merged = new Set(this.mergedChanges);
+    this.mergedChanges.clear();
     if (groupsHit.length > 0) {
+      // A field with an applied part, or whose corroboration's changed part merged: judged again,
+      // that part a candidate over its seen interval, though on the current state it was gone.
       const again = (Object.keys(o.fields) as FieldId[]).filter(
         (f) =>
           groupsHit.includes(this.unitOf(f).join(",")) &&
-          fresh.some((x) => x.target === f && x.status === "applied"),
+          (merged.has(f) || fresh.some((x) => x.target === f && x.status === "applied")),
       );
       if (again.length > 0) {
         for (const f of again) {
@@ -1172,6 +1198,7 @@ class Replay {
         } finally {
           this.forcedUnits.clear();
           this.unitsInConflict.clear();
+          this.mergedChanges.clear();
         }
       }
     }
@@ -1313,6 +1340,7 @@ class Replay {
       // judge has it: under the rules as they are the interval ends at the field's next blocking
       // point, so it is all the same or all changed; kept as a cut so that it stays right if
       // what blocks a default end changes.
+      this.mergedChanges.add(f);
       const now = this.resolve(o.valid, f, cur, o.now);
       if (now === null) return;
       const nowSegs = this.segments([now.valid]).filter((s) => covers(now.valid, s));
@@ -2747,9 +2775,48 @@ class Replay {
         if (xs.some((x) => x.k === b.k)) continue;
         added.push({ k: b.k, valid: b.valid, by, dropped: true });
       }
+      // A cancellation: an index a deletion numbered whose interval blocks all came from
+      // cancelled deletions is restated as dropped (09 §5.9 «哪些项要重述» item 4).
+      if (cancelled !== undefined) {
+        for (const k of this.onlyCancelledGave(key)) {
+          if (xs.some((x) => x.k === k) || added.some((a) => a.k === k)) continue;
+          added.push({ k, valid: [], by, dropped: true });
+        }
+      }
       if (added.length > 0)
         this.rec.history.set(key, [...(this.rec.history.get(key) ?? []), ...added]);
     }
+    // A cancellation also says such an index on an (event, target) left with no item. On one a
+    // deletion still pending removes whole, the result lists no dropped item (`deletedItem`) and
+    // the number counts either way.
+    if (cancelled === undefined) return;
+    for (const key of [...this.rec.history.keys()]) {
+      if (groups.has(key)) continue;
+      const dropped = this.onlyCancelledGave(key).map(
+        (k): HistoryEntry => ({ k, valid: [], by, dropped: true }),
+      );
+      if (dropped.length > 0)
+        this.rec.history.set(key, [...(this.rec.history.get(key) ?? []), ...dropped]);
+    }
+  }
+
+  /**
+   * The indices of (event, target) `key` only cancelled deletions gave an interval (09 §5.7): not
+   * written by the operation, every block of it a cancelled deletion's (one a block counted gave
+   * as dropped has its number kept already).
+   */
+  onlyCancelledGave(key: string): number[] {
+    const hist = this.rec.history.get(key) ?? [];
+    const written = new Set((this.rec.writeTime.get(key) ?? []).map((w) => w.k));
+    // Any block counted, a restatement as dropped included: given an interval, or its number
+    // kept already.
+    const counted = new Set(hist.filter((h) => !this.rec.cancelled.has(h.by)).map((h) => h.k));
+    const out = new Set<number>();
+    for (const h of hist) {
+      if (h.dropped || !this.rec.cancelled.has(h.by)) continue;
+      if (!written.has(h.k) && !counted.has(h.k)) out.add(h.k);
+    }
+    return [...out].sort((a, b) => a - b);
   }
 
   /** Who gave the index's block as last given, counting the deletion `cancelled` as not cancelled. */
@@ -3023,6 +3090,17 @@ function restatedOnItsOwn(
  * writes in the grace period run on the state after the deletion); every deletion event replays
  * the whole log with the deleted set it leaves, keeping what the definition keeps as recorded.
  */
+/** By field, the value of a replay's latest sync contribution, where it has one. */
+const valuesOf =
+  (r: Replay) =>
+  (fields: readonly FieldId[]): Partial<Record<FieldId, FieldValue>> =>
+    Object.fromEntries(
+      fields.flatMap((f) => {
+        const b = r.syncBaseline(f, Number.MAX_SAFE_INTEGER as OpNumber);
+        return b.has ? [[f, b.value]] : [];
+      }),
+    );
+
 export function evaluateLog(
   schema: TableSchema,
   log: readonly LogEntry[],
@@ -3514,9 +3592,10 @@ export function evaluateLog(
       rec.rejudged.set(etKey(x.event, x.target), x.judged);
       rec.rejudgedAt.set(etKey(x.event, x.target), x.at);
     }
-    return { steps, final: replay(deletedNow()).result(), removed: [...rec.removed].sort() };
+    const r = replay(deletedNow());
+    return { steps, final: r.result(), removed: [...rec.removed].sort(), syncValues: valuesOf(r) };
   }
-  return { steps, final: prevState, removed: [...rec.removed].sort() };
+  return { steps, final: prevState, removed: [...rec.removed].sort(), syncValues: valuesOf(prev) };
 }
 
 /**

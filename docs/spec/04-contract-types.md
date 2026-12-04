@@ -3,7 +3,7 @@
 English · [简体中文](../zh-CN/spec/04-contract-types.md)
 
 > This document is the **structure** of the operation contract: the parameters, results, errors and all enumerations of every operation, written as TypeScript types. The rules and explanations (what is returned when, and why) are in [`04-contract.md`](04-contract.md); the kernel rules are in [`03-data-model/`](03-data-model/README.md); how MCP and HTTP carry the contract is in [`05-surfaces.md`](05-surfaces.md).
-> **Field names, nested structures and enumeration values are defined by this document.** The two packages `contract-core` / `contract` in the implementation correspond to it item by item; OpenAPI is generated from them, and the MCP `inputSchema` is composed from the types in this file by the mapping table in section 1 of [`05-surfaces.md`](05-surfaces.md). The `description` of an MCP parameter is wording written for the model, and its original text is in [`05-surfaces.md`](05-surfaces.md) 9.1; the comments on parameters in this document describe types and constraints.
+> **Field names, nested structures and enumeration values are defined by this document.** The two packages `contract-core` / `contract` in the implementation correspond to it item by item; the MCP `inputSchema` is composed from the types in this file by the mapping table in section 1 of [`05-surfaces.md`](05-surfaces.md), written by hand rather than generated from the contract ([`02-architecture.md`](02-architecture.md) §6). The `description` of an MCP parameter is wording written for the model: what it must make clear is in [`05-surfaces.md`](05-surfaces.md) 9.1, and the text is in the implementation; the comments on parameters in this document describe types and constraints.
 
 ## 0. Conventions
 
@@ -443,6 +443,7 @@ interface CatalogList extends CommonResult, PageResult {
   level: "list";
   slots: Array<{
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
+    description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
@@ -512,6 +513,12 @@ interface MigrationStatus {
   state: "building" | "failed";
   progress?: { done: number; total: number };  // @later: in the first version the build is one transaction, with no progress before it commits
   item?: ItemId;                 // the corresponding schema_change (or @later migration_diff) item
+  failure?: {                    // only in an item's detail, the build having failed on a value that does not convert: where the first such value is, worked out again on the log as it is when read (data model "Failure and crash"); never the value
+    table: TableName;            // by its name in the version migrated from
+    field: FieldName;
+    row: RowId;
+    reason: "out_of_range" | "unit_dimension";
+  };
 }
 ```
 
@@ -525,6 +532,7 @@ Example (`level: "list"`):
   "level": "list", "total": 3,
   "slots": [{
     "slot": "ledger", "slot_id": "sl_4KTZ…", "sv": 2, "timezone": "Asia/Shanghai",
+    "description": "Household spending and budgets; not investments",
     "tables": [
       { "table": "expenses", "kind": "base", "description": "One row per expense" },
       { "table": "budgets", "kind": "base", "description": "Monthly budget per category" },
@@ -981,7 +989,7 @@ Example:
   "now_awaiting": [], "now_awaiting_total": 0,
   "superseded": [], "superseded_total": 0,
   "dangling_refs": [], "dangling_refs_total": 0,
-  "not_deleted": [{ "kind": "retained_metadata" }],
+  "not_deleted": [{ "kind": "schema_text" }, { "kind": "retained_metadata" }, { "kind": "connection_names" }, { "kind": "operation_labels" }],
   "orphaned_sources": [], "orphaned_sources_total": 0,
   "local_deferred": true
 }
@@ -1284,8 +1292,9 @@ interface PremiseRef {
 interface WriteResult extends CommonResult {
   /** saved: all fields have taken effect (also when flagged items were generated). pending: some field became a candidate or went to awaiting confirmation. A skipped op by external key does not affect it. */
   status: "saved" | "pending" | "job" /* @later */;
-  /** The receipt's table names and field names are given by the version of the request's sv, consistent with this sv (as in the rule of 03-data-model/07 for how a write resolves names).
-   *  A replay (replayed) follows the same version, not converted to the version current at the replay: the parts both receipts give are the same byte for byte as the first receipt. */
+  /** The receipt's table names and field names are given by the version of the request's sv, consistent with this sv (as in the rule of 03-data-model/07 for how a write resolves names);
+   *  values are given in the version in effect at the write (as recorded: a quantity carries its unit, a decimal its digits), and the first receipt's unit_converted and rounded say how they were converted and rounded.
+   *  A replay (replayed) does the same, not converted to the version current at the replay: the parts both receipts give are the same byte for byte as the first receipt. */
   sv: Sv;
   /** The write number of this write. Not given when all ops in the request are by external key and unchanged / skipped, since no event is produced. */
   seq?: Seq;
@@ -1688,7 +1697,7 @@ type SchemaChangeCode =
   | "declare_extends"               // declares conformance to an official schema (class metadata)  @later
   // derived table
   | "change_rule"
-  // descriptions and aliases of tables, fields and derived fields
+  // descriptions (of the slot, tables, fields and derived fields) and aliases (of tables, fields and derived fields)
   | "change_description" | "change_aliases"
   // @later: when it appears in a draft, the whole draft reports not_in_this_version; it does not appear in results of the first version
   | "reextract";
@@ -1720,7 +1729,7 @@ The correspondence between change codes, classes and the automatic-effect catego
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`, `rename_field` | `metadata` | `rename_unused` (when no connection other than the submitter has used it in the last 30 days) |
-| `change_description`, `change_aliases` | `metadata` | `description` |
+| `change_description` (descriptions of the slot, a table, a field), `change_aliases` | `metadata` | `description` |
 | `change_duplicate_keys` | `metadata` | `duplicate_keys` |
 | `change_together` | `metadata` | — |
 | `change_time_field` | `metadata` | On a table never written: `restructure_unused`; otherwise — |
@@ -1842,7 +1851,7 @@ Example:
   "now_awaiting": [], "now_awaiting_total": 0,
   "superseded": [], "superseded_total": 0,
   "dangling_refs": [], "dangling_refs_total": 0,
-  "not_deleted": [{ "kind": "retained_metadata" }],
+  "not_deleted": [{ "kind": "schema_text" }, { "kind": "retained_metadata" }, { "kind": "connection_names" }, { "kind": "operation_labels" }],
   "orphaned_sources": [], "orphaned_sources_total": 0,
   "local_deferred": true,
   "derived": [{ "table": "ledger.monthly_total", "key": { "month": "2026-11-01" }, "field": "total",
@@ -1929,6 +1938,8 @@ type Warning =
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }                           // deletion_preview, delete, and the detail of a deletion item closed on expiry: the affected rows have external keys,
                                                                                                      // and after physical erasure saveslot does not remember the key, so when a connector syncs the same record again it reappears as a new row. rows has at most 50 rows
   | { code: "single_field_external_key"; table: TableName }                                          // schema_draft: the external key has only one field, so IDs may collide when several source systems write this table
+  | { code: "sql_rewritten"; from: string; to: string; line?: number }                               // sql: an expression the caller wrote was read as another form (11-restricted-sql "Time"), one each.
+                                                                                                     // from is that expression in the caller's original text (not the whole statement), to the form it was read as (with the instants computed and the time zone used), line its line number in the original text
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft: the group key of a derived table comes from a free-text field and is cleared along with the group on deletion
   | { code: "job_items_appended"; op: number; job: JobId };                                          // @later
 
@@ -1959,16 +1970,16 @@ interface ConnectionsIssueParams {
   /** Recommended form: "device · agent". Unique under the same user; a duplicate reports invalid_argument (duplicate_name, param: "name"); compared code point by code point on the stored string, without case folding; the name of a revoked or disabled connection is still occupied (in the history one name refers to only one principal). */
   name: string;
   /** Must include saveslot.read. Default ["saveslot.read", "saveslot.write", "saveslot.schema"]: can read and write and can create slots, cannot delete; `saveslot.delete` must always be given explicitly.
-   *  When an OAuth authorization request has no requested scope, ["saveslot.read", "saveslot.write"] is given (04-contract section 12). */
+   *  When an OAuth authorization request has no requested scope, all four are offered, all preselected (04-contract section 12). */
   scopes?: Scope[];
   /** Slot scope: an array of slot names or slot_ids. Not given = all (including ones created later). When given: each must exist (otherwise not_found / slot), and it must not be an empty array (invalid_argument / empty_slots).
-   *  It cannot be changed after issuing. */
+   *  It can be changed after issuing by connections.update. */
   slots?: SlotName[];
 }
 
 interface Connection {
   id: ConnectionId; name: string; scopes: Scope[];
-  slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, and no slot is visible (not all slots)
+  slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, or a range put back by a restore is empty (09 §5.3), and no slot is visible (not all slots)
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
   created_at: Instant;
@@ -1986,7 +1997,18 @@ interface ConnectionsIssueResult extends Connection {
 interface ConnectionsListParams { include_revoked?: boolean; limit?: number; cursor?: Cursor }   // include_revoked: true lists both revoked and disabled ones; by default neither is listed
 interface ConnectionsListResult extends PageResult { connections: Connection[] }
 
-interface ConnectionsUpdateParams { id: ConnectionId; name: string }   // can only rename. A revoked or disabled connection can also be renamed (the uniqueness check still applies); renaming to the current name records no event and returns the current result
+/** One item per call: name or slots. Giving both reports invalid_argument / mutually_exclusive; giving neither reports invalid_argument / missing. */
+type ConnectionsUpdateParams =
+  | { id: ConnectionId; name: string }   // rename. A revoked or disabled connection can also be renamed (the uniqueness check still applies); renaming to the current name records no event and returns the current result
+  | { id: ConnectionId; slots: SlotName[] | "all" };
+    // change the slot range: "all" = all (including ones created later); an array is validated as in ConnectionsIssueParams.slots (exists and visible, deduplicated, not empty).
+    // The scope does not change.
+    // Order of judgement: the connection does not exist → not_found; revoked or disabled → invalid_argument / connection_inactive (param: "id");
+    //   an empty array → invalid_argument / empty_slots; a slot in the list that does not exist or is not visible → not_found / slot;
+    //   the same as the current range → no event is recorded and the current result is returned.
+    // "The same": first remove the removed slots from the stored range, then compare with the new list after sorting by ID ascending and deduplicating; both being all also counts as the same.
+    //   This is the range that connections.list lists, so the CLI reaches the same conclusion by comparing against it.
+    // Takes effect from this connection's next request (04-contract section 12).
 interface ConnectionsRevokeParams { id: ConnectionId }
 type ConnectionsUpdateResult = Connection;
 type ConnectionsRevokeResult = Connection;                             // state is revoked and revoked_at is filled in; revoking again returns the same result
@@ -2251,7 +2273,7 @@ The accompanying fields of each error code:
 
 | `code` | `reason` | Other accompanying fields |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
+| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
 | `unknown_table` / `unknown_field` | — | `name`, `nearest: string[]` (only visible names, at most 3; an object whose alias equals `name` after the folding comparison of `keymatch@1` has its name first; the rest by edit distance after folding from small to large, ties by the `C` ordering of the name) |
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed); `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`, `revoked_by: Seq` (restore with `revert: {undo}`) |
@@ -2270,11 +2292,11 @@ The accompanying fields of each error code:
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions; re-read from the first page) | `deletion?: ItemId` (the `dc_` that has already been executed) |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?` |
-| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` | `retry_after?` |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) | `deletion?: ItemId` (the `dc_` that has already been executed) |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is earlier than a deletion confirmation or cancellation that gave its target a new `ver`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4) |
+| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
-| `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed) |
+| `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: only with `unsupported_format`, `newer_version` / `unrecognized` ([`04-contract.md`](04-contract.md)) |
 | `referenced` (`@later`) | — | `referrers`, `alternatives` |
 | `lease_expired` (`@later`) | `expired` / `migration_abandoned` / `migration_switched` | — |
 
@@ -2294,7 +2316,7 @@ Which operations return which error codes:
 | `resolve` | `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` |
 | `delete` | `handle_expired`, `preview_outdated` |
-| `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` that does not exist: `slot`) |
+| `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` or `connections.update` that does not exist: `slot`); `connections.update`: `invalid_argument` (`mutually_exclusive`, `missing`, `empty_slots`, `connection_inactive`, `duplicate_name`) |
 | `slots.remove` | `not_found` (`slot`) |
 | `policy.get` | `not_found` (`slot`) |
 | `policy.set` | `not_found` (`slot`), `invalid_argument` (`auto_apply`: an unknown or repeated category), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |

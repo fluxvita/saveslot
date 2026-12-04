@@ -5,7 +5,8 @@
 //
 // The same structure also holds a `sql` query (S): the forms only S admits are the `param`, `sublink`
 // and `win` expressions and the `Query` tree below; a derived rule's `RuleStatement` keeps its
-// one-table shape.
+// one-table shape. `zoned_cmp` and `at_call` are never parsed: the analysis of a `sql` query puts
+// them in the place of what it reads as another form (11 «时间»).
 //
 // `loc` is a byte offset into the text the rule was parsed from (for line numbers).
 
@@ -16,7 +17,9 @@ export type CastTarget =
   | { readonly t: "numeric"; readonly precision?: number; readonly scale?: number }
   | { readonly t: "bigint" }
   | { readonly t: "date" }
-  | { readonly t: "timestamp" };
+  | { readonly t: "timestamp" }
+  /** `INTERVAL '…'` and casts of a string constant to interval (S only, 11 «类型»). */
+  | { readonly t: "interval" };
 
 export type BoolTest =
   | "is_true"
@@ -121,7 +124,62 @@ export type Expr =
       readonly filter?: Expr;
       readonly over: OverClause;
       readonly loc: Loc;
-    };
+    }
+  /**
+   * A zoned date-time column compared with a value the call fixes (S, made by the analysis in place
+   * of the comparison the caller wrote; 11 «时间»): a date stands for the start of that day in the
+   * column's slot time zone, a local date-time for that wall-clock time there. The instants are
+   * worked out by saveslot when the query is rewritten (./sql-rewrite.ts), never in the database.
+   */
+  | {
+      readonly k: "zoned_cmp";
+      readonly op: CmpOp | "between" | "not_between";
+      readonly arg: Expr;
+      /** One value; two for BETWEEN. */
+      readonly values: readonly CallValue[];
+      /** The column's slot time zone. */
+      readonly zone: string;
+      readonly loc: Loc;
+    }
+  /**
+   * An instant the call fixes (S, made by the analysis): `saveslot_now()` moved by hours (exact)
+   * or by days (calendar days in the query's time zone, the wall-clock time kept), or an instant
+   * worked out already.
+   */
+  | { readonly k: "at_call"; readonly v: AtCall; readonly loc: Loc };
+
+export type CmpOp = "=" | "<>" | "<" | "<=" | ">" | ">=";
+
+/** A step a date is moved by: whole days, or whole months (a month end clamps, as PostgreSQL does). */
+export type DateStep = { readonly days: number } | { readonly months: number };
+
+/** A step `saveslot_now()` is moved by. */
+export type NowStep = { readonly hours: number } | { readonly days: number };
+
+/** A date the call fixes: a date literal, `$n` or `saveslot_today()`, moved by some steps. */
+export interface CallDate {
+  readonly base:
+    | { readonly k: "str"; readonly value: string }
+    | { readonly k: "param"; readonly n: number }
+    | { readonly k: "today" };
+  readonly steps: readonly DateStep[];
+}
+
+/** What a zoned date-time column is compared with (`zoned_cmp`). */
+export type CallValue =
+  | { readonly k: "date"; readonly date: CallDate }
+  /** A local date-time without an offset (`YYYY-MM-DD HH:MM[:SS]`, or with `T`). */
+  | { readonly k: "local"; readonly text: string }
+  /** An instant literal with an offset, as written. */
+  | { readonly k: "instant"; readonly text: string }
+  /** `$n`: a date or an instant with an offset, by the value the call gives. */
+  | { readonly k: "param"; readonly n: number }
+  /** Another instant, the other bound of a BETWEEN with a date (compared as it is). */
+  | { readonly k: "expr"; readonly e: Expr };
+
+export type AtCall =
+  | { readonly k: "now"; readonly steps: readonly NowStep[] }
+  | { readonly k: "instant"; readonly text: string };
 
 export interface Target {
   /** `AS` name as written, if any. */

@@ -167,9 +167,15 @@ export interface WriteInput extends OpBase, SeenVersion {
    * items are sync contributions. Hitting a row (`creates` absent), each field is judged on its
    * own sync baseline (./sync.ts), worked out here: `seen` and `seenExplicit` are not read, and the
    * record keeps the positions. `keyFields`: the table's key fields, never among `fields` when it
-   * hits a row (no-ops, left out by the caller).
+   * hits a row (no-ops, left out by the caller). `inherited`: the row holds a key transferred from
+   * a revoked row (09-references-conflict-sync «冲突判据»), by field the value of that row's latest
+   * sync contribution: the baseline value of a field this row has no sync contribution on yet.
    */
-  readonly sync?: { readonly keyFields: readonly FieldId[]; readonly creates?: true };
+  readonly sync?: {
+    readonly keyFields: readonly FieldId[];
+    readonly creates?: true;
+    readonly inherited?: Readonly<Partial<Record<FieldId, FieldValue>>>;
+  };
 }
 
 export interface RevokeInput extends OpBase, SeenVersion {

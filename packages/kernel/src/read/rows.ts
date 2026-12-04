@@ -33,6 +33,7 @@ import {
   keysOf,
   type Rational,
   rationalOf,
+  type Visibility,
 } from "../request/index.ts";
 import { valueOut } from "../time/index.ts";
 import { intervalOf } from "./interval.ts";
@@ -775,7 +776,50 @@ export function queryIdentity(plan: QueryPlan, given: { at: boolean }): string {
     .slice(0, 32);
 }
 
+/**
+ * The caller's range as a later page binds it (04-contract §15 «翻页»): all slots, or a digest of the
+ * slots (and tables) it lists, as stored, not the slots it stands for now. A range of all slots
+ * stays the same while slots are created and removed; a range changed by a user session
+ * (`principal.scope_changed`) does not.
+ */
+export function rangeOf(visibility: Visibility): string {
+  if (visibility.kind === "all") return "all";
+  const slots = [...visibility.slots]
+    .map((s) => ({
+      slot: s.slot,
+      ...(s.tables === undefined ? {} : { tables: s.tables.map((t) => t.table).sort() }),
+    }))
+    .sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0));
+  return createHash("sha256")
+    .update(canonicalize(slots as never))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * A position whose range is not the caller's now (`rangeOf`): expired, read again from the first
+ * page (04-contract §15), `scope_changed`. A position without one is of the format from before
+ * positions bound it: whether the range changed since cannot be told, so it is expired too, as a
+ * position of an older format (`format_changed`, 04-contract-types `handle_expired`), not as a
+ * changed range, which a connection whose range never changed would be told otherwise.
+ */
+export function checkRange(given: unknown, range: string, param: string): void {
+  if (given === range) return;
+  if (given === undefined) {
+    throw new ReadError("handle_expired", "the position is of an older format", {
+      reason: "format_changed",
+      param,
+    });
+  }
+  throw new ReadError("handle_expired", "the caller's slot range changed since the first page", {
+    reason: "scope_changed",
+    param,
+  });
+}
+
 export interface Position {
+  /** The caller's range at the first page (`rangeOf`). */
+  readonly range: string;
   /**
    * The first page's operation number: later pages read the state after it. For a read whose point
    * can be earlier than its first page (a record point: `history` `as_of`, and `changes` with an
@@ -828,6 +872,7 @@ export function encodePosition(identity: string, p: Position, version = 1): stri
       s: p.seq,
       t: p.at,
       r: p.restoreCount,
+      w: p.range,
       k: p.keys,
       ...(p.condition !== undefined ? { c: p.condition } : {}),
       ...(p.since !== undefined ? { f: p.since } : {}),
@@ -847,6 +892,8 @@ export function decodePosition(
     readonly specs: readonly KeySpec[];
     readonly restoreCount: number;
     readonly latest: number;
+    /** The caller's range now (`rangeOf`). */
+    readonly range: string;
     /** Whether the call carries a business time condition (`as_of` only). */
     readonly condition?: true;
     /** Whether the call carries a resolved `since` (`changes` only). */
@@ -878,6 +925,7 @@ export function decodePosition(
   // `n` (the total) only where the call carries one, beside any of the shapes below.
   const shape = isObj(o)
     ? [...keysOf(o)]
+        .filter((x) => x !== "w")
         .filter((x) => !(x === "n" && check.total === true))
         .filter((x) => !(x === "l" && (check.condition === true || check.since === true)))
         .sort()
@@ -919,6 +967,7 @@ export function decodePosition(
       param,
     });
   }
+  checkRange(get(o, "w"), check.range, param);
   // A deletion confirmed or cancelled since the first page, in any slot (04-contract §15): what a
   // read leaves out changed between the pages, so a later one could give a stretch twice or miss
   // one. Wider than needed on purpose: one rule for every position, and a deletion is rare.
@@ -998,6 +1047,7 @@ export function decodePosition(
     else throw bad();
   }
   return {
+    range: check.range,
     seq,
     at,
     restoreCount: r,

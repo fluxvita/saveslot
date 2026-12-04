@@ -33,7 +33,7 @@ import {
   deletionResult,
   replayDeletion,
 } from "./replay-deletion.ts";
-import { type GivenBlock, givenByRecords } from "./restate.ts";
+import { type GivenBlock, givenByRecords, onlyCancelledGave } from "./restate.ts";
 import type { Stretch } from "./results.ts";
 import {
   type Decision,
@@ -444,7 +444,7 @@ function compare(
           second,
           first,
           before,
-          withoutFirst,
+          onlyCancelledGave(withoutFirst, once.restated),
           fromFirst,
           () => [],
           NO_GRACE,
@@ -524,7 +524,7 @@ function compare(
           first,
           second,
           before,
-          afterFirst,
+          onlyCancelledGave(afterFirst, then.restated),
           fromSecond,
           () => [],
           NO_GRACE,
@@ -562,7 +562,7 @@ function compare(
           new Set(),
           first,
           afterCB,
-          latestBoth,
+          onlyCancelledGave(latestBoth, [...once.restated, ...then.restated]),
           fromFirstThen,
           () => [],
           NO_GRACE,
@@ -1401,6 +1401,87 @@ describe("a group value past a field's seen interval (a property counterexample)
   });
 });
 
+describe("a corroboration's changed part on a group in conflict (a property counterexample)", () => {
+  // The state table with group {f2, f3}, seed -1743775818 of the property above; `second` gives
+  // #21 and #51 f3 = "m" from sources of their own, and the deletion takes M20. #51, seen #11,
+  // writes f2 = 9 with evidence and f3 to the next change: f2 corroborates on [11-01, 11-03) and
+  // the part #31 changed, [11-03, ∞), is judged as a write (05-time «用同样的值写»). The group
+  // conflicts with #41, so that part is a candidate over its seen interval (09-references
+  // «冲突判据» ⑤, «所见区间»), when written and in the replay.
+  it("the deletion's replay leaves what the reference evaluator gives", () => {
+    const ops = [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+        fields: { f2: { value: "9", sources: ["S6"] } },
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 0,
+        valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+        fields: { f2: { value: "9", sources: ["S4"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        seen: 20,
+        valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "next_change" } },
+        fields: { f2: { value: "1", sources: ["S2"], explicit: false } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 40,
+        event: 41,
+        seen: 30,
+        valid: {
+          from: { mode: "given", value: "2026-11-01" },
+          to: { mode: "given", value: "2026-11-03" },
+        },
+        fields: { f3: { value: "1", sources: ["S3"], explicit: false } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 50,
+        event: 51,
+        seen: 10,
+        valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+        fields: { f2: { value: "9", sources: ["S5"], explicit: true } },
+      },
+      {
+        kind: "write",
+        op: 60,
+        event: 61,
+        seen: 50,
+        valid: {
+          from: { mode: "given", value: "2026-11-01" },
+          to: { mode: "given", value: "2026-11-03" },
+        },
+        fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+      },
+      {
+        kind: "write",
+        op: 70,
+        event: 71,
+        seen: 60,
+        valid: {
+          from: { mode: "given", value: "2026-11-01" },
+          to: { mode: "given", value: "2026-11-03" },
+        },
+        fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+      },
+    ] as Op[];
+    compare({ ...STATE, groups: GROUPS }, true, ops, [], 0, [20, 50]);
+  });
+});
+
 describe("two deletions, the first cancelled: the items left numbered otherwise (a property counterexample)", () => {
   // State table, seed -1335765174 of the reverts property. #61 takes the previous value against
   // #41 and #51; #71 writes f2 = 2 from 11-01 to the next change; the decision inserts an undo
@@ -1858,9 +1939,10 @@ describe.each(both)("%s table, reverts", (_, schema, isState) => {
 describe("an undo's write-backs after two deletions, the first cancelled (a property counterexample)", () => {
   // A take, then an undo of #70 on group {f2, f3}; S1 (#61) and S4 (#71, #81) deleted in turn. Both
   // indices of the undo's write-back on f2 were first given by the first deletion alone; after its
-  // cancellation the kernel keeps one as #0, the reference evaluator (clearing by ends) as #1.
-  // Status, interval and value agree: those two are compared without the index, every other item
-  // with it.
+  // cancellation the kernel restates both as dropped and numbers the write-back left #2 (09 §5.7),
+  // the reference evaluator (clearing by ends) keeps it as #1. Status, interval and value agree:
+  // the write-back is compared without the index, every other item with it. The kernel's indices
+  // are the fixed case in cancelled-index.test.ts.
   it("the state after the cancellation is the second deletion's alone, as the reference evaluator gives it", () => {
     const ops: Op[] = [
       {

@@ -18,6 +18,7 @@ import { join } from "node:path";
 import {
   checkMode,
   credentialsDir,
+  hasSlotIdShape,
   readTenantDirectory,
   sessionFile,
 } from "@fluxvita/saveslot-service";
@@ -58,25 +59,41 @@ async function modeProblem(path: string, mode: 0o600 | 0o700): Promise<string | 
   }
 }
 
-/** Every table of every slot, with its rows' scale when over the comfortable line. */
-async function scaled(
-  home: string,
-): Promise<{ table: string; rows: number; level: string }[] | undefined> {
-  const out: { table: string; rows: number; level: string }[] = [];
-  const slots: { slot: string; tables: string[] }[] = [];
+interface ListedSlot {
+  readonly slot: string;
+  readonly slot_id: string;
+  readonly tables: readonly string[];
+}
+
+/** Every slot, page by page from the catalog; undefined when it cannot be read. */
+async function listSlots(home: string): Promise<ListedSlot[] | undefined> {
+  const slots: ListedSlot[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 1000; page++) {
     const v = (await withSession(
       home,
       `/v1/slots?limit=200${cursor !== undefined ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
     )) as
-      | { slots?: { slot: string; tables: { table: string }[] }[]; next_cursor?: string }
+      | {
+          slots?: { slot: string; slot_id: string; tables: { table: string }[] }[];
+          next_cursor?: string;
+        }
       | undefined;
     if (v === undefined || !Array.isArray(v.slots)) return undefined;
-    for (const s of v.slots) slots.push({ slot: s.slot, tables: s.tables.map((t) => t.table) });
+    for (const s of v.slots)
+      slots.push({ slot: s.slot, slot_id: s.slot_id, tables: s.tables.map((t) => t.table) });
     if (typeof v.next_cursor !== "string") break;
     cursor = v.next_cursor;
   }
+  return slots;
+}
+
+/** Every table of every slot, with its rows' scale when over the comfortable line. */
+async function scaled(
+  home: string,
+  slots: readonly ListedSlot[],
+): Promise<{ table: string; rows: number; level: string }[] | undefined> {
+  const out: { table: string; rows: number; level: string }[] = [];
   for (const s of slots) {
     for (let i = 0; i < s.tables.length; i += 10) {
       const names = s.tables
@@ -376,7 +393,11 @@ export async function findings(
 
   // The reminders, from the service when it is ready.
   if (h?.state !== "ready") {
-    add({ verdict: "skipped", item: "clock, data scale", says: TEXTS.doctorNeedsService });
+    add({
+      verdict: "skipped",
+      item: "clock, data scale, slot names",
+      says: TEXTS.doctorNeedsService,
+    });
     return out;
   }
   const end = (await withSession(home, "/v1/log/end")) as
@@ -405,7 +426,8 @@ export async function findings(
       await lastStart(home),
     ),
   });
-  const tables = await scaled(home);
+  const slots = await listSlots(home);
+  const tables = slots === undefined ? undefined : await scaled(home, slots);
   if (tables === undefined) {
     add({ verdict: "skipped", item: "data scale", says: TEXTS.doctorScaleUnread });
   } else if (tables.length === 0) {
@@ -416,6 +438,23 @@ export async function findings(
         verdict: "remind",
         item: "data scale",
         says: TEXTS.doctorScale(t.table, t.rows, t.level),
+      });
+    }
+  }
+  // A slot named before slot names of a slot ID's shape were refused (04-contract «slot»): where a
+  // parameter takes a name or an ID, its name is resolved as an ID. Renaming it is the fix.
+  if (slots === undefined) {
+    add({ verdict: "skipped", item: "slot names", says: TEXTS.doctorScaleUnread });
+  } else {
+    const shaped = slots.filter((s) => hasSlotIdShape(s.slot));
+    if (shaped.length === 0)
+      add({ verdict: "pass", item: "slot names", says: TEXTS.doctorSlotNamesOk });
+    for (const s of shaped) {
+      add({
+        verdict: "remind",
+        item: "slot names",
+        says: TEXTS.doctorSlotNameLikeId(s.slot, s.slot_id),
+        fix: TEXTS.doctorSlotNameLikeIdFix,
       });
     }
   }

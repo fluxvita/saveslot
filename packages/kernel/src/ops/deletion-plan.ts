@@ -28,7 +28,6 @@
 // - `premise`: a premise declaration names an affected row, as its target or its dependent row
 //   (premises with deletion: the forecast and `premise.changed`);
 // - `schema_const`: an affected row holds a schema constant's backfill (not applied with deletion);
-// - `derived`: a derived table depends on an affected table (its `write.derived` events);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
 // - `referenced_revoke_awaiting`: an affected row refers to a row whose revoke awaits for its
@@ -53,12 +52,15 @@ import {
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { positionsOf, readPositionIndex } from "../delete/positions.ts";
 import { type BaseCitations, readCitations, takenAway } from "../delete/taken.ts";
+import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { stateFromRecord, view } from "../judge/index.ts";
 import { deletionResult, replayDeletion } from "../judge/replay-deletion.ts";
 import { givenByRecords } from "../judge/restate.ts";
 import { readTail } from "../log/log.ts";
+import type { Visibility } from "../read/slots.ts";
+import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
@@ -78,7 +80,6 @@ export type RefusedKind =
   | "schema_const"
   /** A row written before a schema switch that rebuilt its table: the replay does not model it. */
   | "schema_switch"
-  | "derived"
   | "item_numbered_anew"
   | "pending_items_touched"
   | "items_restored"
@@ -123,10 +124,23 @@ export interface AffectedSet {
     readonly version: number;
     readonly standing: string;
   }[];
+  /**
+   * The derived partitions the deletion writes, as its trial worked them out (./deletion.ts
+   * `planWithDerived`): by group key (JCS), not partition ID, which a new partition gets at random.
+   * Absent when no derived table reads an affected row: the hash is then as before.
+   */
+  readonly derived?: readonly {
+    readonly table: string;
+    readonly key: string;
+    readonly emptied: boolean;
+    readonly checksum: string | null;
+  }[];
 }
 
 export interface DeletionPlan {
   readonly slot: string;
+  /** The slot's current definition, the one the plan was worked out in. */
+  readonly schema: CompiledSchema;
   /** The slot's policy version now: the deletion's `ctx` and its items record it (09 §5.1). */
   readonly policyVersion: number;
   readonly sources: readonly Seq[];
@@ -143,6 +157,8 @@ export interface DeletionPlan {
   /** The deletion event's own seq, if it were appended now. */
   readonly self: Seq;
   readonly positions: readonly BlockAddress[];
+  /** The derived writes the deletion appends, as its trial worked them out; none without one. */
+  readonly derived?: readonly DerivedWrite[];
   readonly affected: AffectedSet;
   /** SHA-256 of the JCS of `affected`, hex. */
   readonly hash: string;
@@ -156,10 +172,16 @@ export const affectedHash = (a: AffectedSet): string =>
     .update(canonicalize(a as unknown as JsonValue))
     .digest("hex");
 
-/** The sources by their external IDs: one slot, none deleted or pending deletion. */
+/**
+ * The sources by their external IDs: one slot, none deleted or pending deletion, all in a slot the
+ * caller sees whole. One that is not there or not visible (the same bytes), pending deletion or
+ * removed is `not_found` (`source`), each such ID in `sources` with its state (04-contract
+ * «deletion_preview»; 04-contract-types `not_found`).
+ */
 async function sourcesOf(
   tx: ReadTx,
   ids: readonly string[],
+  visibility: Visibility = { kind: "all" },
 ): Promise<{ slot: string; seqs: Seq[]; states: Map<Seq, string> }> {
   if (ids.length === 0) {
     throw new WriteError("invalid_argument", "sources: at least one", {
@@ -175,13 +197,30 @@ async function sourcesOf(
   }>("SELECT seq, source_id, slot_id, deletion_state FROM sources WHERE source_id = ANY($1)", [
     [...new Set(ids)] as never,
   ]);
-  const found = new Map(r.rows.map((x) => [x.source_id, x]));
-  const missing = ids.filter((id) => !found.has(id));
-  if (missing.length > 0) {
-    throw new WriteError("not_found", "no such source", {
+  const found = new Map(
+    r.rows.filter((x) => seesWhole(visibility, x.slot_id)).map((x) => [x.source_id, x]),
+  );
+  const pendingBy = await pendingDeletions(
+    tx,
+    [...found.values()]
+      .filter((x) => x.deletion_state === "pending_deletion")
+      .map((x) => Number(x.seq)),
+  );
+  const states = [...new Set(ids)].flatMap((id) => {
+    const x = found.get(id);
+    if (x === undefined) return [{ id, state: "unknown" }];
+    if (x.deletion_state === "pending_deletion") {
+      const d = pendingBy.get(Number(x.seq));
+      return [{ id, state: "pending_deletion", ...(d !== undefined ? { deletion: d.item } : {}) }];
+    }
+    if (x.deletion_state === "removed") return [{ id, state: "removed" }];
+    return [];
+  });
+  if (states.length > 0) {
+    throw new WriteError("not_found", "a source is not there, not visible or deleted", {
       reason: "source",
       param: "sources",
-      sources: missing,
+      sources: states,
     });
   }
   const slots = [...new Set(r.rows.map((x) => x.slot_id))];
@@ -189,14 +228,6 @@ async function sourcesOf(
     throw new WriteError("invalid_argument", "the sources are in more than one slot", {
       reason: "cross_slot",
       param: "sources",
-    });
-  }
-  const gone = r.rows.filter((x) => x.deletion_state !== "present");
-  if (gone.length > 0) {
-    throw new WriteError("invalid_argument", "a source is deleted or pending deletion", {
-      reason: "pending_deletion_source",
-      param: "sources",
-      sources: gone.map((x) => x.source_id),
     });
   }
   const seqs = r.rows.map((x) => Number(x.seq) as Seq).sort((a, b) => a - b);
@@ -331,9 +362,9 @@ const lastOf = (events: readonly StoredEvent[]): Seq =>
  */
 export async function planDeletion(
   tx: ReadTx,
-  input: { readonly sourceIds: readonly string[] },
+  input: { readonly sourceIds: readonly string[]; readonly visibility?: Visibility },
 ): Promise<DeletionPlan> {
-  const { slot, seqs, states } = await sourcesOf(tx, input.sourceIds);
+  const { slot, seqs, states } = await sourcesOf(tx, input.sourceIds, input.visibility);
   return planDeletionOf(tx, { slot, sources: seqs, states, sourceIds: input.sourceIds });
 }
 
@@ -391,13 +422,6 @@ export async function planDeletionOf(
     }
     if (table.external_key !== undefined) {
       throw refuse("external_key", "on a table with an external key", { table: tableId });
-    }
-    if (
-      compiled.tables.some(
-        (t) => t.kind === "derived" && t.rule.depends_on.some((d) => d.table === tableId),
-      )
-    ) {
-      throw refuse("derived", "on a table a derived table depends on", { table: tableId });
     }
     if (await inPremise(tx, id)) {
       throw refuse("premise", "on a row a premise declaration names", { row: id });
@@ -608,6 +632,7 @@ export async function planDeletionOf(
   };
   return {
     slot,
+    schema: compiled,
     policyVersion: slotRow.policyVersion,
     sources: seqs,
     sourceIds: [...(input.sourceIds ?? [])],

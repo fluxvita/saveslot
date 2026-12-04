@@ -85,10 +85,20 @@ const external = () =>
     },
   });
 
-const deps = (identity: OAuthDeps["identity"]): OAuthDeps => ({
+/** The provider these tests give; every account active to `userState`, none being disabled here. */
+type Provider = Omit<OAuthDeps["identity"], "userState">;
+
+const deps = (provider: Provider): OAuthDeps => ({
   store,
   control: cp,
-  identity,
+  // The provider's own methods, called on it (a class's are not its own properties to spread).
+  identity: {
+    userState: async () => "active",
+    issueUserSession: (user, o) => provider.issueUserSession(user, o),
+    ...(provider.acceptAssertion !== undefined
+      ? { acceptAssertion: provider.acceptAssertion.bind(provider) }
+      : {}),
+  },
   pool: { use: () => Promise.reject(new Error("no tenant is opened by an exchange")) },
   fetchClient: () => Promise.reject(new Error("no client document is fetched")),
   external: TEST_AUDIENCE,
@@ -106,7 +116,7 @@ const form = (o: Record<string, string | readonly string[]>) => {
   }
   return f;
 };
-const exchange = (identity: OAuthDeps["identity"], f: URLSearchParams, remote = "198.51.100.7") =>
+const exchange = (identity: Provider, f: URLSearchParams, remote = "198.51.100.7") =>
   redeemAssertion(deps(identity), f, remote, NOW);
 
 const userOf = async (sub: string) =>
@@ -114,8 +124,15 @@ const userOf = async (sub: string) =>
 const grantsOf = async (user: UserId | undefined) =>
   (
     await db.read((tx) =>
-      tx.query<{ id: string; kind: string; client_id: string; tenant: string; voided: boolean }>(
-        `SELECT id, kind, client_id, tenant, voided_at IS NOT NULL AS voided
+      tx.query<{
+        id: string;
+        kind: string;
+        client_id: string;
+        tenant: string;
+        voided: boolean;
+        login_sid: string | null;
+      }>(
+        `SELECT id, kind, client_id, tenant, voided_at IS NOT NULL AS voided, login_sid
            FROM oauth_grants WHERE principal = $1`,
         [user ?? ""],
       ),
@@ -131,7 +148,7 @@ const allGrants = async () =>
   );
 
 /** A provider that records whether it was asked, issuing nothing. */
-function recording(): { identity: OAuthDeps["identity"]; asked: string[] } {
+function recording(): { identity: Provider; asked: string[] } {
   const asked: string[] = [];
   return {
     asked,
@@ -193,6 +210,8 @@ describe("an identity assertion exchanged at the token endpoint", () => {
           client_id: CONSOLE_CLIENT_ID,
           tenant: (await cp.tenantOf(user as UserId))?.id,
           voided: false,
+          // Its source: the assertion's platform session.
+          login_sid: "sess_1",
         });
       }
     },
@@ -298,7 +317,7 @@ describe("an identity assertion exchanged at the token endpoint", () => {
       await expect(
         exchange(
           {
-            acceptAssertion: async () => ({ user, session: "s-none" }),
+            acceptAssertion: async () => ({ user, session: "s-none", sid: "sid-1", iat: 0 }),
             issueUserSession: () => Promise.reject(new Error("not asked")),
           },
           form({ assertion: "a" }),
@@ -317,7 +336,12 @@ describe("an identity assertion exchanged at the token endpoint", () => {
       await expect(
         exchange(
           {
-            acceptAssertion: async () => ({ user, session: "s-inactive-tenant" }),
+            acceptAssertion: async () => ({
+              user,
+              session: "s-inactive-tenant",
+              sid: "sid-1",
+              iat: 0,
+            }),
             // As a provider writes it, once the account is found active.
             issueUserSession: (u, o) =>
               db.write((tx) =>

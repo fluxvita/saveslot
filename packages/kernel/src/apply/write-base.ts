@@ -79,6 +79,11 @@ export interface WriteBaseInput {
    * a revert's write-backs have no explicit ends.
    */
   readonly written?: { readonly valid: ValidParam | undefined; readonly now: BizPoint };
+  /**
+   * The row the key this op gives came from (the head's `ops/<i>/target.key_from`, 09 §5.7), when
+   * the op gave a row its key by transfer.
+   */
+  readonly keyFrom?: string;
 }
 
 /** What settle needs of a compiled base table. */
@@ -569,12 +574,21 @@ export function planWriteBase(seq: Seq, op: Seq, present: Obj, input: WriteBaseI
     const key = keyFields.map((f) => values[f]);
     if (key.some((v) => v === undefined || v === null))
       throw inconsistent(seq, `${rowId} has a key field's item in effect, not its whole key`);
-    changes.push({
-      kind: "external_key_add",
-      table_id: t.id,
-      key_values: canonicalize(key as JsonValue[]),
-      holder_row: rowId,
-    });
+    // A transfer (09 §5.7 `key_from`) when the key field's item of this op is in effect here: the
+    // entry moves from the revoked row. Its item removed (a tombstone, replayed from empty), there
+    // is no item in `mine` and no transfer (04-write-and-read «持有者怎么定»).
+    const key_values = canonicalize(key as JsonValue[]);
+    changes.push(
+      input.keyFrom !== undefined
+        ? {
+            kind: "external_key_transfer",
+            table_id: t.id,
+            key_values,
+            holder_row: rowId,
+            yielded_row: input.keyFrom,
+          }
+        : { kind: "external_key_add", table_id: t.id, key_values, holder_row: rowId },
+    );
   }
   return changes;
 }

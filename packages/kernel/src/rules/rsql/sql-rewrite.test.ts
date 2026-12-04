@@ -16,13 +16,51 @@ beforeAll(async () => {
 
 const NOW = "2026-11-05T04:00:00.000Z";
 
-/** A call that gives each `$n` the value in `values`, and the day `2026-11-05` in any zone. */
+const iso = (ms: number) => new Date(ms).toISOString();
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+/** The offsets of the zones the tests use, on the days they use (no transition near them). */
+const OFFSET: Readonly<Record<string, number>> = {
+  "Asia/Shanghai": 8 * HOUR,
+  "Europe/London": 0,
+  UTC: 0,
+};
+const offset = (zone: string): number => {
+  const o = OFFSET[zone];
+  if (o === undefined) throw new Error(`no offset for ${zone} in this stub`);
+  return o;
+};
+
+/**
+ * A call that gives each `$n` the value in `values`, and the day `2026-11-05` in any zone; dates moved
+ * by days only, instants by the fixed offsets above (the call's own are read/sql-values.ts's, on the
+ * time zone functions; store-pglite runs them across a transition).
+ */
 const call = (values: Record<number, string | number | boolean | null> = {}): SqlCall => ({
   param: (n) => values[n] ?? null,
   now: NOW,
   today: () => "2026-11-05",
   operand: (o) => (o.base.k === "str" ? o.base.value.slice(0, 10) : "2026-11-05"),
   current: (g) => (g === "date" ? "2026-11-05" : NOW),
+  date: (d) => {
+    const base =
+      d.base.k === "str"
+        ? d.base.value
+        : d.base.k === "param"
+          ? String(values[d.base.n])
+          : "2026-11-05";
+    const days = d.steps.reduce((n, s) => n + ("days" in s ? s.days : Number.NaN), 0);
+    return iso(Date.parse(`${base}T00:00:00Z`) + days * DAY).slice(0, 10);
+  },
+  dayBounds: (date, zone) => {
+    const start = Date.parse(`${date}T00:00:00Z`) - offset(zone);
+    return [iso(start), iso(start + DAY)];
+  },
+  local: (text, zone) => iso(Date.parse(`${text.replace(" ", "T")}Z`) - offset(zone)),
+  nowMoved: (steps) =>
+    iso(
+      steps.reduce((t, s) => t + ("hours" in s ? s.hours * HOUR : s.days * DAY), Date.parse(NOW)),
+    ),
 });
 
 function analysed(
@@ -372,6 +410,151 @@ describe("the statements of the read record", () => {
     expect(all.tables.map((t) => `${t.slotName}.${t.table.name}`).sort()).toEqual([
       "health.expenses",
       "ledger.expenses",
+    ]);
+  });
+});
+
+describe("what `sql` reads as another form is executed as that form (11 «时间»)", () => {
+  it("date_trunc on a date: on its midnight with no time zone, and back to a date", () => {
+    const { main } = rewrite(
+      "SELECT date_trunc('month', date) AS m, date_trunc('week', date)::date AS w FROM runs",
+    );
+    expect(main.text).toContain(
+      `CAST(date_trunc('month', CAST("t1"."date" AS timestamp)) AS date) AS "c1", CAST(date_trunc('week', CAST("t1"."date" AS timestamp)) AS date) AS "c2"`,
+    );
+  });
+
+  it("an interval on a date: days and weeks as days added, months and years on the timestamp", () => {
+    const { main } = rewrite(
+      "SELECT date + INTERVAL '2 weeks', date - '1 day'::interval, INTERVAL '3 days' + date, date - INTERVAL '1 month', date + CAST('2 years' AS interval) FROM runs",
+    );
+    expect(main.text).toContain(`("t1"."date" + 14) AS "c1"`);
+    expect(main.text).toContain(`("t1"."date" - 1) AS "c2"`);
+    expect(main.text).toContain(`("t1"."date" + 3) AS "c3"`);
+    expect(main.text).toContain(
+      `CAST((CAST("t1"."date" AS timestamp) - CAST('1 month' AS interval)) AS date) AS "c4"`,
+    );
+    expect(main.text).toContain(
+      `CAST((CAST("t1"."date" AS timestamp) + CAST('24 months' AS interval)) AS date) AS "c5"`,
+    );
+    expect(main.params).toEqual([]);
+  });
+
+  it("CURRENT_DATE, CURRENT_TIMESTAMP and now() are the call's values", () => {
+    const { main } = rewrite("SELECT CURRENT_DATE, CURRENT_TIMESTAMP, now()");
+    expect(main.text).toBe(
+      `SELECT CAST($1 AS date) AS "c1", CAST($2 AS timestamptz) AS "c2", CAST($3 AS timestamptz) AS "c3"`,
+    );
+    expect(main.params).toEqual(["2026-11-05", NOW, NOW]);
+  });
+
+  it("saveslot_now() moved: hours exact, days in the query's time zone", () => {
+    const { main } = rewrite(
+      "SELECT now() - INTERVAL '2 hours', saveslot_now() + INTERVAL '1 day' - INTERVAL '30 hours' FROM runs",
+    );
+    expect(main.text).toContain(`CAST($1 AS timestamptz) AS "c1", CAST($2 AS timestamptz) AS "c2"`);
+    expect(main.params).toEqual(["2026-11-05T02:00:00.000Z", "2026-11-04T22:00:00.000Z"]);
+  });
+
+  it("a zoned date-time and a date: the start of that day, or of the next, in the column's slot zone", () => {
+    const where = (cond: string, values: Record<number, string> = {}) => {
+      const { main } = rewrite(`SELECT laps FROM runs WHERE ${cond}`, values);
+      return { where: main.text.slice(main.text.indexOf(" WHERE (") + 7), params: main.params };
+    };
+    // Asia/Shanghai: 2026-12-01 starts at 2026-11-30T16:00Z.
+    const s1 = "2026-11-30T16:00:00.000Z";
+    const s2 = "2026-12-01T16:00:00.000Z";
+    expect(where("started >= '2026-12-01'")).toEqual({
+      where: `("t1"."started" >= CAST($1 AS timestamptz))`,
+      params: [s1],
+    });
+    expect(where("started > DATE '2026-12-01'").params).toEqual([s2]);
+    expect(where("started <= '2026-12-01'")).toEqual({
+      where: `("t1"."started" < CAST($1 AS timestamptz))`,
+      params: [s2],
+    });
+    expect(where("'2026-12-01' < started")).toEqual({
+      where: `("t1"."started" >= CAST($1 AS timestamptz))`,
+      params: [s2],
+    });
+    expect(where("started = '2026-12-01'")).toEqual({
+      where: `(("t1"."started" >= CAST($1 AS timestamptz)) AND ("t1"."started" < CAST($2 AS timestamptz)))`,
+      params: [s1, s2],
+    });
+    expect(where("started <> '2026-12-01'")).toEqual({
+      where: `(("t1"."started" < CAST($1 AS timestamptz)) OR ("t1"."started" >= CAST($2 AS timestamptz)))`,
+      params: [s1, s2],
+    });
+    expect(where("started NOT BETWEEN '2026-11-30' AND '2026-11-30'")).toEqual({
+      where: `(NOT (("t1"."started" >= CAST($1 AS timestamptz)) AND ("t1"."started" < CAST($2 AS timestamptz))))`,
+      params: ["2026-11-29T16:00:00.000Z", s1],
+    });
+    // An instant at the other end of BETWEEN is compared as it is.
+    expect(where("started BETWEEN '2026-12-01' AND '2026-12-01T12:00:00Z'")).toEqual({
+      where: `(("t1"."started" >= CAST($1 AS timestamptz)) AND ("t1"."started" <= '2026-12-01T12:00:00Z'))`,
+      params: [s1],
+    });
+    // Days of the call, moved.
+    expect(where("started >= CURRENT_DATE - 1").params).toEqual(["2026-11-03T16:00:00.000Z"]);
+    // A local date-time: that wall-clock time in the zone.
+    expect(where("started < '2026-12-01 08:30'").params).toEqual(["2026-12-01T00:30:00.000Z"]);
+  });
+
+  it("a parameter beside a zoned date-time: a date by its day, an instant as it is", () => {
+    const date = rewrite("SELECT laps FROM runs WHERE started = $1", { 1: "2026-12-01" });
+    expect(date.main.params).toEqual(["2026-11-30T16:00:00.000Z", "2026-12-01T16:00:00.000Z"]);
+    expect(date.warnings).toHaveLength(1);
+    const instant = rewrite("SELECT laps FROM runs WHERE started = $1", {
+      1: "2026-12-01T00:00:00.000Z",
+    });
+    expect(instant.main.text).toContain(`("t1"."started" = CAST($1 AS timestamptz))`);
+    expect(instant.main.params).toEqual(["2026-12-01T00:00:00.000Z"]);
+    expect(instant.warnings).toEqual([]);
+  });
+
+  it("the day of a column takes its own slot's zone, the statement of the read record too", () => {
+    const r = rewrite("SELECT 1 FROM health.runs r WHERE r.started >= '2026-12-01'", {}, [
+      health({ timezone: "Europe/London" }),
+    ]);
+    expect(r.main.params).toEqual(["2026-12-01T00:00:00.000Z"]);
+    const [ref] = r.tables[0]?.refs ?? [];
+    expect(ref?.params).toEqual(["2026-12-01T00:00:00.000Z"]);
+  });
+
+  it("two slots in different zones: each zoned column against a date in its own slot's zone", () => {
+    const london = health({ slot: "sl_l", name: "l", timezone: "Europe/London" });
+    const r = rewrite(
+      "SELECT count(*) FROM health.runs a JOIN l.runs b ON a.laps = b.laps WHERE a.started >= '2026-11-01' AND b.started >= '2026-11-01'",
+      {},
+      [health(), london],
+    );
+    // Midnight in Asia/Shanghai (+08:00), then midnight in Europe/London (+00:00 in November).
+    expect(r.main.params).toEqual(["2026-10-31T16:00:00.000Z", "2026-11-01T00:00:00.000Z"]);
+  });
+
+  it("tells the caller of each, once, with the expression as written and what it was read as", () => {
+    const r = rewrite(
+      "SELECT date_trunc('month', date) AS m,\n  CURRENT_DATE AS d\nFROM runs\nWHERE started >= CURRENT_DATE - 7",
+    );
+    expect(r.warnings).toEqual([
+      {
+        code: "sql_rewritten",
+        from: "date_trunc('month', date)",
+        to: "date_trunc('month', date::timestamp)::date",
+        line: 1,
+      },
+      {
+        code: "sql_rewritten",
+        from: "CURRENT_DATE",
+        to: "saveslot_today() in Asia/Shanghai",
+        line: 2,
+      },
+      {
+        code: "sql_rewritten",
+        from: "started >= CURRENT_DATE - 7",
+        to: "started >= '2026-10-28T16:00:00.000Z' (in Asia/Shanghai)",
+        line: 4,
+      },
     ]);
   });
 });

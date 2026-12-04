@@ -43,12 +43,12 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { sqlStateOf } from "../../store/ports.ts";
 import { mergedSegments } from "../../store/segments.ts";
-import type { Analysis, DeclaredField } from "./analyze.ts";
+import type { Analysis, Column, DeclaredField } from "./analyze.ts";
 import { computedAtRead } from "./at-read.ts";
 import { checkedBoundRule } from "./derived.ts";
 import type { Expr, RuleStatement } from "./ir.ts";
 import { INPUTS, printRule } from "./print.ts";
-import { RSQL_VERSION } from "./whitelist.ts";
+import { COMPILED_RSQL_VERSION } from "./whitelist.ts";
 
 /** A query for the caller to run: `$n` placeholders, parameters in order. */
 export interface RuleQuery {
@@ -420,6 +420,7 @@ function logicalTable(
   t: CompiledBaseTable,
   point: (type: "date" | "timestamptz") => string,
   schema = "",
+  also?: string,
 ): string {
   const name = t.physical.table;
   if (!TABLE_ID.test(t.id) || !new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name))
@@ -430,7 +431,7 @@ function logicalTable(
   });
   const from = `${schema}"${name}"`;
   if (t.time.type !== "state")
-    return `"${t.id}" AS (SELECT row_id, ${cols.join(", ")} FROM ${from} WHERE NOT revoked)`;
+    return `"${t.id}" AS (SELECT row_id, ${cols.join(", ")} FROM ${from} WHERE NOT revoked${also === undefined ? "" : ` AND ${also}`})`;
   const p = point(t.time.granularity === "date" ? "date" : "timestamptz");
   const keys = `"entity_id" AS "row_id", "entity_id", "valid_from", "valid_to"`;
   return `"${t.id}" AS (SELECT ${keys}, ${cols.join(", ")} FROM (${mergedSegments(t, from)}) AS "s" WHERE "valid_from" <= ${p} AND ("valid_to" IS NULL OR "valid_to" > ${p}))`;
@@ -533,7 +534,7 @@ function checkRule(schema: CompiledSchema, table: TableId): Checked {
   );
   if (derived === undefined) return internal(`no derived table ${table}`);
   const rule = derived.rule;
-  if (rule.rsql !== RSQL_VERSION) internal(`rule of ${rule.rsql}`);
+  if (rule.rsql !== COMPILED_RSQL_VERSION) internal(`rule of ${rule.rsql}`);
   const bases = schema.tables.filter((t): t is CompiledBaseTable => t.kind === "base");
   const { stmt, analysis: a } = checkedBoundRule({
     sql: rule.sql,
@@ -608,6 +609,47 @@ export function evaluationRefusal(
   return checkRule(schema, table).refusal;
 }
 
+/** The length of a bucket of each `date_trunc` unit this version rewrites, as `interval` text. */
+const BUCKET_LENGTH: Readonly<Record<string, string>> = {
+  day: "1 day",
+  week: "7 days",
+  month: "1 month",
+  quarter: "3 months",
+  year: "1 year",
+};
+
+/**
+ * The bucket a group key's expression puts a row in, when it is one this version can read through
+ * the time field: an event table's `date` time field itself (a bucket of a day), or `date_trunc` of
+ * it by day, week, month, quarter or year, either maybe cast to `date` (the field to `timestamp` or
+ * `date` inside). A key of any other shape is undefined, and read as before. A `zoned_datetime`
+ * time field is never one: its day in the slot's time zone is the application's, not the
+ * database's, and bounds computed here could disagree with it near a transition.
+ */
+function bucketOf(
+  e: Expr,
+  table: CompiledBaseTable,
+  columnOf: (c: Expr & { k: "col" }) => Column,
+): { readonly field: FieldId; readonly length: string } | undefined {
+  if (table.time.type !== "event") return undefined;
+  const timeField = table.time.field as FieldId;
+  const isTime = (x: Expr): boolean => {
+    const c = x.k === "cast" && (x.to.t === "timestamp" || x.to.t === "date") ? x.arg : x;
+    if (c.k !== "col") return false;
+    const col = columnOf(c);
+    return col.kind === "field" && col.field.id === timeField && col.field.type === "date";
+  };
+  const inner = e.k === "cast" && e.to.t === "date" ? e.arg : e;
+  if (inner.k === "col") return isTime(inner) ? { field: timeField, length: "1 day" } : undefined;
+  if (inner.k !== "func" || inner.name !== "date_trunc" || inner.args.length !== 2)
+    return undefined;
+  const [unit, arg] = inner.args as [Expr, Expr];
+  if (unit.k !== "str" || !isTime(arg)) return undefined;
+  // The rule language takes these units in lower case only.
+  const length = Object.hasOwn(BUCKET_LENGTH, unit.value) ? BUCKET_LENGTH[unit.value] : undefined;
+  return length === undefined ? undefined : { field: timeField, length };
+}
+
 /**
  * The evaluation of derived table `table` of `schema`. A table computed when read
  * (computedAtRead) needs the instant it is evaluated at (`call`); any other table takes none, its
@@ -660,7 +702,7 @@ export function evaluateRule(
     } as const;
     // Printed when asked for: a statement places only the values of the parts it prints.
     return {
-      logical: () => logicalTable(a.table, point, schema),
+      logical: (also?: string) => logicalTable(a.table, point, schema, also),
       body: () => printRule(stmt, names),
       membersBody: () => printRule(stmt, { ...names, members: true }),
     };
@@ -704,6 +746,12 @@ export function evaluateRule(
   const head = statement(
     (p) => `WITH ${p.logical()} SELECT ${cols.join(", ")} FROM (${p.body()}) AS "r"`,
   );
+  // Which group keys read their bucket through the time field (bucketOf); only a `date` key field.
+  const buckets = key.map((f) => {
+    const target = stmt.targets[outputs.indexOf(f.id)];
+    if (target === undefined) return internal(`key field ${f.id} is not an output`);
+    return f.type === "date" ? bucketOf(target.expr, a.table, a.columnOf) : undefined;
+  });
   const keyCols = key.map((f) =>
     f.type === "boolean" ? `"m"."${f.id}"` : `CAST("m"."${f.id}" AS text) AS "${f.id}"`,
   );
@@ -745,13 +793,40 @@ export function evaluateRule(
     partition(values) {
       if (values.length !== key.length) internal("key of another length");
       if (whole) return { sql: head.text, params: [...head.pre] };
+      // A bucket key also bounds the rows read to its bucket, on the time field itself, so that an
+      // index on that field can serve it: a half-open range from the bucket's start, bounds
+      // computed by the database from the key's value, or `IS NULL` for the group without a value.
+      // The condition on the result below stays, so the rows read are exactly the group's in any
+      // case: a value that starts no bucket has no row in its group, bounded or not. The range
+      // places no value of its own: the key's parameter follows the call's values, which the
+      // body prints as the head does, so its number is known before the statement is printed.
+      const param = (i: number) => `CAST($${head.pre.length + i + 1} AS date)`;
+      const ranges = buckets.flatMap((b, i) => {
+        if (b === undefined) return [];
+        const col = `"f_${b.field}"`;
+        return [
+          values[i] === null
+            ? `${col} IS NULL`
+            : `${col} >= ${param(i)} AND ${col} < (${param(i)} + interval '${b.length}')::date`,
+        ];
+      });
+      const bounded =
+        ranges.length === 0
+          ? head
+          : statement(
+              (p) =>
+                `WITH ${p.logical(ranges.join(" AND "))} SELECT ${cols.join(", ")} FROM (${p.body()}) AS "r"`,
+            );
+      if (bounded.pre.length !== head.pre.length)
+        internal("a bounded partition places other values than the rule");
+      const n = head.pre.length;
       const conds = key.map((f, i) => {
         const t = KEY_TYPE[f.type] ?? internal(`key field ${f.id} of type ${f.type}`);
-        return `"r"."${f.id}" IS NOT DISTINCT FROM CAST($${head.pre.length + i + 1} AS ${t})`;
+        return `"r"."${f.id}" IS NOT DISTINCT FROM CAST($${n + i + 1} AS ${t})`;
       });
       return {
-        sql: `${head.text} WHERE ${conds.join(" AND ")}`,
-        params: [...head.pre, ...values.map(keyParam)],
+        sql: `${bounded.text} WHERE ${conds.join(" AND ")}`,
+        params: [...bounded.pre, ...values.map(keyParam)],
       };
     },
     decode(row) {

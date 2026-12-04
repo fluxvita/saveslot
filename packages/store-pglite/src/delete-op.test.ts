@@ -24,6 +24,7 @@ import {
   type ReadTx,
   readTail,
   reconcileLog,
+  repreviewDeletion,
   resolve as resolve$,
   schemaDraft,
   write,
@@ -248,7 +249,416 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe("a preview given again by its handle: the same, or why not (04-contract «deletion_preview»)", () => {
+  const thrownBy = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as { code: string; detail: Record<string, unknown> };
+    }
+    return undefined;
+  };
+
+  it(
+    "a preview names its slot by name, as the contract's results do",
+    async () => {
+      await lunch();
+      const out = await previewDeletion(s.store, { sources: [await sourceId("no, lunch was 35")] });
+      expect(out.preview.slot).toBe("home");
+    },
+    T,
+  );
+
+  it(
+    "nothing changed since: the same preview and the same binding",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const again = await repreviewDeletion(s.store, { binding: first.binding });
+      expect(again.binding).toEqual(first.binding);
+      expect(again.preview).toEqual(first.preview);
+    },
+    T,
+  );
+
+  it(
+    "already confirmed: handle_expired (executed), with the deletion",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      await confirm(first.binding);
+      const e = await thrownBy(repreviewDeletion(s.store, { binding: first.binding }));
+      expect([e?.code, e?.detail["reason"], e?.detail["deletion"]]).toEqual([
+        "handle_expired",
+        "executed",
+        first.binding.deletion,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "restored since the preview: handle_expired (restored)",
+    async () => {
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 } }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "restored"]);
+    },
+    T,
+  );
+
+  it(
+    "restored and past its expiry: handle_expired (expired), the order the contract gives",
+    async () => {
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 }, expired: true }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+    },
+    T,
+  );
+
+  it(
+    "past its expiry: handle_expired (expired)",
+    async () => {
+      await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const e = await thrownBy(
+        repreviewDeletion(s.store, { binding: first.binding, expired: true }),
+      );
+      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+    },
+    T,
+  );
+
+  it(
+    "a row it lists written since: preview_outdated, with the new preview",
+    async () => {
+      const { row, second } = await lunch();
+      const first = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: second.ops[0].ver,
+            set: { amount: "36" },
+          },
+        ],
+        "36 in fact",
+      );
+      const e = await thrownBy(repreviewDeletion(s.store, { binding: first.binding }));
+      expect(e?.code).toBe("preview_outdated");
+      expect((e?.detail["binding"] as Any)?.hash).not.toBe(first.binding.hash);
+      expect(e?.detail["preview"]).toBeDefined();
+    },
+    T,
+  );
+});
+
+describe("a preview's sources: not visible, not there or pending deletion: not_found, each with its state", () => {
+  const thrownBy = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as { code: string; detail: Record<string, unknown> };
+    }
+    return undefined;
+  };
+  const UNKNOWN = `s_${"0".repeat(26)}`;
+
+  it(
+    "an ID no source has: unknown",
+    async () => {
+      await lunch();
+      const e = await thrownBy(previewDeletion(s.store, { sources: [UNKNOWN] }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id: UNKNOWN, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a source in a slot the caller does not see: the same as one that is not there",
+    async () => {
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const scoped = {
+        kind: "scoped" as const,
+        slots: [{ slot: `sl_${"9".repeat(16)}` as never }],
+      };
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }, { visibility: scoped }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a caller that sees only some tables of the slot: the same as one that is not there",
+    async () => {
+      // The lunches table alone of the slot: the slot is not seen whole, and a deletion's targets
+      // are wherever its sources reach in it.
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const { slot, table } = await s.store.read(async (tx) => {
+        const r = await tx.query<{ slot_id: string; body: string }>(
+          `SELECT v.slot_id, c.body FROM schema_versions v
+           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           WHERE v.state = 'current'`,
+        );
+        const x = r.rows[0] as { slot_id: string; body: string };
+        const t = (JSON.parse(x.body) as { tables: { id: string; name: string }[] }).tables.find(
+          (y) => y.name === "lunches",
+        );
+        return { slot: x.slot_id, table: t?.id as string };
+      });
+      const some = {
+        kind: "scoped" as const,
+        slots: [{ slot: slot as never, tables: [{ table: table as never }] }],
+      };
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }, { visibility: some }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "unknown" }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a source a confirmed deletion still holds: pending_deletion, with the deletion",
+    async () => {
+      await lunch();
+      const id = await sourceId("no, lunch was 35");
+      const { binding } = await previewDeletion(s.store, { sources: [id] });
+      const receipt = await confirm(binding);
+      const e = await thrownBy(previewDeletion(s.store, { sources: [id] }));
+      expect([e?.code, e?.detail["reason"], e?.detail["sources"]]).toEqual([
+        "not_found",
+        "source",
+        [{ id, state: "pending_deletion", deletion: receipt.deletion.id }],
+      ]);
+    },
+    T,
+  );
+});
+
+describe("a slot with a derived table", () => {
+  it(
+    "a deletion on a table no derived table reads is previewed (the derived table has no time to read)",
+    async () => {
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "sums",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            { ...LUNCH, name: "spends" },
+            { ...LUNCH, name: "asides" },
+            {
+              name: "spent",
+              kind: "derived",
+              description: "what was spent",
+              rule: {
+                sql: "SELECT amount AS a, count(*) AS n FROM spends GROUP BY 1",
+                time_dependency: "none",
+              },
+              fields: [
+                { name: "a", description: "the amount" },
+                { name: "n", description: "how many" },
+              ],
+            },
+          ],
+        },
+      });
+      await w([{ intent: "insert", table: "sums.asides", set: { amount: "7" } }], "an aside of 7");
+      const { preview } = await previewDeletion(s.store, {
+        sources: [await sourceId("an aside of 7")],
+      });
+      expect(preview).toMatchObject({ slot: "sums", totals: { sources: 1, rows: 1 } });
+    },
+    T,
+  );
+});
+
 describe("a deletion previewed and confirmed", () => {
+  it(
+    "what it does not delete, the receipt's own fields, and the receipt's rows cut at 200",
+    async () => {
+      // A file the user sent, and 201 lunches read from it.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          {
+            kind: "file_ref",
+            name: "receipts.pdf",
+            mime: "application/pdf",
+            size: 10,
+            sha256: "A".repeat(64),
+          },
+        ],
+        ops: Array.from({ length: 201 }, (_, i) => ({
+          intent: "insert",
+          table: "lunches",
+          set: { amount: String(i) },
+        })),
+      });
+      const file = await s.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ source_id: string }>(
+              "SELECT source_id FROM sources WHERE kind = 'file_ref'",
+            )
+          ).rows[0]?.source_id as string,
+      );
+      const notDeleted = [
+        { kind: "external_file", sources: [file] },
+        { kind: "schema_text" },
+        { kind: "retained_metadata" },
+        { kind: "connection_names" },
+        { kind: "operation_labels" },
+      ];
+      const { preview, binding } = await previewDeletion(s.store, { sources: [file] });
+      expect([preview.total, preview.rows.length]).toEqual([201, 201]);
+      expect(preview.not_deleted).toEqual(notDeleted);
+      const receipt = await confirm(binding);
+      expect(receipt).toMatchObject({
+        rows_total: 201,
+        derived: [],
+        derived_total: 0,
+        retained_metadata: ["event_headers", "row_existence", "actors_and_intents"],
+        not_deleted: notDeleted,
+      });
+      expect(receipt.rows).toHaveLength(200);
+      expect("total" in receipt).toBe(false);
+      // Replayed: the same, rebuilt from the event.
+      const again = await confirm(binding);
+      expect(again).toMatchObject({
+        replayed: true,
+        rows_total: 201,
+        derived: [],
+        derived_total: 0,
+        retained_metadata: receipt.retained_metadata,
+        not_deleted: notDeleted,
+      });
+      expect(again.rows).toHaveLength(200);
+    },
+    T,
+  );
+
+  it(
+    "a preview of words alone: the kinds no deletion removes, no external file",
+    async () => {
+      await lunch();
+      const { preview } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      expect(preview.not_deleted).toEqual([
+        { kind: "schema_text" },
+        { kind: "retained_metadata" },
+        { kind: "connection_names" },
+        { kind: "operation_labels" },
+      ]);
+      expect(preview.total).toBe(preview.rows.length);
+    },
+    T,
+  );
+
+  it(
+    "its task and explicit idempotency key are recorded on its event; the key used for another request is refused",
+    async () => {
+      const head = (seq: number) =>
+        s.store.read(async (tx) => {
+          const r = await tx.query<{ path: string; body: string }>(
+            "SELECT path, body FROM content WHERE seq = $1 AND path IN ('task', 'idempotency', 'request_key')",
+            [seq],
+          );
+          return Object.fromEntries(r.rows.map((x) => [x.path, JSON.parse(x.body)]));
+        });
+      await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      const by = (b: DeletionBinding, handle: string) =>
+        confirmDeletion(
+          s.store,
+          anchor,
+          { ...ctx(), task: "forget-lunch" },
+          {
+            binding: b,
+            handle,
+            idempotencyKey: "forget-1",
+          },
+        );
+      const receipt = await by(binding, "dc_one");
+      const blocks = await head(receipt.seq);
+      expect(blocks["task"]).toBe("forget-lunch");
+      expect(Object.keys(blocks).sort()).toEqual(["idempotency", "task"]);
+      // The same request again: replayed.
+      expect(await by(binding, "dc_one")).toMatchObject({ seq: receipt.seq, replayed: true });
+      // The key for another request: refused, nothing appended.
+      const other = await previewDeletion(s.store, {
+        sources: [await sourceId("no, lunch was 35")],
+      });
+      const at = await tail();
+      expect((await thrown(() => by(other.binding, "dc_two")))?.detail).toMatchObject({
+        reason: "idempotency_key_reuse",
+        param: "idempotency_key",
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "a row listed whose cells the deletion leaves as they were: the receipt gives its ver as it is, and a write with it goes on",
+    async () => {
+      // 45, then corrected to 35; the 45's words deleted: the row is listed (the giver of its
+      // existence changed), its value and its cell as they were, so no new version.
+      const { row, second } = await lunch();
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("lunch was 45")],
+      });
+      const receipt = await confirm(binding);
+      const listed = receipt.rows.find((r: Any) => r.target.row === row) as Any;
+      expect(listed?.ver).toBe(second.ops[0].ver);
+      const read = await query(s.store, ctx(), { table: "lunches" });
+      expect(read.rows.map((x: Any) => x.ver)).toEqual([listed?.ver]);
+      const r = await w(
+        [{ intent: "update", table: "lunches", row, ver: listed?.ver, set: { amount: "40" } }],
+        "lunch was 40",
+      );
+      expect(r.ops[0].fields.amount.result).toBe("applied");
+    },
+    T,
+  );
+
   it(
     "the lunch of 09 §4.4: the correction's words deleted, the amount back to 45; read back as the preview said",
     async () => {
@@ -473,8 +883,9 @@ describe("at confirmation: replayed, then handle_expired, then preview_outdated"
       const e = await thrown(() => confirm(first.binding));
       expect(e?.code).toBe("preview_outdated");
       expect(e?.detail?.preview_refused).toMatchObject({
-        code: "invalid_argument",
-        reason: "pending_deletion_source",
+        code: "not_found",
+        reason: "source",
+        sources: [{ id, state: "pending_deletion" }],
       });
     },
     T,
@@ -1575,7 +1986,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
   );
 
   it(
-    "a table a derived table depends on: derived",
+    "a table a derived table depends on, a whole aggregate: not refused; the aggregate emptied, replayed the same",
     async () => {
       await schemaDraft(s.store, ctx(), {
         document: {
@@ -1605,7 +2016,15 @@ describe("the shapes this version refuses, before anything is appended", () => {
         evidence: [{ kind: "user_message", text: "spent 8" }],
         ops: [{ intent: "insert", table: "ledger.spends", set: { amount: "8" } }],
       });
-      await refusedAs([await sourceId("spent 8")], "derived");
+      // Once refused (`derived`); now confirmed, the aggregate's one partition emptied
+      // (03-deletion «结果怎么落进日志»), as a replay from nothing gives it.
+      const p = (await previewDeletion(s.store, { sources: [await sourceId("spent 8")] })) as Any;
+      expect(p.preview.totals).toMatchObject({ sources: 1, rows: 1 });
+      await confirm(p.binding);
+      expect(
+        ((await query(s.store, ctx(), { table: "ledger.spend_count" } as never)) as Any).rows,
+      ).toEqual([]);
+      await replaysTheSame();
     },
     T,
   );
@@ -1710,9 +2129,10 @@ describe("the shapes this version refuses, before anything is appended", () => {
       const id = await sourceId("no, lunch was 35");
       await confirm((await previewDeletion(s.store, { sources: [id] })).binding);
       const e3 = await thrown(() => previewDeletion(s.store, { sources: [id] }));
-      expect([e3?.code, e3?.detail?.reason]).toEqual([
-        "invalid_argument",
-        "pending_deletion_source",
+      expect([e3?.code, e3?.detail?.reason, e3?.detail?.sources?.[0]?.state]).toEqual([
+        "not_found",
+        "source",
+        "pending_deletion",
       ]);
     },
     T,
@@ -1796,6 +2216,227 @@ describe("writes while a deletion is pending (03-deletion «撤回与宽限期»
       );
       expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
       expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "a row whose required value a pending deletion takes, its optional one left: absent now, there without it: not_found naming it (#231)",
+    async () => {
+      // 03-deletion «撤回与宽限期»: "已被整行删除" by existence under the deleted set, not by the
+      // row's first creation (`row_origins`, which still holds it: its note is still a contribution).
+      const r1 = await w(
+        [{ intent: "insert", table: "tabs", set: { amount: "12" } }],
+        "the tab came to 12",
+      );
+      const row = r1.ops[0].target.row as string;
+      await w(
+        [{ intent: "update", table: "tabs", row, ver: r1.ops[0].ver, set: { note: "by card" } }],
+        "paid by card",
+      );
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("the tab came to 12")],
+      });
+      const d = await confirm(binding);
+      // No amount under the deleted set: the row does not exist; with the deletion taken out it does.
+      expect((await query(s.store, ctx(), { table: "tabs" })).rows).toHaveLength(0);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w([{ intent: "correct", table: "tabs", row, set: { amount: "15" } }], "15 then"),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "tabs", row, revert: { undo: r1.seq } }], "undo the 12"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "an entity whose only values a pending deletion takes: no value at any time now, there without it: not_found naming it (#231)",
+    async () => {
+      const a = await w(
+        [
+          {
+            intent: "insert",
+            table: "budget",
+            valid_from: "2026-10-01",
+            set: { amount: "5000" },
+          },
+        ],
+        "5000 from october",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("5000 from october")],
+      });
+      const d = await confirm(binding);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "entity",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w(
+          [
+            {
+              intent: "correct",
+              table: "budget",
+              entity,
+              valid_from: "2026-10-01",
+              set: { amount: "4000" },
+            },
+          ],
+          "4000 then",
+        ),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "budget", entity, revert: { undo: a.seq } }], "undo the 5000"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "an entity whose only values a pending deletion takes, a revocation left: no value at any time now, there without it: not_found naming it (#231)",
+    async () => {
+      // The revocation from November stays a contribution: by its first creation (`row_origins`)
+      // the entity is still there; by existence (03-deletion «撤回与宽限期»: no business time has a
+      // value) it is not, and with the deletion taken out its October value is back.
+      const a = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "5000 from october",
+      );
+      const entity = a.ops[0].target.entity as string;
+      await w(
+        [{ intent: "revoke", table: "budget", entity, valid_from: "2026-11-01" }],
+        "no budget from november",
+      );
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("5000 from october")],
+      });
+      const d = await confirm(binding);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "entity",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w(
+          [
+            {
+              intent: "correct",
+              table: "budget",
+              entity,
+              valid_from: "2026-10-01",
+              set: { amount: "4000" },
+            },
+          ],
+          "4000 then",
+        ),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "budget", entity, revert: { undo: a.seq } }], "undo the 5000"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "a row whose creating write keeps its note but loses its required amount to a pending deletion: not_found naming it, not written (#231)",
+    async () => {
+      // The insert still contributes (its note): it stays the row's first creation (`row_origins`).
+      // By existence the row is gone (no amount, 03-deletion «行 / 实体的存在»); with the deletion
+      // taken out it is there: 03-deletion «撤回与宽限期» gives not_found with the deletion.
+      const r1 = (await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          { kind: "user_message", text: "the tab came to 12" },
+          { kind: "user_message", text: "paid it by card" },
+        ],
+        ops: [
+          {
+            intent: "insert",
+            table: "tabs",
+            set: { amount: "12", note: "by card" },
+            evidence_by_field: { amount: [0], note: [1] },
+          },
+        ],
+      } as never)) as Any;
+      const row = r1.ops[0].target.row as string;
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("the tab came to 12")],
+      });
+      const d = await confirm(binding);
+      expect((await query(s.store, ctx(), { table: "tabs" })).rows).toHaveLength(0);
+      const at = await tail();
+      const notFound = {
+        code: "not_found",
+        reason: "row",
+        param: "ops/0",
+        deletions: [d.deletion.id],
+      };
+      const again = await thrown(() =>
+        w([{ intent: "correct", table: "tabs", row, set: { amount: "15" } }], "15 then"),
+      );
+      expect({ code: again?.code, ...again?.detail }).toEqual(notFound);
+      const undo = await thrown(() =>
+        w([{ table: "tabs", row, revert: { undo: r1.seq } }], "undo the tab"),
+      );
+      expect({ code: undo?.code, ...undo?.detail }).toEqual(notFound);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "a row brought back by an undo of its revoke, the undo's words deleted: still there, written to as usual (#231)",
+    async () => {
+      // The undo is a decision kept as recorded (03-deletion «删除结果的定义» deviation one): its
+      // evidence is the operation's source only, and deleting it does not take the row away again.
+      // So no row is "removed whole" here: a write on it goes on.
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45 at the deli",
+      );
+      const row = r1.ops[0].target.row as string;
+      const r2 = await w(
+        [{ intent: "revoke", table: "lunches", row, ver: r1.ops[0].ver }],
+        "forget that lunch",
+      );
+      await w([{ table: "lunches", row, revert: { undo: r2.seq } }], "no, the lunch was real");
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no, the lunch was real")],
+      });
+      await confirm(binding);
+      expect((await query(s.store, ctx(), { table: "lunches" })).rows).toHaveLength(1);
+      await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "40" } }],
+        "40 in the end",
+      );
+      expect(
+        ((await query(s.store, ctx(), { table: "lunches" })) as Any).rows.map(
+          (r: Any) => r.values.amount,
+        ),
+      ).toEqual(["40"]);
     },
     T,
   );

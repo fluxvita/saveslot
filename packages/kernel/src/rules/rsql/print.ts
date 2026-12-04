@@ -91,6 +91,8 @@ function cast(t: CastTarget): string {
       return "date";
     case "timestamp":
       return "timestamp";
+    case "interval":
+      throw new Error("not in a derived rule");
   }
 }
 
@@ -200,6 +202,8 @@ class Printer {
       case "param":
       case "sublink":
       case "win":
+      case "zoned_cmp":
+      case "at_call":
         throw new Error("not in a derived rule");
     }
   }

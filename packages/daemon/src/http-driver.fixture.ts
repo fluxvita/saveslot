@@ -96,6 +96,8 @@ export const httpDriver =
         path: `/v1/slots/${String(rest["slot"])}/policy`,
         body: true,
       },
+      deletion_preview: { method: "POST", path: "/v1/deletions/preview", body: true },
+      delete: { method: "POST", path: "/v1/deletions", body: true },
       write: { method: "POST", path: "/v1/writes", body: true },
       resolve: { method: "POST", path: `/v1/pending/${id}/resolution`, body: true },
       schema_draft: { method: "POST", path: "/v1/drafts", body: true },
@@ -144,7 +146,8 @@ export const httpDriver =
       ...(r.body ? { body: JSON.stringify(p) } : {}),
     });
     const json = JSON.parse(reply.body) as Record<string, unknown>;
-    if (reply.status === 200) return { result: json };
+    // 202: a confirmed deletion (05-surfaces §15); every other result 200.
+    if (reply.status === 200 || reply.status === 202) return { result: json };
     const { message: _, ...error } = json["error"] as Record<string, unknown>;
     return { error } as Outcome;
   };

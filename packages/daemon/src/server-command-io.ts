@@ -1,7 +1,7 @@
 // What a `saveslot server …` command is given (server-commands.ts, server-restore-command.ts,
 // server-user-command.ts): a module of its own, so that they import it without importing each other.
 
-import type { restoreTenantFromBackup } from "@fluxvita/saveslot-service";
+import type { restoreTenantFromBackup, TableFormatOverrides } from "@fluxvita/saveslot-service";
 import type { ControlDatabase, PostgresBackendOptions } from "@fluxvita/saveslot-store-postgres";
 import type { CommandIO } from "./commands.ts";
 import type { DatabaseAt } from "./server-config.ts";
@@ -30,6 +30,11 @@ export interface ServerCommandIO extends CommandIO {
    * is none.
    */
   readonly terminal?: () => PasswordTerminal | undefined;
+  /**
+   * Tests only: a group of the control database's tables of another format, with other upgrade
+   * steps, in place of its own (02-architecture §8).
+   */
+  readonly tableFormats?: TableFormatOverrides;
 }
 
 /** What `restore` and the commands that make tenants are given besides (a test gives its own). */

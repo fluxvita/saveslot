@@ -6,12 +6,13 @@
 //
 // They have a format of their own (`control_meta`'s `oauth_format`), made and checked by
 // `initOAuthTables` beside `initControlPlane`, so either can change without the other. Codes, refresh
-// tokens, device codes and form tokens are stored by their SHA-256 only, as credentials are. A format is not
-// upgraded: a database of another format is refused, and is made again.
+// tokens, device codes and form tokens are stored by their SHA-256 only, as credentials are. An older
+// format is upgraded as every group of the control database is (02-architecture §8, `upgradeTables`).
 
 import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
+import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 
 /**
@@ -30,8 +31,33 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The OAuth tables' format: `control_meta`'s `oauth_format`. */
-export const OAUTH_FORMAT = 3;
+/**
+ * The OAuth tables' format: `control_meta`'s `oauth_format`. 4 records where a grant, a code and a
+ * device code came from: the web login (`login`) and its platform session (`login_sid`), so that a
+ * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»).
+ */
+export const OAUTH_FORMAT = 4;
+
+/** The oldest OAuth format this version upgrades. */
+export const OLDEST_OAUTH_FORMAT = 3;
+
+/**
+ * What format 4 adds, the same statements where the tables are made and where they upgrade, so
+ * that a database upgraded and one made new have the same tables (columns added last in both).
+ */
+const SOURCE_COLUMNS = [
+  "ALTER TABLE oauth_codes ADD COLUMN login_sid text",
+  "ALTER TABLE oauth_device_codes ADD COLUMN login_sid text",
+  "ALTER TABLE oauth_grants ADD COLUMN login text",
+  "ALTER TABLE oauth_grants ADD COLUMN login_sid text",
+];
+const SOURCE_INDEXES = [
+  "CREATE INDEX oauth_grants_login ON oauth_grants (login) WHERE voided_at IS NULL",
+  "CREATE INDEX oauth_grants_login_sid ON oauth_grants (login_sid) WHERE voided_at IS NULL",
+];
+/** A user session grant not voided knows its source. */
+const SOURCE_CHECK = `ALTER TABLE oauth_grants ADD CONSTRAINT oauth_grants_session_source
+  CHECK (kind <> 'session' OR voided_at IS NOT NULL OR login IS NOT NULL OR login_sid IS NOT NULL)`;
 
 const DDL = `
 CREATE TABLE oauth_clients (
@@ -92,13 +118,68 @@ CREATE TABLE web_forms (
   hash text PRIMARY KEY,
   bound_to text NOT NULL,
   expires_at text NOT NULL
-);`;
+);
+${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK].join(";\n")};`;
 
 /**
  * The advisory lock taken while the OAuth tables are made or checked: two processes starting at
  * once take turns, so one makes the tables and the other finds them. A fixed key of this module's.
  */
 const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
+
+/**
+ * The steps of the OAuth tables' upgrade, in order (02-architecture §8 «控制面库的升级»).
+ *
+ * 3 → 4, one transaction: the source columns and their indexes; then every user session grant not
+ * voided is voided (it has no recorded source, and a sign-out could not find it), with its refresh
+ * tokens and every user session credential; the codes, device codes and form tokens in flight are
+ * cleared (they have no platform session either); then the constraint. This step deletes rows,
+ * the one exception to "steps only add" §8 allows: every process has stopped, a version from this
+ * one on refuses a newer format, and earlier ones refuse the control plane's format 3 that the
+ * same upgrade brings. The credentials deleted are the control plane group's, deleted here under
+ * this group's init lock, which holds because every process has stopped.
+ */
+export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
+  {
+    from: 3,
+    run: async (tx, { now }) => {
+      for (const sql of [...SOURCE_COLUMNS, ...SOURCE_INDEXES]) await tx.query(sql);
+      const refresh = await tx.query(
+        `DELETE FROM oauth_refresh_tokens WHERE grant_id IN
+           (SELECT id FROM oauth_grants WHERE kind = 'session' AND voided_at IS NULL) RETURNING 1`,
+      );
+      const voided = await tx.query(
+        "UPDATE oauth_grants SET voided_at = $1 WHERE kind = 'session' AND voided_at IS NULL RETURNING 1",
+        [now],
+      );
+      const credentials = await tx.query(
+        "DELETE FROM credentials WHERE kind = 'session' RETURNING 1",
+      );
+      const codes = await tx.query("DELETE FROM oauth_codes RETURNING 1");
+      const deviceCodes = await tx.query("DELETE FROM oauth_device_codes RETURNING 1");
+      const forms = await tx.query("DELETE FROM web_forms RETURNING 1");
+      await tx.query(SOURCE_CHECK);
+      return {
+        grants_voided: voided.rows.length,
+        refresh_tokens_deleted: refresh.rows.length,
+        credentials_deleted: credentials.rows.length,
+        codes_cleared: codes.rows.length,
+        device_codes_cleared: deviceCodes.rows.length,
+        form_tokens_cleared: forms.rows.length,
+      };
+    },
+  },
+];
+
+/** The OAuth tables as a group of the control database (02-architecture §8). */
+export const OAUTH_TABLES: TableFormat = {
+  tables: "oauth",
+  key: "oauth_format",
+  lock: INIT_LOCK.toString(),
+  current: OAUTH_FORMAT,
+  oldest: OLDEST_OAUTH_FORMAT,
+  steps: OAUTH_UPGRADE_STEPS,
+};
 
 /** How long past its expiry the sweep keeps a credential an authorization issued. */
 export const EXPIRED_CREDENTIAL_KEPT_SECONDS = 24 * 60 * 60;
@@ -108,57 +189,54 @@ const CACHE_LOCK = 0x5361_7665_4f41_4331n; // "SaveOAC1"
 
 /**
  * Makes the OAuth tables and records their format; on a database that has them, checks the format
- * and changes nothing (`saveslot server init`). Runs after `initControlPlane` (the tables refer to
- * `tenants`).
+ * and changes nothing (`saveslot server init`): an older one is `oauth_format_old`, to be upgraded
+ * first (`upgradeTables`), another `oauth_format_mismatch`. Runs after `initControlPlane` (the
+ * tables refer to `tenants`). `o.format`: the group's format, another for tests only.
  */
-export async function initOAuthTables(db: ControlDb): Promise<void> {
+export async function initOAuthTables(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<void> {
+  const t = o.format ?? OAUTH_TABLES;
   await db.write(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock($1)", [INIT_LOCK.toString()]);
-    const format = await formatOf(tx);
-    if (format === undefined) {
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [t.lock]);
+    const s = await formatState(tx, t);
+    if (s.state === "absent") {
       await tx.exec(DDL);
-      await tx.query("INSERT INTO control_meta (key, value) VALUES ('oauth_format', $1)", [
-        String(OAUTH_FORMAT),
+      await tx.query("INSERT INTO control_meta (key, value) VALUES ($1, $2)", [
+        t.key,
+        String(t.current),
       ]);
       return;
     }
-    checkFormat(format);
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
   });
 }
 
 /**
  * The store over the OAuth tables `initOAuthTables` made, their format checked; nothing is made
- * (`runServer`): none there is `oauth_not_initialized`, another format `control_format_mismatch`.
- * The only way to a store: no caller holds tables whose format was not checked.
+ * (`runServer`): none there is `oauth_not_initialized`, an older format `oauth_format_old`, another
+ * `oauth_format_mismatch`. The only way to a store: no caller holds tables whose format was not
+ * checked. `o.format`: the group's format, another for tests only.
  */
-export async function openOAuthStore(db: ControlDb): Promise<OAuthStore> {
+export async function openOAuthStore(
+  db: ControlDb,
+  o: { readonly format?: TableFormat } = {},
+): Promise<OAuthStore> {
+  const t = o.format ?? OAUTH_TABLES;
   await db.read(async (tx) => {
-    const format = await formatOf(tx);
-    if (format === undefined) {
+    const s = await formatState(tx, t);
+    if (s.state === "absent") {
       throw new ControlPlaneError(
         "oauth_not_initialized",
         "the control database has no OAuth tables",
       );
     }
-    checkFormat(format);
+    const refused = refusalOf(t, s);
+    if (refused !== undefined) throw refused;
   });
   return new OAuthStore(db, CHECKED);
-}
-
-async function formatOf(tx: Pick<Tx, "query">): Promise<string | undefined> {
-  const f = await tx.query<{ value: string }>(
-    "SELECT value FROM control_meta WHERE key = 'oauth_format'",
-  );
-  return f.rows[0]?.value;
-}
-
-function checkFormat(format: string): void {
-  if (format !== String(OAUTH_FORMAT)) {
-    throw new ControlPlaneError(
-      "control_format_mismatch",
-      `the control database's OAuth tables are of format ${format}, not ${OAUTH_FORMAT}`,
-    );
-  }
 }
 
 /** What only `openOAuthStore` holds: the store's constructor refuses anyone else. */
@@ -186,6 +264,13 @@ export interface Grant {
   readonly voidedAt?: string;
   /** The hash of the code redeemed for it: a second redemption of that code voids the grant. */
   readonly codeHash?: string;
+  /**
+   * Where it came from (02-architecture §5 `oauth_grants`), set when it is made and never changed:
+   * the web login it was consented or approved under (`currentUser`'s `session`), and that login's
+   * platform session (external login only; a console session's is its assertion's `sid`).
+   */
+  readonly login?: string;
+  readonly loginSid?: string;
 }
 
 /** A refresh token, by its hash. */
@@ -212,6 +297,8 @@ export interface DeviceEntry {
   /** Set when approved or denied: who answered, and under which login (`currentUser`'s `session`). */
   readonly user?: UserId;
   readonly login?: string;
+  /** That login's platform session (external login only). */
+  readonly loginSid?: string;
   readonly tenant?: TenantId;
   readonly expiresAt: string;
   /** Seconds a client waits between polls. */
@@ -228,6 +315,8 @@ export interface CodeEntry {
   readonly user: UserId;
   /** The login the consent was given under (`currentUser`'s `session`): a session is issued from it. */
   readonly login: string;
+  /** That login's platform session (`currentUser`'s `sid`; external login only). */
+  readonly loginSid?: string;
   readonly tenant: TenantId;
   /** The scopes the request asked for; none asked, the default was offered. */
   readonly requestedScopes?: readonly Scope[];
@@ -247,7 +336,7 @@ async function insertRefresh(tx: Tx, r: RefreshEntry): Promise<void> {
 }
 
 const DEVICE_COLUMNS =
-  "device_hash, user_code, client_id, resource, state, user_id, login, tenant, expires_at, interval_s, last_poll_at";
+  "device_hash, user_code, client_id, resource, state, user_id, login, login_sid, tenant, expires_at, interval_s, last_poll_at";
 
 interface DeviceRow {
   device_hash: string;
@@ -257,6 +346,7 @@ interface DeviceRow {
   state: "pending" | "approved" | "denied";
   user_id: string | null;
   login: string | null;
+  login_sid: string | null;
   tenant: string | null;
   expires_at: string;
   interval_s: number | string;
@@ -272,6 +362,7 @@ function deviceEntry(row: DeviceRow): DeviceEntry {
     state: row.state,
     ...(row.user_id === null ? {} : { user: row.user_id as UserId }),
     ...(row.login === null ? {} : { login: row.login }),
+    ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
     ...(row.tenant === null ? {} : { tenant: row.tenant as TenantId }),
     expiresAt: row.expires_at,
     interval: Number(row.interval_s),
@@ -282,8 +373,8 @@ function deviceEntry(row: DeviceRow): DeviceEntry {
 async function insertGrant(tx: Tx, g: Grant): Promise<void> {
   await tx.query(
     `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
-         code_hash)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         code_hash, login, login_sid)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       g.id,
       g.kind,
@@ -293,6 +384,8 @@ async function insertGrant(tx: Tx, g: Grant): Promise<void> {
       g.resource,
       g.createdAt,
       g.codeHash ?? null,
+      g.login ?? null,
+      g.loginSid ?? null,
     ],
   );
 }
@@ -305,6 +398,77 @@ function scopesOf(text: string): Scope[] {
   }
   return v as Scope[];
 }
+
+/**
+ * The deletion of what a voided grant issued: its refresh tokens and its credentials, in statements
+ * after the one that marked it, so that a credential whose write the marking waited for is seen
+ * (02-architecture «写凭证时核授权»). How many credentials went.
+ */
+async function deleteIssued(tx: Tx, grant: string): Promise<number> {
+  await tx.query("DELETE FROM oauth_refresh_tokens WHERE grant_id = $1", [grant]);
+  const r = await tx.query<{ n: number }>(
+    `WITH gone AS (DELETE FROM credentials WHERE grant_id = $1 RETURNING 1)
+       SELECT count(*)::int AS n FROM gone`,
+    [grant],
+  );
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/** Which of a user's logins have ended: one platform session, one web login, or every one. */
+export type EndedLogins =
+  | { readonly sid: string }
+  | { readonly login: string }
+  | { readonly all: true };
+
+/**
+ * What a sign-out voids, in the caller's transaction (02-architecture «退出登录»): of `user`'s, the
+ * codes not yet redeemed and the device codes not yet taken that came from the logins `ended`, then
+ * the user session grants not voided that came from them, with their credentials and refresh
+ * tokens; how many grants were voided and how many credentials deleted. The codes go first: a code
+ * taken while this runs has its grant committed by the time their deletion is through, and the
+ * voiding after it finds that grant; the other way round, a grant made between the two would be
+ * left. A connection's grant is not voided: a connection is long-lived access the user gave an
+ * application, and does not end with a login.
+ */
+export async function voidLoginGrants(
+  tx: Tx,
+  user: UserId,
+  ended: EndedLogins,
+  at: string,
+): Promise<{ readonly grants: number; readonly credentials: number }> {
+  const [which, params]: [string, string[]] =
+    "sid" in ended
+      ? [" AND login_sid = $2", [user, ended.sid]]
+      : "login" in ended
+        ? [" AND login = $2", [user, ended.login]]
+        : ["", [user]];
+  await tx.query(`DELETE FROM oauth_codes WHERE user_id = $1${which}`, params);
+  await tx.query(`DELETE FROM oauth_device_codes WHERE user_id = $1${which}`, params);
+  const voided = await tx.query<{ id: string }>(
+    `UPDATE oauth_grants SET voided_at = $${params.length + 1}
+       WHERE principal = $1 AND kind = 'session' AND voided_at IS NULL${which}
+       RETURNING id`,
+    [...params, at],
+  );
+  if (voided.rows.length === 0) return { grants: 0, credentials: 0 };
+  // Two statements for all of them, however many (a parameter is not an array here: the IDs go as
+  // a JSON array). After the marking, so that a credential whose write it waited for is seen.
+  const ids = JSON.stringify(voided.rows.map((r) => r.id));
+  const any = "ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
+  await tx.query(`DELETE FROM oauth_refresh_tokens WHERE grant_id = ${any}`, [ids]);
+  const gone = await tx.query<{ n: number }>(
+    `WITH gone AS (DELETE FROM credentials WHERE grant_id = ${any} RETURNING 1)
+       SELECT count(*)::int AS n FROM gone`,
+    [ids],
+  );
+  return { grants: voided.rows.length, credentials: Number(gone.rows[0]?.n ?? 0) };
+}
+
+/**
+ * How long a user session grant is kept once it has neither a credential nor a refresh token left
+ * (02-architecture §5 `oauth_grants`): a day from when it was made.
+ */
+export const SESSION_GRANT_KEPT_SECONDS = 24 * 60 * 60;
 
 /** The authorization server's tables, over the control database. */
 export class OAuthStore {
@@ -400,8 +564,11 @@ export class OAuthStore {
         voided_at: string | null;
         code_hash: string | null;
         id: string;
+        login: string | null;
+        login_sid: string | null;
       }>(
-        `SELECT id, kind, principal, tenant, client_id, resource, created_at, voided_at, code_hash
+        `SELECT id, kind, principal, tenant, client_id, resource, created_at, voided_at, code_hash,
+             login, login_sid
            FROM oauth_grants WHERE ${column} = $1`,
         [value],
       ),
@@ -418,6 +585,8 @@ export class OAuthStore {
       createdAt: row.created_at,
       ...(row.voided_at === null ? {} : { voidedAt: row.voided_at }),
       ...(row.code_hash === null ? {} : { codeHash: row.code_hash }),
+      ...(row.login === null ? {} : { login: row.login }),
+      ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
     };
   }
 
@@ -483,23 +652,28 @@ export class OAuthStore {
   }
 
   /**
-   * Records a credential of a grant, in one statement only while the grant is not voided: false
-   * when it is, and nothing is written. A replayed code voids its grant at any moment of the
+   * Records a credential of a grant only while the grant is not voided: false when it is, and
+   * nothing is written. The grant's row is locked shared in the same transaction (02-architecture
+   * «写凭证时核授权»): a voiding that commits first is seen, and one under way waits for this write and
+   * then deletes what it wrote. A replayed code or a sign-out voids a grant at any moment of a
    * redemption; a credential written after that would outlive the voiding.
    */
   async putGrantCredential(e: CredentialEntry & { readonly grant: string }): Promise<boolean> {
-    return inserting("a credential of that hash", async () => {
-      const r = await this.#db.write((tx) =>
-        tx.query(
+    return inserting("a credential of that hash", () =>
+      this.#db.write(async (tx) => {
+        const g = await tx.query(
+          "SELECT 1 FROM oauth_grants WHERE id = $1 AND voided_at IS NULL FOR SHARE",
+          [e.grant],
+        );
+        if (g.rows.length === 0) return false;
+        await tx.query(
           `INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
-             SELECT $1, $2, $3, $4, $5, $6
-              WHERE EXISTS (SELECT 1 FROM oauth_grants WHERE id = $6 AND voided_at IS NULL)
-             RETURNING 1`,
+             VALUES ($1, $2, $3, $4, $5, $6)`,
           [e.hash, e.kind, e.principal, e.tenant, e.expiresAt ?? null, e.grant],
-        ),
-      );
-      return r.rows.length > 0;
-    });
+        );
+        return true;
+      }),
+    );
   }
 
   /**
@@ -512,13 +686,7 @@ export class OAuthStore {
         id,
         at,
       ]);
-      await tx.query("DELETE FROM oauth_refresh_tokens WHERE grant_id = $1", [id]);
-      const r = await tx.query<{ n: number }>(
-        `WITH gone AS (DELETE FROM credentials WHERE grant_id = $1 RETURNING 1)
-           SELECT count(*)::int AS n FROM gone`,
-        [id],
-      );
-      return Number(r.rows[0]?.n ?? 0);
+      return deleteIssued(tx, id);
     });
   }
 
@@ -618,13 +786,16 @@ export class OAuthStore {
       readonly approved: boolean;
       readonly user: UserId;
       readonly login: string;
+      /** That login's platform session (external login only). */
+      readonly loginSid?: string;
       readonly tenant: TenantId;
     },
     now: string,
   ): Promise<boolean> {
     const r = await this.#db.write((tx) =>
       tx.query(
-        `UPDATE oauth_device_codes SET state = $2, user_id = $3, login = $4, tenant = $5
+        `UPDATE oauth_device_codes SET state = $2, user_id = $3, login = $4, tenant = $5,
+             login_sid = $7
            WHERE user_code = $1 AND state = 'pending' AND expires_at > $6 RETURNING 1`,
         [
           userCode,
@@ -633,6 +804,7 @@ export class OAuthStore {
           answer.login,
           answer.tenant,
           now,
+          answer.loginSid ?? null,
         ],
       ),
     );
@@ -699,12 +871,11 @@ export class OAuthStore {
         clientId: d.clientId,
         resource: d.resource,
         createdAt: grant.createdAt,
+        // Its source, copied from the code in the transaction that takes it.
+        login: d.login,
+        ...(d.loginSid === undefined ? {} : { loginSid: d.loginSid }),
       };
-      await tx.query(
-        `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at)
-           VALUES ($1, 'session', $2, $3, $4, $5, $6)`,
-        [g.id, d.user, d.tenant, g.clientId, g.resource, g.createdAt],
-      );
+      await insertGrant(tx, g);
       await insertRefresh(tx, refresh);
       return { grant: g, login: d.login };
     });
@@ -715,8 +886,8 @@ export class OAuthStore {
       this.#db.write((tx) =>
         tx.query(
           `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
-               login, tenant, requested_scopes, scopes, name, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+               login, tenant, requested_scopes, scopes, name, expires_at, login_sid)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [
             hash,
             c.clientId,
@@ -730,6 +901,7 @@ export class OAuthStore {
             scopesText(c.scopes),
             c.name ?? null,
             c.expiresAt,
+            c.loginSid ?? null,
           ],
         ),
       ),
@@ -759,6 +931,7 @@ export class OAuthStore {
           resource: string;
           user_id: string;
           login: string;
+          login_sid: string | null;
           tenant: string;
           requested_scopes: string | null;
           scopes: string;
@@ -766,8 +939,8 @@ export class OAuthStore {
           expires_at: string;
         }>(
           `DELETE FROM oauth_codes WHERE hash = $1
-             RETURNING client_id, redirect_uri, code_challenge, resource, user_id, login, tenant,
-               requested_scopes, scopes, name, expires_at`,
+             RETURNING client_id, redirect_uri, code_challenge, resource, user_id, login, login_sid,
+               tenant, requested_scopes, scopes, name, expires_at`,
           [hash],
         );
         const row = r.rows[0];
@@ -779,6 +952,7 @@ export class OAuthStore {
           resource: row.resource,
           user: row.user_id as UserId,
           login: row.login,
+          ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
           tenant: row.tenant as TenantId,
           ...(row.requested_scopes === null
             ? {}
@@ -794,10 +968,17 @@ export class OAuthStore {
           refused = { error };
           return undefined;
         }
-        await insertGrant(tx, { ...grant, codeHash: hash });
+        // Its source, copied from the code in the transaction that takes it.
+        const made: Grant = {
+          ...grant,
+          codeHash: hash,
+          login: code.login,
+          ...(code.loginSid === undefined ? {} : { loginSid: code.loginSid }),
+        };
+        await insertGrant(tx, made);
         const refresh = refreshOf?.(grant);
         if (refresh !== undefined) await insertRefresh(tx, refresh);
-        return { code, grant: { ...grant, codeHash: hash } };
+        return { code, grant: made };
       }),
     );
     if (refused !== undefined) throw refused.error;
@@ -835,13 +1016,35 @@ export class OAuthStore {
   /**
    * Deletes expired codes, form tokens, client documents, refresh tokens and device codes, and the
    * credentials an authorization issued (access tokens and user sessions with a grant) a day after
-   * they expired; how many rows went. A used refresh token goes when it would have expired unused:
-   * presented after that, it is refused as unknown, no longer as a replay. A credential stays a day
-   * past its expiry so that a token presented late is still told it expired; after that it is
-   * unknown. Static tokens and sessions issued without a grant are never touched.
+   * they expired; then the user session grants made more than `SESSION_GRANT_KEPT_SECONDS` before,
+   * voided or not, that have neither a credential nor a refresh token left; how many rows went. A
+   * used refresh token goes when it would have expired unused: presented after that, it is refused
+   * as unknown, no longer as a replay. A credential stays a day past its expiry so that a token
+   * presented late is still told it expired; after that it is unknown. Static tokens, sessions
+   * issued without a grant and a connection's grants are never touched.
    */
   async sweep(now: string): Promise<number> {
+    const credentialsBefore = new Date(
+      Date.parse(now) - EXPIRED_CREDENTIAL_KEPT_SECONDS * 1000,
+    ).toISOString();
+    const grantsBefore = new Date(
+      Date.parse(now) - SESSION_GRANT_KEPT_SECONDS * 1000,
+    ).toISOString();
     return this.#db.write(async (tx) => {
+      // The grants this sweep is to delete, locked before any of their credentials and refresh
+      // tokens is: the order a voiding keeps (the grant, then what it issued), so a sweep and a
+      // voiding of the same grant wait for each other in turn rather than deadlock
+      // (02-architecture «锁的次序»).
+      await tx.query(
+        `SELECT g.id FROM oauth_grants g
+           WHERE g.kind = 'session' AND g.created_at <= $1
+             AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.grant_id = g.id
+               AND (c.expires_at IS NULL OR c.expires_at > $2))
+             AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id
+               AND t.expires_at > $3)
+           ORDER BY g.id FOR UPDATE`,
+        [grantsBefore, credentialsBefore, now],
+      );
       let n = 0;
       for (const table of [
         "oauth_codes",
@@ -862,9 +1065,21 @@ export class OAuthStore {
              WHERE grant_id IS NOT NULL AND expires_at IS NOT NULL AND expires_at <= $1
              RETURNING 1)
            SELECT count(*)::int AS n FROM gone`,
-        [new Date(Date.parse(now) - EXPIRED_CREDENTIAL_KEPT_SECONDS * 1000).toISOString()],
+        [credentialsBefore],
       );
       n += Number(r.rows[0]?.n ?? 0);
+      // Nothing is issued from such a grant again: a refresh needs its refresh token, and a code or
+      // an assertion makes a grant of its own.
+      const g = await tx.query<{ n: number }>(
+        `WITH gone AS (DELETE FROM oauth_grants g
+             WHERE g.kind = 'session' AND g.created_at <= $1
+               AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.grant_id = g.id)
+               AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens t WHERE t.grant_id = g.id)
+             RETURNING 1)
+           SELECT count(*)::int AS n FROM gone`,
+        [grantsBefore],
+      );
+      n += Number(g.rows[0]?.n ?? 0);
       return n;
     });
   }

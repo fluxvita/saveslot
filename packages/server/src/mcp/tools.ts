@@ -55,9 +55,15 @@ export interface Tool {
   readonly withheld: Readonly<Record<string, string>>;
   /** A field inside the arguments MCP does not expose (05 §2), as the path to it, if one is there. */
   readonly refuse?: (args: Readonly<Record<string, unknown>>) => string | undefined;
+  /**
+   * The arguments as the tool's schema has them, from the forms a host sends when it calls the
+   * tool before loading its schema (05 §2 «看不到 schema 时的写法»); anything else as it is.
+   */
+  readonly read?: (args: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
+  /** Every hint stated, the read tools' `destructiveHint: false` too: some hosts require each one (05 §8). */
   readonly annotations: {
     readonly readOnlyHint: boolean;
-    readonly destructiveHint?: boolean;
+    readonly destructiveHint: boolean;
     readonly idempotentHint?: boolean;
     readonly openWorldHint: false;
   };
@@ -84,7 +90,7 @@ const fileRefOnly = (what: string) => `${what} \`file_ref\` only.`;
 const SEGMENT: JsonSchema = {
   type: "object",
   properties: {
-    kind: { enum: ["user_message", "agent_note", "tool_result", "file_ref"] },
+    kind: { type: "string", enum: ["user_message", "agent_note", "tool_result", "file_ref"] },
     text: {
       ...str,
       description:
@@ -143,7 +149,7 @@ const PREMISE: JsonSchema = {
 const WRITE_OP: JsonSchema = {
   type: "object",
   properties: {
-    intent: { enum: ["insert", "update", "correct", "revoke"] },
+    intent: { type: "string", enum: ["insert", "update", "correct", "revoke"] },
     table: str,
     row: str,
     entity: str,
@@ -168,6 +174,26 @@ const WRITE_OP: JsonSchema = {
   additionalProperties: false,
 };
 
+/**
+ * A table named by `slot` and `table` apart, or by `slot` alone, as one name (05 §2 «看不到 schema
+ * 时的写法»): `slot` and a bare `table` are `slot.table`; `slot` with no `table` is the table's name,
+ * bare or `slot.table`, which the operation resolves as any table name: one visible slot having a
+ * bare name reads it, two are `ambiguous_table` with both. A `table` that names its slot already
+ * drops a `slot` that is that slot, and keeps any other, which the operation refuses.
+ */
+function tableNamed(args: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const { slot, table, ...rest } = args;
+  if (typeof slot !== "string" || slot === "") return args;
+  if (table === undefined) return { ...rest, table: slot };
+  if (typeof table !== "string" || table === "") return args;
+  const dot = table.indexOf(".");
+  if (dot < 0) return { ...rest, table: `${slot}.${table}` };
+  return fold(table.slice(0, dot)) === fold(slot) ? { ...rest, table } : args;
+}
+
+/** A name as the kernel compares names: ASCII letters folded. */
+const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
 /** The index of an evidence segment that carries `level`, if any. */
 function levelIn(evidence: unknown): number | undefined {
   if (!Array.isArray(evidence)) return undefined;
@@ -184,20 +210,22 @@ export const TOOLS: readonly Tool[] = [
     title: CATALOG.title,
     description: CATALOG.description,
     params: {
-      level: { schema: { enum: ["list", "table", "schema"] }, text: CATALOG.params.level },
+      level: {
+        schema: { type: "string", enum: ["list", "table", "schema"] },
+        text: CATALOG.params.level,
+      },
       slot: { schema: str, text: CATALOG.params.slot },
       tables: {
         schema: { ...names, minItems: 1, maxItems: 10 },
         text: CATALOG.params.tables,
       },
+      draft: { schema: str, text: CATALOG.params.draft },
       limit: { schema: limit(200), text: CATALOG.params.limit },
       cursor,
       task,
     },
-    withheld: {
-      draft: "reading a draft comes with changing a slot's schema (07-scope-v1 P4)",
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    withheld: {},
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [{}, { level: "list", limit: 10 }, { level: "table", tables: ["ledger.expenses"] }],
   },
   {
@@ -213,7 +241,7 @@ export const TOOLS: readonly Tool[] = [
           type: "array",
           items: {
             type: "object",
-            properties: { field: str, op: { enum: WHERE_OPS }, value: {} },
+            properties: { field: str, op: { type: "string", enum: WHERE_OPS }, value: {} },
             required: ["field", "op"],
             additionalProperties: false,
           },
@@ -225,7 +253,7 @@ export const TOOLS: readonly Tool[] = [
           type: "array",
           items: {
             type: "object",
-            properties: { field: str, dir: { enum: ["asc", "desc"] } },
+            properties: { field: str, dir: { type: "string", enum: ["asc", "desc"] } },
             required: ["field"],
             additionalProperties: false,
           },
@@ -247,13 +275,14 @@ export const TOOLS: readonly Tool[] = [
       coalesce: { schema: bool, text: QUERY.params.coalesce },
       at: { schema: str, text: QUERY.params.at },
       include_revoked: { schema: bool, text: QUERY.params.include_revoked },
-      detail: { schema: { enum: ["concise"] }, text: COMMON.detail },
+      detail: { schema: { type: "string", enum: ["concise"] }, text: COMMON.detail },
       limit: { schema: limit(200), text: COMMON.limit },
       cursor,
       task,
     },
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    read: tableNamed,
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       { table: "ledger.expenses" },
       {
@@ -288,7 +317,14 @@ export const TOOLS: readonly Tool[] = [
       cursor:
         "no next page over MCP: the text says there are more rows, to narrow or aggregate (05 §3)",
     },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    // The statement under `query`, as hosts call it before loading the schema (05 §2).
+    read: (args) => {
+      const { query, ...rest } = args;
+      return typeof query === "string" && rest["sql"] === undefined
+        ? { ...rest, sql: query }
+        : args;
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       { sql: "SELECT count(*) AS n FROM expenses" },
       {
@@ -306,7 +342,10 @@ export const TOOLS: readonly Tool[] = [
     title: HISTORY.title,
     description: HISTORY.description,
     params: {
-      mode: { schema: { enum: ["timeline", "as_of", "changes"] }, text: HISTORY.params.mode },
+      mode: {
+        schema: { type: "string", enum: ["timeline", "as_of", "changes"] },
+        text: HISTORY.params.mode,
+      },
       table: { schema: str, text: HISTORY.params.table, required: true },
       row: { schema: str, text: HISTORY.params.row },
       entity: { schema: str, text: HISTORY.params.entity },
@@ -346,7 +385,7 @@ export const TOOLS: readonly Tool[] = [
         },
         text: HISTORY.params.until,
       },
-      detail: { schema: { enum: ["concise"] }, text: COMMON.detail },
+      detail: { schema: { type: "string", enum: ["concise"] }, text: COMMON.detail },
       limit: { schema: limit(200), text: COMMON.limit },
       cursor,
       task,
@@ -355,11 +394,12 @@ export const TOOLS: readonly Tool[] = [
       external_key: "a read takes no source key (04-contract-types §1.5)",
       key: "05 §9.1 gives history no derived-row target",
     },
+    read: tableNamed,
     // Which parameters go with which `mode` is said in each parameter's description, and the
     // operation refuses a mode with the wrong ones (`mode_mismatch`) or without its own
     // (`missing`): not a top-level `oneOf` by mode, which a host that clamps the arguments to the
     // schema reads as closed branches and strips every other argument against (05 §2).
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       { table: "ledger.expenses", row: `r_${"1".repeat(26)}` },
       { mode: "as_of", table: "expenses", row: `r_${"1".repeat(26)}`, as_of: 1 },
@@ -374,10 +414,13 @@ export const TOOLS: readonly Tool[] = [
     title: SOURCES.title,
     description: SOURCES.description,
     params: {
-      mode: { schema: { enum: ["list", "search", "get"] }, text: SOURCES.params.mode },
+      mode: {
+        schema: { type: "string", enum: ["list", "search", "get"] },
+        text: SOURCES.params.mode,
+      },
       slot: { schema: str, text: SOURCES.params.slot },
       kind: {
-        schema: { enum: [...SOURCE_KINDS] },
+        schema: { type: "string", enum: [...SOURCE_KINDS] },
         text: SOURCES.params.kind,
       },
       from: { schema: str, text: SOURCES.params.from },
@@ -391,7 +434,7 @@ export const TOOLS: readonly Tool[] = [
     // `deletion` (with `mode: "deletion_preview"`) is `deletion_preview`'s, a later version's
     // operation (07-scope-v1 P3): not a parameter of `sources`, and not taken.
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [
       {},
       { slot: "ledger", kind: "user_message", limit: 5 },
@@ -410,12 +453,13 @@ export const TOOLS: readonly Tool[] = [
       slot: { schema: str, text: PENDING.params.slot },
       type: {
         schema: {
+          type: "string",
           enum: ["conflict", "awaiting_confirmation", "flagged", "schema_change", "deletion"],
         },
         text: PENDING.params.type,
       },
       status: {
-        schema: { enum: ["open", "resolved", "superseded", "all"] },
+        schema: { type: "string", enum: ["open", "resolved", "superseded", "all"] },
         text: PENDING.params.status,
       },
       limit: { schema: limit(200), text: COMMON.limit },
@@ -423,7 +467,7 @@ export const TOOLS: readonly Tool[] = [
       task,
     },
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [{}, { slot: "ledger", status: "all", limit: 5 }, { id: `pi_${"1".repeat(16)}` }],
   },
   {
@@ -459,7 +503,7 @@ export const TOOLS: readonly Tool[] = [
     },
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },
@@ -489,6 +533,7 @@ export const TOOLS: readonly Tool[] = [
         schema: {
           // This version's items are conflicts, changes awaiting confirmation and schema changes;
           // the other decisions come with flagged items (P2) and deletions (P3).
+          type: "string",
           enum: ["keep_effective", "take_candidate", "take_previous", "confirm", "reject"],
         },
         text: RESOLVE.params.decision,
@@ -512,7 +557,7 @@ export const TOOLS: readonly Tool[] = [
     },
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },
@@ -535,7 +580,7 @@ export const TOOLS: readonly Tool[] = [
     // 05 §8: a draft is not destructive; submitting the same one again gives the same receipt.
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },
@@ -575,8 +620,8 @@ export const TOOLS: readonly Tool[] = [
     ],
     params: { task },
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
-    examples: [{}],
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    examples: [{}, { task: "weekly-review" }],
   },
   {
     name: "saveslot_page_read",
@@ -594,7 +639,7 @@ export const TOOLS: readonly Tool[] = [
       task,
     },
     withheld: {},
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     examples: [{}, { slot: "ledger" }, { id: `pg_${"1".repeat(16)}`, run: true }],
   },
   {
@@ -612,13 +657,13 @@ export const TOOLS: readonly Tool[] = [
     ],
     params: {
       op: {
-        schema: { enum: ["create", "update", "delete", "revert"] },
+        schema: { type: "string", enum: ["create", "update", "delete", "revert"] },
         text: ["What to do."],
         required: true,
       },
       slot: { schema: str, text: ["create: the slot, by name."] },
       template: {
-        schema: { enum: ["trend", "month", "records", "calendar", "breakdown"] },
+        schema: { type: "string", enum: ["trend", "month", "records", "calendar", "breakdown"] },
         text: ["create: a page template (saveslot_page_catalog says what each is for)."],
       },
       bind: {

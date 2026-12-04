@@ -313,6 +313,68 @@ describe("contractError", () => {
     });
   });
 
+  it("a slot's table another process dropped, or a drop past its wait: unavailable (busy), found under a cause, the relation named", () => {
+    warnings.length = 0;
+    const store = (sqlState: string, message: string) =>
+      Object.assign(new Error(message), { sqlState });
+    const gone = (relation: string) => store("42P01", `relation "${relation}" does not exist`);
+    const over = (cause: unknown) => Object.assign(new Error("raised over"), { cause });
+    for (const [e, tenant] of [
+      [gone("t_t1_v1"), "tn_x"],
+      [over(gone("d_t2_v3")), undefined],
+      [over(over(store("55P03", "canceling statement due to lock timeout"))), "tn_x"],
+    ] as const) {
+      const c = contractError(e, warn, tenant !== undefined ? { tenant } : {});
+      expect([c.code, c.detail]).toEqual(["unavailable", { reason: "busy", retry_after: 1 }]);
+    }
+    expect(warnings).toEqual([
+      ["tenant_table_gone", { tenant: "tn_x", relation: "t_t1_v1" }],
+      ["tenant_table_gone", { relation: "d_t2_v3" }],
+      ["tenant_drop_waited", { tenant: "tn_x" }],
+    ]);
+  });
+
+  it("whatever language the database reports in, a slot's table not there is taken as dropped, and named", () => {
+    warnings.length = 0;
+    const gone = (message: string) => Object.assign(new Error(message), { sqlState: "42P01" });
+    // As a server with lc_messages other than English words it: the name is there, quoted its way.
+    for (const message of [
+      "Relation „t_t1_v1“ existiert nicht",
+      '关系 "t_t1_v1__ver" 不存在',
+      'отношение "d_t2_v3" не существует',
+    ]) {
+      const c = contractError(gone(message), warn, { tenant: "tn_x" });
+      expect([c.code, c.detail]).toEqual(["unavailable", { reason: "busy", retry_after: 1 }]);
+    }
+    expect(warnings).toEqual([
+      ["tenant_table_gone", { tenant: "tn_x", relation: "t_t1_v1" }],
+      ["tenant_table_gone", { tenant: "tn_x", relation: "t_t1_v1__ver" }],
+      ["tenant_table_gone", { tenant: "tn_x", relation: "d_t2_v3" }],
+    ]);
+    // A name that only starts like one is not one; another table, in another language, is internal.
+    warnings.length = 0;
+    for (const message of [
+      "Relation „t_t1_v1_extra“ existiert nicht",
+      "Relation „meta“ existiert nicht",
+    ]) {
+      expect(contractError(gone(message), warn).code).toBe("internal");
+    }
+  });
+
+  it("any other table not there is a defect: internal, the relation named; another SQLSTATE: internal", () => {
+    warnings.length = 0;
+    const missing = Object.assign(new Error('relation "meta" does not exist'), {
+      sqlState: "42P01",
+    });
+    const c = contractError(missing, warn);
+    expect(c.code).toBe("internal");
+    expect(warnings).toEqual([
+      ["internal", expect.objectContaining({ relation: "meta", incident: c.detail["incident"] })],
+    ]);
+    const column = Object.assign(new Error('column "x" does not exist'), { sqlState: "42703" });
+    expect(contractError(column, warn).code).toBe("internal");
+  });
+
   it("a read whose record could not be written: unavailable (busy), told by the cause's name and code only", () => {
     warnings.length = 0;
     const cause = Object.assign(new Error("disk full on db.example.internal"), {
@@ -362,27 +424,27 @@ describe("contractError", () => {
     ]);
   });
 
-  it("the tenant's storage newer than this server: unavailable (stopping) to retry elsewhere; sealed: importing", () => {
+  it("the tenant's storage newer than this server: unavailable (outdated) to retry elsewhere; sealed: importing", () => {
     warnings.length = 0;
     const store = (code: string) =>
       Object.assign(new Error("storage format 6 is newer than this version's 5"), { code });
     const newer = contractError(store("format_too_new"), warn, { tenant: "tn_x" });
     expect([newer.code, newer.detail]).toEqual([
       "unavailable",
-      { reason: "stopping", retry_after: 1 },
+      { reason: "outdated", retry_after: 1 },
     ]);
     expect(warnings).toEqual([["tenant_format_too_new", { tenant: "tn_x" }]]);
     const sealed = contractError(store("tenant_sealed"), warn);
     expect([sealed.code, sealed.detail]).toEqual(["unavailable", { reason: "importing" }]);
   });
 
-  it("a read whose record was refused for a newer format: answered as the read would be (stopping), not busy", () => {
+  it("a read whose record was refused for a newer format: answered as the read would be (outdated), not busy", () => {
     warnings.length = 0;
     const newer = Object.assign(new Error("storage format 6 is newer than this version's 5"), {
       code: "format_too_new",
     });
     const e = contractError(new ReadNotRecorded(newer), warn, { tenant: "tn_x" });
-    expect([e.code, e.detail]).toEqual(["unavailable", { reason: "stopping", retry_after: 1 }]);
+    expect([e.code, e.detail]).toEqual(["unavailable", { reason: "outdated", retry_after: 1 }]);
     expect(warnings).toEqual([["tenant_format_too_new", { tenant: "tn_x" }]]);
   });
 

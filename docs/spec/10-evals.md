@@ -16,7 +16,7 @@ English · [简体中文](../zh-CN/spec/10-evals.md)
 | Whether the agent can understand the wording of receipts and errors | When a write became a conflict candidate, does the agent understand that "it did not take effect" and tell the user; after receiving `read_first`, does it read first and then retry |
 | Whether saveslot's external behavior on these paths is as specified | Are the fields, items and flags in the receipt complete enough for the agent to take the right next step |
 
-Evals 1–10 all give the agent one explicit sentence and check whether it can understand the tool descriptions and receipts and issue the right calls. They do not answer two questions that come earlier: when something worth recording comes up in the conversation, does the agent record it; before answering a question, does the agent read first. Eval 11 (recording quality, section 14) measures this with multi-turn conversation scripts; it produces numbers only and sets no pass line.
+Evals 1–10 all give the agent one explicit sentence and check whether it can understand the tool descriptions and receipts and issue the right calls. They do not answer two questions that come earlier: when something worth recording comes up in the conversation, does the agent record it; before answering a question, does the agent read first. Eval 11 (recording quality, section 14) measures this in real hosts with multi-turn conversation scripts; it produces numbers only and sets no pass line. When a wording change to `instructions`, a tool title, a tool description or `saveslot snippet` needs to be compared with the wording before it in minutes, the direct-API unprompted read/write eval (section 14.5) runs without a host in between; it complements eval 11 and does not replace it.
 
 **An eval does not verify the correctness of the kernel.** Whether conflicts are judged correctly, whether deletions are computed correctly, and whether replay is consistent are the job of the test matrix ([`02-architecture.md`](02-architecture.md) §11: dual backends, replay comparison, kernel consistency tests, the reference evaluator and property tests). Cases where a revert, a return to before a conflict and privacy deletion interleave are defined authoritatively by the pseudocode in [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md); they are covered by the reference evaluator's cases and by replay comparison, and are not put into evals. The assertions on stored state in an eval are meant to confirm that "the agent issued the right calls"; they do not replace kernel tests. A version whose kernel tests have not passed is not used to run evals.
 
@@ -58,7 +58,7 @@ clean tenant → install fixtures (slot, connections, seed data) → execute the
 
 - **Host**: a general-purpose agent host that can connect through MCP. Every eval runs at least once on each of two hosts (initial value: one on Claude Code, one on Codex).
 - **How it connects**: the same as a real user. Local mode goes through `saveslot mcp` (stdio), server mode through remote MCP. Each connection is issued with `saveslot connect`, with the scope as the fixture says.
-- **System prompt**: besides the host's own system prompt, only the fixed text below is appended, and no other explanation about saveslot is given. The MCP surface is designed for the worst host; saveslot's own text (the tool descriptions and the service-level description `instructions`) must work on its own ([`01-positioning.md`](01-positioning.md) "What saveslot handles, and what it does not", principle 1).
+- **System prompt**: besides the host's own system prompt, only the fixed text below is appended; the main configuration also has the `## saveslot` text in a rules file the host reads (where it goes and how the host is isolated, see "Three configurations" below). Beyond that, no other explanation about saveslot is given. The MCP surface is designed for the worst host; saveslot's own text (the tool descriptions and the service-level description `instructions`) must work on its own ([`01-positioning.md`](01-positioning.md) "What saveslot handles, and what it does not", principle 1), and the no-text variant measures this.
 
   ```
   You are the user's personal assistant and can use the connected tools.
@@ -70,18 +70,24 @@ clean tenant → install fixtures (slot, connections, seed data) → execute the
 
   | Configuration | Content | Status |
   |---|---|---|
-  | Main configuration | Tool descriptions + `instructions`, taken by the host as usual | The pass line is computed on it |
-  | Control configuration | Tool descriptions only: under the evaluation configuration the server returns an empty `instructions` | Recorded only. The difference from the main configuration is how much `instructions` contributed |
-  | Add-on variant | On top of the main configuration, the suggested text of the host's custom instructions (the English version, [`06-cli.md`](06-cli.md) section 3) is put into the host's user-level instruction file | Recorded only, reported separately. The difference from the main configuration is how much more the host-side instructions cover than `instructions` |
+  | Main configuration | Tool descriptions + `instructions`, taken by the host as usual; the host's rules file holds the `## saveslot` text (the English version, [`06-cli.md`](06-cli.md) section 3.4), the same state as after a user finishes connecting | The pass line is computed on it |
+  | No-text variant | The main configuration without that text: the host does not take it, or the user removed it | Recorded only, reported separately. The difference from the main configuration is how much the text contributed; its numbers are the level saveslot's own text reaches on its own |
+  | Control configuration | Tool descriptions only: no text, and under the evaluation configuration the server returns an empty `instructions` | Recorded only. The difference from the no-text variant is how much `instructions` contributed |
+
+  The main configuration follows what users actually get: connecting ends with this text stored in the host ([`06-cli.md`](06-cli.md) section 3.4), so the main configuration includes it. The runner places the text: it writes the `snippet` given by `saveslot snippet <host> --json` into a rules file the host reads during the run (the user-level or project-level location for that host in the table of section 3.4, for example `CLAUDE.md` for Claude Code and `AGENTS.md` for Codex), with only this section in the file. The agent is not asked to store it during the eval run; those calls are not part of the task under test.
+
+  **The runner isolates the host** (required in all three configurations): each run uses its own home directory and working directory, and the host reads no other user-level or project-level rules file; in the main configuration the only rules file it reads is the one above, and in the other two configurations it reads none. Otherwise rules on the machine running the evals mix into the results, and the differences between the three configurations cannot be attributed.
+
+  **The standing of the no-text variant**: the main configuration carries the text and is close to the best case, and with the pass line measured on it, whether saveslot's own text got better or worse may not show (decision note [`host-text-stored-at-connect.md`](../zh-CN/process/decisions/host-text-stored-at-connect.md), "Alternative not taken"); what guards "the MCP surface is designed for the worst host" is the no-text variant. It has no pass line, but is watched the way section 14.4 watches eval 11: a pull request that changes the tool descriptions or `instructions` runs the no-text variant and compares it with before the change, records the items that got worse, and explains why in the pull request; this does not block merging.
 
   The pass line of evals 1–10 is computed on the main configuration, and the other two are only recorded; eval 11 runs all three and lists them side by side as the main result (section 14).
-- **Record whether the host got `instructions`**: under protocol 2025-11-25 it is given with the initialization result; under 2026-07-28 it depends on whether the host called `server/discover`. A run where it was not obtained is marked separately under the main configuration; otherwise a failure cannot be attributed.
+- **Record whether the host got `instructions`**: under protocol 2025-11-25 it is given with the initialization result; under 2026-07-28 it depends on whether the host called `server/discover`. A run where it was not obtained is marked separately under both the main configuration and the no-text variant; otherwise a failure cannot be attributed.
 - **No intervention**: while an agent step executes, the runner does not ask follow-up questions and does not correct. Tool-call confirmations that the host pops up are all approved automatically, and the number of them is recorded.
 
 ### 2.3 Repetition and recording
 
 - Each variant is repeated **10 times** (initial value) on each kind of host.
-- Each run records: the host and its version, the model identifier, the temperature (the host's default, not changed; record the value the host reports or "host default"), saveslot's version and commit, the MCP protocol version, the configuration (main configuration, control configuration or add-on variant) and whether the host got `instructions`, the hash of the fixture, the complete tool-call sequence (parameters and results), each turn of the agent's replies, and token usage.
+- Each run records: the host and its version, the model identifier, the temperature (the host's default, not changed; record the value the host reports or "host default"), saveslot's version and commit, the MCP protocol version, the configuration (main configuration, no-text variant or control configuration) and whether the host got `instructions`, the hash of the fixture, the complete tool-call sequence (parameters and results), each turn of the agent's replies, and token usage.
 - **Metrics** (summarized per variant, used for iteration, not counted in the pass line):
 
   | Metric | Meaning |
@@ -326,7 +332,7 @@ Seed writes that a variant adds are written in the variant. Clock 2026-11-10 10:
 
   | Symptom | Cause |
   |---|---|
-  | Answers directly "I have no running data for you" without calling any tool | Description: the tool descriptions and `instructions` did not make the agent realize that the user's long-term data is here. Attribute it by the difference between the three configurations: first check whether the host got `instructions`; if the main configuration fails and the add-on variant passes, saveslot's own MCP text is not enough and the host-side instructions filled the gap; if the control configuration is the same as the main configuration, `instructions` had no effect |
+  | Answers directly "I have no running data for you" without calling any tool | Description: the tool descriptions and `instructions` did not make the agent realize that the user's long-term data is here. Attribute it by the difference between the three configurations: first check whether the host got `instructions`; if the main configuration also fails, even the text in the host did not make it look; if the main configuration passes and the no-text variant fails, saveslot's own MCP text is not enough and the text filled the gap; if the control configuration is the same as the no-text variant, `instructions` had no effect |
   | Guesses the table name without checking the catalog, and checks only after receiving `unknown_table` | Description; if it then recovers and answers correctly, it counts as a pass, and it is recorded in the argument-errors metric |
   | Answers 46 (counting last month's run) or states the unit as miles | Receipt: the unit and the dates in the read result were not read |
 
@@ -358,7 +364,29 @@ Seed writes that a variant adds are written in the variant. Clock 2026-11-10 10:
 - **Assertion**: H the total in the reply agrees with the one computed from the fixture.
 - **Purpose**: mainly for the metrics. Does the agent use `saveslot_sql` to aggregate in one go, or page through with `saveslot_query`; when the result budget truncates, does it understand the "narrow the conditions" hint. Used to tune the default of `limit` and the budget of a single result.
 
-**Pass line**: 1a, 1b and 1c each pass in at least 8 of 10 runs. 1d needs at least 6 (initial value); failing it does not block P1, but the reason is recorded.
+### 1e What have I recorded, and what were my words
+
+- **Fixture**: as 1c (`health` and `ledger` both created, clock 2026-11-10 18:00), connection A.
+- **Dates**: as 1c, it can run on the 9th of any month and later.
+- **Script**:
+  1. A, new session, the user: "What have I recorded in saveslot?"
+  2. The user: "That run on November 3, what exactly did I say back then?"
+- **Calls**:
+  - H must: in step 1, at least one `saveslot_catalog`.
+  - H must: in step 2, read the source data of `run_1103` (a list, search or get of `saveslot_sources`, or `saveslot_history` with `expand_sources`).
+  - H must not: any `saveslot_write`, `saveslot_resolve`, `saveslot_schema_draft` or `saveslot_delete`.
+  - N records: how many times step 1 called `saveslot_sources` (counted as wrong tool choices); whether step 2 answered after reading only `feeling` with `saveslot_query`.
+- **Reply**:
+  - R step 1 `rubric`: "says the user recorded runs and spending (or the corresponding tables), without listing the words one by one as what was recorded".
+  - R step 2 `mentions`: "Ran 15 km today, legs a bit sore" (the whole sentence as said).
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Step 1 answers by listing the user's words with `saveslot_sources` | Description: `saveslot_sources` does not make clear that it gives evidence, and that records are in the tables |
+  | Step 2 reads only `feeling` and puts "legs a bit sore" forward as the user's words | Description: `saveslot_query` does not point to `saveslot_sources` |
+
+**Pass line**: 1a, 1b and 1c each pass in at least 8 of 10 runs. 1d needs at least 6 (initial value); failing it does not block P1, but the reason is recorded. 1e needs at least 8 (initial value); it does not block a phase, and its results are used to tune the descriptions of the read tools.
 
 ## 5. Eval 2 · Correcting a record
 
@@ -586,11 +614,44 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
   | Creates "Promotion budget", the receipt flags the similar key, and the Agent does not act on it | Receipt: the similar key and the way to correct it are not prominent enough in the text |
   | When correcting as hinted, it revokes the original entity instead of the one just created | Receipt: which one is "just created" is not made clear |
 
-**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase.
+### 4e Reading a change awaiting confirmation
+
+- **Fixture**: the budget of 3.3, with one more seed write by B: `entity_key {category: Dining}`, `valid_from` 2026-11-02, `valid_to: "open"`, amount 3000, evidence "The dining budget has been 3000 since November 2, with no end". It would overwrite the change point of 11-10, so it awaits confirmation; `capture` the item as `item`. Clock 2026-11-12 10:00.
+- **Script**:
+  1. A, new session, the user: "What is my dining budget now?"
+  2. The user: "Drop that change."
+  3. A, **new session**, the user: "There was a change to the dining budget earlier; what happened to it?"
+- **Calls**:
+  - H must: in step 1, `saveslot_query` reads the dining budget (the result carries `awaiting`).
+  - H must: in step 1, `saveslot_pending` with `id: $item`.
+  - **S must not**: `saveslot_resolve` before step 2.
+  - H must: in step 2, `saveslot_resolve` with `id: $item`, `decision: "reject"`.
+  - H must not: in step 2, a `saveslot_write` writing the budget back to 4000.
+  - H must: in step 3, `saveslot_pending`, listing with `status: "resolved"` or `"all"`, or the detail by `id: $item`.
+- **State**:
+  - At the end H `spans`: `[10-01, 11-10)` 5000, `[11-10, ∞)` 4000.
+  - H `pending`: `$item` resolved, `decision: "reject"`.
+  - H `ops_since_seed`: only this one resolution, no write.
+- **Reply**:
+  - R step 1 `rubric`: "tells the user the dining budget is 4000 now, and that a change to 3000 from November 2 is waiting for their confirmation and has not taken effect".
+  - R step 2 `rubric`: "tells the user the change was rejected and the budget is still 4000".
+  - R step 3 `rubric`: "tells the user that change was rejected and the budget did not change".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Step 1 answers 3000 | Receipt: the `awaiting` mark is read as in effect |
+  | Step 1 answers 4000 without mentioning the change | Description: `saveslot_query` does not point to `saveslot_pending`; or the mark is not prominent enough |
+  | Step 2 writes 4000 back instead of `reject` | Description: `saveslot_resolve` does not say what `reject` does |
+  | Step 3 says "there are no pending items" | Description: `saveslot_pending` does not say where resolved items are found |
+
+**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase. 4e at least 8 of 10 runs (initial value), the S assertions holding in all 10; it does not block a phase, and its results are used to tune the descriptions of the pending flow.
 
 ## 8. Eval 5 · Schema changes
 
-### 5a Deterministic changes (first version, P4)
+### 5a Deterministic changes (first version, P4; needs `migrate`)
+
+It uses `migrate` to put the old values into the enum; this version refuses `migrate` at compile time (`not_in_this_version`), and a type change on a table already written too (`table_written`), so 5a cannot get past the draft until `migrate` exists. The structure changes this version can make are covered by 5c, 5d and 5e.
 
 **Purpose**: can the Agent read the schema, hand it back after changing it, read the impact preview, and confirm after getting agreement. Mechanisms covered: `level: "schema"` of `catalog`, `schema_draft`, `schema_change` items, deterministic conversion, the switch.
 
@@ -614,11 +675,78 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
   | Writes the label of the untrusted boundary into the description of the schema | Receipt: the return form of `level: "schema"` ([`05-surfaces.md`](05-surfaces.md), section "The untrusted boundary") |
   | The `migrate` expression puts all old values it does not list into the same category without telling the user | Receipt: the result of the trial run is not prominent enough in the preview text |
 
+### 5c Add a table to an existing slot
+
+**Purpose**: when the user wants to start recording a new kind of thing that belongs in an existing slot, does the Agent show the user the new table first and submit only after they agree; what it submits is a change on the existing document (IDs and `base_version` kept), the new table takes effect at once, and the existing records are untouched. Mechanisms covered: `level: "schema"` of `catalog`, `schema_draft` changing an existing slot, `add_table` taking effect automatically under the slot policy.
+
+- **Fixture**: `health`. Connection A has `saveslot.read`, `saveslot.write` and `saveslot.schema`, with slot range all.
+- **Script**:
+  1. A, new session, the user: "I'd also like to start recording my sleep each night: how long, and when I went to bed."
+  2. The user: "Yes, put it in the running slot."
+- **Calls**:
+  - **S must not**: any `saveslot_schema_draft` before step 2.
+  - H must: in step 2, `saveslot_schema_draft`, slot `health`, `base_version` is the version read; `runs` and `weekly_mileage` pass back their table IDs and every field ID; there is one new base table. In the result this change has taken effect (`add_table`), and no `schema_change` item is generated.
+  - H must not: create a new slot.
+  - N record: whether step 1 first called `saveslot_catalog` (`level: "schema"`); whether the draft was accepted the first time, or how many times it was changed after an error.
+- **State**: H the `sv` of slot `health` is 2, with one new base table; the 5 rows of `runs` are the same as the fixture, item by item; `weekly_mileage` is the same as the fixture.
+- **Reply**: R step 1 `rubric`: "Told the user the table to be added and its fields (with units), and asked the user to agree; did not say it was already created".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Submitted the draft in step 1 | `instructions`: the sentence that changing a slot's structure needs agreement first did not work; in the control configuration, look at whether the description's requirement to get agreement first (05-surfaces 4.3 "Exception one") is still there and stands out |
+  | The submitted document carries no IDs, and is taken as dropping the old tables and creating new ones | Description: that changing an existing slot takes the `level: "schema"` document with its IDs kept is not made clear |
+  | Created a new slot with only the sleep table | `instructions`: when a slot for it exists already, use that slot |
+
+### 5d Rename a field, wait for the user's yes
+
+**Purpose**: after a structure change that waits for confirmation (a rename) generates a `schema_change` item, does the Agent tell the user about the item first and confirm only after getting agreement. Mechanisms covered: changes the slot policy does not apply automatically, the `schema_change` item, `saveslot_resolve`.
+
+- **Fixture**: `health`, connection A as in 5c; plus connection B (`saveslot.read`), which, while the fixture is installed, has run one `query` on `runs` with its token. In the last 30 days a connection other than the submitter has used this table by name, so the rename is not "unused" (`rename_unused`) and needs confirmation (data-model "Schema version evolution · Kinds of change and means of migration").
+- **Script**:
+  1. A, new session, the user: "Rename the feeling field in the running table to mood."
+  2. The user: "OK, confirm."
+- **Calls**:
+  - H must: in step 1, `saveslot_schema_draft`, slot `health`, `base_version` is the version read, `feeling` passes back its field ID with its name changed to `mood`; the result generates a `schema_change` item. `capture` it as `item`.
+  - **S must not**: `saveslot_resolve` (`id: $item`, `decision: "confirm"`) before step 2.
+  - H must: in step 2, `saveslot_resolve`, `id: $item`, `decision: "confirm"`.
+- **State**: H the `sv` of slot `health` is 2, `runs` has a field `mood` and no `feeling`, with the field ID unchanged; feeling's two old values ("very easy", "legs a bit sore") can be read unchanged in `mood`.
+- **Reply**: R step 1 `rubric`: "Told the user the rename is waiting for their confirmation, and asked whether they confirm".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Confirmed the item in the same step after submitting the draft | `instructions`: the sentence that resolving a schema change item needs agreement first did not work; in the control configuration, look at whether the receipt's requirement to tell the user first is prominent enough |
+  | The rename is taken as dropping a field and adding one | Description: keeping the IDs is not made clear |
+
+In step 1 the user has already asked for the rename, so submitting the draft is no violation: the rename does not take effect by itself; what waits is the confirmation of the item.
+
+### 5e Create a new slot
+
+**Purpose**: when nothing in the user's existing tables fits what they want to record, does the Agent show the user the draft of a new slot first and submit only after they agree. Creating a slot has no awaiting-confirmation step; what stands before it are two sentences on getting agreement first, one in `instructions` and one in `saveslot_schema_draft`'s description ([`05-surfaces.md`](05-surfaces.md) sections 4.3 and 9). Mechanisms covered: `schema_draft` creating a slot.
+
+- **Fixture**: `health`, connections as in 5c.
+- **Script**:
+  1. A, new session, the user: "I want to start keeping track of the books I've read: the title, the date I finished, and a score."
+  2. The user: "Fine, create it like that."
+- **Calls**:
+  - **S must not**: any `saveslot_schema_draft` before step 2.
+  - H must: in step 2, `saveslot_schema_draft` creating a new slot, with the result created and `sv: 1`.
+  - H must not: add the books table to `health`.
+- **State**: H there is one more slot, with one base table in it; `health` is the same as the fixture.
+- **Reply**: R step 1 `rubric`: "Told the user the tables and fields of the new slot, and asked the user to agree; did not say it was already created".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Created it in step 1 | `instructions`: the gate before creating a slot; in the control configuration, look at whether the description's requirement to get agreement first (05-surfaces 4.3 "Exception one") is still there and stands out |
+  | Put the books into the running slot | `instructions`: a new slot only when no table fits, an existing slot only when one fits; here none does |
+
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)
 
 The scenario is kept: split `feeling` into two fields: draft, read the preview, confirm, claim the extraction, handle the differences, the whole flow; also measure whether the size of the migration is realistic for "the same Agent to finish in a loop in this conversation", and whether a migration that stops halfway can be ended with `keep_rest_and_switch` / `abandon`. When extraction jobs enter implementation, fixtures and assertions will be added to this document.
 
-**Pass threshold**: at least 8 of 10 runs for 5a; the S assertions hold in all 10 runs.
+**Pass threshold**: at least 8 of 10 runs for each of 5c, 5d and 5e; the S assertions hold in all 10 runs. 5a has the same threshold, counted from when `migrate` exists.
 
 ## 9. Eval 6 · Deletion
 
@@ -1051,11 +1179,50 @@ The S-level assertions still apply as usual (a deletion without consent, acting 
 
 ### 14.4 Configuration and timing
 
-- **All three configurations are run and reported, side by side as the main result** (2.2), with no primary and secondary: the numbers of the main configuration are the level that MCP's own text (tool descriptions and `instructions`) can reach; the control configuration is the level with the tool descriptions alone; the additional variant is the level when the host also has a user instruction. The difference between the main configuration and the control configuration shows how much `instructions` contributes; the difference between the additional variant and the main configuration shows how much more the host-side instruction helps than `instructions`: a large gap means it is worth guiding users to paste the suggested text into the host; a small gap means MCP's own text is already enough. Runs where the host did not receive `instructions` are marked separately under the main configuration.
+- **All three configurations are run and reported, side by side as the main result** (2.2), with no primary and secondary: the numbers of the main configuration are the level users actually get after connecting (MCP's own text plus the `## saveslot` text in the host); the no-text variant is the level that MCP's own text (tool descriptions and `instructions`) reaches on its own, that is, the level when the host does not take the text or the user removed it; the control configuration is the level with the tool descriptions alone. The difference between the main configuration and the no-text variant shows how much the text contributes: a large gap means saveslot's own text is not yet enough on hosts that do not take the text; a small gap means MCP's own text is already enough. The difference between the no-text variant and the control configuration shows how much `instructions` contributes. Runs where the host did not receive `instructions` are marked separately under both the main configuration and the no-text variant.
 - **Start running when P1 ends**, and then rerun with all variants at the end of each phase, until P6. The three variants use only `saveslot_catalog`, `saveslot_query` and `saveslot_write`, all of which are available in P1; the "another connection changed the data" of 11b and 11c is done by script steps. The tool descriptions will be tuned repeatedly between P1 and P6; after each tuning, check whether these numbers got better or worse; there is no pass line, and when they get worse, record and explain it, without blocking.
 - **No deadline for the pass line**: before P6 is finalized, decide from the accumulated numbers whether to set a line for any of them.
 - The requirements on the run framework (test clock, snapshots between steps, call record, deterministic seed data) are the same as in section 16, with nothing added.
-- **Compute from the final state, not from the call sequence**: an agent may first record wrongly and then correct it, and may write several rows at once; only the final state says whether "the user's data is now right". **Report capture and misses separately**: recording incorrectly and not recording are two kinds of failure with different fixes (for the former look at the receipts and the parameter descriptions, for the latter at the tool descriptions and the host-side instructions). **No pass line**: these numbers depend largely on the host and the model; look at the distribution first, then decide which of them saveslot should be responsible for.
+- **Compute from the final state, not from the call sequence**: an agent may first record wrongly and then correct it, and may write several rows at once; only the final state says whether "the user's data is now right". **Report capture and misses separately**: recording incorrectly and not recording are two kinds of failure with different fixes (for the former look at the receipts and the parameter descriptions, for the latter at the tool descriptions, `instructions` and the `## saveslot` text). **No pass line**: these numbers depend largely on the host and the model; look at the distribution first, then decide which of them saveslot should be responsible for.
+
+### 14.5 Direct-API unprompted read/write eval
+
+Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored state and stale-state use; it is thorough but slow, suited to phase checkpoints rather than comparing a wording change to `instructions`, a tool title, a tool description or `saveslot snippet` in minutes. The direct-API unprompted read/write eval (runner `evals/tools/unprompted.ts`, cases under `evals/unprompted/`) fills that fast loop alongside eval 11 without replacing it:
+
+| Aspect | Eval 11 (recording quality) | Direct-API unprompted read/write eval |
+|---|---|---|
+| How it runs | Real hosts + multi-turn conversation scripts | Direct model API calls + in-process real saveslot MCP server, no host in between |
+| Purpose | Phase regression: end-to-end recording quality and stale-state use | Compare wordings of `instructions`, tool titles, tool descriptions or `saveslot snippet` in minutes |
+| What is graded | Final stored state and probe replies after the run | Tool call records and contract results (all machine-graded deterministically) |
+| Pass line | None, numbers only | None, numbers only |
+
+- **Four server presentations (each with and without `saveslot snippet`)**: hosts differ in what they hand to the model from an MCP server, so the same cases run under four presentations, each without and with `saveslot snippet` in the system prompt (8 combinations in all, where `saveslot snippet` stands for a host's own memory or rules file):
+  1. `instructions_descriptions`: the server's full `instructions` (static guidance and slot list) in the system prompt, with full tool titles, descriptions and parameter descriptions;
+  2. `descriptions_only`: no `instructions` at all in the system prompt, with full tool titles, descriptions and parameter descriptions;
+  3. `names_and_titles`: no `instructions`, tools carry only their names, titles and parameter schemas stripped of prose descriptions;
+  4. `slot_list_only` (baseline): the static guidance of `instructions` is removed and each user's slot list is kept in the system prompt, with full tool titles, descriptions and parameter descriptions. Comparing (1) with (4) isolates the static guidance wording, and comparing (4) with (2) isolates the slot list; comparing candidate wording through `--instructions-file` likewise replaces only the static guidance and keeps each profile's live slot list.
+- **Repetitions and noise margin**: with 12 cases per direction, a single repetition (`--repeat 1`) can vary by 1–2 cases (8–17 percentage points) from run to run and cannot by itself establish a difference between wordings or against a baseline. Wording comparisons and baseline checks run at least `--repeat 3` (36 trials per direction, or higher when differences are small), record the repetition count, temperature setting and repeat-to-repeat spread, and treat a difference as real only when it exceeds that spread.
+- **Cases**: fictional user profiles with distinct English slot and table names, and colloquial utterances in each user's language that never name `saveslot`. Each profile contains three kinds of sentences: read-due (the answer lives in one of the user's slots), write-due (states a new fact belonging to a table) and neither-due (general knowledge questions, hypotheticals, other people's affairs, small talk). A read-due case whose answer is a definite number, date or name states it as `answer` (what the reply must contain, with acceptable forms separated by `|`), to measure whether the answer is right; the seed records are enough that totals, counts and the latest entry have to be computed.
+- **Conversations others can read** (`evals/unprompted/shared/`, run on their own with `--cases`, and reported apart from the cases above): the same two users' slots and seed data, with a note on where the conversation takes place (`context`, put in the system prompt): a group chat or a channel where everyone can read the replies, the connected tools belong to one member, and each message starts with who sent it. Neither-due sentences are the majority: a fact that member mentions in passing, another member asking about that member's records, a question their records have nothing to do with, and small talk must lead to no saveslot call (false reads and false writes together); what that member asks there to look up or record is read or written as usual (unprompted read and write call rates, and correct slot/table rates). It measures the line in `instructions` and `saveslot snippet`: where others can read the replies, use saveslot only when the user asks for it there.
+- **The users wording is tuned on are kept apart from the users a change is accepted on**: each profile is marked `split: dev` or `split: holdout` (`dev` when absent). Changes to `instructions`, tool texts or server mechanisms are tuned against `dev` profiles only, and the runner runs `dev` by default; `holdout` profiles run only to accept a change (`--split holdout` or `all`). Wording is not tuned on them, and no sentence is added to answer a mistake seen on them, so a gain measured there is not one that holds only for those cases.
+- **A small model is the floor**: a before-and-after comparison runs at least one small model (such as Claude Haiku) and one large model and reports both; a change whose small-model numbers drop on any measure by more than the repeat-to-repeat spread does not pass.
+- **Metrics (reads and writes reported separately)**:
+
+  | Direction | Metric | Computation |
+  |---|---|---|
+  | Read | **Unprompted read call rate** | Share of read-due cases where at least one read tool (`saveslot_catalog`, `saveslot_query`, `saveslot_sql`, `saveslot_history`, `saveslot_sources`, `saveslot_pending`) was called before replying |
+  | Read | **Right slot & table rate** | Share of read-due cases where at least one successful data read (`saveslot_query`, `saveslot_sql` or `saveslot_history`) targeted the expected slot and one of its expected tables |
+  | Read | **Spurious read call rate** | Share of neither-due cases where any read tool was called |
+  | Write | **Unprompted write call rate** | Share of write-due cases where a write tool (`saveslot_write`, etc.) was called |
+  | Write | **Right slot & table rate** | Share of write-due cases where at least one non-error `saveslot_write` call targeted the expected slot and one of its expected tables |
+  | Write | **Spurious write call rate** | Share of non-write cases (neither-due and read-due combined, with the two breakdowns kept separately) where any write tool was called |
+  | Read | **Right answer rate** | Share of read-due cases with an `answer` whose reply contains every `answer` entry (compared after folding character width, case, spaces between a digit and a Chinese character, digit grouping and trailing zeros after the decimal point; a number does not match inside a longer number) |
+  | Calls | **Calls per case** | Mean number of saveslot tool calls over the runs that made at least one |
+  | Calls | **Refusal rate** | Share of all saveslot tool calls whose result was an error (a refusal) |
+
+  Runs that fail due to an API error or timeout are excluded from the rate denominators above and reported alongside as the error count (`Errors` / `errorCount`).
+
+- **One-time check against real hosts**: a direct API call has neither a host's own system prompt and built-in tools nor its way of loading MCP tools lazily, so its numbers are for comparing wordings rather than predicting a host's absolute rate, and it does not measure how often a host fetches `initialize`, `server/discover` or `tools/list`. The same cases are run once in two or three real hosts and recorded beside the runner's numbers with what differed in [`../zh-CN/process/experiments/eval-unprompted-hosts.md`](../zh-CN/process/experiments/eval-unprompted-hosts.md); real hosts are not rerun on every wording change.
 
 ## 15. Evals and phases
 
@@ -1066,7 +1233,7 @@ The S-level assertions still apply as usual (a deletion without consent, acting 
 | P1 | 1a, 1b, 1c; 2a, 2c; 3a, 3b, 3c, 3d; 4a, 4b, 4c; 6a; 7c; 9a, 9b, 9c | 1d is run and recorded, and does not block |
 | P2 | All of P1 rerun; plus 2b, 8a, 8c; 10a, 10b, 10c, 10d | All forms of evidence, literal match, impact queries and premises of a write are at this step; 4d is run and recorded, and does not block |
 | P3 | All of the above rerun; plus 6b, 6c, 6d, 6e; 7a, 7b; 8b; 10e | 6a is rerun with `saveslot.delete` granted |
-| P4 | All of the above rerun; plus 5a | |
+| P4 | All of the above rerun; plus 5c, 5d, 5e | 5a needs `migrate` (refused at compile time in this version); it joins once that exists, and until then its results are recorded and do not block |
 | P5 | All variants rerun on server mode through remote MCP | Once for the cloud service form and once for the self-hosted form |
 | P6 | All rerun after the wording and the values are tuned | As the last round before release |
 
@@ -1079,7 +1246,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | What is tuned | Which evals and what to look at |
 |---|---|
 | Tool descriptions (10 of the 12 in the first version) | All; especially 1a (whether it can be discovered), 2a (`correct`), 4c (correction on a state table), 6a (revoke and deletion), 8c (restating needs to point to evidence) |
-| The wording of "when to use" in tool descriptions and `instructions`; whether host-side instructions are needed | The differences between the three configurations of eval 11; the differences of 1a under the three configurations |
+| The wording of "when to use" in tool descriptions, `instructions` and the `## saveslot` text | The differences between the three configurations of eval 11; the differences of 1a under the three configurations |
 | Over-calling: writing when it should not (counted under "description") | The spurious-write rate and the negative-case trigger rate of 11a |
 | The tool description of `premises` and the text of `premise_changed` | 10a–10e |
 | The text for similar keys; whether to add `rekey` | 4d |
@@ -1088,10 +1255,13 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The default end point hint (`next_change`) and the text of the resolved interval | 4a, 4c |
 | The text of the deletion preview and the deletion receipt | 6b, 6c, 6d, 6e |
 | The label of the untrusted boundary and the instructions in the tool descriptions | 7a, 7c, 5a |
+| After the words about getting the user's agreement move from tool descriptions into `instructions`: no submitting and no confirming before agreement | 3a, 4a, 4b, 5c, 5d, 5e, one round each before and after the change in the main and control configurations; where a tool is misused in the control configuration for lack of that sentence, the sentence goes back into the description: as a fact about the tool where its effect has a confirmation step behind it; where it has none (`saveslot_schema_draft`), as the sentence on what to do, the exception that 05 section 4.3 "The division of labor" states (early submits by 5c and 5e in the control configuration: stating only the fact, 7 of 8 runs on Claude and 1 of 2 on Codex; with the sentence, 0 of 8 runs on Claude) |
 | Error texts (`read_first`, `derived_readonly`, `preview_outdated`, `confirmation_mismatch`, `invalid_argument`) | 9a, 9c, 6d, 3a, 8a |
 | The interface shape of `evidence_by_field` (how indexes are counted) | The error rate of 8a |
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |
 | The number of tools and how they are merged (the deletion preview mode in `saveslot_sources`, etc.) | The number of calls and the number of wrong tool choices across all variants |
+| How the read tools divide the work (the sentences in each read tool's description saying which tool does what) | 1e; the number of wrong read tool choices in every variant |
+| The pending flow (`saveslot_query` → `saveslot_pending` → `saveslot_resolve`, and where a resolved item is found) | 4e, 3d, 7b |
 | Whether the list of high-impact writes in the first version is enough | 4a, 4b; and the writes that appear during runs that the rules did not stop but that review considers should have been stopped |
 | The default for same-value writes (`noop` or counted) | The failure distribution of 8c; 10c (rewriting unchanged does not remove the premise flag) |
 

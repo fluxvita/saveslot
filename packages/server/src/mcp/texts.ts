@@ -13,6 +13,7 @@
 
 import { FIELD_TYPES } from "@fluxvita/saveslot-contract";
 import type { ToolName } from "./names.ts";
+import { BUDGET_TEXT } from "./result-budget.ts";
 
 /** A tool's texts: the name a host shows a person (05 §8), its description, its parameters'. */
 interface ToolTexts {
@@ -115,11 +116,15 @@ export const COMMON = {
 } as const satisfies Record<string, Text>;
 
 export const CATALOG = {
-  title: "Browse slots and tables",
+  title: "See what this user has recorded (start here)",
   description: [
     "See which slots, tables and fields this user's saveslot has.",
     "Use it when the user asks about their own records and you do not yet know which tables there are, or are unsure of a table name, field name or unit; there is no need to call it again when you already looked in this conversation and have not been told of a schema update since.",
-    'Start with the default `list` for the overview, then `level: "table"` for the fields, units, relations and data overview of a few tables.',
+    'Start with the default `list` for the overview; it also gives each slot\'s description (what it records and what it does not), to look at when deciding which slot to write to. Then `level: "table"` for the fields, units, relations and data overview of a few tables.',
+    {
+      text: 'To change a slot\'s schema, get its full document with `level: "schema"`, change it and hand it to saveslot_schema_draft.',
+      needs: "saveslot_schema_draft",
+    },
     "Tables and fields may have aliases: what the user calls them, for matching the user's words to a table; requests use the names, never the aliases.",
     "It does not return the data itself.",
     { text: "To read the data, use saveslot_query.", needs: "saveslot_query" },
@@ -132,20 +137,33 @@ export const CATALOG = {
     tables: [
       "Required with `table`: 1 to 10 table names, written as `ledger.expenses`, or `expenses` alone when no other slot you can see has a table of that name. Names, not aliases.",
     ],
+    draft: [
+      "Only with `schema`: a draft ID (`d_…`): the document of that draft with the IDs it was given, not the current version. A draft can be read whatever its state.",
+    ],
     limit: ["Only with `list`: how many tables to return. Default 50, at most 200."],
   },
 } as const satisfies ToolTexts;
 
 export const QUERY = {
-  title: "Read records",
+  title: "Look up this user's records",
   description: [
     "Read data by table, conditions, order and count, optionally by business time (`valid_at` / `valid_during`). On a state table, to see whether anything is planned after a day, pass `valid_during` from that day on.",
     "Use it when the user asks about records in a table (a day, a period, a category); also read a row with it before changing that row.",
     "It returns each row's `ver`: bring it back when you change that row. The marks in the result give a row's state (disputed, awaiting confirmation, and so on).",
-    { text: "For aggregates and joins, use saveslot_sql.", needs: "saveslot_sql" },
     {
-      text: "To see how a row came to be as it is, use saveslot_history.",
+      text: "A row marked awaiting confirmation or disputed carries the item ID (`pi_…`) in its mark: saveslot_pending gives, by that ID, what the proposal or the candidates are, what would change and the ways it can be resolved.",
+      needs: "saveslot_pending",
+    },
+    "Until the item is resolved, what you read is the current value: neither the proposal nor the candidates have taken effect.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the rows that fit and a cursor for the rest. On a long table ask for a period first (\`valid_during\`, or a \`where\` on its date).`,
+    { text: "Totals and joins across tables are for saveslot_sql.", needs: "saveslot_sql" },
+    {
+      text: "How a row came to be as it is is in saveslot_history.",
       needs: "saveslot_history",
+    },
+    {
+      text: "The evidence (the user's words, tool results, files) is in saveslot_sources: here there are only the records of the tables.",
+      needs: "saveslot_sources",
     },
   ],
   params: {
@@ -187,15 +205,23 @@ export const QUERY = {
 } as const satisfies ToolTexts;
 
 export const SQL = {
-  title: "Run a read-only SQL query",
+  title: "Summarize or compare this user's records (read-only SQL)",
   description: [
     "Read-only SQL, one SELECT: for joins, aggregates and time windows. Tables and fields by name.",
     'NOW() is not taken: for "today" write saveslot_today() (saveslot_now() for the moment), which go by `at`.',
-    "The result has no `ver`.",
-    { text: "To change a row, read it first with saveslot_query.", needs: "saveslot_query" },
+    "The result has no `ver`, and only a summary of the marks.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the first rows that fit. On a long table select a period in the WHERE, or aggregate.`,
     {
-      text: "To look back at what was recorded when, use saveslot_history.",
+      text: "Reading a table row by row, or a row you mean to change, is for saveslot_query.",
+      needs: "saveslot_query",
+    },
+    {
+      text: "Looking back at what was recorded when is for saveslot_history.",
       needs: "saveslot_history",
+    },
+    {
+      text: "The evidence, such as the user's words, is in saveslot_sources.",
+      needs: "saveslot_sources",
     },
   ],
   params: {
@@ -215,17 +241,22 @@ export const SQL = {
 } as const satisfies ToolTexts;
 
 export const HISTORY = {
-  title: "See history and past values",
+  title: "See how this user's record changed and its past values",
   description: [
     "See how something came to be as it is now: every change, who made it, what the evidence was, and which tasks read it (`timeline`); what saveslot knew at a past moment, or at the time of a read or a task (`as_of`); what changed in a period (`changes`).",
     "Use it when the user asks why a value is what it is, who changed it or what it was before, and to find the #n of a write to undo.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the entries that fit and a cursor for the rest. For a long history ask for a period (\`since\`, \`until\` with \`changes\`) or a smaller \`limit\`.`,
     {
       text: "Which records a change was based on is in `timeline` too.",
       later: "P2",
     },
     {
-      text: "For the current values only, use saveslot_query.",
+      text: "The current values only are in saveslot_query.",
       needs: "saveslot_query",
+    },
+    {
+      text: "Finding or reading what the user said or the files they gave, by content rather than starting from a record, is for saveslot_sources.",
+      needs: "saveslot_sources",
     },
   ],
   params: {
@@ -257,12 +288,18 @@ export const HISTORY = {
 } as const satisfies ToolTexts;
 
 export const SOURCES = {
-  title: "Read source data",
+  title: "Find what this user originally said (sources)",
   description: [
     "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
     {
       text: 'And preview what a deletion would remove (`mode: "deletion_preview"`); a preview deletes nothing.',
       later: "P3",
+    },
+    "This is the evidence, not the records: what the user recorded is in the tables.",
+    `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (\`from\`, \`to\`) or a slot first.`,
+    {
+      text: "Which tables there are is in saveslot_catalog, what a table holds in saveslot_query, totals in saveslot_sql, and how a record changed in saveslot_history.",
+      needs: ["saveslot_catalog", "saveslot_query", "saveslot_sql", "saveslot_history"],
     },
   ],
   params: {
@@ -284,13 +321,16 @@ export const SOURCES = {
 } as const satisfies ToolTexts;
 
 export const PENDING = {
-  title: "List pending items",
+  title: "See what is waiting for this user's decision",
   description: [
     "List the pending items (conflicts, and changes awaiting confirmation), or see one item in detail: the current value, the proposal or the candidates, what would change, the ways it can be resolved and the item version.",
     "Use it when a receipt or a read names a pending item, or the user asks what is waiting for them.",
     { text: "Records flagged as possible duplicates are pending items too.", later: "P2" },
     { text: "Deletions that can still be undone are pending items too.", later: "P3" },
     "Schema changes awaiting confirmation are pending items too.",
+    { text: "Resolving one is for saveslot_resolve.", needs: "saveslot_resolve" },
+    'The list shows only open items by default; a resolved item can still be read by its ID (to list them, pass `status: "resolved"` or `"all"`), its detail saying how it was resolved, when, by whom and in which operation (#n).',
+    { text: "The values after it are read with saveslot_query.", needs: "saveslot_query" },
   ],
   params: {
     id: [
@@ -308,13 +348,12 @@ export const PENDING = {
 } as const satisfies ToolTexts;
 
 export const WRITE = {
-  title: "Record or correct data",
+  title: "Save, update or correct this user's records",
   description: [
     "Write one or more records to base tables (one slot, one transaction).",
-    'Use it when the user tells you a new fact that belongs to a table ("I ran 5 km today"), when something has changed, or when the user says something was recorded wrongly; not when the user is asking, supposing or chatting.',
     "The intent is one of four: `insert` a new record; `update` when something changed or more is known; `correct` when the value was recorded wrongly in the first place; `revoke` when the record should not exist (its history is kept).",
     { text: "A `correct` also finds the tasks that read the wrong value.", later: "P2" },
-    "When changing an existing row, bring back the `ver` and `sv` you read. Put the user's own words in `evidence` (`kind: user_message`).",
+    "When changing an existing row, bring back the `ver` and `sv` you read.",
     {
       text: "To make the words evidence for a value that did not change, name it in `evidence_by_field`.",
       later: "P2",
@@ -333,7 +372,7 @@ export const WRITE = {
       text: "When it changed retroactively or as a plan, the mark gives no business time, and a read without one gives the current period only: see the change with saveslot_history.",
       needs: "saveslot_history",
     },
-    "A write that would overwrite recorded changes does not take effect at once: the receipt lists what would be overwritten, and the pending item. Tell the user that list in this same reply and ask them; confirm it with saveslot_resolve only after they say yes to it. What they said before the item appeared is not agreement to it. Writing never deletes the original words.",
+    "A write that would overwrite recorded changes does not take effect at once: the receipt lists what would be overwritten, and the pending item; it takes effect when that item is confirmed with saveslot_resolve. Writing never deletes the original words.",
     {
       text: "To delete what the user said, preview it with `deletion_preview` of saveslot_sources, then use saveslot_delete.",
       needs: "saveslot_delete",
@@ -392,7 +431,7 @@ export const WRITE_OP_FIELDS = {
     "Required except with `revoke`, `revert`, and an `update` with only `premises`. Field name → value, only the fields to change; a value with a unit as `{value, unit}`; `null` clears an optional field.",
   ],
   revert: [
-    "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped; `include_later: true` undoes that too, only when the user asks for it.",
+    "Instead of `set`: `{undo: n}` undoes what of write #n (from its receipt or a timeline) is still in effect. What others changed since is skipped, and the receipt says so; when the user asks to undo that too, send the same `undo` again with `include_later: true`: it undoes the later writes as well, and waits for confirmation.",
   ],
   valid_from: [
     "State tables only: from which day or moment, included. Not given: now. Pass it whenever the user says when it starts.",
@@ -409,22 +448,30 @@ export const WRITE_OP_FIELDS = {
 } as const satisfies Record<string, Text>;
 
 export const RESOLVE = {
-  title: "Resolve a pending item",
+  title: "Apply this user's decision on something waiting for them",
   description: [
     "Resolve one pending item (a conflict, or a change awaiting confirmation).",
     { text: "Flagged records are resolved here too.", later: "P2" },
     { text: "Cancelling a deletion is done here too.", later: "P3" },
     "Schema changes awaiting confirmation are resolved here too.",
     {
-      text: "The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts.",
+      text: "The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts, only those this connection may use.",
       needs: "saveslot_pending",
     },
-    "Before a resolution with a large effect (confirming a change), tell the user the detail and ask them; resolve it only after they say yes to that. What they said before the item appeared is not agreement to it.",
+    "Conflicts and changes awaiting confirmation need saveslot.write, schema changes saveslot.schema; a way this connection may not use is refused with `insufficient_scope`.",
+    { text: "Flagged records need saveslot.write too.", later: "P2" },
+    { text: "Cancelling a deletion needs saveslot.delete.", later: "P3" },
+    "`confirm` on a change awaiting confirmation makes the proposal take effect; `reject` keeps it from taking effect: the current value stays, and the proposal stays in the history. `reject` on a schema change drops the draft, and the slot stays as it is.",
+    "A resolved item is not reopened: when the user changes their mind after a `reject`, write the value they want as usual.",
     {
-      text: "Cancelling a deletion brings back what it removed: do it only when the user asks for it.",
+      text: "Cancelling a deletion brings back what it removed.",
       later: "P3",
     },
     "Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`.",
+    {
+      text: "Afterwards the item, with this decision, can still be read by its ID in saveslot_pending.",
+      needs: "saveslot_pending",
+    },
   ],
   params: {
     id: ["The item ID (`pi_…`), from a receipt or saveslot_pending."],
@@ -450,12 +497,15 @@ export const RESOLVE = {
 
 /** `idempotency_key` of the write tools (05 §9.1). */
 export const SCHEMA_DRAFT = {
-  title: "Create or change a slot's schema",
+  title: "Track a new kind of thing, or restructure an existing one",
   description: [
     "Create a new slot from a schema document (its tables, their fields and units), or change an existing slot's.",
-    "Show the user the draft (each table, its fields and units) and submit it only after they agree to it: a new slot takes effect as soon as it compiles, and nothing asks them to confirm it afterwards.",
-    "Use it when the user wants to start recording a kind of thing that none of their tables fits; look with saveslot_catalog first, and when a slot for it exists already, use that slot instead of creating another.",
-    "To change a slot, submit the document saveslot_catalog gives with level \"schema\", changed, its IDs and base_version kept. Changes the slot's policy makes automatic (a new table, a description, aliases, looser constraints) take effect at once; the others (a rename, a dropped table) wait for the user's confirmation as a schema_change item: once they agree, saveslot_resolve confirms it (or rejects it). Only a connection that can see every slot can create one, and changing a slot needs every table of it in range.",
+    // One of the two stated exceptions to "descriptions say what a tool does" (05 §4.3, §9): this tool's
+    // effect has no confirmation step behind it, so the description keeps the asking sentence for
+    // hosts that do not pass `instructions` on.
+    "Show the user the draft (each table, its fields and units) and call it only after they agree: a new slot takes effect as soon as it compiles, the changes described below as automatic (such as a new table) take effect at once, and nothing asks the user to confirm either afterwards.",
+    'To change a slot, submit the document saveslot_catalog gives with level "schema", changed, its IDs and base_version kept. Changes the slot\'s policy makes automatic (a new table, a description, aliases, looser constraints) take effect at once; the others (a rename, a dropped table) wait as a schema_change item, confirmed or rejected with saveslot_resolve. Only a connection that can see every slot can create one, and changing a slot needs every table of it in range.',
+    "When creating a slot, write one sentence of description for it (`description`: what it records and what it does not): other agents tell by it which slot to write to.",
     "Fields with a unit take a code from the unit vocabulary, such as km, min or CNY; a count per minute, such as a heart rate, is /min.",
     "Returns a new slot's tables as compiled and its schema version, sv 1; for a change, each change and whether it took effect or waits.",
     {
@@ -465,7 +515,7 @@ export const SCHEMA_DRAFT = {
   ],
   params: {
     document: [
-      "The complete schema document. For a new slot: `slot` (its name: ASCII letters, digits and underscores, starting with a letter), `base_version: null`, `timezone` (an IANA name such as Asia/Shanghai; when you do not know the user's time zone, ask them, and do not guess it from their language or this computer), and `tables`. To change a slot, change the document saveslot_catalog gives with level \"schema\", its IDs and `base_version` kept: by its IDs a renamed table or field is known as the same one. A field left out is not a deletion (it is refused, field_unmatched): to drop fields, list them in the table's `drop_fields`; to drop tables, list them in the document's `drop_tables`.",
+      "The complete schema document. For a new slot: `slot` (its name: ASCII letters, digits and underscores, starting with a letter), `base_version: null`, `timezone` (an IANA name such as Asia/Shanghai; when you do not know the user's time zone, ask them, and do not guess it from their language or this computer), `description` (optional: one sentence on what the slot records and what it does not, at most 500 characters) and `tables`. To change a slot, change the document saveslot_catalog gives with level \"schema\", its IDs and `base_version` kept: by its IDs a renamed table or field is known as the same one. A field left out is not a deletion (it is refused, field_unmatched): to drop fields, list them in the table's `drop_fields`; to drop tables, list them in the document's `drop_tables`.",
       'Each table has a `name`, `kind: "base"`, a `description`, a `time` and `fields`. `time` is `{type: "event", field}` for one row per happening, where `field` names one of its fields of type `date` or `zoned_datetime` with `required: true`; `{type: "state", granularity: "date"}` for a value that holds over time, optionally with an `entity_key` (the names of required fields that identify one thing, such as a category); or `{type: "none"}`.',
       `Each field has a \`name\`, a \`type\` (one of ${FIELD_TYPES.map((x) => `\`${x}\``).join(", ")}), a \`description\`, and \`required: true\` when it must always be given; a \`quantity\` has a \`unit\`, an \`enum\` its \`values\`, a \`ref\` its \`ref: {table, target}\` (\`target\` is \`row\`, or \`entity\` for a state table).`,
       'A derived table is computed from a base table of the slot and is read-only: it has `kind: "derived"`, a `name`, a `description`, a `rule` and `fields`, and no `time`. `rule` is `{sql, time_dependency}`: `sql` is one SELECT over one base table of the slot, by its name, with each column it gives named by `AS <field name>`; `time_dependency` is `"bucketed"` when it groups rows by a date (a `date` field, or `date_trunc` of one) and `"none"` otherwise. Its fields have a `name` and a `description` only: their types and units come from the rule.',
@@ -499,14 +549,25 @@ export const INSTRUCTIONS = {
       "When to read: when the user asks about their own records, numbers, progress or past, and the answer may be in one of the slots listed below, check saveslot before answering, and answer from what you find, not from your impression of the conversation.",
     ],
     [
+      // Shared conversations (05 §9 «服务器的 instructions»): only the host knows who can read the
+      // replies, so every credential is told, whatever it can do.
+      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there, and give only what they asked; do not look up their records for anyone else, bring them up, or record what they mention in passing.",
+    ],
+    [
       {
-        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is asking, supposing or chatting. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it, and say so in your reply.",
+        text: "When to write: when the user states a new fact that belongs in one of the tables, asks you to record something, or says something was recorded wrongly, use saveslot_write and put the user's own words in `evidence`. Do not write when the user is only asking, supposing or chatting; when they state such a fact and ask something too, write it and answer, not offer to record it. When no table fits, tell the user first. When their words leave out something that decides what the record is (which meal, how many sets), or say two things that cannot both hold (two different numbers for the same thing), ask first; do not write an incomplete record and ask afterwards. Words that differ from what is recorded are no contradiction: that is what they want changed; write it. After a write, end your reply with one line saying what you recorded, so they can change or undo it.",
+        needs: "saveslot_write",
+      },
+      {
+        // Revoking in bulk (05 §9 «服务器的 instructions»): nothing in the tools stops a model from
+        // revoking every record it can see, one call per slot, so the rule is said here.
+        text: "Revoke only records the user names one by one, after they confirm the list. A list of everything in a table is not the user naming entries. When they ask to remove everything, or many records at once, do not do it with saveslot_write: tell them there is no bulk delete, and offer to revoke the entries they name.",
         needs: "saveslot_write",
       },
       {
         // The one gate before a slot is created: given to every credential that can create one,
         // whatever else it can do.
-        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it.",
+        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When a slot for it exists already, use that slot instead of creating another.",
         needs: "saveslot_schema_draft",
         range: "all",
       },
@@ -514,6 +575,13 @@ export const INSTRUCTIONS = {
         text: "Only a connection that can see every slot can create a slot, and this one cannot: when none of the tables it can see fits, tell the user.",
         needs: "saveslot_schema_draft",
         range: "scoped",
+      },
+      {
+        // Changing a slot, in either range: the description says what the tool does, this says
+        // when the user agrees first (05 §9 «服务器的 instructions»): before submitting a change
+        // that takes effect at once, and at the item for one that waits.
+        text: "Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.",
+        needs: "saveslot_schema_draft",
       },
     ],
     [
@@ -536,6 +604,11 @@ export const INSTRUCTIONS = {
       {
         text: "Before deleting, tell the user the range the preview shows and get their agreement before carrying it out.",
         needs: "saveslot_delete",
+      },
+      {
+        text: "Cancel a deletion with saveslot_resolve only when the user asks for it.",
+        later: "P3",
+        needs: ["saveslot_delete", "saveslot_resolve"],
       },
     ],
     [

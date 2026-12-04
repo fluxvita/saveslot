@@ -905,7 +905,7 @@ describe("expressions refused", () => {
 
   it("date_trunc on a date suggests the cast", () => {
     expect(detail(C("date_trunc('week', date)")).suggestion).toBe(
-      "date_trunc('week', <date>::timestamp)::date",
+      "date_trunc('week', date::timestamp)::date",
     );
   });
 

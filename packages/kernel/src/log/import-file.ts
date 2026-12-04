@@ -8,12 +8,13 @@
 // - each line is its own JCS text (§8: every line is JCS): no other spacing, line end or key order,
 //   no key twice;
 // - the manifest: export format 1 and event format 1 in every segment (another is
-//   `unsupported_format`), the keys of their types; the first segment starts at the beginning (no
+//   `unsupported_format`, of kind `newer_version` when above 1), the keys of their types; the first segment starts at the beginning (no
 //   `after`) and holds at least the genesis event; each later one continues at the previous
 //   segment's `upto`, of the first's tenant ID and a restore count not below the previous one's;
 // - a `target` block's event positions, where numbers, are counts: they go into an index column;
 // - each event header is one of the format (§2.1: its fields, their types, its type's rules)
-//   before anything is computed from it;
+//   before anything is computed from it; a known type at a `v` above its versions is
+//   `unsupported_format` of kind `newer_version`;
 // - the header chain across all segments (`HeaderChain`, shared with verify): the first event is
 //   the genesis event, every `prev_hash` is the hash of the previous header's JCS bytes, a `seq`
 //   gap is explained by the `tenant.restored` after it;
@@ -29,7 +30,7 @@
 import {
   canonicalize,
   type ExportManifest,
-  isEventHeader,
+  headerCheck,
   type JcsValue,
   type JsonValue,
   matchPath,
@@ -48,20 +49,34 @@ export type ImportRejection =
   | "incomplete"
   | "replay_failed";
 
+/**
+ * 04-contract-types §9: what `unsupported_format` found. `newer_version`: a format version above
+ * every one this program knows (the export format, the event format, an event type's `v`, a
+ * version string an event records), a file a newer saveslot wrote; `unrecognized`: anything else.
+ */
+export type UnsupportedFormatKind = "newer_version" | "unrecognized";
+
 export class ImportRejected extends Error {
   readonly reason: ImportRejection;
   readonly seq: Seq | undefined;
   readonly path: string | undefined;
+  /** Only with `unsupported_format`, where it is always given. */
+  readonly kind: UnsupportedFormatKind | undefined;
   constructor(
     reason: ImportRejection,
     message: string,
-    at: { readonly seq?: Seq; readonly path?: string } = {},
+    at: {
+      readonly seq?: Seq;
+      readonly path?: string;
+      readonly kind?: UnsupportedFormatKind;
+    } = {},
   ) {
     super(message);
     this.name = "ImportRejected";
     this.reason = reason;
     this.seq = at.seq;
     this.path = at.path;
+    this.kind = reason === "unsupported_format" ? (at.kind ?? "unrecognized") : undefined;
   }
 }
 
@@ -91,7 +106,8 @@ export interface ExportFileSummary {
   /**
    * The first segment's manifest, but its end (`upto`, `upto_hash`) and restore count the last
    * segment's: where the file ends, and the count when the last segment was exported (§8). The
-   * export time and the pending deletions are the first's, and so is `events`, which nothing reads
+   * export time and the pending deletions are the first's (which deletions are placeholders is
+   * {@link ExportFileSummary.placeholders}), and so is `events`, which nothing reads
    * (the whole file's count is {@link ExportFileSummary.events}).
    */
   readonly manifest: ExportManifest;
@@ -99,6 +115,11 @@ export interface ExportFileSummary {
   readonly upto: Seq;
   readonly events: number;
   readonly segments: number;
+  /**
+   * The `deletion.confirmed` whose content the file holds as placeholders, ascending: judged by the
+   * blocks, not by the manifest's `pending_deletions` (§5.2), which only the first segment's gives.
+   */
+  readonly placeholders: readonly Seq[];
 }
 
 type Obj = Record<string, unknown>;
@@ -183,6 +204,8 @@ export class ExportFileReader {
   private readonly awaitingTombstone = new Map<Seq, Set<string>>();
   /** `deletion.confirmed` `seq` → the placeholders naming it, as `seq/path`. */
   private readonly awaitingConfirmation = new Map<Seq, Set<string>>();
+  /** Every `deletion.confirmed` a placeholder named, kept once it is resolved. */
+  private readonly placeholderOf = new Set<Seq>();
 
   line(text: string): ExportedEvent | undefined {
     let v: unknown;
@@ -246,13 +269,21 @@ export class ExportFileReader {
       upto: this.lastSeq ?? this.first.upto,
       events: this.count,
       segments: this.segments,
+      placeholders: [...this.placeholderOf].sort((a, b) => a - b),
     };
   }
 
   private manifest(v: Obj): void {
     const m = manifestOf(v);
     if (m === undefined) {
-      throw this.reject("unsupported_format", "not a manifest of export format 1, event format 1");
+      // A version above the one this program knows is a file a newer saveslot wrote: its other
+      // keys may be of that version, so they are not what tells.
+      const newer = [v["saveslot_export"], v["event_format"]].some(
+        (x) => typeof x === "number" && Number.isSafeInteger(x) && x > 1,
+      );
+      throw this.reject("unsupported_format", "not a manifest of export format 1, event format 1", {
+        kind: newer ? "newer_version" : "unrecognized",
+      });
     }
     if (this.remaining > 0) {
       throw this.reject("incomplete", "a segment ends before its manifest's events");
@@ -300,8 +331,12 @@ export class ExportFileReader {
     }
     const seq = h["seq"];
     // The header's shape first: nothing is computed from, or stored of, a header not of the format.
-    if (!isEventHeader(h)) {
-      throw this.reject("unsupported_format", "an event header not of the event format", { seq });
+    const shape = headerCheck(h);
+    if (shape !== "ok") {
+      throw this.reject("unsupported_format", "an event header not of the event format", {
+        seq,
+        kind: shape === "unknown_version" ? "newer_version" : "unrecognized",
+      });
     }
     const text = canonicalize(h as JcsValue);
     const hash = sha256Hex(text);
@@ -365,8 +400,11 @@ export class ExportFileReader {
         add(this.awaitingTombstone, b.by, at);
         return;
       case "placeholder":
-        if (b.of <= seq) throw this.atBlock(at, "a placeholder of a deletion before it");
+        // A deletion lists blocks of its own (the impact summary, 03-deletion «由源数据派生出的内容»):
+        // a placeholder may name the event it is in, settled by `resolves` below.
+        if (b.of < seq) throw this.atBlock(at, "a placeholder of a deletion before it");
         add(this.awaitingConfirmation, b.of, at);
+        this.placeholderOf.add(b.of);
         return;
     }
   }
@@ -410,7 +448,7 @@ export class ExportFileReader {
   private reject(
     reason: ImportRejection,
     message: string,
-    at: { readonly seq?: Seq; readonly path?: string } = {},
+    at: { readonly seq?: Seq; readonly path?: string; readonly kind?: UnsupportedFormatKind } = {},
   ): ImportRejected {
     return new ImportRejected(reason, message, at);
   }

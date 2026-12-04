@@ -104,8 +104,10 @@ export function catalogList(r: CatalogList): Line[] {
   let shown = 0;
   for (const s of r.slots) {
     const migrating = s.migration !== undefined ? t` · ${words(TEXTS.migrating)}` : [];
+    // The slot's description after its time zone (06 §4.3 `saveslot slot list`).
+    const described = s.description !== undefined ? t` · ${untrusted(s.description)}` : [];
     out.push(
-      t`${name(s.slot)} · ${words(TEXTS.schemaVersion)}${num(s.sv)} · ${untrusted(s.timezone)}${migrating}`,
+      t`${name(s.slot)} · ${words(TEXTS.schemaVersion)}${num(s.sv)} · ${untrusted(s.timezone)}${described}${migrating}`,
     );
     for (const x of s.tables) {
       shown++;

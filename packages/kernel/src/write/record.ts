@@ -165,6 +165,8 @@ export interface OpEncoding {
   readonly created?: true;
   /** The op located its entity by `entity_key` (`by_entity_key`, 09 §5.7). */
   readonly byEntityKey?: true;
+  /** The revoked row the key this op gives a row came from (`key_from`, 09 §5.7). */
+  readonly keyFrom?: string;
   /** The raw values the caller gave (`ops/<i>/set/<f>`, 09 §1.3), for every field it set. */
   readonly raw?: Readonly<Partial<Record<FieldId, RawFieldValue>>>;
   /** The `restore_count` of the version the op saw (`ver`, a candidate's `seen`). */
@@ -391,6 +393,7 @@ export function encodeOp(
     ...(e.byEntityKey ? { by_entity_key: true } : {}),
     ...(byKey ? { by_external_key: true } : {}),
     ...(e.created ? { created: true } : {}),
+    ...(e.keyFrom !== undefined ? { key_from: e.keyFrom } : {}),
     ...(ver !== undefined ? { ver } : {}),
   };
   if (input.kind === "write") {

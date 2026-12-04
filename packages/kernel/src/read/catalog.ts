@@ -37,7 +37,7 @@ import { draftDocument, ruleTextsOf, slotDocument } from "./documents.ts";
 import { taskOf } from "./history.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
-import type { KeySpec } from "./rows.ts";
+import { type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import {
   type NamedTable,
@@ -70,6 +70,8 @@ export interface CatalogListResult {
     readonly slot_id: SlotId;
     readonly sv: number;
     readonly timezone: string;
+    /** The slot's description (04-contract-types `CatalogList`); absent when it has none. */
+    readonly description?: string;
     readonly tables: readonly {
       readonly table: string;
       readonly kind: "base" | "derived";
@@ -352,6 +354,7 @@ export async function catalogInTx(
       identity,
       specs,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       latest,
     });
     const { page, next } = pageAfter(items, {
@@ -361,6 +364,7 @@ export async function catalogInTx(
       seq: position?.seq ?? latest,
       at: position?.at ?? input.now,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       limit,
     });
     const bySlot = new Map<VisibleSlot, CompiledTable[]>();
@@ -376,6 +380,7 @@ export async function catalogInTx(
         slot_id: s.slot,
         sv: s.sv,
         timezone: s.timezone,
+        ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
         tables: ts.map((t) => ({
           table: t.name,
           kind: t.kind,

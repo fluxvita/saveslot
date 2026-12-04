@@ -94,6 +94,7 @@ Claims OK: 28 rows, 34 test references (4 to cases that run only under a conditi
 | `pnpm docs:claims` | 断言索引（`docs/zh-CN/spec/11-claims.md`）的每一行都链回规格，写到的每个测试都存在、没有被跳过 |
 | `pnpm docs:spec-refs` | 代码注释里对规格的每一处引用（文件加 `«»` 里的标题，见 [`CONTRIBUTING.zh-CN.md`](../../CONTRIBUTING.zh-CN.md)）写到的文件和标题都存在 |
 | `pnpm conflict-markers` | 受版本管理的文本文件里没有合并冲突留下的行（以 `<<<<<<< ` 或 `>>>>>>> ` 开头） |
+| `pnpm company-name` | 受版本管理的文本文件都把公司名写成注册证书上的 FluxVita Corporation（V 大写） |
 
 它们都不需要数据库，也不需要网络。
 

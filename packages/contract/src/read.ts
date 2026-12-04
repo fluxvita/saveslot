@@ -176,6 +176,8 @@ export interface CatalogList extends CommonResult, PageResult {
     slot_id: SlotId;
     sv: Sv;
     timezone: string;
+    /** The slot's description (the schema document's slot-level `description`); absent when it has none. */
+    description?: UntrustedText;
     /** While a migration runs. */
     migration?: MigrationStatus;
     tables: Array<{

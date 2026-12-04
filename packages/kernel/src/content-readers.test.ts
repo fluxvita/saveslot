@@ -156,10 +156,11 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
     },
     "apply/apply.ts": {
-      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); else metadata",
+      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf); else metadata",
       readers: {
         readInputs: 5,
-        readDerived: 1,
+        retiredDerivedOf: 1,
+        readDerived: 2,
         readDeletion: 4,
         readCancellation: 5,
         lastGiven: 1,
@@ -179,8 +180,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { confirmedChecksums: 2, entryChecksums: 1 },
     },
     "delete/positions.ts": {
-      why: "a deletion's positions: pending blocks included, on purpose",
-      readers: { tablesOf: 1, readPositionIndex: 5, readDeletionPositions: 1 },
+      why: "a deletion's positions: pending blocks included, on purpose; the indices only cancelled deletions gave (their restatements' identity and status, the operations' item paths)",
+      readers: {
+        tablesOf: 1,
+        readPositionIndex: 5,
+        readOnlyCancelled: 2,
+        readDeletionPositions: 1,
+      },
     },
     "delete/taken.ts": {
       why: "what a deletion's sources take away",
@@ -199,9 +205,21 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",
       readers: { readPendingTargets: 1 },
     },
+    "derive/refresh.ts": {
+      why: "whether a partition's mapping is held by a `key` block a pending deletion lists (keysPending): the block's address and state only, never its body",
+      readers: { keysPending: 1 },
+    },
+    "ops/deletion-derived.ts": {
+      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; whether an earlier deletion listed or removed a holder's `checksum` (checksumTaken)",
+      readers: { derivedPositions: 2, checksumTaken: 1 },
+    },
     "ops/deletion-row.ts": {
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
       readers: { priorDeletions: 1 },
+    },
+    "ops/deletion-registry.ts": {
+      why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources) and positions, metadata no deletion removes, read as stored",
+      readers: { entryFromLog: 1 },
     },
     "ops/deletion.ts": {
       why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks the deletion itself lists, read for their event numbers only, so the count is the first receipt's",
@@ -225,8 +243,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/schema-common.ts": { why: META, readers: { numbering: 1 } },
     "ops/migration-build.ts": {
       why: META,
-      readers: { versionOf: 2, standing: 1, migrationOfItem: 1 },
+      readers: { standing: 1, migrationOfItem: 1 },
     },
+    "schema/migration-failure.ts": { why: META, readers: { versionOf: 2 } },
     "ops/schema-resolve.ts": {
       why: META,
       readers: { draftOf: 5, readSchemaResolution: 3, itemsSuperseded: 1 },

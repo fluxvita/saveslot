@@ -3,16 +3,17 @@
 // an agent and a user would, left where the tests of every later version read it. Run on the commit
 // a release is made from, once for each mode, and commit what it leaves.
 //
-// Usage: node scripts/make-format-sample.ts <local|server> [--switch] [output directory]
+// Usage: node scripts/make-format-sample.ts <local|server> [--switch] [--name <name>] [output directory]
 //
-// The output directory defaults to packages/test-backend/fixtures/storage-format/<format>/<mode>
-// (`<mode>-switch` with --switch; a server sample of a control database past format 1 is
-// `server-control-<control format>`, 02-architecture §8 «控制面库的升级») and must not hold a sample
-// yet: a format's sample is made once and not replaced. --switch: the history goes on with a schema switch (format-sample.fixture.ts).
+// The output directory defaults to packages/test-backend/fixtures/storage-format/<format>/<name>,
+// the name `local`, or for a server sample `server-<version>`, the release it is made from
+// (packages/saveslot's version; --name gives another), `-switch` added with --switch
+// (02-architecture §8 «控制面库的升级»). It must not hold a sample yet: a sample is made once and
+// not replaced. --switch: the history goes on with a schema switch (format-sample.fixture.ts).
 //
 // Beside the sample, `made-from.json`: the release tag before the commit it was made on, that tag's
 // commit, the files changed since the tag, and the formats it holds (`storage_format`, and for a
-// server sample `control_format`). A sample made after a release is made from the tag's
+// server sample `table_formats`, each group of the control database's tables'). A sample made after a release is made from the tag's
 // tree plus those files, which may only be the sample's own test files; the commit it was made on
 // is not recorded, since it need not be one the repository keeps.
 //
@@ -26,10 +27,9 @@
 // format-sample-server.test.ts: this runs the one of the mode, told to leave its sample.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  CURRENT_CONTROL_FORMAT,
   CURRENT_FORMAT,
   SAMPLES_DIR,
   serverSampleName,
@@ -59,16 +59,29 @@ function madeFrom(repo: string) {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const switched = args.includes("--switch");
-  const [mode, given] = args.filter((a) => a !== "--switch");
-  if (mode !== "local" && mode !== "server") {
+  const at = args.indexOf("--name");
+  const named = at >= 0 ? args[at + 1] : undefined;
+  const [mode, given] = args.filter(
+    (a, i) => a !== "--switch" && (at < 0 || (i !== at && i !== at + 1)),
+  );
+  if (
+    (mode !== "local" && mode !== "server") ||
+    (at >= 0 && (named === undefined || named === "" || named.startsWith("--")))
+  ) {
     console.error(
-      "usage: node scripts/make-format-sample.ts <local|server> [--switch] [output directory]",
+      "usage: node scripts/make-format-sample.ts <local|server> [--switch] [--name <name>] [output directory]",
     );
     process.exit(2);
   }
   const repo = resolve(import.meta.dirname, "..");
-  // A server sample is filed by the control database's format too, once past 1.
-  const base = mode === "server" ? serverSampleName(CURRENT_CONTROL_FORMAT) : mode;
+  // A server sample is filed by the release it is made from: it holds each group of the control
+  // database's tables of that release's format.
+  const version = (
+    JSON.parse(readFileSync(resolve(repo, "packages/saveslot/package.json"), "utf8")) as {
+      version: string;
+    }
+  ).version;
+  const base = named ?? (mode === "server" ? serverSampleName(version) : mode);
   const name = `${base}${switched ? "-switch" : ""}`;
   const out = resolve(given ?? resolve(repo, SAMPLES_DIR, String(CURRENT_FORMAT), name));
   if (existsSync(resolve(out, "expected.json"))) {
@@ -101,7 +114,15 @@ if (import.meta.main) {
   if (r.status === 0) {
     const formats = {
       storage_format: CURRENT_FORMAT,
-      ...(mode === "server" ? { control_format: CURRENT_CONTROL_FORMAT } : {}),
+      ...(mode === "server"
+        ? {
+            table_formats: (
+              JSON.parse(readFileSync(resolve(out, "expected.json"), "utf8")) as {
+                table_formats: unknown;
+              }
+            ).table_formats,
+          }
+        : {}),
     };
     writeFileSync(
       resolve(out, "made-from.json"),

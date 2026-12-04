@@ -74,12 +74,13 @@ import {
   seenOf,
   stateFromRecord,
   syncOutcome,
+  syncValues,
   type TableShape,
   type Unit,
   unitEntries,
   view,
 } from "../judge/index.ts";
-import { type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
+import { type EffectSlot, type NewEvent, readEvents, readTail } from "../log/index.ts";
 import {
   contentBlocks,
   type ItemContents,
@@ -97,10 +98,12 @@ import {
   type NormalizedField,
   type NormalizedOp,
   type NormalizedWrite,
+  nearest,
   normalizeWrite,
   type RequestError,
   requestContent,
   resolveWriteSlot,
+  splitTableName,
   tag,
   type Visibility,
   visibleTables,
@@ -154,6 +157,7 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
+  deletionsSince,
   type Fallback,
   readUnderAnotherTask,
   rowEvents,
@@ -1144,6 +1148,55 @@ async function keyHolder(
   return r.rows[0]?.holder_row;
 }
 
+/**
+ * Whether a row holding a key got it when it was created by that key (04-write-and-read
+ * «给没有来源键的行补键»: only such a row yields its key), not by a later op giving it the key:
+ * the op that first gave its first key field a value located the row by external key.
+ */
+async function createdWithKey(tx: ReadTx, table: CompiledBaseTable, row: string): Promise<boolean> {
+  const first = table.external_key?.[0];
+  if (first === undefined) return false;
+  const since = await tx.query<{ v: unknown }>(
+    `SELECT min(rec_from) AS v FROM "${table.physical.table}__ver"
+     WHERE row_id = $1 AND field_id = $2 AND "f_${first}" IS NOT NULL`,
+    [row, first],
+  );
+  const op = since.rows[0]?.v;
+  if (op === null || op === undefined) return false;
+  const head = (await readEvents(tx, Number(op) as Seq, Number(op) as Seq))[0];
+  if (head === undefined || head.header["type"] !== "write.head") return false;
+  for (const [path, b] of head.blocks) {
+    if (!/^ops\/\d+\/target$/.test(path) || b.state !== "present") continue;
+    const t = b.value as { row?: string; by_external_key?: true; created?: true };
+    if (t.row === row) return t.by_external_key === true && t.created === true;
+  }
+  return false;
+}
+
+/**
+ * The row holding the key a row yielded (the key index's `yielded_row`, 04-write-and-read
+ * «持有者怎么定»), if it yielded one.
+ */
+export async function yieldedTo(
+  tx: ReadTx,
+  table: string,
+  row: string,
+): Promise<string | undefined> {
+  const r = await tx.query<{ holder_row: string }>(
+    "SELECT holder_row FROM external_keys WHERE table_id = $1 AND yielded_row = $2",
+    [table, row],
+  );
+  return r.rows[0]?.holder_row;
+}
+
+/** A row that gave its key up made to exist again: refused, the row holding the key named. */
+export const keyTransferred = (param: string | undefined, holder: string): WriteError =>
+  new WriteError("invalid_argument", "the row's external key was transferred to another row", {
+    reason: "external_key_transferred",
+    ...(param !== undefined ? { param } : {}),
+    holder,
+  });
+
 /** An external key as the request gives it, by field name: its values as written. */
 function keyAsGiven(
   table: CompiledBaseTable,
@@ -1208,11 +1261,12 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   if ((await rowTable(tx, id)) !== ctx.table) {
-    // Removed whole by deletions still pending: absent now (by its first creation, `rowTable`, not
-    // yet by existence), present with every pending deletion taken out; then every one touching
-    // its contributions, by operation (03-deletion «撤回与宽限期», 04-contract-types `not_found`
-    // `deletions`). Otherwise the ordinary `not_found`: a pending deletion touching the row is not
-    // why it is gone.
+    // Removed whole by deletions still pending: absent now, present with every pending deletion
+    // taken out; then every one touching its contributions, by operation (03-deletion «撤回与宽限期»,
+    // 04-contract-types `not_found` `deletions`). Absent now is read off `row_origins` (`rowTable`):
+    // a deletion's replay gives a row's first creation again by existence (`recreated/*`; apply drops
+    // the origin of a row no write creates any longer), so the two agree. Otherwise the ordinary
+    // `not_found`: a pending deletion touching the row is not why it is gone.
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     const blocked =
       touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
@@ -1613,6 +1667,7 @@ async function writeIn(
   const byKeyOnly = req.ops.every((o) => o.target.kind === "external_key");
   const keyed = !byKeyOnly || req.requestKey.idempotencyKey !== undefined;
   const found = keyed ? await findWriteRequest(tx, rk, now, input.windows) : undefined;
+  if (found !== undefined) await inRangeOrRefused(tx, found.op, input.params, visible);
   // The original write a pending deletion lists: not written again, nothing of it given back
   // (03-deletion «宽限期内重发»).
   if (found?.deletion !== undefined) return deletedReceipt(tx, found.op, found.deletion);
@@ -1699,6 +1754,9 @@ async function writeIn(
       : req.ops.filter((o) => o.evidence === undefined && nothing?.has(o.index) !== true);
   // Keys this request added to rows, by row: the index learns them only once applied.
   const keysAddedHere = new Map<string, string>();
+  // Rows this request transferred a key from (04-write-and-read «给没有来源键的行补键»), each with
+  // the row it went to: the index learns it only once applied.
+  const keysYieldedHere = new Map<string, string>();
   // Writes by key: what each came to; those that left nothing (this time).
   const outcomes = new Map<number, KeyedOutcome>();
   const leftNothing = new Set<number>();
@@ -2090,6 +2148,8 @@ async function writeIn(
     let keyIds: readonly FieldId[] = [];
     let byExternalKey: RowId | undefined;
     let createsByExternalKey = false;
+    // The revoked row the key located by came from, when it was transferred.
+    let yieldedBy: string | undefined;
     if (external !== undefined) {
       const now_ = slot.tables.find((t) => t.id === table.id);
       const declared = now_?.kind === "base" ? (now_ as CompiledBaseTable).external_key : undefined;
@@ -2103,8 +2163,12 @@ async function writeIn(
       }
       keyIds = declared;
       const values = canonicalize(keyIds.map((f) => (external[f]?.value ?? null) as JsonValue));
-      const held = await tx.query<{ holder_row: string; state: string }>(
-        "SELECT holder_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
+      const held = await tx.query<{
+        holder_row: string;
+        yielded_row: string | null;
+        state: string;
+      }>(
+        "SELECT holder_row, yielded_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
         [table.id, values],
       );
       // A frozen entry (a deletion in its grace period) has no path to it in this version: the
@@ -2116,6 +2180,7 @@ async function writeIn(
         });
       }
       const holder = held.rows[0]?.holder_row;
+      yieldedBy = held.rows[0]?.yielded_row ?? undefined;
       if (holder !== undefined) byExternalKey = holder as RowId;
       else {
         byExternalKey = input.newId("row") as RowId;
@@ -2167,11 +2232,13 @@ async function writeIn(
     }
     // A key added to a row (04-write-and-read «给没有来源键的行补键»): the row holds it already
     // (the same: nothing to add; another: `key_field_changed`), or the key's state decides — held by
-    // no row: added; by a row not revoked: `external_key_in_use`; by a revoked row: a transfer, not
-    // in this version. A revoke earlier in this request counts; so does a key this request added.
+    // no row: added; by a row not revoked: `external_key_in_use`; by a revoked row created with it:
+    // transferred (`key_from`); by a revoked row given it: `external_key_not_transferable`. A revoke
+    // earlier in this request counts; so does a key this request added.
     // The key fields join the op's fields: to add the key, or (the row holding it already) to be
     // judged a no-op, the same value.
     let addsKey = false;
+    let keyFrom: string | undefined;
     if (o.externalKey !== undefined) {
       // The row first (04-write-and-read «给没有来源键的行补键»: "the row is unrevoked"): a revoked
       // row is `revoked`, whatever the key's state, as any update naming it.
@@ -2203,8 +2270,8 @@ async function writeIn(
       }
       if (own === undefined) {
         const entry = (
-          await tx.query<{ holder_row: string; state: string }>(
-            "SELECT holder_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
+          await tx.query<{ holder_row: string; yielded_row: string | null; state: string }>(
+            "SELECT holder_row, yielded_row, state FROM external_keys WHERE table_id = $1 AND key_values = $2",
             [table.id, values],
           )
         ).rows[0];
@@ -2230,16 +2297,24 @@ async function writeIn(
                   )
                 ).rows[0]?.revoked === true;
           if (revoked) {
-            throw new WriteError("not_in_this_version", "transferring an external key", {
-              reason: "parameter",
+            // Not transferred again (04-write-and-read «给没有来源键的行补键», "不连环转移"): the
+            // holder got the key by a transfer, or was given it.
+            if (entry?.yielded_row !== null || !(await createdWithKey(tx, table, holder))) {
+              throw new WriteError("invalid_argument", "the external key cannot be transferred", {
+                reason: "external_key_not_transferable",
+                param: `${param}/external_key`,
+                holder,
+              });
+            }
+            keyFrom = holder;
+            keysYieldedHere.set(holder, id);
+          } else {
+            throw new WriteError("invalid_argument", "the external key is held by another row", {
+              reason: "external_key_in_use",
               param: `${param}/external_key`,
+              holder,
             });
           }
-          throw new WriteError("invalid_argument", "the external key is held by another row", {
-            reason: "external_key_in_use",
-            param: `${param}/external_key`,
-            holder,
-          });
         }
         keysAddedHere.set(id, values);
       }
@@ -2330,6 +2405,30 @@ async function writeIn(
         ver: `v${given.op}.${given.restoreCount}`,
         ...f.origin,
       });
+    }
+    // A version seen before a deletion confirmation or a cancellation that changed the row or
+    // entity: judging does not read deletion events in this version (07-scope-v1 §3.4), so the op
+    // is not judged without them. Read again, its `ver` is the deletion's or later. An undo does
+    // no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
+    if (
+      !isNew &&
+      !work.createdHere &&
+      external === undefined &&
+      o.kind !== "undo" &&
+      !seenCurrent
+    ) {
+      const missed = await deletionsSince(tx, await rowVersions(tx, verTable, id), seen, op);
+      if (missed.length > 0) {
+        throw new WriteError(
+          "internal",
+          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
+          {
+            reason: "not_implemented",
+            param: `${param}/ver`,
+            deletions: [...new Set(missed.map((x) => x.deletion))],
+          },
+        );
+      }
     }
     // What the op saw, as judging takes it (`seenOf`): with `ver` current, everything before it,
     // a corroboration that left the version as it was included. Its premises' covers are of this.
@@ -2505,6 +2604,15 @@ async function writeIn(
             at: { upTo: (op - 1) as OpNumber, request: { op, below: o.index } },
           })
         : [];
+    // A key transferred to the row hit (09-references-conflict-sync «冲突判据»): the revoked row it
+    // came from gives the baseline values of the fields this row has no sync contribution on.
+    let inherited: Partial<Record<FieldId, FieldValue>> | undefined;
+    if (external !== undefined && !isNew && yieldedBy !== undefined) {
+      const from =
+        rows.get(yieldedBy) ??
+        (await loadRow(tx, { ...work.ctx, target: { row: yieldedBy as RowId } }, param));
+      inherited = syncValues(from.state, Object.keys(fields ?? {}) as FieldId[]);
+    }
     const judgeInput: JudgeInput =
       o.kind === "write"
         ? {
@@ -2525,7 +2633,13 @@ async function writeIn(
             ),
             ...(ack ? { acknowledge: true } : {}),
             ...(external !== undefined
-              ? { sync: { keyFields: keyIds, ...(isNew ? { creates: true as const } : {}) } }
+              ? {
+                  sync: {
+                    keyFields: keyIds,
+                    ...(isNew ? { creates: true as const } : {}),
+                    ...(inherited !== undefined ? { inherited } : {}),
+                  },
+                }
               : {}),
           }
         : o.kind === "revoke"
@@ -2597,6 +2711,12 @@ async function writeIn(
     // change a candidate or awaiting: 04-contract §2 `ver`) does not make it the latest written: the
     // stored entities rank by their latest version, and this one keeps its place among them.
     const changed = isState && givesVersion(work.state, judged);
+    // A row that gave its key up exists again by no write (04-write-and-read «给没有来源键的行补键»):
+    // an undo of its revoke, an include_later taking the revoke back with it.
+    if (!isState && work.state.revoked(EVERYTHING) && !judged.state.revoked(EVERYTHING)) {
+      const holder = keysYieldedHere.get(id) ?? (await yieldedTo(tx, table.id, id));
+      if (holder !== undefined) throw keyTransferred(param, holder);
+    }
     work.state = judged.state;
     if (changed) {
       writtenHere.delete(id as EntityId);
@@ -2702,6 +2822,7 @@ async function writeIn(
       intent: intent as "insert" | "update" | "correct" | "revoke",
       ...(o.target.kind === "entity_key" ? { byEntityKey: true as const } : {}),
       ...(j.created ? { created: true as const } : {}),
+      ...(keyFrom !== undefined ? { keyFrom } : {}),
       raw,
       literal: literalOf(table, raw, indexOf, literalDone),
       restoreCount: restore,
@@ -3218,6 +3339,42 @@ function inlineNotStored(
 }
 
 /**
+ * A request sent again is replayed only while the slot its original write is in stays in the
+ * caller's range (04-contract §5.4 «重放之前先核可见范围»): a connection whose range was narrowed
+ * since gets no receipt of a slot that no longer exists for it. It is refused as a table that does
+ * not exist, and its names are not resolved again within the current range (a bare table name could
+ * now be another slot's table of that name), so nothing more is written under its request key.
+ */
+async function inRangeOrRefused(
+  tx: ReadTx,
+  op: number,
+  params: unknown,
+  visible: readonly SeenSlot[],
+): Promise<void> {
+  const r = await tx.query<{ slot: string | null }>(
+    "SELECT slot FROM events WHERE op = $1 AND type = 'write.head'",
+    [op],
+  );
+  const slot = r.rows[0]?.slot ?? undefined;
+  if (slot === undefined || visible.some((s) => s.slot === slot)) return;
+  const ops = isObj(params) ? get(params, "ops") : undefined;
+  const first = Array.isArray(ops) && isObj(ops[0]) ? get(ops[0], "table") : undefined;
+  const name = typeof first === "string" ? first : "";
+  const [prefix] = splitTableName(name);
+  const named = visible.flatMap((s) =>
+    s.tables.map((t) => ({
+      name: prefix === undefined ? t.name : `${s.name}.${t.name}`,
+      aliases: (t.aliases ?? []).map((a) => (prefix === undefined ? a : `${s.name}.${a}`)),
+    })),
+  );
+  throw new WriteError("unknown_table", "the request is refused: unknown_table", {
+    param: "ops/0/table",
+    name,
+    nearest: nearest(name, named),
+  });
+}
+
+/**
  * The first receipt of a request sent again, found before the request is resolved against the
  * current definition (04-write-and-read «重发时返回什么»; 04-contract §14): its request key worked
  * out from the request as sent (`requestContent`, as normalizing does; an explicit idempotency key
@@ -3227,6 +3384,17 @@ function inlineNotStored(
  * explicit key: its key takes the versions its premises rest on (04-contract §14 «例外一»), which
  * need its tables resolved; such a request is looked up after normalizing, as before.
  */
+/**
+ * Whether the caller's range covers table `table` of slot `slot` by its ID (04-write-and-read
+ * «可见范围»): every slot, a range at the slot level, or a range listing the table.
+ */
+function rangeCovers(visibility: WriteInput["visibility"], slot: string, table: string): boolean {
+  if (visibility.kind === "all") return true;
+  const s = visibility.slots.find((x) => x.slot === slot);
+  if (s === undefined) return false;
+  return s.tables === undefined || s.tables.some((x) => x.table === table);
+}
+
 async function replayBeforeResolving(
   tx: Tx,
   input: WriteInput,
@@ -3282,6 +3450,7 @@ async function replayBeforeResolving(
     throw e;
   }
   if (found === undefined) return undefined;
+  await inRangeOrRefused(tx, found.op, raw, visible);
   if (found.deletion !== undefined && explicit !== undefined) return undefined;
   // The original write: its slot, the version it was sent at, the tables it wrote.
   const head = await tx.query<{ slot: string | null; path: string; body: string | null }>(
@@ -3292,10 +3461,16 @@ async function replayBeforeResolving(
   const slotId = head.rows[0]?.slot ?? undefined;
   const seen = visible.find((s) => s.slot === slotId);
   if (seen === undefined) return undefined;
+  // A table of the slot now is visible as the caller's range has it; one a switch dropped since,
+  // by its table ID, which the drop does not change (04-write-and-read «可见范围»): seen with a
+  // range at the slot level, or listed in a range of tables.
+  const sees = (t: string): boolean =>
+    seen.tables.some((x) => x.id === t) ||
+    (!seen.compiled.tables.some((x) => x.id === t) && rangeCovers(input.visibility, seen.slot, t));
   const tables = head.rows
     .filter((x) => x.path !== "request" && x.body !== null)
     .map((x) => (JSON.parse(x.body as string) as { table: string }).table);
-  if (!tables.every((t) => seen.tables.some((x) => x.id === t))) return undefined;
+  if (!tables.every(sees)) return undefined;
   if (found.deletion !== undefined) return deletedReceipt(tx, found.op, found.deletion);
   const request = head.rows.find((x) => x.path === "request")?.body;
   // As the first receipt was read: the definition in effect at the original write, named as the
@@ -3317,6 +3492,6 @@ async function replayBeforeResolving(
     slotName: seen.name,
     restoreCount: restoreAt(restores, found.op).restoreCount,
     replayed: true,
-    visible: (id) => seen.tables.some((t) => t.id === id),
+    visible: sees,
   });
 }

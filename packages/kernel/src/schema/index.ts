@@ -19,6 +19,7 @@ export * from "./compile.ts";
 export { compileChange } from "./compile-change.ts";
 export { derivedTableDocument, documentOf } from "./document-of.ts";
 export { filledDocument } from "./fill.ts";
+export { migrationFailure } from "./migration-failure.ts";
 export type * from "./model.ts";
 export { DEFAULT_SLOT_POLICY } from "./policy.ts";
 export { defaultScale, unitCandidates, unitCodes, unitOf } from "./units.ts";

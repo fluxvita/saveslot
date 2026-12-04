@@ -33,8 +33,11 @@ export interface Credential {
  * - `not_initialized`: no session file (and no `SAVESLOT_TOKEN`).
  * - `permissions`: the home, `credentials/` or the file is not this user's, is a link, is not of
  *   its kind, is open to group or others, or cannot be read by this user.
- * - `malformed`: the session file, `SAVESLOT_TOKEN`, `profiles.json` or a profile's credentials
- *   file does not hold what its form says.
+ * - `malformed`: the session file, `profiles.json` or a profile's credentials file does not hold
+ *   what its form says.
+ * - `token_empty`, `token_session`, `token_malformed`: `SAVESLOT_TOKEN` is set and empty, holds a
+ *   user session token, or holds something else than a connection instance token
+ *   (`tokenVariable`).
  * - `unknown_profile`: a profile neither built in nor registered (./profiles.ts).
  * - `signed_out`: a server profile without its credentials file: `saveslot login` first.
  * - `server_mismatch`: the credentials file is for another server than the profile's: nothing is
@@ -50,6 +53,9 @@ export class CredentialError extends Error {
     | "not_initialized"
     | "permissions"
     | "malformed"
+    | "token_empty"
+    | "token_session"
+    | "token_malformed"
     | "unknown_profile"
     | "signed_out"
     | "server_mismatch"
@@ -179,15 +185,26 @@ export async function resolveCredential(o: {
   readonly home: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }): Promise<Credential> {
-  if (Object.hasOwn(o.env, TOKEN_VARIABLE) && o.env[TOKEN_VARIABLE] !== undefined) {
-    const token = o.env[TOKEN_VARIABLE];
-    if (!CONNECTION_FORM.test(token)) {
-      throw new CredentialError(
-        "malformed",
-        `${TOKEN_VARIABLE} is set but does not hold a connection token; unset it to run as the user session`,
-      );
-    }
-    return { kind: "connection", token };
-  }
+  const token = tokenVariable(o.env);
+  if (token !== undefined) return { kind: "connection", token };
   return { kind: "session", token: await readSessionToken(o.home) };
+}
+
+/**
+ * `SAVESLOT_TOKEN` when the variable is set at all: a connection instance token, or a
+ * `CredentialError` that says what it holds instead (06-cli §2 «凭连接实例令牌运行»). Undefined
+ * when it is not set: only then is the user session used.
+ */
+export function tokenVariable(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  if (!Object.hasOwn(env, TOKEN_VARIABLE) || env[TOKEN_VARIABLE] === undefined) return undefined;
+  const token = env[TOKEN_VARIABLE];
+  if (CONNECTION_FORM.test(token)) return token;
+  const code =
+    token === "" ? "token_empty" : SESSION_FORM.test(token) ? "token_session" : "token_malformed";
+  throw new CredentialError(
+    code,
+    `${TOKEN_VARIABLE} is set but does not hold a connection token; unset it to run as the user session`,
+  );
 }

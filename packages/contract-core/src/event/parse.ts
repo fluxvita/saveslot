@@ -10,6 +10,7 @@
 // vocabulary without one is reported as an issue: the event is not `ok`, and the caller stops.
 
 import { check, type Issues, isObject, type Json, keys, type ShapeChecker, str } from "./check.ts";
+import { compiledEventVersion } from "./compiled.ts";
 import {
   EVENT_TYPES,
   type EventType,
@@ -34,11 +35,54 @@ import { matchPath, VOCABULARY, type VocabularyEntry } from "./vocabulary.ts";
 
 export type ParseResult =
   | { readonly ok: true; readonly type: EventType }
-  /** Not a valid v1 event: the reasons, by position (`header.<field>` or a block path). */
-  | { readonly ok: false; readonly kind: "invalid"; readonly issues: readonly string[] };
+  /** Not a valid event: the reasons, by position (`header.<field>` or a block path). */
+  | { readonly ok: false; readonly kind: "invalid"; readonly issues: readonly string[] }
+  /**
+   * An event of a known type at a format version newer than this one knows (§1.6): written by a
+   * newer kernel. Nothing else of it is checked, since that version's shapes are not known here.
+   */
+  | { readonly ok: false; readonly kind: "unknown_version"; readonly issues: readonly string[] };
 /** Valid as far as checked, but a block's shape has no checker yet. */
 
 // --- block shapes (§5.1–§5.3) ------------------------------------------------------------------
+
+/**
+ * §5.3 `scopes` and `slots` of a principal block: known scopes, including saveslot.read, unique, in
+ * the order SCOPES lists them; slot IDs ascending, unique, non-empty, absent meaning all slots.
+ */
+function grantChecks(
+  v: { readonly [k: string]: Json },
+  at: string,
+  issues: Issues,
+  emptySlots = false,
+): void {
+  // Known scopes, including saveslot.read, unique, in the order SCOPES lists them.
+  const scopes = v["scopes"];
+  const order = (s: Json) => (SCOPES as readonly Json[]).indexOf(s);
+  check(
+    Array.isArray(scopes) &&
+      scopes.includes("saveslot.read") &&
+      scopes.every((s, i) => order(s) >= 0 && (i === 0 || order(scopes[i - 1]) < order(s))),
+    at,
+    "scopes",
+    issues,
+  );
+  if ("slots" in v) {
+    // Slot IDs, ascending, unique, non-empty (empty only where the caller allows it); absent = all
+    // slots.
+    const slots = v["slots"];
+    check(
+      Array.isArray(slots) &&
+        (emptySlots || slots.length > 0) &&
+        slots.every(
+          (s, i) => str(s) && isId("slot", s) && (i === 0 || (slots[i - 1] as string) < s),
+        ),
+      at,
+      "slots",
+      issues,
+    );
+  }
+}
 
 const SHAPES: Partial<Record<string, ShapeChecker>> = {
   // §5.2 tenant.genesis
@@ -103,36 +147,18 @@ const SHAPES: Partial<Record<string, ShapeChecker>> = {
     if (!keys(v, at, ["principal", "kind", "scopes", "via"], ["slots", "client"], issues)) return;
     check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
     check(v["kind"] === "connection", at, "kind", issues);
-    // Known scopes, including saveslot.read, unique, in the order SCOPES lists them.
-    const scopes = v["scopes"];
-    const order = (s: Json) => (SCOPES as readonly Json[]).indexOf(s);
-    check(
-      Array.isArray(scopes) &&
-        scopes.includes("saveslot.read") &&
-        scopes.every((s, i) => order(s) >= 0 && (i === 0 || order(scopes[i - 1]) < order(s))),
-      at,
-      "scopes",
-      issues,
-    );
-    if ("slots" in v) {
-      // Slot IDs, ascending, unique, non-empty; absent = all slots.
-      const slots = v["slots"];
-      check(
-        Array.isArray(slots) &&
-          slots.length > 0 &&
-          slots.every(
-            (s, i) => str(s) && isId("slot", s) && (i === 0 || (slots[i - 1] as string) < s),
-          ),
-        at,
-        "slots",
-        issues,
-      );
-    }
+    grantChecks(v, at, issues);
     const via = v["via"];
     check((PRINCIPAL_VIAS as readonly Json[]).includes(via), at, "via", issues);
     // `client` is present exactly when `via` is `oauth`.
     if (via === "oauth") check(str(v["client"]), at, "client required with via oauth", issues);
     else check(!("client" in v), at, "client only with via oauth", issues);
+  },
+  ScopeChangedPrincipal(v, at, issues) {
+    if (!keys(v, at, ["principal", "scopes"], ["slots"], issues)) return;
+    check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
+    // An empty range only by `system` with `trigger: "restore"`, checked with the header below.
+    grantChecks(v, at, issues, true);
   },
   PrincipalRef(v, at, issues) {
     if (!keys(v, at, ["principal"], [], issues)) return;
@@ -173,8 +199,30 @@ export const CHECKED_SHAPES: readonly string[] = Object.keys(SHAPES);
  * input (an import) must not echo them.
  */
 export function isEventHeader(h: unknown): boolean {
+  return headerCheck(h) === "ok";
+}
+
+/**
+ * Like {@link isEventHeader}, telling apart a header of a known type at a format version newer than
+ * this one knows (§1.6, `unknown_version`) from one not of the format in another way (`invalid`).
+ */
+export function headerCheck(h: unknown): "ok" | "unknown_version" | "invalid" {
+  if (newerVersion(h as Json)) return "unknown_version";
   const issues: string[] = [];
-  return parseHeader(h as Json, issues) !== undefined && issues.length === 0;
+  return parseHeader(h as Json, issues) !== undefined && issues.length === 0 ? "ok" : "invalid";
+}
+
+/**
+ * Whether `h` is the header of a known event type at a format version above every one this format
+ * lists for the type (§1.6, FORMAT_VERSIONS): an event a newer kernel wrote. A `v` that is no
+ * integer, or below the type's first version, is a malformed header, not a newer one.
+ */
+function newerVersion(h: Json): boolean {
+  if (!isObject(h)) return false;
+  const t = h["type"];
+  if (!(EVENT_TYPES as readonly Json[]).includes(t)) return false;
+  const v = h["v"];
+  return isEventInteger(v) && (v as number) > Math.max(...FORMAT_VERSIONS[t as EventType]);
 }
 
 function parseHeader(h: Json, issues: Issues): EventType | undefined {
@@ -221,9 +269,11 @@ function parseHeader(h: Json, issues: Issues): EventType | undefined {
           ? isCaller
           : actorRule === "system"
             ? actor === "system"
-            : actorRule === "caller_or_system"
-              ? isCaller || actor === "system"
-              : true;
+            : actorRule === "user_or_system"
+              ? isUser || actor === "system"
+              : actorRule === "caller_or_system"
+                ? isCaller || actor === "system"
+                : true;
     check(allowed, "header.actor", "not allowed for this type", issues);
     if (actor === "system") {
       check(
@@ -279,6 +329,9 @@ export function parseEvent(
   blocks: Readonly<Record<string, Json>>,
   removed: Iterable<string> = [],
 ): ParseResult {
+  if (newerVersion(header)) {
+    return { ok: false, kind: "unknown_version", issues: ["header.v: newer than this format"] };
+  }
   const issues: Issues = [];
   const type = parseHeader(header, issues);
   if (type === undefined) return { ok: false, kind: "invalid", issues };
@@ -317,6 +370,23 @@ export function parseEvent(
     if (v === 2) check(has, "ctx", "required at v = 2", issues);
     else check(!has, "ctx", "only at v = 2", issues);
   }
+  // §5.5: a `schema.compiled` is at v = 2 exactly when it uses the slot's description, in its
+  // definition or as a slot-level `change_description` (compiledEventVersion); at v = 1 the keys
+  // are those they always were, so a v = 1 event using either is not well-formed.
+  if (type === "schema.compiled") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    const c = blocks["compiled"];
+    const ch = blocks["changes"];
+    if (isObject(c) && Array.isArray(ch) && ch.every((x) => isObject(x) && isObject(x["target"]))) {
+      const uses =
+        compiledEventVersion(
+          c as { description?: string },
+          ch as unknown as readonly { target: object; change: string }[],
+        ) === 2;
+      if (v === 2) check(uses, "header.v", "2 without the slot's description", issues);
+      else check(!uses, "header.v", "the slot's description only at v = 2", issues);
+    }
+  }
   // §5.2: an import raises the restore count, so it is at least 1; the user it registers is its
   // actor.
   if (type === "tenant.imported") {
@@ -334,6 +404,14 @@ export function parseEvent(
     const p = blocks["principal"];
     if (str(actor) && isId("connection", actor) && isObject(p) && p["principal"] !== actor) {
       issues.push("principal: a connection revokes no principal but itself");
+    }
+  }
+  // §5.3: only `system` (a restore putting back a range) leaves a connection an empty range.
+  if (type === "principal.scope_changed") {
+    const actor = (header as Readonly<Record<string, Json>>)["actor"];
+    const p = blocks["principal"];
+    if (actor !== "system" && isObject(p) && Array.isArray(p["slots"]) && p["slots"].length === 0) {
+      issues.push("principal: an empty slot range only by system");
     }
   }
   for (const entry of VOCABULARY[type] as readonly VocabularyEntry[]) {

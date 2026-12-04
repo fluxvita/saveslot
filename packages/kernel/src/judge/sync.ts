@@ -60,6 +60,7 @@ export function syncBaseline(
   before: { readonly op: OpNumber; readonly index: number },
   at: Limit,
   keyFields: readonly FieldId[],
+  inherited?: Readonly<Partial<Record<FieldId, FieldValue>>>,
 ): SyncBaseline {
   const earlier = (x: Item) => x.op < before.op || (x.op === before.op && x.index < before.index);
   let value: Item | undefined;
@@ -83,10 +84,36 @@ export function syncBaseline(
     throw new JudgeError("invalid", "a write by key hitting a row that has no key", { field: f });
   }
   const content = value?.content;
+  // A key transferred to this row: a field it has no sync contribution on yet takes the revoked
+  // row's latest one as its baseline value; its position stays the key's operation.
+  if (value === undefined) {
+    const from = inherited?.[f];
+    return { position: at_ as OpNumber, ...(from !== undefined ? { value: from } : {}) };
+  }
   return {
     position: at_ as OpNumber,
     ...(content !== undefined && content.kind === "value" ? { value: content.value } : {}),
   };
+}
+
+/**
+ * By field, the value of a row's latest sync contribution (one with a value): what a row given its
+ * key by transfer inherits as baseline values (09-references-conflict-sync «冲突判据»).
+ */
+export function syncValues(
+  state: RowState,
+  fields: readonly FieldId[],
+): Partial<Record<FieldId, FieldValue>> {
+  const out: Partial<Record<FieldId, FieldValue>> = {};
+  for (const f of fields) {
+    let value: Item | undefined;
+    for (const x of state.items) {
+      if (x.target !== f || !isSyncContribution(state, x)) continue;
+      if (value === undefined || later(x, value)) value = x;
+    }
+    if (value?.content.kind === "value") out[f] = value.content.value;
+  }
+  return out;
 }
 
 /** A write by key's outcome (04-contract §5.4), from its fields' results; `created`/`skipped` aside. */

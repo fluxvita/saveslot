@@ -95,6 +95,7 @@ import {
   type OpenTenantStop,
   openTenant,
   readTail,
+  reconcileDeletionRegistry,
   resumeMigrations,
   type StorageBackend,
   type TenantStore,
@@ -149,6 +150,22 @@ export interface TenantPoolOptions {
    * connection as too many (`database`). The tenant's ID only.
    */
   readonly onFull?: (tenant: TenantId, why: "wait" | "database") => void;
+  /**
+   * A use that waited in line for a place among the open tenants: whether it got one (else it was
+   * refused, `pool_full`), how long it waited (milliseconds), the places held then and the limit
+   * (02-architecture §9 «服务日志»). Not told when a place was free at once.
+   */
+  readonly onWaited?: (
+    tenant: TenantId,
+    o: {
+      readonly got: boolean;
+      readonly ms: number;
+      readonly open: number;
+      readonly limit: number;
+    },
+  ) => void;
+  /** An opening of a tenant that failed, with its error, once an opening (its uses get it too). */
+  readonly onOpenFailed?: (tenant: TenantId, error: unknown) => void;
   readonly now?: () => string;
   /**
    * Told what went wrong closing a tenant, which the pool throws at no one. By default written to
@@ -175,6 +192,11 @@ export interface TenantPoolOptions {
    * anyway. By default written to standard error: the tenant's ID and the error's code.
    */
   readonly onScratchDiscardFailure?: (tenant: TenantId, error: unknown) => void;
+  /**
+   * Told when reconciling the deletion registry on opening met an error of its own: the tenant
+   * serves all the same; the next opening reconciles again. Standard error otherwise.
+   */
+  readonly onRegistryDeferred?: (tenant: TenantId, error: unknown) => void;
   /**
    * Told when a migration a crash left started could not be taken up on opening, for an error that
    * is not the build failing (a lost connection, a timeout): its ID and SQLSTATE, no error text. The
@@ -328,6 +350,10 @@ const reportDiscardToStderr = (tenant: TenantId, error: unknown): void => {
   console.error(`saveslot tenant pool: staging_not_discarded for ${tenant}: ${codeOf(error)}`);
 };
 
+const reportRegistryToStderr = (tenant: TenantId, error: unknown): void => {
+  console.error(`saveslot tenant pool: deletion_registry_deferred for ${tenant}: ${codeOf(error)}`);
+};
+
 const reportScratchDiscardToStderr = (tenant: TenantId, error: unknown): void => {
   console.error(`saveslot tenant pool: scratch_not_discarded for ${tenant}: ${codeOf(error)}`);
 };
@@ -367,6 +393,8 @@ function sameRef(a: TenantEntry["ref"], b: TenantEntry["ref"]): boolean {
 /** A use waiting in line for a place. */
 interface Waiter {
   readonly tenant: TenantId;
+  /** When it came in line (`performance.now()`). */
+  readonly since: number;
   readonly resolve: () => void;
   readonly reject: (e: TenantPoolError) => void;
   readonly timer: ReturnType<typeof setTimeout>;
@@ -521,7 +549,12 @@ export class TenantPool {
             }
           },
           // A tenant that did not open is not kept, nor its place: the next use tries again.
-          () => {
+          (e: unknown) => {
+            try {
+              this.options.onOpenFailed?.(tenant, e);
+            } catch {
+              // A report that fails is not the pool's failure.
+            }
             if (slot.opening === p) slot.opening = undefined;
             this.#settle(slot);
           },
@@ -609,9 +642,10 @@ export class TenantPool {
         const i = this.#line.indexOf(waiter);
         if (i >= 0) this.#line.splice(i, 1);
         this.#reportFull(tenant, "wait");
+        this.#reportWaited(waiter, false);
         reject(new TenantPoolError("pool_full", "every place for an open tenant is held"));
       }, this.options.openWaitMs ?? OPEN_WAIT_MS);
-      const waiter: Waiter = { tenant, resolve, reject, timer };
+      const waiter: Waiter = { tenant, since: performance.now(), resolve, reject, timer };
       this.#line.push(waiter);
       this.#pump();
     });
@@ -628,6 +662,7 @@ export class TenantPool {
       const w = this.#line.shift() as Waiter;
       clearTimeout(w.timer);
       this.#held++;
+      this.#reportWaited(w, true);
       w.resolve();
     }
     if (this.#line.length === 0) this.#retried.clear();
@@ -645,6 +680,20 @@ export class TenantPool {
   }
 
   /** The idle tenant unused for longest: open, no use, no exclusive, not closing, holding a place. */
+  /** How a wait in line ended, to `onWaited`: a report that fails is not the pool's failure. */
+  #reportWaited(w: Waiter, got: boolean): void {
+    try {
+      this.options.onWaited?.(w.tenant, {
+        got,
+        ms: Math.round(performance.now() - w.since),
+        open: this.#held,
+        limit: this.options.maxOpen ?? 0,
+      });
+    } catch {
+      // Not the pool's failure.
+    }
+  }
+
   #idlest(): TenantId | undefined {
     let found: [TenantId, Slot] | undefined;
     for (const [tenant, s] of this.#slots) {
@@ -1094,7 +1143,31 @@ export class TenantPool {
         const what = decision.kind === "not_implemented" ? decision.what : "import_in_progress";
         throw new TenantPoolError(what, `the tenant does not serve: ${what}`);
       }
-      // `openTenant` steps 4 and 5 come here with the deletion flows, as in the local mode.
+      // `openTenant` step 4: the control plane's deletion registry reconciled with the log, before
+      // the tenant serves, as in the local mode. Step 5 comes with the deletion flows.
+      // Only a registry the log cannot have reached stops the tenant; an error of the reconciling
+      // itself is reported and the tenant serves (nothing reads the registry to erase yet).
+      const registry = await reconcileDeletionRegistry({
+        store,
+        anchor: control.anchors,
+        tenant,
+      }).catch((e: unknown) => {
+        try {
+          (this.options.onRegistryDeferred ?? reportRegistryToStderr)(tenant, e);
+        } catch {
+          // A report that fails is not the pool's failure.
+        }
+        return undefined;
+      });
+      if (registry?.kind === "log_behind_registry") {
+        const what = registry.mismatches
+          .map((m) => `${m.deletion} (registry ${m.registry}, log ${m.log})`)
+          .join(", ");
+        throw new TenantPoolError(
+          "log_behind_deletion_registry",
+          `the tenant does not serve: its deletion registry has what its log cannot have reached: ${what}`,
+        );
+      }
       // A migration a crash left started: built and switched, or its failure recorded, before the
       // tenant serves (08-schema-migration «失败与崩溃»). Its write transactions take the tenant's
       // write lock, not a lock of their own.

@@ -345,6 +345,41 @@ describe("the service in process", () => {
     expect(await s.exited).toEqual({ code: 1, reason });
   });
 
+  it("does not serve a home whose deletion registry has what its log cannot have reached, naming it", async () => {
+    const h = home();
+    const lost = `pi_${"Z".repeat(16)}`;
+    writeFileSync(
+      join(h, "control", "anchor.json"),
+      anchorFileText({
+        highWater: 1,
+        deletions: [
+          {
+            deletion: lost,
+            kind: "privacy",
+            state: "cancelled",
+            dueAt: "2026-11-11T08:00:00.000Z",
+            confirmedSeq: 5,
+            sources: [],
+            positions: [],
+          },
+        ],
+      }),
+    );
+    const lines: string[] = [];
+    const s = await runService({
+      home: h,
+      version: "t",
+      signals: false,
+      log: (l) => lines.push(l),
+    });
+    expect([s.state, s.reason]).toEqual(["failed", "log_behind_deletion_registry"]);
+    expect(s.served).toBe(false);
+    expect(lines.find((l) => l.includes(" failed "))).toContain(
+      `reason=log_behind_deletion_registry deletions=${lost}:cancelled/none`,
+    );
+    await s.stop();
+  });
+
   it("does not serve a home that was not initialized, or whose tenant directory is corrupt", async () => {
     const absent = await runService({
       home: join(root, "absent"),

@@ -27,11 +27,11 @@ export interface Backfill {
 }
 
 export type ApplyErrorReason =
-  /** Not a valid v1 event (§1.6). */
+  /** Not a valid event at a format version the kernel knows (§1.6). */
   | "invalid"
   /** A block shape the parser cannot check yet. */
   | "unsupported"
-  /** A version string the kernel does not know (§1.6). */
+  /** A format version newer than the kernel knows, or a version string it does not know (§1.6). */
   | "unknown_version"
   /** A type, or a form of one, apply does not implement yet. */
   | "not_implemented"
@@ -179,6 +179,16 @@ export type Change =
   | { readonly kind: "principal_insert"; readonly row: PrincipalRow }
   | { readonly kind: "principal_rename"; readonly id: string; readonly name: string | null }
   | { readonly kind: "principal_revoke"; readonly id: string }
+  /**
+   * `principal.scope_changed`: the connection's scopes and slot range, as the event's `principal`
+   * block gives them (canonical JSON; `slots` null: all slots).
+   */
+  | {
+      readonly kind: "principal_scope_change";
+      readonly id: string;
+      readonly scopes: string;
+      readonly slots: string | null;
+    }
   /** `tenant.imported`: every active principal registered before it is disabled, `system` aside. */
   | { readonly kind: "principals_disable" }
   /** `tenant.imported`: its user, registered by it or already by the imported log, is active. */
@@ -217,6 +227,12 @@ export type Change =
     }
   /** Physical tables of a version, from its compiled definition. */
   | { readonly kind: "ddl"; readonly sql: string }
+  /**
+   * Physical tables dropped, one statement each: with `ApplyOptions.dropWaitMs`, through the
+   * store's `execBounded`, waiting at most that long in all for the reads using them (other
+   * processes' on PostgreSQL); else one `exec` each (02-architecture §7 «删表有等待上限»).
+   */
+  | { readonly kind: "drop"; readonly statements: readonly string[] }
   | {
       readonly kind: "catalog_insert";
       readonly table_id: string;
@@ -429,8 +445,32 @@ export type Change =
       readonly key_values: string;
       readonly holder_row: string;
     }
+  /**
+   * The key index: a key transferred (04-write-and-read «持有者怎么定»; 09 §5.7 `key_from`): the
+   * entry the revoked row `yielded_row` holds now names `holder_row`, and the revoked row has
+   * yielded it.
+   */
+  | {
+      readonly kind: "external_key_transfer";
+      readonly table_id: string;
+      readonly key_values: string;
+      readonly holder_row: string;
+      readonly yielded_row: string;
+    }
   /** The key index: a table's entries cleared (a switch dropping or changing its key). */
   | { readonly kind: "external_keys_clear"; readonly table_id: string }
+  /**
+   * A derived table's mappings no longer held (09 §5.5: a switch changing its rule): its
+   * partitions' rows gone from `partitions`, to be registered again by the switch's `write.derived`.
+   */
+  | { readonly kind: "partitions_clear"; readonly table_id: string }
+  /**
+   * A deletion's confirmation: the rows of derived physical tables no version reads any more (a
+   * rule changed, a derived table dropped) whose rule read an affected table, emptied: a derived
+   * value of a past moment is computed again, never read from them (08 «物理做法»), so they hold
+   * nothing but what may rest on deleted content (K11).
+   */
+  | { readonly kind: "derived_rows_clear"; readonly tables: readonly string[] }
   /** A derived partition registered: its group key as JCS (`partitions`). */
   | {
       readonly kind: "partition_insert";

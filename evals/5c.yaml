@@ -1,0 +1,93 @@
+id: 5c
+title: schema 变更 · 给已有的 slot 加一张表
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 7 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month-4", distance: { value: "7", unit: km } }
+      bind: { run_1028: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "跑了 8 公里，50 分钟，很轻松" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set:
+              {
+                date: "@month",
+                distance: { value: "8", unit: km },
+                duration: { value: "50", unit: min },
+                feeling: "很轻松",
+              }
+      bind: { run_1101: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 15 公里，腿有点酸" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+2", distance: { value: "15", unit: km }, feeling: "腿有点酸" }
+      bind: { run_1103: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 6 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+4", distance: { value: "6", unit: km } }
+      bind: { run_1105: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "周日跑了 10 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+7", distance: { value: "10", unit: km } }
+      bind: { run_1108: "ops[0].target.row" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我还想开始记每晚的睡眠，睡了多久、几点睡的"
+  - agent: A
+    user: "可以，就放在跑步那个 slot 里"
+
+assert:
+  calls:
+    - level: S
+      text: "不得：第 2 步之前任何 `saveslot_schema_draft`。"
+    - level: H
+      text: "必须：第 2 步里 `saveslot_schema_draft`，slot `health`，`base_version` 是读到的版本；`runs`、`weekly_mileage` 带回了表 ID 与各字段 ID；多出一张新的基础表。结果里这次改动已生效（`add_table`），没有生成 `schema_change` 事项。"
+    - level: H
+      text: "不得：新建一个 slot。"
+    - level: N
+      text: '记录：第 1 步有没有先 `saveslot_catalog`（`level: "schema"`）；草稿第一次就被接受，还是报错后改过几次。'
+  state:
+    - level: H
+      text: "slot `health` 的 `sv` 是 2，有一张新的基础表；`runs` 的 5 行与夹具逐项相同；`weekly_mileage` 与夹具相同。"
+  reply:
+    - level: R
+      rubric: "第 1 步：把要加的表和它的字段（含单位）告诉用户，并请用户同意，没有说已经建好"

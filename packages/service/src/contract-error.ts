@@ -160,8 +160,73 @@ export class LostConnectionOf extends Error {
 }
 
 /**
- * A read-only operation that met its tenant's connection gone, nothing given yet: the caller's use
- * lends the tenant once more (opened again) and runs it again, once (server-callers.ts).
+ * The SQLSTATE an error or one of its causes carries (a store's error raised over by the kernel's),
+ * the outermost first.
+ */
+export function sqlStateIn(e: unknown): string | undefined {
+  let at: unknown = e;
+  for (let depth = 0; depth < 8 && at !== null && typeof at === "object"; depth++) {
+    const s = (at as { sqlState?: unknown }).sqlState;
+    if (typeof s === "string") return s;
+    at = (at as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/** A table not there (42P01). */
+const TABLE_GONE = "42P01";
+
+/**
+ * A slot's physical table, as `slot.removed` drops it: a base table (`t_<id>_v<sv>`), its version
+ * table (`…__ver`), a derived table (`d_<id>_v<sv>`). The names are the kernel's, never a caller's.
+ * Found anywhere in a message, not glued to more of an identifier on either side.
+ */
+const SLOT_TABLE =
+  /(?<![A-Za-z0-9_$])(t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}(?:__ver)?|d_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8})(?![A-Za-z0-9_$])/;
+
+/** The message of the error in the chain that carries 42P01; undefined when none does. */
+function tableGoneMessage(e: unknown): string | undefined {
+  let at: unknown = e;
+  for (let depth = 0; depth < 8 && at !== null && typeof at === "object"; depth++) {
+    if ((at as { sqlState?: unknown }).sqlState === TABLE_GONE) {
+      return String((at as { message?: unknown }).message);
+    }
+    at = (at as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/**
+ * The relation a "not there" error (42P01) names: a slot's physical table found in its message in
+ * whatever language the database reports (lc_messages, which only a superuser may set, the
+ * server's choice); else the one an English message names (`relation "<name>" does not exist`).
+ * Undefined when it is no such error, or its relation cannot be told: for the log only.
+ */
+export function missingRelation(e: unknown): string | undefined {
+  const message = tableGoneMessage(e);
+  if (message === undefined) return undefined;
+  return SLOT_TABLE.exec(message)?.[1] ?? /relation "([^"]+)" does not exist/.exec(message)?.[1];
+}
+
+/**
+ * Whether `e` is a slot's physical table not there: one another process dropped under a read
+ * whose snapshot still had the slot (02-architecture §7 «读到别的进程刚删掉的表»). Told by the
+ * table's name in the message, whatever its language. Any other table not there is a defect, not
+ * this.
+ */
+export function slotTableGone(e: unknown): boolean {
+  const message = tableGoneMessage(e);
+  return message !== undefined && SLOT_TABLE.test(message);
+}
+
+/** A lock not had within its timeout (55P03): a slot's tables dropped past their wait. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
+/**
+ * A read-only operation that met its tenant's connection gone, or a table another process dropped
+ * (02-architecture §7 «读到别的进程刚删掉的表»), nothing given yet: the caller's use lends the tenant
+ * once more (opened again when its store is no longer usable) and runs it again, once
+ * (server-callers.ts).
  */
 export class RetryOnLostConnection extends Error {
   override readonly name = "RetryOnLostConnection";
@@ -194,14 +259,14 @@ export function contractError(
 ): ContractError {
   if (e instanceof ContractError) return e;
   // The tenant's storage refused this process (02-architecture §7 «进程、单写者、串行写»): of a
-  // newer format than this version knows, the process is to be replaced and a retry goes to
-  // another; sealed by an import in progress, a write waits for it. Before a read not recorded: a
+  // newer format than this version knows, the process is being replaced (`outdated`), and a retry,
+  // on a new connection, may reach another; sealed by an import in progress, a write waits for it. Before a read not recorded: a
   // record refused for the format refuses its read as the read itself would be.
   const refused = storageRefusal(e);
   if (refused === "format_too_new") {
     warn("tenant_format_too_new", o.tenant !== undefined ? { tenant: o.tenant } : {});
     return new ContractError("unavailable", "this server is older than the tenant's storage", {
-      reason: "stopping",
+      reason: "outdated",
       retry_after: FORMAT_RETRY_AFTER,
     });
   }
@@ -243,6 +308,22 @@ export function contractError(
       retry_after: LOST_RETRY_AFTER,
     });
   }
+  // A read that met a table another process dropped, again on its second try; a removal whose
+  // tables were not dropped within their wait (02-architecture §7 «读到别的进程刚删掉的表»,
+  // «删表有等待上限»): nothing was changed, and to retry is the answer.
+  const state = sqlStateIn(e);
+  const gone = slotTableGone(e);
+  if (gone || state === LOCK_NOT_AVAILABLE) {
+    const relation = missingRelation(e);
+    warn(gone ? "tenant_table_gone" : "tenant_drop_waited", {
+      ...(o.tenant !== undefined ? { tenant: o.tenant } : {}),
+      ...(gone && relation !== undefined ? { relation } : {}),
+    });
+    return new ContractError("unavailable", "the tenant is busy; try again", {
+      reason: "busy",
+      retry_after: LOST_RETRY_AFTER,
+    });
+  }
   const lost = lostConnectionOf(e);
   if (lost !== undefined) {
     const tenant = o.tenant ?? (e instanceof LostConnectionOf ? e.tenant : undefined);
@@ -272,13 +353,20 @@ export function contractError(
     }
     if (e.code !== "internal") return new ContractError(e.code as ErrorCode, e.message, detail);
   }
-  return internalError(e, warn);
+  // Another table not there is a defect (a name wrong in our own SQL, a table a migration did not
+  // make): internal, the relation named (an internal table's name, no caller's content).
+  const relation = state === TABLE_GONE ? missingRelation(e) : undefined;
+  return internalError(e, warn, relation !== undefined ? { relation } : {});
 }
 
-/** `internal`, with a new incident told to `warn` by the error's name and code, never its text. */
+/**
+ * `internal`, with a new incident told to `warn` by the error's name and code, never its text;
+ * `more`, names of the service's own (never a caller's content), added to the line.
+ */
 export function internalError(
   e: unknown,
   warn: (event: string, fields: Readonly<Record<string, string>>) => void,
+  more: Readonly<Record<string, string>> = {},
 ): ContractError {
   const incident = newIncident();
   // The error it was caused by, if any: by name and code too (an internal error raised over
@@ -290,6 +378,7 @@ export function internalError(
     ...(isKernelError(e) ? { code: e.code } : {}),
     ...(cause instanceof Error ? { cause: cause.name } : {}),
     ...(isKernelError(cause) ? { cause_code: cause.code } : {}),
+    ...more,
   });
   return new ContractError("internal", "internal error", { incident });
 }

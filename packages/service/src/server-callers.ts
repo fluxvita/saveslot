@@ -140,6 +140,7 @@ export function serverCallers(o: {
   const served = (tenant: TenantId, t: OpenTenant, retryOnLost: boolean): ServedTenant => ({
     tenant,
     store: t.store,
+    anchor: o.control.anchors,
     retryOnLost,
     connections: {
       issue: (ctx, params) =>

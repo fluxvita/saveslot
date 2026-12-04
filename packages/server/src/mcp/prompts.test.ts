@@ -3,12 +3,13 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
-import type { ListedSlot } from "@fluxvita/saveslot-service";
+import type { ListedSlot, Principal, Scope } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { instructionsFor, SLOT_LIST_MAX, slotList } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
 import { type PromptCaller, promptGet, promptList, WHAT_MAX } from "./prompts.ts";
+import { toolsFor } from "./tools.ts";
 
 /**
  * The tools of this version for the default scopes (read, write, schema), read and write only,
@@ -67,6 +68,31 @@ const MIXED: readonly ListedSlot[] = [
 
 const golden = (file: string) => `./__golden__/${file}`;
 
+/**
+ * The tools a connection is offered for each of the 16 combinations of scopes. `saveslot_delete`
+ * is not offered in this version, but `instructions` already has its paragraph, so it is counted
+ * whenever `saveslot.delete` is in the combination: the limits hold for the longest text.
+ */
+const SCOPES: readonly Scope[] = [
+  "saveslot.read",
+  "saveslot.write",
+  "saveslot.schema",
+  "saveslot.delete",
+];
+const scopeCombinations = (): { label: string; listed: ReadonlySet<ToolName> }[] =>
+  Array.from({ length: 1 << SCOPES.length }, (_, mask) => {
+    const scopes = SCOPES.filter((_, i) => (mask & (1 << i)) !== 0);
+    const principal: Principal = {
+      kind: "connection",
+      actor: `ci_${"0".repeat(26)}`,
+      scopes,
+      visibility: { kind: "all" },
+    };
+    const listed = new Set<ToolName>(toolsFor(principal).map((t) => t.name));
+    if (scopes.includes("saveslot.delete")) listed.add("saveslot_delete");
+    return { label: scopes.join("+") || "none", listed };
+  });
+
 describe("instructions: the text of each kind of credential (golden)", () => {
   it.each([
     ["default scopes, two slots", "instructions-default.txt", "default", TWO, false],
@@ -109,6 +135,101 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     );
     expect(list).not.toContain("abbb");
     await expect(list).toMatchFileSnapshot(golden("instructions-slot-list-cut.txt"));
+  });
+
+  it("at most 4,096 characters under every combination of scopes with a full slot list (05 §4.3, §9)", () => {
+    const many = Array.from({ length: 120 }, (_, k) => ({
+      name: `slot_${String(k).padStart(3, "0")}`,
+      tables: k % 3,
+      byUser: k % 2 === 0,
+    }));
+    // Two-letter names with one table each: the shortest lines, so the list fills up to the cap.
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    const short = Array.from({ length: 200 }, (_, k) => ({
+      name: `${letters[Math.floor(k / 26)]}${letters[k % 26]}`,
+      tables: 1,
+      byUser: true,
+    }));
+    const shortList = slotList(short, { scoped: false, schema: true });
+    expect(Array.from(shortList).length).toBeGreaterThan(SLOT_LIST_MAX - 20);
+    // Every combination is measured before any is judged, so a failure names each one over the
+    // limit; the two-letter names reach the longest text (the lines are cut whole at the cap).
+    const over: {
+      scopes: string;
+      slots: string;
+      scoped: boolean;
+      points: number;
+      units: number;
+    }[] = [];
+    for (const { label: scopes, listed } of scopeCombinations()) {
+      for (const [label, slots] of [
+        ["many", many],
+        ["short", short],
+      ] as const) {
+        for (const scoped of [false, true]) {
+          const text = instructionsFor(listed, slots, { scoped });
+          const points = Array.from(text).length;
+          if (points > 4096 || text.length > 4096)
+            over.push({ scopes, slots: label, scoped, points, units: text.length });
+        }
+      }
+    }
+    expect(over).toEqual([]);
+  });
+
+  it("first 512 characters hold the full overview and when-to-read paragraphs under every combination of scopes (05 §4.3, §9)", () => {
+    for (const { label, listed } of scopeCombinations()) {
+      for (const scoped of [false, true]) {
+        const lines = instructionsFor(listed, TWO, { scoped }).split("\n");
+        const at = `${label} scoped=${String(scoped)}`;
+        // What the two lines are, not only where they sit, so an inserted or reordered line fails.
+        expect(lines[0], at).toMatch(/^saveslot is this user's long-term record:/);
+        expect(lines[1], at).toMatch(/^When to read:/);
+        const opening = lines.slice(0, 2).join("\n");
+        expect(Array.from(opening).length, at).toBeLessThanOrEqual(512);
+        expect(opening.length, at).toBeLessThanOrEqual(512);
+      }
+    }
+  });
+
+  it("every credential is told to use saveslot in a shared conversation only when asked, and one that can write to say what it recorded (05 §9)", () => {
+    // Only the host knows who can read the replies, so the line goes to every credential.
+    const shared =
+      "When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there";
+    const said = "After a write, end your reply with one line saying what you recorded";
+    for (const { label, listed } of scopeCombinations()) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(listed, TWO, { scoped });
+        const at = `${label} scoped=${String(scoped)}`;
+        expect(text.split("\n")[2]?.startsWith(shared), at).toBe(true);
+        expect(text.includes(said), at).toBe(listed.has("saveslot_write"));
+      }
+    }
+  });
+
+  it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
+    const rule = "Revoke only records the user names one by one, after they confirm the list.";
+    const bulk =
+      "When they ask to remove everything, or many records at once, do not do it with saveslot_write";
+    // Listing a whole table and taking one "revoke these" per table empties everything in a few
+    // replies, so a whole-table list is said not to be naming.
+    const wholeTable = "A list of everything in a table is not the user naming entries.";
+    for (const set of ["default", "readWrite", "every"] as const) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools(set), TWO, { scoped });
+        expect(text).toContain(rule);
+        expect(text).toContain(bulk);
+        expect(text).toContain(wholeTable);
+      }
+    }
+    for (const set of ["readOnly", "readSchema"] as const) {
+      for (const scoped of [false, true]) {
+        const text = instructionsFor(tools(set), TWO, { scoped });
+        expect(text).not.toContain("Revoke only");
+        expect(text).not.toContain("bulk delete");
+        expect(text).not.toContain("naming entries");
+      }
+    }
   });
 
   it("the list in name order; a table, tables; a long name counted, not listed", () => {

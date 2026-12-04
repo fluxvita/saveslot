@@ -21,10 +21,14 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
   type AnchorStore,
+  confirmDeletion,
   issueConnection,
+  previewDeletion,
   readTail,
   type StorageBackend,
+  schemaDraft,
   type TenantStore,
+  write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -264,6 +268,71 @@ describe("an import into the local tenant", () => {
       // The replaced data directory removed by the import itself, before any opening would.
       expect(besides(join(home, "data"))).toEqual([]);
       expect(await outcome(home)).toBe("complete");
+    },
+    T,
+  );
+
+  it(
+    "of an export holding a pending deletion: carried when the file includes its content, import_rejected (replay_failed) when it holds placeholders",
+    async () => {
+      // A source home with one lunch written and the privacy deletion of what was said confirmed.
+      const src = await initializedHome();
+      const t = await opened(src);
+      const ctx = () => localUserContext(t, { now: NOW });
+      await schemaDraft(t.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "lunches",
+              kind: "base",
+              description: "one row per lunch",
+              time: { type: "none" },
+              fields: [
+                { name: "amount", type: "text", required: true, description: "what it cost" },
+              ],
+            },
+          ],
+        },
+      });
+      await write(t.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "lunch was 45" }],
+        ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+      });
+      const said = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+            ?.source_id as string,
+      );
+      const { binding } = await previewDeletion(t.store, { sources: [said] });
+      await confirmDeletion(t.store, t.anchor, ctx(), { binding, handle: "dc_lunch" });
+      const exportOf = async (includePendingDeletion: boolean) => {
+        const lines: string[] = [];
+        await t.store.read((tx) =>
+          writeExport(
+            tx,
+            { exportedAt: "2026-11-22T08:00:00.000Z" as never, includePendingDeletion },
+            async (l) => {
+              lines.push(l.slice(0, -1));
+            },
+          ),
+        );
+        return lines;
+      };
+      const included = await exportOf(true);
+      const placeholders = await exportOf(false);
+      await closed(t);
+
+      const r = await imported(await newHome(), { body: bodyOf(included) });
+      expect(r.pending_deletions).toEqual({ executed: 0, carried: 1 });
+
+      const e = await imported(await newHome(), { body: bodyOf(placeholders) }).catch(
+        (x: unknown) => x,
+      );
+      expect(reasonOf(e)).toEqual({ code: "import_rejected", reason: "replay_failed" });
     },
     T,
   );

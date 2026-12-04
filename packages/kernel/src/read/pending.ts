@@ -27,7 +27,7 @@ import type {
   RowId,
   SchemaChangeRecord,
 } from "@fluxvita/saveslot-contract-core";
-import { canonicalize } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, isId } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadId } from "../audit/index.ts";
 import {
   candidateImpactBlocks,
@@ -53,7 +53,12 @@ import {
   keysOf,
   visibleTables,
 } from "../request/index.ts";
-import { changesByName, type SlotVersion, slotVersions } from "../schema/index.ts";
+import {
+  changesByName,
+  migrationFailure,
+  type SlotVersion,
+  slotVersions,
+} from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
@@ -61,7 +66,7 @@ import { taskOf } from "./history.ts";
 import { type Piece, piecesOver, rowCellsAsOf, rowOf } from "./item-state.ts";
 import { rebuildEstimate } from "./migration-estimate.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import type { KeySpec } from "./rows.ts";
+import { type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
 import { actors } from "./timeline.ts";
@@ -132,7 +137,15 @@ export function placeOf(
   if (x.type === "schema_change" && !wholeSlot(slot)) return undefined;
   if (x.target_table === null) return { slot, table: undefined };
   const table = slot.tables.find((t) => t.id === x.target_table);
-  return table === undefined ? undefined : { slot, table };
+  if (table !== undefined) return { slot, table };
+  // A closed item on a table a switch dropped since: judged by its table ID, the drop changing
+  // nothing of who sees it (04-write-and-read «可见范围»), and read in its version, which has the
+  // table (`itemPlace`). An open item is on a table of the current version.
+  const dropped =
+    x.state !== "open" &&
+    !slot.compiled.tables.some((t) => t.id === x.target_table) &&
+    (slot.rangeTables === undefined || slot.rangeTables.has(x.target_table));
+  return dropped ? { slot, table: undefined } : undefined;
 }
 
 /**
@@ -274,7 +287,15 @@ async function itemPlace(
     versions.set(place.slot.slot, vs);
   }
   const { sv, compiled: then } = closedItemVersion(vs, closingOp(x, resolved));
-  if (sv === place.slot.sv) return { place, sv };
+  if (sv === place.slot.sv) {
+    // A table dropped since is in an earlier version only: the item closed after the drop is the
+    // store at odds with itself.
+    if (x.target_table !== null && place.table === undefined)
+      throw new ReadError("internal", `item ${x.id} on a table its version does not have`, {
+        reason: "inconsistent",
+      });
+    return { place, sv };
+  }
   // The tables the caller sees, as that version defines them (as the current ones are chosen, and
   // a visibility by field, not implemented, refused as `visibleSlots` refuses it).
   let tables: VisibleSlot["tables"];
@@ -375,7 +396,10 @@ async function listOf(
   if (has(params, "slot")) {
     const v = get(params, "slot");
     if (typeof v !== "string" || v === "") throw invalid("malformed", "slot");
-    only = slots.find((s) => fold(s.name) === fold(v) || s.slot === v);
+    // A string of the shape of a slot ID is one, never a name (04-contract «slot»).
+    only = isId("slot", v)
+      ? slots.find((s) => s.slot === v)
+      : slots.find((s) => fold(s.name) === fold(v));
     if (only === undefined)
       throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   }
@@ -397,7 +421,13 @@ async function listOf(
     { type: "text", dir: "asc" },
     { type: "text", dir: "asc" },
   ];
-  const position = await positionOf(tx, params, { identity, specs, restoreCount: restore, latest });
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    range: rangeOf(visibility),
+    latest,
+  });
   const upTo = position?.seq ?? latest;
   const r = await tx.query<ItemRow>(`${ITEMS} WHERE e.op <= $1 ORDER BY h.at, p.id`, [upTo]);
   const kept = r.rows.flatMap((x) => {
@@ -415,6 +445,7 @@ async function listOf(
     seq: upTo,
     at: position?.at ?? now,
     restoreCount: restore,
+    range: rangeOf(visibility),
     limit,
   });
   const entries = await itemEntries(
@@ -572,7 +603,8 @@ async function detailOf(
     pos: latest as never,
     slot: place.slot.slot,
     sv: place.slot.sv,
-    ...(place.table !== undefined ? { table: place.table.id as never } : {}),
+    // The item's table, as its version has it: one a switch dropped since included.
+    ...(inVersion.table !== undefined ? { table: inVersion.table.id as never } : {}),
     shape: canonicalize({ item: x.id }),
     rows: [],
     coarse: [],
@@ -838,6 +870,19 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
       submitted.draft_id,
     ])
   ).rows[0]?.state;
+  // A failed build: the value it fails on, worked out again now (08 «失败与崩溃»), named as the
+  // version migrated from has it.
+  const failed = m === "failed" ? await migrationFailure(tx, submitted.draft_id) : undefined;
+  const failedTable = earlier.tables.find((t) => t.id === failed?.table);
+  const failure =
+    failed !== undefined && failedTable?.kind === "base"
+      ? {
+          table: failedTable.name,
+          field: failedTable.fields.find((f) => f.id === failed.field)?.name ?? failed.field,
+          row: failed.row,
+          reason: failed.why,
+        }
+      : undefined;
   return {
     draft: submitted.draft_id,
     target_sv: compiled.sv,
@@ -853,6 +898,7 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
             target_sv: compiled.sv,
             state: m === "failed" ? ("failed" as const) : ("building" as const),
             item: item as never,
+            ...(failure !== undefined ? { failure } : {}),
           },
         }
       : {}),

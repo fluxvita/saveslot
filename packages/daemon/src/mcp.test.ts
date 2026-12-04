@@ -191,9 +191,9 @@ describe("MCP's own", () => {
       const pageWrite = t.name === "saveslot_page_write";
       expect(t.annotations).toMatchObject({
         readOnlyHint: !writes.includes(t.name) && !pageWrite,
+        destructiveHint: writes.includes(t.name) || pageWrite,
         openWorldHint: false,
-        ...(writes.includes(t.name) ? { destructiveHint: false, idempotentHint: true } : {}),
-        ...(pageWrite ? { destructiveHint: true } : {}),
+        ...(writes.includes(t.name) ? { idempotentHint: true } : {}),
       });
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
       for (const absent of ["saveslot_delete"]) {
@@ -332,6 +332,34 @@ describe("MCP's own", () => {
         args,
         r: { error: { code: "invalid_argument", ...error } },
       });
+    }
+    await c.close();
+  });
+
+  it("every read tool that lists `task` takes it: its examples with a task are not refused (#378)", async () => {
+    // Reads only: a write's example taken here would be taken again by the case below.
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const taking = TOOLS.filter(
+      (t) => t.annotations.readOnlyHint === true && Object.hasOwn(t.params, "task"),
+    );
+    expect(taking.map((t) => t.name)).toContain("saveslot_sources");
+    for (const tool of taking) {
+      for (const example of tool.examples) {
+        const args = { ...example, task: "weekly-review" };
+        const r = await c.callTool({ name: tool.name, arguments: args });
+        textOnly(r);
+        const seen = s.obs.last();
+        const code = r.isError === true ? (seen as { error: { code: string } }).error.code : null;
+        expect({
+          tool: tool.name,
+          args,
+          refused: code !== null && code !== "not_found" ? seen : null,
+        }).toEqual({
+          tool: tool.name,
+          args,
+          refused: null,
+        });
+      }
     }
     await c.close();
   });

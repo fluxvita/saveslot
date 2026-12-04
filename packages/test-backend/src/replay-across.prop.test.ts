@@ -6,7 +6,8 @@
 //
 // The history is a slot with tables of every time type and derived tables over one of them, and
 // then requests that insert, change, revoke and restore rows and entities, and corroborate a value
-// with evidence pointed at it. Its values are chosen for where two databases could differ:
+// with evidence pointed at it; on a table that declares an external key, writes by key, keys added
+// to rows written by hand, and keys transferred from a row revoked in the same request. Its values are chosen for where two databases could differ:
 // decimals that round, integers beyond 2^53, text outside ASCII and outside the BMP, instants
 // given with a zone's name around a clock change, and aggregates (sum, avg, max, a week's start)
 // the database works out in the derived writes.
@@ -17,11 +18,11 @@
 //
 // A table compared while empty on both sides shows nothing. The fixed histories (`EVERY`) put rows
 // in every compared table this version's kernel writes, a conflict item and its resolution among
-// them, and check that they did. Four are empty on both sides and are named in `EMPTY`:
-// deletions and pending blocks, external keys, migrations. The first two are written only by the
-// apply of a `deletion.confirmed`, which no operation makes yet (the `delete` operation is to
-// come); the kernel does not write the others yet. Each is to get its steps here with the feature
-// that writes it. Premises are not taken by the write path yet
+// them, and check that they did; the key index among them, with a key transferred. Three are empty
+// on both sides and are named in `EMPTY`: deletions and pending blocks, migrations. The first two
+// are written only by the apply of a `deletion.confirmed`, which no operation makes yet (the
+// `delete` operation is to come); the kernel does not write the last yet. Each is to get its
+// steps here with the feature that writes it. Premises are not taken by the write path yet
 // either: their steps append a head by hand (a restatement or a clearing on a run, covering the
 // items of its insert) and a `premise.changed`, so that `apply` fills both premise tables.
 //
@@ -98,6 +99,25 @@ const RULES = [
   ],
 ] as const;
 
+/**
+ * A timeless table that declares an external key (04-write-and-read «按来源键写入»): rows synced by
+ * key, rows written by hand given a key, keys transferred from a revoked row.
+ */
+const MEALS = {
+  id: "t6",
+  name: "meals",
+  kind: "base",
+  description: "a meal",
+  time: { type: "none" },
+  physical: { table: "t_t6_v1" },
+  fields: [
+    { id: "f1", name: "origin", type: "text", description: "the source system" },
+    { id: "f2", name: "external_id", type: "text", description: "its ID there" },
+    { id: "f3", name: "energy", type: "integer", description: "kcal" },
+  ],
+  external_key: ["f1", "f2"],
+};
+
 function slotSchema(): Schema {
   const derived = RULES.map(([id, sql, fields, td], i): Derived => {
     const t = derivedSchema(rule(sql, fields, td)).tables.find((x) => x.id === "t9") as Derived;
@@ -113,7 +133,7 @@ function slotSchema(): Schema {
   return {
     ...base,
     slot: SLOT,
-    tables: [...base.tables.filter((t) => t.kind === "base"), ...derived],
+    tables: [...base.tables.filter((t) => t.kind === "base"), MEALS, ...derived],
   } as Schema;
 }
 
@@ -172,7 +192,18 @@ type Step =
       readonly guest: string | null;
       readonly from: string;
     }
-  | { readonly k: "room.revoke"; readonly n: number };
+  | { readonly k: "room.revoke"; readonly n: number }
+  /** A write by external key `key`: creates its row, or hits the row holding the key. */
+  | { readonly k: "meal.sync"; readonly key: number; readonly energy: number }
+  /** A meal written by hand, without a key. */
+  | { readonly k: "meal.hand"; readonly energy: number }
+  /**
+   * One request: the row holding key `key` revoked, then the key given to hand-written meal `n`
+   * (a transfer when the revoked row was created with it; refused otherwise).
+   */
+  | { readonly k: "meal.transfer"; readonly key: number; readonly n: number }
+  /** Hand-written meal `n` given key `key` (added where no row holds it). */
+  | { readonly k: "meal.key"; readonly key: number; readonly n: number };
 
 const km = (value: string) => ({ value, unit: "km" });
 const TEXTS = ["", "ok", "说", "Straße", "𝄞 clef", "ÀB a", "a\tb\\c'd"];
@@ -279,6 +310,33 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   {
     weight: 2,
     arbitrary: fc.record({
+      k: fc.constant("meal.sync" as const),
+      key: fc.nat(2),
+      energy: fc.integer({ min: 0, max: 9 }),
+    }),
+  },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      k: fc.constant("meal.hand" as const),
+      energy: fc.integer({ min: 0, max: 9 }),
+    }),
+  },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      k: fc.constant("meal.transfer" as const),
+      key: fc.nat(2),
+      n: fc.nat(9),
+    }),
+  },
+  {
+    weight: 1,
+    arbitrary: fc.record({ k: fc.constant("meal.key" as const), key: fc.nat(2), n: fc.nat(9) }),
+  },
+  {
+    weight: 2,
+    arbitrary: fc.record({
       k: fc.constant("premise" as const),
       n: fc.nat(9),
       m: fc.nat(9),
@@ -364,6 +422,11 @@ async function write(store: TenantStore, schema: Schema, steps: readonly Step[])
   /** The open items the stale updates made, with their item version. */
   const items: { id: string; ver: string }[] = [];
   const rooms: { id: string; ver: string; revoked?: boolean }[] = [];
+  /** Meals by their row: the version last given, and the key each holds (by its index). */
+  const meals = new Map<string, { ver: string; key?: number }>();
+  /** Meals written by hand and not given a key yet, in order. */
+  const unkeyed: string[] = [];
+  const mealKey = (key: number) => ({ origin: "band", external_id: `m-${key}` });
   const shoes: string[] = [];
   /** By category, the amount and start of the budget write saved last. */
   const budgets = new Map<string, { amount: string; from: string }>();
@@ -556,11 +619,36 @@ async function write(store: TenantStore, schema: Schema, steps: readonly Step[])
     } else if (room && !room.revoked) {
       op = { intent: "revoke", table: "rooms", entity: room.id, ver: room.ver };
     }
+    let ops: Record<string, unknown>[] | undefined;
+    if (s.k === "meal.sync") {
+      op = {
+        intent: "update",
+        table: "meals",
+        external_key: mealKey(s.key),
+        set: { energy: s.energy },
+      };
+    } else if (s.k === "meal.hand") {
+      op = { intent: "insert", table: "meals", set: { energy: s.energy } };
+    } else if (s.k === "meal.transfer" || s.k === "meal.key") {
+      const row = at(unkeyed, s.n);
+      const ver = row === undefined ? undefined : meals.get(row)?.ver;
+      if (row !== undefined && ver !== undefined) {
+        op = { intent: "update", table: "meals", row, ver, external_key: mealKey(s.key) };
+        if (s.k === "meal.transfer") {
+          const holder = [...meals].find(([, m]) => m.key === s.key);
+          ops =
+            holder === undefined
+              ? undefined
+              : [{ intent: "revoke", table: "meals", row: holder[0], ver: holder[1].ver }, op];
+          if (ops === undefined) op = undefined;
+        }
+      }
+    }
     if (op === undefined) continue;
     const params =
       s.k === "resolve"
         ? { ...op, idempotency_key: `step-${i}` }
-        : { sv: 1, idempotency_key: `step-${i}`, ops: [op] };
+        : { sv: 1, idempotency_key: `step-${i}`, ops: ops ?? [op] };
     const hit = reached[s.k] ?? { saved: 0, not: 0 };
     reached[s.k] = hit;
     let receipt: Receipt;
@@ -608,6 +696,24 @@ async function write(store: TenantStore, schema: Schema, steps: readonly Step[])
         if (known) known.ver = p.item_ver;
         else items.push({ id: p.id, ver: p.item_ver });
       }
+    }
+    if (s.k.startsWith("meal.")) {
+      // Each op's row, its new version, and the key it holds now (a revoked row that gave its key
+      // up holds none).
+      for (const o of receipt.ops) {
+        const row = o.target.row as string;
+        const held = (o.target as { external_key?: { external_id: string } }).external_key;
+        const key = held === undefined ? undefined : Number(held.external_id.slice(2));
+        meals.set(row, { ver: o.ver, ...(key !== undefined ? { key } : {}) });
+        const waiting = unkeyed.indexOf(row);
+        if (key !== undefined && waiting >= 0) unkeyed.splice(waiting, 1);
+      }
+      if (s.k === "meal.transfer") {
+        const revoked = receipt.ops[0]?.target.row as string;
+        meals.set(revoked, { ver: receipt.ops[0]?.ver as string });
+      }
+      if (s.k === "meal.hand") unkeyed.push(receipt.ops[0]?.target.row as string);
+      continue;
     }
     const first = receipt.ops[0] as Receipt["ops"][number];
     if (s.k === "run")
@@ -712,7 +818,7 @@ async function compared(tx: ReadTx): Promise<Map<string, Compared>> {
  * and `pending_blocks` are written by a confirmed deletion's apply, and no operation confirms one
  * yet.
  */
-const EMPTY = ["deletions", "external_keys", "migrations", "pending_blocks"];
+const EMPTY = ["deletions", "migrations", "pending_blocks"];
 
 const cell = testCell();
 const pg = testPostgres(cell);
@@ -858,6 +964,17 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
     { k: "premise", n: 1, m: 0, clear: false, wide: false },
     { k: "premise", n: 0, m: 1, clear: false, wide: true },
     { k: "premise", n: 1, m: 0, clear: true, wide: false },
+    // Two meals synced by key, two by hand; key 0 transferred to the first hand-written meal (its
+    // row revoked in the same request), a sync then hitting it; key 2, held by no row, added to the
+    // second, a sync then hitting that.
+    { k: "meal.sync", key: 0, energy: 6 },
+    { k: "meal.sync", key: 1, energy: 7 },
+    { k: "meal.hand", energy: 5 },
+    { k: "meal.hand", energy: 4 },
+    { k: "meal.transfer", key: 0, n: 0 },
+    { k: "meal.sync", key: 0, energy: 8 },
+    { k: "meal.key", key: 2, n: 0 },
+    { k: "meal.sync", key: 2, energy: 3 },
   ];
   /** Every step saved, and rows in every compared table but those named in `EMPTY`. */
   const everySaved = ({ reached, want }: Awaited<ReturnType<typeof check>>) => {
@@ -866,6 +983,11 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
     for (const k of kinds) expect({ [k]: reached[k]?.not }).toEqual({ [k]: 0 });
     const empty = [...want].filter(([, t]) => t.rows.length === 0).map(([name]) => name);
     expect(empty.sort()).toEqual([...EMPTY].sort());
+    // Among the key index's entries, one transferred: the row it came from has yielded it.
+    const keys = (want.get("external_keys")?.rows ?? []).map(
+      (r) => JSON.parse(r) as { yielded_row: string | null },
+    );
+    expect(keys.filter((e) => e.yielded_row !== null).length).toBe(1);
     // A corroboration with its explicit ends is among the source table's rows: one item, with a
     // row for each of its sources (its value's and its interval's), every row the same ends.
     type Row = {

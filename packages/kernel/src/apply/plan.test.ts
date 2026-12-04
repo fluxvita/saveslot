@@ -395,11 +395,8 @@ describe("planEvent: what this phase stops on, never skips", () => {
   });
 
   it.each([
-    [
-      "key_from",
-      { key_from: `r_${"5".repeat(26)}` },
-      "not_implemented: ops/0/target: transferring an external key is not in this version",
-    ],
+    // A key transferred: the head plans nothing for it; the op's write.base moves the entry.
+    ["key_from", { key_from: `r_${"5".repeat(26)}` }, "applied"],
     // Creating its row: an op by key hitting one has a ver and a baseline (09 §5.7).
     ["by_external_key", { by_external_key: true, created: true }, "applied"],
   ])("a write.head whose op has %s", (_, extra, expected) => {
@@ -1207,7 +1204,7 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
     });
     const sw = () => switched();
 
-    it("stops on a new derived table: built empty while its sources have rows", () => {
+    it("builds a new derived table empty, for the switch's derived writes to fill (09 §4.5)", () => {
       const v1 = {
         ...withRule,
         tables: withRule.tables.filter((t) => t.kind === "base"),
@@ -1215,9 +1212,14 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
       const v2 = next(withRule);
       const t9 = v2.tables.find((t) => t.id === "t9") as unknown as { physical: object };
       t9.physical = { table: "d_t9_v2" };
-      expect(reason(sw(), inputs(v2, { from: v1 }))).toBe(
-        "not_implemented: a switch adding derived table t9 (built from its sources) is not applied yet",
+      const changes = planEvent(sw(), inputs(v2, { from: v1 })) ?? [];
+      const ddl = changes.find((c) => c.kind === "ddl") as { sql: string };
+      expect(ddl.sql).toContain('CREATE TABLE "d_t9_v2"');
+      expect(changes.filter((c) => c.kind === "catalog_insert").map((c) => c.table_id)).toContain(
+        "t9",
       );
+      // A derived table has no counts row.
+      expect(changes.filter((c) => c.kind === "counts_init")).toEqual([]);
     });
 
     it("keeps a derived table as it was; stops on its rule changed", () => {

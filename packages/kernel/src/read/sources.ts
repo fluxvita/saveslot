@@ -34,7 +34,7 @@
 //   source read); never the search text (04-write-and-read «读取记录里记什么形状»).
 
 import type { ItemId, SlotId, SourceId } from "@fluxvita/saveslot-contract-core";
-import { canonicalize, SOURCE_KINDS } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, isId, SOURCE_KINDS } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry } from "../audit/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import {
@@ -50,8 +50,9 @@ import {
 import type { ReadTx } from "../store/ports.ts";
 import { readableContentOf } from "../store/readable-content.ts";
 import { isCorrection } from "./correction.ts";
+import { taskOf } from "./history.ts";
 import { digest, limitOf, positionOf } from "./page.ts";
-import { encodePosition, type KeySpec } from "./rows.ts";
+import { encodePosition, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
 import { type Actor, invalid, notImplemented, ReadError } from "./types.ts";
@@ -67,9 +68,9 @@ type Mode = "list" | "search" | "get";
 
 /** The parameters each mode takes. */
 const KEYS: Readonly<Record<Mode, ReadonlySet<string>>> = {
-  list: new Set(["mode", "slot", "kind", "from", "to", "limit", "position"]),
-  search: new Set(["mode", "slot", "kind", "from", "to", "q", "limit", "position"]),
-  get: new Set(["mode", "id"]),
+  list: new Set(["mode", "slot", "kind", "from", "to", "limit", "position", "task"]),
+  search: new Set(["mode", "slot", "kind", "from", "to", "q", "limit", "position", "task"]),
+  get: new Set(["mode", "id", "task"]),
 };
 const ALL_KEYS = new Set([...KEYS.list, ...KEYS.search, ...KEYS.get]);
 
@@ -220,7 +221,7 @@ function pendingKnown(
  * The pending deletion of each of these sources pending deletion: the one listing its blocks, the
  * one confirmed first when several do; its ID and when it falls due.
  */
-async function pendingDeletions(
+export async function pendingDeletions(
   tx: ReadTx,
   seqs: readonly number[],
 ): Promise<Map<number, { item: string; expiresAt: string }>> {
@@ -263,7 +264,7 @@ async function corrections(tx: ReadTx, seqs: readonly number[]): Promise<Set<num
 }
 
 /** Whether `visibility` gives the caller every table of `slot`. */
-function seesWhole(visibility: Visibility, slot: string): boolean {
+export function seesWhole(visibility: Visibility, slot: string): boolean {
   if (visibility.kind === "all") return true;
   return visibility.slots.some((x) => x.slot === slot && x.tables === undefined);
 }
@@ -294,6 +295,8 @@ export async function sourcesInTx(
     if (KEYS[mode].has(k)) continue;
     throw invalid(ALL_KEYS.has(k) ? "mode_mismatch" : "malformed", k);
   }
+  // `task` is a common parameter (04-contract-types `CommonParams`), as on the other reads.
+  const task = taskOf(params, input.task);
   const slots = await visibleSlots(tx, input.visibility);
   // Only the slots the caller sees whole: a source belongs to a slot, and its text (an evidence
   // text, an `api_call`'s request) may name any table of it, so in this version a slot seen only
@@ -304,7 +307,7 @@ export async function sourcesInTx(
   const entryOf = (o: { pos: number; slot?: SlotId; source?: SourceId }): ReadEntry => ({
     read: input.read as never,
     actor: input.actor as never,
-    task: input.task,
+    task,
     at: input.now as never,
     pos: o.pos as never,
     operation: "sources",
@@ -341,7 +344,10 @@ export async function sourcesInTx(
   const slot =
     slotName === undefined
       ? undefined
-      : slots.find((s) => s.slot === slotName || fold(s.name) === fold(slotName));
+      : // A string of the shape of a slot ID is one, never a name (04-contract «slot»).
+        isId("slot", slotName)
+        ? slots.find((s) => s.slot === slotName)
+        : slots.find((s) => fold(s.name) === fold(slotName));
   if (slotName !== undefined && slot === undefined) {
     throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   }
@@ -373,7 +379,13 @@ export async function sourcesInTx(
     // The search text stays out of the position: only that it is the same text.
     q: needle === undefined ? null : digest(needle),
   });
-  const position = await positionOf(tx, params, { identity, specs, restoreCount: restore, latest });
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    range: rangeOf(input.visibility),
+    latest,
+  });
   const upTo = position?.seq ?? latest;
   const at = position?.at ?? input.now;
   const after = position?.keys[0] as number | undefined;
@@ -556,7 +568,13 @@ export async function sourcesInTx(
   const lastKey = needle !== undefined && taken.length < limit ? scannedTo : taken.at(-1)?.row.seq;
   const next =
     more && lastKey !== undefined
-      ? encodePosition(identity, { seq: upTo, at, restoreCount: restore, keys: [lastKey] })
+      ? encodePosition(identity, {
+          range: rangeOf(input.visibility),
+          seq: upTo,
+          at,
+          restoreCount: restore,
+          keys: [lastKey],
+        })
       : undefined;
   return {
     result: {

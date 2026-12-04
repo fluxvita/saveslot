@@ -318,9 +318,14 @@ function table(
 }
 
 const compiled: ShapeChecker = (v, at, issues) => {
-  if (!keys(v, at, ["compiler", "rsql", "slot", "name", "sv", "timezone", "tables"], [], issues))
-    return;
-  check(v["compiler"] === 1, at, "compiler", issues);
+  const req = ["compiler", "rsql", "slot", "name", "sv", "timezone", "tables"];
+  if (!keys(v, at, req, ["description"], issues)) return;
+  // §7: compiler 2 exactly when the definition has the slot's description; whether the event may
+  // carry either is its version's (parse.ts, schema.compiled at v = 2).
+  const described = "description" in v;
+  check(v["compiler"] === (described ? 2 : 1), at, "compiler", issues);
+  // A text, as a table's description is; its length and content are the compiler's rules.
+  if (described) check(text(v["description"]), at, "description", issues);
   check(str(v["rsql"]) && RSQL.test(v["rsql"]), at, "rsql", issues);
   check(id("slot", v["slot"]), at, "slot", issues);
   check(text(v["name"]), at, "name", issues);
@@ -341,7 +346,10 @@ const compiled: ShapeChecker = (v, at, issues) => {
 
 // --- §5.5 changes -------------------------------------------------------------------------------
 
-const SLOT_CHANGES = ["create_slot", "rename_slot", "change_timezone"];
+/** Change codes only the slot has. */
+const SLOT_ONLY_CHANGES = ["create_slot", "rename_slot", "change_timezone"];
+/** Slot-level change codes; `change_description` (also a table's or field's) only at `v` = 2 (parse.ts). */
+const SLOT_CHANGES = [...SLOT_ONLY_CHANGES, "change_description"];
 
 function change(v: Json, at: string, issues: Issues): void {
   const req = ["target", "change", "class", "compatible_with_old_writes", "destructive", "auto"];
@@ -363,7 +371,7 @@ function change(v: Json, at: string, issues: Issues): void {
     check(id("table", t["table"]), tat, "table", issues);
     if ("field" in t) check(id("field", t["field"]), tat, "field", issues);
     check(
-      !SLOT_CHANGES.includes(code as string) && code !== "change_rule",
+      !SLOT_ONLY_CHANGES.includes(code as string) && code !== "change_rule",
       at,
       "a table or field change",
       issues,

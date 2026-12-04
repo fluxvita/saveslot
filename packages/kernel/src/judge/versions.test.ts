@@ -3,7 +3,7 @@
 // cell either changes or stays as it was.
 
 import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";
-import { EVENT } from "@fluxvita/saveslot-reference/testing";
+import { EVENT, STATE as STATE_SCHEMA } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
 import { emptyState, judgeOp } from "./judge.ts";
 import type { JudgeInput, TableShape } from "./model.ts";
@@ -439,6 +439,94 @@ describe("givesVersion and cellsOf", () => {
       expect(gives[2]).toBe(false);
     },
   );
+
+  it("state table: take_previous back to a stretch without a value only closes cells, gives no version", () => {
+    // From 11-05 on the entity has f2 and f3 (op 10). A revoke over [11-01, 11-07) (op 20) is
+    // restored by a take_previous on a candidate (op 33); f2 is then written on [11-01, 11-03) (op
+    // 50), and a candidate on f2 from 11-01 (op 70) is taken back to its merge base, op 30 (op 73):
+    // write 51's f2 there goes back to no item (`uncovered`), and the entity has no value on
+    // [11-01, 11-03), which neither a no-value item nor a revoke explains. Its cells there close and
+    // none opens; the cells from 11-05 stay as they were. So no new version: the entity's latest
+    // version stays op 50's (04-contract §2 `ver`).
+    const write = (
+      op: number,
+      seen: number,
+      valid: ReturnType<typeof span>,
+      fields: Record<string, string>,
+      source: string,
+      ack = true,
+    ) => ({
+      kind: "write" as const,
+      op,
+      event: op + 1,
+      seen,
+      valid,
+      fields: Object.fromEntries(
+        Object.entries(fields).map(([f, value]) => [
+          f,
+          { value, sources: [source], explicit: false },
+        ]),
+      ),
+      ...(ack ? { acknowledge: ["overwrite" as const] } : {}),
+    });
+    const previous = { pick: 0, kind: "previous" as const, flag: 0, focus: false };
+    const { steps } = judged(
+      STATE_SCHEMA,
+      [
+        write(10, 0, span("11-05"), { f2: "1", f3: "a" }, "S10"),
+        {
+          kind: "revoke",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: span("11-01", "11-07"),
+          validSources: ["S20"],
+        },
+        write(30, 10, span("11-01", "11-07"), { f2: "2" }, "S30", false),
+        {
+          kind: "resolve",
+          op: 40,
+          event: 41,
+          decision: "take_candidate",
+          candidates: [31],
+          take: 31,
+          unit: "existence",
+        },
+        write(50, 40, span("11-01", "11-03"), { f2: "1" }, "S3"),
+        write(60, 50, span("11-01", "11-03"), { f2: "1" }, "S1", false),
+        write(70, 30, span("11-01"), { f2: "1" }, "S5"),
+      ] as never,
+      [
+        { after: 1116293310, ...previous },
+        { after: 1252235686, ...previous },
+      ] as never,
+    );
+    expect(steps.map((x) => [x.op.op, x.op.kind])).toEqual([
+      [10, "write"],
+      [20, "revoke"],
+      [30, "write"],
+      [33, "resolve"],
+      [50, "write"],
+      [60, "write"],
+      [70, "write"],
+      [73, "resolve"],
+    ]);
+    const last = steps[7];
+    expect(last?.op).toMatchObject({ decision: "take_previous", candidates: [71], unit: "f2" });
+    expect(last?.judgement.record).toMatchObject({
+      items: [{ target: "f2", status: "applied", content: { kind: "uncovered" } }],
+    });
+    // Its cells: those from 11-05 kept, those on [11-01, 11-03) gone, none new.
+    const cells = (st: RowState) => JSON.parse(cellsOf(st)) as Record<string, unknown[]>;
+    const before = cells(steps[6]?.state as RowState);
+    const after = cells(last?.state as RowState);
+    expect(after["f2"]).toEqual([["2026-11-05", null, 'value "1" 11/f2/0']]);
+    expect(after["f3"]).toEqual([["2026-11-05", null, 'value "a" 11/f3/0']]);
+    expect(after["existence"]).toEqual([]);
+    for (const f of ["f2", "f3"]) expect(before[f]).toEqual(expect.arrayContaining(after[f] ?? []));
+    expect(givesVersion(steps[6]?.state, last as (typeof steps)[number])).toBe(false);
+    expect(givesVersion(steps[3]?.state, steps[4] as (typeof steps)[number])).toBe(true);
+  });
 
   it("state table: a revoke reaching past every field item leaves no existence cell where none lies under it", () => {
     // Two stretches with a gap between them, then one revoke over all of it and beyond: the entity

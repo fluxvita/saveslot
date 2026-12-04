@@ -1,5 +1,6 @@
 // The saveslot service layer (docs/zh-CN/spec/02-architecture.md §5).
 
+export { hasSlotIdShape } from "@fluxvita/saveslot-kernel";
 export * from "./auth.ts";
 export * from "./call-records.ts";
 export * from "./caller-source.ts";
@@ -9,6 +10,8 @@ export * from "./config-fingerprint.ts";
 export * from "./contract-error.ts";
 export * from "./control-files.ts";
 export * from "./control-plane.ts";
+export * from "./control-table-formats.ts";
+export * from "./control-tables.ts";
 export * from "./credentials.ts";
 export * from "./cursor.ts";
 export * from "./external-config.ts";
@@ -35,6 +38,7 @@ export * from "./oauth-store.ts";
 export * from "./operations.ts";
 export * from "./rate-limit.ts";
 export * from "./reconcile.ts";
+export * from "./request-id.ts";
 export * from "./request-source.ts";
 export * from "./secret-file.ts";
 export * from "./server-auth.ts";

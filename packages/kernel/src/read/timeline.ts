@@ -17,6 +17,7 @@ import { get, has, isObj, type Obj } from "../request/index.ts";
 import { contentThrough, mapsBetween, slotVersions, versionAt } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { isCorrection } from "./correction.ts";
 import {
@@ -29,7 +30,7 @@ import {
 import { intervalOf } from "./interval.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { declaringOps } from "./premise-entries.ts";
-import { cmpKeys, type KeySpec } from "./rows.ts";
+import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
 import { decode, INSTANT_TEXT, logPosition, physical, restoreCount, selectOf } from "./select.ts";
 import {
   type Actor,
@@ -40,6 +41,9 @@ import {
   type TimelineField,
   type TimelineResult,
 } from "./types.ts";
+
+/** The versions of a version-table row `v` (../store/version-ops.ts). */
+const VER_AT = versionOps("v", "$2");
 
 /** An item's or entry's business time while it is worked out: `[from, to)`, `to` null when open. */
 interface Span {
@@ -179,7 +183,13 @@ export async function timelineInTx(
     { type: "count", dir: "desc" },
     { type: "count", dir: "desc" },
   ];
-  const position = await positionOf(tx, params, { identity, specs, restoreCount: restore, latest });
+  const position = await positionOf(tx, params, {
+    identity,
+    specs,
+    restoreCount: restore,
+    range: rangeOf(input.visibility),
+    latest,
+  });
   const upTo = position?.seq ?? latest;
   const events = (await baseEvents(tx, t.id, target.id)).filter((e) => e.op <= upTo);
   // The premises declared on the row, by op; a restatement or clearing has no base write.
@@ -579,14 +589,15 @@ export async function timelineInTx(
       seq: upTo,
       at: position?.at ?? input.now,
       restoreCount: restore,
+      range: rangeOf(input.visibility),
       limit: limitOf(params),
     },
   );
 
   // The version, as of the first page's operation (the current one on a first page).
   const vr = await tx.query<{ v: unknown }>(
-    `SELECT max(rec_from) AS v FROM ${versions}
-     WHERE row_id = $1 AND rec_from <= $2 AND intent <> 'schema_switch'`,
+    `SELECT max(${VER_AT.op}) AS v FROM ${versions} v
+     WHERE v.row_id = $1 AND ${VER_AT.where}`,
     [target.id, upTo],
   );
   const verOp = vr.rows[0]?.v;

@@ -15,7 +15,9 @@
 // - `JOIN … USING` is written as the equality it stands for, and a merged column as the column it
 //   is, on the side it comes from;
 // - ORDER BY, GROUP BY and DISTINCT ON that name an output column are written by position;
-// - a table is written by the slot's and the table's own names, as the schema has them.
+// - a table is written by the slot's and the table's own names, as the schema has them;
+// - an expression `sql` reads as another form (11 «时间»: `CURRENT_DATE - INTERVAL '1 month'`, a
+//   zoned date-time compared with a date …) is written as that form.
 //
 // A column reference with no binding is never printed: it is a fault of the analysis.
 
@@ -92,6 +94,8 @@ export interface Bindings {
    * that a sum beyond 64 bits is an overflow, a runtime failure of the query (11 «确定性» 6).
    */
   readonly widen: (e: Expr) => boolean;
+  /** Expressions read as another form: the other form is bound and printed in their place. */
+  readonly replaced: ReadonlyMap<Expr, Expr>;
 }
 
 export interface Bound {
@@ -131,6 +135,8 @@ export function bind(q: Query, names: readonly string[], b: Bindings): Bound {
 
   /** An expression with every column written as above, and its subqueries bound. */
   const expr = (e: Expr): Expr => {
+    const other = b.replaced.get(e);
+    if (other !== undefined) return expr(other);
     if (e.k === "col") {
       const c = b.boundCol.get(e);
       if (c === undefined)
@@ -151,7 +157,8 @@ export function bind(q: Query, names: readonly string[], b: Bindings): Bound {
   const deep = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(deep);
     if (!isObj(v)) return v;
-    if (v["k"] === "col" || v["k"] === "sublink") return expr(v as unknown as Expr);
+    if (v["k"] === "col" || v["k"] === "sublink" || b.replaced.has(v as unknown as Expr))
+      return expr(v as unknown as Expr);
     const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)]));
     if ((v["k"] === "agg" || v["k"] === "win") && b.widen(v as unknown as Expr))
       widened.add(out as unknown as Expr);

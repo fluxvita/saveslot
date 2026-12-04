@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
+import { TableFormatError } from "./control-tables.ts";
 import { UserSessionError, writeUserSession } from "./identity.ts";
 import {
   addLocalUser,
@@ -46,6 +47,7 @@ import {
   useScryptForTests,
   verifyLocalPassword,
 } from "./local-passwords.ts";
+import { initOAuthTables } from "./oauth-store.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { ServerTenantError } from "./server-tenant.ts";
 import { newToken, tokenHash } from "./tokens.ts";
@@ -72,6 +74,7 @@ beforeAll(async () => {
   db = await testBackend().open({ kind: "pglite", dir: join(root, "control") }, { create: true });
   cp = await initControlPlane(db);
   accounts = await initLocalAccounts(db);
+  await initOAuthTables(db);
 }, T);
 afterAll(async () => {
   await db?.close();
@@ -133,7 +136,7 @@ const code = async (p: Promise<unknown>) => {
   try {
     await p;
   } catch (e) {
-    if (e instanceof LocalAccountsError) return e.code;
+    if (e instanceof LocalAccountsError || e instanceof TableFormatError) return e.code;
     throw e;
   }
   return "no error";
@@ -765,6 +768,15 @@ describe("a user session written", () => {
     "is recorded by its token's hash, with its expiry and grant, for the user's active tenant",
     async () => {
       const r = await registered(name());
+      // The grant it belongs to, which a session is written for only while it is not voided.
+      await db.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login)
+             VALUES ('g_1', 'session', $1, $2, 'saveslot-cli', 'https://saveslot.example', $3, 'l_1')`,
+          [r.user, r.tenant, LATER],
+        ),
+      );
       const token = await session(r.user, "g_1");
       expect(token).toMatch(/^sls_/);
       expect(await cp.credential(tokenHash(token))).toEqual({

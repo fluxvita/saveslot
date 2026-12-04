@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendImportEvent,
+  confirmDeletion,
   createOpsContext,
   createTenant,
   importIntoStaging,
+  previewDeletion,
   type ReadEntry,
   readBufferOf,
   readTail,
@@ -150,6 +152,67 @@ describe("TenantPool", () => {
       );
       expect(tails.every((x) => x?.seq === tails[0]?.seq)).toBe(true);
       expect((opened.get(databaseOf(e.id)) ?? 0) - before).toBe(1);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a tenant whose store was severed, in use or idle, is opened again at its next use (02-architecture §7 «控制面库断开»)",
+    async () => {
+      const severed: string[] = [];
+      // Every store opened, to be severed as a server severs them all at a break.
+      const stores: { sever?: () => void }[] = [];
+      const cutting: StorageBackend = {
+        open: async (ref, opts) => {
+          const s = await backend.open(ref, opts);
+          let cut = false;
+          const lent = new Proxy(s, {
+            get(target, k) {
+              if (k === "sever") {
+                return () => {
+                  cut = true;
+                  severed.push(ref.kind === "postgres" ? ref.database : "");
+                };
+              }
+              if (k === "usable") return !cut && target.usable !== false;
+              const v = Reflect.get(target, k);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
+          });
+          stores.push(lent);
+          return lent;
+        },
+      };
+      const reopened: string[] = [];
+      const p = pool(60_000, {
+        backend: cutting,
+        onReopen: (tenant, why) => reopened.push(`${tenant} ${why}`),
+      });
+      const idle = await tenantOf(owner());
+      const busy = await tenantOf(owner());
+      await p.use(idle.id, (t) => t.store.read((tx) => tx.query("SELECT 1")));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let inUse!: () => void;
+      const using = new Promise<void>((resolve) => {
+        inUse = resolve;
+      });
+      const busyUse = p.use(busy.id, async () => {
+        inUse();
+        await held;
+      });
+      await using;
+      for (const s of stores) s.sever?.();
+      expect(severed.sort()).toEqual([databaseOf(idle.id), databaseOf(busy.id)].sort());
+      release();
+      await busyUse;
+      const before = opened.get(databaseOf(idle.id)) ?? 0;
+      await p.use(idle.id, (t) => t.store.read((tx) => tx.query("SELECT 1")));
+      expect((opened.get(databaseOf(idle.id)) ?? 0) - before).toBe(1);
+      expect(reopened).toContain(`${idle.id} connection`);
       await p.closeAll();
     },
     T,
@@ -1033,6 +1096,82 @@ describe("TenantPool: at most maxOpen tenants open", () => {
   );
 
   it(
+    "a use that waited for a place is told, with how long, the places held and the limit; one that got none too (02-architecture §9 «服务日志»)",
+    async () => {
+      const [a, b, c, d] = [
+        await tenantOf(owner()),
+        await tenantOf(owner()),
+        await tenantOf(owner()),
+        await tenantOf(owner()),
+      ];
+      const k = counted();
+      const waited: { tenant: string; got: boolean; ms: number; open: number; limit: number }[] =
+        [];
+      const p = capped(k.backend, {
+        openWaitMs: 300,
+        onWaited: (tenant, o) => waited.push({ tenant, ...o }),
+      });
+      // No wait while a place is free: nothing told.
+      const ua = held(p, (a as TenantEntry).id);
+      const ub = held(p, (b as TenantEntry).id);
+      await until(() => ua.started() && ub.started());
+      expect(waited).toEqual([]);
+      // Waits about 100 ms, then gets the place b gives back.
+      const uc = held(p, (c as TenantEntry).id);
+      await until(() => p.stateForTests().line === 1);
+      await sleep(100);
+      ub.release();
+      await until(() => uc.started());
+      expect(waited).toEqual([
+        { tenant: (c as TenantEntry).id, got: true, ms: expect.any(Number), open: 2, limit: 2 },
+      ]);
+      expect(waited[0]?.ms).toBeGreaterThanOrEqual(90);
+      // Waits out its 300 ms: refused, and told so.
+      await expect(p.use((d as TenantEntry).id, async () => {})).rejects.toMatchObject({
+        code: "pool_full",
+      });
+      expect(waited[1]).toEqual({
+        tenant: (d as TenantEntry).id,
+        got: false,
+        ms: expect.any(Number),
+        open: 2,
+        limit: 2,
+      });
+      expect(waited[1]?.ms).toBeGreaterThanOrEqual(290);
+      ua.release();
+      uc.release();
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "an opening that fails is told, with the error its use is refused with",
+    async () => {
+      const a = (await tenantOf(owner())) as TenantEntry;
+      const k = counted();
+      const failed: [string, unknown][] = [];
+      const p = capped(k.backend, { onOpenFailed: (tenant, e) => failed.push([tenant, e]) });
+      k.state.refuse = true;
+      // The error the use is refused with is the one told (here the pool's own for the database
+      // refusing a connection).
+      const refused = await p
+        .use(a.id, async () => {})
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(refused).toMatchObject({ code: "pool_full" });
+      expect(failed).toEqual([[a.id, refused]]);
+      expect(failed[0]?.[1]).toBe(refused);
+      await p.use(a.id, async () => {});
+      expect(failed).toHaveLength(1);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "with every tenant in use, uses wait in line and get places in the order they came",
     async () => {
       // One after another: a process creates one tenant at a time, and under load four at once
@@ -1241,6 +1380,156 @@ describe("TenantPool: at most maxOpen tenants open", () => {
       expect(full).toContain(`${a.id} database`);
       await p.use(b.id, async () => {});
       expect([...k.live]).toEqual([db(b)]);
+      await p.closeAll();
+    },
+    T,
+  );
+});
+
+describe("TenantPool: opening reconciles the deletion registry with the log", () => {
+  it(
+    "an entry left at intent in the control plane, the deletion confirmed in the log: pending",
+    async () => {
+      const u = owner();
+      const e = await tenantOf(u);
+      const p = pool();
+      const ctx = () =>
+        createOpsContext({
+          tenant: e.id,
+          actor: u,
+          trigger: null,
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: NOW,
+          confirmation: null,
+        });
+      await p.use(e.id, async (t) => {
+        await schemaDraft(t.store, ctx(), {
+          document: {
+            slot: "home",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "lunches",
+                kind: "base",
+                description: "one row per lunch",
+                time: { type: "none" },
+                fields: [
+                  { name: "amount", type: "text", required: true, description: "what it cost" },
+                ],
+              },
+            ],
+          },
+        });
+        await write(t.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "lunch was 45" }],
+          ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+        });
+        const source = await t.store.read(
+          async (tx) =>
+            (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+              ?.source_id as string,
+        );
+        const { binding } = await previewDeletion(t.store, { sources: [source] });
+        await confirmDeletion(t.store, t.anchor, ctx(), { binding, handle: "dc_test" });
+      });
+      await p.closeAll();
+      const [entry] = (await cp.anchors.read(e.id)).deletions;
+      if (entry === undefined) throw new Error("the confirmation registered nothing");
+      // As a crash after the tenant's transaction and before the registry's update leaves it.
+      await cp.anchors.putDeletion(e.id, { ...entry, state: "intent" });
+      const again = pool();
+      await again.use(e.id, async () => {});
+      expect((await cp.anchors.read(e.id)).deletions).toEqual([{ ...entry, state: "pending" }]);
+      await again.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "reconciling failing of itself: reported, and the tenant serves; the next opening corrects it",
+    async () => {
+      const e = await tenantOf(owner());
+      // A deletion the log has, the registry lacks: the correction (add) fails here.
+      await cp.anchors.putDeletion(e.id, {
+        deletion: `pi_${"X".repeat(16)}` as never,
+        kind: "privacy",
+        state: "intent",
+        dueAt: NOW as never,
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      });
+      const failing = new Proxy(cp, {
+        get: (target, key) => {
+          if (key !== "anchors") {
+            const v = Reflect.get(target, key, target);
+            return typeof v === "function" ? v.bind(target) : v;
+          }
+          return new Proxy(target.anchors, {
+            get: (a, k) =>
+              k === "removeDeletion"
+                ? async () => {
+                    throw Object.assign(new Error("the anchor store is down"), {
+                      code: "anchor_down",
+                    });
+                  }
+                : (() => {
+                    const v = Reflect.get(a, k, a);
+                    return typeof v === "function" ? v.bind(a) : v;
+                  })(),
+          });
+        },
+      }) as typeof cp;
+      const told: string[] = [];
+      const p = pool(60_000, {
+        control: failing,
+        onRegistryDeferred: (tenant, err) =>
+          told.push(`${tenant} ${(err as { code?: string }).code}`),
+      });
+      // An intent entry with no deletion in the log is removed: here the removal fails.
+      const tail = await p.use(e.id, (t) => t.store.read((tx) => readTail(tx)));
+      expect(tail?.seq).toEqual(expect.any(Number));
+      expect(told).toEqual([`${e.id} anchor_down`]);
+      expect((await cp.anchors.read(e.id)).deletions).toHaveLength(1);
+      await p.closeAll();
+      const again = pool();
+      await again.use(e.id, async () => {});
+      expect((await cp.anchors.read(e.id)).deletions).toEqual([]);
+      await again.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "an entry the log cannot have reached: the tenant does not serve, the deletion and both states named",
+    async () => {
+      const e = await tenantOf(owner());
+      const lost = `pi_${"Y".repeat(16)}` as never;
+      await cp.anchors.putDeletion(e.id, {
+        deletion: lost,
+        kind: "privacy",
+        state: "pending",
+        dueAt: NOW as never,
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      });
+      const p = pool();
+      const err = await p
+        .use(e.id, async () => {})
+        .then(
+          () => undefined,
+          (x: unknown) => x as { code?: string; message?: string },
+        );
+      expect(err?.code).toBe("log_behind_deletion_registry");
+      expect(err?.message).toContain(`${lost} (registry pending, log none)`);
+      // Nothing corrected: the entry is as it was.
+      expect((await cp.anchors.read(e.id)).deletions.map((d) => d.state)).toEqual(["pending"]);
       await p.closeAll();
     },
     T,

@@ -1,0 +1,143 @@
+// The deletion registry reconciled with the log when a tenant opens (docs/zh-CN/spec/
+// 03-data-model/03-deletion.md «删除登记：恢复备份不让删除复活», the second table; 02-architecture
+// §4 `openTenant` step 4): the log is the truth, the registry is corrected by `reconcileDeletions`'
+// rules; a combination normal running cannot reach leaves the registry as it is and stops the
+// tenant, naming each such deletion with the registry's state and the log's.
+//
+// Done in a write transaction of the tenant: a confirmation writes its `intent` entry holding the
+// tenant's write lock, before its transaction commits, so under the lock an `intent` entry with no
+// deletion in the log is one whose transaction never committed, not one another process is about
+// to commit (03-deletion: the registry is written first, then the tenant's transaction).
+
+import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
+import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
+import type { ReadTx, TenantStore } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
+import {
+  type LogDeletion,
+  type LogDeletionState,
+  type ReconcileAction,
+  type RegistryState,
+  reconcileDeletions,
+  reconcileStep,
+} from "./reconcile-deletions.ts";
+
+/** One deletion whose registry entry and log normal running cannot have left as they are. */
+export interface RegistryMismatch {
+  readonly deletion: DeletionId;
+  readonly registry: RegistryState;
+  readonly log: LogDeletionState;
+}
+
+export type RegistryReconciled =
+  /** The registry agrees with the log, after the corrections made (none when it already did). */
+  | { readonly kind: "agrees"; readonly corrected: readonly ReconcileAction[] }
+  /**
+   * The registry has what the log cannot have reached: the tenant's storage went back without the
+   * restore flow. Nothing corrected; the tenant does not serve.
+   */
+  | { readonly kind: "log_behind_registry"; readonly mismatches: readonly RegistryMismatch[] };
+
+/** A deletion as the log has it: the `deletions` table `apply` keeps from the log's events. */
+export interface LoggedDeletion {
+  readonly id: string;
+  readonly kind: string;
+  readonly state: Exclude<LogDeletionState, "none">;
+  readonly dueAt: string;
+  readonly confirmedSeq: Seq;
+}
+
+export async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
+  const r = await tx.query<{
+    id: string;
+    kind: string;
+    state: string;
+    due_at: string;
+    confirmed_seq: unknown;
+  }>("SELECT id, kind, state, due_at, confirmed_seq FROM deletions ORDER BY id");
+  return r.rows.map((x) => ({
+    id: x.id,
+    kind: x.kind,
+    state: x.state as LoggedDeletion["state"],
+    dueAt: x.due_at,
+    confirmedSeq: Number(x.confirmed_seq) as Seq,
+  }));
+}
+
+/**
+ * A registry entry made from the log, for a deletion the registry lacks (here, and at an import's
+ * step ⑥): its sources and positions from its `deletion.confirmed` event (09 §5.9 `target`,
+ * `positions`: metadata, never removed).
+ */
+export async function entryFromLog(
+  tx: ReadTx,
+  d: LoggedDeletion,
+  state: DeletionEntry["state"],
+): Promise<DeletionEntry> {
+  const r = await tx.query<{ path: string; body: string | null }>(
+    `SELECT path, body FROM ${rawContentOf("$1")} c WHERE path IN ('target', 'positions')`,
+    [[d.confirmedSeq]] as never,
+  );
+  const block = (p: string) => {
+    const b = r.rows.find((x) => x.path === p)?.body;
+    return b === undefined || b === null ? undefined : (JSON.parse(b) as JsonValue);
+  };
+  const target = block("target") as { sources?: Seq[] } | undefined;
+  const positions = (block("positions") ?? []) as { seq: Seq; path: string }[];
+  return {
+    deletion: d.id as DeletionId,
+    kind: d.kind as DeletionEntry["kind"],
+    state,
+    dueAt: d.dueAt as DeletionEntry["dueAt"],
+    confirmedSeq: d.confirmedSeq,
+    sources: [...(target?.sources ?? [])],
+    positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
+  };
+}
+
+/**
+ * Reconciles the tenant's deletion registry with its log, in a write transaction of the tenant
+ * (`openTenant` step 4): every correction `reconcileDeletions` gives is made; with any combination
+ * normal running cannot reach, none is, and the mismatches are returned.
+ */
+export async function reconcileDeletionRegistry(o: {
+  readonly store: TenantStore;
+  readonly anchor: AnchorStore;
+  readonly tenant: TenantId;
+}): Promise<RegistryReconciled> {
+  return o.store.write(async (tx) => {
+    const logged = await loggedDeletions(tx);
+    const entries = (await o.anchor.read(o.tenant)).deletions;
+    const log: LogDeletion[] = logged.map((d) => ({
+      deletion: d.id as DeletionId,
+      state: d.state,
+    }));
+    const plan = reconcileDeletions(entries, log);
+    if (plan.needsRestore) {
+      const entryOf = new Map(entries.map((e) => [e.deletion as string, e.state]));
+      const logOf = new Map(logged.map((d) => [d.id, d.state]));
+      const ids = [...new Set([...entryOf.keys(), ...logOf.keys()])].sort();
+      const mismatches = ids.flatMap((id): RegistryMismatch[] => {
+        const registry = entryOf.get(id) ?? "absent";
+        const state = logOf.get(id) ?? "none";
+        return reconcileStep(registry, state).kind === "impossible"
+          ? [{ deletion: id as DeletionId, registry, log: state }]
+          : [];
+      });
+      return { kind: "log_behind_registry", mismatches };
+    }
+    for (const a of plan.actions) {
+      const step = a.step;
+      if (step.kind === "remove") {
+        await o.anchor.removeDeletion(o.tenant, a.deletion);
+      } else if (step.kind === "set_state") {
+        const entry = entries.find((e) => e.deletion === a.deletion) as DeletionEntry;
+        await o.anchor.putDeletion(o.tenant, { ...entry, state: step.to });
+      } else if (step.kind === "add") {
+        const d = logged.find((x) => x.id === a.deletion) as LoggedDeletion;
+        await o.anchor.putDeletion(o.tenant, await entryFromLog(tx, d, step.state));
+      }
+    }
+    return { kind: "agrees", corrected: plan.actions };
+  });
+}

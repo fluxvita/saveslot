@@ -1,0 +1,31 @@
+{
+  "name": "@fluxvita/saveslot-connector-core",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Keeps what connectors report, per account, and syncs the parts a slot subscribes to into that slot (a caller of the service over HTTP).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
+    "@fluxvita/saveslot-connector-ts": "workspace:*",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

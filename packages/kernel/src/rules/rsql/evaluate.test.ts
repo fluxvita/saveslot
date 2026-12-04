@@ -57,10 +57,66 @@ describe("the rewritten query", () => {
   it("a partition: the key compared with a typed parameter, NULL included", () => {
     const e = evaluated(WEEKLY, WEEKLY_FIELDS, "bucketed");
     const p = e.partition(["2026-11-02"]);
-    expect(p.sql).toBe(`${e.all.sql} WHERE "r"."f1" IS NOT DISTINCT FROM CAST($1 AS date)`);
+    // A week of the time field: its rows also read through a range on that field (bucketOf).
+    const bounded = (cond: string) =>
+      e.all.sql.replace(
+        ' FROM "t_t1_v1" WHERE NOT revoked)',
+        ` FROM "t_t1_v1" WHERE NOT revoked AND ${cond})`,
+      );
+    expect(p.sql).toBe(
+      `${bounded(`"f_f1" >= CAST($1 AS date) AND "f_f1" < (CAST($1 AS date) + interval '7 days')::date`)} WHERE "r"."f1" IS NOT DISTINCT FROM CAST($1 AS date)`,
+    );
     expect(p.params).toEqual(["2026-11-02"]);
-    expect(e.partition([null]).params).toEqual([null]);
+    const none = e.partition([null]);
+    expect(none.sql).toBe(
+      `${bounded('"f_f1" IS NULL')} WHERE "r"."f1" IS NOT DISTINCT FROM CAST($1 AS date)`,
+    );
+    expect(none.params).toEqual([null]);
     expect(() => e.partition([])).toThrow("key of another length");
+  });
+
+  it("a partition keeps every string constant of the rule as written", () => {
+    const e = evaluated(
+      "SELECT date_trunc('week', date::timestamp)::date AS w, count(*) AS n FROM runs WHERE feeling IS DISTINCT FROM '@@KEY0@@' GROUP BY 1",
+      ["w", "n"],
+      "bucketed",
+    );
+    const p = e.partition(["2026-11-02"]);
+    expect(p.sql).toContain("'@@KEY0@@'");
+    expect(p.sql.split("CAST($1 AS date)").length - 1).toBe(3);
+    expect(p.params).toEqual(["2026-11-02"]);
+  });
+
+  it("only a bucket of the date time field reads through it: the field itself, or date_trunc of it by a unit", () => {
+    const range = (sql: string, fields: readonly string[], td: "none" | "bucketed") => {
+      const p = evaluated(sql, fields, td).partition(["2026-11-02"]).sql;
+      return /"f_f1" < \(CAST\(\$1 AS date\) \+ interval '([^']+)'\)::date/.exec(p)?.[1];
+    };
+    const bucket = (key: string) =>
+      range(`SELECT ${key} AS k, count(*) AS n FROM runs GROUP BY 1`, ["k", "n"], "bucketed");
+    expect(bucket("date")).toBe("1 day");
+    expect(bucket("date_trunc('day', date::timestamp)::date")).toBe("1 day");
+    expect(bucket("date_trunc('week', date::timestamp)::date")).toBe("7 days");
+    expect(bucket("date_trunc('month', date::timestamp)::date")).toBe("1 month");
+    expect(bucket("date_trunc('quarter', date::timestamp)::date")).toBe("3 months");
+    expect(bucket("date_trunc('year', date::timestamp)::date")).toBe("1 year");
+    // Not a bucket of the time field: read as before, with no range.
+    const plain = (key: string) =>
+      range(`SELECT ${key} AS k, count(*) AS n FROM runs GROUP BY 1`, ["k", "n"], "none");
+    expect(plain("route")).toBeUndefined();
+    expect(plain("laps")).toBeUndefined();
+    expect(plain("date + 1")).toBeUndefined();
+    // A second key beside a bucket: the bucket is still bounded, the other key is not.
+    const two = evaluated(
+      "SELECT date_trunc('month', date::timestamp)::date AS m, route AS r, count(*) AS n FROM runs GROUP BY 1, 2",
+      ["m", "r", "n"],
+      "bucketed",
+    ).partition(["2026-11-01", "park"]);
+    expect(two.sql).toContain(
+      `"f_f1" >= CAST($1 AS date) AND "f_f1" < (CAST($1 AS date) + interval '1 month')::date`,
+    );
+    expect(two.sql).not.toContain('"f_f5" >=');
+    expect(two.params).toEqual(["2026-11-01", "park"]);
   });
 
   it("key parameters are cast by the key field's type", () => {

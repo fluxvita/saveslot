@@ -151,7 +151,10 @@ describe("reads as text: what the samples do not show", () => {
       "Showing the first 2 rows; there are more. Add conditions or aggregate (max_rows is at most 1,000).",
     );
     const cut = { ...base, truncated: { shown: 2 } };
-    expect(text("saveslot_sql", cut)).toContain("Showing the first 2 rows; there are more.");
+    // Cut at the budget: said why.
+    expect(text("saveslot_sql", cut)).toContain(
+      "Showing the first 2 rows (cut at the result limit of 36000 bytes); there are more. Add conditions or aggregate (max_rows is at most 1,000); for the latest first, ORDER BY the date DESC with a condition on it.",
+    );
     // With one, the total.
     const counted = text("saveslot_sql", { ...more, total: 5 });
     expect(counted.split("\n")[1]).toBe("ledger schema v1 · 2 of 5 rows");
@@ -349,5 +352,47 @@ describe("reads as text: what the samples do not show", () => {
     expect(line).not.toContain("untrusted-data-N></untrusted-data-N");
   });
 
+  it("a schema_change item whose migration failed: the first value that does not convert, by name, never the value", () => {
+    const item = sample("pending-schema-change-open");
+    const row = `r_${"7".repeat(26)}`;
+    const failed = text("saveslot_pending", {
+      ...item,
+      migration: {
+        target_sv: 2,
+        state: "failed",
+        item: item["id"],
+        failure: { table: "runs", field: "distance", row, reason: "out_of_range" },
+      },
+    });
+    expect(failed).toContain(
+      `  The migration to schema v2 failed; the slot stays as it is. runs.distance in row ${row} does not convert: out of the new field's range (the first such value as of now).`,
+    );
+    expect(
+      text("saveslot_pending", { ...item, migration: { target_sv: 2, state: "failed" } }),
+    ).toContain("  The migration to schema v2 failed; the slot stays as it is.");
+    expect(text("saveslot_pending", item)).not.toContain("migration to schema");
+  });
+
   void ACTOR;
+});
+
+describe("catalog, level schema: how to change the schema, for a credential that can (#375)", () => {
+  const result = {
+    level: "schema",
+    slot: "ledger",
+    sv: 3,
+    document: { slot: "ledger", base_version: 3, tables: [] },
+  } as unknown as R;
+  const SENTENCE = "To change the schema, edit this document and submit it without the tags.";
+  it("with saveslot.schema: the lead says it", () => {
+    expect(
+      fixed(renderStrict("saveslot_catalog", result, NOW, { scoped: false, schema: true })),
+    ).toContain(SENTENCE);
+  });
+  it("without it, or with no credential given: not said", () => {
+    expect(
+      fixed(renderStrict("saveslot_catalog", result, NOW, { scoped: false, schema: false })),
+    ).not.toContain(SENTENCE);
+    expect(fixed(renderStrict("saveslot_catalog", result, NOW))).not.toContain(SENTENCE);
+  });
 });

@@ -43,7 +43,7 @@ import {
 } from "./history.ts";
 import { intervalOf } from "./interval.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import type { KeySpec } from "./rows.ts";
+import { type KeySpec, rangeOf } from "./rows.ts";
 import { decode, INSTANT_TEXT, logPosition, physical, restoreCount, selectOf } from "./select.ts";
 import {
   type Actor,
@@ -228,6 +228,7 @@ export async function changesInTx(
     identity,
     specs,
     restoreCount: restore,
+    range: rangeOf(input.visibility),
     latest,
     since: true,
   });
@@ -490,6 +491,7 @@ export async function changesInTx(
     logAt: position?.logAt ?? latest,
     at: position?.at ?? input.now,
     restoreCount: restore,
+    range: rangeOf(input.visibility),
     limit: limitOf(params),
     since,
   });

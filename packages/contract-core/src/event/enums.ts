@@ -17,6 +17,7 @@ export const EVENT_TYPES = [
   "tenant.imported",
   "principal.registered",
   "principal.renamed",
+  "principal.scope_changed",
   "principal.revoked",
   "slot.policy_set",
   "slot.removed",

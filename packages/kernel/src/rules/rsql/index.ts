@@ -31,7 +31,7 @@ export {
   type RuleQuery,
   rowChecksum,
 } from "./evaluate.ts";
-export type { TimeOperand } from "./ir.ts";
+export type { CallDate, NowStep, TimeOperand } from "./ir.ts";
 export { isRsqlLoaded, loadRsql } from "./load.ts";
 export {
   checkSql,
@@ -51,9 +51,10 @@ export {
   rewriteSql,
   type SqlCall,
   SqlNotImplemented,
+  type SqlRewrittenWarning,
   SqlRuntime,
   type Statement,
   type TableRead,
   type TimeRead,
 } from "./sql-rewrite.ts";
-export { RSQL_VERSION } from "./whitelist.ts";
+export { COMPILED_RSQL_VERSION, RSQL_VERSION } from "./whitelist.ts";

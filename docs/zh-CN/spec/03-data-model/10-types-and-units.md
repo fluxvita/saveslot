@@ -20,7 +20,7 @@
 | `zoned_datetime` | 时刻 + IANA 时区 | 毫秒精度；时刻在 UTC 下落在 0001-01-01 至 9999-12-31，且换成所记时区（没写时区名的记 slot 的）的墙上时间也落在这个范围内，以便总能写成四位年份；要存下的值还须按 §1.3 的写法写成文本再读回得到同一个瞬间，否则同样算越界（只挡回拨不足一分钟处的几秒）；查询条件里的值不受这两条限制；偏移与时区名都写了而对不上的拒绝（对上的含义见 [`04-contract-types.md`](../04-contract-types.md) §1.3 `ZonedDateTime`） |
 | `ref` | 指向同一 slot 一张表（可以是它自己所在的表）的一行或一个实体 | 见「写入请求 · 引用字段」 |
 
-- **名字**：slot 名、表名、字段名匹配 `[A-Za-z][A-Za-z0-9_]{0,62}`，在受限 SQL 里直接当标识符写。不得以 `_` 开头；字段名不得是 `valid`、`valid_from`、`valid_to`（写入与查询参数里的保留键）、`row_id`、`entity_id`（`valid_from`、`valid_to` 与这两个同时是受限 SQL 里的系统列，见 [「受限 SQL」](11-restricted-sql.md)「名字」）。违反时编译报 `validation_failed`（`reserved_name`）。
+- **名字**：slot 名、表名、字段名匹配 `[A-Za-z][A-Za-z0-9_]{0,62}`，在受限 SQL 里直接当标识符写。不得以 `_` 开头；字段名不得是 `valid`、`valid_from`、`valid_to`（写入与查询参数里的保留键）、`row_id`、`entity_id`（`valid_from`、`valid_to` 与这两个同时是受限 SQL 里的系统列，见 [「受限 SQL」](11-restricted-sql.md)「名字」）；slot 名不得是 `slot_id` 的形状（`sl_` 加 16 位 Crockford base32 字符，不分 ASCII 大小写），这样收名字或 `slot_id` 的参数能按形状分开两者。违反时编译报 `validation_failed`（`reserved_name`）。
 - **名字不分 ASCII 大小写唯一**：slot 名在租户内、表名在 slot 内、字段名在表内，按 ASCII 大小写折叠之后两两不同（`Runs` 与 `runs` 不能并存），违反时编译报 `validation_failed`（`duplicate_name`）。受限 SQL 里不加引号的标识符按不分大小写解析，名字只差大小写就会指向同一个对象，所以唯一性也按不分大小写算。名字本身照写入时的大小写保存与显示。
 - **说明**（`description`）至多 500 个字符，内容不限。
 - **别名**（`aliases`，表与字段上可选）：至多 8 个，每个至多 64 个字符（与枚举取值的长度上限相同）。内容规则与"不参与名字解析"见「schema 文档格式」。

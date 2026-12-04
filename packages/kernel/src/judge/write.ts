@@ -557,7 +557,10 @@ function baselines(state: RowState, w: WriteInput, curAt: Limit): Map<FieldId, S
         field: f,
       });
     }
-    out.set(f, syncBaseline(state, f, { op: w.op, index: w.index }, curAt, keyFields));
+    out.set(
+      f,
+      syncBaseline(state, f, { op: w.op, index: w.index }, curAt, keyFields, w.sync?.inherited),
+    );
   }
   return out;
 }

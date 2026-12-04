@@ -99,6 +99,61 @@ describe.each([
   });
 });
 
+describe("a corroboration's changed part on a group in conflict (a property counterexample)", () => {
+  // State table, seed -1743775818 of the deletion replay property, made smaller. V (#11) has
+  // f2 = 9 from 10-01 on. #31 changes f2 to 1 from 11-03 on and #41 f3 to 1 on [11-01, 11-03), both
+  // after V. #51, seen V, writes f2 = 9 with evidence and f3 = m from 11-01 to the next change. f2
+  // is the same as in V over its seen interval [11-01, ∞): a corroboration where the current value
+  // is still 9, and the part #31 changed, [11-03, ∞), is judged as a write (05-time «用同样的值写»).
+  // The group conflicts with #41, so every part of #51 judged on it is a candidate over its seen
+  // interval (09-references «冲突判据» ⑤, «所见区间»), the changed part of f2 included. Merged, f2's
+  // interval would be resolved on the current state, [11-01, 11-03), and have no changed part.
+  const next = (
+    op: number,
+    seen: number,
+    from: string,
+    fields: WriteOp["fields"],
+    ack?: true,
+  ): WriteOp => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    valid: { from: { mode: "given", value: d(from) }, to: { mode: "next_change" } },
+    fields,
+    ...(ack ? { acknowledge: ["overwrite"] as const } : {}),
+  });
+  const ops: Op[] = [
+    w(10, 0, { f2: "9" }),
+    next(30, 10, "11-03", { f2: { value: "1", sources: ["S30"] } }, true),
+    w(40, 30, { f3: "1" }, { from: "11-01", to: "11-03", ack: true }),
+    next(50, 10, "11-01", {
+      f2: { value: "9", sources: ["S50"], explicit: true },
+      f3: { value: "m", sources: ["M50"] },
+    }),
+  ];
+  const itemsOf = (schema: TableSchema) =>
+    evaluate(schema, ops)
+      .items.filter((x) => x.event === 51)
+      .map((x) => `${x.target}#${x.k} ${x.status} ${JSON.stringify(x.valid)}`)
+      .sort();
+
+  it("with the group, the changed part of f2 is a candidate over [11-03, ∞)", () => {
+    expect(itemsOf(GROUP)).toEqual([
+      'f2#0 corroborated [{"from":"2026-11-01","to":"2026-11-03"}]',
+      'f2#1 candidate [{"from":"2026-11-03","to":null}]',
+      'f3#0 candidate [{"from":"2026-11-01","to":null}]',
+    ]);
+  });
+
+  it("without the group f2 merges, its interval resolved on the current state: a corroboration alone", () => {
+    expect(itemsOf({ kind: "state", required: ["f2"] })).toEqual([
+      'f2#0 corroborated [{"from":"2026-11-01","to":"2026-11-03"}]',
+      'f3#0 candidate [{"from":"2026-11-01","to":null}]',
+    ]);
+  });
+});
+
 describe("group judgements needing more than one field", () => {
   it.each(Object.entries(GROUP_LOGS))("%s", (_, { schema, ops, event, want }) => {
     expect(statusOf(ops, schema, event)).toEqual(want);

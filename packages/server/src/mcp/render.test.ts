@@ -327,9 +327,29 @@ describe("what 05 §6 asks for", () => {
   const B = "<untrusted-data-[0-9a-f]{32}>";
   const E = "</untrusted-data-[0-9a-f]{32}>";
 
-  it("catalog list: each slot with its schema version; each table with its kind", () => {
+  it("catalog list: each slot with its schema version and its description; each table with its kind", () => {
     const x = text("catalog_list");
-    expect(x).toMatch(new RegExp(`ledger · schema v1 · ${B}Asia/Shanghai${E}`));
+    // The slot's description after the time zone, inside the boundary.
+    expect(x).toMatch(
+      new RegExp(
+        `ledger · schema v1 · ${B}Asia/Shanghai${E} · ${B}household spending and budgets; not investments${E}`,
+      ),
+    );
+    // A slot without one: nothing after the time zone.
+    const bare = renderResult("saveslot_catalog", {
+      level: "list",
+      total: 1,
+      slots: [
+        {
+          slot: "ledger",
+          slot_id: "sl_MPG1CD4R15VDJKYT",
+          sv: 1,
+          timezone: "Asia/Shanghai",
+          tables: [{ table: "expenses", kind: "base", description: "one row per expense" }],
+        },
+      ],
+    } as never);
+    expect(bare).toMatch(new RegExp(`^ledger · schema v1 · ${B}Asia/Shanghai${E}$`, "m"));
     expect(x).toMatch(new RegExp(`expenses \\(base\\) ${B}one row per expense${E}`));
   });
 
@@ -1218,6 +1238,48 @@ describe("refusals and marks the samples do not show", () => {
     } as R);
     expect(text).toContain(
       "it now holds up to 2026-11-10T09:30:00Z, and that what is recorded from then on",
+    );
+  });
+});
+
+describe("an expression of a query read as another form (05 §4.3)", () => {
+  it("is a line each, with its line, the caller's expression and what it was read as", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [
+        {
+          code: "sql_rewritten",
+          from: "CURRENT_DATE",
+          to: "saveslot_today() in Asia/Shanghai",
+          line: 1,
+        },
+        {
+          code: "sql_rewritten",
+          from: "spent_on - INTERVAL '1 month'",
+          to: "(spent_on::timestamp - interval '1 month')::date",
+          line: 3,
+        },
+      ],
+    } as R);
+    // Both the caller's text and what it was read as are inside the boundary.
+    expect(text).toContain("line 1: <untrusted-data-");
+    const bare = text.replace(/<\/?untrusted-data-[0-9a-f]+>/g, "");
+    expect(bare).toContain("line 1: CURRENT_DATE");
+    expect(bare).toContain("was read as saveslot_today() in Asia/Shanghai");
+    expect(bare).toContain("line 3: spent_on - INTERVAL '1 month'");
+    expect(bare).toContain("was read as (spent_on::timestamp - interval '1 month')::date");
+    expect(bare).not.toContain("2 times");
+  });
+
+  it("without both, says the code's sentence", () => {
+    const q = sample("query");
+    const text = renderResult(q.tool, {
+      ...q.result,
+      warnings: [{ code: "sql_rewritten", from: "now()" }],
+    } as R);
+    expect(text).toContain(
+      "Note (sql_rewritten): an expression of the query was read in another form",
     );
   });
 });

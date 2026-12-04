@@ -6,11 +6,12 @@
 //   again now (the confirmation does not judge high impact ①): the two list the same entries;
 // - the confirmation's write covers exactly the item's spans (state tables);
 // - the item's impact names exactly the later writes whose result a reader sees changes once it
-//   is confirmed, each with the fields whose result changes (a revoke as "*"), worked out here
-//   from the cells before and after: piece by piece and field by field, the value, or on a state
-//   table that the stretch has none (a revoke and a gap alike), or on an event or timeless table
-//   that the row is revoked; a write giving a result that changes is named, in the undo's record
-//   or not, and one whose contribution goes while the result stays the same is not.
+//   is confirmed (later than the operation undone, or, when that operation is a proposal confirmed
+//   since, than its confirmation), each with the fields whose result changes (a revoke as "*"),
+//   worked out here from the cells before and after: piece by piece and field by field, the value,
+//   or on a state table that the stretch has none (a revoke and a gap alike), or on an event or
+//   timeless table that the row is revoked; a write giving a result that changes is named, in the
+//   undo's record or not, and one whose contribution goes while the result stays the same is not.
 // An item that has nothing left to do is closed (`nothing_to_revert`): it can then be neither
 // confirmed nor rejected. Each table's histories start from fixed ones that widen, narrow or empty
 // an item, or hide another field's write as a stretch loses its value (every run reaches those),
@@ -392,6 +393,43 @@ const WIDENED: readonly Step[] = [
   },
   { confirm: 4 },
 ];
+/**
+ * An undo of a proposal confirmed after later writes (a revoke among them): the writes between the
+ * proposal and its confirmation are not later than the operation undone, which took effect at the
+ * confirmation. Its impact names none of them. (A random history of seed 174953, the `loose` table,
+ * history 57, without a request refused there.)
+ */
+const UNDONE_CONFIRMED: readonly Step[] = [
+  {
+    actor: USER,
+    op: { intent: "insert", valid_from: "2026-11-01", valid_to: "open", set: { b: "b0" } },
+  },
+  {
+    actor: USER,
+    op: {
+      intent: "update",
+      ver: "$0",
+      valid_from: "2026-11-05",
+      valid_to: "open",
+      set: { b: "b1" },
+    },
+  },
+  { actor: OTHER, op: { revert: { undo: "$1", include_later: true }, ver: "$1" } },
+  {
+    actor: OTHER,
+    op: {
+      intent: "correct",
+      ver: "$1",
+      valid_from: "2026-11-15",
+      valid_to: "2026-11-20",
+      set: { c: "c4" },
+    },
+  },
+  { actor: USER, op: { intent: "revoke", ver: "$3" } },
+  { confirm: 2 },
+  { actor: OTHER, op: { intent: "correct", revert: { undo: "$2" }, ver: "$4" } },
+  { confirm: 6 },
+];
 /** An undo narrowed: another principal corrects part of what it would take back. */
 const NARROWED: readonly Step[] = [
   {
@@ -651,7 +689,7 @@ describe.each(Object.keys(TABLES) as TableName[])(
               ]
             : table === "rows"
               ? [LATER]
-              : [NARROWED];
+              : [NARROWED, UNDONE_CONFIRMED];
         for (let h = 0; h < fixed.length + RUNS; h++) {
           // A fresh store for each fixed history (their requests repeat across them) and every 20.
           if (h < fixed.length || (h - fixed.length) % 20 === 0) await fresh();
@@ -849,11 +887,17 @@ describe.each(Object.keys(TABLES) as TableName[])(
             // names, each with the fields whose result changes (04-write-and-read «撤回某次写入
             // （undo）»): worked out here from the cells before and after the confirmation.
             const afterCells = await cellsOf(table, id as string);
+            // Later than the operation undone; when that operation is a proposal confirmed since,
+            // than its confirmation, the write that took effect on this row (09 §5.7, `undo` of an
+            // operation that is itself a revert; 05-time «高影响写入» ④: the hidden write's
+            // operation is "操作号在被撤回的操作与本次回掉之间"). Only proposed, the proposal.
+            const undoneAt =
+              [...confirmed].find(([, proposal]) => proposal === at.undone)?.[0] ?? at.undone;
             const want = changedWrites(
               state,
               beforeCells,
               afterCells,
-              at.undone,
+              undoneAt,
               // The confirmation of the undo being undone is part of that operation, not a later
               // write; any other confirmation is a write of its own.
               (op) => (confirmed.get(op) === at.undone ? at.undone : op),

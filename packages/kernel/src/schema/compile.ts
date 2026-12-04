@@ -117,7 +117,7 @@ export function compileTable(t: DocTable, doc: DocSlot, ids: Ids, sv = 1): Compi
 }
 
 /** A derived table's rule compiled, or why not. */
-function compileRule(
+export function compileRule(
   t: DocDerivedTable,
   doc: DocSlot,
   bases: readonly CompiledBaseTable[],
@@ -147,7 +147,7 @@ function compileRule(
 }
 
 /** The first error over all rules by kind: not_in_this_version, not_implemented, then every detail. */
-function ruleError(results: readonly DerivedRuleResult[]): CompileError | undefined {
+export function ruleError(results: readonly DerivedRuleResult[]): CompileError | undefined {
   const errors = results.flatMap((r) => (r.ok ? [] : [r.error]));
   const notInVersion = errors.find((e) => e.code === "not_in_this_version");
   if (notInVersion !== undefined) return { code: "not_in_this_version", param: notInVersion.param };
@@ -246,13 +246,16 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   );
 
   const compiled = {
-    compiler: 1,
+    // 2 for a definition with the slot's description (09 §7), so one without keeps its bytes.
+    compiler: doc.description !== undefined ? 2 : 1,
     rsql: CURRENT_RSQL_VERSION,
     slot: slotId,
     name: doc.slot,
     sv: 1,
     // Kept as written (provisional; see isTimeZone).
     timezone: doc.timezone,
+    // Goes with `create_slot`, not a change of its own (07 «schema 文档格式»).
+    ...(doc.description !== undefined ? { description: doc.description } : {}),
     tables: doc.tables.map((t) =>
       t.kind === "base" ? compiledBases.get(t) : compiledDerived.get(t),
     ),

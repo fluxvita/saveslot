@@ -23,10 +23,13 @@
 //   submitted). Then the confirmation starts the migration: `schema.migration_started` in place of
 //   the switch, whose build and switch follow in a write transaction of their own
 //   (./migration-build.ts); the receipt gives how it ended, a repeat too. Tables never written get
-//   their new physical tables empty in the switch, with no migration. Nothing is logged when refused.
+//   their new physical tables empty in the switch, with no migration. A derived table the switch
+//   fills whose rule fails on the data as it is now is refused (`draft_outdated`,
+//   `rule_eval_failed`). Nothing is logged when refused.
 //   Events: `item.resolved` (head; `confirmation` the hash of the draft's `compiled` block) → the
 //   request's `api_call` when it has a note → `schema.confirmed` (`by: resolve`) →
-//   `schema.switched` (nothing rebuilt) → an
+//   `schema.switched` (nothing rebuilt) → the `write.derived` filling the derived tables new in
+//   the version (§4.5, ./schema-common.ts `switchFill`) → an
 //   `item.superseded` (`schema_switched`) for each open item on a table the new version drops →
 //   at most one `premise.changed` for the declarations on fields the new version drops (§5.10).
 // - `reject`: `item.resolved` → the `api_call` with a note → `schema.rejected`. Its number is not
@@ -78,7 +81,7 @@ import {
 import { randomCrockford } from "./ids.ts";
 import { brokenBy } from "./schema-change.ts";
 import { draftPath, tightenedWithout } from "./schema-checks.ts";
-import { tablesToBuild, writtenTables } from "./schema-common.ts";
+import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
 
 /** The draft a `schema_change` item waits on, as the log has it. */
 interface Draft {
@@ -575,6 +578,8 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     } as never,
   };
   const after: NewEvent[] = [];
+  // The partitions the switch's fill computed, taken by apply in place of evaluating them again.
+  let recomputed: Awaited<ReturnType<typeof switchFill>>["recomputed"] | undefined;
   if (confirm && migration !== undefined) {
     after.push(
       {
@@ -597,6 +602,20 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     );
   } else if (confirm) {
     const switchedSeq = op + 1 + sources.length + 1;
+    // The derived tables the switch fills, on the data as it is now: it went on changing while the
+    // draft waited, so a rule may fail on it where it did not when submitted (04-contract «resolve»
+    // step 5: `draft_outdated`, `rule_eval_failed`, nothing logged).
+    let fill: Awaited<ReturnType<typeof switchFill>>;
+    try {
+      fill = await switchFill(tx, slot.compiled, draft.compiled, switchedSeq);
+    } catch (e) {
+      if (!(e instanceof FillFailed)) throw e;
+      throw new WriteError(
+        "draft_outdated",
+        `derived table ${e.table.name} fails on the data as it is now`,
+        { reason: "rule_eval_failed", current_sv: slot.sv },
+      );
+    }
     after.push(
       {
         type: "schema.confirmed",
@@ -615,7 +634,9 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
           },
         },
       },
+      ...fill.events,
     );
+    recomputed = fill.recomputed;
     for (const id of await itemsSuperseded(tx, slot.compiled, draft.compiled))
       after.push({
         type: "item.superseded",
@@ -640,7 +661,7 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
   if (appended.op !== op)
     throw new WriteError("internal", "the operation's numbers are not as planned");
   try {
-    await applyEvents(tx, eventsOf(appended));
+    await applyEvents(tx, eventsOf(appended), recomputed !== undefined ? { recomputed } : {});
   } catch (e) {
     if (e instanceof ApplyError)
       throw new WriteError("internal", "the decision could not be applied", internalDetailOf(e));

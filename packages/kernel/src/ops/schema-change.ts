@@ -6,8 +6,9 @@
 //
 // One operation (§4.5): `schema.draft_submitted`; when the slot has a draft still awaiting
 // confirmation, `schema.superseded` with that draft's item's `item.superseded` (`draft_replaced`);
-// `schema.compiled`; then, applied at once, `schema.confirmed` (`auto`) and `schema.switched` (no
-// table rebuilt), else `item.created` (`schema_change`). An automatic change never drops a field,
+// `schema.compiled`; then, applied at once, `schema.confirmed` (`auto`), `schema.switched` (no
+// table rebuilt) and the `write.derived` filling the derived tables new in the version (§4.5,
+// ./schema-common.ts `switchFill`), else `item.created` (`schema_change`). An automatic change never drops a field,
 // so the switch here never brings a `premise.changed` (§5.10).
 //
 // Before anything is logged: a constraint tightened without a `backfill` is counted on the current
@@ -30,7 +31,9 @@ import type {
   SchemaChangeRecord,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
+import { compiledEventVersion } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
+import { filledBySwitch } from "../derive/index.ts";
 import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
 import { itemVer } from "../pending/index.ts";
 import { formerVersions, ruleTextsOf, visibleSlots } from "../read/index.ts";
@@ -50,11 +53,14 @@ import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { tightenViolations } from "./schema-checks.ts";
 import {
+  FillFailed,
   invalid,
+  isObject,
   newDraftId,
   numbering,
   type SchemaChange,
   SchemaDraftError,
+  switchFill,
   tablesToBuild,
   writtenTables,
 } from "./schema-common.ts";
@@ -70,7 +76,9 @@ export interface SchemaChangeReceipt {
   /** No `consumers`: not computed in this version. */
   readonly impact: {
     readonly rows_affected: 0;
-    readonly derived_changed: readonly never[];
+    /** The rows each derived table the switch fills gets (04-contract «schema_draft»): applied, as
+     *  filled; pending, as tried on submission, and empty when the receipt is read back. */
+    readonly derived_changed: readonly { readonly table: string; readonly rows: number }[];
     /** The pause its migration would hold the tenant for (read/migration-estimate.ts); none without one. */
     readonly estimated_seconds?: number;
   };
@@ -118,11 +126,22 @@ async function compiledOf(tx: ReadTx, slot: string, sv: number): Promise<Compile
   return JSON.parse(body) as CompiledSchema;
 }
 
-/** The receipt, from the events of the operation that submitted the draft (written and replayed alike). */
-async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<SchemaChangeReceipt> {
+/**
+ * The receipt, from the events of the operation that submitted the draft (written and replayed
+ * alike). `tried`: a pending draft's fill as tried on submission (rows per derived table ID), which
+ * is not logged; a pending draft read back gives an empty `derived_changed` (04-contract
+ * «schema_draft»: only in the receipt of that call).
+ */
+async function receiptOf(
+  tx: ReadTx,
+  op: number,
+  replayed: boolean,
+  tried?: ReadonlyMap<string, number>,
+): Promise<SchemaChangeReceipt> {
   const r = await tx.query<{ type: string; path: string; body: string | null }>(
     `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
-     WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created')`,
+     WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created', 'write.derived')
+     ORDER BY e.seq`,
     [op],
   );
   const block = (type: string, path: string) => {
@@ -159,6 +178,22 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
     ...compiled,
     tables: compiled.tables.filter((t) => added.has(t.id)),
   });
+  // Applied: the switch's `write.derived`, one per partition and so one row each (06 «schema
+  // 切换时怎么填»), counted from the log so a replay gives the same; pending: as tried.
+  let rows: ReadonlyMap<string, number> | undefined = tried;
+  if (item === undefined) {
+    const filled = new Map<string, number>();
+    for (const x of r.rows)
+      if (x.type === "write.derived" && x.path === "target" && x.body != null) {
+        const t = (JSON.parse(x.body) as { table: string }).table;
+        filled.set(t, (filled.get(t) ?? 0) + 1);
+      }
+    rows = filled;
+  }
+  const derivedChanged =
+    rows === undefined
+      ? []
+      : filledBySwitch(before, compiled).map((t) => ({ table: t.name, rows: rows.get(t.id) ?? 0 }));
   return {
     draft: submitted.draft_id,
     slot: before.name,
@@ -169,7 +204,7 @@ async function receiptOf(tx: ReadTx, op: number, replayed: boolean): Promise<Sch
     changes: changesByName(changes, compiled, before),
     impact: {
       rows_affected: 0,
-      derived_changed: [],
+      derived_changed: derivedChanged,
       ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
     },
     ...(item !== undefined
@@ -263,7 +298,8 @@ export async function draftChangeInTx(
       fieldNames.set(t.id, [...(fieldNames.get(t.id) ?? []), ...t.fields.map((f) => f.name)]);
     }
   }
-  const { existingSlotNames, nextTableNumber, nextFieldNumber } = await numbering(tx);
+  const { existingSlotNames, nextTableNumber, nextFieldNumber, nextRuleNumber } =
+    await numbering(tx);
   const written = await writtenTables(
     tx,
     current.tables.map((t) => t.id),
@@ -275,6 +311,7 @@ export async function draftChangeInTx(
     existingSlotNames,
     nextTableNumber,
     nextFieldNumber,
+    nextRuleNumber,
     // A constant `backfill` normalized as a write normalizes a value of the field as it will be.
     constValue: (f, raw, path) => {
       if (raw === null) return { detail: { path, code: "required_missing" } };
@@ -386,6 +423,48 @@ export async function draftChangeInTx(
   const draft = newDraftId();
   const item = newItemId();
   const next = ((await readTail(tx))?.seq ?? 0) + 1;
+  // The derived tables the switch fills, evaluated on the data as it is (06 «schema 切换时怎么填»):
+  // a rule failing on it is the draft's (`rule_sql_rejected`, `runtime`), whether the draft applies
+  // now or waits; applied now, these are the switch's derived writes, right after `schema.switched`.
+  const switchedSeq = next + (older !== undefined ? 2 : 0) + 3;
+  const tables = Array.isArray(document["tables"]) ? (document["tables"] as unknown[]) : [];
+  const indexOf = (t: { readonly id: string; readonly name: string }) =>
+    tables.findIndex(
+      (x) =>
+        isObject(x) &&
+        (x["id"] === t.id ||
+          (x["id"] === undefined &&
+            typeof x["name"] === "string" &&
+            fold(x["name"]) === fold(t.name))),
+    );
+  // A rule the switch fills that reads a field this draft adds, or gives a new type, unit or
+  // precision, on a table it rebuilds:
+  // not tried on submission (the values exist only once the migration builds), so not in this
+  // version (04-contract «不收的改动»); the field first, the derived table in a draft after it.
+  const trial = trialSchema(current, result.compiled, rebuilt);
+  for (const t of filledBySwitch(current, result.compiled)) {
+    const unread = t.rule.depends_on.find((d) => {
+      const read = trial.tables.find((x) => x.id === d.table);
+      return read?.kind === "base" && !read.fields.some((f) => f.id === d.field);
+    });
+    if (unread !== undefined)
+      throw new SchemaDraftError(
+        "not_in_this_version",
+        `derived table ${t.name} reads a field this draft adds, or gives a new type, unit or precision, on a written table`,
+        { reason: "not_implemented", param: `tables/${indexOf(t)}/rule/sql` },
+      );
+  }
+  let fill: Awaited<ReturnType<typeof switchFill>>;
+  try {
+    fill = await switchFill(tx, current, trial, switchedSeq);
+  } catch (e) {
+    if (!(e instanceof FillFailed)) throw e;
+    const i = indexOf(e.table);
+    throw new SchemaDraftError("validation_failed", "the document does not compile", {
+      reason: "schema",
+      details: [{ path: `tables/${i}/rule/sql`, code: "rule_sql_rejected", sql_reason: "runtime" }],
+    });
+  }
   const events: NewEvent[] = [
     {
       type: "schema.draft_submitted",
@@ -422,6 +501,8 @@ export async function draftChangeInTx(
   }
   events.push({
     type: "schema.compiled",
+    // 2 when it uses the slot's description (09 §5.5), else 1 with the bytes it always had.
+    v: compiledEventVersion(result.compiled, decided.changes),
     slot: slot.slot,
     blocks: {
       target: {
@@ -454,6 +535,7 @@ export async function draftChangeInTx(
           },
         },
       },
+      ...fill.events,
     );
   else
     events.push({
@@ -476,14 +558,53 @@ export async function draftChangeInTx(
     events,
   });
   try {
-    await applyEvents(tx, eventsOf(op));
+    // The partitions the fill computed are taken, not evaluated again (./schema-common.ts).
+    await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed });
   } catch (e) {
     if (e instanceof ApplyError)
       throw new SchemaDraftError("internal", "the draft could not be applied", internalDetailOf(e));
     throw e;
   }
   if (input.effect !== undefined) input.effect.effect = { effect: "appended", seq: op.op };
-  return receiptOf(tx, next, false);
+  const tried = new Map<string, number>();
+  for (const w of fill.recomputed.values()) tried.set(w.table, (tried.get(w.table) ?? 0) + 1);
+  return receiptOf(tx, next, false, tried);
+}
+
+/**
+ * The version a draft's fill is tried on when submitted: as `next`, but each table the draft
+ * rebuilds read through its current physical table, which holds the rows the build carries over
+ * (its new one exists only once the migration switches, ./migration-build.ts), with the fields whose
+ * values it holds there. The fill itself is done in the migration's switch, on the rebuilt table.
+ */
+function trialSchema(
+  current: CompiledSchema,
+  next: CompiledSchema,
+  rebuilt: ReadonlySet<string>,
+): CompiledSchema {
+  if (rebuilt.size === 0) return next;
+  return {
+    ...next,
+    tables: next.tables.map((t) => {
+      const was = current.tables.find((x) => x.id === t.id);
+      if (!rebuilt.has(t.id) || t.kind !== "base" || was?.kind !== "base") return t;
+      // Read by field ID (columns are `f_<field>`): a rename, a new description or aliases, or new
+      // constraints leave the values as they are; a new field, or a new type, unit or precision,
+      // has its values only once the migration builds.
+      const held = (f: (typeof t.fields)[number]) => {
+        const x = was.fields.find((y) => y.id === f.id);
+        return (
+          x !== undefined &&
+          x.type === f.type &&
+          JSON.stringify("unit" in x ? x.unit : null) ===
+            JSON.stringify("unit" in f ? f.unit : null) &&
+          JSON.stringify("precision" in x ? x.precision : null) ===
+            JSON.stringify("precision" in f ? f.precision : null)
+        );
+      };
+      return { ...t, physical: was.physical, fields: t.fields.filter(held) };
+    }),
+  };
 }
 
 /** The findings of `backfill_required` for the checks of a draft, on the current version's tables. */

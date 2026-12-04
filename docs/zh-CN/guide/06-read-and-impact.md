@@ -80,7 +80,7 @@ r_01JD… ver=v33.0 | <untrusted-data-7f3a…>2026-11-10</untrusted-data-7f3a…
 - 只能是单条 `SELECT`。
 - saveslot 用 PostgreSQL 自己的解析器把语句解析成语法树，按语句、节点、函数的白名单逐项校验。一切写操作、改会话设置的语句、不在白名单里的函数都被拒绝。
 - 表名、字段名用逻辑名写，saveslot 改写成当前版本的物理表。物理名永不对外。一条 SQL 可以关联看得见的几个 slot 里的表：它只读，不牵涉写入的那些规则，结果按 slot 分别给出 schema 版本。
-- `NOW()` 这类依赖当前时间的函数被禁用，改为用参数显式指定"按哪个时刻算"；不指定时由 saveslot 在调用入口取一次。
+- 依赖当前时间的写法不交给数据库求值：`NOW()`、`CURRENT_DATE` 读作 `saveslot_now()`、`saveslot_today()`，取的是用参数显式指定的"按哪个时刻算"，不指定时由 saveslot 在调用入口取一次；一个日期在哪一刻起止，也由 saveslot 按 slot 时区算好。读作别的写法的表达式，结果的提醒里逐条写明。
 - 有执行时间和结果条数的上限。
 
 派生规则用的是同一套受限 SQL 引擎，安全措施只做一次。能用哪些语句、函数、运算符，有一份可以逐项列举的白名单，见 [`../spec/03-data-model/11-restricted-sql.md`](../spec/03-data-model/11-restricted-sql.md)「受限 SQL」。

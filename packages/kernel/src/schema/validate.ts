@@ -16,7 +16,7 @@
 // - derived tables: 07 «文档结构 · 派生表» row (rule, field declarations); keys only base tables or
 //   base fields take: 04-contract «schema_draft» (key_not_applicable, external_key_table_kind)
 
-import { FIELD_TYPES } from "@fluxvita/saveslot-contract-core";
+import { FIELD_TYPES, hasSlotIdShape } from "@fluxvita/saveslot-contract-core";
 import { fold } from "../apply/index.ts";
 import type {
   DocDerivedTable,
@@ -112,7 +112,7 @@ class Findings {
 }
 
 function description(d: string | undefined, at: string, out: Findings): void {
-  const p = `${at}/description`;
+  const p = at === "" ? "description" : `${at}/description`;
   if (d === undefined || d.trim() === "") out.add(p, "description_missing");
   else {
     if (codePoints(d) > DESCRIPTION_MAX)
@@ -429,12 +429,14 @@ export const FIELDS_MAX = 200;
 /** Every finding of the document, in document order. Empty when it compiles. */
 export function validate(doc: DocSlot, existingSlotNames: readonly string[]): SchemaDetail[] {
   const out = new Findings();
-  if (!NAME.test(doc.slot)) out.add("slot", "reserved_name");
+  if (!NAME.test(doc.slot) || hasSlotIdShape(doc.slot)) out.add("slot", "reserved_name");
   if (existingSlotNames.some((n) => fold(n) === fold(doc.slot))) out.add("slot", "duplicate_name");
   if (existingSlotNames.length >= SLOTS_MAX) {
     out.add("slot", "out_of_bounds", { max: String(SLOTS_MAX) });
   }
   if (!isTimeZone(doc.timezone)) out.add("timezone", "timezone_unknown");
+  // The slot's description: a table's rules, only it may be left out (07 «schema 文档格式»).
+  if (doc.description !== undefined) description(doc.description, "", out);
   if (doc.tables.length > TABLES_MAX) {
     out.add("tables", "out_of_bounds", { max: String(TABLES_MAX) });
     // Each table past the bound is not looked at: the document is refused already.

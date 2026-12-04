@@ -647,7 +647,38 @@ class TxHandle implements Tx {
       throw e;
     }
   }
+
+  /**
+   * The statements, waiting for locks at most `ms` in all (Tx): each statement's `lock_timeout` is
+   * what is left, none is begun once nothing is (55P03, as the database's own lock timeout), and
+   * the transaction's setting is put back after them. Set with `set_config(…, true)`, for this
+   * transaction only: a rollback takes it back too. The clock read here is the adapter's, not the
+   * kernel's (K7).
+   */
+  async execBounded(statements: readonly string[], ms: number): Promise<void> {
+    const was = await this.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v");
+    const until = performance.now() + ms;
+    for (const sql of statements) {
+      const left = Math.floor(until - performance.now());
+      if (left <= 0) {
+        this.failed = true;
+        throw new PostgresStoreError(
+          "query_failed",
+          "the statements did not get their locks in time",
+          {
+            sqlState: LOCK_NOT_AVAILABLE,
+          },
+        );
+      }
+      await this.query("SELECT set_config('lock_timeout', $1, true)", [`${left}ms`]);
+      await this.exec(sql);
+    }
+    await this.query("SELECT set_config('lock_timeout', $1, true)", [was.rows[0]?.v ?? "0"]);
+  }
 }
+
+/** A lock not had within its timeout: PostgreSQL's SQLSTATE, given by `execBounded` too. */
+const LOCK_NOT_AVAILABLE = "55P03";
 
 /** What the role lacks for the in-place residue clean-up (02-architecture §7 «残留清理在 PostgreSQL 上需要的权限»). */
 export type ResidueGrant = "pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle";
@@ -915,6 +946,16 @@ export class PostgresTenantStore implements TenantStore {
   /** False once the connection is gone or the store closed: final (TenantStore). */
   get usable(): boolean {
     return this.#state === "open" && !this.#conn.gone;
+  }
+
+  /**
+   * Ends the connection at once (TenantStore): the statement in flight fails as the connection
+   * ending under it does, the transactions in line as on a store whose connection is gone.
+   */
+  sever(): void {
+    if (this.#state !== "open") return;
+    this.#state = "failed";
+    void this.#conn.end();
   }
 
   close(): Promise<void> {

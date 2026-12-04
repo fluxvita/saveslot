@@ -35,6 +35,14 @@ export interface ReadTx {
 export interface Tx extends ReadTx {
   /** Runs one or more statements without parameters (DDL, multi-statement scripts). */
   exec(sql: string): Promise<void>;
+  /**
+   * Runs `statements` without parameters, one after another, waiting for locks at most `ms` in
+   * all: each statement's wait is bounded by what is left, none is begun once nothing is, and past
+   * it the statement fails with SQLSTATE 55P03, the transaction left to roll back. The setting the
+   * transaction had is what it has after. A store where no other process holds the locks (PGlite)
+   * has none: its caller runs the statements with `exec` (02-architecture §7 «删表有等待上限»).
+   */
+  execBounded?(statements: readonly string[], ms: number): Promise<void>;
 }
 
 /** Reference to a physical snapshot. Used only to speed things up; treated as a backup. Not in v1. */
@@ -132,6 +140,14 @@ export interface TenantStore {
    * the storage opened again (02-architecture §7 «连接»). Absent means usable.
    */
   readonly usable?: boolean;
+  /**
+   * Ends the store's connection at once, without waiting for the transactions in progress or in
+   * line: they fail certainly not committed (`connection_lost`, a `COMMIT` already sent
+   * `commit_unknown`), and the store is no longer usable. A server whose control database's
+   * connection broke cuts its tenants so (02-architecture §7 «控制面库断开»). Absent where there is
+   * no such server (PGlite).
+   */
+  sever?(): void;
   close(): Promise<void>;
 }
 

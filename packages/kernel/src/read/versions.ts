@@ -24,6 +24,7 @@ import { segmentsOf as segmentsFrom } from "../delta/index.ts";
 import { compare, rationalOf } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { versionOps } from "../store/version-ops.ts";
 import type { Condition, Literal, QueryPlan } from "./params.ts";
 import {
   correctSpansOf,
@@ -35,6 +36,9 @@ import {
   type SelectedRow,
   selectOf,
 } from "./select.ts";
+
+/** The versions of a version-table row `v` (../store/version-ops.ts). */
+const VER_AT = versionOps("v", "$2");
 
 /** A cell of one row or entity: field, business interval, record start, revoke, values. */
 export type RowCell = {
@@ -324,8 +328,8 @@ export async function rowFactsAsOf(
   const corrected = new Set<string>();
   if (unique.length > 0) {
     const vr = await tx.query<{ id: string; v: unknown; c: boolean }>(
-      `SELECT row_id AS id, max(rec_from) AS v, bool_or(intent = 'correct') AS c FROM ${versions}
-       WHERE row_id = ANY($1) AND rec_from <= $2 AND intent <> 'schema_switch' GROUP BY row_id`,
+      `SELECT v.row_id AS id, max(${VER_AT.op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+       WHERE v.row_id = ANY($1) AND ${VER_AT.where} GROUP BY v.row_id`,
       [unique, s] as never,
     );
     for (const x of vr.rows) {

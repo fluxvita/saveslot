@@ -18,6 +18,8 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  CONTROL_FORMAT,
+  CONTROL_UPGRADE_STEPS,
   ExternalIdentity,
   LocalIdentity,
   openControlPlane,
@@ -188,6 +190,8 @@ const serve = (d: Deployment) =>
       listen: { host: "127.0.0.1", port: 0 },
       trustedProxies: [],
       allowedOrigins: [],
+      // No drain: a test that closes a server does not wait for a load balancer.
+      shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
     },
     version: "0.0.0-test",
     openControl: async () => d.db,
@@ -1018,4 +1022,41 @@ describe("usage", () => {
     expect(code).toBe(2);
     expect(opened).toBe(0);
   });
+});
+
+// Every group of the control database's tables checked first, on the external login's path too
+// (02-architecture §8 «控制面库的升级»): an older one is 5 and named, and nothing is done.
+describe("saveslot server user disable --subject: a group of the control database's tables of an older format", () => {
+  it(
+    "is 5, the group named, nothing upgraded; of this version's format, the command goes on to the account",
+    async () => {
+      const d = await deployment({ init: false });
+      const ext = { ...d.env, ...externalEnv() };
+      expect((await d.run(["init"], { env: ext })).code).toBe(0);
+      const format = async () =>
+        (
+          await d.store.read((tx) =>
+            tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
+          )
+        ).rows[0]?.value;
+      const older = {
+        control: {
+          current: CONTROL_FORMAT + 1,
+          steps: [...CONTROL_UPGRADE_STEPS, { from: CONTROL_FORMAT, run: "SELECT 1" }],
+        },
+      };
+      const r = await d.run(["user", "disable", "--subject", "acct_alex"], {
+        env: ext,
+        tableFormats: older,
+      });
+      expect(r.code).toBe(5);
+      expect(r.err).toContain("control plane tables are of an older format");
+      expect(await format()).toBe(String(CONTROL_FORMAT));
+      // Of this version's format: on to the account, which is not there.
+      expect((await d.run(["user", "disable", "--subject", "acct_alex"], { env: ext })).code).toBe(
+        4,
+      );
+    },
+    T,
+  );
 });

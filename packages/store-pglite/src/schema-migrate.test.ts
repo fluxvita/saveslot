@@ -20,6 +20,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -293,6 +294,16 @@ describe("confirmed through resolve: built and switched at once", () => {
         new RegExp(`table t1, row ${row}: field f1 .*\\(out_of_range\\)`),
       );
       expect(told[0]?.[1]).not.toContain("1000000000000000");
+      // The item's detail says it too, worked out again as it is read (04-contract-types
+      // `MigrationStatus`): by name, with the row and the kind, not the value.
+      const detail: Any = await pending(s.store, ctx(), { id: d.item.id });
+      expect(detail.migration).toEqual({
+        target_sv: 2,
+        state: "failed",
+        item: d.item.id,
+        failure: { table: "runs", field: "distance", row, reason: "out_of_range" },
+      });
+      expect(JSON.stringify(detail)).not.toContain("1000000000000000");
       expect(
         await one(
           "SELECT sv, state FROM schema_versions WHERE slot_id = (SELECT slot_id FROM schema_versions WHERE sv = 2) ORDER BY sv",
@@ -1367,9 +1378,17 @@ describe("a request sent again across a switch that dropped its field: its first
     T,
   );
   it(
-    "its table dropped by a switch since: not replayed, refused as the current definition has it",
+    "its table dropped by a switch since: replayed as it was, the dropped table judged by its ID (04-write-and-read «可见范围»)",
     async () => {
-      await write(s.store, ctx(), sent("k-dropped") as never);
+      const first: Any = await write(s.store, ctx(), sent("k-dropped") as never);
+      const [ids] = await one<{ slot: string; runs: string }>(
+        `SELECT s.id AS slot, (SELECT c.body::jsonb -> 'tables' FROM content c WHERE c.seq = v.compiled_seq AND c.path = 'compiled') AS runs
+         FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.sv = 1`,
+      );
+      const runsId = ((ids as Any).runs as Any[]).find((t: Any) => t.name === "runs").id as string;
+      const budgetId = ((ids as Any).runs as Any[]).find((t: Any) => t.name === "budget")
+        .id as string;
+      const slot = (ids as Any).slot as string;
       const d: Any = await schemaDraft(s.store, ctx(), {
         document: {
           slot: "home",
@@ -1384,12 +1403,28 @@ describe("a request sent again across a switch that dropped its field: its first
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      const r: Any = await write(s.store, ctx(), sent("k-dropped") as never).catch((e: Any) => ({
-        code: e.code,
-        param: e.detail?.param,
-      }));
-      expect(r.replayed).toBeUndefined();
-      expect(r).toEqual({ code: "schema_incompatible", param: "ops/0/table" });
+      const again: Any = await write(s.store, ctx(), sent("k-dropped") as never);
+      expect([again.replayed, firstOf(again)]).toEqual([true, firstOf(first)]);
+      // A range listing tables: replayed when it lists the dropped one's ID, not otherwise.
+      const listing = (table: string) =>
+        createOpsContext({
+          tenant: TENANT,
+          actor: USER,
+          trigger: null,
+          task: "w",
+          visibility: { kind: "scoped", slots: [{ slot, tables: [{ table }] }] } as never,
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: now(),
+          confirmation: null,
+        });
+      const listed: Any = await write(s.store, listing(runsId), sent("k-dropped") as never);
+      expect(listed.replayed).toBe(true);
+      const other: Any = await write(s.store, listing(budgetId), sent("k-dropped") as never).catch(
+        (e: Any) => ({ code: e.code }),
+      );
+      expect(other.replayed).toBeUndefined();
+      expect(other.code).toBeDefined();
     },
     T,
   );
@@ -1493,3 +1528,51 @@ describe("a request sent again across a switch that dropped its field: its first
     T,
   );
 });
+
+// Two processes opening one tenant at once, each taking up the migration a crash left started
+// (08-schema-migration «失败与崩溃»; 02-architecture §7 «锁与格式核对»): the build and switch are one
+// write transaction, every write transaction takes the tenant's write lock first, and the second,
+// once it holds it, finds the migration over. On PostgreSQL only: PGlite has one connection to a
+// database.
+describe.skipIf(TEST_BACKEND !== "postgres")(
+  "two processes taking up one migration on opening",
+  () => {
+    it.each([0, 1, 2, 3, 4])(
+      "round %i: built and switched once, one of them telling it, the log with one switch, replayed the same",
+      async (round) => {
+        await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+        const slot = await draftMetres();
+        await confirmOnly(slot, `m_${"7".repeat(15)}${round}`);
+        const before = (await one<{ seq: number }>("SELECT max(seq)::int AS seq FROM events"))[0]
+          ?.seq;
+        const other = await testBackend().open({ kind: "pglite", dir: s.dir }, {});
+        try {
+          const [a, b] = await Promise.all([
+            resumeMigrations(s.store, { now: now() }),
+            resumeMigrations(other, { now: now() }),
+          ]);
+          // Each tells how the migration stands once it held the lock: switched, by one of them.
+          expect([...a, ...b].map((x: Any) => x.outcome)).toEqual(["switched", "switched"]);
+        } finally {
+          await other.close();
+        }
+        // One switch since the two opened, to version 2.
+        expect(
+          await one(
+            "SELECT count(*)::int AS n FROM events WHERE type = 'schema.switched' AND seq > $1",
+            [before],
+          ),
+        ).toEqual([{ n: 1 }]);
+        expect(await one("SELECT state FROM migrations")).toEqual([{ state: "switched" }]);
+        expect(
+          await one("SELECT tablename FROM pg_tables WHERE tablename LIKE 't_t1_v2%' ORDER BY 1"),
+        ).toEqual([{ tablename: "t_t1_v2" }, { tablename: "t_t1_v2__ver" }]);
+        expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+          { value: "5000", unit: "m" },
+        ]);
+        await replaysTheSame();
+      },
+      T,
+    );
+  },
+);

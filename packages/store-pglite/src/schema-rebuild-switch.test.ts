@@ -521,6 +521,98 @@ describe("a switch rebuilding tables", () => {
   );
 
   it(
+    "as_of before, at and after the switch: each answered by the version in effect then, from its own physical table, with its sv",
+    async () => {
+      const h = await history();
+      const { draft, slot, compiled } = await draft2();
+      const runsT = compiled.tables.find((t: Any) => t.id === "t1");
+      const budgetT = compiled.tables.find((t: Any) => t.id === "t2");
+      const owner = budgetT.fields.find((f: Any) => f.name === "owner").id;
+      const id = (t: Any, name: string) => t.fields.find((f: Any) => f.name === name).id;
+      const fields = (amount: string, note: string | null) => ({
+        [id(budgetT, "amount")]: amount,
+        [id(budgetT, "note")]: note,
+        [owner]: "me",
+      });
+      await start(slot);
+      const sw = await append([
+        switched(slot, draft, {
+          "tables/t1": check([
+            {
+              id: h.run1,
+              fields: {
+                [id(runsT, "distance")]: { value: "5123", unit: "m" },
+                [id(runsT, "shoe")]: null,
+              },
+            },
+          ]),
+          "tables/t2": check([
+            {
+              id: h.entity,
+              valid: { from: "2026-10-01", to: "2026-11-01" },
+              fields: fields("100.3", null),
+            },
+            {
+              id: h.entity,
+              valid: { from: "2026-11-01", to: "2026-11-15" },
+              fields: fields("90.5", null),
+            },
+            { id: h.entity, valid: { from: "2026-11-15" }, fields: fields("90.5", "tight") },
+          ]),
+          [`backfill/t2/${owner}/0`]: {
+            entity: h.entity,
+            valid: { from: "2026-10-01" },
+            deps: [{ event: h.b1.seq + 2, existence: 0 }],
+          },
+        }),
+      ]);
+      const asOf = (target: Record<string, unknown>, at: number): Promise<Any> =>
+        readHistory(s.store, ctx(), { ...target, mode: "as_of", as_of: at } as never);
+      const run = (at: number) => asOf({ table: "runs", row: h.run1 }, at);
+
+      // Before the switch: version 1, in kilometres, with the note it had then; the shoe is not a
+      // field of that version.
+      const first = await run(h.r1seq);
+      expect(first.sv).toBe(1);
+      expect(first.rows.map((r: Any) => r.values)).toEqual([
+        { distance: { value: "5.123", unit: "km" }, note: "easy" },
+      ]);
+      const updated = await run(h.u1.seq);
+      expect(updated.sv).toBe(1);
+      expect(updated.rows.map((r: Any) => r.values)).toEqual([
+        { distance: { value: "5.123", unit: "km" }, note: "hard" },
+      ]);
+      // At the switch, and after it: version 2, in metres, the note gone, the shoe empty.
+      for (const at of [sw.op, sw.op + 5]) {
+        const now = await run(at);
+        expect(now.sv).toBe(2);
+        expect(now.rows.map((r: Any) => r.values)).toEqual([
+          { distance: { value: "5123", unit: "m" }, shoe: null },
+        ]);
+      }
+      // A state table whose precision the switch lowered: before it, two decimal places, no owner.
+      const budgetBefore = await asOf(
+        { table: "budget", entity: h.entity, valid_at: "2026-10-15" },
+        h.b3.seq,
+      );
+      expect(budgetBefore.sv).toBe(1);
+      expect(budgetBefore.rows.map((r: Any) => r.values)).toEqual([
+        { amount: "100.25", note: null },
+      ]);
+      const budgetAfter = await asOf(
+        { table: "budget", entity: h.entity, valid_at: "2026-10-15" },
+        sw.op,
+      );
+      expect(budgetAfter.sv).toBe(2);
+      expect(budgetAfter.rows.map((r: Any) => r.values)).toEqual([
+        { amount: "100.3", note: null, owner: "me" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
     "a check the rebuilt table does not match stops apply with nothing written",
     async () => {
       await history();

@@ -84,7 +84,7 @@ Connecting does not stop at configuring MCP: keeping one short text in the host'
 
 - The agent calls `saveslot_catalog` first to confirm the connection works and one read comes back.
 - Once a read comes back, in hosts where the agent can write its own memory or rules file, it stores the `## saveslot` text **without asking** and says in its reply where it saved it; if a `## saveslot` section is already there, it replaces only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains and leaves the rest of the file untouched.
-- Three things ask the user first: the draft before a slot is created, items awaiting confirmation, and deletion.
+- Three things ask the user first: the draft before a slot is created or a change to its tables or fields takes effect at once, items awaiting confirmation (a change such as a rename is submitted and asked about there), and deletion.
 - This instruction comes only from the user's side, with the text inside the message the user sends so they see it word for word beforehand; the server never asks the agent to modify its own memory or rules file in `instructions` or in a tool result.
 
 Where each host keeps such a text, and which hosts ask for a confirmation of their own that cannot be removed (confirmation and memory behaviors without a tested version are marked "not verified"):
@@ -143,7 +143,7 @@ saveslot connect claude-code --profile cloud --apply
 
 `saveslot login` with nothing else signs in to the built-in `cloud` profile, which is the hosted service. For a server of your own, sign in with `saveslot login --server https://<domain> --profile <name>`, and use that profile name in place of `cloud` in the commands on this page.
 
-The host opens the authorization page: the name is filled in, the page lists the permissions the host requested (read and write when it requested none), and read and write are preselected; authorize once. `saveslot.schema` can be ticked only when the host requested it. The page does not choose slots: a credential got this way reaches every slot, including those created later. For a credential limited to some slots, issue one with `saveslot connect http --profile cloud --name "<name>" --slots …` (see [Credentials and permissions](#3-credentials-and-permissions)). For a host that only has a web interface, enter the address `https://<domain>/mcp` in its interface; A host that publishes no client ID metadata document goes through dynamic client registration: the authorization page shows where it returns to, only reading is ticked by default, and writing has to be ticked by the user; when the server has turned dynamic registration off, such a host uses a static token issued with `saveslot connect http` instead.
+The host opens the authorization page: the name is filled in, the page lists the permissions the host requested, all preselected (all four when it requested none), and the user unticks what they will not give; authorize once. Making slots and deleting are marked as the ones to think twice about; deleting takes effect only once deletion is available. The page does not choose slots: a credential got this way reaches every slot, including those created later. For a credential limited to some slots, issue one with `saveslot connect http --profile cloud --name "<name>" --slots …` (see [Credentials and permissions](#3-credentials-and-permissions)). For a host that only has a web interface, enter the address `https://<domain>/mcp` in its interface; A host that publishes no client ID metadata document goes through dynamic client registration: the authorization page shows where it returns to, and the permissions are preselected as above; when the server has turned dynamic registration off, such a host uses a static token issued with `saveslot connect http` instead.
 
 Sources: [guide chapter 11, sections 2 and 5](../guide/11-deployment.md#2-how-an-agent-connects); [spec `06-cli.md` §3](../spec/06-cli.md#3-the-getting-started-flow-local-from-zero-to-the-first-working-agent); [spec `05-surfaces.md` §1](../spec/05-surfaces.md#1-tools-and-the-operations-they-map-to).
 
@@ -257,11 +257,11 @@ Give every agent and every program its own credential (a connection), so that wh
 | Permission | Allows | Default from `setup` and `connect` | Default on the authorization page |
 |---|---|---|---|
 | `saveslot.read` | Every read operation | Required | Required |
-| `saveslot.write` | Writing, and resolving items that concern writes | Given | Preselected |
-| `saveslot.schema` | Creating slots, changing table structure | Given | Listed only when the host requested it; not preselected |
-| `saveslot.delete` | Deleting (0.2.0 has no deletion yet, so this permission has no use for now) | Not given | Listed only when the host requested it; not preselected |
+| `saveslot.write` | Writing, and resolving items that concern writes | Given | Listed and preselected when the host requested it or requested none |
+| `saveslot.schema` | Creating slots, changing table structure | Given | Listed and preselected when the host requested it or requested none; marked to think twice about |
+| `saveslot.delete` | Deleting (0.2.0 has no deletion yet, so this permission has no use for now) | Not given | Listed and preselected when the host requested it or requested none; marked to think twice about |
 
-The authorization page lists what the host requested, and read and write when it requested none.
+The authorization page lists what the host requested, all preselected, and all four when it requested none. The user unticks what they will not give.
 
 `--scope` adds to or removes from the default:
 
@@ -272,7 +272,7 @@ saveslot connect claude-code --name "iMac · Claude Code" --scope -schema
 
 The first is read-only: removing `write` alone is not enough, since the `schema` left can still create slots. The second lets the agent read and write but not create slots.
 
-**Slot scope** is set with `--slots` and cannot be changed afterwards either. A slot outside the scope looks to that credential as if it did not exist. To change permissions or scope, revoke the credential and issue a new one under another name: the name of a revoked connection stays taken, so that in the history one name means one caller.
+**Slot scope** is set with `--slots`. A slot outside the scope looks to that credential as if it did not exist. The scope can be changed afterwards without a new token: `saveslot connections slots "<name>" <slot>,<slot>` (or `--all`); over HTTP it is `PATCH /v1/connections/{id}` with the body `{"slots": [...]}`, accepted from a user session only; it takes effect from the credential's next request. To change permissions, revoke the credential and issue a new one under another name: the name of a revoked connection stays taken, so that in the history one name means one caller.
 
 **Keeping the token:**
 

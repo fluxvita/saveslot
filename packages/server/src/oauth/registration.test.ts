@@ -284,6 +284,31 @@ describe("the registration endpoint", () => {
   );
 
   it(
+    "the name logged with a refusal has no control character, and at most 64 characters (02-architecture §9 «服务日志»)",
+    async () => {
+      const refusedAs = async (client_name: string) => {
+        warned.length = 0;
+        const r = await register({ client_name, redirect_uris: ["http://agent.example/cb"] });
+        expect(r.status).toBe(400);
+        expect(warned).toHaveLength(1);
+        return (warned[0] as Record<string, unknown>)["client_name"];
+      };
+      // Line breaks, C0 and C1 controls, DEL, and the line and paragraph separators: none kept.
+      expect(
+        await refusedAs('Agent\n{"event":"forged"}\r\u0000\u001b[31m\u007f\u0085\u2028\u2029end'),
+      ).toBe('Agent{"event":"forged"}[31mend');
+      // Taken out before the cut: 64 characters are kept, counted as code points.
+      const long = `${"a\n".repeat(40)}${"b".repeat(23)}\u{1F600}${"c".repeat(10)}`;
+      const kept = (await refusedAs(long)) as string;
+      expect([...kept]).toHaveLength(64);
+      expect(kept).toBe(`${"a".repeat(40)}${"b".repeat(23)}\u{1F600}`);
+      // A JSON string field only, never in another field's text.
+      expect(String((warned[0] as Record<string, unknown>)["reason"])).not.toContain("aaaa");
+    },
+    T,
+  );
+
+  it(
     "a page's request is refused unless it is from the external address",
     async () => {
       origin = "https://elsewhere.example";

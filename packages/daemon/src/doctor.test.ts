@@ -20,6 +20,7 @@ import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture
 import { installAutostart, type System } from "./autostart.ts";
 import { doctor, type Finding, findings } from "./doctor.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
+import { httpRequest } from "./http-driver.fixture.ts";
 import { daemonVersion } from "./main.ts";
 import { withSession } from "./probes.ts";
 import { NODE_FLOOR_TEXT, nodeSupported } from "./runtime.ts";
@@ -87,7 +88,7 @@ describe("doctor without a service", () => {
       runtime: nodeSupported(process.versions.node) ? "pass" : "fail",
       service: "fail",
       "start at login": "skipped",
-      "clock, data scale": "skipped",
+      "clock, data scale, slot names": "skipped",
     });
     expect(by(all, "service")[0]?.fix).toBe("saveslot start");
   }, 60_000);
@@ -245,6 +246,7 @@ describe("doctor with the service", () => {
         clock: "pass",
         data: "pass",
         "data scale": "pass",
+        "slot names": "pass",
       });
       // The start just made is on record; once its record is gone, doctor says so.
       expect(by(all, "data")[0]?.says).toMatch(
@@ -278,6 +280,57 @@ describe("doctor with the service", () => {
         verdict: "pass",
         says: TEXTS.doctorMemory(false),
       });
+    } finally {
+      await s.stop();
+    }
+  }, 60_000);
+
+  it("a slot named like a slot ID before such names were refused: a reminder to rename it (0)", async () => {
+    const home = await initialized();
+    const s = await runService({ home, version: daemonVersion(), signals: false, log: () => {} });
+    try {
+      const token = readFileSync(sessionFile(home), "utf8").trim();
+      const r = await httpRequest(home, {
+        method: "POST",
+        path: "/v1/drafts",
+        token,
+        body: JSON.stringify({
+          document: {
+            slot: "ledger",
+            base_version: null,
+            timezone: "Asia/Shanghai",
+            tables: [
+              {
+                name: "expenses",
+                kind: "base",
+                description: "one row per expense",
+                time: { type: "none" },
+                fields: [{ name: "note", type: "text", description: "what for" }],
+              },
+            ],
+          },
+        }),
+      });
+      expect(r.status).toBe(200);
+      // Such a name can no longer be given (10 «名字»): one a store holds from before, made here
+      // in the slot's row as such a store would have it.
+      const name = "Sl_0123456789abcdef";
+      const t = s.tenant;
+      if (t === undefined) throw new Error("the tenant is not open");
+      const id = await t.store.write(async (tx) => {
+        const row = await tx.query<{ id: string }>(
+          "UPDATE slots SET name = $1 WHERE name = 'ledger' RETURNING id",
+          [name],
+        );
+        return row.rows[0]?.id;
+      });
+      expect(id).toMatch(/^sl_/);
+      const out: string[] = [];
+      expect(await doctor(home, { out: (l) => out.push(l), err: () => {} }, system())).not.toBe(9);
+      expect(out).toContain(
+        TEXTS.doctorLine("remind", "slot names", TEXTS.doctorSlotNameLikeId(name, id as string)),
+      );
+      expect(out).toContain(TEXTS.doctorFix(TEXTS.doctorSlotNameLikeIdFix));
     } finally {
       await s.stop();
     }
