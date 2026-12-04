@@ -263,6 +263,84 @@ describe("user_confirms: an undo", () => {
   );
 });
 
+describe("user_confirms: an undo, writers beyond the impact (§2)", () => {
+  it(
+    "in one request, A first overwrites B's later write and then undoes its own with include_later: awaiting, other_writer",
+    async () => {
+      const a = await w([{ intent: "insert", table: "rows", set: { b: "1", c: "x" } }], A);
+      const id = row(a);
+      const n = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(a), set: { c: "x2" } }],
+        A,
+      );
+      const b = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(n), set: { c: "y" } }],
+        B,
+      );
+      await confirming();
+      const r = await w(
+        [
+          { intent: "update", table: "rows", row: id, ver: ver(b), set: { c: "z" } },
+          { table: "rows", row: id, revert: { undo: n.seq, include_later: true } },
+        ],
+        A,
+      );
+      expect(r.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      // Only the user confirms it: B's value was in effect when the request began.
+      expect(await detail(r.pending[0].id, A)).toMatchObject({ user_session_only: ["confirm"] });
+    },
+    T,
+  );
+
+  it(
+    "A undoes B's undo of B's own fill in a revoked stretch: awaiting, other_writer, no entry of B's in the impact",
+    async () => {
+      const e = await w(
+        [{ intent: "insert", table: "entities", valid_from: "2026-11-01", set: { b: "b0" } }],
+        A,
+      );
+      const entity = e.ops[0].target.entity as string;
+      const gap = await w(
+        [
+          {
+            intent: "revoke",
+            table: "entities",
+            entity,
+            ver: ver(e),
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+          },
+        ],
+        A,
+      );
+      const fill = await w(
+        [
+          {
+            intent: "update",
+            table: "entities",
+            entity,
+            ver: ver(gap),
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+            set: { b: "b1" },
+          },
+        ],
+        B,
+      );
+      await confirming();
+      // B undoes its own fill: only B's, takes effect; the fill is registered as reverted.
+      const back = await w([{ table: "entities", entity, revert: { undo: fill.seq } }], B);
+      expect(itemOf(back)).toBeUndefined();
+      const u = await w([{ table: "entities", entity, revert: { undo: back.seq } }], A);
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const d = await detail(itemOf(u) as string);
+      const listed = [...(d.impact.overwritten ?? []), ...(d.impact.reverted ?? [])];
+      expect(listed.filter((x: Any) => x.actor?.id === B)).toEqual([]);
+    },
+    T,
+  );
+});
+
 describe("user_confirms: a revoke", () => {
   it(
     "A revokes the row whose current value B wrote: awaiting, other_writer, B's values listed",

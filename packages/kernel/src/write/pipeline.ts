@@ -2808,15 +2808,17 @@ async function writeIn(
     // `other_writer` (decision record undo-of-another-writer-by-policy.md §2): under a policy of
     // `user_confirms`, a connection's undo or revoke that would remove what another principal wrote
     // waits for the user, before any other cause and whatever `acknowledge` says. What it removes
-    // is read from this judgement; a revoke also counts the writers in its range when the request
-    // began, so a request cannot first overwrite another's values and then revoke them.
-    const removes =
+    // is read from this judgement; an undo or a revoke also counts the writers on the same places
+    // when the request began, so a request cannot first overwrite another's values and then undo
+    // or revoke them, and an undo of a revert counts the revert as the writer of what it registered.
+    const removed =
       slot.confirmsOthers && isId("connection", actor) && judgeInput.kind !== "write"
         ? removedBy(work.state, judged.judgement, judgeInput)
         : undefined;
+    const removes = removed?.removes;
     let otherWriter = false;
-    if (removes !== undefined && removes.length > 0) {
-      const writers = writersOf(removes);
+    if (removed !== undefined && (removed.removes.length > 0 || removed.judgeOnly.length > 0)) {
+      const writers = [...new Set([...writersOf(removed.removes), ...removed.judgeOnly])];
       const actors = await actorsOfOps(tx, writers);
       // A write of this request has no head event yet: its actor is the caller.
       otherWriter = writers.some((w) => (actors.get(w) ?? actor) !== actor);

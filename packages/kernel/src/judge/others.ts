@@ -16,7 +16,7 @@ import type { OpNumber } from "@fluxvita/saveslot-contract-core";
 import { type IntervalSet, WHOLE } from "../time/index.ts";
 import { awaitingImpact, type ImpactEntry } from "./items.ts";
 import type { JudgeInput, Judgement } from "./model.ts";
-import { effective, type Item, type Limit, type RowState, refOf } from "./state.ts";
+import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /** The stretches a field shows in `valid` at `at` that `keep` selects, merged where adjacent. */
 function shown(
@@ -114,25 +114,115 @@ export const writersOf = (removed: readonly ImpactEntry[]): OpNumber[] =>
   [...new Set(removed.flatMap((e) => (e.op !== undefined ? [e.op] : [])))].sort((a, b) => a - b);
 
 /**
- * What the undo or revoke `input`, judged as `j`, would remove, for `other_writer`: nothing when it
- * takes effect nowhere (a candidate, a no-op). A revoke counts both the stretches in effect where it
- * runs and those in effect in its range when the request began (§2 "同一次请求里前面的 op").
+ * The stretches in effect at `at` on the places `removed` lists where an earlier op of the request
+ * (`cur`) has changed them, whoever wrote them: each field's values and the gaps revokes leave
+ * there, and on an event table or a table without time the revokes keeping the row revoked. A later
+ * write (`reverted_write`) counts on its items' places.
  */
-export function removedBy(state: RowState, j: Judgement, input: JudgeInput): ImpactEntry[] {
-  if (input.kind !== "undo" && input.kind !== "revoke") return [];
+function inEffectWhere(
+  state: RowState,
+  removed: readonly ImpactEntry[],
+  at: Limit,
+  cur: Limit,
+): ImpactEntry[] {
+  const places: { target: Item["target"]; valid: IntervalSet }[] = [];
+  for (const e of removed) {
+    if (e.kind === "overwritten_segment") {
+      places.push({ target: e.field, valid: e.valid !== undefined ? [e.valid] : [WHOLE] });
+      continue;
+    }
+    const keys = new Set(e.deps.map(refKey));
+    for (const x of state.items)
+      if (keys.has(refKey(refOf(x)))) places.push({ target: x.target, valid: x.valid });
+  }
+  const out: ImpactEntry[] = [];
+  for (const p of places) {
+    if (p.target === "existence" && !state.isState) {
+      const still = new Set(state.revokedBy(cur));
+      for (const op of state.revokedBy(at))
+        if (!still.has(op))
+          out.push({
+            kind: "overwritten_segment",
+            field: "existence",
+            value: null,
+            gap: true,
+            op,
+            deps: [],
+          });
+      continue;
+    }
+    const fields = p.target === "existence" ? state.table.fields : [p.target];
+    for (const f of fields) {
+      for (const seg of state.piecesIn(state.isState ? p.valid : [WHOLE])) {
+        const s = state.fieldState(f, seg, at);
+        if (s.kind === "none" || s.by.schemaConst !== undefined) continue;
+        const c = state.fieldState(f, seg, cur);
+        if (c.kind !== "none" && refKey(refOf(c.by)) === refKey(refOf(s.by))) continue;
+        out.push({
+          kind: "overwritten_segment",
+          field: f,
+          ...(state.isState ? { valid: seg } : {}),
+          value: null,
+          ...(s.kind === "hole" ? { gap: true as const } : {}),
+          op: s.by.op,
+          deps: [refOf(s.by)],
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * What the undo or revoke `input`, judged as `j`, would remove, for `other_writer`: nothing when it
+ * takes effect nowhere (a candidate, a no-op).
+ *
+ * - `removes`: the stretches it takes away where it runs (what the item's impact lists), then
+ *   those in effect on the same places when the request began (§2 "同一次请求里前面的 op": an
+ *   undo and a revoke alike, so a request cannot first overwrite another's values and then undo or
+ *   revoke what took their place).
+ * - `judgeOnly`: an undo of a revert `n` whose registrations are still in effect (§2 "n 是一次回掉
+ *   时，它写回的项，含只做登记的"): `n` itself, as the writer of what it only registered. Counted in
+ *   the judgement, not listed in the impact (§3: registrations have no value to list).
+ */
+export function removedBy(
+  state: RowState,
+  j: Judgement,
+  input: JudgeInput,
+): { readonly removes: ImpactEntry[]; readonly judgeOnly: OpNumber[] } {
+  const none = { removes: [], judgeOnly: [] };
+  if (input.kind !== "undo" && input.kind !== "revoke") return none;
   const r = j.record;
-  if (r.kind !== "undo" && r.kind !== "revoke") return [];
+  if (r.kind !== "undo" && r.kind !== "revoke") return none;
   const live = r.items.filter((x) => x.status === "applied" || x.status === "awaiting");
-  if (live.length === 0) return [];
+  if (live.length === 0) return none;
   const curAt: Limit = { upTo: input.op - 1, request: { op: input.op, below: input.index } };
-  if (input.kind === "undo") return removedByUndo(state, j, input.target, curAt);
-  const valid = live.flatMap((x) => x.valid as IntervalSet);
-  const now = removedByRevoke(state, valid, curAt);
-  const before = removedByRevoke(state, valid, { upTo: input.op - 1 });
+  const startAt: Limit = { upTo: input.op - 1 };
+  let now: ImpactEntry[];
+  let before: ImpactEntry[];
+  const judgeOnly: OpNumber[] = [];
+  if (input.kind === "undo") {
+    const n = input.target;
+    now = removedByUndo(state, j, n, curAt);
+    before = [...removedByUndo(state, j, n, startAt), ...inEffectWhere(state, now, startAt, curAt)];
+    const registers = (at: Limit) =>
+      state.items.some((x) => state.registrations(x, at).some((g) => g.op === n));
+    if (registers(curAt) || registers(startAt)) judgeOnly.push(n);
+  } else {
+    const valid = live.flatMap((x) => x.valid as IntervalSet);
+    now = removedByRevoke(state, valid, curAt);
+    before = removedByRevoke(state, valid, startAt);
+  }
   const key = (e: ImpactEntry) =>
     JSON.stringify([e.kind, e.op, "field" in e ? e.field : "", "valid" in e ? e.valid : ""]);
   const seen = new Set(now.map(key));
-  return [...now, ...before.filter((e) => !seen.has(key(e)))];
+  const extra: ImpactEntry[] = [];
+  for (const e of before) {
+    if (seen.has(key(e))) continue;
+    seen.add(key(e));
+    extra.push(e);
+  }
+  return { removes: [...now, ...extra], judgeOnly };
 }
 
 /**
