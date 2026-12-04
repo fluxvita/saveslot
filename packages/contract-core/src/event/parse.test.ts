@@ -170,12 +170,16 @@ describe("parseEvent: valid events", () => {
         "SystemPrincipal",
         "UserPrincipal",
         // deletion events (parse-deletion.test.ts)
+        "ConfirmedRef",
         "DeletionCancelledTarget",
         "DeletionConfirmedTarget",
         "DeletionExecutedTarget",
+        "DeletionRefs",
         "ItemIdList",
         "KeptEffective",
         "KeptSuperseded",
+        "ListedDeletion",
+        "MaxIds",
         "Positions",
         "Recreated",
         "Restated",
@@ -761,12 +765,20 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(parse(withHeader(confirming, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
     for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    // The types with a version 2: the table says so.
+    // The types with a version 2 (for the two deletion events, a whole slot's deletion form,
+    // §5.9): the table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
-    ).toEqual(["slot.policy_set", "schema.compiled", "item.created", "item.refreshed"]);
+    ).toEqual([
+      "slot.policy_set",
+      "schema.compiled",
+      "item.created",
+      "item.refreshed",
+      "deletion.confirmed",
+      "deletion.executed",
+    ]);
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(3))

@@ -166,6 +166,53 @@ const SAMPLES: Record<string, Sample> = {
       positions: [{ seq: 27, path: "fields/f3/0" }],
     },
   },
+  // A whole slot's deletion (§5.9 «整个 slot 的删除»): v = 2, a position by `upto`, no list.
+  "deletion.confirmed (whole slot)": {
+    header: { ...head("deletion.confirmed", 70), v: 2 },
+    blocks: {
+      ctx,
+      request_key: { key: "k9" },
+      target: {
+        deletion: ITEM_B,
+        kind: "slot",
+        due_at: "2026-11-17T04:41:07.123Z",
+        sources: [],
+        origin: "request",
+        upto: 71,
+      },
+      positions: [],
+      summary: { hash: HASH },
+      superseded_items: [ITEM],
+      max_ids: { table: "t12", rule: null },
+      deletions: [
+        { deletion: ITEM, kind: "privacy" },
+        { deletion: `pi_${"5".repeat(16)}`, kind: "slot" },
+      ],
+    },
+  },
+  "deletion.executed (whole slot)": {
+    header: { ...tombstone(80), v: 2 },
+    blocks: {
+      target: { deletion: ITEM_B, reason: "expiry", upto: 71 },
+      positions: [],
+      confirmed: { seq: 70, due_at: "2026-11-17T04:41:07.123Z" },
+      max_ids: { table: "t12", rule: "r3" },
+      "deletions/0": {
+        deletion: ITEM,
+        kind: "privacy",
+        seq: 50,
+        due_at: "2026-11-11T04:41:07.123Z",
+        state: "executed",
+      },
+      "deletions/1": {
+        deletion: `pi_${"5".repeat(16)}`,
+        kind: "slot",
+        seq: 40,
+        due_at: "2026-11-09T04:41:07.123Z",
+        state: "cancelled",
+      },
+    },
+  },
 };
 
 const parse = (s: Sample): ParseResult => parseEvent(s.header, s.blocks);
@@ -203,6 +250,9 @@ describe("parseEvent: the deletion events", () => {
     ResultField: [],
     ResultExistence: [],
     Restated: ["valid", "seen_valid", "deps", "restored", "no_value", "uncovered"],
+    // Without `upto` the tombstone is in the other form: refused, but by its version and the
+    // blocks only a whole slot's has, not on `target` (see the whole-slot tests below).
+    "deletion.executed (whole slot) target": ["upto"],
   };
   const shapeOf = (path: string) =>
     /^results\/\d+\/fields\//.test(path)
@@ -222,7 +272,7 @@ describe("parseEvent: the deletion events", () => {
   it.each(cases)("%s %s: refuses an unknown key and a missing required key", (name, path, v) => {
     const s = S(name);
     expect(issues(parse(withBlock(s, path, { ...v, zz: 1 })))).toContain(`${path}: unknown key zz`);
-    const optional = OPTIONAL[shapeOf(path)] ?? [];
+    const optional = OPTIONAL[`${name} ${path}`] ?? OPTIONAL[shapeOf(path)] ?? [];
     for (const k of Object.keys(v)) {
       const { [k]: _, ...rest } = v;
       const got = issues(parse(withBlock(s, path, rest)));
@@ -496,5 +546,116 @@ describe("parseEvent: rules between the blocks of one deletion event", () => {
   it("at most one of request_key and idempotency", () => {
     const c = withBlock(S(C), "idempotency", { key: "k1", fingerprint: HASH });
     expect(issues(parse(c))).toContain("event: request_key and idempotency");
+  });
+});
+
+describe("parseEvent: a whole slot's deletion (§5.9 «整个 slot 的删除»)", () => {
+  const WC = "deletion.confirmed (whole slot)";
+  const WE = "deletion.executed (whole slot)";
+  const C = "deletion.confirmed";
+  const E = "deletion.executed";
+  const withHeader = (x: Sample, h: Record<string, unknown>): Sample => ({
+    ...x,
+    header: { ...x.header, ...h },
+  });
+
+  it("is at v = 2 exactly in its whole-slot form, on both events", () => {
+    expect(issues(parse(withHeader(S(WC), { v: 1 })))).toContain(
+      "header.v: not the version of its form",
+    );
+    expect(issues(parse(withHeader(S(WE), { v: 1 })))).toContain(
+      "header.v: not the version of its form",
+    );
+    expect(issues(parse(withHeader(S(C), { v: 2 })))).toContain(
+      "header.v: not the version of its form",
+    );
+    expect(issues(parse(withHeader(S(E), { v: 2 })))).toContain(
+      "header.v: not the version of its form",
+    );
+  });
+
+  it("the confirmation: upto and no source on a whole slot's, the other way on a deletion by source", () => {
+    expect(issues(parse(patched(WC, "target", { upto: undefined })))).toContain("target: upto");
+    expect(issues(parse(patched(WC, "target", { sources: [26] })))).toContain(
+      "target.sources: not empty on a whole slot's deletion",
+    );
+    expect(issues(parse(patched(C, "target", { upto: 50 })))).toContain(
+      "target: upto only on a whole slot's deletion",
+    );
+    expect(issues(parse(patched(WC, "target", { upto: 69 })))).toContain(
+      "target.upto: before the event",
+    );
+  });
+
+  it("a whole slot's form lists no position and no result, and has its own blocks", () => {
+    for (const name of [WC, WE]) {
+      expect(issues(parse(withBlock(S(name), "positions", [{ seq: 27, path: "text" }])))).toContain(
+        "positions: not empty",
+      );
+    }
+    expect(issues(parse(without(S(WC), "max_ids")))).toContain(
+      "max_ids: required on a whole slot's deletion",
+    );
+    expect(issues(parse(without(S(WC), "deletions")))).toContain(
+      "deletions: required on a whole slot's deletion",
+    );
+    expect(issues(parse(without(S(WE), "confirmed")))).toContain(
+      "confirmed: required on a whole slot's deletion",
+    );
+    const restated = withBlock(S(WC), "restated/0", {
+      event: 19,
+      field: "f2",
+      k: 1,
+      status: "dropped",
+    });
+    expect(issues(parse(restated))).toContain("restated/0: not on a whole slot's deletion");
+    // Its own summary is within `upto`, not on a list.
+    expect(parse(S(WC))).toEqual({ ok: true, type: C });
+  });
+
+  it("the other form has none of a whole slot's blocks", () => {
+    expect(issues(parse(withBlock(S(C), "max_ids", { table: null, rule: null })))).toContain(
+      "max_ids: only on a whole slot's deletion",
+    );
+    expect(issues(parse(withBlock(S(C), "deletions", [])))).toContain(
+      "deletions: only on a whole slot's deletion",
+    );
+    const listed = S(WE).blocks["deletions/0"] as Record<string, unknown>;
+    expect(issues(parse(withBlock(S(E), "deletions/0", listed)))).toContain(
+      "deletions/0: only on a whole slot's deletion",
+    );
+    expect(issues(parse(withBlock(S(E), "confirmed", { seq: 1, due_at: AT })))).toContain(
+      "confirmed: only on a whole slot's deletion",
+    );
+  });
+
+  it("the tombstone: its list from 0 without a gap, no deletion twice, an earlier whole-slot deletion cancelled", () => {
+    expect(issues(parse(without(S(WE), "deletions/0")))).toContain(
+      "deletions: indices not from 0 without a gap",
+    );
+    // Without `upto` it is in the other form, which has none of these blocks.
+    const noUpto = issues(parse(patched(WE, "target", { upto: undefined })));
+    expect(noUpto).toContain("header.v: not the version of its form");
+    expect(noUpto).toContain("confirmed: only on a whole slot's deletion");
+    const twice = withBlock(S(WE), "deletions/1", S(WE).blocks["deletions/0"]);
+    expect(issues(parse(twice))).toContain("deletions: duplicate deletion");
+    expect(issues(parse(patched(WE, "deletions/1", { state: "executed" })))).toContain(
+      "deletions/1: state",
+    );
+    expect(issues(parse(patched(WE, "confirmed", { seq: 80 })))).toContain(
+      "confirmed.seq: not before the tombstone",
+    );
+    expect(issues(parse(patched(WE, "target", { upto: 60 })))).toContain(
+      "target.upto: before its confirmation",
+    );
+  });
+
+  it("the confirmation's list names no deletion twice; max_ids are IDs or null", () => {
+    const d = S(WC).blocks["deletions"] as unknown[];
+    expect(issues(parse(withBlock(S(WC), "deletions", [d[0], d[0]])))).toContain(
+      "deletions: duplicate deletion",
+    );
+    expect(issues(parse(patched(WC, "max_ids", { table: "12" })))).toContain("max_ids: table");
+    expect(issues(parse(patched(WC, "max_ids", { rule: "t3" })))).toContain("max_ids: rule");
   });
 });
