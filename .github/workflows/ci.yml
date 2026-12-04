@@ -294,18 +294,28 @@ jobs:
           /usr/lib/postgresql/18/bin/pg_dump --version
       # The in-place residue clean-up needs `wal_recycle = off` (02-architecture §7), which the
       # image leaves on: without it the clean-up refuses before its first step, and the tests
-      # would only ever see that refusal. A reload is enough for this setting; read back.
-      - name: wal_recycle off
+      # would only ever see that refusal. Its tests of what holds the clean-up back need prepared
+      # transactions (`max_prepared_transactions` > 0) and logical replication slots
+      # (`wal_level = logical`); without them those tests fail, as the run is required. A service
+      # container takes no server arguments, and the last two are read only at the server's start:
+      # set through ALTER SYSTEM, the container restarted, all three read back.
+      - name: instance settings
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
         run: |
           psql "$SAVESLOT_TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET wal_recycle = off" -c "SELECT pg_reload_conf()"
-          for _ in $(seq 50); do
-            v=$(psql "$SAVESLOT_TEST_POSTGRES_URL" -Atc "SHOW wal_recycle")
-            [ "$v" = off ] && break
+            -c "ALTER SYSTEM SET wal_recycle = off" \
+            -c "ALTER SYSTEM SET max_prepared_transactions = 5" \
+            -c "ALTER SYSTEM SET wal_level = logical"
+          docker restart "$CONTAINER"
+          for _ in $(seq 100); do
+            pg_isready -q -d "$SAVESLOT_TEST_POSTGRES_URL" && break
             sleep 0.2
           done
-          echo "wal_recycle = $v"
-          [ "$v" = off ]
+          v=$(psql "$SAVESLOT_TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 -At \
+            -c "SELECT current_setting('wal_recycle') || ' ' || current_setting('max_prepared_transactions') || ' ' || current_setting('wal_level')")
+          echo "wal_recycle, max_prepared_transactions, wal_level: $v"
+          [ "$v" = "off 5 logical" ]
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

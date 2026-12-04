@@ -1086,6 +1086,126 @@ describe.skipIf(cell === undefined)("against a server", () => {
       TP,
     );
 
+    /**
+     * Whether the instance runs with what a case needs, a setting only a restart changes. Where it
+     * does not, the case is skipped, saying so on stderr; with SAVESLOT_TEST_POSTGRES_REQUIRED=1 it
+     * fails instead, so that a run meant to cover these holders cannot pass by skipping them.
+     */
+    async function instanceRuns(skip: () => void, what: "prepared" | "logical"): Promise<void> {
+      const r = await pg.admin(
+        `SELECT current_setting('max_prepared_transactions')::int > 0 AS prepared,
+           current_setting('wal_level') = 'logical' AS logical`,
+      );
+      if (r.rows[0]?.[what] === true) return;
+      const setting = what === "prepared" ? "max_prepared_transactions > 0" : "wal_level = logical";
+      if (process.env["SAVESLOT_TEST_POSTGRES_REQUIRED"] === "1") {
+        throw new Error(
+          `SAVESLOT_TEST_POSTGRES_REQUIRED=1, but the instance does not run with ${setting}`,
+        );
+      }
+      process.stderr.write(
+        `skipped: a residue clean-up case (the instance does not run with ${setting})\n`,
+      );
+      skip();
+    }
+
+    it(
+      "a prepared transaction from before the deletion, which no session shows: not done (snapshot_timeout)",
+      async (ctx) => {
+        await instanceRuns(() => ctx.skip(), "prepared");
+        const db = pg.name();
+        const gid = `sst_gid_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+        let prepared = false;
+        const s = await quick.open(pg.ref(db), { create: true });
+        try {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          await s.write(async (tx) => {
+            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+            await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+          });
+          // A transaction of this database with an ID, holding no lock on `notes`, prepared: its
+          // session then ends, so only pg_prepared_xacts shows it.
+          const c = await Connection.connect(pg.cell, db);
+          try {
+            await c.run("BEGIN");
+            await c.run("SELECT pg_current_xact_id()");
+            await c.run(`PREPARE TRANSACTION '${gid}'`);
+            prepared = true;
+          } finally {
+            await c.end();
+          }
+          await s.write((tx) => tx.exec("DELETE FROM notes"));
+          expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+          await pg.sql(db, `ROLLBACK PREPARED '${gid}'`);
+          prepared = false;
+          expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
+          expect(await onDisk(db)).toBe(false);
+        } finally {
+          // A database with a prepared transaction in it cannot be dropped.
+          if (prepared) await pg.sql(db, `ROLLBACK PREPARED '${gid}'`).catch(() => {});
+          await s.close();
+        }
+      },
+      TP,
+    );
+
+    // A logical slot holds the catalogs of every database back to its catalog_xmin, pg_statistic
+    // among them, whichever database it is of. Made after the tables' rewrite, it is the second
+    // wait (before pg_statistic's rewrite) that it holds. Making one waits for every transaction
+    // then running to end: never while a prepared transaction is held (the case above lets its go).
+    for (const of of ["this database", "another database"] as const) {
+      it(
+        `a logical replication slot of ${of}, made before pg_statistic's rewrite: not done (snapshot_timeout)`,
+        async (ctx) => {
+          await instanceRuns(() => ctx.skip(), "logical");
+          const db = pg.name();
+          const slot = `sst_slot_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+          const on = of === "this database" ? db : (pg.cell.maintenanceDatabase ?? "postgres");
+          let made = false;
+          let held = false;
+          const b = new PostgresBackend({
+            cells: { [CELL]: pg.cell },
+            purgeSnapshotWaitMs: 300,
+            purgeBeforeStep: async (step) => {
+              if (step === "analyze" && !made) {
+                made = true;
+                await pg.sql(
+                  on,
+                  "SELECT 1 FROM pg_create_logical_replication_slot($1, 'pgoutput')",
+                  [slot],
+                );
+                held = true;
+              }
+            },
+          });
+          const drop = async () => {
+            if (held) await pg.sql(on, "SELECT pg_drop_replication_slot($1)", [slot]);
+            held = false;
+          };
+          const s = await b.open(pg.ref(db), { create: true });
+          try {
+            const { su, off } = await expectedMode(db);
+            if (!su || !off) ctx.skip();
+            await s.write(async (tx) => {
+              await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+              await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+            });
+            await s.write((tx) => tx.exec("DELETE FROM notes"));
+            expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+            expect(held).toBe(true);
+            await drop();
+            expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
+          } finally {
+            // A database a slot is of cannot be dropped; a slot left would hold the instance.
+            await drop().catch(() => {});
+            await s.close();
+          }
+        },
+        TP,
+      );
+    }
+
     it(
       "a role without the grants: residueMode names them, and a step it may not run is purge_permission",
       async (ctx) => {
