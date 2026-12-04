@@ -41,6 +41,8 @@ export {
 } from "./judge/scenarios.fixture.ts";
 // Which judged steps give a row a new version, as the version table has it.
 export { cellsOf, givesVersion, seenAsVersions, versionsOf } from "./judge/versions.fixture.ts";
+// A migration's build state, read and written (store-pglite migration-build-state.test).
+export * as buildState from "./ops/migration-build-state.ts";
 // An item's entries as its events give them (tests check a detail against them).
 export { actorsNow, itemEntries } from "./pending/index.ts";
 export { CREATIONS_SQL } from "./read/changes.ts";
