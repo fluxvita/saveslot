@@ -365,7 +365,9 @@ async function browser(
     ] as const) {
       url.searchParams.set(k, v);
     }
-    o.io.err(`${TEXTS.loginOpen}\n  ${url.href}\n`);
+    // Opened for them, it says so: an address told to open as well gets opened twice, and two
+    // sign-ins at once in one browser are one too many.
+    o.io.err(`${o.open === undefined ? TEXTS.loginOpen : TEXTS.loginOpened}\n  ${url.href}\n`);
     o.open?.(url.href);
     // Only a callback of this sign-in's `state` comes through (`listen`).
     const q = await settle(cb.query, o.waitMs, d.stop);
