@@ -8,7 +8,7 @@ The examples continue with the same ledger.
 
 > This chapter describes the full design; where the first version does not do something, it is marked on the spot.
 >
-> **0.2.0 does not provide privacy deletion yet**: where this chapter speaks of deletion (the preview before a deletion, how deleted rows and values show in reads and flags), it describes the design, which comes in later versions ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7). 0.2.0 also does not clean up read records yet (section 8).
+> **Privacy deletion in this version goes only as far as the preview and the confirmation**: where this chapter speaks of deletion (the preview before a deletion, how deleted rows and values show in reads and flags), this version does so; where it speaks of what follows cancelling or physical erasure at expiry, it describes the design ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C --> This version also does not clean up read records yet (section 8).
 
 ## 1. What reading is for: supplying data
 
@@ -134,7 +134,7 @@ Provenance is not expanded by default; when needed, trace back step by step to t
 
 ## 6. Source data: `sources`
 
-It lists, searches and reads source data, answering "how did I put it last time". Reading a piece of source data returns what data it produced; for a deleted one, only the deletion time and the reason code are returned, without content. The preview before a deletion is also started through it (chapter 8; not provided yet in 0.2.0).
+It lists, searches and reads source data, answering "how did I put it last time". Reading a piece of source data returns what data it produced; for a deleted one, only the deletion time and the reason code are returned, without content. The preview before a deletion is also started through it (chapter 8; over HTTP in this version, not yet through MCP or the command line)<!-- #388 depends on #461, #463 -->.
 
 > The search in the first version is substring matching, with no full-text index.
 
@@ -163,7 +163,7 @@ How a query condition is recorded: as a "shape" with all concrete values removed
 
 The cost is held down, and in exchange the precision gets coarser: a table-level record cannot say whether this read actually used some particular row. So when the impact query in the next section meets this kind of read, it can only report "possibly affected", preferring to over-report rather than miss. The threshold of 1,000 is an empirical initial value and will be adjusted with evaluations.
 
-Read records do not go into the permanent log. They are large in volume and have their own retention period, and are cleaned up when it expires. By design, the retention period is a setting of this user, with an initial value of 180 days and not lower than 30 days. 0.2.0 does not clean up by the retention period yet: read records only grow. Nor can the setting be set in 0.2.0: `saveslot config set read_log.retention_days` reports `unsupported_key` (chapter 11). It belongs to the class (c) local runtime state described in chapter 3; the cost is that after an export the read history does not travel with the data, and "who read" cannot be looked up once the retention period has passed.
+Read records do not go into the permanent log. They are large in volume and have their own retention period, and are cleaned up when it expires. By design, the retention period is a setting of this user, with an initial value of 180 days and not lower than 30 days. This version does not clean up by the retention period yet: read records only grow. Nor can the setting be set in this version: `saveslot config set read_log.retention_days` reports `unsupported_key` (chapter 11). It belongs to the class (c) local runtime state described in chapter 3; the cost is that after an export the read history does not travel with the data, and "who read" cannot be looked up once the retention period has passed.
 
 It has three uses: the impact query in the next section, reconstructing "which version a given task saw at the time", and the fallback when `ver` was not given (chapter 5).
 
@@ -213,7 +213,7 @@ The conclusion first: both flags say "the value you looked at has later changed"
 | Who sees it | Only the connection that read the old value, the next time it reads the relevant data | Any party that reads the dependent row (the row that declared the premise) |
 | Updates (`update`) on event tables and timeless tables | Does not trigger: the value read earlier was correct at the time | Triggers: the dependent row is standing on a value that has already changed |
 | Correction, revoke; value changes on state tables | Triggers | Triggers |
-| Privacy deletion changed a value (not provided yet in 0.2.0) | Only removes, never adds | Adds, with the reason "deleted" |
+| Privacy deletion changed a value | Only removes, never adds | Adds, with the reason "deleted" |
 | The value returns to what it was | Flag removed | Flag removed |
 | Where it is stored | Local runtime state: like read records it has a retention period and does not travel with an export | Derived from the log: the declaration and every state change are events, so it is still there after an export and a restore |
 | What the agent has to do | Nothing; the read is recorded automatically | Declare at write time; after seeing the flag, rewrite, restate or clear |

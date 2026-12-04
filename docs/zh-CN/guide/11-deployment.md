@@ -64,8 +64,8 @@ Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具�
 | `saveslot_pending`      | 读     | 列出待处理事项，看某一项的详情                                    |
 | `saveslot_write`        | 写     | 写入：新增、变更、纠错、撤销                                     |
 | `saveslot_resolve`      | 写     | 处理一个待处理事项                                          |
-| `saveslot_schema_draft` | 写     | 提交 schema 草稿：建 slot、改已有 slot 的 schema（0.2.0 能生效哪些改动见第 9 章） |
-| `saveslot_delete`       | 写     | 执行一次已预览的删除（0.2.0 尚未提供）                              |
+| `saveslot_schema_draft` | 写     | 提交 schema 草稿：建 slot、改已有 slot 的 schema（这一版能生效哪些改动见第 9 章） |
+| `saveslot_delete`       | 写     | 执行一次已预览的删除（这一版尚未提供，删除经 HTTP）<!-- #388 依赖 #461 -->                              |
 
 完整设计里还有两个与"重新抽取"有关的工具，随那部分功能后做。
 
@@ -169,17 +169,17 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connections list / revoke` |
 | 打印放进宿主长期记忆或规则文件的文案与接入收尾话术 | `saveslot snippet` |
 | 处理待处理事项 | `saveslot pending`、`saveslot pending show`、`saveslot pending resolve` |
-| 删除与撤回（0.2.0 尚未提供） | `saveslot delete`、`saveslot delete cancel` |
+| 删除与撤回（这一版尚未提供，删除经 HTTP）<!-- #388 依赖 #463、#329 B --> | `saveslot delete`、`saveslot delete cancel` |
 | 查数据、看历史 | `saveslot query`、`saveslot history`、`saveslot sql`、`saveslot sources` |
 | 看谁读过什么 | `saveslot reads` |
-| 校验、对拍（对拍 0.2.0 尚未提供） | `saveslot verify`、`saveslot verify --replay` |
+| 校验、对拍（对拍这一版尚未提供） | `saveslot verify`、`saveslot verify --replay` |
 | 导出（可选口令加密）、导入到空的账户 | `saveslot export`、`saveslot import` |
 
 三点设计值得知道：
 
 - **命令行不做业务写入。** 没有 `saveslot write`。写入需要把一句话变成意图、行、值和证据，这是 Agent 的事。人想改数据，对 Agent 说，那句话就是证据。
 - **命令行不直接碰数据目录。** 除了初始化那一次，所有命令都经 saveslot 服务。这样单写者和读取留痕都不会被绕过。
-- **确认时绑定的是人刚看到的那一份。** 处理事项时，命令行先把详情展示出来，再用展示时拿到的事项版本去执行；删除时用的是刚展示的那份预览的句柄，确认要求输入完整的 `delete`，不接受按一下 `y`（删除 0.2.0 尚未提供，见上表）。
+- **确认时绑定的是人刚看到的那一份。** 处理事项时，命令行先把详情展示出来，再用展示时拿到的事项版本去执行；删除时用的是刚展示的那份预览的句柄，确认要求输入完整的 `delete`，不接受按一下 `y`（命令行的删除这一版尚未提供，见上表）。
 
 规格：[`../spec/06-cli.md`](../spec/06-cli.md)。
 
@@ -205,7 +205,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | `saveslot.read` | 全部读操作，含删除预览 | 每个连接实例都必须有 |
 | `saveslot.write` | 写入；处理与写入有关的事项 | 给 |
 | `saveslot.schema` | 提交 schema 草稿；处理 schema 变更事项 | 命令行签发时给；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选，不想给的自己去掉 |
-| `saveslot.delete` | 执行删除；撤回删除（0.2.0 尚未提供） | 命令行签发时不给，要显式要求；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选 |
+| `saveslot.delete` | 执行删除；撤回删除（撤回这一版尚未提供）<!-- #388 依赖 #329 B --> | 命令行签发时不给，要显式要求；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选 |
 
 命令行签发时用 `--scope` 调整。两种写法，不能混用：
 
@@ -319,7 +319,7 @@ saveslot CLI 只执行宿主自己提供的添加命令（`claude mcp add`、`co
 | `control/` | 控制面，是几个文件：凭证的哈希、租户目录、登记存储（删除登记、最高序号、恢复次数、"恢复进行中"与"导入进行中"标记）、句柄签名密钥 |
 | `credentials/` | 用户会话的令牌，只有当前系统用户可读 |
 
-配置文件 `config.toml` 不由 `init` 生成：没有它时每一项都取默认值。要改就用 `saveslot config set <项> <值>`，它只收这个版本用到的项（0.2.0 里是 `read_log.flush_seconds`、`mcp.autostart`、`upgrade.backup`）；用 `saveslot config get` 查看每一项现在的值与来源。读取记录的落盘间隔这类数值在这里（如 `read_log.flush_seconds`）。文件里有写错的地方时服务不启动，并指出是哪一项。
+配置文件 `config.toml` 不由 `init` 生成：没有它时每一项都取默认值。要改就用 `saveslot config set <项> <值>`，它只收这个版本用到的项（这一版里是 `read_log.flush_seconds`、`mcp.autostart`、`upgrade.backup`、`service.low_memory`）；用 `saveslot config get` 查看每一项现在的值与来源。读取记录的落盘间隔这类数值在这里（如 `read_log.flush_seconds`）。文件里有写错的地方时服务不启动，并指出是哪一项。
 
 数据目录不要放在 iCloud Drive、Dropbox 这类同步盘里，同步软件会在 saveslot 不知情时改动文件；saveslot 检测到时会警告。
 
@@ -355,7 +355,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 看到一条自检之外的读取记录，才说明 Agent 确实经这个连接实例连上了。在 Claude Code 里输入 `/mcp__saveslot__overview` 也一样：它会让 Agent 去读目录，产生一次这样的读取。
 
-出了问题，先跑 `saveslot doctor`。它逐项检查：服务在运行、套接字和凭证文件的权限、数据目录不在同步盘里、单写者锁、版本一致、开机自启的任务（它要运行的程序还在，用的 Node 版本受支持）、各宿主里 saveslot 的条目（用宿主自己的查看命令，不读它的配置文件）。设计里还有一项"有没有逾期没物理删除的删除"，0.2.0 还没有隐私删除，不列这一项。每项结果是"通过 / 不通过 / 提醒"。下面几项只给提醒、不算不通过：系统时钟比日志末端落后 5 分钟以上；某个宿主里的 saveslot 条目看不出指向的是这一个 saveslot 的路径（宿主可能换了写法，提醒里给出移除那一条的命令）；某个宿主里的 Agent 还没有经 saveslot 读过任何东西（如果已经让它记过而没有记上，多半是宿主没有允许它使用 saveslot 的工具，提醒里写着放行办法；刚接上还没用过时也会出现，用过一次就没有了）；**数据规模**，列出行数超过舒适线或实测线的表，以及事件总数、数据目录大小、最近一次打开数据的耗时，和实测范围对照（第 10 章第 5 节"关于数据量与日志的大小"）。
+出了问题，先跑 `saveslot doctor`。它逐项检查：服务在运行、套接字和凭证文件的权限、数据目录不在同步盘里、单写者锁、版本一致、开机自启的任务（它要运行的程序还在，用的 Node 版本受支持）、各宿主里 saveslot 的条目（用宿主自己的查看命令，不读它的配置文件）。设计里还有一项"有没有逾期没物理删除的删除"，这一版还不执行物理删除，不列这一项。<!-- #388 依赖 #329 C -->每项结果是"通过 / 不通过 / 提醒"。下面几项只给提醒、不算不通过：系统时钟比日志末端落后 5 分钟以上；某个宿主里的 saveslot 条目看不出指向的是这一个 saveslot 的路径（宿主可能换了写法，提醒里给出移除那一条的命令）；某个宿主里的 Agent 还没有经 saveslot 读过任何东西（如果已经让它记过而没有记上，多半是宿主没有允许它使用 saveslot 的工具，提醒里写着放行办法；刚接上还没用过时也会出现，用过一次就没有了）；**数据规模**，列出行数超过舒适线或实测线的表，以及事件总数、数据目录大小、最近一次打开数据的耗时，和实测范围对照（第 10 章第 5 节"关于数据量与日志的大小"）。
 
 **服务器模式的上手**：`saveslot setup --profile <名字>` 走同一条线，步骤换成——没登录就先 `saveslot login`（SSH 里没有浏览器时加 `--device`）；没有 slot 就按模板建；对选中的宿主执行远程形式的添加命令。这条路上没有令牌，凭证由宿主自己走 OAuth 取得，授权页上的那次"授权"就是那一次同意（第 2 节），所以这里不选权限。能自动接的只有 Claude Code 和 Codex，其余宿主用 `saveslot connect <宿主> --profile <名字>`。宿主里已经有一条 `saveslot`（比如本机那条）时不会被覆盖，setup 会给出移除它的命令。它不切换当前使用的 profile，最后会提示 `saveslot profile use <名字>`。自部署还需要先在服务器上用 `saveslot server init` 初始化、`saveslot server user add` 建账户。
 
@@ -442,7 +442,7 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 | 模式 | 怎么触发 |
 |---|---|
 | 服务器模式 | 运维命令 `saveslot server restore --tenant <租户>`（或 `--user <账户名>`） |
-| 本机模式 | `saveslot start --restored`（0.2.0 尚未提供，见本小节末尾） |
+| 本机模式 | `saveslot start --restored`（这一版尚未提供，见本小节末尾） |
 
 恢复流程做的事依次是：在控制面做一个"恢复进行中"的标记并把恢复次数加一；打开租户；追加一条"恢复"事件；按删除登记补删；补做已经到期的物理删除；核对；清掉标记；对外服务。
 
@@ -455,7 +455,7 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 
 发现之后，服务器模式下拒绝对外服务、提示走恢复流程；本机模式下自动走恢复流程（本机只有一个用户，没有运维，拒绝服务没有意义）。兜底发现不了全部情形：回退的幅度很小、期间又没有删除时看不出来。所以恢复应当一律显式触发。
 
-> 0.2.0 里的情形：本机模式还没有恢复流程，`saveslot start` 不收 `--restored`；打开时发现"恢复进行中"的标记，或日志末尾的序号低于最高序号，就停下、不对外服务，也不自动走恢复流程。最高序号只在关闭租户时推进，所以第一道兜底只看得出日志被拨回到上一次关闭租户时的末尾之前。第二道兜底（对删除登记）随隐私删除一起提供。服务器模式下发现日志落后时，对这个租户的请求答 `internal`，回复里不提 `saveslot server restore`。
+> 这一版里的情形：本机模式还没有恢复流程，`saveslot start` 不收 `--restored`；打开时发现"恢复进行中"的标记，或日志末尾的序号低于最高序号，就停下、不对外服务，也不自动走恢复流程。最高序号只在关闭租户时推进，所以第一道兜底只看得出日志被拨回到上一次关闭租户时的末尾之前。第二道兜底（对删除登记）随恢复后补删一起提供。服务器模式下发现日志落后时，对这个租户的请求答 `internal`，回复里不提 `saveslot server restore`。
 
 ### 恢复流程管不到的情形
 
@@ -471,7 +471,7 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 
 **从 0.1.0 起，升级 saveslot 不会让已有数据打不开**：新版本能打开此前任何一个发布的版本写下的数据，不用你先导出、再导入；配置文件和已经发出去的凭证也照常可用。这说的是数据，不是接口：1.0 之前小版本之间命令和接口可能有不兼容的变化，发布说明里会写明。
 
-装了新版之后第一次打开数据时，saveslot 检查存储的格式版本：比程序认识的低，就自动把它升级到当前格式；比程序认识的高（用新版写过、又换回了旧版程序），拒绝打开并提示升级，不冒险去写。（目前只有一个格式版本。原地升级的机制 0.2.0 起已经有了，升级的步骤还没有：第一次改格式的版本连同那一步一起发。0.1.0 之前开发期的数据不在承诺之内，需要重新初始化。）日志本身不用转换：新版内核必须能重放所有旧格式的事件，这是事件格式"只增不改"的含义。
+装了新版之后第一次打开数据时，saveslot 检查存储的格式版本：比程序认识的低，就自动把它升级到当前格式；比程序认识的高（用新版写过、又换回了旧版程序），拒绝打开并提示升级，不冒险去写。（目前只有一个格式版本：原地升级的机制已经有了，升级的步骤还没有，第一次改格式时连同那一步一起提供。<!-- #388 依赖 #228（存储格式 6） --> 0.1.0 之前开发期的数据不在承诺之内，需要重新初始化。）日志本身不用转换：新版内核必须能重放所有旧格式的事件，这是事件格式"只增不改"的含义。
 
 规格：[`../spec/02-architecture.md`](../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」；[`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion.md)「删除之后」；导出加密与导入的命令见 [`../spec/06-cli.md`](../spec/06-cli.md) 4.8；导入的规则见 [`../spec/04-contract.md`](../spec/04-contract.md) 第 17 节。
 
@@ -494,6 +494,6 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 | 本机模式的 Windows 支持 | macOS、Linux |
 | saveslot 自己调用模型 | 理解和抽取都由用户的 Agent 做 |
 
-0.2.0 两种模式都提供；它提供哪些、尚未提供哪些，见 [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) 第 7 节。
+这一版两种模式都提供；它提供哪些、尚未提供哪些，见 [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) 第 7 节。
 
 完整范围见 [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md)；后续规划见 [`../spec/01-positioning.md`](../spec/01-positioning.md)「后续规划」。

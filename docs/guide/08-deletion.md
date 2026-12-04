@@ -8,7 +8,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 > This chapter describes the complete design and marks on the spot what the first version does not do.
 >
-> **0.2.0 does not provide privacy deletion yet**: the preview, confirmation, grace period and cancellation, physical erasure at expiry, and re-applying deletions after a backup restore described in this chapter all come in later versions ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7). What 0.2.0 can do is revoke a row: the history is kept, and the revocation can be undone.
+> **Privacy deletion in this version goes only as far as the preview and the confirmation**: both over HTTP, not yet through MCP or the command line<!-- #388 depends on #461, #463 -->; after the confirmation the deleted content can no longer be read, but cancelling in the grace period, physical erasure at expiry and re-applying deletions after a backup restore are not provided yet, and what this chapter says of them is the design ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C -->
 
 ## 1. First, tell them apart: three kinds of "deletion", and deletion is not correction
 
@@ -18,7 +18,7 @@ When a user says "delete it", they may mean three different things:
 |---|---|---|---|
 | Revoke a row | This record should not exist ("that entry is a duplicate") | An ordinary write with intent `revoke`. The row is marked as revoked; the history and the original words are both kept | Yes |
 | Evidence deletion | The original words should not be kept, but the data derived from them may stay | Deletes only the original text; the values stay | No |
-| Privacy deletion | Forget it completely | The original text and everything derived from it are dealt with | Yes (specified by source data); not provided yet in 0.2.0 |
+| Privacy deletion | Forget it completely | The original text and everything derived from it are dealt with | Yes (specified by source data); only the preview and the confirmation in this version |
 
 What tells them apart is the user's intent, which the agent has to judge:
 
