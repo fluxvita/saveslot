@@ -15,8 +15,9 @@
 // - `read_pos` lies within the operation: not before its head, before this event;
 // - a partition's first write registers it with a `key` block; a registered partition's writes
 //   carry none, but for one registering it again under the same key once the block holding the
-//   mapping is pending deletion (registering again after a deletion cleared the key, at expiry,
-//   belongs with the tombstone's apply);
+//   mapping is pending deletion, and one giving the key back once a tombstone cleared it;
+// - with no group key (the event carries none, and its `key` block was removed or the mapping
+//   cleared), the partition recomputes to no rows and `emptied` and `checksum` are not checked;
 // - the derived row is set to the recomputed values with `ver` = the operation, or removed when
 //   emptied; `partitions` and `derived_reads` are kept.
 //
@@ -171,14 +172,23 @@ export function planDerived(
     }
   }
 
+  // No group key to recompute with (09 §5.7, apply): the event carries none, and the block that
+  // would give it was removed, or the mapping was cleared. Its group then has no content left in
+  // the state the log gives (a `key` block is listed only where a deletion emptied the group), so
+  // the partition recomputes to no rows (readDerived), and what the event's content says of its
+  // rows (`emptied`, the row it gave, `checksum`) rests on removed content and is not checked. The
+  // deletion's own derived writes bring the partition to the result online (09 §4.5).
+  const noGroupKey =
+    keyBlock === undefined &&
+    (input.registered === undefined ? keyRemoved : input.registered.groupKey === null);
+
   // The partition recomputed.
   const r = input.recomputed;
   if (r === undefined) throw inconsistent(`partition ${partition} was not recomputed`);
   if ("error" in r) throw inconsistent(`recomputing partition ${partition}: ${r.error}`);
-  // These checks hold for a replay of the log as it is; after a deletion's tombstone a replay's
-  // intermediate states may differ (06-derived «刷新范围与写入准入»: deletion's derived writes):
-  // when they may be relaxed is for deletion to settle.
-  if (emptied) {
+  if (noGroupKey) {
+    if (r.rows.length !== 0) throw inconsistent(`partition ${partition} has no group key but rows`);
+  } else if (emptied) {
     if (r.rows.length !== 0) throw inconsistent(`partition ${partition} is not empty`);
     if (!input.exists) throw inconsistent(`partition ${partition} has no row to empty`);
   } else if (r.rows.length !== 1) {
@@ -195,6 +205,7 @@ export function planDerived(
   }
   const checksum = present["checksum"] as Obj | undefined;
   if (
+    !noGroupKey &&
     checksum !== undefined &&
     row !== undefined &&
     checksum["checksum"] !== rowChecksum(row.values)
@@ -203,8 +214,10 @@ export function planDerived(
   }
 
   const l = derivedLayout(t);
-  if (row === undefined) changes.push({ kind: "derived_delete", table: l.table, partition });
-  else {
+  if (row === undefined) {
+    if (!noGroupKey || input.exists)
+      changes.push({ kind: "derived_delete", table: l.table, partition });
+  } else {
     changes.push({
       kind: "derived_set",
       table: l.table,
