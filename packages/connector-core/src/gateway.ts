@@ -6,7 +6,7 @@
 //
 // Writes are by source key only: every table must declare one, since a record is kept as the
 // mirror of the source's record with that key. `update` by key keeps the record as sent (fields
-// not sent keep their value); `revoke` by key marks the source's record deleted.
+// not sent keep their value); `revoke` by key marks the source's record deleted and drops its data.
 
 import {
   type Context,
@@ -388,8 +388,11 @@ async function write(
           continue;
         }
         seq = await nextSeq(tx, ctx.s);
+        // What the source deleted is not kept: only the key stays, for the subscriptions to revoke
+        // the row by. Nothing reads the data again; a record reported again is written from its
+        // `set` alone.
         await tx.query(
-          `update ${ctx.s}.records set deleted = true, seq = $5, updated_at = $6
+          `update ${ctx.s}.records set deleted = true, data = '', digest = '', seq = $5, updated_at = $6
            where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
           [c.sourceAccountId, slot, table.name, key, seq, now],
         );

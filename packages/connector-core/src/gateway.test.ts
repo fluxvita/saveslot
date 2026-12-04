@@ -52,6 +52,11 @@ async function opened(id: string, slot = "health", table = "sleep") {
   );
   const row = rows[0];
   if (!row) return undefined;
+  // What the source deleted keeps no data.
+  if (row.deleted) {
+    if (row.data !== "") throw new Error(`a deleted record keeps data: ${row.data}`);
+    return { data: {} as Record<string, unknown>, deleted: true };
+  }
   const data = JSON.parse(
     sealer(KEY).open(row.data, `record:${sourceAccount}:${slot}:${table}:${key}`),
   ) as Record<string, unknown>;
@@ -612,6 +617,14 @@ describe("a revoke by source key", () => {
 });
 
 describe("records at rest", () => {
+  it("keep no data of a record the source deleted, only its key", async () => {
+    await write(core, token, [nightOp("n1", { app: "com.example.secret-watch" })]);
+    await write(core, token, [revokeOp("n1")]);
+    const { rows } = await pg.query<{ data: string; digest: string; deleted: boolean }>(
+      "select data, digest, deleted from connector_core.records",
+    );
+    expect(rows).toEqual([{ data: "", digest: "", deleted: true }]);
+  });
   it("are sealed: the plain values are nowhere in the table, and another key does not open them", async () => {
     await write(core, token, [nightOp("n1", { app: "com.example.secret-watch" })]);
     const { rows } = await pg.query<Record<string, unknown>>(

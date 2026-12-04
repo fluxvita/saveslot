@@ -150,7 +150,33 @@ describe("migrating", () => {
       { id: "sa_1" },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 1 },
+      { version: 2 },
+    ]);
+  });
+
+  it("upgrades the first version: no data of deleted records", async () => {
+    const pg = new PGlite();
+    const db = pgliteDatabase(pg);
+    await migrate(db, "connector_core");
+    // As the first version left it.
+    await db.query("update connector_core.meta set version = 1");
+    await db.query(
+      "insert into connector_core.source_accounts values ('sa_1', 'acc_ada', 'hc', now())",
+    );
+    await db.query("insert into connector_core.layouts values ('sa_1', 'health', 'UTC', now())");
+    await db.query(`insert into connector_core.records values
+      ('sa_1', 'health', 'sleep', '["n1"]', 'sealed-1', 'd1', true, 1, now()),
+      ('sa_1', 'health', 'sleep', '["n2"]', 'sealed-2', 'd2', false, 2, now())`);
+    await migrate(db, "connector_core");
+    expect(
+      (await db.query("select record_key, data, digest from connector_core.records order by seq"))
+        .rows,
+    ).toEqual([
+      { record_key: '["n1"]', data: "", digest: "" },
+      { record_key: '["n2"]', data: "sealed-2", digest: "d2" },
+    ]);
+    expect((await db.query("select version from connector_core.meta")).rows).toEqual([
+      { version: 2 },
     ]);
   });
 
@@ -158,10 +184,10 @@ describe("migrating", () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
     await migrate(db, "connector_core");
-    await db.query("update connector_core.meta set version = 2");
-    await expect(migrate(db, "connector_core")).rejects.toThrow(/newer version \(2\)/);
+    await db.query("update connector_core.meta set version = 3");
+    await expect(migrate(db, "connector_core")).rejects.toThrow(/newer version \(3\)/);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 2 },
+      { version: 3 },
     ]);
   });
 
