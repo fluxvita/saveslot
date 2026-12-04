@@ -527,6 +527,7 @@ export async function runOperation(o: {
               onMigrationFailed: (migration, detail) =>
                 o.warn("migration_failed", { migration, detail }),
               anchor: o.tenant.anchor,
+              ...(o.tenant.buildsToEnd === true ? { toEnd: true } : {}),
             }),
           );
         case "schema_draft":

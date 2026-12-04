@@ -138,7 +138,7 @@ async function sourcesOf(tx: ReadTx, seq: number, path: string): Promise<string[
 export type MigrationStepResult =
   | { readonly outcome: "none"; readonly migration: string }
   | { readonly outcome: "building"; readonly migration: string; readonly waiting?: true }
-  /** Opening only: an error that is not the build failing; the migration stays started. */
+  /** A scheduled step only: an error that is not the build failing; the migration stays started. */
   | { readonly outcome: "deferred"; readonly migration: string; readonly sqlState?: string }
   | {
       readonly outcome: "switched";
@@ -935,8 +935,9 @@ export async function migrationStep(
 
 /**
  * Migration `id` built to its end, step after step, in this call: switched, failed, or left
- * `building` when a step waits on another's mark, or `deferred`. What a confirmation and an opening
- * do until a scheduler goes on with the build between requests (08 «由谁推进»).
+ * `building` when a step waits on another's mark. The server mode's confirmation and opening, until it
+ * has a scheduler for builds; the local mode's service takes one step at a time
+ * (`advanceMigrations`).
  */
 export async function runMigration(
   store: TenantStore,
@@ -958,23 +959,26 @@ export function migrationStanding(store: TenantStore, id: string): Promise<Migra
   return store.read((tx) => standing(tx, id));
 }
 
+type Scheduled = {
+  readonly now: string;
+  readonly owner?: MarkOwner;
+  readonly testing?: MigrationStepTesting;
+};
+
 /**
- * `openTenant`'s step for migrations (02-architecture §4 `openTenant`; 08-schema-migration «失败与
- * 崩溃»): every migration started and neither switched nor failed is gone on with to its end
- * (`runMigration`), or its failure recorded. The host calls it when the tenant is to serve, before
- * any call reaches it. Each step's transactions take the tenant's write lock (02-architecture §7
- * «锁与格式核对») and read the migration and its build state again, so two processes opening the
- * same tenant do not build twice. An error that is not the build failing does not keep the tenant
- * from serving: the migration is `deferred` (the host logs it, with no error text) and stays started.
+ * Each migration started and neither switched nor failed gone on with by `go` (one step, or to its
+ * end), an error that is not the build failing turned into `deferred` (the host logs it, with no
+ * error text): the tenant serves on its earlier version and the migration stays started.
  */
-export async function resumeMigrations(
+async function eachStarted(
   store: TenantStore,
-  o: { readonly now: string; readonly owner?: MarkOwner; readonly testing?: MigrationStepTesting },
+  o: Scheduled,
+  go: typeof migrationStep,
 ): Promise<MigrationStepResult[]> {
   const out: MigrationStepResult[] = [];
   for (const id of await store.read((tx) => startedMigrations(tx))) {
     try {
-      const r = await runMigration(store, {
+      const r = await go(store, {
         id,
         now: o.now,
         ...(o.owner !== undefined ? { owner: o.owner } : {}),
@@ -982,8 +986,6 @@ export async function resumeMigrations(
       });
       if (r.outcome !== "none") out.push(r);
     } catch (e) {
-      // Not the build failing (a lost connection, a timeout): the tenant serves on its earlier
-      // version, and the next opening takes the migration up again.
       if (migrationErrorClass(e) !== "retry") throw e;
       const state = sqlStateOf(e);
       out.push({
@@ -994,6 +996,30 @@ export async function resumeMigrations(
     }
   }
   return out;
+}
+
+/**
+ * The scheduler's turn on an open tenant (02-architecture §7 «推进迁移»; 08 «由谁推进»): one step
+ * (`migrationStep`) of each migration started and neither switched nor failed. A result still
+ * `building` and not `waiting` is to be gone on with soon; the host lets the reads and writes
+ * queued meanwhile go first. An error that is not the build failing is `deferred`, the migration
+ * left for a later turn.
+ */
+export function advanceMigrations(
+  store: TenantStore,
+  o: Scheduled,
+): Promise<MigrationStepResult[]> {
+  return eachStarted(store, o, migrationStep);
+}
+
+/**
+ * Every migration started built to its end in this call, or its failure recorded (`runMigration`
+ * for each): what the server mode's opening does until it has a scheduler for builds, and what tests
+ * drive a build with when they do not go turn by turn. The local mode's opening serves at once and
+ * its service goes on with the build (`advanceMigrations`).
+ */
+export function resumeMigrations(store: TenantStore, o: Scheduled): Promise<MigrationStepResult[]> {
+  return eachStarted(store, o, runMigration);
 }
 
 /** The migration a `schema_change` item's confirmation started, by the item's draft; or none. */

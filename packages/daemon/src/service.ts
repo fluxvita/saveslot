@@ -51,6 +51,7 @@ import { join, resolve } from "node:path";
 import type { HealthBody, LocalListener, ToolResultSeen } from "@fluxvita/saveslot-server";
 import { listenLocal } from "@fluxvita/saveslot-server";
 import {
+  advanceLocalMigrations,
   type BackupEvent,
   ControlFileError,
   Credentials,
@@ -98,6 +99,12 @@ export interface RunServiceOptions {
   readonly probeMs?: number;
   /** Interval of writing the buffered reads (`flushReads`), in milliseconds (default 5000, §7). */
   readonly readsFlushMs?: number;
+  /**
+   * Interval of looking for a migration to go on with (§7 «推进迁移»), in milliseconds (default
+   * 1000). A build is gone on with step after step, not at this interval: the next step follows the
+   * last at once, after the reads and writes queued meanwhile.
+   */
+  readonly migrationsMs?: number;
   /** The server-computed request key's window, in milliseconds (default 10 minutes). */
   readonly requestKeyWindowMs?: number;
   /** The clock (tests). */
@@ -389,6 +396,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   let ownSocket: FileId | undefined;
   let ownPid: FileId | undefined;
   let readsFlush: NodeJS.Timeout | undefined;
+  let migrations: NodeJS.Timeout | undefined;
   /** The evaluation results' file, open while the service runs on the test clock. */
   let evalResults: number | undefined;
   const onToolResult = (seen: ToolResultSeen) => {
@@ -452,6 +460,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       say("stopping");
       if (probe !== undefined) clearInterval(probe);
       if (readsFlush !== undefined) clearInterval(readsFlush);
+      if (migrations !== undefined) clearInterval(migrations);
       if (evalResults !== undefined) {
         closeSync(evalResults);
         evalResults = undefined;
@@ -878,6 +887,42 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           },
         );
     }, o.readsFlushMs ?? 5000);
+    let advancing = false;
+    // The migrations started on the tenant, one step of each a turn (§7 «推进迁移»): one turn at a
+    // time, a use of the tenant as the flush is. A build still to be gone on with gets its next turn
+    // at once, queued after the reads and writes that came meanwhile, so they wait one step at most.
+    const advance = () => {
+      const t = tenant;
+      if (t === undefined || state !== "ready" || advancing || gate.importing) return;
+      advancing = true;
+      gate
+        .use(() => advanceLocalMigrations(t, now()))
+        .then(
+          (results) => {
+            advancing = false;
+            for (const r of results) {
+              if (r.outcome === "deferred")
+                say("migration_deferred", {
+                  migration: r.migration,
+                  ...(r.sqlState !== undefined ? { sql_state: r.sqlState } : {}),
+                });
+              else if (r.outcome === "failed")
+                say("migration_failed", {
+                  migration: r.migration,
+                  ...(r.detail !== undefined ? { detail: r.detail } : {}),
+                });
+            }
+            if (results.some((r) => r.outcome === "building" && r.waiting !== true))
+              setImmediate(advance);
+          },
+          (e: unknown) => {
+            advancing = false;
+            if (state === "ready") say("migration_step_failed", { code: codeOf(e) });
+          },
+        );
+    };
+    migrations = setInterval(advance, o.migrationsMs ?? 1000);
+    advance();
   })();
   await opening;
   return handle;

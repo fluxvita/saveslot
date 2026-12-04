@@ -219,11 +219,12 @@ describe("building and switching come later", () => {
         ["add_optional_field", false],
       ]);
       expect(
-        await resolve(s.store, ctx(), {
-          id: d.item.id,
-          decision: "confirm",
-          item_ver: d.item.item_ver,
-        }),
+        await resolve(
+          s.store,
+          ctx(),
+          { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver },
+          { toEnd: true },
+        ),
       ).toMatchObject({ status: "resolved", schema: { switched: true, sv: 2 } });
     },
     T,
@@ -285,11 +286,12 @@ describe("building and switching come later", () => {
       const d = await draft(items(1, (f) => (f[1].values = ["a"])));
       expect(d).toMatchObject({ outcome: "pending" });
       expect(
-        await resolve(s.store, ctx(), {
-          id: d.item.id,
-          decision: "confirm",
-          item_ver: d.item.item_ver,
-        }),
+        await resolve(
+          s.store,
+          ctx(),
+          { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver },
+          { toEnd: true },
+        ),
       ).toMatchObject({ status: "resolved", schema: { switched: true, sv: 2 } });
       const types = await s.store.read(async (tx) =>
         (

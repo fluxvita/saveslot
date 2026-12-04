@@ -18,7 +18,7 @@ const [home, source] = process.argv.slice(2) as [string, string];
 const NOW = "2026-11-10T08:00:00.000Z";
 
 try {
-  const r = await openLocalTenant({ home, backend: testBackend(), now: () => NOW });
+  const r = await openLocalTenant({ home, backend: testBackend() });
   if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);
   const t = r.tenant;
   const putDeletion = async (

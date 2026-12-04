@@ -31,6 +31,12 @@ export interface ServedTenant {
    * connection gone throws `RetryOnLostConnection`, and the use lends it once more (opened again).
    */
   readonly retryOnLost?: boolean;
+  /**
+   * The server mode, until it has a scheduler for builds (02-architecture §7 «推进迁移»): a
+   * confirmation's migration is built to its end in the call, not one step for a scheduler to go on
+   * with.
+   */
+  readonly buildsToEnd?: true;
 }
 
 export interface ConnectionIssuer {

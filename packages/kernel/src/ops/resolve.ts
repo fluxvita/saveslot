@@ -28,7 +28,13 @@ import { createOpsContext } from "./context.ts";
 import { cancelDeletion } from "./deletion-cancel.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
-import { migrationOfItem, migrationStanding, runMigration } from "./migration-build.ts";
+import {
+  migrationErrorClass,
+  migrationOfItem,
+  migrationStanding,
+  migrationStep,
+  runMigration,
+} from "./migration-build.ts";
 import { resolveSchemaChangeInTx } from "./schema-resolve.ts";
 
 const PREFIX = { row: "r_", entity: "e_", source: "s_", item: "pi_", partition: "p_" } as const;
@@ -39,13 +45,18 @@ const LENGTH = { row: 26, entity: 26, source: 16, item: 16, partition: 16 } as c
  * the detail is in the service log).
  */
 export interface ResolveHooks {
-  /** The build right after the confirmation failed: what failed, IDs and the kind, no value. */
+  /** The build's first step after the confirmation failed it: what failed, IDs and the kind, no value. */
   readonly onMigrationFailed?: (migration: string, detail: string) => void;
   /**
    * The tenant's anchor store: a `deletion` item's `cancel` updates the deletion registry
    * (./deletion-cancel.ts). Without it, resolving a `deletion` item is `internal`.
    */
   readonly anchor?: AnchorStore;
+  /**
+   * The host has no scheduler for builds yet (the server mode): the migration is built to its end
+   * in the call (`runMigration`), not one step, and an error that is to be retried propagates.
+   */
+  readonly toEnd?: true;
 }
 
 /** Resolves the pending item `params` names (a `ResolveParams` as the caller sent it). */
@@ -183,11 +194,13 @@ async function resolveDeletion(
 }
 
 /**
- * A confirmation whose migration builds (it started one, or a step after it did not finish): its
- * build and switch, in write transactions of their own right after (08-schema-migration «构建与切换
- * （一个写事务）», «失败与崩溃»), the same request sent again included; and the receipt as the
- * migration's row has it then (04-contract-types `ResolveReceipt.schema`: switched to the version,
- * or the migration failed). Any other result is returned as it is.
+ * A confirmation whose migration builds (it started one, the same request sent again included): its
+ * first step, in write transactions of its own after the confirmation committed (08-schema-migration
+ * «分批构建»); the host's scheduler goes on with the rest (02-architecture §7 «推进迁移»). An error of
+ * that step that is to be retried leaves the receipt as it is, the migration started, for the
+ * scheduler to take up. The receipt as the migration's row has it then (04-contract-types
+ * `ResolveReceipt.schema`: still building, switched to the version, or the migration failed). Any
+ * other result is returned as it is.
  */
 async function afterConfirmation(
   store: TenantStore,
@@ -203,9 +216,17 @@ async function afterConfirmation(
     return result;
   const id = await store.read((tx) => migrationOfItem(tx, result.id));
   if (id === undefined) return result;
-  const built = await runMigration(store, { id, now: ctx.now });
-  if (built.outcome === "failed" && built.detail !== undefined)
-    hooks.onMigrationFailed?.(id, built.detail);
+  try {
+    const built = await (hooks.toEnd === true ? runMigration : migrationStep)(store, {
+      id,
+      now: ctx.now,
+    });
+    if (built.outcome === "failed" && built.detail !== undefined)
+      hooks.onMigrationFailed?.(id, built.detail);
+  } catch (e) {
+    if (hooks.toEnd === true || migrationErrorClass(e) !== "retry") throw e;
+    return result;
+  }
   const step = await migrationStanding(store, id);
   if (step.outcome === "switched") return { ...result, schema: { switched: true, sv: step.to } };
   if (step.outcome === "failed")

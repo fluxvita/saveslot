@@ -142,6 +142,7 @@ export function serverCallers(o: {
     store: t.store,
     anchor: o.control.anchors,
     retryOnLost,
+    buildsToEnd: true,
     connections: {
       issue: (ctx, params) =>
         issueServerConnection({

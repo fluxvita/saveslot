@@ -44,7 +44,7 @@ const LUNCHES = {
 };
 
 async function opened(home: string): Promise<LocalTenant> {
-  const r = await openLocalTenant({ home, backend, now: () => NOW });
+  const r = await openLocalTenant({ home, backend });
   if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);
   return r.tenant;
 }
@@ -101,7 +101,7 @@ describe("opening the local tenant reconciles the deletion registry with the log
       const lost = `pi_${"Z".repeat(16)}` as DeletionEntry["deletion"];
       await t.anchor.putDeletion(t.tenant, { ...entry, deletion: lost, state: "cancelled" });
       await closeLocalTenant(t);
-      const r = await openLocalTenant({ home, backend, now: () => NOW });
+      const r = await openLocalTenant({ home, backend });
       expect(r).toEqual({
         ok: false,
         failure: "log_behind_deletion_registry",

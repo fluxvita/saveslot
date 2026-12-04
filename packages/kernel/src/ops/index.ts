@@ -17,6 +17,7 @@ export * from "./import-event.ts";
 export * from "./import-finish.ts";
 export * from "./log.ts";
 export {
+  advanceMigrations,
   type MigrationStepResult,
   type MigrationStepTesting,
   migrationStanding,

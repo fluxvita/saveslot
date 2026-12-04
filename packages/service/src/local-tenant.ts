@@ -23,18 +23,19 @@ import type {
 } from "@fluxvita/saveslot-kernel";
 import {
   abortImportOnOpen,
+  advanceMigrations,
   createOpsContext,
   finishImport,
   flushReads,
   type InternalOperation,
   importEventInLog,
+  type MigrationStepResult,
   type MigrationStepTesting,
   type OpsContext,
   openTenant,
   readTail,
   reconcileDeletionRegistry,
   restorePoint,
-  resumeMigrations,
 } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "./control-plane.ts";
 import {
@@ -96,20 +97,6 @@ export type OpenLocalTenantResult =
       readonly mismatches?: readonly RegistryMismatch[];
     };
 
-/**
- * Opens the local tenant, in the data directory the tenant directory records, and decides whether
- * it serves. The storage is opened without `create`: a data directory that is gone, or holds no
- * storage, stops the service (`store_not_found`, thrown as the backend throws it) and nothing is
- * made in its place; storage without the tenant's genesis stops it as `tenant_empty`. Other errors
- * of the storage itself (locked, another format version, durability not applied) are thrown as
- * the backend throws them.
- */
-const reportMigrationToStderr = (migration: string, sqlState: string | undefined): void => {
-  console.error(
-    `saveslot: migration_deferred: ${migration}${sqlState !== undefined ? ` (${sqlState})` : ""}`,
-  );
-};
-
 /** The deletion registry not reconciled on opening, for an error of its own: its code only. */
 const reportRegistryToStderr = (code: string): void => {
   console.error(`saveslot: deletion_registry_deferred: ${code}`);
@@ -121,13 +108,14 @@ const errorCode = (e: unknown): string => {
   return typeof c === "string" ? c : e instanceof Error ? e.name : "unknown";
 };
 
-/** A migration whose build failed on opening, with what failed: IDs and the kind, no value. */
-const reportMigrationFailedToStderr = (migration: string, detail: string | undefined): void => {
-  console.error(
-    `saveslot: migration_failed: ${migration}${detail !== undefined ? `: ${detail}` : ""}`,
-  );
-};
-
+/**
+ * Opens the local tenant, in the data directory the tenant directory records, and decides whether
+ * it serves. The storage is opened without `create`: a data directory that is gone, or holds no
+ * storage, stops the service (`store_not_found`, thrown as the backend throws it) and nothing is
+ * made in its place; storage without the tenant's genesis stops it as `tenant_empty`. Other errors
+ * of the storage itself (locked, another format version, durability not applied) are thrown as
+ * the backend throws them.
+ */
 export async function openLocalTenant(o: {
   readonly home: string;
   readonly backend: LocalStorageBackend;
@@ -140,23 +128,11 @@ export async function openLocalTenant(o: {
   readonly onLeftover?: (path: string, error: unknown) => void;
   /** @internal Tests only: fsyncs a directory (`fsyncDirectory` otherwise). */
   readonly fsyncDir?: (path: string) => void;
-  /** The clock a migration resumed on opening records its events at (the system clock otherwise). */
-  readonly now?: () => string;
-  /**
-   * Told when a migration a crash left started could not be taken up on opening, for an error that
-   * is not the build failing: its ID and SQLSTATE, no error text. The tenant serves on its earlier
-   * version; the next opening tries again. Standard error otherwise.
-   */
-  readonly onMigrationDeferred?: (migration: string, sqlState: string | undefined) => void;
   /**
    * Told when reconciling the deletion registry on opening met an error of its own: its code. The
    * tenant serves all the same; the next opening reconciles again. Standard error otherwise.
    */
   readonly onRegistryDeferred?: (code: string) => void;
-  /** A migration whose build failed on opening (08 «失败与崩溃»: the detail is in the service log). */
-  readonly onMigrationFailed?: (migration: string, detail: string | undefined) => void;
-  /** @internal Tests only: failures injected into a migration taken up on opening. */
-  readonly migrationTesting?: MigrationStepTesting;
 }): Promise<OpenLocalTenantResult> {
   const fsyncDir = o.fsyncDir ?? fsyncDirectory;
   const control = new LocalControlPlane(o.home);
@@ -250,16 +226,8 @@ export async function openLocalTenant(o: {
         mismatches: registry.mismatches,
       };
     }
-    // A migration a crash left started: built and switched, or its failure recorded, before the
-    // tenant serves (08-schema-migration «失败与崩溃»).
-    for (const r of await resumeMigrations(store, {
-      now: o.now?.() ?? new Date().toISOString(),
-      ...(o.migrationTesting !== undefined ? { testing: o.migrationTesting } : {}),
-    }))
-      if (r.outcome === "deferred")
-        (o.onMigrationDeferred ?? reportMigrationToStderr)(r.migration, r.sqlState);
-      else if (r.outcome === "failed")
-        (o.onMigrationFailed ?? reportMigrationFailedToStderr)(r.migration, r.detail);
+    // A migration left started is not built first: the tenant serves, and the service goes on with
+    // it (`advanceLocalMigrations`; 02-architecture §4 `openTenant`).
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,
@@ -325,6 +293,19 @@ export async function localLogEnd(
 ): Promise<{ readonly seq: number; readonly at: string } | undefined> {
   const tail = await t.store.read((tx) => readTail(tx));
   return tail === undefined ? undefined : { seq: tail.seq, at: tail.at };
+}
+
+/**
+ * The scheduler's turn on the local tenant (02-architecture §7 «推进迁移»): one step of each
+ * migration started and neither switched nor failed (`advanceMigrations`). A result `building` and
+ * not `waiting` is to be gone on with soon; `deferred` and `failed` are for the service log.
+ */
+export function advanceLocalMigrations(
+  t: Pick<LocalTenant, "store">,
+  now: string,
+  testing?: MigrationStepTesting,
+): Promise<MigrationStepResult[]> {
+  return advanceMigrations(t.store, { now, ...(testing !== undefined ? { testing } : {}) });
 }
 
 /** Writes the tenant's buffered reads (the internal operation `flushReads`); how many were written. */

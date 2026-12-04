@@ -7,6 +7,7 @@
 // by replaying the log from empty. Fictional names.
 
 import {
+  advanceMigrations,
   createOpsContext,
   createTenant,
   migrationStep,
@@ -237,11 +238,16 @@ describe("confirmed through resolve: built and switched at once", () => {
         },
       });
       expect(d.outcome).toBe("pending");
-      const done: Any = await resolve(s.store, ctx(), {
-        id: d.item.id,
-        decision: "confirm",
-        item_ver: d.item.item_ver,
-      } as never);
+      const done: Any = await resolve(
+        s.store,
+        ctx(),
+        {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        } as never,
+        { toEnd: true },
+      );
       expect(done.schema).toEqual({ switched: true, sv: 2 });
       const state = async (id: string) => ((await pending(s.store, ctx(), { id })) as Any).status;
       expect(await state(onNote)).toBe("superseded");
@@ -284,7 +290,7 @@ describe("confirmed through resolve: built and switched at once", () => {
         s.store,
         ctx(),
         { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
-        { onMigrationFailed: (m, detail) => told.push([m, detail]) },
+        { onMigrationFailed: (m, detail) => told.push([m, detail]), toEnd: true },
       );
       expect(done.schema).toEqual({
         switched: false,
@@ -378,12 +384,17 @@ describe("confirmed through resolve: built and switched at once", () => {
         document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
       });
       const confirm = () =>
-        resolve(s.store, ctx(), {
-          id: d.item.id,
-          decision: "confirm",
-          item_ver: d.item.item_ver,
-          idempotency_key: "confirm-1",
-        } as never) as Promise<Any>;
+        resolve(
+          s.store,
+          ctx(),
+          {
+            id: d.item.id,
+            decision: "confirm",
+            item_ver: d.item.item_ver,
+            idempotency_key: "confirm-1",
+          } as never,
+          { toEnd: true },
+        ) as Promise<Any>;
       expect((await confirm()).schema).toEqual({ switched: true, sv: 2 });
       const again = await confirm();
       expect([again.replayed, again.schema]).toEqual([true, { switched: true, sv: 2 }]);
@@ -421,12 +432,17 @@ describe("confirmed through resolve: built and switched at once", () => {
         });
       const confirm = (how: "oom" | "undone" | "run") => {
         writes = 0;
-        return resolve(second(how), ctx(), {
-          id: d.item.id,
-          decision: "confirm",
-          item_ver: d.item.item_ver,
-          idempotency_key: "confirm-3",
-        } as never) as Promise<Any>;
+        return resolve(
+          second(how),
+          ctx(),
+          {
+            id: d.item.id,
+            decision: "confirm",
+            item_ver: d.item.item_ver,
+            idempotency_key: "confirm-3",
+          } as never,
+          { toEnd: true },
+        ) as Promise<Any>;
       };
       // The confirmation is recorded; the build after it meets out of memory, and the call ends with it.
       expect(await confirm("oom").catch((e: Any) => ({ sqlState: e.sqlState }))).toEqual({
@@ -467,12 +483,17 @@ describe("confirmed through resolve: built and switched at once", () => {
         },
       });
       const confirm = () =>
-        resolve(s.store, ctx(), {
-          id: d.item.id,
-          decision: "confirm",
-          item_ver: d.item.item_ver,
-          idempotency_key: "confirm-2",
-        } as never) as Promise<Any>;
+        resolve(
+          s.store,
+          ctx(),
+          {
+            id: d.item.id,
+            decision: "confirm",
+            item_ver: d.item.item_ver,
+            idempotency_key: "confirm-2",
+          } as never,
+          { toEnd: true },
+        ) as Promise<Any>;
       const failed = {
         switched: false,
         migration: { target_sv: 2, state: "failed", item: d.item.id },
@@ -485,17 +506,109 @@ describe("confirmed through resolve: built and switched at once", () => {
   );
 });
 
+describe("confirmed through resolve, the host going on with the build (08 «由谁推进»)", () => {
+  /** The scheduler's turns, until no migration is left to go on with: the last turn's results. */
+  async function turns(): Promise<Any[]> {
+    for (let i = 0; i < 50; i++) {
+      const r: Any[] = await advanceMigrations(s.store, { now: now() });
+      if (!r.some((x) => x.outcome === "building" && x.waiting !== true)) return r;
+    }
+    throw new Error("the build did not end in 50 turns");
+  }
+  it(
+    "the confirmation takes the build's first step and reads building; the turns switch it, and the same confirmation sent again reads switched",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
+      });
+      const confirm = () =>
+        resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+          idempotency_key: "confirm-step",
+        } as never) as Promise<Any>;
+      const first = await confirm();
+      expect(first.schema).toEqual({
+        switched: false,
+        migration: { target_sv: 2, state: "building", item: d.item.id },
+      });
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5", unit: "km" },
+      ]);
+      expect((await turns()).map((x) => x.outcome)).toEqual(["switched"]);
+      const again = await confirm();
+      expect([again.replayed, again.schema]).toEqual([true, { switched: true, sv: 2 }]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "the first step meeting a retried error: the receipt as recorded, building, the migration left started for the turns",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
+      });
+      // The store, each write once the confirmation has started a migration thrown with a retried
+      // SQLSTATE (out of memory).
+      let refused = 0;
+      const failing = new Proxy(s.store, {
+        get(t, k) {
+          const v = Reflect.get(t, k, t);
+          if (k !== "write") return typeof v === "function" ? v.bind(t) : v;
+          return async (fn: (tx: unknown) => Promise<unknown>) => {
+            const started = await t.read(
+              async (tx) => (await tx.query("SELECT 1 FROM migrations")).rows.length,
+            );
+            if (started === 0) return t.write(fn as never);
+            refused++;
+            throw Object.assign(new Error("out of memory"), { sqlState: "53200" });
+          };
+        },
+      });
+      const r: Any = await resolve(failing, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: d.item.item_ver,
+      } as never);
+      expect(refused).toBe(1);
+      expect([r.status, r.schema]).toEqual([
+        "resolved",
+        { switched: false, migration: { target_sv: 2, state: "building", item: d.item.id } },
+      ]);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      expect((await turns()).map((x) => x.outcome)).toEqual(["switched"]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 /** Drafts `tables` on version 1 and confirms it; returns the confirmation's receipt. */
 async function confirmed(tables: unknown[]): Promise<Any> {
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: 1, timezone: "UTC", tables },
   });
   expect(d.outcome).toBe("pending");
-  return resolve(s.store, ctx(), {
-    id: d.item.id,
-    decision: "confirm",
-    item_ver: d.item.item_ver,
-  } as never);
+  return resolve(
+    s.store,
+    ctx(),
+    {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    } as never,
+    { toEnd: true },
+  );
 }
 const budget = (): Promise<Any[]> =>
   query(s.store, ctx(), { table: "budget", valid_during: ["2026-01-01", null] } as never).then(
@@ -732,11 +845,16 @@ describe("each kind of change on a written table, confirmed: the new table as wo
           tables: [{ ...RUNS_M, fields: [{ ...RUNS_M.fields[0], scale: 0 }, RUNS_M.fields[1]] }],
         },
       });
-      const r: Any = await resolve(s.store, ctx(), {
-        id: d.item.id,
-        decision: "confirm",
-        item_ver: d.item.item_ver,
-      } as never);
+      const r: Any = await resolve(
+        s.store,
+        ctx(),
+        {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        } as never,
+        { toEnd: true },
+      );
       expect(r.schema).toEqual({ switched: true, sv: 3 });
       expect((await runRows()).map((x: Any) => x.distance)).toEqual([
         { value: "5123", unit: "m" },
@@ -1099,11 +1217,16 @@ describe("a confirmation whose build did not run", () => {
       )[0] as { id: string };
       const d: Any = await pending(s.store, ctx(), { id: item.id });
       expect(d.migration).toEqual({ target_sv: 2, state: "building", item: item.id });
-      const again: Any = await resolve(s.store, ctx(), {
-        id: item.id,
-        decision: "confirm",
-        item_ver: d.item_ver,
-      } as never);
+      const again: Any = await resolve(
+        s.store,
+        ctx(),
+        {
+          id: item.id,
+          decision: "confirm",
+          item_ver: d.item_ver,
+        } as never,
+        { toEnd: true },
+      );
       expect(again.schema).toEqual({ switched: true, sv: 2 });
       expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
         { value: "5000", unit: "m" },
@@ -1619,11 +1742,16 @@ describe("a request sent again across a switch that dropped its field: its first
           drop_tables: ["runs"],
         },
       });
-      await resolve(s.store, ctx(), {
-        id: d.item.id,
-        decision: "confirm",
-        item_ver: d.item.item_ver,
-      } as never);
+      await resolve(
+        s.store,
+        ctx(),
+        {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        } as never,
+        { toEnd: true },
+      );
       const again: Any = await write(s.store, ctx(), sent("k-dropped") as never);
       expect([again.replayed, firstOf(again)]).toEqual([true, firstOf(first)]);
       // A range listing tables: replayed when it lists the dropped one's ID, not otherwise.

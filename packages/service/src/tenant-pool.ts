@@ -1169,8 +1169,9 @@ export class TenantPool {
         );
       }
       // A migration a crash left started: built and switched, or its failure recorded, before the
-      // tenant serves (08-schema-migration «失败与崩溃»). Its write transactions take the tenant's
-      // write lock, not a lock of their own.
+      // tenant serves (08-schema-migration «失败与崩溃»), until the server mode has a scheduler for
+      // builds (02-architecture §7 «推进迁移»). Its write transactions take the tenant's write lock,
+      // not a lock of their own.
       for (const r of await resumeMigrations(store, { now: this.#now() }))
         if (r.outcome === "deferred" || r.outcome === "failed") this.#reportMigration(tenant, r);
       const slot = this.#slot(tenant);

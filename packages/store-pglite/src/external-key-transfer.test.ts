@@ -723,11 +723,12 @@ describe("across a schema switch (09-event-format «schema.switched»)", () => {
         document: { ...doc.document, base_version: 1 },
       })) as Any;
       if (d.outcome === "pending") {
-        await resolve(s.store, ctx(), {
-          id: d.item.id,
-          decision: "confirm",
-          item_ver: d.item.item_ver,
-        });
+        await resolve(
+          s.store,
+          ctx(),
+          { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver },
+          { toEnd: true },
+        );
       }
       const physical = await s.store.read(
         async (tx) =>
@@ -767,11 +768,12 @@ describe("across a schema switch (09-event-format «schema.switched»)", () => {
         document: { ...doc.document, base_version: 1 },
       })) as Any;
       if (d.outcome === "pending") {
-        await resolve(s.store, ctx(), {
-          id: d.item.id,
-          decision: "confirm",
-          item_ver: d.item.item_ver,
-        });
+        await resolve(
+          s.store,
+          ctx(),
+          { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver },
+          { toEnd: true },
+        );
       }
       const ver = (
         await w({

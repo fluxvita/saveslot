@@ -111,11 +111,12 @@ const draft = (document: unknown): Promise<Any> =>
   answer(() => schemaDraft(s.store, ctx("schema"), { document }));
 const confirm = (d: Any): Promise<Any> =>
   answer(() =>
-    resolve(s.store, ctx("schema"), {
-      id: d.item.id,
-      decision: "confirm",
-      item_ver: d.item.item_ver,
-    }),
+    resolve(
+      s.store,
+      ctx("schema"),
+      { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver },
+      { toEnd: true },
+    ),
   );
 async function tableId(name: string): Promise<string> {
   const c = (await catalog(s.store, ctx("schema"), { level: "schema", slot: "ledger" })) as Any;

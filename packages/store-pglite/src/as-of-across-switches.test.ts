@@ -69,11 +69,12 @@ async function switchTo(base: number, tables: unknown[]): Promise<Any> {
   const d = (await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: base, timezone: "UTC", tables },
   })) as Any;
-  return resolve(s.store, ctx(), {
-    id: d.item.id,
-    decision: "confirm",
-    item_ver: d.item.item_ver,
-  } as never);
+  return resolve(
+    s.store,
+    ctx(),
+    { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
+    { toEnd: true },
+  );
 }
 
 const asOf = (at: number, target: Record<string, unknown>, visibility?: Visibility) =>
