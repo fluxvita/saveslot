@@ -30,6 +30,7 @@ import type {
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
+import { isId } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, confirmationHash, entryChecksums, internalDetailOf } from "../apply/index.ts";
 import { lastRead, type ReadId } from "../audit/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -39,6 +40,7 @@ import {
   type JudgeInput,
   judgeOp,
   reaches,
+  removedByChange,
   type Unit,
 } from "../judge/index.ts";
 import {
@@ -66,6 +68,7 @@ import { appendWithDerived } from "./derive-step.ts";
 import { WriteError } from "./errors.ts";
 import { settleFlagged } from "./flagged.ts";
 import {
+  confirmIsUsersOnly,
   judgeFailure,
   keyTransferred,
   liveCandidates,
@@ -84,6 +87,7 @@ import {
 } from "./pipeline.ts";
 import { tableShape, todayIn, writable } from "./plan.ts";
 import {
+  everConfirmsOthers,
   readSlots,
   readUnderAnotherTask,
   restoreCount,
@@ -91,7 +95,7 @@ import {
   visibleSlotRows,
 } from "./reads.ts";
 import type { PendingRef } from "./receipt.ts";
-import { itemVer, readReceipt, type WriteReceipt, withDerived } from "./receipt.ts";
+import { actorsOf, itemVer, readReceipt, type WriteReceipt, withDerived } from "./receipt.ts";
 import { encodeResolution, type RowContext } from "./record.ts";
 import { givenItems, refProblems, tableInRange } from "./refs.ts";
 import { findRequest, requestKeyOf } from "./request-key.ts";
@@ -663,6 +667,28 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     throw new WriteError("internal", "an open item not on its row", { reason: "inconsistent" });
   }
 
+  // `confirm` of an undo or revoke a connection proposed that would remove what another principal
+  // wrote, under `undo_revoke_others: user_confirms`: a user session's only (decision record
+  // undo-of-another-writer-by-policy.md §3), judged on the state now, in this transaction.
+  if (
+    req.decision === "confirm" &&
+    tracked !== undefined &&
+    isId("connection", actor) &&
+    (await confirmIsUsersOnly(
+      tx,
+      work.state,
+      tracked,
+      ((await readTail(tx))?.seq ?? 0) as OpNumber,
+      slot.confirmsOthers,
+    ))
+  ) {
+    throw new WriteError(
+      "insufficient_scope",
+      "confirming this needs the user: it would remove what another writer wrote",
+      { required_scope: "user_session" },
+    );
+  }
+
   // `take_candidate`: which candidate (04-contract `resolve`).
   let candidate: number | undefined;
   if (req.decision === "take_candidate") {
@@ -766,6 +792,31 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     throw e;
   }
   const j = judged?.judgement;
+  // The four resolutions that take away what another principal wrote (decision record
+  // undo-of-another-writer-by-policy.md §2, §2.2): under `undo_revoke_others: user_confirms` in this
+  // resolve's policy, a connection's `take_candidate`, `take_previous` or a flagged item's `revoke`
+  // that would remove a stretch someone else wrote is a user session's only. Judged here, on the
+  // state now, against the caller.
+  if (
+    judged !== undefined &&
+    slot.confirmsOthers &&
+    isId("connection", actor) &&
+    (req.decision === "take_candidate" ||
+      req.decision === "take_previous" ||
+      flagged === "revoke") &&
+    (await takesOthers(tx, work.state, judged.state, {
+      decision: req.decision,
+      existence: tracked !== undefined && tracked.unit === "existence",
+      caller: actor,
+      op,
+    }))
+  ) {
+    throw new WriteError(
+      "insufficient_scope",
+      "this needs the user: it would remove what another writer wrote",
+      { required_scope: "user_session" },
+    );
+  }
   // The ref fields the decision's write gives (a taken candidate, a confirmed write): their targets
   // now, as a write's (refs.ts). Refused, the item stays as it is.
   const refs = await refProblems(tx, {
@@ -1009,4 +1060,184 @@ export async function revertEntriesOf(
   const last = await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events");
   const upTo = Number(last.rows[0]?.op ?? 0) as OpNumber;
   return revertEntriesNow(work.state, tracked, upTo);
+}
+
+/**
+ * The writers of the stretches a resolution (`take_candidate`, `take_previous`, a flagged item's
+ * `revoke`) taking the row from `before` to `after` would remove (decision record
+ * undo-of-another-writer-by-policy.md §2: a candidate that is a modification only overwrites values;
+ * revokes it lifts count on an item whose target is the row's existence). An operation with no
+ * actor in the log (one of the request now being written) is `caller`'s; none: empty.
+ */
+async function writersRemoved(
+  tx: ReadTx,
+  before: RowWork["state"],
+  after: RowWork["state"],
+  o: { decision: string; existence: boolean; caller: string | undefined; op: OpNumber },
+): Promise<Set<string>> {
+  const ops = removedByChange(
+    before,
+    after,
+    { upTo: (o.op - 1) as OpNumber },
+    { upTo: o.op },
+    {
+      values: o.decision === "take_candidate" ? "to_no_value" : "any_change",
+      lifts: o.decision !== "take_candidate" || o.existence,
+    },
+  );
+  if (ops.length === 0) return new Set();
+  const writers = await actorsOf(tx, ops);
+  const out = new Set<string>();
+  for (const x of ops) {
+    const w = writers.get(x) ?? o.caller;
+    if (w !== undefined) out.add(w);
+  }
+  return out;
+}
+
+/** Whether such a resolution removes a stretch someone but `caller` wrote (§2.2, §2.3). */
+async function takesOthers(
+  tx: ReadTx,
+  before: RowWork["state"],
+  after: RowWork["state"],
+  o: { decision: string; existence: boolean; caller: string; op: OpNumber },
+): Promise<boolean> {
+  return [...(await writersRemoved(tx, before, after, o))].some((w) => w !== o.caller);
+}
+
+/** The decisions on an open item reserved for a user session, and those `caller` may not take. */
+export interface UsersOnly {
+  /**
+   * 04-contract-types `user_session_only`, the same whoever views (decision record
+   * undo-of-another-writer-by-policy.md §3): `confirm` of an awaiting undo or revoke a connection
+   * proposed that would remove another's values (by the proposer); and, under the current policy of
+   * `user_confirms`, a resolution no connection could take: what it would remove has two or more
+   * writers, or its one writer is not a connection.
+   */
+  readonly only: ResolveDecision[];
+  /**
+   * For `caller` a connection, the resolutions it may not take though not reserved above: their one
+   * writer is another connection (that connection may take them). Left out of its `decisions`.
+   */
+  readonly notCaller: ResolveDecision[];
+}
+
+/**
+ * The decisions on the open item `id` reserved for a user session as things are now, and those the
+ * viewing `caller` may not take besides (`UsersOnly`). For reference only: `resolve` judges again
+ * in its own transaction, against its caller. Read only.
+ */
+export async function usersOnlyDecisions(
+  tx: Tx,
+  id: string,
+  o: { readonly caller: string; readonly now: string },
+): Promise<UsersOnly> {
+  const none: UsersOnly = { only: [], notCaller: [] };
+  const item = await itemRow(tx, id);
+  if (item === undefined || item.state !== "open" || item.row === null || item.table === null)
+    return none;
+  if (item.type !== "awaiting_confirmation" && item.type !== "conflict" && item.type !== "flagged")
+    return none;
+  const slot = (await readSlots(tx)).find((s) => s.slot === item.slot);
+  const table = slot?.compiled.tables.find((t) => t.id === item.table && t.kind === "base") as
+    | CompiledBaseTable
+    | undefined;
+  if (slot === undefined || table === undefined) return none;
+  // Only a slot whose policy has had the key loads the row (`apply`, the default, never does): a
+  // resolution is reserved under the current policy, a confirmation under the proposing write's too.
+  if (
+    item.type === "awaiting_confirmation"
+      ? !slot.confirmsOthers && !(await everConfirmsOthers(tx, slot.slot))
+      : !slot.confirmsOthers
+  )
+    return none;
+  const shape = tableShape(table);
+  const isState = shape.kind === "state";
+  const ctx: RowContext = {
+    table: table.id as TableId,
+    target: isState ? { entity: item.row as EntityId } : { row: item.row as RowId },
+    shape,
+    granularity: table.time.type === "state" ? table.time.granularity : "date",
+  };
+  const work = await loadRow(tx, ctx, "id");
+  const tail = ((await readTail(tx))?.seq ?? 0) as OpNumber;
+  const tracked = work.items.find((x) => x.item === item.id);
+  if (item.type === "awaiting_confirmation") {
+    return tracked !== undefined &&
+      (await confirmIsUsersOnly(tx, work.state, tracked, tail, slot.confirmsOthers))
+      ? { only: ["confirm"], notCaller: [] }
+      : none;
+  }
+  const connection = isId("connection", o.caller);
+  const op = (tail + 1) as OpNumber;
+  const base = {
+    op,
+    index: 0,
+    event: (op + 1) as Seq,
+    ruleset: RULESET,
+    policy: slot.policyVersion,
+  };
+  const judged = (input: JudgeInput) => {
+    try {
+      return judgeOp(work.state, input).state;
+    } catch (e) {
+      if (e instanceof JudgeError) return undefined;
+      throw e;
+    }
+  };
+  // Where a resolution falls: reserved for a user session, not the viewing connection's, or open.
+  const placed = async (
+    decision: string,
+    input: JudgeInput,
+  ): Promise<"only" | "notCaller" | null> => {
+    const after = judged(input);
+    if (after === undefined) return null;
+    const writers = await writersRemoved(tx, work.state, after, {
+      decision,
+      existence: tracked?.unit === "existence",
+      caller: undefined,
+      op,
+    });
+    const [one] = writers;
+    if (writers.size > 1 || (one !== undefined && !isId("connection", one))) return "only";
+    return connection && one !== undefined && one !== o.caller ? "notCaller" : null;
+  };
+  const only: ResolveDecision[] = [];
+  const notCaller: ResolveDecision[] = [];
+  const put = (d: ResolveDecision, where: "only" | "notCaller" | null) => {
+    if (where === "only") only.push(d);
+    else if (where === "notCaller") notCaller.push(d);
+  };
+  if (item.type === "flagged") {
+    const nowPoint = (
+      ctx.granularity === "date" ? todayIn(o.now as never, slot.timezone) : o.now
+    ) as never;
+    const input: JudgeInput = {
+      ...base,
+      kind: "revoke",
+      seen: tail,
+      seenExplicit: true,
+      now: nowPoint,
+    };
+    put("revoke", await placed("revoke", input));
+    return { only, notCaller };
+  }
+  if (tracked === undefined) return { only, notCaller };
+  // `take_candidate`: the strictest among the candidates still on the item.
+  let cand: "only" | "notCaller" | null = null;
+  for (const k of tracked.cands.keys()) {
+    if (tracked.dropped?.has(k) === true) continue;
+    const where = await placed("take_candidate", decisionInput("take_candidate", base, tracked, k));
+    if (where === "only") {
+      cand = "only";
+      break;
+    }
+    cand ??= where;
+  }
+  put("take_candidate", cand);
+  put(
+    "take_previous",
+    await placed("take_previous", decisionInput("take_previous", base, tracked, undefined)),
+  );
+  return { only, notCaller };
 }

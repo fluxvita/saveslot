@@ -17,6 +17,7 @@ import { slotVersions } from "../apply/shapes.ts";
 import { FieldVisibilityNotImplemented, type Visibility, visibleTables } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import {
+  READABLE_CONTENT,
   rawContentOf,
   readableContentOf,
   taskKnown,
@@ -35,6 +36,11 @@ export interface SlotRow {
   readonly timezone: string;
   readonly sv: number;
   readonly policyVersion: number;
+  /**
+   * The current policy's `undo_revoke_others` is `user_confirms` (09 §5.4: a policy without the
+   * key is `apply`). A write is judged by the policy in effect when it is written.
+   */
+  readonly confirmsOthers: boolean;
   readonly compiled: CompiledSchema;
 }
 
@@ -73,10 +79,12 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
     current_sv: unknown;
     policy_version: unknown;
     body: string | null;
+    policy: string | null;
   }>(
-    `SELECT s.id, s.name, s.timezone, s.current_sv, s.policy_version, c.body
+    `SELECT s.id, s.name, s.timezone, s.current_sv, s.policy_version, c.body, p.body AS policy
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
      JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     LEFT JOIN ${READABLE_CONTENT} p ON p.seq = s.policy_seq AND p.path = 'policy'
      ORDER BY s.id`,
   );
   return r.rows
@@ -87,6 +95,10 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
       timezone: x.timezone,
       sv: Number(x.current_sv),
       policyVersion: Number(x.policy_version ?? 1),
+      confirmsOthers:
+        x.policy !== null &&
+        (JSON.parse(x.policy) as { undo_revoke_others?: string }).undo_revoke_others ===
+          "user_confirms",
       compiled: JSON.parse(x.body as string) as CompiledSchema,
     }));
 }
@@ -405,4 +417,62 @@ export async function openItems(tx: ReadTx, table: string, row: string): Promise
     [table, row],
   );
   return new Set(r.rows.map((x) => x.id));
+}
+
+/**
+ * Whether any slot policy the slot `slot` has had set `undo_revoke_others` to `user_confirms` (09
+ * §5.4): if none did, no item on it was proposed under the key and none is confirmed by it now.
+ */
+export async function everConfirmsOthers(tx: ReadTx, slot: string): Promise<boolean> {
+  const r = await tx.query<{ n: unknown }>(
+    `SELECT count(*) AS n FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
+     WHERE e.type = 'slot.policy_set' AND e.slot = $1
+       AND (c.body::jsonb ->> 'undo_revoke_others') = 'user_confirms'`,
+    [slot],
+  );
+  return Number(r.rows[0]?.n ?? 0) > 0;
+}
+
+/**
+ * For each proposing event in `origins`: the actor of its operation's head event, and whether the
+ * slot policy that operation was judged by (`ctx.policy_version`) had `undo_revoke_others` at
+ * `user_confirms` (decision record undo-of-another-writer-by-policy.md §2.3: an item goes by the
+ * version of the write that opened it). A missing key is `apply` (09 §5.4).
+ */
+export async function proposalPolicies(
+  tx: ReadTx,
+  origins: readonly number[],
+): Promise<Map<number, { readonly actor: string; readonly confirmsOthers: boolean }>> {
+  const out = new Map<number, { actor: string; confirmsOthers: boolean }>();
+  if (origins.length === 0) return out;
+  const heads = await tx.query<{ seq: unknown; slot: string; actor: string; ctx: string | null }>(
+    `SELECT o.seq, o.slot, h.actor, c.body AS ctx FROM events o JOIN events h ON h.seq = o.op
+     LEFT JOIN ${READABLE_CONTENT} c ON c.seq = h.seq AND c.path = 'ctx'
+     WHERE o.seq = ANY($1)`,
+    [origins] as never,
+  );
+  const slots = [...new Set(heads.rows.map((h) => h.slot))];
+  const policies = await tx.query<{ slot: string; body: string }>(
+    `SELECT e.slot, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
+     WHERE e.type = 'slot.policy_set' AND e.slot = ANY($1)`,
+    [slots] as never,
+  );
+  // "<slot>/<policy version>" of each policy that has the key.
+  const confirming = new Set(
+    policies.rows.flatMap((p) => {
+      const b = JSON.parse(p.body) as { policy_version?: number; undo_revoke_others?: string };
+      return b.undo_revoke_others === "user_confirms" ? [`${p.slot}/${b.policy_version}`] : [];
+    }),
+  );
+  for (const h of heads.rows) {
+    const version =
+      h.ctx === null
+        ? undefined
+        : (JSON.parse(h.ctx) as { policy_version?: number }).policy_version;
+    out.set(Number(h.seq), {
+      actor: h.actor,
+      confirmsOthers: version !== undefined && confirming.has(`${h.slot}/${version}`),
+    });
+  }
+  return out;
 }

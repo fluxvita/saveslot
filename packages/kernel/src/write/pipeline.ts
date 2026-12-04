@@ -38,6 +38,7 @@ import {
   type FieldValue,
   type Instant,
   type ItemId,
+  isId,
   type JsonValue,
   type OpNumber,
   type PartitionId,
@@ -68,6 +69,9 @@ import {
   proposalImpact,
   type RowState,
   reaches,
+  removedBy,
+  removedByRevoke,
+  removedByUndo,
   resolveInterval,
   revertScope,
   scopeOf,
@@ -79,6 +83,7 @@ import {
   type Unit,
   unitEntries,
   view,
+  writersOf,
 } from "../judge/index.ts";
 import { type EffectSlot, type NewEvent, readEvents, readTail } from "../log/index.ts";
 import {
@@ -159,6 +164,7 @@ import {
 import {
   deletionsSince,
   type Fallback,
+  proposalPolicies,
   readUnderAnotherTask,
   rowEvents,
   rowTable,
@@ -170,6 +176,7 @@ import {
   visibleSlotRows,
 } from "./reads.ts";
 import {
+  actorsOf as actorsOfOps,
   deletedReceipt,
   externalKeyOf,
   type FallbackOrigin,
@@ -281,6 +288,12 @@ export const liveCandidates = (t: TrackedItem): Seq[] =>
 /** A pending item on the row the pipeline keeps track of while it writes. */
 export interface TrackedItem {
   readonly item: ItemId;
+  /**
+   * An awaiting undo or revoke a connection wrote under `user_confirms` (decision record
+   * undo-of-another-writer-by-policy.md §3): its impact lists what it would remove now, whatever
+   * its cause.
+   */
+  removes?: true;
   readonly type: "conflict" | "awaiting_confirmation";
   readonly unit: Unit;
   /** Conflict items: the candidates so far, and the merge base. */
@@ -711,9 +724,24 @@ function proposedOf(state: RowState, t: TrackedItem) {
  * undo resolved when written), and the write-backs depend on the entries and that numbering alone.
  */
 function awaitingImpactNow(state: RowState, t: TrackedItem, at: Limit) {
-  if (!isUndoProposal(state, t)) return proposalImpact(state, t.refs, t.reverted, at);
+  if (!isUndoProposal(state, t)) {
+    const base = proposalImpact(state, t.refs, t.reverted, at);
+    if (t.removes !== true) return base;
+    // A revoke: the stretches in effect in its range now (§3 «撤销»).
+    const valid = state.items
+      .filter((x) =>
+        t.refs.some((r) => r.event === x.event && r.target === x.target && r.k === x.k),
+      )
+      .flatMap((x) => x.valid as IntervalSet);
+    return [...removedByRevoke(state, valid, at), ...base];
+  }
   const again = undoNow(state, t, at);
-  return again === undefined ? [] : awaitingImpact(state, again);
+  if (again === undefined) return [];
+  if (t.removes !== true) return awaitingImpact(state, again);
+  // An undo: what of its target is still in effect, then the later writes (§3 «撤回»).
+  const opened = state.records.find((r) => r.event === t.origin);
+  const n = opened?.kind === "undo" ? opened.revert.before : undefined;
+  return n === undefined ? awaitingImpact(state, again) : removedByUndo(state, again, n, at);
 }
 
 /**
@@ -1288,7 +1316,105 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     trackedItems(events, new Map(open.map((x) => [x.id, x.versionOp as OpNumber]))),
   );
   if (state.isState) for (const t of items) t.scopeAtStart = scopeFor(state, t);
+  await markRemoves(tx, state, items);
   return { ctx, events, state, createdHere: false, items };
+}
+
+/**
+ * The awaiting undos and revokes a connection proposed under a policy of `user_confirms` (decision
+ * record undo-of-another-writer-by-policy.md §2.3, §3): marked to list what they would remove now,
+ * whatever their cause, as the write that opened them did. The policy is the proposing write's.
+ */
+async function markRemoves(tx: Tx, state: RowState, items: TrackedItem[]): Promise<void> {
+  const awaiting = items.filter((t) => {
+    if (t.type !== "awaiting_confirmation") return false;
+    const r = state.records.find((x) => x.event === t.origin);
+    return r?.kind === "undo" || r?.kind === "revoke";
+  });
+  if (awaiting.length === 0) return;
+  const by = await proposalPolicies(
+    tx,
+    awaiting.map((t) => t.origin),
+  );
+  for (const t of awaiting) {
+    const p = by.get(t.origin);
+    if (p?.confirmsOthers === true && isId("connection", p.actor)) t.removes = true;
+  }
+}
+
+/**
+ * Whether `confirm` on the awaiting item `t` goes to a user session only (decision record
+ * undo-of-another-writer-by-policy.md §2.2, §2.3, §3): an undo or revoke a connection proposed,
+ * under a policy of `user_confirms` in the proposing write's version or in the confirmation's
+ * (`confirmsNow`, the slot's current policy). By the proposing write's version it does when the item
+ * held once (its cause `other_writer`, or a refresh recorded `other_writer`); by either, when a
+ * stretch confirming it now would remove was written by someone other than the proposer, read from
+ * its operation's head event. The proposer, not the caller confirming, is compared with.
+ */
+export async function confirmIsUsersOnly(
+  tx: Tx,
+  state: RowState,
+  t: TrackedItem,
+  upTo: OpNumber,
+  confirmsNow: boolean,
+): Promise<boolean> {
+  if (t.type !== "awaiting_confirmation") return false;
+  const r = state.records.find((x) => x.event === t.origin);
+  if (r?.kind !== "undo" && r?.kind !== "revoke") return false;
+  const p = (await proposalPolicies(tx, [t.origin])).get(t.origin);
+  if (p === undefined || !isId("connection", p.actor)) return false;
+  if (!p.confirmsOthers && !confirmsNow) return false;
+  if (p.confirmsOthers && (await heldOtherWriter(tx, t.item))) return true;
+  return removesOthers(tx, state, { ...t, removes: true }, upTo, p.actor, p.actor);
+}
+
+/**
+ * Whether a stretch confirming `t` now would remove was written by someone but `proposer`. An
+ * operation with no head event yet is the request's own: its writer is `caller`.
+ */
+async function removesOthers(
+  tx: Tx,
+  state: RowState,
+  t: TrackedItem,
+  upTo: OpNumber,
+  proposer: string,
+  caller: string,
+): Promise<boolean> {
+  const writers = writersOf(awaitingImpactNow(state, t, { upTo }));
+  if (writers.length === 0) return false;
+  const actors = await actorsOfOps(tx, writers);
+  return writers.some((w) => (actors.get(w) ?? caller) !== proposer);
+}
+
+/**
+ * `target.other_writer` of an `item.refreshed` a write or a resolve writes (09 §5.8): the item is
+ * marked to list what it removes (a connection's undo or revoke under `user_confirms`), it never held
+ * before (its cause is not `other_writer`, no refresh recorded it), and now a stretch confirming it
+ * would remove is another principal's. Recorded once; later events do not repeat it.
+ */
+async function holdsFirstNow(
+  tx: Tx,
+  state: RowState,
+  t: TrackedItem,
+  upTo: OpNumber,
+  caller: string,
+): Promise<boolean> {
+  if (t.removes !== true || (await heldOtherWriter(tx, t.item))) return false;
+  const p = (await proposalPolicies(tx, [t.origin])).get(t.origin);
+  return p !== undefined && (await removesOthers(tx, state, t, upTo, p.actor, caller));
+}
+
+/** Whether a write or a resolve recorded that the item held `other_writer` (09 §5.8, §6.6). */
+async function heldOtherWriter(tx: Tx, item: ItemId): Promise<boolean> {
+  const r = await tx.query<{ n: unknown }>(
+    `SELECT count(*) AS n FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.type IN ('item.created', 'item.refreshed') AND c.body IS NOT NULL
+       AND (c.body::jsonb ->> 'item') = $1
+       AND ((c.body::jsonb ->> 'reason') = 'other_writer'
+         OR (c.body::jsonb ->> 'other_writer') = 'true')`,
+    [item],
+  );
+  return Number(r.rows[0]?.n ?? 0) > 0;
 }
 
 /**
@@ -1379,6 +1505,9 @@ export async function settleItems(
                 writer_had_read: false,
                 cause: "target_overwritten",
                 ...mergeBase,
+                ...((await holdsFirstNow(tx, work.state, t, atEnd.upTo, o.writer.actor))
+                  ? { other_writer: true }
+                  : {}),
               },
               ...blocks,
             } as never,
@@ -1400,7 +1529,15 @@ export async function settleItems(
         type: "item.refreshed",
         slot: o.slot,
         blocks: {
-          target: { item: t.item, by_event: by, cause: "entries_changed", ...mergeBase },
+          target: {
+            item: t.item,
+            by_event: by,
+            cause: "entries_changed",
+            ...mergeBase,
+            ...((await holdsFirstNow(tx, work.state, t, atEnd.upTo, o.writer.actor))
+              ? { other_writer: true }
+              : {}),
+          },
           ...blocks,
         } as never,
       });
@@ -2657,16 +2794,46 @@ async function writeIn(
               ...(o.undo?.includeLater ? { includeLater: true } : {}),
               ...(ack ? { acknowledge: true } : {}),
             };
-    let judged: { judgement: Judgement; state: RowState };
-    try {
-      judged = judgeOp(work.state, judgeInput);
-    } catch (e) {
-      if (e instanceof JudgeError) {
-        throw judgeFailure(e, { index: o.index, slot: slot.name, table: tableOf(o.table), id });
+    const judgeNow = (x: JudgeInput) => {
+      try {
+        return judgeOp(work.state, x);
+      } catch (e) {
+        if (e instanceof JudgeError) {
+          throw judgeFailure(e, { index: o.index, slot: slot.name, table: tableOf(o.table), id });
+        }
+        throw e;
       }
-      throw e;
+    };
+    let judged: { judgement: Judgement; state: RowState } = judgeNow(judgeInput);
+    // `other_writer` (decision record undo-of-another-writer-by-policy.md §2): under a policy of
+    // `user_confirms`, a connection's undo or revoke that would remove what another principal wrote
+    // waits for the user, before any other cause and whatever `acknowledge` says. What it removes
+    // is read from this judgement; an undo or a revoke also counts the writers on the same places
+    // when the request began, so a request cannot first overwrite another's values and then undo
+    // or revoke them, and an undo of a revert counts the revert as the writer of what it registered.
+    const removed =
+      slot.confirmsOthers && isId("connection", actor) && judgeInput.kind !== "write"
+        ? removedBy(work.state, judged.judgement, judgeInput)
+        : undefined;
+    const removes = removed?.removes;
+    let otherWriter = false;
+    if (removed !== undefined && (removed.removes.length > 0 || removed.judgeOnly.length > 0)) {
+      const writers = [...new Set([...writersOf(removed.removes), ...removed.judgeOnly])];
+      const actors = await actorsOfOps(tx, writers);
+      // A write of this request has no head event yet: its actor is the caller.
+      otherWriter = writers.some((w) => (actors.get(w) ?? actor) !== actor);
+      if (otherWriter) judged = judgeNow({ ...judgeInput, hold: true } as JudgeInput);
     }
-    const j = judged.judgement;
+    const j: Judgement =
+      removes !== undefined &&
+      "items" in judged.judgement.record &&
+      judged.judgement.record.items.some((x) => x.status === "awaiting")
+        ? {
+            ...judged.judgement,
+            removes: true as const,
+            ...(otherWriter ? { otherWriter: true as const } : {}),
+          }
+        : judged.judgement;
     // A write by key: what it came to (04-contract §5.4). Every field a no-op: `unchanged`, judged
     // and left: no state kept, no event, no source.
     if (external !== undefined && j.record.kind === "write") {
@@ -2812,8 +2979,10 @@ async function writeIn(
         reverted: awaitingImpact(work.state, j).flatMap((x) =>
           x.kind === "reverted_write" ? [{ op: x.op, deps: x.deps }] : [],
         ),
-        // A revoke awaiting for ② (the only way a revoke awaits): who refers to its target.
+        // A revoke awaiting for ②: who refers to its target.
         ...(j.record.kind === "revoke" ? { referrers } : {}),
+        // Under `user_confirms`, by a connection: its impact lists what it would remove.
+        ...(j.removes === true ? { removes: true as const } : {}),
         fills: [],
       });
     }

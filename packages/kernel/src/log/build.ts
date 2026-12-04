@@ -26,6 +26,7 @@ import {
   isEventInteger,
   isId,
   isInstant,
+  itemEventVersion,
   type JcsValue,
   type JsonValue,
   matchPath,
@@ -51,7 +52,7 @@ export interface LogTail {
 /** One event of an operation, as the caller gives it. */
 export interface NewEvent {
   readonly type: EventType;
-  /** The type's format version (09 §1.6, FORMAT_VERSIONS); 1 when absent. */
+  /** The type's format version (09 §1.6, FORMAT_VERSIONS); absent: 1, or an item event's by its blocks. */
   readonly v?: number;
   readonly slot?: SlotId;
   readonly trigger?: Trigger;
@@ -176,7 +177,7 @@ function checkHeader(e: NewEvent, i: number, actor: PrincipalId): void {
   const base = HEADER_RULES[e.type];
   if (base === undefined) throw new LogAppendError(`event ${i}: unknown type "${String(e.type)}"`);
   // The type's format version (§1.6): one FORMAT_VERSIONS lists, with that version's rules.
-  const v = e.v ?? 1;
+  const v = versionOf(e);
   if (!FORMAT_VERSIONS[e.type].includes(v))
     throw new LogAppendError(`event ${i} (${e.type}): no format version ${v}`);
   const rules: HeaderRule = VERSIONED_HEADER_RULES[e.type]?.[v] ?? base;
@@ -321,7 +322,7 @@ function prepareEvent(
   const blocks = prepareBlocks(e, i);
   const header: Record<string, JcsValue | undefined> = {
     seq: at.seq,
-    v: e.v ?? 1,
+    v: versionOf(e),
     type: e.type,
     actor: at.actor,
     at: at.at,
@@ -401,4 +402,14 @@ export function buildOperation(tail: LogTail | undefined, input: NewOperation): 
     return prepared;
   });
   return { op, at, events };
+}
+
+/**
+ * An event's format version: as given, or for an item event as its blocks call for (09 §1.6:
+ * `itemEventVersion`), 1 otherwise.
+ */
+function versionOf(e: NewEvent): number {
+  if (e.v !== undefined) return e.v;
+  if (e.type === "item.created" || e.type === "item.refreshed") return itemEventVersion(e.blocks);
+  return 1;
 }

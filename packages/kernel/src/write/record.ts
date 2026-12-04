@@ -544,8 +544,11 @@ export function encodeOp(
           item: e.awaitingItem,
           type: "awaiting_confirmation",
           // ④ by taking later writes back, or by hiding them (09 §6); both: the first.
-          reason:
-            r.kind === "revoke"
+          // `other_writer` before every other cause (decision record
+          // undo-of-another-writer-by-policy.md §3).
+          reason: j.otherWriter
+            ? "other_writer"
+            : r.kind === "revoke"
               ? "referenced_row"
               : r.kind === "undo" && j.takesBack.length > 0
                 ? "undo_includes_later"

@@ -79,6 +79,16 @@ export interface PendingInput {
   readonly visibility: Visibility;
   readonly params: unknown;
   readonly read: ReadId;
+  /**
+   * The decisions on an open item reserved for a user session (`only`, the same whoever views) and
+   * those the viewing connection may not take besides (`notCaller`): the write path's
+   * `usersOnlyDecisions`, given by the caller of the read (the read path does not judge writes).
+   * Not given: none.
+   */
+  readonly usersOnly?: (
+    tx: ReadTx,
+    item: string,
+  ) => Promise<{ readonly only: readonly string[]; readonly notCaller: readonly string[] }>;
 }
 
 const TYPES = new Set([
@@ -376,7 +386,16 @@ export async function pendingInTx(
     operation: "pending" as const,
   };
   return detail
-    ? detailOf(tx, get(params, "id"), slots, restore, latest, base, input.visibility)
+    ? detailOf(
+        tx,
+        get(params, "id"),
+        slots,
+        restore,
+        latest,
+        base,
+        input.visibility,
+        input.usersOnly,
+      )
     : listOf(tx, params, slots, restore, latest, input.now, base, input.visibility);
 }
 
@@ -518,6 +537,7 @@ async function detailOf(
   latest: number,
   base: Base,
   visibility: Visibility,
+  usersOnly?: PendingInput["usersOnly"],
 ) {
   if (typeof id === "string" && JOB_ID.test(id))
     throw new ReadError("not_in_this_version", "jobs are not in this version", {
@@ -554,6 +574,16 @@ async function detailOf(
     open && x.type !== "schema_change" && x.target_table !== null && x.target_row !== null
       ? (await readPendingTargets(tx)).on(x.target_table, x.target_row)
       : undefined;
+  const takes = open && blocked === undefined ? [...(DECISIONS[x.type] ?? [])] : [];
+  // 04-contract §6 `undo_revoke_others`: what is left to a user session is listed for every
+  // viewer; a connection is not offered it, nor what only another connection may take.
+  const listed =
+    takes.length > 0 && x.type !== "schema_change" && usersOnly !== undefined
+      ? await usersOnly(tx, x.id)
+      : { only: [], notCaller: [] };
+  const only = takes.filter((d) => listed.only.includes(d));
+  const connection = isId("connection", base.actor);
+  const notMine = connection ? [...only, ...listed.notCaller] : [];
   const common = {
     id: x.id,
     item_ver: itemVer(x.id, versionOp, restore),
@@ -563,7 +593,8 @@ async function detailOf(
     reason: reasonOf(x),
     opened_at: x.opened_at,
     opened_by: n.actor(x.opened_by),
-    decisions: open && blocked === undefined ? [...(DECISIONS[x.type] ?? [])] : [],
+    decisions: takes.filter((d) => !notMine.includes(d)),
+    ...(only.length > 0 ? { user_session_only: only } : {}),
     ...(blocked !== undefined
       ? {
           blocked: {

@@ -380,13 +380,12 @@ export function parseEvent(
   // reason `other_writer`, `target.other_writer`, or an impact segment on `existence`.
   if (type === "item.created" || type === "item.refreshed") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
-    const t = blocks["target"];
-    const uses =
-      (isObject(t) && (t["reason"] === "other_writer" || "other_writer" in t)) ||
-      Object.entries(blocks).some(
-        ([k, b]) => k.startsWith("impact/") && isObject(b) && b["field"] === "existence",
-      );
-    check(uses === (v === 2), "header.v", "2 exactly with a shape of other_writer", issues);
+    check(
+      itemEventVersion(blocks) === v,
+      "header.v",
+      "2 exactly with a shape of other_writer",
+      issues,
+    );
   }
   // §5.5: a `schema.compiled` is at v = 2 exactly when it uses the slot's description, in its
   // definition or as a slot-level `change_description` (compiledEventVersion); at v = 1 the keys
@@ -439,4 +438,19 @@ export function parseEvent(
   }
   if (issues.length > 0) return { ok: false, kind: "invalid", issues };
   return { ok: true, type };
+}
+
+/**
+ * The format version of an `item.created` or `item.refreshed` (§1.6, §5.8, §6.6): 2 exactly when it
+ * uses a shape of `other_writer` (the reason, `target.other_writer`, an impact segment on
+ * `existence`), 1 otherwise, so an item without them keeps its bytes.
+ */
+export function itemEventVersion(blocks: Readonly<Record<string, unknown>>): 1 | 2 {
+  const t = blocks["target"];
+  const uses =
+    (isObject(t) && (t["reason"] === "other_writer" || "other_writer" in t)) ||
+    Object.entries(blocks).some(
+      ([k, b]) => k.startsWith("impact/") && isObject(b) && b["field"] === "existence",
+    );
+  return uses ? 2 : 1;
 }
