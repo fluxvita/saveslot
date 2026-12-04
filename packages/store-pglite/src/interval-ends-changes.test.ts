@@ -901,6 +901,41 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     T,
   );
   it(
+    "an end of a field a deleted write did not give, where it made the entity exist: not given",
+    async () => {
+      const a = await w("DELETED-A 1000 from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "SECRET-1000", note: "SECRET-note" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("DELETED-R gone 11-01 to 11-07", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+      });
+      // The write makes the entity exist over [11-01, 11-03) with no note: an empty note cell
+      // no contribution gave, its ends the write's.
+      await w("DELETED-W 3 for 11-01 to 11-03", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+        set: { amount: "SECRET-3" },
+      });
+      await deleteSources("DELETED-A 1000 from october");
+      await deleteSources("DELETED-R gone 11-01 to 11-07");
+      await deleteSources("DELETED-W 3 for 11-01 to 11-03");
+      const days = await daysInAsOf(entity);
+      expect(daysOf(days.changes)).not.toContain("2026-11-01");
+      expect(text(days)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
     "a revoke of the whole entity over a kept insert: its start is given",
     async () => {
       const a = await w("5000 from october", {

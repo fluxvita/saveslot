@@ -164,29 +164,37 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
  *   (its `fields/<f>/<k>` listed; a revoke's interval parameter `ops/<i>/valid` listed);
  * - `listed`: the block giving the interval listed by such a deletion.
  * Only the identity and the interval of these blocks are read, never a value. A cell no
- * contribution gave that a deletion's confirmation or cancellation recorded (from its `results`)
- * has `own` (its ends are the cell's own bounds, resolved, not stated) and `listed`, any block of
- * that event's results for its row and target listed by a deletion still pending confirmed after
- * the cell (more withheld rather than any given). NULL for any other cell no contribution gave,
- * and for every cell when `withholding` is false (no deletion was ever confirmed: nothing is
- * withheld).
+ * contribution gave has `own` (its ends are the cell's own bounds, resolved, not stated) and
+ * `listed`, any block that put them listed by a deletion still pending confirmed after the cell
+ * (more withheld rather than any given): the results of the deletion's confirmation or
+ * cancellation that recorded it, for its row and target; the intervals (`span/…`) of the items on
+ * its row of the write that recorded it. NULL for a cell no contribution gave that neither
+ * recorded, and for every cell when `withholding` is false (no deletion was ever confirmed:
+ * nothing is withheld).
  */
 export const cellEnds = (v: string, withholding: boolean): string =>
   !withholding
     ? "NULL"
     : `(CASE WHEN ${v}.src_event IS NULL THEN (
-     -- A cell no contribution gave, recorded by a deletion's confirmation or cancellation: its
-     -- ends are where that event's results for this row and target put them, resolved, not
-     -- stated ("own": the cell's own bounds), listed when a block of those results is.
+     -- A cell no contribution gave: its ends are where the operation that recorded it put them,
+     -- resolved, not stated ("own": the cell's own bounds), listed when a block that put them is:
+     -- a deletion's confirmation or cancellation by its results for this row and target, a write
+     -- by the intervals of its items on this row (a field it did not give, where it made the row).
      SELECT jsonb_build_object('own', TRUE, 'taken', FALSE, 'spanned', TRUE,
          'listed', bool_or(COALESCE((SELECT max(p.deletion_seq) FROM pending_blocks p
-                   WHERE p.seq = rb.seq AND p.path = rb.path) > ${v}.rec_from, FALSE)))
-     FROM events de
-     JOIN content rt ON rt.seq = de.seq AND rt.path LIKE 'results/%/target'
-       AND ${v}.row_id IN (rt.body::jsonb ->> 'entity', rt.body::jsonb ->> 'row')
-     JOIN content rb ON rb.seq = de.seq AND rb.path LIKE left(rt.path, -length('target'))
-       || CASE WHEN ${v}.field_id = 'existence' THEN 'existence' ELSE 'fields/' || ${v}.field_id || '/%' END
-     WHERE de.op = ${v}.rec_from AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
+                   WHERE p.seq = ob.seq AND p.path = ob.path) > ${v}.rec_from, FALSE)))
+     FROM (
+       SELECT rb.seq, rb.path FROM events de
+       JOIN content rt ON rt.seq = de.seq AND rt.path LIKE 'results/%/target'
+         AND ${v}.row_id IN (rt.body::jsonb ->> 'entity', rt.body::jsonb ->> 'row')
+       JOIN content rb ON rb.seq = de.seq AND rb.path LIKE left(rt.path, -length('target'))
+         || CASE WHEN ${v}.field_id = 'existence' THEN 'existence' ELSE 'fields/' || ${v}.field_id || '/%' END
+       WHERE de.op = ${v}.rec_from AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
+       UNION ALL
+       SELECT wb.seq, wb.path FROM events we
+       JOIN content wb ON wb.seq = we.seq AND wb.path LIKE 'span/%'
+       WHERE we.op = ${v}.rec_from AND we.type = 'write.base' AND we.target_row = ${v}.row_id
+     ) AS ob
      HAVING count(*) > 0
    ) WHEN ${v}.src_field IS NULL THEN NULL ELSE (
      SELECT jsonb_build_object(
