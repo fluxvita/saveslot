@@ -156,23 +156,29 @@ export interface DerivedWritten {
  *   at or before `read_pos`, a contribution taken away;
  * - a `key` not holding its partition's mapping: "与同一条 write.derived 的 checksum 同时列入";
  * - the `key` holding it: "在分组因删除而变空、并且它自己的读集里有贡献被删除时列入" — the 03-deletion
- *   row's "持有它的那一次的来源被删除、且分组因删除变空时清除";
+ *   row's "持有它的那一次的来源被删除、且分组因删除变空时清除"; the contribution deleted "可以是这次
+ *   删除的，也可以是更早一次未撤回的删除的" (`takenEarlier`);
  * - a dropped derived table's `key`, holding or not: "与 checksum 同时列入" (nothing registers its
  *   partitions again).
  *
  * `takenAway`: the base write events whose contributions the deletion takes away, with their table;
+ * `takenEarlier`: those earlier deletions not withdrawn took away;
  * `holders`: each partition's holding `key` block (`mappingsOf` before the deletion); `emptied`:
  * the partitions it empties; `current`: the derived tables the current version stores.
  */
 export function derivedBlocksListed(input: {
   readonly writes: readonly DerivedWritten[];
   readonly takenAway: readonly { readonly table: string; readonly seq: number }[];
+  readonly takenEarlier?: readonly { readonly table: string; readonly seq: number }[];
   readonly holders: ReadonlyMap<string, number>;
   readonly emptied: readonly string[];
   readonly current: ReadonlySet<string>;
 }): Set<string> {
-  const readsTakenAway = (w: DerivedWritten) =>
-    input.takenAway.some((c) => w.reads.includes(c.table) && c.seq <= w.readPos);
+  const reads =
+    (taken: readonly { readonly table: string; readonly seq: number }[]) => (w: DerivedWritten) =>
+      taken.some((c) => w.reads.includes(c.table) && c.seq <= w.readPos);
+  const readsTakenAway = reads(input.takenAway);
+  const readsTakenEarlier = reads(input.takenEarlier ?? []);
   const holds = (w: DerivedWritten) => input.holders.get(w.partition) === w.seq;
   const emptied = new Set(input.emptied);
   const out = new Set<string>();
@@ -182,7 +188,7 @@ export function derivedBlocksListed(input: {
     if (!w.hasKey) continue;
     const dropped = !input.current.has(w.table);
     if (holds(w) && !dropped) {
-      if (reached && emptied.has(w.partition)) out.add(`${w.seq} key`);
+      if ((reached || readsTakenEarlier(w)) && emptied.has(w.partition)) out.add(`${w.seq} key`);
     } else if (reached) out.add(`${w.seq} key`);
   }
   return out;

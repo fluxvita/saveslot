@@ -116,6 +116,20 @@ describe("derivedBlocksListed", () => {
     expect([...listed].sort()).toEqual(["9 checksum"]);
   });
 
+  it("an emptied group's holding key whose source an earlier deletion took away", () => {
+    // Alpha (seq 2) registered p_a (holder 3); beta (seq 4) joined it (write 5, no key). An earlier
+    // deletion took alpha away; this one takes beta and empties the group.
+    const listed = derivedBlocksListed({
+      writes: [write(3, "p_a", 2, true), write(5, "p_a", 4, false)],
+      takenAway: [{ table: "t1", seq: 4 }],
+      takenEarlier: [{ table: "t1", seq: 2 }],
+      holders: new Map([["p_a", 3]]),
+      emptied: ["p_a"],
+      current: new Set(["t2"]),
+    });
+    expect([...listed].sort()).toEqual(["3 key", "5 checksum"]);
+  });
+
   it("a dropped derived table's holding key is listed with its checksum", () => {
     const listed = derivedBlocksListed({
       writes: [write(3, "p_a", 2, true)],

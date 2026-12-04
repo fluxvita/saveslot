@@ -421,6 +421,8 @@ async function run(plan: readonly Step[]): Promise<void> {
           handle: "dc_test",
         })) as Any;
         const seq = receipt.seq as number;
+        // The base writes earlier deletions took away (none is withdrawn: the steps cancel none).
+        const earlier = writes.filter((w) => w.deleted).map((w) => w.op);
         for (const w of chosen) w.deleted = true;
         seen.deletions++;
         const groupsAfter = groupsOf(rule, await baseRows());
@@ -429,6 +431,7 @@ async function run(plan: readonly Step[]): Promise<void> {
         const expected = derivedBlocksListed({
           writes: log.written,
           takenAway: await takenAwayBy(chosen.map((w) => w.op)),
+          takenEarlier: await takenAwayBy(earlier),
           holders,
           emptied: emptiedKeys.flatMap((k) => partitionOfKey.get(k) ?? []),
           current: new Set([dailyId]),
@@ -511,6 +514,14 @@ describe("deletions on a table a derived table reads, against the reference eval
       { kind: "meal", day: 0, course: 0, kcal: 300 },
       { kind: "delete", picks: [0] },
       { kind: "meal", day: 0, course: 0, kcal: 200 },
+      { kind: "delete", picks: [0] },
+    ]);
+    // R7 of the #458 review: the holder's source deleted first (the group keeps the second meal),
+    // the second meal's source next: the group empties and the holder's key is listed then.
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 500 },
+      { kind: "meal", day: 0, course: 0, kcal: 300 },
+      { kind: "delete", picks: [0] },
       { kind: "delete", picks: [0] },
     ]);
     await fc.assert(
