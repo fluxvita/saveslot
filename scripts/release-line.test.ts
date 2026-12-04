@@ -2,7 +2,7 @@
 // versions, its tags, and what a packed package of a line must hold.
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   EXPECTED_EXPORTS,
@@ -12,6 +12,8 @@ import {
   packageOf,
   tagOf,
   tarballProblems,
+  VERSION_CONSTANTS,
+  withVersion,
 } from "./release-line.ts";
 import { OWN_LINES } from "./smoke-install.ts";
 
@@ -35,6 +37,27 @@ describe("the version lines", () => {
     expect(lineOf(CORE)).toBe("connector-core");
     expect(packageOf("connector-core")).toBe(CORE);
     expect(lineOf("@fluxvita/saveslot")).toBeUndefined();
+  });
+
+  it("keep a version written in a package's source the package's own", () => {
+    for (const [line, { file, name }] of Object.entries(VERSION_CONSTANTS)) {
+      const pkg = packageOf(line);
+      const dir = file.split("/src/")[0] as string;
+      const version = (
+        JSON.parse(readFileSync(join(REPO, dir, "package.json"), "utf8")) as {
+          name: string;
+          version: string;
+        }
+      ).version;
+      expect(readFileSync(join(REPO, file), "utf8"), `${pkg} ${name}`).toContain(
+        `export const ${name} = ${JSON.stringify(version)};`,
+      );
+    }
+    const text = '// x\nexport const SDK_VERSION = "0.0.1";\n';
+    expect(withVersion(text, "SDK_VERSION", "0.1.0")).toBe(
+      '// x\nexport const SDK_VERSION = "0.1.0";\n',
+    );
+    expect(() => withVersion("nothing", "SDK_VERSION", "0.1.0")).toThrow("no SDK_VERSION");
   });
 
   it("name what a clean project imports from each package on a line of its own", () => {
