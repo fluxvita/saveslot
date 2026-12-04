@@ -156,16 +156,71 @@ describe("planDerived", () => {
     ).toBe("inconsistent: its key is registered for partition p_OTHER");
   });
 
-  it("registering again after a deletion: not in this version", () => {
+  it("no group key (its key removed, or the mapping cleared): no rows, the event's rows not checked", () => {
+    const none = { recomputed: { rows: [] } };
+    // The first write, its `key` removed by a tombstone: registered with no key value; what it
+    // said of its row (one row, this checksum) rests on removed content.
     expect(
       verdict(
         { target: target(), checksum: checksum() },
-        input({ registered: { groupKey: null } }),
+        input({ registered: undefined, exists: false, ...none }),
+        ["key"],
       ),
-    ).toBe(`not_implemented: partition ${P}: its key was cleared`);
-    expect(verdict({ target: target(), checksum: checksum() }, input(), ["key"])).toBe(
-      "not_implemented: a derived write whose key was deleted",
+    ).toEqual(["partition_insert", "derived_reads"]);
+    // A later write on it, the mapping cleared and no key carried: emptied with no row there.
+    expect(
+      verdict(
+        { target: target({ emptied: true }) },
+        input({ registered: { groupKey: null }, exists: false, ...none }),
+      ),
+    ).toEqual(["derived_reads"]);
+    // A row left from before: removed.
+    expect(
+      verdict(
+        { target: target() },
+        input({ registered: { groupKey: null }, exists: true, ...none }),
+      ),
+    ).toEqual(["derived_delete", "derived_reads"]);
+    // With no group key the recomputation gives no rows: rows are a fault all the same.
+    expect(verdict({ target: target() }, input({ registered: { groupKey: null } }))).toBe(
+      `inconsistent: partition ${P} has no group key but rows`,
     );
+  });
+
+  it("the key given back after a tombstone cleared it: registered again, checked as any write", () => {
+    expect(
+      verdict(
+        { target: target(), key: { values: ["2026-11-02"] }, checksum: checksum() },
+        input({ registered: { groupKey: null }, exists: false }),
+      ),
+    ).toEqual(["partition_rekey", "derived_set", "derived_reads"]);
+    expect(
+      verdict(
+        { target: target(), key: { values: ["2026-11-02"] }, checksum: { checksum: "x" } },
+        input({ registered: { groupKey: null }, exists: false }),
+      ),
+    ).toBe(`inconsistent: partition ${P}: the checksum is not the recomputed row's`);
+  });
+
+  it("with a group key the event's rows are checked, a removed key that did not hold the mapping included", () => {
+    const none = { recomputed: { rows: [] } };
+    // Registered with a key: the key to recompute with, and every check as before.
+    expect(verdict({ target: target(), checksum: checksum() }, input(none))).toBe(
+      `inconsistent: partition ${P} gives 0 rows, not one`,
+    );
+    expect(verdict({ target: target({ emptied: true }) }, input({ exists: false, ...none }))).toBe(
+      `inconsistent: partition ${P} has no row to empty`,
+    );
+    expect(verdict({ target: target(), checksum: { checksum: "x" } }, input())).toBe(
+      `inconsistent: partition ${P}: the checksum is not the recomputed row's`,
+    );
+    // A `key` removed, the partition registered under a key another block holds: the same.
+    expect(verdict({ target: target(), checksum: checksum() }, input(none), ["key"])).toBe(
+      `inconsistent: partition ${P} gives 0 rows, not one`,
+    );
+    expect(
+      verdict({ target: target({ emptied: true }) }, input({ exists: false, ...none }), ["key"]),
+    ).toBe(`inconsistent: partition ${P} has no row to empty`);
   });
 
   it("the table, rule and reads are the definition's", () => {
