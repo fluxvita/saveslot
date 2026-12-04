@@ -112,7 +112,7 @@ export function poolContractError(e: unknown): unknown {
         retry_after: BUSY_RETRY_AFTER,
       });
     }
-    if (e.code === "pool_full" || e.code === "open_failed") {
+    if (e.code === "pool_full" || e.code === "open_failed" || e.code === "tenant_deleting") {
       return new ContractError("unavailable", "no connection for the tenant is free yet", {
         reason: "busy",
         retry_after: BUSY_RETRY_AFTER,
