@@ -54,15 +54,11 @@ function positionProblem(v: unknown): string | undefined {
 /** The first problem of a deletion entry, as `<key>: <what>`; undefined when it is of the port's shape. */
 export function entryProblem(v: unknown): string | undefined {
   if (!isObject(v)) return "not an object";
-  const k = keysProblem(v, [
-    "deletion",
-    "kind",
-    "state",
-    "dueAt",
-    "confirmedSeq",
-    "sources",
-    "positions",
-  ]);
+  const k = keysProblem(
+    v,
+    ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"],
+    ["absentAtRestore"],
+  );
   if (k !== undefined) return k;
   if (!isName(v["deletion"])) return "deletion";
   if (!(DELETION_KINDS as readonly unknown[]).includes(v["kind"])) return "kind";
@@ -77,6 +73,10 @@ export function entryProblem(v: unknown): string | undefined {
   for (const [i, p] of positions.entries()) {
     const pp = positionProblem(p);
     if (pp !== undefined) return `positions[${i}]: ${pp}`;
+  }
+  // A restore count: every restore raises it from 0, so the one a mark names is at least 1.
+  if (Object.hasOwn(v, "absentAtRestore") && !isSeq(v["absentAtRestore"])) {
+    return "absentAtRestore";
   }
   return undefined;
 }
@@ -124,6 +124,7 @@ export function copyEntry(e: DeletionEntry): DeletionEntry {
     confirmedSeq: e.confirmedSeq,
     sources: [...e.sources],
     positions: e.positions.map((p): BlockPosition => ({ seq: p.seq, path: p.path })),
+    ...(e.absentAtRestore !== undefined ? { absentAtRestore: e.absentAtRestore } : {}),
   };
 }
 

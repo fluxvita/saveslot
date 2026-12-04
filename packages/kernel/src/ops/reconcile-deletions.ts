@@ -7,6 +7,11 @@
 // "Impossible" rows are the registry having a state the log cannot have reached: the tenant's
 // storage was replaced by an older one without the restore flow. They are not corrected here; the
 // caller enters the restore flow (02-architecture §8).
+//
+// `cancelled` / `executed` with no such deletion in the log is what the restore flow leaves when the
+// restored log had none of it, and it marks the entry with that restore's count (03-deletion
+// «恢复时不在日志里»): consistent while the log still has that `tenant.restored`, impossible once
+// the log went back to before it, or without the mark.
 
 import type { DeletionEntry, DeletionEntryState, DeletionId } from "../store/anchor.ts";
 
@@ -32,8 +37,16 @@ export type ReconcileStep =
   /** A combination normal running cannot reach: the storage went back; enter the restore flow. */
   | { readonly kind: "impossible" };
 
-/** One cell of the table: registry state × what the log says. */
-export function reconcileStep(registry: RegistryState, log: LogDeletionState): ReconcileStep {
+/**
+ * One cell of the table: registry state × what the log says. `checkedAtRestore`: the entry has the
+ * "absent at restore" mark and the log has the `tenant.restored` whose count the mark records; it
+ * decides only `cancelled` / `executed` × none.
+ */
+export function reconcileStep(
+  registry: RegistryState,
+  log: LogDeletionState,
+  checkedAtRestore = false,
+): ReconcileStep {
   switch (registry) {
     case "intent":
       if (log === "pending") return { kind: "set_state", to: "pending" };
@@ -44,9 +57,10 @@ export function reconcileStep(registry: RegistryState, log: LogDeletionState): R
       if (log === "none") return { kind: "impossible" };
       return { kind: "set_state", to: log };
     case "cancelled":
-      return log === "cancelled" ? { kind: "none" } : { kind: "impossible" };
     case "executed":
-      return log === "executed" ? { kind: "none" } : { kind: "impossible" };
+      if (log === registry) return { kind: "none" };
+      if (log === "none" && checkedAtRestore) return { kind: "none" };
+      return { kind: "impossible" };
     case "absent":
       return log === "none" ? { kind: "none" } : { kind: "add", state: log };
   }
@@ -70,20 +84,37 @@ export interface ReconcilePlan {
 }
 
 /**
+ * Whether `entry` has the "absent at restore" mark and the log still has the restore it names.
+ * `restoreCounts`: the restore counts of the log's `tenant.restored` events (an import's count is
+ * not one of them).
+ */
+export const checkedAtRestore = (
+  entry: DeletionEntry | undefined,
+  restoreCounts: ReadonlySet<number>,
+): boolean => entry?.absentAtRestore !== undefined && restoreCounts.has(entry.absentAtRestore);
+
+/**
  * The plan for the whole registry: every entry against the log, and every deletion the log has
  * against the registry. When any deletion is impossible the plan has no other action: the restore
  * flow decides everything from the registry, and a half-corrected registry would mislead it.
+ * `restoreCounts`: as for `checkedAtRestore`.
  */
 export function reconcileDeletions(
   entries: readonly DeletionEntry[],
   log: readonly LogDeletion[],
+  restoreCounts: ReadonlySet<number>,
 ): ReconcilePlan {
   const entryOf = new Map(entries.map((e) => [e.deletion, e]));
   const logOf = new Map(log.map((l) => [l.deletion, l.state]));
   const ids = [...new Set([...entryOf.keys(), ...logOf.keys()])].sort();
   const actions: ReconcileAction[] = [];
   for (const id of ids) {
-    const step = reconcileStep(entryOf.get(id)?.state ?? "absent", logOf.get(id) ?? "none");
+    const entry = entryOf.get(id);
+    const step = reconcileStep(
+      entry?.state ?? "absent",
+      logOf.get(id) ?? "none",
+      checkedAtRestore(entry, restoreCounts),
+    );
     if (step.kind === "impossible") return { actions: [], needsRestore: true };
     if (step.kind !== "none") actions.push({ deletion: id, step });
   }
