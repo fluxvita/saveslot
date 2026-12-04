@@ -97,6 +97,7 @@ import {
   readTail,
   reconcileDeletionRegistry,
   resumeMigrations,
+  runDueDeletions,
   type StorageBackend,
   type TenantStore,
   type Tx,
@@ -197,6 +198,11 @@ export interface TenantPoolOptions {
    * serves all the same; the next opening reconciles again. Standard error otherwise.
    */
   readonly onRegistryDeferred?: (tenant: TenantId, error: unknown) => void;
+  /**
+   * Told when a deletion due on opening was not carried out (02-architecture «失败策略»: it stays
+   * pending, overdue, and is tried again): its ID and why. Standard error otherwise.
+   */
+  readonly onDeletionDeferred?: (tenant: TenantId, deletion: string, reason: string) => void;
   /**
    * Told when a migration a crash left started could not be taken up on opening, for an error that
    * is not the build failing (a lost connection, a timeout): its ID and SQLSTATE, no error text. The
@@ -352,6 +358,10 @@ const reportDiscardToStderr = (tenant: TenantId, error: unknown): void => {
 
 const reportRegistryToStderr = (tenant: TenantId, error: unknown): void => {
   console.error(`saveslot tenant pool: deletion_registry_deferred for ${tenant}: ${codeOf(error)}`);
+};
+
+const reportDeletionToStderr = (tenant: TenantId, deletion: string, reason: string): void => {
+  console.error(`saveslot tenant pool: deletion_overdue for ${tenant}: ${deletion} ${reason}`);
 };
 
 const reportScratchDiscardToStderr = (tenant: TenantId, error: unknown): void => {
@@ -1144,7 +1154,7 @@ export class TenantPool {
         throw new TenantPoolError(what, `the tenant does not serve: ${what}`);
       }
       // `openTenant` step 4: the control plane's deletion registry reconciled with the log, before
-      // the tenant serves, as in the local mode. Step 5 comes with the deletion flows.
+      // the tenant serves, as in the local mode; step 5 below.
       // Only a registry the log cannot have reached stops the tenant; an error of the reconciling
       // itself is reported and the tenant serves (nothing reads the registry to erase yet).
       const registry = await reconcileDeletionRegistry({
@@ -1167,6 +1177,25 @@ export class TenantPool {
           "log_behind_deletion_registry",
           `the tenant does not serve: its deletion registry has what its log cannot have reached: ${what}`,
         );
+      }
+      // `openTenant` step 5: the deletions that fell due, carried out before the tenant serves, as
+      // in the local mode. Each is checked again under the tenant's write lock, so another process
+      // carrying out the same one at the same time does it once.
+      if (registry !== undefined) {
+        const due = await runDueDeletions(store, control.anchors, {
+          tenant,
+          now: this.#now(),
+        }).catch((e: unknown) => ({
+          executed: [],
+          failed: [{ id: "", reason: "error" as const, error: e }],
+        }));
+        for (const f of due.failed) {
+          try {
+            (this.options.onDeletionDeferred ?? reportDeletionToStderr)(tenant, f.id, f.reason);
+          } catch {
+            // A report that fails is not the pool's failure.
+          }
+        }
       }
       // A migration a crash left started: built and switched, or its failure recorded, before the
       // tenant serves (08-schema-migration «失败与崩溃»). Its write transactions take the tenant's

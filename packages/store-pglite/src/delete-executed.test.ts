@@ -110,8 +110,10 @@ const deleteSaid = async (...texts: string[]): Promise<Any> => {
   const { binding } = await previewDeletion(s.store, { sources });
   return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${texts.join("_")}` });
 };
-const execute = (id: string) =>
-  executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
+const execute = async (id: string) =>
+  (await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() })) as {
+    seq: number;
+  };
 /** The positions a deletion's confirmation listed. */
 const positionsOf = async (seq: number) =>
   JSON.parse(
