@@ -360,7 +360,7 @@ describe("a slot subscribed to part of a source", () => {
       sourceTable: "sleep",
       fields: ["minutes"],
       targetSlot: "rest",
-      connection: { token: issued["token"] as string },
+      connection: { token: issued["token"] as string, id: issued["id"] as string },
     });
     // The service cannot be reached for a while: the change waits.
     const down = createConnectorCore({

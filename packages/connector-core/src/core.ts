@@ -75,8 +75,9 @@ export interface SubscriptionView {
   /** Changes in the source after what was synced. */
   readonly behind: number;
   /**
-   * The service connection the subscription writes with, when the host gave its ID: the host can
-   * tell it from the connections people made themselves (agents, keys).
+   * The service connection the subscription writes with: the host can tell it from the
+   * connections people made themselves (agents, keys), and revokes it when the subscription ends.
+   * Null only for a subscription made by an earlier build, which did not ask for its ID.
    */
   readonly connection: string | null;
 }
@@ -95,7 +96,7 @@ export interface SubscribeRequest {
    * A connection of the service issued for this subscription in the user's session: this slot
    * only, read and write, and schema when the target table is to be created.
    */
-  readonly connection: { readonly token: string; readonly id?: string };
+  readonly connection: { readonly token: string; readonly id: string };
   /**
    * What the target table and its fields are called in the slot, in the person's language: its
    * description and each field's. The connector's own descriptions when left out.
@@ -129,7 +130,11 @@ export interface ConnectorCore {
   /** Subscribes a slot to part of a source: creates the target table and fills it. */
   subscribe(request: SubscribeRequest): Promise<SubscriptionView>;
   subscriptions(account: string, slot?: string): Promise<SubscriptionView[]>;
-  /** Stops a subscription; gives the service connection the host should revoke. Synced rows stay. */
+  /**
+   * Stops a subscription; gives the service connection it wrote with, which the host must revoke
+   * (its token is no longer kept here, so nothing else can). Synced rows stay. A host that would
+   * rather revoke first reads the connection from `subscriptions` before.
+   */
   unsubscribe(
     account: string,
     subscription: string,
@@ -138,8 +143,11 @@ export interface ConnectorCore {
   catchUp(): Promise<void>;
   /** Waits for the syncs under way (tests, shutdown). */
   idle(): Promise<void>;
-  /** Removes everything kept for an account (account deletion). */
-  forgetAccount(account: string): Promise<void>;
+  /**
+   * Removes everything kept for an account (account deletion); gives the service connections of
+   * the subscriptions removed, which the host must revoke, as with `unsubscribe`.
+   */
+  forgetAccount(account: string): Promise<{ readonly connections: readonly string[] }>;
 }
 
 export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCore {
@@ -364,6 +372,14 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     },
 
     async subscribe(req) {
+      // Its ID is how the host revokes it when the subscription ends: one not named here would
+      // stay valid on the service with nothing left to name it by.
+      if (typeof req.connection?.id !== "string" || req.connection.id === "") {
+        throw new CoreError(400, "invalid_argument", "the subscription's connection needs its id", {
+          reason: "malformed",
+          param: "connection.id",
+        });
+      }
       const { rows } = await ctx.db.query<{ definition: TableDocument }>(
         `select t.definition from ${s}.layout_tables t join ${s}.source_accounts a on a.id = t.source_account_id
          where a.account = $1 and t.source_account_id = $2 and t.slot = $3 and t.name = $4`,
@@ -401,7 +417,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           JSON.stringify([...new Set(req.fields)]),
           req.targetSlot,
           name,
-          req.connection.id ?? null,
+          req.connection.id,
           ctx.sealer.seal(req.connection.token, `subscription:${id}`),
           ctx.now(),
         ],
@@ -445,9 +461,15 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
     },
 
     async forgetAccount(account) {
-      await ctx.db.transaction(async (tx) => {
-        await tx.query(`delete from ${s}.subscriptions where account = $1`, [account]);
+      return ctx.db.transaction(async (tx) => {
+        const { rows } = await tx.query<{ kernel_connection: string | null }>(
+          `delete from ${s}.subscriptions where account = $1 returning kernel_connection`,
+          [account],
+        );
         await tx.query(`delete from ${s}.source_accounts where account = $1`, [account]);
+        return {
+          connections: rows.flatMap((r) => (r.kernel_connection ? [r.kernel_connection] : [])),
+        };
       });
     },
   };

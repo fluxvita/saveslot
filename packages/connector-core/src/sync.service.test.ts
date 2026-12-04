@@ -218,7 +218,7 @@ describe("subscribing", () => {
       sourceTable: "sleep",
       fields: ["minutes"],
       targetSlot: "anywhere",
-      connection: { token: "sls_not_used" },
+      connection: { token: "sls_not_used", id: "cn_not_used" },
     };
     for (const wrong of [
       { sourceAccount: "sa_no_such" },
@@ -246,7 +246,7 @@ describe("subscribing", () => {
       sourceSlot: "health",
       sourceTable: "sleep",
       targetSlot: "anywhere",
-      connection: { token: "sls_not_used" },
+      connection: { token: "sls_not_used", id: "cn_not_used" },
     };
     await expect(
       core.subscribe({ ...base, fields: ["minutes", "steps", "heart_rate"] }),
@@ -565,20 +565,26 @@ describe("a source's changes", () => {
     expect(rows).toEqual([]);
   });
 
-  it("gives no connection to revoke for a subscription made without its id", async () => {
+  it("is refused without the id of its connection, which the host would have no way to revoke", async () => {
     const { sourceAccount } = await source();
     const slot = await userSlot();
     const { token } = await issue();
-    const sub = await core.subscribe({
-      account: "acc_ada",
-      sourceAccount,
-      sourceSlot: "health",
-      sourceTable: "sleep",
-      fields: ["minutes"],
-      targetSlot: slot,
-      connection: { token },
+    await expect(
+      core.subscribe({
+        account: "acc_ada",
+        sourceAccount,
+        sourceSlot: "health",
+        sourceTable: "sleep",
+        fields: ["minutes"],
+        targetSlot: slot,
+        connection: { token } as unknown as { token: string; id: string },
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      extra: { param: "connection.id" },
     });
-    expect(await core.unsubscribe("acc_ada", sub.id)).toEqual({ connection: null });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
   });
 });
 
@@ -790,8 +796,9 @@ describe("forgetting an account with subscriptions", () => {
     const { sourceAccount, token } = await source();
     await write(core, token, [nightOp("n1", { minutes: 400 })]);
     const slot = await userSlot();
-    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
-    await core.forgetAccount("acc_ada");
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    // The subscription's service connection, for the host to revoke.
+    expect(await core.forgetAccount("acc_ada")).toEqual({ connections: [sub.connection] });
     expect(await core.subscriptions("acc_ada")).toEqual([]);
     sent.length = 0;
     await core.catchUp();

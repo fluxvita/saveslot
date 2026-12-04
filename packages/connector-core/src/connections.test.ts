@@ -275,7 +275,7 @@ describe("two accounts", () => {
         sourceTable: "sleep",
         fields: ["minutes"],
         targetSlot: "sleep",
-        connection: { token: "sls_not_used" },
+        connection: { token: "sls_not_used", id: "cn_not_used" },
       }),
     ).rejects.toMatchObject({ status: 404, extra: { reason: "source_table" } });
   });
@@ -359,6 +359,6 @@ describe("forgetting an account", () => {
   });
 
   it("is fine for an account with nothing kept", async () => {
-    await expect(core.forgetAccount("acc_nobody")).resolves.toBeUndefined();
+    await expect(core.forgetAccount("acc_nobody")).resolves.toEqual({ connections: [] });
   });
 });
