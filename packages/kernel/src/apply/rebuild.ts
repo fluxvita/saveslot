@@ -119,6 +119,48 @@ export async function rebuildRows(tx: ReadTx, spec: RebuildSpec): Promise<string
   return [...ids].sort();
 }
 
+/**
+ * How many cells of the old version's version table one batch of an online build converts at most
+ * (08-schema-migration «分批构建»: a batch is sized by cells, to end within tens to hundreds of
+ * milliseconds locally). A row is never split: a batch takes at least one row, however many cells.
+ */
+export const BATCH_CELLS = 2_000;
+
+/**
+ * The next rows and entities a rebuild goes through after `after` (none: from the start), in the
+ * order of `rebuildRows`, up to `cells` cells of the old version table (at least one row). Empty
+ * when none is left.
+ */
+export async function rebuildSegment(
+  tx: ReadTx,
+  spec: RebuildSpec,
+  after: string | null,
+  cells: number,
+): Promise<string[]> {
+  const { versions } = physical(spec.from);
+  const r = await tx.query<{ row_id: string; n: string | number }>(
+    `SELECT row_id, count(*) AS n FROM ${versions}
+     WHERE $1::text IS NULL OR row_id COLLATE "C" > $1::text COLLATE "C"
+     GROUP BY row_id ORDER BY row_id COLLATE "C" LIMIT $2`,
+    [after, Math.max(1, cells)],
+  );
+  const counted = new Map(r.rows.map((x) => [x.row_id, Number(x.n)]));
+  // Rows the constants fill with no cell yet count as one cell each.
+  for (const id of filledRows(spec))
+    if (after === null || id > after) counted.set(id, counted.get(id) ?? 1);
+  const out: string[] = [];
+  let n = 0;
+  const lastRead = r.rows.at(-1)?.row_id;
+  for (const id of [...counted.keys()].sort()) {
+    // Past the last row read, a row of the version table may come before this one: stop there.
+    if (r.rows.length === Math.max(1, cells) && lastRead !== undefined && id > lastRead) break;
+    if (out.length > 0 && n + (counted.get(id) ?? 0) > cells) break;
+    out.push(id);
+    n += counted.get(id) ?? 0;
+  }
+  return out;
+}
+
 /** The constant `backfill` items of a row, as the switch records them. */
 function constItems(spec: RebuildSpec, rowId: string): SettleItem[] {
   const out: SettleItem[] = [];

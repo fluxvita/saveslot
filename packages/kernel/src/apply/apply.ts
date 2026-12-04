@@ -76,12 +76,15 @@ import {
   planPremiseChanged,
 } from "./premises.ts";
 import {
+  BATCH_CELLS,
   constSources,
   filledRows,
   planRebuildRow,
   RebuildError,
   type RebuildSpec,
   rebuildRows,
+  rebuildSegment,
+  SWITCH_PLACEHOLDER,
   tableChecksum,
 } from "./rebuild.ts";
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
@@ -1908,7 +1911,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       if (opts.built?.has(c.to.physical.table) === true) await takeOverRebuilt(tx, spec);
       else {
         await tx.exec(c.ddl);
-        await buildRows(tx, spec, seq, true);
+        await buildRows(tx, spec, seq, true, await rebuildRows(tx, spec));
       }
       const { business } = physical(c.to);
       await write(tx, seq, {
@@ -2071,12 +2074,18 @@ async function rebuildSpecOf(
 }
 
 /**
- * Every row or entity of `spec.from` converted into `spec.to`'s physical tables (./rebuild.ts), and
- * with `sources` the constants' rows of the source table. A value that does not convert is
+ * Rows or entities `ids` of `spec.from` converted into `spec.to`'s physical tables (./rebuild.ts),
+ * and with `sources` the constants' rows of the source table. A value that does not convert is
  * {@link RebuildFailed} (`build`) at event `seq`.
  */
-async function buildRows(tx: Tx, spec: RebuildSpec, seq: Seq, sources: boolean): Promise<void> {
-  for (const id of await rebuildRows(tx, spec)) {
+async function buildRows(
+  tx: Tx,
+  spec: RebuildSpec,
+  seq: Seq,
+  sources: boolean,
+  ids: readonly string[],
+): Promise<void> {
+  for (const id of ids) {
     let planned: Awaited<ReturnType<typeof planRebuildRow>>;
     try {
       planned = await planRebuildRow(tx, spec, id);
@@ -2092,21 +2101,45 @@ async function buildRows(tx: Tx, spec: RebuildSpec, seq: Seq, sources: boolean):
   }
 }
 
-/**
- * The online build of table `c.to` for a switch not appended yet (the decision record
- * `rebuild-a-table-online-in-batches.md` §5): its physical tables made, and every row converted by
- * the same function a replay from empty runs at the switch, with {@link SWITCH_PLACEHOLDER} in
- * place of the switch's event and operation. The constants' sources are left to the switch, which
- * takes the tables over (`ApplyOptions.built`). Throws {@link RebuildFailed} (`build`) on a value
- * that does not convert.
- */
-export async function buildRebuiltOnline(
-  tx: Tx,
-  c: Omit<TableRebuild, "kind" | "op" | "verify">,
-): Promise<void> {
-  const at = SWITCH_PLACEHOLDER as Seq;
+/** What an online build of one table is given (`TableRebuild` less what the switch adds). */
+export type OnlineRebuild = Omit<TableRebuild, "kind" | "op" | "verify">;
+
+/** The physical tables of an online build of `c.to`, made empty. */
+export async function createRebuilt(tx: Tx, c: Pick<OnlineRebuild, "ddl">): Promise<void> {
   await tx.exec(c.ddl);
-  await buildRows(tx, await rebuildSpecOf(tx, c, at, at), at, false);
+}
+
+/**
+ * One segment of the online build of table `c.to` for a switch not appended yet (the decision
+ * record `rebuild-a-table-online-in-batches.md` §5): the next rows after `after` (none: from the
+ * start), up to `cells` cells (`rebuildSegment`), converted by the same function a replay from empty
+ * runs at the switch, with {@link SWITCH_PLACEHOLDER} in place of the switch's event and operation.
+ * The constants' sources are left to the switch, which takes the tables over
+ * (`ApplyOptions.built`). The last row converted; none when no row was left. Throws
+ * {@link RebuildFailed} (`build`) on a value that does not convert.
+ */
+export async function buildRebuiltSegment(
+  tx: Tx,
+  c: OnlineRebuild,
+  after: string | null,
+  cells: number = BATCH_CELLS,
+): Promise<string | undefined> {
+  const at = SWITCH_PLACEHOLDER as Seq;
+  const spec = await rebuildSpecOf(tx, c, at, at);
+  const ids = await rebuildSegment(tx, spec, after, cells);
+  await buildRows(tx, spec, at, false, ids);
+  return ids.at(-1);
+}
+
+/** The whole online build of table `c.to`, segment after segment, in one transaction. */
+export async function buildRebuiltOnline(tx: Tx, c: OnlineRebuild): Promise<void> {
+  await createRebuilt(tx, c);
+  let after: string | null = null;
+  for (;;) {
+    const last = await buildRebuiltSegment(tx, c, after);
+    if (last === undefined) return;
+    after = last;
+  }
 }
 
 /**
