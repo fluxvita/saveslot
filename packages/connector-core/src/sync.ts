@@ -5,7 +5,15 @@
 // «按来源键写入»). The position moves on only after the service took a batch; a batch sent again
 // carries the same idempotency key and is applied once.
 
-import { type Context, CoreError, isObject, recordContext, type TableDocument } from "./model.ts";
+import {
+  type Context,
+  CoreError,
+  canonical,
+  isObject,
+  recordContext,
+  type TableDocument,
+} from "./model.ts";
+import { digest } from "./seal.ts";
 
 /** Records in one write to the service. */
 const BATCH = 100;
@@ -244,13 +252,17 @@ export async function syncSubscription(
       keys.push(r.record_key);
     }
     if (ops.length > 0) {
+      // The key names this request's content, from this position: a batch sent again after its
+      // reply was lost carries the same key while its records are unchanged, and another key once
+      // its content changed (a record changed, the slot's schema moved on): it is then another
+      // request, which the service must apply, not refuse as a reused key.
       const receipt = await callService(
         endpoint,
         token,
         "POST",
         "v1/writes",
         { sv, ops },
-        { "idempotency-key": `${sub.id}.${position}.${last}` },
+        { "idempotency-key": `${sub.id}.${position}.${digest(canonical({ sv, ops }))}` },
       );
       const results = Array.isArray(receipt["ops"]) ? receipt["ops"] : [];
       await ctx.db.transaction(async (tx) => {

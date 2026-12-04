@@ -684,11 +684,14 @@ describe("a sync of many records", () => {
     );
     await core.idle();
     expect(sent.map((s) => s.ops)).toEqual([100, 100, 50]);
-    expect(sent.map((s) => s.key)).toEqual([
-      `${sub.id}.0.100`,
-      `${sub.id}.100.200`,
-      `${sub.id}.200.250`,
+    // Each from where its batch starts, and naming its content.
+    const keys = sent.map((s) => s.key ?? "");
+    expect(keys.map((k) => k.split(".").slice(0, 2).join("."))).toEqual([
+      `${sub.id}.0`,
+      `${sub.id}.100`,
+      `${sub.id}.200`,
     ]);
+    expect(new Set(keys.map((k) => k.split(".")[2])).size).toBe(3);
     const ids = new Set<unknown>();
     let cursor: unknown = null;
     do {
@@ -788,6 +791,62 @@ describe("syncs at the same time", () => {
     await write(lossy, token, [revokeOp("n1")]);
     await lossy.idle();
     expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+  });
+});
+
+describe("a batch sent again after its receipt was lost", () => {
+  it("goes under another key once its content changed, and is not refused as a reused key", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    let lose = true;
+    const keys: (string | null)[] = [];
+    const lossy = createConnectorCore({
+      database: pgliteDatabase(pg),
+      key: KEY,
+      saveslot: {
+        baseUrl: BASE,
+        fetch: async (input, init) => {
+          const response = await toService(input, init);
+          if (pathOf(input) === "/v1/writes") {
+            keys.push(new Headers(init?.headers).get("idempotency-key"));
+            if (lose) {
+              lose = false;
+              throw new Error("the answer was lost");
+            }
+          }
+          return response;
+        },
+      },
+    });
+    await write(lossy, token, [nightOp("n1", { minutes: 400 })]);
+    await lossy.idle();
+    // The slot's schema moves on meanwhile: the same records are now sent at another `sv`, so the
+    // batch from the same position is another request.
+    const read = await asUser("GET", `/v1/slots/${slot}`);
+    const sv = (read["slots"] as { sv: number }[])[0]?.sv;
+    await asUser("POST", "/v1/drafts", {
+      document: {
+        slot,
+        base_version: sv,
+        timezone: "Asia/Shanghai",
+        tables: [
+          {
+            name: "extra",
+            kind: "base",
+            description: "Extra",
+            time: { type: "none" },
+            fields: [{ name: "x", type: "text", description: "X" }],
+          },
+        ],
+      },
+    });
+    await lossy.catchUp();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect((await lossy.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    expect(await position(sub.id)).toBe(await lastSeq());
   });
 });
 
