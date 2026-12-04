@@ -412,29 +412,16 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 宿主在自己的长期记忆或规则文件（自定义指令、长期记忆、`CLAUDE.md`、`AGENTS.md`、User Rules）里保留一段短文案，让 Agent 在每次对话里先看 saveslot。无论宿主怎么处理服务端的 `instructions` 与工具描述，这段文案都在模型面前。
 
-**文案**（英文是默认，另有中文；以用户的口吻写，因为它放在用户自己的记忆或规则文件里）：
+**文案要说清的**（英文是默认，另有中文；以用户的口吻写，因为它放在用户自己的记忆或规则文件里；它是 `## saveslot` 这一节。实际的文字在 CLI 的代码里（`packages/cli/src/texts.ts`），改它照 [`10-evals.md`](10-evals.md) 做前后对照）：
 
-```
-## saveslot
-My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.
-- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.
-- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.
-- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.
-- Before creating a slot or making a change to its tables or fields that takes effect at once (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.
-- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, and offer to revoke the entries I name.
-```
+1. 用户自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，他用的各个 Agent 共用同一份。
+2. 聊到这些事时，回答之前先用 `saveslot_catalog` 看里面有什么（再按需查），不凭记忆回答。
+3. 除了用户还有别人能看到回复时（群聊、频道、会议、共享的文档或屏幕），只在用户当场要求时才用 saveslot，只给他问到的；别人问起他的记录不去查，不主动提起，也不记下他顺口说的事。
+4. 用户说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，把他的原话作为证据带上；回复末尾用一句话说记下了什么，方便他改或撤销。
+5. 建新 slot 或对它的表和字段做不经确认就生效的改动之前（先把草稿给用户看）、回执说有待确认项时、涉及删除时，先问用户同意再继续；要等用户确认的改动（如改名），用户要求了就可以直接提交。
+6. 只撤销用户逐条点名、并确认过清单的记录；把一张表的全部记录列出来不算点名；用户要删掉全部或一次删掉许多条时，不用 `saveslot_write` 去做：告诉他没有批量删除，并提出可以撤销他点名的那几条。
 
-```
-## saveslot
-我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。
-- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。
-- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。
-- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。
-- 建新 slot 或对它的表和字段做当场生效的改动前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；要等我确认的改动（如改名），我要求了就可以直接提交。
-- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。
-```
-
-文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。四件事要问用户：建新 slot 或对表和字段做当场生效的改动前先展示草稿、回执里有待确认项（改名这类改动先提交、在这里问）、涉及删除、撤销记录（只撤销用户逐条点名、确认过清单的）。另有两句与 `instructions` 里的对应：别人也看得到回复的场合，只在用户当场要求时才用 saveslot（谁看得到回复只有宿主知道）；写入之后用一句话说记下了什么。上面四件事与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些，例外是 `saveslot_schema_draft` 与 `saveslot_delete` 各保留一句（05 第 4.3 节「`instructions` 与工具描述的分工」的两处例外）；不交出 `instructions` 的宿主只能从这里拿到其余几类。
+文案里没有任何用户数据，**不列具体品类**（不同用户记的东西不同，列表会过时），**也不列 slot 清单**（slot 会变化，由 `saveslot_catalog` 查）。四件事要问用户：建新 slot 或对表和字段做当场生效的改动前先展示草稿、回执里有待确认项（改名这类改动先提交、在这里问）、涉及删除、撤销记录（只撤销用户逐条点名、确认过清单的）。另有两句与 `instructions` 里的对应：别人也看得到回复的场合，只在用户当场要求时才用 saveslot（谁看得到回复只有宿主知道）；写入之后用一句话说记下了什么。上面四件事与 `instructions` 里征得用户同意的几类规矩一一对应：工具描述不写这些，例外是 `saveslot_schema_draft` 与 `saveslot_delete` 各保留一条要求（05 第 4.3 节「`instructions` 与工具描述的分工」的两处例外）；不交出 `instructions` 的宿主只能从这里拿到其余几类。
 
 **接入收尾：连上并读回一次后，由 Agent 自己存好。** 接入流程不是停在把 MCP 配上，而是停在这段文案就位：
 
@@ -445,17 +432,7 @@ My own things (numbers, plans, habits, progress, what happened before) are recor
 
 **`saveslot snippet [<宿主>] [--lang en|zh-CN]`**：带宿主时打印该宿主的放置位置、文案、以及发给该宿主 Agent 的接入收尾话术；不带宿主时打印文案与下表。`<宿主>` 取 `claude-code`、`codex`、`vscode`、`cursor`、`gemini`、`antigravity`、`claude-desktop`、`chatgpt`（下表各行；`gemini`、`antigravity`、`chatgpt` 只有 `snippet` 认，`connect` 没有这几个宿主），别的写法是用法错误。`--json` 输出 `{snippet, host?, prompt?}`（带宿主时 `prompt` 是含接入收尾话术与文案的完整消息）。它不是契约操作，不连 saveslot 服务。不叫 `instructions`：这个词已经指 MCP 的服务级说明。
 
-```
-$ saveslot snippet claude-code --lang zh-CN    # 英文是默认，这里按 --lang zh-CN 显示；放置位置说明由 CLI 英文输出，此处译出
-把下面这段加到 ~/.claude/CLAUDE.md（对所有项目生效），或某个项目的 CLAUDE.md：
-
-## saveslot
-我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。
-…
-
-接入完成后，把下面这句话连同上面的 ## saveslot 发给 Claude Code：
-  先调用 saveslot_catalog 确认 saveslot 已连上。读回结果后，不要再问我，直接把 `## saveslot` 这一节写进 ~/.claude/CLAUDE.md：如果文件里已有 `## saveslot` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。
-```
+接入收尾话术要说清的，就是上面「接入收尾」的第 1–3 步：先调一次 `saveslot_catalog` 确认连上；读回之后不再问用户，直接把 `## saveslot` 这一节写进这个宿主的那个文件（已有这一节就只原地替换它，不动文件里的其他内容）；写完说写到了哪里。
 
 **各宿主放在哪里，以及哪些宿主有无法去掉的自带确认**（建议放用户级：saveslot 是按人的，不是按项目的；未标注实测版本的确认与记忆行为均标明"未实测"）：
 
