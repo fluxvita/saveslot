@@ -743,10 +743,11 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
  * by whether it is older than a reference transaction ID `$1`: such a holder makes VACUUM FULL copy
  * those rows into the new file. Another session of this database or a process of no database (a
  * walsender a standby's feedback holds back) by `backend_xmin` / `backend_xid`; a prepared
- * transaction of this database; a replication slot's `xmin`, and its `catalog_xmin` when it is of
- * this database or of none (it holds catalogs such as pg_statistic back). Only what every role sees:
- * those columns of pg_stat_activity are shown whatever the role's privileges. XIDs wrap: older is
- * by `age`, not by `<`.
+ * transaction of this database; any replication slot's `xmin` and `catalog_xmin`, of whichever
+ * database: the server holds the catalogs of every database (pg_statistic among them) back to the
+ * oldest `catalog_xmin` of all its slots, not of those of the database alone. Only what every role
+ * sees: those columns of pg_stat_activity are shown whatever the role's privileges. XIDs wrap: older
+ * is by `age`, not by `<`.
  */
 const HORIZON_SOURCES = [
   {
@@ -762,9 +763,8 @@ const HORIZON_SOURCES = [
   },
   {
     view: "pg_replication_slots",
-    sql: `SELECT count(*)::int AS n FROM pg_replication_slots,
-        LATERAL (VALUES (xmin, true), (catalog_xmin, coalesce(database, current_database()) = current_database())) h(x, here)
-      WHERE here AND x IS NOT NULL AND age(x) > age($1::xid)`,
+    sql: `SELECT count(*)::int AS n FROM pg_replication_slots, LATERAL (VALUES (xmin), (catalog_xmin)) h(x)
+      WHERE x IS NOT NULL AND age(x) > age($1::xid)`,
   },
 ] as const;
 /** The next transaction ID not yet given: every transaction committed before has a smaller one. */
@@ -903,7 +903,7 @@ export class PostgresTenantStore implements TenantStore {
       throw new Error(`purgeResidue: not tables of this database: ${unknown.join(", ")}`);
     }
     // `wal_recycle` changes with a reload and no statement fails without it: read now, before any
-    // step, and again at the end (02-architecture §7 «残留清理的做法», step 6).
+    // step, and again at the end (02-architecture §7 «残留清理的做法», step 7).
     await this.#walRecycleOff();
     const before = await this.#waitHorizon("wait_snapshots");
     if (before !== undefined) return before;
