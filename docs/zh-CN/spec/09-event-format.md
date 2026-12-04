@@ -628,7 +628,7 @@
 - `compiled` 顶层的 `description`（slot 的说明，§7）；
 - `changes` 里 slot 一级的 `change_description`（加、改、去掉 slot 的说明）。
 
-所以 `v` = 2 的事件里两种 `compiler` 都可能出现：去掉 slot 的说明时有 slot 一级的 `change_description`，定义里却没有 `description`，`compiler` 仍是 1。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）：写过 slot 说明的日志，不认识它的旧版本打不开。0.3.x 已有 §1.6 最后一条的区分，在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`。没有这条区分的更早内核（0.2.x 及以前）报的是「事件不合法」（`header.v: unknown format version`），导入报的 `import_rejected` 也不是 `newer_version`：这里它的意思是要换更新的版本，不是日志坏了。`apply` 对两个 `v` 的处理相同：slot 的说明只供读取，不参与任何判定，也不参与重放的计算。
+所以 `v` = 2 的事件里两种 `compiler` 都可能出现：去掉 slot 的说明时有 slot 一级的 `change_description`，定义里却没有 `description`，`compiler` 仍是 1。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）：写过 slot 说明的日志，不认识它的旧版本重放、导入、恢复不了。0.3.x 已有 §1.6 最后一条的区分，在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`。没有这条区分的更早内核（0.2.x 及以前）报的是「事件不合法」（`header.v: unknown format version`），导入报的 `import_rejected` 也不是 `newer_version`：这里它的意思是要换更新的版本，不是日志坏了。`apply` 对两个 `v` 的处理相同：slot 的说明只供读取，不参与任何判定，也不参与重放的计算。
 
 `changes` 是一个数组，每项的键与契约的 `SchemaChange`（[`04-contract-types.md`](04-contract-types.md) 5.3）逐个相同，只有一处不同：`target` 里的表、字段写 ID 不写名字（名字是用户写的文字，不进元数据块）。
 
