@@ -28,7 +28,8 @@ Besides the build, the tests and the repository checks, you can run the service 
 | `client` | The HTTP client for the contract |
 | `cli` | The `saveslot` command |
 | `saveslot` | The package people install, which provides the `saveslot` command |
-| `connector-ts` | The TypeScript SDK for writing connectors. Not published |
+| `connector-core` | What a host server embeds to keep connectors' reports and sync them into subscribed slots. Published on a version line of its own |
+| `connector-ts` | The TypeScript SDK for writing connectors. Published on a version line of its own |
 | `reference` | The reference evaluator, a test oracle. Only test files may import it |
 | `test-backend` | The storage backend the tests open: PGlite, or PostgreSQL when the run asks for it. Only tests use it |
 
