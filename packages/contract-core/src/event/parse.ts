@@ -11,7 +11,6 @@
 
 import { check, type Issues, isObject, type Json, keys, type ShapeChecker, str } from "./check.ts";
 import { compiledEventVersion } from "./compiled.ts";
-import { deletionEventVersion } from "./shapes-deletion.ts";
 import {
   EVENT_TYPES,
   type EventType,
@@ -28,7 +27,7 @@ import {
   type HeaderRule,
   VERSIONED_HEADER_RULES,
 } from "./header.ts";
-import { DELETION_EVENT_RULES, DELETION_SHAPES } from "./shapes-deletion.ts";
+import { DELETION_EVENT_RULES, DELETION_SHAPES, deletionEventVersion } from "./shapes-deletion.ts";
 import { SCHEMA_EVENT_RULES, SCHEMA_SHAPES } from "./shapes-schema.ts";
 import { WRITE_EVENT_RULES, WRITE_SHAPES } from "./shapes-write.ts";
 import { isEventInteger, isHash, isId, isInstant } from "./values.ts";
