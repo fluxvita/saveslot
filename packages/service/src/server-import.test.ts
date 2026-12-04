@@ -3279,3 +3279,39 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
     T,
   );
 });
+
+describe("a drop's recheck, by what the control plane says of its connection", () => {
+  const tenant = "tn_recheck" as unknown as TenantId;
+  /** A control plane whose directory names `t_new` for the tenant, the connection as `connection` says. */
+  const control = (connection?: () => number | undefined) =>
+    ({
+      ...(connection !== undefined ? { connection } : {}),
+      tenant: async () => ({
+        id: tenant,
+        ref: { kind: "postgres", cell: "c", database: "t_new" },
+        state: "active",
+      }),
+      forgetStaging: async () => {},
+    }) as unknown as ServerControl;
+  /** What the drop's recheck answers, the drop itself not done. */
+  const recheckOf = async (c: ServerControl) => {
+    const answers: boolean[] = [];
+    await stagingDiscarder({
+      control: c,
+      discardDatabase: async (d) => {
+        answers.push(await (d.recheck as () => Promise<boolean>)());
+      },
+      inFlight: "wait",
+    })(tenant, "t_old");
+    return answers;
+  };
+
+  it("none held when the drop starts (broken, or retired at shutdown): no, whatever it reads after", async () => {
+    expect(await recheckOf(control(() => undefined))).toEqual([false]);
+  });
+
+  it("a control plane that cannot say is one whose connection is never replaced: yes", async () => {
+    expect(await recheckOf(control())).toEqual([true]);
+    expect(await recheckOf(control(() => 3))).toEqual([true]);
+  });
+});

@@ -2044,6 +2044,91 @@ describe("runServer: a staging database an import left", () => {
     T,
   );
 
+  it(
+    "going down, the control connection is retired before the lock is let go: a drop's check answered at the release says no",
+    async () => {
+      const c = await controlDb();
+      const t = tenants();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const cp = c.cp as ServerControlPlane;
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: cp,
+        backend: t.backend,
+        name: "flynn",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const tenant = (await cp.tenantOf(user))?.id;
+      if (tenant === undefined) throw new Error("no tenant");
+      const staging = stagingDatabaseOf(tenant, "IM_0123456789ABCDEF");
+      await cp.setStaging(tenant, staging);
+      // The opening's drop keeps its check (it holds the connection the drop started on) and is
+      // left to the next opening; the check is answered at the moment the server sends the release
+      // of its shared lock going down, before that statement runs. (The opening waits for its own
+      // drop, and going down waits for the request: the drop is not held.)
+      let recheck: (() => Promise<boolean>) | undefined;
+      let atRelease: boolean | undefined;
+      const unlocking = (sql: unknown) =>
+        typeof sql === "string" && sql.includes("pg_advisory_unlock_shared");
+      // Which write is the release, told before it runs (its check reads on the same queue): the
+      // write's function run once over a transaction that only notes its statements.
+      const db = new Proxy(c.db, {
+        get(target, k) {
+          if (k === "write") {
+            return async <R>(fn: Parameters<typeof target.write<R>>[0]) => {
+              if (recheck !== undefined && atRelease === undefined) {
+                let releasing = false;
+                const noting = {
+                  query: async (sql: string) => {
+                    if (unlocking(sql)) releasing = true;
+                    return { rows: [], rowCount: 0 };
+                  },
+                  exec: async () => {},
+                } as unknown as Parameters<typeof fn>[0];
+                await fn(noting).catch(() => {});
+                if (releasing) atRelease = await recheck();
+              }
+              return target.write(fn);
+            };
+          }
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const token = await sessionFor(c.store, user);
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => db,
+        backend: t.backend,
+        discardDatabase: async (d) => {
+          checkDiscard(d);
+          recheck = d.recheck;
+          throw Object.assign(new Error("left to the next opening"), { code: "discard_deferred" });
+        },
+        now: () => NOW,
+      });
+      try {
+        expect(
+          (await send(s, { path: "/v1/slots", headers: { authorization: `Bearer ${token}` } }))
+            .status,
+        ).toBe(200);
+        expect(recheck).toBeDefined();
+        // While the lock is held, the check would say yes.
+        expect(await recheck?.()).toBe(true);
+        await s.close();
+        // Retired first: nothing decided while the lock was held goes on once it is let go.
+        expect(atRelease).toBe(false);
+      } finally {
+        await s.close().catch(() => {});
+      }
+    },
+    T,
+  );
+
   it("the default drop: a tenant of another cell, or a database not the tenant's, is refused before any connection", async () => {
     // The cell's host is not one: anything that got as far as connecting would fail otherwise.
     const drop = cellDiscarder(config());
