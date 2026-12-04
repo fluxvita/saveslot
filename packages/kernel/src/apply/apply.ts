@@ -731,6 +731,13 @@ async function readDerived(
         : undefined;
   let recomputed: DerivedInput["recomputed"];
   if (keyFault !== undefined) recomputed = { error: keyFault };
+  // No group key (planDerived's `noGroupKey`): its `key` block removed, or the mapping cleared.
+  // The group has no content left in the state the log gives: no rows, recomputing nothing.
+  else if (
+    key === undefined &&
+    (registered === undefined ? removedOf(ev).has("key") : registered.groupKey === null)
+  )
+    recomputed = { rows: [] };
   else if (key !== undefined) {
     const e = evaluateRule(schema, table.id);
     if (key.length !== (table.rule.scope.kind === "tenant" ? 0 : table.rule.scope.key.length)) {
