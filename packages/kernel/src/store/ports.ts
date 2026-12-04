@@ -56,11 +56,20 @@ export type PurgeOutcome =
   | {
       readonly ok: false;
       /**
-       * `dead_not_removable`: after it, `VACUUM (VERBOSE) pg_statistic` still reported dead rows
-       * not yet removable (a snapshot keeps them). `snapshot_timeout`: another session of this
-       * database held a snapshot or a transaction ID through the wait (PostgreSQL).
+       * Something that could still see the deleted rows held on through a wait (PostgreSQL): a
+       * session's snapshot or transaction, a prepared transaction, a replication slot.
        */
-      readonly why: "dead_not_removable" | "snapshot_timeout";
+      readonly why: "snapshot_timeout";
+    }
+  | {
+      readonly ok: false;
+      /**
+       * A view the wait reads could not be read (PostgreSQL): never taken as done without it. Which
+       * view, and the SQLSTATE it was refused with.
+       */
+      readonly why: "horizon_unreadable";
+      readonly view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots";
+      readonly sqlState?: string;
     };
 
 /** A step of the residue clean-up refused for want of a grant (PostgreSQL): `purge_permission`. */

@@ -22,7 +22,6 @@ import type {
   Durability,
   Envelope,
   ErrorCode,
-  MaintainReply,
   MaintainStep,
   OpenParams,
   OpenResult,
@@ -32,7 +31,6 @@ import type {
   UpgradeReply,
   WireError,
 } from "./protocol.ts";
-import { deadNotRemovable } from "./residue-check.ts";
 
 class WorkerError extends Error {
   readonly code: ErrorCode;
@@ -442,9 +440,8 @@ async function analyzeTables(pg: PGlite): Promise<void> {
  *   No other session holds a snapshot here (PostgreSQL in single-user mode): nothing to wait for.
  * - `checkpoint`, `switch_wal`: the log written so far is no longer needed, and with
  *   `wal_recycle = off` (durability.ts) the segments holding it are removed, not reused.
- * - `check`: `VACUUM (VERBOSE) pg_statistic`, its count of rows dead but not yet removable.
  */
-async function maintain(step: MaintainStep): Promise<MaintainReply> {
+async function maintain(step: MaintainStep): Promise<null> {
   const pg = requireDb();
   if (session) throw new Error("a transaction is open in the DB Worker");
   switch (step.op) {
@@ -457,30 +454,20 @@ async function maintain(step: MaintainStep): Promise<MaintainReply> {
       const name = r.rows[0]?.name;
       if (name === undefined) throw new Error(`not a table of the store: ${step.table}`);
       await pg.exec(`VACUUM FULL public.${name}`);
-      return {};
+      return null;
     }
     case "analyze":
       await analyzeTables(pg);
-      return {};
+      return null;
     case "rewrite_statistics":
       await pg.exec("VACUUM FULL pg_statistic");
-      return {};
+      return null;
     case "checkpoint":
       await pg.exec("CHECKPOINT");
-      return {};
+      return null;
     case "switch_wal":
       await pg.query("SELECT pg_switch_wal()");
-      return {};
-    case "check": {
-      const lines: string[] = [];
-      await pg.query("VACUUM (VERBOSE) pg_statistic", [], {
-        onNotice: (n) => lines.push(n.message ?? ""),
-      });
-      const n = deadNotRemovable(lines);
-      if (n === undefined)
-        throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
-      return { notRemovable: n };
-    }
+      return null;
   }
 }
 

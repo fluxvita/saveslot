@@ -43,7 +43,6 @@ import type {
   Durability,
   Envelope,
   HostSyncStats,
-  MaintainReply,
   MaintainStep,
   OpenResult,
   QueryReply,
@@ -564,12 +563,11 @@ export class PgliteTenantStore implements TenantStore {
       { op: "switch_wal" },
       { op: "checkpoint" },
       { op: "checkpoint" },
-      { op: "check" },
     ];
-    let last: MaintainReply = {};
     for (const step of this.#purgeSteps?.(steps) ?? steps)
-      last = await this.#enqueue(() => this.#maintain(step));
-    return last.notRemovable === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
+      await this.#enqueue(() => this.#maintain(step));
+    // No other session to wait for (single-user mode): every step done is done.
+    return { ok: true };
   }
 
   async snapshot(): Promise<SnapshotRef> {
@@ -696,11 +694,11 @@ export class PgliteTenantStore implements TenantStore {
   }
 
   /** One step of `purgeResidue`, the owner checked first; one that fails ends the worker. */
-  async #maintain(step: MaintainStep): Promise<MaintainReply> {
+  async #maintain(step: MaintainStep): Promise<null> {
     this.#ensureUsable();
     this.#checkOwner();
     try {
-      return await this.#worker.call<MaintainReply>({ kind: "maintain", step });
+      return await this.#worker.call<null>({ kind: "maintain", step });
     } catch (e) {
       const code = e instanceof PgliteStoreError ? (e.sqlState ?? e.code) : "unknown";
       this.#onEvent?.("purge_failed", { step: step.op, code });
