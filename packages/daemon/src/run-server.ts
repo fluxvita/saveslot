@@ -39,6 +39,7 @@
 // (health `failed`, every other request 503) and `failed` resolves: its host exits for the process
 // manager to start it again, which takes the lock anew.
 
+import { randomUUID } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -57,6 +58,7 @@ import {
   sendError,
 } from "@fluxvita/saveslot-server";
 import {
+  BuildScheduler,
   CallRecorder,
   type CellIdentity,
   ConfigFingerprintMismatch,
@@ -67,6 +69,7 @@ import {
   checkAudience,
   checkConfigFingerprint,
   checkTableFormats,
+  controlBuildLocks,
   controlImportHolders,
   DCR_KEY_PURPOSE,
   type DiscardDatabase,
@@ -134,8 +137,21 @@ function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
   return out;
 }
 
+/** An error's code for the log, never its message. */
+const codeOf = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === "string" ? c : e instanceof Error ? e.name : "unknown";
+};
+
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
+
+/**
+ * How often the tenant directory is scanned for builds to go on with (02-architecture §7 «推进迁移»):
+ * at most this, and under half the idle time, so a tenant a build goes on with is not idle-closed
+ * between two turns.
+ */
+export const BUILD_SCAN_MS = 5_000;
 
 /**
  * How long a server whose control database's connection broke tries to get back to it before it
@@ -325,6 +341,8 @@ export interface RunServerOptions {
     readonly reconnectMs?: number;
     /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
     readonly sharedWaitMs?: number;
+    /** The builds' scan interval (BUILD_SCAN_MS, under half the idle time, otherwise). */
+    readonly buildScanMs?: number;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -456,6 +474,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   let closingStarted = false;
   // The server generation this process raised (the lock had alone) or read (had shared) at start.
   let generation: bigint | undefined;
+  // Who begins a build step's mark (08-schema-migration «重试的上限»): this process, and the number
+  // of its control database connection, 1 at start and one more after each break.
+  const processId = randomUUID();
+  let controlConnection = 1;
+  let builds: BuildScheduler | undefined;
   let fail!: () => void;
   const failed = new Promise<void>((resolve) => {
     fail = resolve;
@@ -536,6 +559,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         return giveUp("closing");
       }
       db.attach(c);
+      controlConnection++;
       broken = false;
       stores?.resume();
       state = "ready";
@@ -554,6 +578,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     warn("control_database_lost", {});
     serving = false;
     stores?.severAll();
+    // The builds' locks went with the session.
+    builds?.connectionLost();
     if (!wasReady || closingStarted) return giveUp(closingStarted ? "closing" : "starting");
     broken = true;
     state = "starting";
@@ -712,13 +738,14 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
         }),
     });
+    const idleMs = o.idleMs ?? config.tenants.idleSeconds * 1000;
     pool = new TenantPool({
       holders,
       // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
       onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
       control,
       backend,
-      idleMs: o.idleMs ?? config.tenants.idleSeconds * 1000,
+      idleMs,
       maxOpen: config.tenants.maxOpen,
       ...(o.testing?.openWaitMs !== undefined ? { openWaitMs: o.testing.openWaitMs } : {}),
       // The tenant, and whether it waited or the database refused the connection.
@@ -740,19 +767,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ...(typeof sqlState === "string" ? { sql_state: sqlState } : {}),
         });
       },
-      // A migration taken up on opening, deferred or failed: IDs and the kind, no value.
-      onMigrationDeferred: (tenant, migration, sqlState) =>
-        warn("migration_deferred", {
-          tenant,
-          migration,
-          ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
-        }),
-      onMigrationFailed: (tenant, migration, detail) =>
-        warn("migration_failed", {
-          tenant,
-          migration,
-          ...(detail !== undefined ? { detail } : {}),
-        }),
+      // The builds gone on with on a tenant closed are let go, tried again by the next turn.
+      onClosed: (tenant) => builds?.tenantClosed(tenant),
       // A tenant opened again for a use: its connection gone, or another database named for it.
       onReopen: (tenant, why) => warn("tenant_reopened", { tenant, why }),
       now,
@@ -778,6 +794,37 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // `<tenant>_reconcile` that the store's guard allows, given here.
       discardScratch: async () => {},
     });
+    const builtOn = pool;
+    const scheduler = new BuildScheduler({
+      directory: control,
+      locks: controlBuildLocks(db),
+      use: (tenant, fn) => builtOn.use(tenant, fn),
+      now,
+      owner: () => ({ process: processId, connection: controlConnection }),
+      scanMs: o.testing?.buildScanMs ?? Math.max(1, Math.min(BUILD_SCAN_MS, idleMs / 2)),
+      // A step's result: IDs and the kind, no value.
+      onResult: (tenant, r) => {
+        if (r.outcome === "deferred")
+          warn("migration_deferred", {
+            tenant,
+            migration: r.migration,
+            ...(r.sqlState !== undefined ? { sql_state: r.sqlState } : {}),
+          });
+        else if (r.outcome === "failed")
+          warn("migration_failed", {
+            tenant,
+            migration: r.migration,
+            ...(r.detail !== undefined ? { detail: r.detail } : {}),
+          });
+      },
+      onError: (what, e, at) =>
+        warn("build_turn_failed", {
+          what,
+          ...(at !== undefined ? { tenant: at.tenant, migration: at.migration } : {}),
+          code: codeOf(e),
+        }),
+    });
+    builds = scheduler;
     // Checked when the configuration was read: an entry not taken refuses it.
     const trusted = trustedProxies(config.trustedProxies);
     const windows = { requestKey: 600_000, idempotencyKey: 86_400_000 };
@@ -794,6 +841,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         oauth,
         now,
         warn,
+        owner: () => ({ process: processId, connection: controlConnection }),
       }),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
       ...(callRecords !== undefined ? { callRecords } : {}),
@@ -1015,6 +1063,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       });
     }, o.testing?.sweepMs ?? SWEEP_MS);
     sweep.unref();
+    scheduler.start();
     const at = server.address() as AddressInfo;
     const lent = pool;
     if (!lost && !broken) {
@@ -1090,8 +1139,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       await ended;
       await mcp.handler.close();
       stepDone("in_flight");
-      // Step 3: the tenants, for at most tenantsCloseMs: a use stuck on a tenant's lock is left.
-      const tenantsClosed = lent.closeAll();
+      // Step 3: the tenants, for at most tenantsCloseMs: a use stuck on a tenant's lock is left. The
+      // builds' steps under way end first (one is not cut), their locks let go.
+      const tenantsClosed = scheduler.stop().then(() => lent.closeAll());
       const tenantsLeft = await bounded(tenantsClosed, tenantsCloseMs, false);
       if (tenantsLeft) {
         tenantsClosed.catch(() => {});

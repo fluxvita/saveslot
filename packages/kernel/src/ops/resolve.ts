@@ -35,6 +35,7 @@ import {
   migrationStep,
   runMigration,
 } from "./migration-build.ts";
+import type { MarkOwner } from "./migration-build-state.ts";
 import { resolveSchemaChangeInTx } from "./schema-resolve.ts";
 
 const PREFIX = { row: "r_", entity: "e_", source: "s_", item: "pi_", partition: "p_" } as const;
@@ -53,8 +54,8 @@ export interface ResolveHooks {
    */
   readonly anchor?: AnchorStore;
   /**
-   * The host has no scheduler for builds yet (the server mode): the migration is built to its end
-   * in the call (`runMigration`), not one step, and an error that is to be retried propagates.
+   * @internal Tests only: the migration built to its end in the call (`runMigration`), not one step
+   * for the host's scheduler to go on with, and an error that is to be retried propagates.
    */
   readonly toEnd?: true;
   /** A confirmation about to start a migration, in its transaction (`WriteInput.onMigrationStarting`). */
@@ -64,6 +65,8 @@ export interface ResolveHooks {
    * the server mode takes it off the tenant directory. Not told for a step that left it building.
    */
   readonly onMigrationEnded?: (migration: string) => Promise<void>;
+  /** Who begins the first step's mark (08 «重试的上限»): the scheduler's owner in server mode. */
+  readonly owner?: MarkOwner;
 }
 
 /** Resolves the pending item `params` names (a `ResolveParams` as the caller sent it). */
@@ -230,6 +233,7 @@ async function afterConfirmation(
     const built = await (hooks.toEnd === true ? runMigration : migrationStep)(store, {
       id,
       now: ctx.now,
+      ...(hooks.owner !== undefined ? { owner: hooks.owner } : {}),
     });
     if (built.outcome === "failed" && built.detail !== undefined)
       hooks.onMigrationFailed?.(id, built.detail);

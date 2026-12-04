@@ -64,6 +64,7 @@ import {
   type BuildState,
   beginMark,
   brokenTotal,
+  buildStates,
   buildVersionVerdict,
   CONVERSION_SEMANTICS,
   countMark,
@@ -138,8 +139,17 @@ async function sourcesOf(tx: ReadTx, seq: number, path: string): Promise<string[
 export type MigrationStepResult =
   | { readonly outcome: "none"; readonly migration: string }
   | { readonly outcome: "building"; readonly migration: string; readonly waiting?: true }
-  /** A scheduled step only: an error that is not the build failing; the migration stays started. */
-  | { readonly outcome: "deferred"; readonly migration: string; readonly sqlState?: string }
+  /**
+   * A scheduled step only: an error that is not the build failing (its SQLSTATE), or the build made
+   * with a newer conversion semantics or time zone database than this process's (`newer`: left to
+   * a newer process, which this one does not stand in the way of); the migration stays started.
+   */
+  | {
+      readonly outcome: "deferred";
+      readonly migration: string;
+      readonly sqlState?: string;
+      readonly newer?: true;
+    }
   | {
       readonly outcome: "switched";
       readonly migration: string;
@@ -556,6 +566,21 @@ async function nextUnit(tx: ReadTx, p: Plan, s: BuildState): Promise<Unit> {
   return "switch";
 }
 
+/**
+ * Every build state and its new tables dropped (02-architecture §8 restore: what a restore brings
+ * back of a build is not kept; a migration still started is built again from the start). Idempotent.
+ * The migrations whose builds went.
+ */
+export async function discardBuilds(tx: Tx): Promise<string[]> {
+  const ids = await buildStates(tx);
+  for (const id of ids) {
+    const m = await migrationOf(tx, id);
+    if (m === undefined) await dropBuildState(tx, id);
+    else await dropBuild(tx, await planOf(tx, m));
+  }
+  return ids;
+}
+
 /** The build's new tables and its state dropped (a failure, or a build started again). */
 async function dropBuild(tx: Tx, p: Plan): Promise<void> {
   for (const t of p.to.compiled.tables) {
@@ -824,7 +849,7 @@ async function prepare(
   const s = await readBuildState(tx, id);
   if (s === undefined) return { unit: "start" };
   const verdict = buildVersionVerdict(s, { semantics: CONVERSION_SEMANTICS, tzdb: thisTzdb() });
-  if (verdict === "newer") return { over: { outcome: "deferred", migration: id } };
+  if (verdict === "newer") return { over: { outcome: "deferred", migration: id, newer: true } };
   if (verdict === "older") return { unit: "restart" };
   for (const k of ["batch", "switch"] as const) {
     const v = markVerdict(k === "batch" ? s.batchMark : s.switchMark, me, now);
@@ -953,9 +978,9 @@ export async function migrationStep(
 
 /**
  * Migration `id` built to its end, step after step, in this call: switched, failed, or left
- * `building` when a step waits on another's mark. The server mode's confirmation and opening, until it
- * has a scheduler for builds; the local mode's service takes one step at a time
- * (`advanceMigrations`).
+ * `building` when a step waits on another's mark. What tests drive a build with when they do not go
+ * turn by turn; the hosts' schedulers take one step at a time (`advanceMigrations`,
+ * `advanceMigration`).
  */
 export async function runMigration(
   store: TenantStore,
@@ -988,6 +1013,34 @@ type Scheduled = {
  * end), an error that is not the build failing turned into `deferred` (the host logs it, with no
  * error text): the tenant serves on its earlier version and the migration stays started.
  */
+/**
+ * Migration `id` gone on with by `go` (one step, or to its end), an error that is not the build
+ * failing turned into `deferred` with its SQLSTATE: the migration stays started, for a later turn.
+ */
+async function scheduled(
+  store: TenantStore,
+  id: string,
+  o: Scheduled,
+  go: typeof migrationStep,
+): Promise<MigrationStepResult> {
+  try {
+    return await go(store, {
+      id,
+      now: o.now,
+      ...(o.owner !== undefined ? { owner: o.owner } : {}),
+      ...(o.testing !== undefined ? { testing: o.testing } : {}),
+    });
+  } catch (e) {
+    if (migrationErrorClass(e) !== "retry") throw e;
+    const state = sqlStateOf(e);
+    return {
+      outcome: "deferred",
+      migration: id,
+      ...(state !== undefined ? { sqlState: state } : {}),
+    };
+  }
+}
+
 async function eachStarted(
   store: TenantStore,
   o: Scheduled,
@@ -995,25 +1048,24 @@ async function eachStarted(
 ): Promise<MigrationStepResult[]> {
   const out: MigrationStepResult[] = [];
   for (const id of await store.read((tx) => startedMigrations(tx))) {
-    try {
-      const r = await go(store, {
-        id,
-        now: o.now,
-        ...(o.owner !== undefined ? { owner: o.owner } : {}),
-        ...(o.testing !== undefined ? { testing: o.testing } : {}),
-      });
-      if (r.outcome !== "none") out.push(r);
-    } catch (e) {
-      if (migrationErrorClass(e) !== "retry") throw e;
-      const state = sqlStateOf(e);
-      out.push({
-        outcome: "deferred",
-        migration: id,
-        ...(state !== undefined ? { sqlState: state } : {}),
-      });
-    }
+    const r = await scheduled(store, id, o, go);
+    if (r.outcome !== "none") out.push(r);
   }
   return out;
+}
+
+/**
+ * The server mode's scheduler's turn on one migration it found in the tenant directory (02-architecture
+ * §7 «推进迁移»): one step (`migrationStep`), an error that is not the build failing `deferred`.
+ * `none` when the log has no such migration building: the directory is then set by the log
+ * (`reconcileBuilding`).
+ */
+export function advanceMigration(
+  store: TenantStore,
+  id: string,
+  o: Scheduled,
+): Promise<MigrationStepResult> {
+  return scheduled(store, id, o, migrationStep);
 }
 
 /**
@@ -1032,9 +1084,8 @@ export function advanceMigrations(
 
 /**
  * Every migration started built to its end in this call, or its failure recorded (`runMigration`
- * for each): what the server mode's opening does until it has a scheduler for builds, and what tests
- * drive a build with when they do not go turn by turn. The local mode's opening serves at once and
- * its service goes on with the build (`advanceMigrations`).
+ * for each): what tests drive a build with when they do not go turn by turn. Neither mode's opening
+ * builds: it serves at once, and the host's scheduler goes on with the build.
  */
 export function resumeMigrations(store: TenantStore, o: Scheduled): Promise<MigrationStepResult[]> {
   return eachStarted(store, o, runMigration);

@@ -48,6 +48,7 @@ import {
   newImportId,
   OpsError,
   readTail,
+  reconcileBuilding,
   runImport,
   type StorageBackend,
   type TenantRef,
@@ -479,6 +480,9 @@ async function importHeld(
           else await swapHeld(hold, o.tenant, staging);
           return store;
         },
+        // ⑥: the tenant directory's migrations building set by the imported log (§5 `tenants`).
+        beforeEnd: (s) =>
+          reconcileBuilding(s, (m) => o.control.setBuildingMigrations(o.tenant, m)).then(() => {}),
       });
     } catch (e) {
       // The staging database is dropped only when the failure left the tenant as it was: the

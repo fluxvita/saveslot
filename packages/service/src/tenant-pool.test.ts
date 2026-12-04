@@ -12,6 +12,7 @@ import {
   createOpsContext,
   createTenant,
   importIntoStaging,
+  migrationStep,
   previewDeletion,
   type ReadEntry,
   readBufferOf,
@@ -27,6 +28,7 @@ import {
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { type BuildLocks, BuildScheduler, type BuildSchedulerOptions } from "./build-scheduler.ts";
 import type { TenantEntry, TenantId } from "./control-plane.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, databaseOf } from "./server-tenant.ts";
@@ -925,87 +927,215 @@ describe("TenantPool", () => {
   });
 });
 
-// Opening takes up a migration a crash left started (08-schema-migration «失败与崩溃»), before the
-// tenant serves; a lock of its own is not taken: the build's write transaction holds the tenant's.
-describe("TenantPool and a migration left started", () => {
+// A migration a crash left started (08-schema-migration «失败与崩溃»): opening serves at once, on the
+// earlier version, and sets the tenant directory's migrations building by the log (02-architecture
+// §4 `openTenant`, §5 `tenants` «对上»); the build scheduler (§7 «推进迁移») finds it there, takes
+// its lock, and goes on with it step by step until it switches, then takes it off.
+describe("TenantPool and BuildScheduler: a migration left started", () => {
+  const M = `m_${"4".repeat(16)}`;
+  const runs = (unit: string) => ({
+    name: "runs",
+    kind: "base",
+    description: "one row per run",
+    time: { type: "none" },
+    fields: [
+      {
+        name: "distance",
+        type: "quantity",
+        required: true,
+        description: "how far",
+        unit,
+        scale: 3,
+      },
+    ],
+  });
+  /** A tenant with a run written and migration `id` to metres confirmed, its build never run. */
+  async function leftStarted(id = M): Promise<TenantEntry> {
+    const u = owner();
+    const e = await tenantOf(u);
+    const ctx = () =>
+      createOpsContext({
+        tenant: e.id,
+        actor: u,
+        trigger: null,
+        task: null,
+        visibility: { kind: "all" },
+        idempotency_window: 600_000,
+        idempotency_key_window: 86_400_000,
+        now: NOW,
+        confirmation: null,
+      });
+    const p = pool();
+    await p.use(e.id, async (t) => {
+      await schemaDraft(t.store, ctx(), {
+        document: { slot: "home", base_version: null, timezone: "UTC", tables: [runs("km")] },
+      });
+      await write(t.store, ctx(), {
+        sv: 1,
+        ops: [{ table: "runs", intent: "insert", set: { distance: { value: "2", unit: "km" } } }],
+      });
+      await schemaDraft(t.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [runs("m")] },
+      });
+      const slot = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ slot_id: string }>("SELECT slot_id FROM schema_versions WHERE sv = 2"))
+            .rows[0]?.slot_id as string,
+      );
+      // The confirmation, then the process gone before the build.
+      await t.store.write((tx) =>
+        startMigrationForTests(tx, { slot, from: 1, to: 2, id, actor: u, now: NOW }),
+      );
+    });
+    await p.closeAll();
+    return e;
+  }
+  const states = (t: { store: TenantStore }) =>
+    t.store.read(
+      async (tx) => (await tx.query<{ state: string }>("SELECT state FROM migrations")).rows,
+    );
+  /** Locks a test decides on, each take and release noted. */
+  function locks(had = (_t: TenantId, _m: string) => true) {
+    const told: string[] = [];
+    const l: BuildLocks = {
+      take: async (t, m) => {
+        told.push(`take ${m}`);
+        return had(t, m);
+      },
+      release: async (_t, m) => {
+        told.push(`release ${m}`);
+      },
+    };
+    return { l, told };
+  }
+  const scheduler = (p: TenantPool, l: BuildLocks, more: Partial<BuildSchedulerOptions> = {}) =>
+    new BuildScheduler({
+      directory: cp,
+      locks: l,
+      use: (tenant, fn) => p.use(tenant, fn),
+      now: () => NOW,
+      owner: () => ({ process: "test", connection: 1 }),
+      scanMs: 60_000,
+      ...more,
+    });
+  /** The scheduler's turns until it goes on with nothing. */
+  async function settle(b: BuildScheduler): Promise<void> {
+    for (let i = 0; i < 100; i++) {
+      await b.scan();
+      await new Promise((r) => setTimeout(r, 20));
+      if (b.held.length === 0) return;
+    }
+    throw new Error("the scheduler did not settle");
+  }
+
   it(
-    "the next opening builds and switches it before the tenant is lent",
+    "opening serves on the earlier version and records it; the scheduler switches it and takes it off",
     async () => {
-      const u = owner();
-      const e = await tenantOf(u);
-      const ctx = () =>
-        createOpsContext({
-          tenant: e.id,
-          actor: u,
-          trigger: null,
-          task: null,
-          visibility: { kind: "all" },
-          idempotency_window: 600_000,
-          idempotency_key_window: 86_400_000,
-          now: NOW,
-          confirmation: null,
-        });
-      const runs = (unit: string) => ({
-        name: "runs",
-        kind: "base",
-        description: "one row per run",
-        time: { type: "none" },
-        fields: [
-          {
-            name: "distance",
-            type: "quantity",
-            required: true,
-            description: "how far",
-            unit,
-            scale: 3,
-          },
-        ],
-      });
-      const p = pool();
-      await p.use(e.id, async (t) => {
-        await schemaDraft(t.store, ctx(), {
-          document: { slot: "home", base_version: null, timezone: "UTC", tables: [runs("km")] },
-        });
-        await write(t.store, ctx(), {
-          sv: 1,
-          ops: [{ table: "runs", intent: "insert", set: { distance: { value: "2", unit: "km" } } }],
-        });
-        await schemaDraft(t.store, ctx(), {
-          document: { slot: "home", base_version: 1, timezone: "UTC", tables: [runs("m")] },
-        });
-        const slot = await t.store.read(
-          async (tx) =>
-            (
-              await tx.query<{ slot_id: string }>(
-                "SELECT slot_id FROM schema_versions WHERE sv = 2",
-              )
-            ).rows[0]?.slot_id as string,
-        );
-        // The confirmation, then the process gone before the build.
-        await t.store.write((tx) =>
-          startMigrationForTests(tx, {
-            slot,
-            from: 1,
-            to: 2,
-            id: `m_${"4".repeat(16)}`,
-            actor: u,
-            now: NOW,
-          }),
-        );
-      });
-      await p.closeAll();
+      const e = await leftStarted();
       // A confirmation that recorded its migration and never committed: not in the log at all.
       await cp.addBuildingMigration(e.id, `m_${"5".repeat(16)}`);
-      const q = pool();
-      const state = await q.use(e.id, (t) =>
-        t.store.read(
-          async (tx) => (await tx.query<{ state: string }>("SELECT state FROM migrations")).rows,
-        ),
-      );
-      expect(state).toEqual([{ state: "switched" }]);
-      // Set by the log on opening (02-architecture §5 `tenants` «对上»): none building.
+      const p = pool();
+      expect(await p.use(e.id, states)).toEqual([{ state: "started" }]);
+      expect(await cp.buildingMigrations(e.id)).toEqual([M]);
+      const { l, told } = locks();
+      const b = scheduler(p, l);
+      await settle(b);
+      expect(await p.use(e.id, states)).toEqual([{ state: "switched" }]);
       expect(await cp.buildingMigrations(e.id)).toEqual([]);
-      await q.closeAll();
+      expect(told).toEqual([`take ${M}`, `release ${M}`]);
+      await b.stop();
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "its lock not had: not gone on with; a tenant the directory records and the log has not: set by the log",
+    async () => {
+      const e = await leftStarted(`m_${"6".repeat(16)}`);
+      const stale = `m_${"7".repeat(16)}`;
+      const p = pool();
+      await p.use(e.id, async () => {});
+      await cp.addBuildingMigration(e.id, stale);
+      const { l, told } = locks((_t, m) => m === stale);
+      const b = scheduler(p, l);
+      await settle(b);
+      expect(await p.use(e.id, states)).toEqual([{ state: "started" }]);
+      expect(await cp.buildingMigrations(e.id)).toEqual([`m_${"6".repeat(16)}`]);
+      expect(told).toEqual([`take m_${"6".repeat(16)}`, `take ${stale}`, `release ${stale}`]);
+      await b.stop();
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "made by a newer process: let go at once and not tried again while this one runs",
+    async () => {
+      const m = `m_${"8".repeat(16)}`;
+      const e = await leftStarted(m);
+      const p = pool();
+      // The build started by a step, then read as made by a newer conversion semantics.
+      await p.use(e.id, (t) => migrationStep(t.store, { id: m, now: NOW }));
+      await p.use(e.id, (t) =>
+        t.store.write((tx) => tx.query("UPDATE migration_builds SET semantics = semantics + 1")),
+      );
+      const { l, told } = locks();
+      const b = scheduler(p, l);
+      await settle(b);
+      await b.scan();
+      await settle(b);
+      await b.stop();
+      // The directory is shared with the other cases: only this one's lock is looked at.
+      expect(told.filter((x) => x.endsWith(m))).toEqual([`take ${m}`, `release ${m}`]);
+      expect(await p.use(e.id, states)).toEqual([{ state: "started" }]);
+      expect(await cp.buildingMigrations(e.id)).toEqual([m]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "the tenant closed: its build let go, and taken up again by a later turn",
+    async () => {
+      const m = `m_${"9".repeat(16)}`;
+      const e = await leftStarted(m);
+      const p = pool();
+      // Opened: its migration recorded by the log.
+      await p.use(e.id, async () => {});
+      const { l, told } = locks();
+      // This tenant's steps wait until the test lets them go on.
+      let go = () => {};
+      let gate = new Promise<void>((r) => {
+        go = r;
+      });
+      const b = scheduler(p, l, {
+        use: async (tenant, fn) => {
+          if (tenant === e.id) await gate;
+          return p.use(tenant, fn);
+        },
+      });
+      const mine = () => b.held.filter((x) => x.startsWith(e.id));
+      await b.scan();
+      expect(mine()).toEqual([`${e.id} ${m}`]);
+      b.tenantClosed(e.id);
+      expect(mine()).toEqual([]);
+      // The directory is shared with the other cases: only this one's lock is looked at.
+      expect(told.filter((x) => x.endsWith(m))).toEqual([`take ${m}`, `release ${m}`]);
+      // The step under way ends; the next turn takes the lock again and goes on to the switch.
+      go();
+      gate = Promise.resolve();
+      await settle(b);
+      await b.stop();
+      expect(told.filter((x) => x.endsWith(m))).toEqual([
+        `take ${m}`,
+        `release ${m}`,
+        `take ${m}`,
+        `release ${m}`,
+      ]);
+      expect(await p.use(e.id, states)).toEqual([{ state: "switched" }]);
+      expect(await cp.buildingMigrations(e.id)).toEqual([]);
+      await p.closeAll();
     },
     T,
   );

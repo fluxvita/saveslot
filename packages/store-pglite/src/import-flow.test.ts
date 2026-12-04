@@ -547,18 +547,25 @@ describe("runImport (④–⑥ in one call)", () => {
       const t = await target();
       expect((await t.anchor.read(TARGET)).highWater).toBe(1);
       const staging = await staged();
+      const importId = newImportId();
+      // ⑥ hands the swapped-in storage to the host before the marker is cleared.
+      const before: [boolean, boolean][] = [];
       const r = await runImport({
         target: t.dir.current,
         anchor: t.anchor,
         tenant: TARGET as never,
-        importId: newImportId(),
+        importId,
         ...stagedFor(staging),
         swap: async () => {
           t.dir.current = staging;
           return staging;
         },
+        beforeEnd: async (s) => {
+          before.push([s === staging, (await t.anchor.read(TARGET)).importInProgress === importId]);
+        },
       });
       expect(r).toEqual({ finished: true, highWater: sourceEnd + 1, restoreCount: 1 });
+      expect(before).toEqual([[true, true]]);
       expect(await outcome(t)).toBe("complete");
     },
     T,

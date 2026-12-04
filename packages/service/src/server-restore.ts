@@ -10,7 +10,12 @@
 // up where it stopped by running it again (the anchor's marker); run on a tenant whose restore has
 // finished, it is another restore (a new `tenant.restored`, the restore count raised once more).
 
-import { type RestoreResult, restoreTenant, type StorageBackend } from "@fluxvita/saveslot-kernel";
+import {
+  type RestoreResult,
+  reconcileBuilding,
+  restoreTenant,
+  type StorageBackend,
+} from "@fluxvita/saveslot-kernel";
 import type { TenantId } from "./control-plane.ts";
 import type { ServerControlPlane } from "./server-control-plane.ts";
 
@@ -52,6 +57,12 @@ export async function restoreTenantFromBackup(o: {
       anchor: o.control.anchors,
       tenant: o.tenant,
       now: o.now as Parameters<typeof restoreTenant>[0]["now"],
+      // Before the marker is cleared: the tenant directory's migrations building set by the
+      // restored log (02-architecture §5 `tenants` «对上»).
+      beforeEnd: () =>
+        reconcileBuilding(store, (m) => o.control.setBuildingMigrations(o.tenant, m)).then(
+          () => {},
+        ),
     });
   } finally {
     await store.close();

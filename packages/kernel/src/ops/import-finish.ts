@@ -82,6 +82,11 @@ export async function finishImport(o: {
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
   readonly importId: ImportId;
+  /**
+   * Before the marker is cleared (⑥): the server mode sets the tenant directory's migrations
+   * building by the imported log (02-architecture §5 `tenants` «对上»). Called again on a re-entry.
+   */
+  readonly beforeEnd?: (store: TenantStore) => Promise<void>;
 }): Promise<FinishImportResult> {
   const a = await o.anchor.read(o.tenant);
   if (a.importInProgress === undefined) {
@@ -110,6 +115,7 @@ export async function finishImport(o: {
   }
   const highWater = log.tail.seq;
   const restoreCount = log.latest.restoreCount;
+  await o.beforeEnd?.(o.store);
   await o.anchor.endImport(o.tenant, o.importId, {
     deletions: log.deletions,
     highWater,
@@ -170,6 +176,8 @@ export async function runImport(o: {
   /** The file's last event, as step ③ returned it: the import event's `imported_upto`. */
   readonly importedUpto: Seq;
   readonly swap: () => Promise<TenantStore>;
+  /** Before ⑥ clears the marker (`finishImport`'s). */
+  readonly beforeEnd?: (store: TenantStore) => Promise<void>;
 }): Promise<FinishImportResult> {
   const notEmpty = () =>
     new OpsError("invalid_argument", "the tenant is not empty", { reason: "tenant_not_empty" });
@@ -261,6 +269,7 @@ export async function runImport(o: {
     anchor: o.anchor,
     tenant: o.tenant,
     importId: o.importId,
+    ...(o.beforeEnd !== undefined ? { beforeEnd: o.beforeEnd } : {}),
   });
 }
 

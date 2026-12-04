@@ -97,7 +97,6 @@ import {
   readTail,
   reconcileBuilding,
   reconcileDeletionRegistry,
-  resumeMigrations,
   type StorageBackend,
   type TenantStore,
   type Tx,
@@ -174,6 +173,11 @@ export interface TenantPoolOptions {
   ) => void;
   /** An opening of a tenant that failed, with its error, once an opening (its uses get it too). */
   readonly onOpenFailed?: (tenant: TenantId, error: unknown) => void;
+  /**
+   * Told once a tenant opened was closed (idle, made way for another, or by `closeAll`), however
+   * the close went: the scheduler lets go of the builds it went on with on it (§7 «推进迁移»).
+   */
+  readonly onClosed?: (tenant: TenantId) => void;
   readonly now?: () => string;
   /**
    * Told what went wrong closing a tenant, which the pool throws at no one. By default written to
@@ -205,25 +209,6 @@ export interface TenantPoolOptions {
    * serves all the same; the next opening reconciles again. Standard error otherwise.
    */
   readonly onRegistryDeferred?: (tenant: TenantId, error: unknown) => void;
-  /**
-   * Told when a migration a crash left started could not be taken up on opening, for an error that
-   * is not the build failing (a lost connection, a timeout): its ID and SQLSTATE, no error text. The
-   * tenant serves on its earlier version; the next opening tries again. Standard error otherwise.
-   */
-  readonly onMigrationDeferred?: (
-    tenant: TenantId,
-    migration: string,
-    sqlState: string | undefined,
-  ) => void;
-  /**
-   * Told when the build of a migration taken up on opening failed: its ID and what failed (IDs and
-   * the kind, no value; 08 «失败与崩溃»). Standard error otherwise.
-   */
-  readonly onMigrationFailed?: (
-    tenant: TenantId,
-    migration: string,
-    detail: string | undefined,
-  ) => void;
 }
 
 /** What an `exclusive` that refuses tells the uses arriving meanwhile. */
@@ -331,27 +316,6 @@ const codeOf = (e: unknown): string => {
 
 const reportToStderr = (tenant: TenantId, what: CloseFailure, error: unknown): void => {
   console.error(`saveslot tenant pool: ${what} for ${tenant}: ${codeOf(error)}`);
-};
-
-/** A migration whose build failed on opening, with what failed: IDs and the kind, no value. */
-const reportMigrationFailedToStderr = (
-  tenant: TenantId,
-  migration: string,
-  detail: string | undefined,
-): void => {
-  console.error(
-    `saveslot tenant pool: migration_failed for ${tenant}: ${migration}${detail !== undefined ? `: ${detail}` : ""}`,
-  );
-};
-
-const reportMigrationToStderr = (
-  tenant: TenantId,
-  migration: string,
-  sqlState: string | undefined,
-): void => {
-  console.error(
-    `saveslot tenant pool: migration_deferred for ${tenant}: ${migration}${sqlState !== undefined ? ` (${sqlState})` : ""}`,
-  );
 };
 
 const reportDiscardToStderr = (tenant: TenantId, error: unknown): void => {
@@ -837,31 +801,6 @@ export class TenantPool {
     if (this.#closed) throw new TenantPoolError("pool_closed", "the pool is closed");
   }
 
-  /** A migration taken up on opening that did not get through (not the build failing): logged. */
-  #reportMigration(
-    tenant: TenantId,
-    r:
-      | { readonly outcome: "deferred"; readonly migration: string; readonly sqlState?: string }
-      | { readonly outcome: "failed"; readonly migration: string; readonly detail?: string },
-  ): void {
-    try {
-      if (r.outcome === "deferred")
-        (this.options.onMigrationDeferred ?? reportMigrationToStderr)(
-          tenant,
-          r.migration,
-          r.sqlState,
-        );
-      else
-        (this.options.onMigrationFailed ?? reportMigrationFailedToStderr)(
-          tenant,
-          r.migration,
-          r.detail,
-        );
-    } catch {
-      // A report that fails is not the pool's failure.
-    }
-  }
-
   #reportDiscard(tenant: TenantId, error: unknown): void {
     try {
       (this.options.onDiscardFailure ?? reportDiscardToStderr)(tenant, error);
@@ -943,6 +882,7 @@ export class TenantPool {
     await closing;
     if (slot.closing === closing) slot.closing = undefined;
     this.#settle(slot);
+    if (opening !== undefined) this.options.onClosed?.(tenant);
   }
 
   /** Opens the tenant as the directory routes it now, and checks that it serves. */
@@ -1176,14 +1116,9 @@ export class TenantPool {
           `the tenant does not serve: its deletion registry has what its log cannot have reached: ${what}`,
         );
       }
-      // A migration a crash left started: built and switched, or its failure recorded, before the
-      // tenant serves (08-schema-migration «失败与崩溃»), until the server mode has a scheduler for
-      // builds (02-architecture §7 «推进迁移»). Its write transactions take the tenant's write lock,
-      // not a lock of their own.
-      for (const r of await resumeMigrations(store, { now: this.#now() }))
-        if (r.outcome === "deferred" || r.outcome === "failed") this.#reportMigration(tenant, r);
-      // The tenant directory's migrations building set by the log, under the tenant's write lock
-      // (02-architecture §4 `openTenant`, §5 `tenants` «对上»).
+      // A migration left started is not built first: the tenant serves, and the scheduler goes on
+      // with it. The tenant directory's migrations building set by the log, under the tenant's write
+      // lock (02-architecture §4 `openTenant`, §5 `tenants` «对上»), for the scheduler to find.
       const directory = this.options.control;
       if (directory.setBuildingMigrations !== undefined)
         await reconcileBuilding(store, async (m) => {

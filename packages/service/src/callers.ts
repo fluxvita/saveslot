@@ -8,6 +8,7 @@ import type {
   AnchorStore,
   ConnectionRecord,
   IssueConnectionParams,
+  MarkOwner,
   OpsContext,
   TenantStore,
 } from "@fluxvita/saveslot-kernel";
@@ -32,16 +33,12 @@ export interface ServedTenant {
    */
   readonly retryOnLost?: boolean;
   /**
-   * The server mode, until it has a scheduler for builds (02-architecture §7 «推进迁移»): a
-   * confirmation's migration is built to its end in the call, not one step for a scheduler to go on
-   * with.
-   */
-  readonly buildsToEnd?: true;
-  /**
    * The server mode's record of the migrations building on the tenant (02-architecture §5
    * `tenants`): what its scheduler scans. The local mode has none.
    */
   readonly building?: BuildingRecord;
+  /** Who begins a build step's mark: the process and its control connection (server mode). */
+  readonly owner?: () => MarkOwner;
 }
 
 /** The tenant directory's migrations building, for one tenant (02-architecture §5 `tenants`). */

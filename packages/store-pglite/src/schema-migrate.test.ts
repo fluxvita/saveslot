@@ -6,6 +6,9 @@
 // build that fails, recorded, the earlier version still current and no table left. Each checked
 // by replaying the log from empty. Fictional names.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   advanceMigrations,
   createOpsContext,
@@ -16,12 +19,14 @@ import {
   reconcileBuilding,
   reconcileLog,
   resolve,
+  restoreTenant,
   resumeMigrations,
   runMigration,
   SWITCH_PLACEHOLDER,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
@@ -585,6 +590,85 @@ describe("confirmed through resolve, the host going on with the build (08 «由�
       ]);
       expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
       expect((await turns()).map((x) => x.outcome)).toEqual(["switched"]);
+      expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
+        { value: "5000", unit: "m" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a build made by a newer process (08 «按转换的语义重来»)", () => {
+  it(
+    "its conversion semantics newer than this process's: deferred as newer, nothing done or counted",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const id = `m_${"N".repeat(16)}`;
+      await confirmOnly(await draftMetres(), id);
+      expect(await migrationStep(s.store, { id, now: now() })).toMatchObject({
+        outcome: "building",
+      });
+      await s.store.write((tx) =>
+        tx.query("UPDATE migration_builds SET semantics = semantics + 1"),
+      );
+      const before = await one("SELECT * FROM migration_builds");
+      expect(await migrationStep(s.store, { id, now: now() })).toEqual({
+        outcome: "deferred",
+        migration: id,
+        newer: true,
+      });
+      expect(await one("SELECT * FROM migration_builds")).toEqual(before);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+    },
+    T,
+  );
+});
+
+describe("a restore of a tenant with a build under way (02-architecture §8)", () => {
+  it(
+    "what the backup brings back of the build is dropped; the host sets its directory before the marker is cleared; the build starts again and switches",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const tables = () =>
+        one<{ n: string }>(
+          "SELECT count(*)::text AS n FROM pg_tables WHERE schemaname = current_schema()",
+        );
+      const before = await tables();
+      const id = `m_${"R".repeat(16)}`;
+      await confirmOnly(await draftMetres(), id);
+      for (let i = 0; i < 2; i++) await migrationStep(s.store, { id, now: now() });
+      expect(await one("SELECT migration_id FROM migration_builds")).toEqual([
+        { migration_id: id },
+      ]);
+      expect(await tables()).not.toEqual(before);
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-schema-migrate-restore-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const told: unknown[] = [];
+        await restoreTenant({
+          store: s.store,
+          anchor,
+          tenant: TENANT as never,
+          now: now() as never,
+          beforeEnd: async () => {
+            told.push([
+              await reconcileBuilding(s.store, async () => {}),
+              (await anchor.read(TENANT as never)).restoreInProgress !== undefined,
+            ]);
+          },
+        });
+        expect(told).toEqual([[[id], true]]);
+        expect((await anchor.read(TENANT as never)).restoreInProgress).toBeUndefined();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      expect(await one("SELECT migration_id FROM migration_builds")).toEqual([]);
+      expect(await tables()).toEqual(before);
+      expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
+      expect((await resumeMigrations(s.store, { now: now() })).map((x) => x.outcome)).toEqual([
+        "switched",
+      ]);
       expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
         { value: "5000", unit: "m" },
       ]);

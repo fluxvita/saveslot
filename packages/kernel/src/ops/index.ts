@@ -17,6 +17,7 @@ export * from "./import-event.ts";
 export * from "./import-finish.ts";
 export * from "./log.ts";
 export {
+  advanceMigration,
   advanceMigrations,
   type MigrationStepResult,
   type MigrationStepTesting,
@@ -26,6 +27,7 @@ export {
   resumeMigrations,
   runMigration,
 } from "./migration-build.ts";
+export type { MarkOwner } from "./migration-build-state.ts";
 export * from "./notices.ts";
 export * from "./open-tenant.ts";
 export * from "./policy.ts";

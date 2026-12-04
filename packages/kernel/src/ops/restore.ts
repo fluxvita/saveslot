@@ -22,6 +22,7 @@ import type { Anchor, AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { OpsError } from "./errors.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
+import { discardBuilds } from "./migration-build.ts";
 
 export type RestoreErrorCode =
   /** The registry has entries and nothing was given to make up their deletions. */
@@ -54,6 +55,11 @@ export interface RestoreInput {
    * cleared (a crash after it and before step 4 calls it a second time): it must be idempotent.
    */
   readonly backfill?: (a: Anchor) => Promise<void>;
+  /**
+   * Before step 4 clears the marker: the server mode sets the tenant directory's migrations
+   * building by the restored log (02-architecture §5 `tenants` «对上»). Called again on a re-entry.
+   */
+  readonly beforeEnd?: () => Promise<void>;
   /** For tests: the IDs a new restore takes. */
   readonly ids?: { readonly restore?: RestoreId; readonly node?: NodeId };
 }
@@ -159,8 +165,13 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     forgetRestores(o.store);
   }
 
+  // What the backup brings back of a build is dropped: a migration still started is built again
+  // from the start, once the deletions are made up (02-architecture §8). Again on a re-entry.
+  await o.store.write((tx) => discardBuilds(tx));
+
   // Step 3.
   if (o.backfill !== undefined) await o.backfill(a);
+  await o.beforeEnd?.();
 
   // Step 4: the high water mark goes to the log's end, where the flow left it.
   const end = await o.store.read((tx) => readTail(tx));

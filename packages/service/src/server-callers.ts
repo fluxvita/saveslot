@@ -4,6 +4,7 @@
 // it. Connections are issued and revoked with their hashes in the control plane. Behind the same
 // port as the local mode's (callers.ts).
 
+import type { MarkOwner } from "@fluxvita/saveslot-kernel";
 import type { AuthFailure } from "./auth.ts";
 import type { BuildingRecord, CallerResolver, ServedTenant } from "./callers.ts";
 import {
@@ -166,6 +167,8 @@ export function serverCallers(o: {
   readonly authenticate?: AuthenticateServer;
   /** Where a try given up for its tenant's connection gone is told (`tenant_connection_lost`). */
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /** Who begins a build step's mark: the process and its control connection's number. */
+  readonly owner?: () => MarkOwner;
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
@@ -176,8 +179,8 @@ export function serverCallers(o: {
       store: t.store,
       anchor: o.control.anchors,
       retryOnLost,
-      buildsToEnd: true,
       ...(building !== undefined ? { building } : {}),
+      ...(o.owner !== undefined ? { owner: o.owner } : {}),
       connections: {
         issue: (ctx, params) =>
           issueServerConnection({

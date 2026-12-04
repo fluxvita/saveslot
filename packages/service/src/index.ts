@@ -2,6 +2,7 @@
 
 export { hasSlotIdShape } from "@fluxvita/saveslot-kernel";
 export * from "./auth.ts";
+export * from "./build-scheduler.ts";
 export * from "./call-records.ts";
 export * from "./caller-source.ts";
 export * from "./callers.ts";
