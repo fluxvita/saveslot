@@ -251,7 +251,7 @@ describe("building an operation", () => {
           },
         ],
       });
-      refuse(tail, change(3));
+      refuse(tail, change(4));
       expect(JSON.parse(buildOperation(tail, change(2)).events[0]?.header as string)).toMatchObject(
         {
           v: 2,

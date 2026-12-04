@@ -628,6 +628,7 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
           "undo_includes_later",
           "undo_hides_later",
           "conflict_cleared_by_deletion",
+          "other_writer",
         ],
         flagged: ["duplicate_keys"],
       };
@@ -807,7 +808,12 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
       // A stretch without a value (a gap filled: `gap`, value null) has no op unless a revoke left
       // it; any other stretch, a value cleared to null among them, names the write that gave it.
       if (!keys(v, at, ["kind", "field", "value", "deps"], ["valid", "op", "gap"], issues)) return;
-      check(id("field", v["field"]), at, "field", issues);
+      // `existence`: undoing a revoke of a whole row of an event table or a table without time,
+      // a gap left by that revoke, with no stretch of business time.
+      const existence = v["field"] === "existence";
+      check(id("field", v["field"]) || existence, at, "field", issues);
+      if (existence)
+        check(v["gap"] === true && "op" in v && !("valid" in v), at, "existence", issues);
       if ("gap" in v) check(v["gap"] === true && v["value"] === null, at, "gap", issues);
       if ("op" in v) check(int(v["op"]), at, "op", issues);
       check("op" in v || "gap" in v, at, "op", issues);
@@ -835,10 +841,11 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
   ItemRefreshedTarget(v, at, issues) {
     const cause = isObject(v) ? v["cause"] : undefined;
     const byCause: Record<string, { req: string[]; opt: string[] }> = {
-      target_overwritten: { req: ["by_event", "writer_had_read"], opt: [] },
-      references_changed: { req: ["by_event", "writer_had_read"], opt: [] },
+      // `other_writer` only on what a write or a resolve writes, never a deletion's (§5.8).
+      target_overwritten: { req: ["by_event", "writer_had_read"], opt: ["other_writer"] },
+      references_changed: { req: ["by_event", "writer_had_read"], opt: ["other_writer"] },
       matched_changed: { req: ["by_event"], opt: [] },
-      entries_changed: { req: ["by_event"], opt: [] },
+      entries_changed: { req: ["by_event"], opt: ["other_writer"] },
       entries_deleted: { req: [], opt: ["dropped_candidates", "restored_candidates"] },
       entries_restored: { req: [], opt: ["restored_candidates"] },
     };
@@ -861,6 +868,7 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
       }
     }
     if ("merge_base_op" in v) check(int(v["merge_base_op"]), at, "merge_base_op", issues);
+    if ("other_writer" in v) check(v["other_writer"] === true, at, "other_writer", issues);
   },
   ItemSupersededTarget(v, at, issues) {
     // `writer_had_read` only with `overwritten`, and not there for a flagged item (§5.8): the

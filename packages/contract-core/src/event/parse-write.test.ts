@@ -269,6 +269,31 @@ const SAMPLES: Record<string, Sample> = {
       },
     },
   },
+  "item.created (other writer)": {
+    header: { ...member("item.created", 28), v: 2 },
+    blocks: {
+      target: {
+        item: ITEM,
+        type: "awaiting_confirmation",
+        reason: "other_writer",
+        table: "t1",
+        row: ROW,
+        unit: ["existence"],
+        origin_event: 27,
+        ruleset_version: 1,
+        policy_version: 2,
+      },
+      "impact/0": { kind: "overwritten_segment", field: "f3", value: "30", op: 21, deps },
+      "impact/1": {
+        kind: "overwritten_segment",
+        field: "existence",
+        value: null,
+        gap: true,
+        op: 23,
+        deps,
+      },
+    },
+  },
   "item.created (schema change)": {
     header: member("item.created", 28),
     blocks: {
@@ -340,6 +365,18 @@ const SAMPLES: Record<string, Sample> = {
     header: member("item.refreshed", 28),
     blocks: {
       target: { item: ITEM, cause: "target_overwritten", by_event: 27, writer_had_read: false },
+    },
+  },
+  "item.refreshed (other writer)": {
+    header: { ...member("item.refreshed", 28), v: 2 },
+    blocks: {
+      target: {
+        item: ITEM,
+        cause: "target_overwritten",
+        by_event: 27,
+        writer_had_read: false,
+        other_writer: true,
+      },
     },
   },
   "item.refreshed (references changed)": {
@@ -532,6 +569,10 @@ const withBlock = (s: Sample, path: string, value: unknown): Sample => ({
   blocks: { ...s.blocks, [path]: value },
 });
 const typeOf = (name: string) => name.split(" ")[0] as string;
+const withHeader = (s: Sample, h: Record<string, unknown>): Sample => ({
+  ...s,
+  header: { ...s.header, ...h },
+});
 
 describe("parseEvent: a write's events", () => {
   it.each(Object.entries(SAMPLES))("accepts %s", (name, s) => {
@@ -1466,6 +1507,50 @@ describe("parseEvent: rules between the blocks of one write event", () => {
       "take.filled[0]: existence",
     );
     expect(parse(withFilled(onEntity, [{ event: 33, target: "existence" }])).ok).toBe(false);
+  });
+
+  it("item events: v = 2 exactly with a shape of other_writer (§1.6, §5.8, §6.6)", () => {
+    const created = S("item.created (other writer)");
+    const refreshed = S("item.refreshed (other writer)");
+    const rule = "header.v: 2 exactly with a shape of other_writer";
+    // The new shapes at v = 1: refused, so a kernel reading them at 1 cannot meet them unknowingly.
+    expect(issues(parse(withHeader(created, { v: 1 })))).toContain(rule);
+    expect(issues(parse(withHeader(refreshed, { v: 1 })))).toContain(rule);
+    // v = 2 without any of them: refused, one shape one set of bytes.
+    expect(issues(parse(withHeader(S("item.created"), { v: 2 })))).toContain(rule);
+    expect(issues(parse(withHeader(S("item.refreshed"), { v: 2 })))).toContain(rule);
+    // Each shape alone makes v = 2.
+    const onlyExistence = withBlock(
+      withBlock(created, "target", {
+        ...(created.blocks["target"] as Record<string, unknown>),
+        reason: "undo_includes_later",
+      }),
+      "impact/0",
+      created.blocks["impact/1"],
+    );
+    const { "impact/1": _, ...blocks } = onlyExistence.blocks;
+    expect(parse({ ...onlyExistence, blocks })).toEqual({ ok: true, type: "item.created" });
+  });
+
+  it("item.refreshed: other_writer only true, and not on a deletion's causes", () => {
+    const refreshed = S("item.refreshed (other writer)");
+    const t = refreshed.blocks["target"] as Record<string, unknown>;
+    expect(parse(withBlock(refreshed, "target", { ...t, other_writer: false }))).toMatchObject({
+      ok: false,
+    });
+    const deleted = { item: ITEM, cause: "entries_deleted", other_writer: true };
+    expect(parse(withBlock(refreshed, "target", deleted))).toMatchObject({ ok: false });
+  });
+
+  it("impact: existence only as a whole-row gap left by a revoke", () => {
+    const created = S("item.created (other writer)");
+    const seg = created.blocks["impact/1"] as Record<string, unknown>;
+    for (const bad of [
+      { ...seg, valid: { from: "2026-11-01" } },
+      { kind: "overwritten_segment", field: "existence", value: null, gap: true, deps },
+      { kind: "overwritten_segment", field: "existence", value: "1", op: 23, deps },
+    ])
+      expect(parse(withBlock(created, "impact/1", bad))).toMatchObject({ ok: false });
   });
 
   it("item.created: a schema change has no candidates", () => {

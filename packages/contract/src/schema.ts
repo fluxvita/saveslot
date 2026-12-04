@@ -9,9 +9,10 @@ import type {
   PolicyBlock,
   SchemaChangeCode,
   SchemaChangeRecord,
+  UndoRevokeOthers,
 } from "@fluxvita/saveslot-contract-core";
 
-export { AUTO_APPLY_CLASSES } from "@fluxvita/saveslot-contract-core";
+export { AUTO_APPLY_CLASSES, UNDO_REVOKE_OTHERS } from "@fluxvita/saveslot-contract-core";
 
 import type {
   Actor,
@@ -85,6 +86,11 @@ export interface PolicySetParams {
 export interface SlotPolicy
   extends Pick<PolicyBlock, "policy_version" | "effective_value_rule" | "rank" | "auto_apply"> {
   slot: SlotName;
+  /**
+   * Whether a connection's undo or revoke that would remove what another principal wrote waits for
+   * the user (`user_confirms`) or takes effect as any other (`apply`, the default).
+   */
+  undo_revoke_others: UndoRevokeOthers;
   set_by: Actor;
   set_at: Instant;
   seq: Seq;

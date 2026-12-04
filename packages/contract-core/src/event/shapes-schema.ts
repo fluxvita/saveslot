@@ -409,8 +409,12 @@ export const SCHEMA_SHAPES: Record<string, ShapeChecker> = {
       "high_impact",
       "user_session_only",
     ];
-    if (!keys(v, at, req, [], issues)) return;
+    if (!keys(v, at, req, ["undo_revoke_others"], issues)) return;
     check(version(v["policy_version"]), at, "policy_version", issues);
+    // Only the value that differs from the default is ever written (§5.4: one policy, one set of
+    // bytes); whether it may be there at all is the event's `v`, checked in parse.
+    if ("undo_revoke_others" in v)
+      check(v["undo_revoke_others"] === "user_confirms", at, "undo_revoke_others", issues);
     check(
       oneOf(EFFECTIVE_VALUE_RULES, v["effective_value_rule"]),
       at,

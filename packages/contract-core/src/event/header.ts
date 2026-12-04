@@ -117,7 +117,7 @@ export type PrincipalRevokedHeader =
  */
 export type SlotPolicySetHeader =
   | (Member<"slot.policy_set"> & InSlot)
-  | (CallerHead<"slot.policy_set", UserId, 2> & InSlot);
+  | (CallerHead<"slot.policy_set", UserId, 2 | 3> & InSlot);
 
 /** Removing an empty slot (§5.4): a head event by a user principal, in the slot removed. */
 export type SlotRemovedHeader = CallerHead<"slot.removed", UserId> & InSlot;
@@ -338,7 +338,8 @@ export const HEADER_RULES = {
  * The format versions of each event type (§1.6): the one place where a type gains a version. A
  * header whose `v` is not listed for its type is refused when parsed, so `apply` stops on it rather
  * than read it as another version. Every type is at 1; `slot.policy_set` and
- * `schema.compiled` also at 2.
+ * `schema.compiled` also at 2; `slot.policy_set` at 3 (`undo_revoke_others`); `item.created` and
+ * `item.refreshed` at 2 (the shapes of `other_writer`).
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
   "tenant.genesis": [1],
@@ -348,7 +349,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "principal.renamed": [1],
   "principal.scope_changed": [1],
   "principal.revoked": [1],
-  "slot.policy_set": [1, 2],
+  "slot.policy_set": [1, 2, 3],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
   "schema.compiled": [1, 2],
@@ -362,9 +363,9 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "write.head": [1],
   "write.base": [1],
   "write.derived": [1],
-  "item.created": [1],
+  "item.created": [1, 2],
   "item.merged": [1],
-  "item.refreshed": [1],
+  "item.refreshed": [1, 2],
   "item.superseded": [1],
   "item.resolved": [1],
   "deletion.confirmed": [1],
@@ -382,6 +383,7 @@ export const VERSIONED_HEADER_RULES: {
 } = {
   "slot.policy_set": {
     2: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
+    3: { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
   },
 };
 
