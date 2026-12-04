@@ -610,7 +610,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder, DROP COLUMN building_migrations; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -619,16 +619,17 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { tables: "control", from: "1", to: "4" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "5" }],
         ["control_upgrade_step", { tables: "control", step: "1->2" }],
         ["control_upgrade_step", { tables: "control", step: "2->3" }],
         ["control_upgrade_step", { tables: "control", step: "3->4" }],
-        ["control_upgraded", { tables: "control", from: "1", to: "4" }],
+        ["control_upgrade_step", { tables: "control", step: "4->5" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "5" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
       );
-      expect(f.rows[0]?.value).toBe("4");
+      expect(f.rows[0]?.value).toBe(String(CONTROL_FORMAT));
     },
     T,
   );
@@ -4546,9 +4547,10 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
       await initControlPlane(db);
       await initOAuthTables(db);
       await initLocalAccounts(db);
-      // Back to format 3, which has no generation yet: the start upgrades it to 4.
+      // Back to format 3, which has no generation yet: the start upgrades it to the current format.
       await db.write(async (tx) => {
         await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
+        await tx.query("ALTER TABLE tenants DROP COLUMN building_migrations");
         await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
       });
       // No handle key file: the start fails after the upgrade.
@@ -4570,7 +4572,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
           format: format.rows[0]?.value,
           generation: await serverGeneration(after),
         }).toEqual({
-          format: "4",
+          format: String(CONTROL_FORMAT),
           generation: 1n,
         });
       } finally {

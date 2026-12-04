@@ -66,9 +66,10 @@ export interface ControlDb {
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
  * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
  * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
- * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»).
+ * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»); 5 adds
+ * `tenants.building_migrations` (the migrations building on the tenant, §5, §7 «推进迁移»).
  */
-export const CONTROL_FORMAT = 4;
+export const CONTROL_FORMAT = 5;
 
 /**
  * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
@@ -77,6 +78,13 @@ export const CONTROL_FORMAT = 4;
  */
 const SERVER_GENERATION_ROW =
   "INSERT INTO control_meta (key, value) VALUES ('server_generation', '0') ON CONFLICT (key) DO NOTHING";
+
+/**
+ * The column format 5 adds: the same statement where the tables are made and where they upgrade.
+ * No default, so no table is rewritten; empty (`NULL`) until each tenant's next opening sets it by
+ * its log.
+ */
+const BUILDING_MIGRATIONS_COLUMN = "ALTER TABLE tenants ADD COLUMN building_migrations text[]";
 
 /** The index format 3 adds: the same statement where the tables are made and where they upgrade. */
 const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (grant_id)";
@@ -94,6 +102,7 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
   { from: 2, run: CREDENTIALS_GRANT_INDEX },
   { from: 3, run: SERVER_GENERATION_ROW },
+  { from: 4, run: BUILDING_MIGRATIONS_COLUMN },
 ];
 
 const DDL = `
@@ -112,6 +121,7 @@ CREATE TABLE tenants (
   UNIQUE (cell, database),
   UNIQUE (cell, staging_database)
 );
+${BUILDING_MIGRATIONS_COLUMN};
 CREATE TABLE credentials (
   hash text PRIMARY KEY,
   kind text NOT NULL CHECK (kind IN ('session', 'connection')),
@@ -530,6 +540,73 @@ export class ServerControlPlane implements ServerControl {
 
   async swapInStaging(id: TenantId): Promise<void> {
     await this.#db.write((tx) => swapInStagingIn(tx, id));
+  }
+
+  /**
+   * Adds `migration` to the tenant's migrations building (§5 `tenants`, «写»): in a transaction of
+   * its own, committed before the tenant's transaction that starts it. Kept as it is when there.
+   * A tenant not there is not an error: nothing to schedule.
+   */
+  async addBuildingMigration(id: TenantId, migration: string): Promise<void> {
+    await this.#db.write((tx) =>
+      tx.query(
+        `UPDATE tenants SET building_migrations = array_append(COALESCE(building_migrations, '{}'), $2)
+           WHERE id = $1 AND NOT ($2 = ANY (COALESCE(building_migrations, '{}')))`,
+        [id, migration],
+      ),
+    );
+  }
+
+  /**
+   * Takes `migration` off the tenant's migrations building, the others kept (§5 `tenants`, «清»):
+   * after its switch or failure committed. None left is `NULL`, so a scan finds no tenant by it.
+   */
+  async removeBuildingMigration(id: TenantId, migration: string): Promise<void> {
+    await this.#db.write((tx) =>
+      tx.query(
+        `UPDATE tenants SET building_migrations = NULLIF(array_remove(building_migrations, $2), '{}')
+           WHERE id = $1 AND $2 = ANY (building_migrations)`,
+        [id, migration],
+      ),
+    );
+  }
+
+  /**
+   * Sets the tenant's migrations building to `migrations`, the ones its log has building (§5
+   * `tenants`, «对上»). Called with the log read under the tenant's write lock, so one recorded and
+   * not in the log at all is not a confirmation still under way.
+   */
+  async setBuildingMigrations(id: TenantId, migrations: readonly string[]): Promise<void> {
+    const set = [...new Set(migrations)].sort();
+    await this.#db.write((tx) =>
+      tx.query(
+        `UPDATE tenants SET building_migrations = $2::text[]
+           WHERE id = $1 AND building_migrations IS DISTINCT FROM $2::text[]`,
+        [id, set.length === 0 ? null : set],
+      ),
+    );
+  }
+
+  /** The active tenants with a migration building, each with its migrations (§7 «推进迁移»). */
+  async tenantsBuilding(): Promise<{ readonly tenant: TenantId; readonly migrations: string[] }[]> {
+    const r = await this.#db.read((tx) =>
+      tx.query<{ id: TenantId; building_migrations: string[] }>(
+        `SELECT id, building_migrations FROM tenants
+           WHERE building_migrations IS NOT NULL AND state = 'active' ORDER BY id`,
+      ),
+    );
+    return r.rows.map((x) => ({ tenant: x.id, migrations: [...x.building_migrations] }));
+  }
+
+  /** The tenant's migrations building, as recorded (§5 `tenants`). */
+  async buildingMigrations(id: TenantId): Promise<string[]> {
+    const r = await this.#db.read((tx) =>
+      tx.query<{ building_migrations: string[] | null }>(
+        "SELECT building_migrations FROM tenants WHERE id = $1",
+        [id],
+      ),
+    );
+    return [...(r.rows[0]?.building_migrations ?? [])];
   }
 
   /** Runs an UPDATE of one tenant's row, `RETURNING id`; refuses a tenant not there. */

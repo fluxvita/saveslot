@@ -148,7 +148,7 @@ describe("initControlPlane", () => {
 async function asFormat1(db: TenantStore): Promise<void> {
   await db.write((tx) =>
     tx.exec(
-      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+      "ALTER TABLE tenants DROP COLUMN import_holder, DROP COLUMN building_migrations; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
     ),
   );
 }
@@ -193,7 +193,7 @@ describe("the server generation", () => {
       await initControlPlane(db);
       await db.write((tx) =>
         tx.exec(
-          "DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+          "DELETE FROM control_meta WHERE key = 'server_generation'; ALTER TABLE tenants DROP COLUMN building_migrations; UPDATE control_meta SET value = '3' WHERE key = 'format'",
         ),
       );
       const told: ControlUpgradeEvent[] = [];
@@ -231,11 +231,12 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 4 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 5 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
         { event: "control_upgrade_step", tables: "control", step: "2->3" },
         { event: "control_upgrade_step", tables: "control", step: "3->4" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 4 },
+        { event: "control_upgrade_step", tables: "control", step: "4->5" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 5 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
@@ -462,6 +463,88 @@ describe("the tenant directory's databases", () => {
             ('tn_${"3".repeat(26)}', 'u_${"3".repeat(26)}', 'cell_a', 'tdb', 'active')`),
         ),
       ).rejects.toBeDefined();
+    },
+    T,
+  );
+});
+
+// The tenant directory's migrations building (§5 `tenants`; §7 «推进迁移»): what the scheduler scans
+// for tenants with a build to go on with, written, cleared and set by the log apart from the
+// tenant's own transactions.
+describe("the tenant directory's migrations building", () => {
+  const ref = (database: string) => ({ kind: "postgres", cell: "cell_a", database }) as const;
+  const ID2 = `tn_${"9".repeat(26)}` as const;
+  const OTHER = `u_${"2".repeat(26)}` as const;
+  const M1 = `m_${"1".repeat(16)}`;
+  const M2 = `m_${"2".repeat(16)}`;
+
+  it(
+    "added once each, taken off one by one, the others kept; none left, the scan does not find it",
+    async () => {
+      const { cp } = await controlPlane();
+      await cp.registerTenant({ id: TENANT, owner: USER, ref: ref("tdb_1") });
+      await cp.activateTenant(TENANT);
+      expect(await cp.buildingMigrations(TENANT)).toEqual([]);
+      expect(await cp.tenantsBuilding()).toEqual([]);
+      await cp.addBuildingMigration(TENANT, M1);
+      await cp.addBuildingMigration(TENANT, M1);
+      await cp.addBuildingMigration(TENANT, M2);
+      expect(await cp.buildingMigrations(TENANT)).toEqual([M1, M2]);
+      expect(await cp.tenantsBuilding()).toEqual([{ tenant: TENANT, migrations: [M1, M2] }]);
+      await cp.removeBuildingMigration(TENANT, M1);
+      await cp.removeBuildingMigration(TENANT, M1);
+      expect(await cp.tenantsBuilding()).toEqual([{ tenant: TENANT, migrations: [M2] }]);
+      await cp.removeBuildingMigration(TENANT, M2);
+      expect(await cp.buildingMigrations(TENANT)).toEqual([]);
+      expect(await cp.tenantsBuilding()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "set by the log: exactly what it is given, none being none; only active tenants are scanned",
+    async () => {
+      const { cp } = await controlPlane();
+      await cp.registerTenant({ id: TENANT, owner: USER, ref: ref("tdb_1") });
+      await cp.activateTenant(TENANT);
+      await cp.registerTenant({ id: ID2, owner: OTHER, ref: ref("tdb_2") });
+      await cp.addBuildingMigration(TENANT, M1);
+      await cp.setBuildingMigrations(TENANT, [M2, M2]);
+      expect(await cp.buildingMigrations(TENANT)).toEqual([M2]);
+      // A tenant still being created is not scanned.
+      await cp.setBuildingMigrations(ID2, [M1]);
+      expect(await cp.tenantsBuilding()).toEqual([{ tenant: TENANT, migrations: [M2] }]);
+      await cp.setBuildingMigrations(TENANT, []);
+      expect(await cp.tenantsBuilding()).toEqual([]);
+      // A tenant not there: nothing, no error.
+      await cp.addBuildingMigration(`tn_${"7".repeat(26)}`, M1);
+      await cp.setBuildingMigrations(`tn_${"7".repeat(26)}`, [M1]);
+    },
+    T,
+  );
+
+  it(
+    "is added empty by the step 4 -> 5, on a control database of format 4 with tenants",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      await db.write((tx) =>
+        tx.exec(`ALTER TABLE tenants DROP COLUMN building_migrations;
+          INSERT INTO tenants (id, owner, cell, database, state) VALUES ('${TENANT}', '${USER}', 'cell_a', 'tdb_1', 'active');
+          UPDATE control_meta SET value = '4' WHERE key = 'format'`),
+      );
+      const told: ControlUpgradeEvent[] = [];
+      await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
+      expect(told).toContainEqual({
+        event: "control_upgrade_step",
+        tables: "control",
+        step: "4->5",
+      });
+      expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
+      const cp = await openControlPlane(db);
+      expect(await cp.buildingMigrations(TENANT)).toEqual([]);
+      await cp.addBuildingMigration(TENANT, M1);
+      expect(await cp.tenantsBuilding()).toEqual([{ tenant: TENANT, migrations: [M1] }]);
     },
     T,
   );
