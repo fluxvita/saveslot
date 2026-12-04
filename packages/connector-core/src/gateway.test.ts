@@ -1,7 +1,6 @@
 // The gateway as a connector calls it over HTTP: the four operations of the service the connector
 // SDKs use, in the service's shapes, and what each refuses.
 
-import type { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ConnectorCore } from "./index.ts";
 import { sealer } from "./seal.ts";
@@ -16,11 +15,12 @@ import {
   nightOp,
   revokeOp,
   sleepTable,
+  type TestDatabase,
   write,
 } from "./testing/core.fixture.ts";
 
 let core: ConnectorCore;
-let pg: PGlite;
+let pg: TestDatabase;
 let time: Clock;
 let token: string;
 let sourceAccount: string;

@@ -6,7 +6,6 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   ConnectorClient,
@@ -21,8 +20,8 @@ import { socketFetch } from "../../connector-ts/src/testing/socket-fetch.fixture
 import { type RunningService, runService, socketFile } from "../../daemon/src/service.ts";
 import { initLocalHome, sessionFile } from "../../service/src/index.ts";
 import { osFileLock } from "../../store-pglite/src/index.ts";
-import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
-import { type ConnectorCore, createConnectorCore, pgliteDatabase } from "./index.ts";
+import { type ConnectorCore, createConnectorCore } from "./index.ts";
+import { serviceBackend, type TestDatabase, testDb } from "./testing/core.fixture.ts";
 
 const T = 60_000;
 const root = mkdtempSync(join(tmpdir(), "saveslot-connector-core-"));
@@ -30,7 +29,7 @@ const home = join(root, "home");
 const BASE = "http://saveslot.local";
 let service: RunningService;
 let session = "";
-let pg: PGlite;
+let pg: TestDatabase;
 let core: ConnectorCore;
 
 const viaSocket = () => socketFetch(socketFile(home));
@@ -128,7 +127,7 @@ function sdkWith(credential: string): ConnectorClient {
 beforeAll(async () => {
   await initLocalHome({
     home,
-    backend: testBackend(),
+    backend: serviceBackend(),
     lock: osFileLock,
     now: new Date().toISOString(),
   });
@@ -141,9 +140,9 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 }, T);
 beforeEach(async () => {
-  pg = new PGlite();
+  pg = await testDb();
   core = createConnectorCore({
-    database: pgliteDatabase(pg),
+    database: pg.database,
     key: new Uint8Array(32).fill(7),
     saveslot: { baseUrl: BASE, fetch: viaSocket() },
   });
@@ -364,7 +363,7 @@ describe("a slot subscribed to part of a source", () => {
     });
     // The service cannot be reached for a while: the change waits.
     const down = createConnectorCore({
-      database: pgliteDatabase(pg),
+      database: pg.database,
       key: new Uint8Array(32).fill(7),
       saveslot: { baseUrl: BASE, fetch: () => Promise.reject(new Error("down")) },
     });

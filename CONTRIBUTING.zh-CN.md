@@ -34,7 +34,7 @@
   SAVESLOT_TEST_POSTGRES_URL=postgres://user[:password]@host[:port]/postgres pnpm test:postgres
   ```
 
-  没设这个变量会立刻失败。脚本名后面的参数原样交给 Vitest（某个文件、`-t <名字>`）。
+  没设这个变量会立刻失败。脚本名后面的参数原样交给 Vitest（某个文件、`-t <名字>`）。它也跑 connector-core 的测试，用这次运行在服务器上建的库；只跑这部分用 `pnpm test:postgres:connector-core`，改到 connector-core 或 connector-ts 的拉取请求上 CI 就这么跑。
 - **准备本地的 PostgreSQL**：服务器必须是 PostgreSQL 18，URL 里的用户要有建库权限。怎么装都行，比如 Homebrew（`brew install postgresql@18 && brew services start postgresql@18`，URL 用 `postgres://$USER@localhost/postgres`）或容器（`docker run -d -e POSTGRES_PASSWORD=test -p 5432:5432 postgres:18`，URL 用 `postgres://postgres:test@localhost/postgres`）。测试每开一个库就是一个单独的 database，名字形如 `sst_h<机器>_r<运行>_…`；一次运行结束时删掉它建的，同一台机器上被强杀的运行留下的由下一次运行删掉。`<机器>` 是一台机器第一次跑测试时生成的标记，存在 `~/.local/state/saveslot-tests/machine`（设了 `$XDG_STATE_HOME` 时在它下面）；共用一台服务器时靠它分清各台机器的库，所以不要把这个文件拷到别的机器上。请用一台可以随便建删这类 database 的服务器，不要用存着数据的。
 
 ## 在哪讨论
