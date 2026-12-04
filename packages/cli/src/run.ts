@@ -176,6 +176,7 @@ import {
   type DeletePage,
   deleteApply,
   deleteBySources,
+  deleteCancel,
   deletePreview,
 } from "./delete.ts";
 import { exportCommand } from "./export.ts";
@@ -1322,6 +1323,16 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
     "delete preview",
     command(["source"], async (o, client) =>
       deletePreview(o.args, ownList(o, "source"), client, deletePage(o)),
+    ),
+  ],
+  [
+    "delete cancel",
+    command(
+      ["yes"],
+      async (o, client, io, env) =>
+        deleteCancel(o.args, ownFlag(o, "yes"), client, deleteIO(o, io, env)),
+      undefined,
+      TEXTS.cancelUnknown,
     ),
   ],
   [
