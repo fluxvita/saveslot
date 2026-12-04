@@ -600,13 +600,12 @@ describe("saveslot server user disable and enable", () => {
 
 describe("with the external login configured", () => {
   it(
-    "every user subcommand and init --user: 5, before the control database is opened or a password asked",
+    "every user subcommand but list and init --user: 5, before the control database is opened or a password asked",
     async () => {
       const d = await deployment({ init: false });
       const t = fakeTerminal([FIRST, FIRST]);
       for (const argv of [
         ["user", "add", "alex"],
-        ["user", "list"],
         ["user", "disable", "alex"],
         ["user", "enable", "alex"],
         ["user", "passwd", "alex"],
@@ -726,6 +725,56 @@ describe("with the external login configured: disable and enable an account by i
   );
 
   it(
+    "list: each account by subject, its state, its tenant and the tenant's state, and its issuer",
+    async () => {
+      const { d, s, run, user } = await signedIn("acct_alex");
+      try {
+        const tenant = (await (await openControlPlane(d.db)).tenantOf(user))?.id;
+        expect(tenant).toMatch(/^tn_/);
+        const listed = await run(["user", "list"]);
+        expect(listed.code).toBe(0);
+        expect(listed.err).toBe("");
+        expect(listed.out).toBe(`acct_alex  active    ${tenant} active  ${TEST_ISSUER}\n`);
+        expect((await run(["user", "disable", "--subject", "acct_alex"])).code).toBe(0);
+        expect((await run(["user", "list"])).out).toBe(
+          `acct_alex  disabled  ${tenant} active  ${TEST_ISSUER}\n`,
+        );
+        // A first sign-in that stopped before its tenant was made: no tenant until the next one.
+        await d.store.write((tx) =>
+          tx.query(
+            "INSERT INTO external_users (issuer, subject, user_id, state) VALUES ($1, 'acct_blair', 'usr_blair', 'active')",
+            [TEST_ISSUER],
+          ),
+        );
+        const both = await run(["user", "list"]);
+        expect(both.code).toBe(0);
+        const none = "(no tenant: it is made at the account's next sign-in)";
+        expect(both.out.split("\n")).toEqual([
+          `acct_alex   disabled  ${`${tenant} active`.padEnd(none.length)}  ${TEST_ISSUER}`,
+          `acct_blair  active    ${none}  ${TEST_ISSUER}`,
+          "",
+        ]);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "list with no account signed in yet: says so, 0",
+    async () => {
+      const d = await deployment({ init: false });
+      const ext = { ...d.env, ...externalEnv() };
+      expect((await d.run(["init"], { env: ext })).code).toBe(0);
+      const r = await d.run(["user", "list"], { env: ext });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("No account of the external login has signed in here yet");
+    },
+    T,
+  );
+
+  it(
     "an account that is not there (another subject, or another issuer): 4, nothing changed",
     async () => {
       const { s, session, run } = await signedIn("acct_blair");
@@ -751,11 +800,14 @@ describe("with the external login configured: disable and enable an account by i
     "its tables not made (no server init): 5",
     async () => {
       const d = await deployment({ init: false });
-      const r = await d.run(["user", "disable", "--subject", "acct_alex"], {
-        env: { ...d.env, ...externalEnv() },
-      });
-      expect(r.code).toBe(5);
-      expect(r.err).toContain("external login tables are not there");
+      for (const argv of [
+        ["user", "disable", "--subject", "acct_alex"],
+        ["user", "list"],
+      ]) {
+        const r = await d.run(argv, { env: { ...d.env, ...externalEnv() } });
+        expect(r.code).toBe(5);
+        expect(r.err).toMatch(/(control plane|external login) tables are not there/);
+      }
     },
     T,
   );
@@ -781,16 +833,21 @@ describe("with the external login configured: disable and enable an account by i
     "the control database out of reach: 7",
     async () => {
       const d = await deployment({ init: false });
-      const r = await d.run(["user", "enable", "--subject", "acct_alex"], {
-        env: { ...d.env, ...externalEnv() },
-        openControl: async () => {
-          throw new Error("connection refused");
-        },
-      });
-      expect(r.code).toBe(7);
-      expect(r.err).toContain(
-        "the control database (SAVESLOT_CONTROL_DATABASE_URL) could not be reached",
-      );
+      for (const argv of [
+        ["user", "enable", "--subject", "acct_alex"],
+        ["user", "list"],
+      ]) {
+        const r = await d.run(argv, {
+          env: { ...d.env, ...externalEnv() },
+          openControl: async () => {
+            throw new Error("connection refused");
+          },
+        });
+        expect(r.code).toBe(7);
+        expect(r.err).toContain(
+          "the control database (SAVESLOT_CONTROL_DATABASE_URL) could not be reached",
+        );
+      }
     },
     T,
   );
