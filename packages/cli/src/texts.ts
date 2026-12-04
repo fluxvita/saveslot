@@ -70,8 +70,10 @@ export const TEXTS = {
       "  slot show <slot> [table…]  a slot's tables: fields, rule, rows",
       "  slot create <name> --template <template> | --file <schema.json> [--timezone <zone>]",
       "  slot remove <slot or sl_…> [--yes]   an empty slot: one nothing was ever written to",
-      "  policy show <slot>        which schema changes take effect without confirmation",
-      "  policy set <slot>         change them: --allow <class>, --deny <class> (a user session)",
+      "  policy show <slot>        which schema changes take effect without confirmation, and whether undoing what others wrote needs the user",
+      "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply> (a user session)",
+      "        user-confirms: an Agent's undo or revoke, or a resolution with the same effect, that would remove values others wrote waits for the user's own confirmation",
+      "        not covered: changing someone else's value to another; a connection's own privacy deletion (do not give it saveslot.delete)",
       "  query <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
       "        quote a condition with < or > in it, or the shell takes it as a redirection",
       "  sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",
@@ -329,8 +331,27 @@ export const TEXTS = {
   policyShowArgs: s("give one slot: saveslot policy show <slot>"),
   // policy set (06 §4)
   policySetArgs: s(
-    "give one slot and what to change: saveslot policy set <name or sl_…> --allow <class> --deny <class>",
+    "give one slot and what to change: saveslot policy set <name or sl_…> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>",
   ),
+  policySetUnknownOthers: s("--undo-revoke-others takes user-confirms or apply"),
+  policySetOthers: s("an Agent undoing or revoking what others wrote"),
+  policySetOthersApply: s("takes effect at once"),
+  policySetOthersUser: s("needs the user's own confirmation"),
+  /** What `--undo-revoke-others user-confirms` does not cover and how far it goes (06 §4.3). */
+  policySetOthersBounds: [
+    s(
+      "not covered: an ordinary change of someone else's value to another value (it keeps the history and can be undone)",
+    ),
+    s(
+      "not covered: a connection's own privacy deletion; to prevent it, do not give it saveslot.delete",
+    ),
+    s(
+      "someone else: another connection, a connector, a user session or system; after a token is reissued, an Agent's own earlier writes count too",
+    ),
+    s(
+      "items still open from before count too; an Agent that can run this command line can confirm as the user",
+    ),
+  ],
   policySetUnknownClass: s(
     "a class --allow or --deny takes is one of: add_table, add_derived_table, add_optional_field, description, rename_unused, loosen_constraint, duplicate_keys, restructure_unused",
   ),

@@ -1277,18 +1277,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     "duplicate_keys",
     "restructure_unused",
   ];
-  const policy = (auto_apply: string[], policy_version = 1, slot = "home") => ({
+  const policy = (
+    auto_apply: string[],
+    policy_version = 1,
+    slot = "home",
+    undo_revoke_others = "apply",
+  ) => ({
     slot,
     policy_version,
     effective_value_rule: "keep_current",
     rank: { user_stated: 2, agent_inferred: 1, miss: 0 },
     auto_apply,
+    undo_revoke_others,
     set_by: { id: "u_01JF00000000000000000000AA", kind: "user" },
     set_at: "2026-11-19T10:00:00Z",
     seq: 4,
   });
   /** The slots there are, by name and ID: "home" alone unless a case gives more. */
-  function serve(current: string[], slots: [string, string][] = [["home", ID]]) {
+  function serve(
+    current: string[],
+    slots: [string, string][] = [["home", ID]],
+    others: string = "apply",
+  ) {
     const names = new Set(slots.map(([name]) => name));
     const named = (url: string | undefined) => {
       const m = /^\/v1\/slots\/([^/?]+)\/policy/.exec(url ?? "");
@@ -1310,10 +1320,14 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       }
       const name = named(req.url);
       if (req.method === "GET" && name !== undefined)
-        return json(res, 200, policy(current, 1, name));
+        return json(res, 200, policy(current, 1, name, others));
       if (req.method === "PUT" && name !== undefined) {
-        const body = seen.at(-1)?.body as { auto_apply: string[] };
-        return json(res, 200, policy(body.auto_apply, 2, name));
+        const body = seen.at(-1)?.body as { auto_apply?: string[]; undo_revoke_others?: string };
+        return json(
+          res,
+          200,
+          policy(body.auto_apply ?? current, 2, name, body.undo_revoke_others ?? others),
+        );
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
     };
@@ -1487,6 +1501,86 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     const r = await cli(["policy", "set", "work", "--deny", "description", "--yes"]);
     expect(r.code).toBe(4);
     expect(r.err).toContain(TEXTS.slotNotFound);
+  });
+
+  it("--undo-revoke-others alone: the request carries that key only, spelled with an underscore", async () => {
+    serve(ALL);
+    const r = await cli([
+      "policy",
+      "set",
+      "home",
+      "--undo-revoke-others",
+      "user-confirms",
+      "--yes",
+    ]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([["/v1/slots/home/policy", { undo_revoke_others: "user_confirms" }]]);
+    expect(r.out).toContain("needs the user's own confirmation");
+  });
+
+  it("--undo-revoke-others with classes: both keys sent", async () => {
+    serve(ALL);
+    const r = await cli([
+      "policy",
+      "set",
+      "home",
+      "--deny",
+      "description",
+      "--undo-revoke-others",
+      "user-confirms",
+      "--yes",
+    ]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      [
+        "/v1/slots/home/policy",
+        { auto_apply: ALL.filter((c) => c !== "description"), undo_revoke_others: "user_confirms" },
+      ],
+    ]);
+  });
+
+  it("on a terminal: one line before and after, and what the key does not cover", async () => {
+    serve(ALL);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--undo-revoke-others", "user-confirms"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    const prompt = asked[0] ?? "";
+    expect(prompt).toContain(
+      `${TEXTS.policySetOthers.toString()}: ${TEXTS.policySetOthersApply.toString()} → ${TEXTS.policySetOthersUser.toString()}`,
+    );
+    for (const l of TEXTS.policySetOthersBounds) expect(prompt).toContain(l.toString());
+  });
+
+  it("the value it already has: no change, nothing sent; setting back to apply sends apply", async () => {
+    serve(ALL, [["home", ID]], "user_confirms");
+    const same = await cli([
+      "policy",
+      "set",
+      "home",
+      "--undo-revoke-others",
+      "user-confirms",
+      "--yes",
+    ]);
+    expect(same.code).toBe(0);
+    expect(same.out).toContain(TEXTS.policySetNoChange.toString());
+    expect(sent()).toEqual([]);
+    const back = await cli(["policy", "set", "home", "--undo-revoke-others", "apply", "--yes"]);
+    expect(back.code).toBe(0);
+    expect(sent()).toEqual([["/v1/slots/home/policy", { undo_revoke_others: "apply" }]]);
+    expect(back.out).toContain("takes effect at once");
+  });
+
+  it("a value --undo-revoke-others does not know: a usage error (2), nothing sent", async () => {
+    serve(ALL);
+    for (const v of ["user_confirms", "yes"]) {
+      const r = await cli(["policy", "set", "home", "--undo-revoke-others", v, "--yes"]);
+      expect(r.code).toBe(2);
+      expect(r.err).toContain(TEXTS.policySetUnknownOthers.toString());
+    }
+    expect(sent()).toEqual([]);
   });
 });
 
