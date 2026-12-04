@@ -265,6 +265,8 @@ export type Change =
       readonly kind: "table_rebuild";
       readonly slot: string;
       readonly op: Seq;
+      /** The DDL of its new physical tables, run unless an online build made them already. */
+      readonly ddl: string;
       readonly from: CompiledBaseTable;
       readonly to: CompiledBaseTable;
       readonly map: TableMap;
