@@ -447,7 +447,8 @@ export function planDeletionConfirmed(
 ): Change[] {
   const t = present["target"] as Obj;
   if (t["kind"] === "slot") {
-    if (slot === undefined) throw new ApplyError("inconsistent", seq, "a whole slot's deletion in no slot");
+    if (slot === undefined)
+      throw new ApplyError("inconsistent", seq, "a whole slot's deletion in no slot");
     return [
       { kind: "slot_freeze", slot, deletion: t["deletion"] as string },
       {
@@ -516,7 +517,11 @@ export function planDeletionCancelled(seq: Seq, present: Obj, input: Cancellatio
   const t = present["target"] as Obj;
   const changes = planRows(seq, present, input, input.listed, "deletion_cancelled");
   if (input.wholeSlot !== undefined)
-    changes.push({ kind: "slot_unfreeze", slot: input.wholeSlot, deletion: t["deletion"] as string });
+    changes.push({
+      kind: "slot_unfreeze",
+      slot: input.wholeSlot,
+      deletion: t["deletion"] as string,
+    });
   changes.push(
     { kind: "deletion_cancel", id: t["deletion"] as string },
     { kind: "pending_release", deletion_seq: input.cancelled },
@@ -745,7 +750,8 @@ export function planSlotTombstone(
   present: Obj,
   input: SlotTombstoneInput,
 ): Change[] {
-  if (slot === undefined) throw new ApplyError("inconsistent", seq, "a whole slot's tombstone in no slot");
+  if (slot === undefined)
+    throw new ApplyError("inconsistent", seq, "a whole slot's tombstone in no slot");
   const t = present["target"] as Obj;
   const confirmed = present["confirmed"] as Obj;
   const ids = present["max_ids"] as Obj;

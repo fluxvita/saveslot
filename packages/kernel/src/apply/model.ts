@@ -420,7 +420,12 @@ export type Change =
    * Every block of every event of `slot` with `seq <= upto` cleared, removed by `by` (the whole
    * slot's tombstone); those an earlier tombstone cleared left as they are (09 §5.9).
    */
-  | { readonly kind: "slot_blocks_clear"; readonly slot: string; readonly upto: Seq; readonly by: Seq }
+  | {
+      readonly kind: "slot_blocks_clear";
+      readonly slot: string;
+      readonly upto: Seq;
+      readonly by: Seq;
+    }
   /** A wholly deleted slot, its ID not used again, the numbers it used the floor (09 §5.12). */
   | {
       readonly kind: "deleted_slot";
