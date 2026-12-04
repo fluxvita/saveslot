@@ -961,6 +961,7 @@ async function readDeletion(
     // plan's; a later one is not yet in force, as when the log is replayed from empty). And the
     // content its cells hold now: the same, the deletion this event cancels still counted.
     const contentGiven = new Map<string, { seq: Seq; path: string; block: Obj }>();
+    const lastRestated = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const contentHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const givers = await tx.query<{ seq: unknown; path: string; body: string }>(
       `SELECT e.seq, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
@@ -974,12 +975,14 @@ async function readDeletion(
     const mine = new Set(seqs);
     for (const g of givers.rows) {
       const b = JSON.parse(g.body) as Obj;
-      if (!mine.has(b["event"] as number) || !givesContent(b)) continue;
+      if (!mine.has(b["event"] as number)) continue;
       const k =
         "existence" in b
           ? `${b["event"] as number}/existence/${b["existence"] as number}`
           : `${b["event"] as number}/${b["field"] as string}/${b["k"] as number}`;
       const at = { seq: Number(g.seq), path: g.path, block: b };
+      if (Number(g.seq) !== cancel?.seq) lastRestated.set(k, at);
+      if (!givesContent(b)) continue;
       contentHeld.set(k, at);
       if (Number(g.seq) !== cancel?.seq) contentGiven.set(k, at);
     }
@@ -988,6 +991,7 @@ async function readDeletion(
       rowId,
       contentGiven,
       contentHeld,
+      lastRestated,
       events: evs.rows.map((x) => ({
         seq: Number(x.seq),
         op: Number(x.op),

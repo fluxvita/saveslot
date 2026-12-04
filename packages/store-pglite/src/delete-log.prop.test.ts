@@ -24,8 +24,8 @@
 // cancellation put back is open to every later deletion and cancellation); sent again, the receipt
 // gives the same rows, and a row's `ver` is there exactly when the reference has the row.
 //
-// Not here: field groups (the compiled slot has none). A shape this version refuses is skipped and counted by kind; the samples carried to the
-// end and compared have a floor.
+// Not here: field groups (the compiled slot has none). A shape this version refuses is skipped and
+// counted by kind; the samples carried to the end and compared have a floor.
 
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -412,6 +412,11 @@ describe("the items a deletion changed, as they were", () => {
       ]);
       expect(await openItems()).toEqual([item]);
       expect(await itemState(item)).toEqual({ state: "open", version: seq });
+      // Its detail: open, and nothing superseded it (04-contract-types: `superseded` only when
+      // `status` is superseded).
+      const detail: Any = await pending(s.store, ctx(), { id: item });
+      expect(detail.status).toBe("open");
+      expect("superseded" in detail).toBe(false);
       expect(await amounts()).toEqual(["35"]);
       const events = await opEvents(seq);
       expect(events.map((e) => [e.type, e.restored])).toEqual([["deletion.cancelled", [item]]]);
@@ -674,6 +679,68 @@ describe("an item a cancellation put back, for the deletions and cancellations a
       const again = await deleteWords("4000 from november");
       expect(again.superseded.map((x: Any) => x.item)).toEqual([item]);
       expect(await openItems()).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a cancellation on an entity another pending deletion reaches through a revoke", () => {
+  it(
+    "a revoke's interval source deleted, the written value's too, that second deletion cancelled",
+    async () => {
+      // #1 5000 from 10-01; #2 revokes [11-01, 11-05); #3 revokes the whole entity; #4 undoes #3.
+      // D7 deletes #2's words, D8 #1's; D8 is cancelled, D7 still pending.
+      const r1 = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      const r2 = await w(
+        [
+          {
+            intent: "revoke",
+            table: "budget",
+            entity,
+            ver: r1.ops[0].ver,
+            valid_from: "2026-11-01",
+            valid_to: "2026-11-05",
+          },
+        ],
+        "no budget in the first days of november",
+      );
+      const r3 = await w(
+        [{ intent: "revoke", table: "budget", entity, ver: r2.ops[0].ver }],
+        "no budget at all",
+      );
+      const r4 = await w(
+        [
+          {
+            table: "budget",
+            entity,
+            ver: r3.ops[0].ver,
+            acknowledge: ["overwrite"],
+            revert: { undo: r3.seq ?? r3.ops[0].seq },
+          },
+        ],
+        "undo that",
+      );
+      expect(r4.ops[0]).toBeDefined();
+      const spans = async () =>
+        (await query(s.store, ctx(), { table: "budget" })).rows.map(
+          (x: Any) => `${x.valid_from ?? ""}..${x.valid_to ?? ""} ${x.values.amount}`,
+        );
+      await deleteWords("no budget in the first days of november");
+      // D7 pending: the November revoke's interval gone.
+      const one = await spans();
+      expect(one.length).toBeGreaterThan(0);
+      const d8 = await deleteWords("budget is 5000 from october");
+      expect(await spans()).toEqual([]);
+      // D8 cancelled, D7 still pending: as with D7 alone. The undo's restore is still a
+      // contribution: D7 listed its own interval block and gave the interval again.
+      const out = await cancel(d8.deletion.id);
+      expect(out.status).toBe("resolved");
+      expect(await spans()).toEqual(one);
       await replaysTheSame();
     },
     T,

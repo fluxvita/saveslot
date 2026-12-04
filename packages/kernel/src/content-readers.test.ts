@@ -255,7 +255,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "ops/schema.ts": { why: META, readers: { replay: 1, schemaDraft: 1 } },
     "ops/slots.ts": { why: META, readers: { assertEmpty: 1, removed: 1 } },
-    "pending/closing.ts": { why: META, readers: { closingOf: 1, noteOf: 2 } },
+    "pending/closing.ts": { why: META, readers: { closingOf: 2, noteOf: 2 } },
     "pending/detail.ts": { why: META, readers: { itemEntries: 1 } },
     "pending/index.ts": { why: META, readers: { writerHadRead: 1 } },
     "read/catalog.ts": { why: META, readers: { policyOf: 1 } },
