@@ -70,6 +70,7 @@ export {
   rawContentOf,
   readableContentOf,
 } from "./store/readable-content.ts";
+export { BUILD_TABLES } from "./upgrade/format-6.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,

@@ -526,6 +526,43 @@ CREATE INDEX possibly_affected_actor ON possibly_affected (actor);`,
 );`,
   },
   {
+    name: "migration_builds",
+    class: "local",
+    // A migration's build in batches, one row per migration being built (02-architecture §8;
+    // 03-data-model/08-schema-migration «构建状态»). With the new version's tables it builds, (c)
+    // state: lost, the build starts again from the migration started in the log.
+    ddl: `CREATE TABLE migration_builds (
+  migration_id ${T} PRIMARY KEY,
+  slot_id ${T} NOT NULL,
+  progress ${T} NOT NULL,           -- JCS: per rebuilt table ID, the last row or entity ID converted
+  checked_seq BIGINT NOT NULL,      -- the values written checked up to this event
+  batch_mark ${T},                  -- JCS: a batch begun and not committed, who began it, when seen
+  batch_failures INTEGER NOT NULL DEFAULT 0,
+  switch_mark ${T},                 -- JCS: as batch_mark, for the switch
+  switch_failures INTEGER NOT NULL DEFAULT 0,
+  catch_up_rounds INTEGER NOT NULL DEFAULT 0,
+  semantics INTEGER NOT NULL,       -- the version of the conversion by row it was built with
+  tzdb_version ${T} NOT NULL        -- and of the time zone database
+);`,
+  },
+  {
+    name: "migration_build_rows",
+    class: "local",
+    // A row (an entity on a state table) of a table being rebuilt: to be converted again, the
+    // positions of its constant backfill, how many constraints tightened without a backfill it breaks.
+    ddl: `CREATE TABLE migration_build_rows (
+  migration_id ${T} NOT NULL,
+  table_id ${T} NOT NULL,
+  target ${T} NOT NULL,             -- row ID, or entity ID on a state table
+  pending BOOLEAN NOT NULL DEFAULT FALSE,
+  fills ${T},                       -- JCS: the positions of the row's constant backfill
+  broken INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (migration_id, table_id, target)
+);
+CREATE INDEX migration_build_rows_pending ON migration_build_rows (migration_id, table_id, target)
+  WHERE pending;`,
+  },
+  {
     name: "residue_progress",
     class: "local",
     ddl: `CREATE TABLE residue_progress (

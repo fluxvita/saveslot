@@ -20,7 +20,7 @@ import {
   type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { indexSet } from "@fluxvita/saveslot-kernel/testing";
+import { BUILD_TABLES, indexSet } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
@@ -122,7 +122,8 @@ const meal = (set: Record<string, unknown>) => ({ intent: "insert", table: "meal
 /**
  * Takes a store of format 6 back to the shape of format 5: format 5's DDL is format 6's minus
  * exactly the kernel's indexes on the base tables and their version tables (`<table>__i_…`), the
- * column `last_ver` of timeless tables and the function `saveslot_text_sha256`. There is no code of
+ * column `last_ver` of timeless tables, the function `saveslot_text_sha256` and the tables of a
+ * migration's build in batches (`BUILD_TABLES`). There is no code of
  * format 5 left to make such a store, so it is made of one of format 6. Closes the store.
  */
 async function toFormat5(s: PgliteTenantStore): Promise<void> {
@@ -138,6 +139,7 @@ async function toFormat5(s: PgliteTenantStore): Promise<void> {
     );
     for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
     await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
+    for (const t of BUILD_TABLES) await tx.query(`DROP TABLE ${t}`);
     await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
   });
   await s.close();

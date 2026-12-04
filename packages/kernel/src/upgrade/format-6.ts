@@ -5,7 +5,9 @@
 // 0. the kernel's functions (`saveslot_text_sha256`);
 // 1. every physical base table's definition;
 // 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 3. the kernel's indexes on every base table and its version table;
+// 4. the tables of a migration's build in batches (`migration_builds`, `migration_build_rows`), (c)
+//    state and empty: no format 5 store has a build in progress, its builds being one transaction.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -14,7 +16,7 @@
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { indexSet } from "../apply/indexes.ts";
-import { KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
+import { KERNEL_FUNCTIONS_DDL, KERNEL_TABLES } from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
@@ -64,6 +66,16 @@ async function run(tx: UpgradeTx): Promise<void> {
   }
   // Part 3.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // Part 4, by the fresh store's own DDL, so the two compare equal.
+  for (const name of BUILD_TABLES) {
+    const t = KERNEL_TABLES.find((x) => x.name === name);
+    if (t === undefined) throw new Error(`no kernel table ${name}`);
+    // One statement at a time: a query takes one.
+    for (const sql of t.ddl.split(/;\s*\n/)) if (sql.trim() !== "") await tx.query(sql);
+  }
 }
+
+/** The tables of a migration's build in batches, which format 6 adds. */
+export const BUILD_TABLES = ["migration_builds", "migration_build_rows"] as const;
 
 export const STEP_5_TO_6: UpgradeStep = { from: 5, run };
