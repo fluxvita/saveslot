@@ -172,7 +172,7 @@ const page = await core.records(account, sources[0].id, {
 
 A connector may say what its tables and fields are called in people's languages: `labels` on a table or a field of its layout, by BCP 47 language tag (`{ en: "Weight", "zh-CN": "体重" }`; the connector SDK's `labels`, and its `commonFields` for fields many sources share). connector-core keeps them with the layout, and gives them in `sources()` (each table and field) and with a page of `records()` (`table`). A draft whose labels are not names by language tag, each 1–200 characters, is `400 invalid_argument` (`reason: malformed`, `param` naming them).
 
-`displayName(item, language)` picks the name to show for a table or a field: the label of that language, then of a shorter form of the tag (`zh-Hant-TW`, `zh-Hant`, `zh`), then the `en` one, then the description, then the name. A connector that gave no labels still gets a name: its description, else the field's name.
+`displayName(item, language)` picks the name to show for a table or a field: the label of that language, then of a shorter form of the tag (`zh-Hant-TW`, `zh-Hant`, `zh`); then, for a tag with a script or a region, the tag without its script (`zh-Hans-CN` as `zh-CN`), the script a region writes (`zh-HK` as `zh-Hant`), the region a script alone stands for (`zh-Hans` as `zh-CN`, `zh-Hant` as `zh-TW`), and any label of the same language in the same script; then the `en` one, then the description, then the name. Tags are matched whatever their case, so a host can pass the tag the device gives (`zh-Hans-CN` on iOS and Android). A connector that gave no labels still gets a name: its description, else the field's name.
 
 ```ts
 import { displayName } from "@fluxvita/saveslot-connector-core";

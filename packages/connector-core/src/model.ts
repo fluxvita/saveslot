@@ -116,9 +116,42 @@ export const LANGUAGE_TAG = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/;
 export const MAX_LABEL = 200;
 
 /**
- * The name to show for a table or a field in `language` (a BCP 47 tag): that language's label,
- * then that of a shorter form of the tag (`zh-Hant-TW`, `zh-Hant`, `zh`), then the `en` one, then
- * the description, then the name. Tags are matched whatever their case.
+ * The script a region writes a language in, where a tag often leaves it out (`zh-TW` is `zh-Hant-TW`),
+ * and the region a script stands for when a tag gives it alone (`zh-Hans` as `zh-CN`): by language,
+ * lower case.
+ */
+const SCRIPT_OF_REGION: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  zh: { cn: "hans", sg: "hans", my: "hans", tw: "hant", hk: "hant", mo: "hant" },
+};
+const REGION_OF_SCRIPT: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  zh: { hans: "cn", hant: "tw" },
+};
+
+/** A language tag's language, script and region, lower case; the script and region when given. */
+function subtags(tag: string): { lang: string; script?: string; region?: string } {
+  const [lang = "", ...rest] = tag.toLowerCase().split("-");
+  const script = rest.find((p, i) => i === 0 && /^[a-z]{4}$/.test(p));
+  const region = rest.find((p, i) => i === (script ? 1 : 0) && /^([a-z]{2}|\d{3})$/.test(p));
+  return {
+    lang,
+    ...(script === undefined ? {} : { script }),
+    ...(region === undefined ? {} : { region }),
+  };
+}
+
+/** The script of a tag: given, or the one its region writes the language in. */
+function scriptOf(t: { lang: string; script?: string; region?: string }): string | undefined {
+  return t.script ?? (t.region === undefined ? undefined : SCRIPT_OF_REGION[t.lang]?.[t.region]);
+}
+
+/**
+ * The name to show for a table or a field in `language` (a BCP 47 tag), whatever the case of the
+ * tags:
+ * 1. the label of the tag, then of a shorter form of it (`zh-Hant-TW`, `zh-Hant`, `zh`);
+ * 2. the tag without its script (`zh-Hans-CN` as `zh-CN`), the script a region implies (`zh-HK`
+ *    as `zh-Hant`), the region a script alone stands for (`zh-Hans` as `zh-CN`, `zh-Hant` as
+ *    `zh-TW`), then any label of the same language in the same script (`zh-HK` for `zh-MO`);
+ * 3. the `en` label, the description, the name.
  */
 export function displayName(
   item: {
@@ -132,9 +165,23 @@ export function displayName(
     Object.entries(item.labels ?? {}).map(([tag, label]) => [tag.toLowerCase(), label] as const),
   );
   const parts = language.toLowerCase().split("-");
-  for (let n = parts.length; n > 0; n--) {
-    const label = labels.get(parts.slice(0, n).join("-"));
+  const tried: string[] = [];
+  for (let n = parts.length; n > 0; n--) tried.push(parts.slice(0, n).join("-"));
+  const t = subtags(language);
+  const script = scriptOf(t);
+  if (t.script !== undefined && t.region !== undefined) tried.push(`${t.lang}-${t.region}`);
+  if (t.script === undefined && script !== undefined) tried.push(`${t.lang}-${script}`);
+  const region = script === undefined ? undefined : REGION_OF_SCRIPT[t.lang]?.[script];
+  if (region !== undefined) tried.push(`${t.lang}-${region}`);
+  for (const tag of tried) {
+    const label = labels.get(tag);
     if (label) return label;
+  }
+  if (script !== undefined) {
+    for (const [tag, label] of labels) {
+      const other = subtags(tag);
+      if (label && other.lang === t.lang && scriptOf(other) === script) return label;
+    }
   }
   return labels.get("en") || item.description || item.name;
 }

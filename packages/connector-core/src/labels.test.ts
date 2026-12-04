@@ -3,6 +3,7 @@
 // and picked for a language by `displayName`.
 
 import { beforeEach, describe, expect, it } from "vitest";
+import { commonFields } from "../../connector-ts/src/index.ts";
 import { type ConnectorCore, displayName } from "./index.ts";
 import {
   call,
@@ -153,6 +154,33 @@ describe("displayName", () => {
     expect(displayName(field, "zh-SG")).toBe("体重（中文）");
     expect(displayName(field, "fr")).toBe("Weight");
     expect(displayName(field, "en-GB")).toBe("Weight");
+  });
+
+  it("finds a label by region when the tag gives a script, as phones give it", () => {
+    // The connector SDK's common fields give en, zh-CN and zh-TW.
+    const start = commonFields.startAt;
+    expect(displayName(start, "zh-Hans-CN")).toBe("开始时间");
+    expect(displayName(start, "zh-Hans")).toBe("开始时间");
+    expect(displayName(start, "zh-Hans-SG")).toBe("开始时间");
+    expect(displayName(start, "zh-SG")).toBe("开始时间");
+    expect(displayName(start, "zh-Hant-TW")).toBe("開始時間");
+    expect(displayName(start, "zh-Hant")).toBe("開始時間");
+    expect(displayName(start, "zh-Hant-HK")).toBe("開始時間");
+    expect(displayName(start, "zh-HK")).toBe("開始時間");
+    expect(displayName(commonFields.device, "ZH-hans-cn")).toBe("设备");
+  });
+
+  it("takes the region of the tag before the script's usual one, and the script a region writes", () => {
+    const field = {
+      name: "kg",
+      labels: { en: "Weight", "zh-TW": "體重", "zh-HK": "體重（香港）" },
+    };
+    expect(displayName(field, "zh-Hant-HK")).toBe("體重（香港）");
+    expect(displayName(field, "zh-Hant-MO")).toBe("體重");
+    expect(displayName({ name: "kg", labels: { "zh-Hant": "體重" } }, "zh-TW")).toBe("體重");
+    expect(displayName({ name: "kg", labels: { "zh-HK": "體重" } }, "zh-Hant-MO")).toBe("體重");
+    // Another script is another writing: not taken for it.
+    expect(displayName({ name: "kg", labels: { "zh-TW": "體重" } }, "zh-Hans-CN")).toBe("kg");
   });
 
   it("falls back to the description, then the name", () => {

@@ -172,7 +172,7 @@ const page = await core.records(account, sources[0].id, {
 
 连接器可以写出它的表和字段在各种语言里叫什么：布局里表或字段上的 `labels`，按 BCP 47 语言标签（`{ en: "Weight", "zh-CN": "体重" }`；即连接器 SDK 的 `labels`，以及它给很多数据源共有的字段准备的 `commonFields`）。connector-core 把它们和布局一起保存，在 `sources()`（每张表、每个字段）和 `records()` 的每一页（`table`）里给出。草稿里的 labels 不是按语言标签给的名字、或不在 1–200 个字符之间，返回 `400 invalid_argument`（`reason: malformed`，`param` 指出位置）。
 
-`displayName(item, language)` 挑出表或字段要显示的名字：这个语言的 label，然后是标签缩短后的（`zh-Hant-TW`、`zh-Hant`、`zh`），然后是 `en` 的，然后是描述，最后是名字。连接器没给 labels 也有名字可显示：描述，没有描述就是字段名。
+`displayName(item, language)` 挑出表或字段要显示的名字：这个语言的 label，然后是标签缩短后的（`zh-Hant-TW`、`zh-Hant`、`zh`）；标签带文字或地区时，接着是去掉文字的（`zh-Hans-CN` 当作 `zh-CN`）、地区通常用的文字（`zh-HK` 当作 `zh-Hant`）、只有文字时它通常对应的地区（`zh-Hans` 当作 `zh-CN`，`zh-Hant` 当作 `zh-TW`），以及同一语言、同一文字的任一 label；然后是 `en` 的，然后是描述，最后是名字。标签不分大小写，宿主可以直接传设备给的标签（iOS 和 Android 给 `zh-Hans-CN`）。连接器没给 labels 也有名字可显示：描述，没有描述就是字段名。
 
 ```ts
 import { displayName } from "@fluxvita/saveslot-connector-core";
