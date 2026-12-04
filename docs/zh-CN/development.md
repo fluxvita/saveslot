@@ -106,7 +106,7 @@ CI 跑 `pnpm check`，拆成三个作业（`check:static`、`test:unit`、`test:
 | `pnpm mr-title "<标题>"` | 拉取请求的标题符合 conventional commits |
 | `pnpm terms` | 代码与规格引用的是规格章节，不是内部的裁定编号。项目的词表不在仓库里，本地运行会打印一条警告并跳过那一部分 |
 
-CI 还用 gitleaks 扫描提交里有没有密钥。合并之后，CI 另外跑 `pnpm test:postgres`，并在 Node 26 上再跑一遍 `pnpm check`。
+CI 还用 gitleaks 扫描提交里有没有密钥。改到 connector-core 或 connector-ts 的拉取请求上，CI 在 PostgreSQL 上跑 connector-core 的测试（`pnpm test:postgres:connector-core`）。合并之后，CI 另外跑 `pnpm test:postgres`，并在 Node 26 上再跑一遍 `pnpm check`。
 
 ## 只跑一个测试
 

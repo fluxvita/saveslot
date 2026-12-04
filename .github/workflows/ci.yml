@@ -3,7 +3,9 @@
 #
 #   pull request:      title, dco, forbidden-terms, secrets; `pnpm check` as three jobs on the
 #                      pinned Node (test:unit's run in two shards, see below); age-interop when the
-#                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file.
+#                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file;
+#                      test-postgres-connector-core when it changes packages/connector-core/,
+#                      packages/connector-ts/, scripts/test-postgres.ts, pnpm-lock.yaml or this file.
 #                      All of them are the required checks of main (of test:unit, the job that
 #                      stands for both shards). Also changesets, not required yet: it
 #                      reads the description, and an edited description does not re-run it
@@ -313,6 +315,57 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:postgres
+
+  # connector-core's tests on PostgreSQL, on a pull request that changes the package (or what its
+  # tests run with): PGlite runs one transaction at a time, so what goes wrong only when writes
+  # commit out of order, or two processes migrate at once, shows only here. On a main line
+  # test-postgres runs them, with the rest. As there, nothing may be skipped for want of the
+  # server: the script fails without the variable, and a test that needs the server fails when it
+  # is not there. The job passes without running the tests when the request does not touch them.
+  test-postgres-connector-core:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The base commit, to see what the pull request changes.
+          fetch-depth: 0
+      - id: scope
+        run: |
+          # A failing `git diff` fails the step (bash -e), rather than reading as "not touched".
+          changed="$(git diff --name-only "$SAVESLOT_CI_BASE" HEAD)"
+          if grep -qE '^(packages/connector-core/|packages/connector-ts/|scripts/test-postgres\.ts$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not touched by this pull request: skipped."
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - if: steps.scope.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.scope.outputs.run == 'true'
+        run: pnpm test:postgres:connector-core
 
   # The passphrase encryption of an export against the age command line (06-cli §4.8 «导出的口令加密»):
   # age opens what saveslot writes, and saveslot opens what age writes, with the passphrase given
