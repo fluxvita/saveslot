@@ -16,6 +16,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AS_CONTROL_FORMAT_1 } from "../../service/src/control-format.fixture.ts";
 import { TEST_KEY } from "../../service/src/external-assertion.fixture.ts";
 import { cellFromEnv } from "../../store-postgres/src/testing/server.fixture.ts";
 import { testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
@@ -193,12 +194,7 @@ describe("saveslot server init: a control database of an older format (06-cli §
   const formatOf = async (store: TenantStore) =>
     (await store.read((tx) => tx.query("SELECT value FROM control_meta WHERE key = 'format'")))
       .rows[0]?.["value"];
-  const asFormat1 = (store: TenantStore) =>
-    store.write((tx) =>
-      tx.exec(
-        "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
-      ),
-    );
+  const asFormat1 = (store: TenantStore) => store.write((tx) => tx.exec(AS_CONTROL_FORMAT_1));
 
   it(
     "with no server running: upgraded, and said so; run again, nothing more",

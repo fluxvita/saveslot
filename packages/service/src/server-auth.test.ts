@@ -327,6 +327,47 @@ describe("authenticateServer", () => {
   );
 
   it(
+    "refuses a tenant frozen by a whole tenant's deletion as a disabled account; one unconfirmed authenticates",
+    async () => {
+      const c = await connection();
+      const mark = (state: string) =>
+        control.write((tx) =>
+          tx.query(
+            `UPDATE tenants SET state = $2, deletion = 'td_00000000000000000000000001',
+               deletion_started_at = $3, deletion_due_at = $3, deletion_prior = 'active',
+               deletion_no_meta = false,
+               deletion_unconfirmed = CASE WHEN $2 = 'unconfirmed' THEN 'freeze_missing' END
+             WHERE id = $1`,
+            [tenant.id, state, NOW],
+          ),
+        );
+      try {
+        for (const state of ["deleting", "purging"]) {
+          await mark(state);
+          expect(await auth(`Bearer ${c.token}`), state).toEqual({
+            code: "unauthenticated",
+            reason: "account_disabled",
+          });
+        }
+        await mark("unconfirmed");
+        expect(await auth(`Bearer ${c.token}`)).toMatchObject({ tenant: tenant.id });
+      } finally {
+        await control.write((tx) =>
+          tx.query(
+            `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+               deletion_due_at = NULL, deletion_prior = NULL, deletion_no_meta = NULL,
+               deletion_unconfirmed = NULL
+             WHERE id = $1`,
+            [tenant.id],
+          ),
+        );
+      }
+      expect(await auth(`Bearer ${c.token}`)).toMatchObject({ tenant: tenant.id });
+    },
+    T,
+  );
+
+  it(
     "refuses every credential of a disabled account's tenant, without opening it; enabled, they authenticate",
     async () => {
       const c = await connection();

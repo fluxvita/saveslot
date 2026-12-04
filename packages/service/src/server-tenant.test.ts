@@ -139,6 +139,44 @@ describe("createServerTenant", () => {
     T,
   );
 
+  it(
+    "refuses an owner whose tenant a whole tenant's deletion froze, its storage not opened",
+    async () => {
+      const u = owner();
+      const e = await createServerTenant({
+        control: cp,
+        backend,
+        owner: u,
+        cell: CELL,
+        cells: CELLS,
+        now: NOW,
+      });
+      await control.write((tx) =>
+        tx.query(
+          `UPDATE tenants SET state = 'deleting', deletion = 'td_00000000000000000000000002',
+             deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active',
+             deletion_no_meta = false
+           WHERE id = $1`,
+          [e.id, NOW],
+        ),
+      );
+      const refusing: StorageBackend = {
+        open: () => Promise.reject(new Error("the storage must not be opened")),
+      };
+      await expect(
+        createServerTenant({
+          control: cp,
+          backend: refusing,
+          owner: u,
+          cell: CELL,
+          cells: CELLS,
+          now: NOW,
+        }),
+      ).rejects.toMatchObject({ code: "tenant_frozen" });
+    },
+    T,
+  );
+
   describe("finishes a creation stopped", () => {
     it(
       "after the registration, before the database was made",

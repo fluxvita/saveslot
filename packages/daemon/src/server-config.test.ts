@@ -44,6 +44,7 @@ describe("the server mode's configuration", () => {
       cellName: "main",
       publicUrl: "https://saveslot.example.com",
       handleKeyFile: "/run/secrets/saveslot-handle-key",
+      deletionGraceSeconds: 604800,
       listen: { host: "127.0.0.1", port: 8080 },
       trustedProxies: [],
       allowedOrigins: [],
@@ -110,6 +111,8 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_TENANT_CONNECTIONS", "10001", "not an integer of 1 to 10000"],
     ["SAVESLOT_TENANT_IDLE", "0", "not an integer of 1 to 86400"],
     ["SAVESLOT_TENANT_IDLE", "5m", "not an integer of 1 to 86400"],
+    ["SAVESLOT_TENANT_DELETION_GRACE", "1814401", "not an integer of 0 to 1814400"],
+    ["SAVESLOT_TENANT_DELETION_GRACE", "7d", "not an integer of 0 to 1814400"],
     ["SAVESLOT_SETUP_URL", "saveslot.example.com/setup", "not a URL"],
     [
       "SAVESLOT_SETUP_URL",
@@ -222,6 +225,16 @@ describe("the server mode's configuration", () => {
       readServerConfig({ ...GOOD, SAVESLOT_TENANT_CONNECTIONS: "200", SAVESLOT_TENANT_IDLE: "60" })
         .tenants,
     ).toEqual({ maxOpen: 200, idleSeconds: 60 });
+  });
+
+  it("a whole tenant's deletion waits SAVESLOT_TENANT_DELETION_GRACE seconds, 7 days unset", () => {
+    expect(readServerConfig(GOOD).deletionGraceSeconds).toBe(604800);
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_TENANT_DELETION_GRACE: "0" }).deletionGraceSeconds,
+    ).toBe(0);
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_TENANT_DELETION_GRACE: "1814400" }).deletionGraceSeconds,
+    ).toBe(1814400);
   });
 
   it("trusted proxies: single addresses and CIDR ranges, each in one written form", () => {

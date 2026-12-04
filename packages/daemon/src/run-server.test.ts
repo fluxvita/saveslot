@@ -47,6 +47,10 @@ import {
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
 import {
+  AS_CONTROL_FORMAT_1,
+  AS_CONTROL_FORMAT_3,
+} from "../../service/src/control-format.fixture.ts";
+import {
   goodLogoutClaims,
   LOGOUT_HEADER,
   signAssertion,
@@ -609,11 +613,7 @@ describe("runServer: servers one after another on one control database", () => {
     "a control database of format 1 is upgraded at start, each step logged",
     async () => {
       const c = await controlDb();
-      await c.store.write((tx) =>
-        tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
-        ),
-      );
+      await c.store.write((tx) => tx.exec(AS_CONTROL_FORMAT_1));
       const cfg = config();
       await CursorKeys.createFile(cfg.handleKeyFile);
       const warned: [string, Readonly<Record<string, string>>][] = [];
@@ -3266,14 +3266,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         const cfg = config();
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it.
-        await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
-        await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
-        await c.store.write((tx) =>
-          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
-        );
-        await c.store.write((tx) =>
-          tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
-        );
+        await c.store.write((tx) => tx.exec(AS_CONTROL_FORMAT_1));
         const readFormat = async () =>
           (
             await c.store.read((tx) =>
@@ -3421,14 +3414,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         const cfg = config();
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
-        await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
-        await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
-        await c.store.write((tx) =>
-          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
-        );
-        await c.store.write((tx) =>
-          tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
-        );
+        await c.store.write((tx) => tx.exec(AS_CONTROL_FORMAT_1));
         expect(await readMeta(c, "config_fingerprint")).toBeUndefined();
         const holder = await secondConnection(c.dir);
         const other = await secondConnection(c.dir);
@@ -4459,10 +4445,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
       await initOAuthTables(db);
       await initLocalAccounts(db);
       // Back to format 3, which has no generation yet: the start upgrades it to 4.
-      await db.write(async (tx) => {
-        await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
-        await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
-      });
+      await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_3));
       // No handle key file: the start fails after the upgrade.
       const cfg = config();
       await expect(

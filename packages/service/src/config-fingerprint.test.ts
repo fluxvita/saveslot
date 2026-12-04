@@ -48,6 +48,7 @@ describe("the fingerprint of a process's settings", () => {
         "identity",
       ],
       [{ ...BASE, handleKeyIds: ["k1111111111111111"] }, "handle_keys"],
+      [{ ...BASE, deletionGraceS: 0 }, "deletion_grace"],
       [{ ...BASE, cell: { by: "system_identifier", value: "7712000000000000002" } }, "cell"],
     ];
     for (const [input, item] of changed) {

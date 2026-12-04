@@ -1,0 +1,556 @@
+// A whole tenant's deletion from the server (docs/zh-CN/spec/02-architecture.md §9
+// «删除整个租户（服务器模式）», §7 «后台任务»; 06-cli §4.1 `server tenant delete`): started, withdrawn,
+// carried out in steps ① to ④, and what the scan logs.
+// The control plane and the local accounts are the real ones on a test storage; a database of a
+// cell is a storage of the test backend. Dropping the tenant's databases and the instance's step
+// are recorded, not run: their PostgreSQL side is store-postgres's tenant-drop.test.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  META_KEYS,
+  type StorageBackend,
+  type TenantRef,
+  type TenantStore,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { isFrozen, type TenantEntry, type TenantId } from "./control-plane.ts";
+import type { ImportHold, ImportHolders } from "./import-holders.ts";
+import { addLocalUser, initLocalAccounts, type LocalAccounts } from "./local-accounts.ts";
+import { useScryptForTests } from "./local-passwords.ts";
+import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
+import {
+  DELETION_ID,
+  type DeletionStepFailed,
+  errorKind,
+  type ScanEvent,
+  type TenantDeletionDeps,
+  TenantDeletionError,
+  TenantDeletions,
+} from "./tenant-deletion.ts";
+
+const T = 120_000;
+const NOW = "2026-12-04T10:00:00.000Z";
+const CELL = "cell_a";
+const root = mkdtempSync(join(tmpdir(), "saveslot-tenant-deletion-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }), T);
+
+/** Databases the test has made unreachable, or not there (3D000), by name. */
+const unreachable = new Set<string>();
+const missing = new Set<string>();
+const backend: StorageBackend = {
+  open: async (ref: TenantRef, opts) => {
+    if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
+    if (unreachable.has(ref.database)) {
+      throw Object.assign(new Error("gone"), { code: "connection_failed" });
+    }
+    if (missing.has(ref.database)) {
+      throw Object.assign(new Error("no database"), { code: "store_not_found", sqlState: "3D000" });
+    }
+    return testBackend().open({ kind: "pglite", dir: join(root, ref.cell, ref.database) }, opts);
+  },
+};
+
+/** Holder locks within the one process of these tests: a tenant held is refused to another. */
+const heldNow = new Set<string>();
+const holders: ImportHolders = {
+  held: async (t) => heldNow.has(t),
+  take: async (t) => {
+    if (heldNow.has(t)) return undefined;
+    heldNow.add(t);
+    const hold: Partial<ImportHold> = {
+      release: async () => {
+        heldNow.delete(t);
+      },
+      clear: async () => {},
+    };
+    return hold as ImportHold;
+  },
+};
+
+let control: TenantStore;
+let cp: ServerControlPlane;
+let accounts: LocalAccounts;
+beforeAll(async () => {
+  useScryptForTests({ N: 2 ** 10, r: 8, p: 1 });
+  control = await testBackend().open(
+    { kind: "pglite", dir: join(root, "control") },
+    { create: true },
+  );
+  cp = await initControlPlane(control);
+  accounts = await initLocalAccounts(control);
+}, T);
+afterAll(async () => {
+  await control?.close();
+}, T);
+
+/** What the deletion did to the cell, and what a case makes its steps meet. */
+interface Cell {
+  dropped: string[];
+  residues: number;
+  dropFails?: unknown;
+  residue?: { done: true } | { missing: readonly string[] };
+}
+
+function deletions(cell: Cell = { dropped: [], residues: 0 }): TenantDeletions {
+  const deps: TenantDeletionDeps = {
+    db: control,
+    holders,
+    backend,
+    identity: { kind: "local" },
+    sameServer: async (c) => c === CELL,
+    dropDatabases: async (e) => {
+      if (cell.dropFails !== undefined) throw cell.dropFails;
+      if (e.ref.kind === "postgres") cell.dropped.push(e.ref.database);
+    },
+    instanceResidue: async () => {
+      cell.residues++;
+      return cell.residue ?? { done: true };
+    },
+    discardStaging: async () => {},
+    outOfReach: (e) => (e as { code?: unknown })?.code === "connection_failed",
+    freezeLockWaitMs: 2_000,
+  };
+  return new TenantDeletions(deps);
+}
+
+let names = 0;
+/** A local account with its tenant, made as `server user add` makes them. */
+async function account(): Promise<{ name: string; tenant: TenantId; entry: TenantEntry }> {
+  const name = `user${++names}`;
+  const r = await addLocalUser(accounts, {
+    control: cp,
+    backend,
+    name,
+    password: "a long enough password",
+    cell: CELL,
+    cells: new Set([CELL]),
+    now: NOW,
+    holders,
+  });
+  const entry = await cp.tenant(r.tenant);
+  if (entry === undefined) throw new Error("no tenant");
+  return { name, tenant: r.tenant, entry };
+}
+
+const dbOf = (e: TenantEntry) => (e.ref.kind === "postgres" ? e.ref.database : "");
+
+/** The freeze the tenant's `meta` records; undefined when none. */
+async function freezeOf(e: TenantEntry): Promise<string | undefined> {
+  const s = await backend.open(e.ref, {});
+  try {
+    const r = await s.read((tx) =>
+      tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
+        META_KEYS.deletionFreeze,
+      ]),
+    );
+    return r.rows[0]?.value;
+  } finally {
+    await s.close();
+  }
+}
+
+async function setFreeze(e: TenantEntry, value: string | undefined): Promise<void> {
+  const s = await backend.open(e.ref, {});
+  try {
+    await s.write(async (tx) => {
+      await tx.query("DELETE FROM meta WHERE key = $1", [META_KEYS.deletionFreeze]);
+      if (value !== undefined) {
+        await tx.query("INSERT INTO meta (key, value) VALUES ($1, $2)", [
+          META_KEYS.deletionFreeze,
+          value,
+        ]);
+      }
+    });
+  } finally {
+    await s.close();
+  }
+}
+
+const rowOf = async (t: TenantId) =>
+  (
+    await control.read((tx) =>
+      tx.query<{ state: string; deletion: string | null; deletion_unconfirmed: string | null }>(
+        "SELECT state, deletion, deletion_unconfirmed FROM tenants WHERE id = $1",
+        [t],
+      ),
+    )
+  ).rows[0];
+
+const accountThere = async (name: string) =>
+  (await control.read((tx) => tx.query("SELECT 1 FROM accounts WHERE name = $1", [name]))).rows
+    .length > 0;
+
+describe("starting and withdrawing", () => {
+  it(
+    "previews without changing anything, then freezes the tenant in both places",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      const p = await d.preview({ user: a.name }, { graceS: 3600 });
+      expect(p).toMatchObject({ kind: "tenant", tenant: a.tenant, database: "present", slots: 0 });
+      expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
+
+      const s = await d.start({ user: a.name }, { graceS: 3600 });
+      expect(s).toMatchObject({ kind: "started", tenant: a.tenant });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      expect(s.deletion).toMatch(DELETION_ID);
+      expect(await rowOf(a.tenant)).toMatchObject({ state: "deleting", deletion: s.deletion });
+      expect(await freezeOf(a.entry)).toBe(s.deletion);
+      const entry = await cp.tenant(a.tenant);
+      expect(entry !== undefined && isFrozen(entry)).toBe(true);
+      // Effective state as before; the deletion beside it.
+      expect(entry).toMatchObject({
+        state: "active",
+        deletion: { id: s.deletion, state: "deleting" },
+      });
+
+      // Asked again: the one in progress, as it is.
+      expect(await d.start({ tenant: a.tenant }, { graceS: 60 })).toMatchObject({
+        kind: "in_progress",
+        deletion: s.deletion,
+        dueAt: s.dueAt,
+      });
+      expect(await d.status(s.deletion)).toMatchObject({ state: "deleting", overdue: false });
+    },
+    T,
+  );
+
+  it(
+    "withdraws in the grace period: the freeze cleared, the row put back",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      const s = await d.start({ tenant: a.tenant }, { graceS: 3600 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      expect(await d.withdraw(s.deletion)).toEqual({
+        kind: "withdrawn",
+        tenant: a.tenant,
+        deletion: s.deletion,
+      });
+      expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
+      expect(await freezeOf(a.entry)).toBeUndefined();
+      expect(await d.status(s.deletion)).toMatchObject({ state: "withdrawn" });
+      await expect(d.withdraw(s.deletion)).rejects.toMatchObject({
+        code: "refused",
+        why: "withdrawn",
+      });
+      await expect(d.withdraw("td_00000000000000000000000000")).rejects.toMatchObject({
+        code: "not_found",
+      });
+    },
+    T,
+  );
+
+  it(
+    "records a withdrawal whose storage is out of reach, and a scan finishes it",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      const s = await d.start({ tenant: a.tenant }, { graceS: 3600 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      unreachable.add(dbOf(a.entry));
+      try {
+        expect(await d.withdraw(s.deletion)).toMatchObject({ kind: "withdrawal_pending" });
+        expect(await rowOf(a.tenant)).toMatchObject({
+          state: "unconfirmed",
+          deletion_unconfirmed: "withdrawal_pending",
+        });
+        // Still frozen as far as the outside goes? No: unconfirmed is not frozen.
+        const e = await cp.tenant(a.tenant);
+        expect(e !== undefined && isFrozen(e)).toBe(false);
+        // A scan while it is out of reach: expected, nothing logged.
+        const failed: DeletionStepFailed[] = [];
+        await d.scan(
+          () => {},
+          (_, f) => failed.push(f),
+        );
+        expect(failed).toEqual([]);
+      } finally {
+        unreachable.delete(dbOf(a.entry));
+      }
+      await d.scan(
+        () => {},
+        () => {},
+      );
+      expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
+      expect(await freezeOf(a.entry)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "refuses an unreachable tenant's start, and a missing database's but with the operator's word",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      unreachable.add(dbOf(a.entry));
+      try {
+        await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+          code: "unavailable",
+          why: "unreachable",
+        });
+      } finally {
+        unreachable.delete(dbOf(a.entry));
+      }
+      missing.add(dbOf(a.entry));
+      try {
+        await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+          code: "refused",
+          why: "database_missing",
+        });
+        expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
+        const s = await d.start({ tenant: a.tenant }, { graceS: 60, databaseMissing: true });
+        expect(s).toMatchObject({ kind: "started" });
+      } finally {
+        missing.delete(dbOf(a.entry));
+      }
+      const b = await account();
+      await expect(
+        d.start({ tenant: b.tenant }, { graceS: 60, databaseMissing: true }),
+      ).rejects.toMatchObject({ code: "refused", why: "database_present" });
+    },
+    T,
+  );
+
+  it(
+    "refuses a tenant a creation or an import holds, and an unknown one",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      await control.write((tx) =>
+        tx.query("UPDATE tenants SET import_holder = 'im_x' WHERE id = $1", [a.tenant]),
+      );
+      heldNow.add(a.tenant);
+      try {
+        await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+          code: "unavailable",
+          why: "busy",
+        });
+      } finally {
+        heldNow.delete(a.tenant);
+        await control.write((tx) =>
+          tx.query("UPDATE tenants SET import_holder = NULL WHERE id = $1", [a.tenant]),
+        );
+      }
+      await expect(
+        d.start({ tenant: "tn_00000000000000000000000000" as TenantId }, { graceS: 60 }),
+      ).rejects.toBeInstanceOf(TenantDeletionError);
+      await expect(d.start({ user: "nobody" }, { graceS: 60 })).rejects.toMatchObject({
+        code: "not_found",
+      });
+      await expect(d.start({ tenant: a.tenant }, { graceS: 1814401 })).rejects.toBeInstanceOf(
+        RangeError,
+      );
+    },
+    T,
+  );
+});
+
+describe("carrying it out", () => {
+  it(
+    "leaves one not due; carries a due one through ① to ④, the account gone with it",
+    async () => {
+      const a = await account();
+      const cell: Cell = { dropped: [], residues: 0 };
+      const d = deletions(cell);
+      const later = await d.start({ tenant: a.tenant }, { graceS: 3600 });
+      if (later.kind === "no_tenant") throw new Error("a tenant");
+      expect(await d.carryOut(a.tenant)).toBe("not_due");
+      await d.withdraw(later.deletion);
+
+      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      const r = await d.carryOut(a.tenant);
+      expect(r).toEqual({ residue: "done", cell: CELL, deletion: s.deletion });
+      expect(cell.dropped).toEqual([dbOf(a.entry)]);
+      expect(cell.residues).toBe(1);
+      expect(await rowOf(a.tenant)).toBeUndefined();
+      expect(await accountThere(a.name)).toBe(false);
+      expect(await d.status(s.deletion)).toMatchObject({ state: "completed", residue: "done" });
+      expect(await d.status(a.tenant)).toMatchObject({ state: "completed" });
+      await expect(d.withdraw(s.deletion)).rejects.toMatchObject({ why: "completed" });
+      await expect(d.start({ tenant: a.tenant }, { graceS: 0 })).rejects.toMatchObject({
+        code: "refused",
+        why: "deleted",
+      });
+    },
+    T,
+  );
+
+  it(
+    "records what the instance's step lacked",
+    async () => {
+      const a = await account();
+      const d = deletions({ dropped: [], residues: 0, residue: { missing: ["wal_recycle"] } });
+      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      expect(await d.carryOut(a.tenant)).toMatchObject({ residue: ["wal_recycle"] });
+      expect(await d.status(s.deletion)).toMatchObject({ residue: ["wal_recycle"] });
+    },
+    T,
+  );
+
+  it(
+    "does not carry out a deletion whose freeze the tenant database lost: unconfirmed",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      // The control database put back over a withdrawal: the tenant's meta no longer says so.
+      await setFreeze(a.entry, undefined);
+      expect(await d.carryOut(a.tenant)).toBe("unconfirmed");
+      expect(await rowOf(a.tenant)).toMatchObject({
+        state: "unconfirmed",
+        deletion_unconfirmed: "freeze_missing",
+      });
+      const e = await cp.tenant(a.tenant);
+      expect(e !== undefined && isFrozen(e)).toBe(false);
+      expect(await accountThere(a.name)).toBe(true);
+      // Told from the second scan that still finds it, not the first.
+      const told: ScanEvent[] = [];
+      await d.scan(
+        (x) => told.push(x),
+        () => {},
+      );
+      expect(told.filter((x) => x.kind === "unconfirmed")).toEqual([]);
+      await d.scan(
+        (x) => told.push(x),
+        () => {},
+      );
+      expect(told).toContainEqual({
+        kind: "unconfirmed",
+        tenant: a.tenant,
+        deletion: s.deletion,
+        why: "freeze_missing",
+      });
+      // Started again: replaces it.
+      const again = await d.start({ tenant: a.tenant }, { graceS: 3600 });
+      expect(again).toMatchObject({ kind: "started", replaced: s.deletion });
+    },
+    T,
+  );
+
+  it(
+    "marks a deletion whose database went missing unconfirmed, not carried out",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      missing.add(dbOf(a.entry));
+      try {
+        expect(await d.carryOut(a.tenant)).toBe("unconfirmed");
+        expect(await rowOf(a.tenant)).toMatchObject({ deletion_unconfirmed: "database_missing" });
+      } finally {
+        missing.delete(dbOf(a.entry));
+      }
+    },
+    T,
+  );
+
+  it(
+    "waits, unlogged, on what is expected; logs any other error with its step and goes on",
+    async () => {
+      const a = await account();
+      const b = await account();
+      const cell: Cell = { dropped: [], residues: 0 };
+      const d = deletions(cell);
+      const sa = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      const sb = await d.start({ tenant: b.tenant }, { graceS: 0 });
+      if (sa.kind === "no_tenant" || sb.kind === "no_tenant") throw new Error("tenants");
+
+      // ③'s database still connected to (55006): expected, the next round does it.
+      cell.dropFails = Object.assign(new Error("in use"), { sqlState: "55006" });
+      const failed: DeletionStepFailed[] = [];
+      await d.scan(
+        () => {},
+        (_, f) => failed.push(f),
+      );
+      expect(failed).toEqual([]);
+      expect(await rowOf(a.tenant)).toMatchObject({ state: "purging" });
+
+      // Anything else: logged with the step and the deletion, each tenant tried, none stopping the rest.
+      cell.dropFails = Object.assign(new Error("disk full: /var/lib/…"), {
+        code: "query_failed",
+        sqlState: "53100",
+      });
+      await d.scan(
+        () => {},
+        (_, f) => failed.push(f),
+      );
+      expect(failed.map((f) => [f.deletion, f.step, errorKind(f.cause)])).toEqual(
+        expect.arrayContaining([
+          [sa.deletion, "drop", "query_failed"],
+          [sb.deletion, "drop", "query_failed"],
+        ]),
+      );
+
+      // Then it goes through; the scan reports each as deleted.
+      cell.dropFails = undefined;
+      const told: ScanEvent[] = [];
+      await d.scan(
+        (x) => told.push(x),
+        () => {},
+      );
+      expect(
+        told
+          .filter((x) => x.kind === "deleted")
+          .map((x) => x.tenant)
+          .sort(),
+      ).toEqual([a.tenant, b.tenant].sort());
+    },
+    T,
+  );
+
+  it(
+    "leaves a tenant another process is carrying out (its holder lock)",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      await d.start({ tenant: a.tenant }, { graceS: 0 });
+      heldNow.add(a.tenant);
+      try {
+        expect(await d.carryOut(a.tenant)).toBe("busy");
+      } finally {
+        heldNow.delete(a.tenant);
+      }
+      expect(await rowOf(a.tenant)).toMatchObject({ state: "deleting" });
+    },
+    T,
+  );
+
+  it(
+    "refuses a withdrawal past ①",
+    async () => {
+      const a = await account();
+      const d = deletions({
+        dropped: [],
+        residues: 0,
+        dropFails: Object.assign(new Error("in use"), { sqlState: "55006" }),
+      });
+      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      expect(await d.carryOut(a.tenant)).toBe("retry");
+      await expect(d.withdraw(s.deletion)).rejects.toMatchObject({
+        code: "refused",
+        why: "purging",
+      });
+    },
+    T,
+  );
+});
+
+describe("errorKind", () => {
+  it("gives a code or a class name, never the message", () => {
+    expect(errorKind(Object.assign(new Error("secret text"), { code: "ECONNRESET" }))).toBe(
+      "ECONNRESET",
+    );
+    expect(errorKind(new TypeError("secret text"))).toBe("TypeError");
+    expect(errorKind(Object.assign(new Error("x"), { code: "a code with spaces" }))).toBe("Error");
+    expect(errorKind(undefined)).toBe("unknown");
+  });
+});
