@@ -1,0 +1,718 @@
+// Cancelling a privacy deletion in its grace period: `resolve` `{decision: "cancel"}` on a
+// `deletion` item, the kernel's part (04-contract §6 «deletion · cancel», `resolve`;
+// 04-contract-types `ResolveReceipt.cancelled`; 03-deletion «撤回与宽限期», «删除登记»; 09 §5.9
+// `deletion.cancelled`), on logs the write path and the `delete` operation make. Fixed cases: the
+// row back as before the deletion, its sources present again, the registry entry cancelled; the
+// items the deletion superseded, opened or refreshed put back as they were; the order of the
+// checks (not found, replayed, expired) and what the decision takes; the shapes this version
+// refuses. Each case that cancels ends with the log replayed into an empty storage. Fictional
+// names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  type DeletionBinding,
+  pending,
+  previewDeletion,
+  query,
+  type ReadTx,
+  readTail,
+  reconcileLog,
+  resolve as resolve$,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"3".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+
+const LUNCH = {
+  name: "lunches",
+  kind: "base",
+  description: "one row per lunch",
+  time: { type: "none" },
+  fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+};
+const BUDGET = {
+  name: "budget",
+  kind: "base",
+  description: "the monthly budget over time",
+  time: { type: "state", granularity: "date" },
+  fields: [{ name: "amount", type: "text", required: true, description: "how much" }],
+};
+const KEYED = {
+  name: "imported",
+  kind: "base",
+  description: "rows from another system",
+  time: { type: "none" },
+  fields: [
+    { name: "origin", type: "text", description: "the source system" },
+    { name: "external_id", type: "text", description: "its ID there" },
+    { name: "amount", type: "text", description: "what it cost" },
+  ],
+  external_key: ["origin", "external_id"],
+};
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+const now = () => `2026-11-10T08:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
+const ctx = (o: { now?: string; visibility?: unknown } = {}) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: (o.visibility ?? { kind: "all" }) as never,
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: o.now ?? now(),
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const w = (ops: unknown[], evidence?: string): Promise<Any> =>
+  write(s.store, ctx(), {
+    sv: 1,
+    ...(evidence !== undefined ? { evidence: [{ kind: "user_message", text: evidence }] } : {}),
+    ops,
+  });
+const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+/** The external ID of the `source.recorded` whose text is `text`. */
+const sourceId = (text: string) =>
+  s.store.read(async (tx: ReadTx) => {
+    const r = await tx.query<{ source_id: string }>(
+      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%${text}%`],
+    );
+    return r.rows[0]?.source_id as string;
+  });
+const sourceState = (id: string) =>
+  s.store.read(async (tx: ReadTx) => {
+    const r = await tx.query<{ deletion_state: string }>(
+      "SELECT deletion_state FROM sources WHERE source_id = $1",
+      [id],
+    );
+    return r.rows[0]?.deletion_state;
+  });
+const openItems = () =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query<{ id: string }>(
+        "SELECT id FROM pending_items WHERE state = 'open' ORDER BY id",
+      )
+    ).rows.map((x) => x.id),
+  );
+const itemState = (id: string) =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ state: string; v: unknown }>(
+      "SELECT state, version_op AS v FROM pending_items WHERE id = $1",
+      [id],
+    );
+    return { state: r.rows[0]?.state, version: Number(r.rows[0]?.v) };
+  });
+/** The events of operation `op` (from its head event): type and target block. */
+const opEvents = (op: number) =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ seq: unknown; type: string }>(
+      "SELECT seq, type FROM events WHERE seq = $1 OR op = $1 ORDER BY seq",
+      [op],
+    );
+    const out: { type: string; target: unknown; restored?: unknown }[] = [];
+    for (const e of r.rows) {
+      const b = await tx.query<{ path: string; body: string }>(
+        "SELECT path, body FROM content WHERE seq = $1 AND path IN ('target', 'restored_items') AND body IS NOT NULL",
+        [Number(e.seq)],
+      );
+      const by = Object.fromEntries(b.rows.map((x) => [x.path, JSON.parse(x.body)]));
+      out.push({
+        type: e.type,
+        target: by["target"],
+        ...(by["restored_items"] !== undefined ? { restored: by["restored_items"] } : {}),
+      });
+    }
+    return out;
+  });
+/** Every candidate entry of an item, by path. */
+const candidateEntries = (item: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query<{ path: string }>(
+        "SELECT content_path AS path FROM pending_entries WHERE item_id = $1 AND content_path LIKE 'candidates/%' ORDER BY 1",
+        [item],
+      )
+    ).rows.map((x) => x.path),
+  );
+const replaysTheSame = async () => {
+  await scratch.reset();
+  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+  expect(r.mismatches).toEqual([]);
+};
+const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
+  try {
+    await f();
+  } catch (e) {
+    return e;
+  }
+  return undefined;
+};
+const confirm = (binding: DeletionBinding, handle = "dc_test") =>
+  confirmDeletion(s.store, anchor, ctx(), { binding, handle });
+/** Previews and confirms the deletion of the sources whose texts are given. */
+const deleteWords = async (...texts: string[]) => {
+  const sources = await Promise.all(texts.map(sourceId));
+  const { binding } = await previewDeletion(s.store, { sources });
+  return confirm(binding, `dc_${texts.join("_").replace(/\W/g, "")}`);
+};
+const cancel = (id: string, extra: Record<string, unknown> = {}, o: { now?: string } = {}) =>
+  resolve$(s.store, ctx(o), { id, decision: "cancel", ...extra }, { anchor }) as Promise<Any>;
+const registryState = async (id: string) =>
+  (await anchor.read(TENANT as never)).deletions.find((x) => x.deletion === id)?.state;
+/** The cancellation's own event (its operation), from the receipt's item version. */
+const headOf = (out: Any) => Number(String(out.item_ver).split(".")[1]);
+/** The slot's ID and a table's, in the current version. */
+const idsOf = (name: string) =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ slot_id: string; body: string }>(
+      `SELECT v.slot_id, c.body FROM schema_versions v
+       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       WHERE v.state = 'current'`,
+    );
+    const x = r.rows[0] as { slot_id: string; body: string };
+    const t = (JSON.parse(x.body) as { tables: { id: string; name: string }[] }).tables.find(
+      (y) => y.name === name,
+    );
+    return { slot: x.slot_id, table: t?.id as string };
+  });
+const amounts = async (table = "lunches") =>
+  (await query(s.store, ctx(), { table })).rows.map((x: Any) => x.values.amount);
+
+/** The lunch of 09 §4.4: 45, then corrected to 35. */
+async function lunch() {
+  const r1 = await w(
+    [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+    "lunch was 45",
+  );
+  const row = r1.ops[0].target.row as string;
+  const r2 = await w(
+    [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+    "no, lunch was 35",
+  );
+  return { row, first: r1, second: r2 };
+}
+
+/** #1 5000 from 10-01; #2 (seen #1) 4000 on [11-10, 11-20); #3 (seen #1) 3000 from 09-01 to 12-01. */
+async function budget() {
+  const r1 = await w(
+    [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+    "budget is 5000 from october",
+  );
+  const entity = r1.ops[0].target.entity as string;
+  const ver = r1.ops[0].ver;
+  const upd = (from: string, to: string, amount: string, words: string) =>
+    w(
+      [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver,
+          valid_from: from,
+          valid_to: to,
+          set: { amount },
+        },
+      ],
+      words,
+    );
+  await upd("2026-11-10", "2026-11-20", "4000", "4000 for ten days");
+  await upd("2026-09-01", "2026-12-01", "3000", "3000 from september");
+  return { entity };
+}
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-delete-cancel-");
+  scratch = await openReusable("saveslot-delete-cancel-scratch-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-delete-cancel-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [LUNCH, BUDGET, KEYED],
+    },
+  });
+}, T);
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("a deletion cancelled", () => {
+  it(
+    "the row back as before, its sources present again, the registry entry cancelled; sent again: replayed",
+    async () => {
+      const { row } = await lunch();
+      const words = await sourceId("no, lunch was 35");
+      const receipt = await deleteWords("no, lunch was 35");
+      expect(await amounts()).toEqual(["45"]);
+      expect(await registryState(receipt.deletion.id)).toBe("pending");
+      const out = await cancel(receipt.deletion.id);
+      const seq = await tail();
+      expect(out).toMatchObject({
+        id: receipt.deletion.id,
+        type: "deletion",
+        decision: "cancel",
+        status: "resolved",
+        item_ver: `iv_${receipt.deletion.id.slice(3)}.${seq}.0`,
+      });
+      expect(out.replayed).toBeUndefined();
+      expect(out.cancelled).toEqual({
+        rows: [{ target: { table: "lunches", row }, ver: `v${seq}.0` }],
+        reverted: [],
+        restored: [],
+        kept_superseded: [],
+        kept_effective: [],
+        rejudged: [],
+        derived: [],
+      });
+      expect(await amounts()).toEqual(["35"]);
+      expect(await sourceState(words)).toBe("present");
+      expect(await registryState(receipt.deletion.id)).toBe("cancelled");
+      const events = await opEvents(seq);
+      expect(events.map((e) => [e.type, e.target])).toEqual([
+        ["deletion.cancelled", { deletion: receipt.deletion.id, origin: "request" }],
+      ]);
+      await replaysTheSame();
+      // The same decision again: the receipt rebuilt from the event, nothing appended.
+      const again = await cancel(receipt.deletion.id);
+      expect(await tail()).toBe(seq);
+      expect(again).toMatchObject({ replayed: true, item_ver: out.item_ver });
+      expect(again.cancelled.rows).toEqual(out.cancelled.rows);
+      expect(again.cancelled.restored).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "the version a row gets is the cancellation's; a write on it after, with that version, applies",
+    async () => {
+      const { row } = await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const out = await cancel(receipt.deletion.id);
+      const ver = out.cancelled.rows[0].ver as string;
+      const r = await w(
+        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "33" } }],
+        "actually 33",
+      );
+      expect(r.ops[0].fields.amount.result).toBe("applied");
+      expect(await amounts()).toEqual(["33"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a row the deletion took away whole: back, with its version",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch of 12",
+      );
+      const row = r1.ops[0].target.row as string;
+      const receipt = await deleteWords("a lunch of 12");
+      expect(await amounts()).toEqual([]);
+      const out = await cancel(receipt.deletion.id);
+      expect(out.cancelled.rows).toEqual([
+        { target: { table: "lunches", row }, ver: `v${await tail()}.0` },
+      ]);
+      expect(await amounts()).toEqual(["12"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("the items a deletion changed, as they were", () => {
+  it(
+    "a conflict the deletion superseded put back (restored_items); the write it put in effect reverted",
+    async () => {
+      // #1 45; #2 35; #3 30 having seen #1: a candidate against #2. Deleting #2's words puts #3
+      // in effect and supersedes the item; cancelling puts both back.
+      const { row, first } = await lunch();
+      await w(
+        [
+          {
+            intent: "correct",
+            table: "lunches",
+            row,
+            ver: first.ops[0].ver,
+            set: { amount: "30" },
+          },
+        ],
+        "it was 30",
+      );
+      const item = (await openItems())[0] as string;
+      const receipt = await deleteWords("no, lunch was 35");
+      expect(await openItems()).toEqual([]);
+      const out = await cancel(receipt.deletion.id);
+      const seq = headOf(out);
+      expect(out.cancelled.restored).toEqual([item]);
+      // The write the deletion put in effect (its `write.base`, as the receipt listed it).
+      expect(out.cancelled.reverted).toEqual([
+        { seq: receipt.now_effective[0]?.seq, target: { table: "lunches", row } },
+      ]);
+      expect(await openItems()).toEqual([item]);
+      expect(await itemState(item)).toEqual({ state: "open", version: seq });
+      expect(await amounts()).toEqual(["35"]);
+      const events = await opEvents(seq);
+      expect(events.map((e) => [e.type, e.restored])).toEqual([["deletion.cancelled", [item]]]);
+      await replaysTheSame();
+      const restated = await s.store.read(async (tx) =>
+        Number(
+          (
+            await tx.query<{ n: unknown }>(
+              "SELECT count(*) AS n FROM content WHERE seq = $1 AND path LIKE 'restated/%'",
+              [seq],
+            )
+          ).rows[0]?.n,
+        ),
+      );
+      expect(restated).toBeGreaterThan(0);
+      // Sent again: rebuilt from the event, which restates; what the log does not keep apart (the
+      // writes turned back, the derived values) is listed as omitted.
+      const again = await cancel(receipt.deletion.id);
+      expect(again).toMatchObject({ replayed: true, item_ver: out.item_ver });
+      expect(again.cancelled).toMatchObject({
+        rows: out.cancelled.rows,
+        restored: [item],
+        reverted: [],
+        derived: [],
+      });
+      expect(again.omitted).toEqual(["lists", "derived_values"]);
+      // The item takes a decision again, the row no longer affected by a pending deletion.
+      const decided = await resolve$(s.store, ctx(), {
+        id: item,
+        item_ver: `iv_${item.slice(3)}.${seq}.0`,
+        decision: "keep_effective",
+      });
+      expect(decided).toMatchObject({ status: "resolved" });
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "an awaiting item the deletion opened superseded (deletion_cancelled), the conflict it succeeded put back",
+    async () => {
+      const { entity } = await budget();
+      const before = await openItems();
+      expect(before).toHaveLength(1);
+      const receipt = await deleteWords("4000 for ten days");
+      const opened = receipt.now_awaiting[0]?.item.id as string;
+      expect(await openItems()).toEqual([opened]);
+      const out = await cancel(receipt.deletion.id);
+      const seq = headOf(out);
+      expect(out.cancelled.restored).toEqual(before);
+      expect(await openItems()).toEqual(before);
+      expect((await itemState(opened)).state).toBe("superseded");
+      const events = await opEvents(seq);
+      expect(events.map((e) => [e.type, e.target])).toEqual([
+        ["deletion.cancelled", { deletion: receipt.deletion.id, origin: "request" }],
+        ["item.superseded", { item: opened, reason: "deletion_cancelled", by_event: seq }],
+      ]);
+      expect(out.cancelled.rows.map((r: Any) => r.target)).toEqual([{ table: "budget", entity }]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a candidate the deletion dropped from an open item put back (entries_restored, restored_candidates)",
+    async () => {
+      // #1 45; #2 35; #3 30 and #4 25 each having seen #1. Deleting #3's words drops its
+      // candidate; cancelling puts it back at its index.
+      const { row, first } = await lunch();
+      const stale = (amount: string, words: string) =>
+        w(
+          [{ intent: "correct", table: "lunches", row, ver: first.ops[0].ver, set: { amount } }],
+          words,
+        );
+      await stale("30", "it was 30");
+      await stale("25", "it was 25");
+      const item = (await openItems())[0] as string;
+      const all = await candidateEntries(item);
+      expect(all).toHaveLength(2);
+      const receipt = await deleteWords("it was 30");
+      expect(await candidateEntries(item)).toEqual([all[1]]);
+      const out = await cancel(receipt.deletion.id);
+      const seq = headOf(out);
+      // The item stayed open; its candidate is put back: listed among the items restored.
+      expect(out.cancelled.restored).toEqual([item]);
+      expect((await cancel(receipt.deletion.id)).cancelled.restored).toEqual([item]);
+      const k = Number(all[0]?.split("/")[1]);
+      const events = await opEvents(seq);
+      expect(events.map((e) => [e.type, e.target])).toEqual([
+        ["deletion.cancelled", { deletion: receipt.deletion.id, origin: "request" }],
+        ["item.refreshed", { item, cause: "entries_restored", restored_candidates: [k] }],
+      ]);
+      expect(await candidateEntries(item)).toEqual(all);
+      const detail: Any = await pending(s.store, ctx(), { id: item });
+      expect(detail.candidates.map((c: Any) => c.index).sort()).toEqual(
+        all.map((p) => Number(p.split("/")[1])).sort(),
+      );
+      await replaysTheSame();
+      // A decision on the item reads the row's log, which now holds refreshes re-giving candidate
+      // blocks: judging such a row is not in this version (the write path does not read the
+      // deletion phase's events yet). Refused as such, nothing appended.
+      const at = await tail();
+      const e = await thrown(() =>
+        resolve$(s.store, ctx(), {
+          id: item,
+          item_ver: detail.item_ver,
+          decision: "take_candidate",
+          candidate: k,
+        }),
+      );
+      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "an item the deletion refreshed only for a listed entry: given again on the state after (entries_restored)",
+    async () => {
+      const { row, first } = await lunch();
+      await w(
+        [
+          {
+            intent: "correct",
+            table: "lunches",
+            row,
+            ver: first.ops[0].ver,
+            set: { amount: "30" },
+          },
+        ],
+        "it was 30",
+      );
+      const item = (await openItems())[0] as string;
+      const detailBefore: Any = await pending(s.store, ctx(), { id: item });
+      const receipt = await deleteWords("lunch was 45");
+      const out = await cancel(receipt.deletion.id);
+      const seq = headOf(out);
+      const events = await opEvents(seq);
+      expect(events.map((e) => [e.type, e.target])).toEqual([
+        ["deletion.cancelled", { deletion: receipt.deletion.id, origin: "request" }],
+        ["item.refreshed", { item, cause: "entries_restored" }],
+      ]);
+      expect(out.cancelled.restored).toEqual([]);
+      const detailAfter: Any = await pending(s.store, ctx(), { id: item });
+      const { item_ver: _a, ...a } = detailBefore;
+      const { item_ver: _b, ...b } = detailAfter;
+      expect(b).toEqual(a);
+      await replaysTheSame();
+      // No candidate given again: the row is judged as before, and the item takes a decision.
+      const decided = await resolve$(s.store, ctx(), {
+        id: item,
+        item_ver: detailAfter.item_ver,
+        decision: "keep_effective",
+      });
+      expect(decided).toMatchObject({ status: "resolved" });
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("the order of the checks, and what the decision takes", () => {
+  it(
+    "not there, or in a slot not seen whole: not_found; another decision: invalid_argument with cancel",
+    async () => {
+      await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const at = await tail();
+      const e1 = await thrown(() => cancel(`pi_${"9".repeat(16)}`));
+      expect([e1?.code, e1?.detail?.reason]).toEqual(["not_found", "item"]);
+      const { slot, table } = await idsOf("lunches");
+      const some = { kind: "scoped", slots: [{ slot, tables: [{ table }] }] };
+      const e2 = await thrown(() =>
+        resolve$(
+          s.store,
+          ctx({ visibility: some }),
+          { id: receipt.deletion.id, decision: "cancel" },
+          { anchor },
+        ),
+      );
+      expect([e2?.code, e2?.detail?.reason]).toEqual(["not_found", "item"]);
+      // What the request carries does not tell an invisible deletion from one not there.
+      const e2b = await thrown(() =>
+        resolve$(
+          s.store,
+          ctx({ visibility: some }),
+          { id: receipt.deletion.id, decision: "cancel", note: "x" },
+          { anchor },
+        ),
+      );
+      expect([e2b?.code, e2b?.detail?.reason]).toEqual(["not_found", "item"]);
+      const e3 = await thrown(() =>
+        resolve$(s.store, ctx(), { id: receipt.deletion.id, decision: "confirm" }, { anchor }),
+      );
+      expect([e3?.code, e3?.detail?.allowed_values]).toEqual(["invalid_argument", ["cancel"]]);
+      const e4 = await thrown(() => cancel(receipt.deletion.id, { note: "changed my mind" }));
+      expect([e4?.code, e4?.detail?.param]).toEqual(["invalid_argument", "note"]);
+      expect(await tail()).toBe(at);
+      expect(await registryState(receipt.deletion.id)).toBe("pending");
+    },
+    T,
+  );
+
+  it(
+    "a deletion item's detail is not given in this version: not_found (07-scope-v1 §7)",
+    async () => {
+      await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const e = await thrown(() => pending(s.store, ctx(), { id: receipt.deletion.id }));
+      expect(e?.code).toBe("not_found");
+    },
+    T,
+  );
+
+  it(
+    "item_ver not checked: any one, or none, is taken",
+    async () => {
+      await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const out = await cancel(receipt.deletion.id, {
+        item_ver: `iv_${receipt.deletion.id.slice(3)}.1.0`,
+      });
+      expect(out.status).toBe("resolved");
+    },
+    T,
+  );
+
+  it(
+    "past its due time: item_closed (expired), with when it was due; nothing appended",
+    async () => {
+      await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const at = await tail();
+      const e = await thrown(() =>
+        cancel(receipt.deletion.id, {}, { now: "2026-11-12T08:00:00.000Z" }),
+      );
+      expect([e?.code, e?.detail?.reason, e?.detail?.expires_at]).toEqual([
+        "item_closed",
+        "expired",
+        receipt.deletion.expires_at,
+      ]);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "without the anchor store: internal, nothing appended",
+    async () => {
+      await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const at = await tail();
+      const e = await thrown(() =>
+        resolve$(s.store, ctx(), { id: receipt.deletion.id, decision: "cancel" }),
+      );
+      expect(e?.code).toBe("internal");
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "cancel on another item type: invalid_argument, the decisions it takes",
+    async () => {
+      const { row, first } = await lunch();
+      await w(
+        [
+          {
+            intent: "correct",
+            table: "lunches",
+            row,
+            ver: first.ops[0].ver,
+            set: { amount: "30" },
+          },
+        ],
+        "it was 30",
+      );
+      const item = (await openItems())[0] as string;
+      const e = await thrown(() => resolve$(s.store, ctx(), { id: item, decision: "cancel" }));
+      expect([e?.code, e?.detail?.reason]).toEqual(["invalid_argument", "malformed"]);
+    },
+    T,
+  );
+});
+
+describe("two pending deletions on the same row", () => {
+  for (const which of ["first", "second"] as const) {
+    it(
+      `the ${which} cancelled: as if only the other was confirmed`,
+      async () => {
+        await lunch();
+        const a = await deleteWords("no, lunch was 35");
+        const b = await deleteWords("lunch was 45");
+        expect(await amounts()).toEqual([]);
+        await cancel((which === "first" ? a : b).deletion.id);
+        // Only the other's words deleted: the first's (35) or the second's (45) back.
+        expect(await amounts()).toEqual(which === "first" ? ["35"] : ["45"]);
+        await replaysTheSame();
+        // The other cancelled too: as before both.
+        await cancel((which === "first" ? b : a).deletion.id);
+        expect(await amounts()).toEqual(["35"]);
+        await replaysTheSame();
+      },
+      T,
+    );
+  }
+});
+
+describe("the shapes this version refuses", () => {
+  it(
+    "a write on an affected row after the deletion: ops_after_deletion, nothing appended",
+    async () => {
+      const { row } = await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const ver = receipt.rows[0]?.ver as string;
+      await w(
+        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "40" } }],
+        "it was 40",
+      );
+      const at = await tail();
+      const e = await thrown(() => cancel(receipt.deletion.id));
+      expect([e?.code, e?.detail?.reason, e?.detail?.kind]).toEqual([
+        "internal",
+        "not_implemented",
+        "ops_after_deletion",
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await registryState(receipt.deletion.id)).toBe("pending");
+    },
+    T,
+  );
+});

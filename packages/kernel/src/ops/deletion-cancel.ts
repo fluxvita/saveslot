@@ -1,0 +1,654 @@
+// Cancelling a privacy deletion in its grace period: `resolve` `{id: pi_…, decision: "cancel"}` on a
+// `deletion` item (docs/zh-CN/spec/04-contract.md §6 «deletion · cancel», `resolve`;
+// 04-contract-types `ResolveReceipt.cancelled`; 03-data-model/03-deletion.md «撤回与宽限期»,
+// «删除登记»; 09-event-format §5.9 `deletion.cancelled`).
+//
+// The deletion cancelled no longer counts: each row or entity it touched is replayed without it,
+// the other pending deletions still taken away (judge's `cancellationResult`), and the
+// cancellation's event gives the rows' `results`, the restatements, the first creations, the items
+// it puts back (`restored_items`) and, after it, the item events: the awaiting items the deletion
+// opened superseded (`deletion_cancelled`), the candidates it dropped from open items put back
+// (`item.refreshed`, `entries_restored`), the items it only refreshed given again
+// (./deletion-items.ts `cancellationItemEventsOf`). The derived partitions the rows fall in before
+// and after get a derived write each (03-deletion «撤回删除与确认对称»).
+//
+// The order (04-contract `resolve`): a deletion not there, or in a slot the caller does not see
+// whole, is `not_found`; cancelled already: the receipt again, `replayed: true`, rebuilt from the
+// event; past its due time (or executed): `item_closed` (`expired`). `item_ver` is not checked.
+//
+// Then under the tenant's serial write lock, in one write transaction: the event, its item events
+// and derived writes, applied. After the commit the registry entry becomes `cancelled`; a failure
+// there is left to normal opening's reconciliation (./reconcile-deletions.ts: the registry pending
+// with the log cancelled is set to cancelled).
+//
+// This version refuses, as `not_implemented` with a kind, what the confirmation refuses on the rows
+// (./deletion-plan.ts), and so an operation on an affected row after its earliest deletion event
+// (`ops_after_deletion`): with none, nothing was written in the grace period, nothing is kept in
+// effect or kept superseded. A cancellation that would open an item is refused too
+// (`cancellation_opens_item`).
+
+import type {
+  CompiledSchema,
+  JsonValue,
+  PartitionId,
+  Seq,
+  TableId,
+} from "@fluxvita/saveslot-contract-core";
+import { applyEvents, eventsOf } from "../apply/index.ts";
+import { encodeCancellation } from "../delete/index.ts";
+import { readCitations } from "../delete/taken.ts";
+import type { DerivedWrite } from "../derive/index.ts";
+import { JudgeError } from "../judge/errors.ts";
+import type { Restatement } from "../judge/index.ts";
+import { stateFromRecord } from "../judge/index.ts";
+import { cancellationResult, replayDeletion } from "../judge/replay-deletion.ts";
+import { onlyCancelledGave } from "../judge/restate.ts";
+import type { NewEvent } from "../log/build.ts";
+import { type CallEffect, noteEffect } from "../log/effect.ts";
+import { appendOperation, readEvents, readTail } from "../log/log.ts";
+import { seesWhole } from "../read/sources.ts";
+import type { AnchorStore, TenantId } from "../store/anchor.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { restoreCount, restoreHistory } from "../store/restore-point.ts";
+import { WriteError } from "../write/errors.ts";
+import { replayShape } from "../write/plan.ts";
+import { readSlots, rowEvents } from "../write/reads.ts";
+import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
+import type { RowContext, StoredEvent } from "../write/record.ts";
+import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
+import type { ResolveReceipt } from "../write/resolve.ts";
+import type { OpsContext } from "./context.ts";
+import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
+import { refreshDerivedAround } from "./deletion-derived.ts";
+import {
+  type CancellationItemsOut,
+  cancellationItemEventsOf,
+  itemsFromLog,
+} from "./deletion-items.ts";
+import { compiledVersions, refuseRowShapes } from "./deletion-plan.ts";
+import { priorDeletions, rowInputs } from "./deletion-row.ts";
+import { randomCrockford } from "./ids.ts";
+
+/** The receipt's `cancelled` (04-contract-types `ResolveReceipt.cancelled`). */
+export interface CancelledOut {
+  /** Each row or entity the cancellation lists, with its version after (none when it is gone). */
+  readonly rows: readonly {
+    readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+    readonly ver?: string;
+  }[];
+  /** The writes going back to how they stood before the deletion: no longer in effect. */
+  readonly reverted: readonly {
+    readonly seq: Seq;
+    readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  }[];
+  /**
+   * The items put back undecided: those the deletion superseded, and open ones it took candidates
+   * out of that come back (03-deletion «预览与回执要写明的内容»: "列在恢复的事项里").
+   */
+  readonly restored: readonly string[];
+  readonly kept_superseded: readonly { readonly item: string; readonly by: Seq }[];
+  readonly kept_effective: readonly {
+    readonly seq: Seq;
+    readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+    readonly by: Seq;
+  }[];
+  /** None in this version (04-contract «撤回时被重新判定的候选»). */
+  readonly rejudged: readonly never[];
+  /** The derived values the cancellation changes (first receipt; a replayed one: none). */
+  readonly derived: readonly DerivedChange[];
+}
+
+/** A cancellation's receipt: `resolve`'s, with `cancelled`. */
+export type CancelReceipt = ResolveReceipt & {
+  readonly cancelled: CancelledOut;
+  /** A replayed receipt: what the log does not keep apart (`reverted`, `derived`) is not rebuilt. */
+  readonly omitted?: readonly ("lists" | "derived_values")[];
+};
+
+/** A deletion as the deletion table and its confirmation event say. */
+export interface DeletionRow {
+  readonly id: string;
+  readonly state: "pending" | "cancelled" | "executed";
+  readonly dueAt: string;
+  readonly confirmed: Seq;
+  readonly slot: string;
+}
+
+export async function deletionRow(tx: ReadTx, id: string): Promise<DeletionRow | undefined> {
+  const r = await tx.query<{
+    id: string;
+    state: string;
+    due_at: string;
+    confirmed_seq: unknown;
+    slot: string;
+  }>(
+    `SELECT d.id, d.state, d.due_at, d.confirmed_seq, e.slot FROM deletions d
+     JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
+    [id],
+  );
+  const x = r.rows[0];
+  return x === undefined
+    ? undefined
+    : {
+        id: x.id,
+        state: x.state as DeletionRow["state"],
+        dueAt: x.due_at,
+        confirmed: Number(x.confirmed_seq) as Seq,
+        slot: x.slot,
+      };
+}
+
+const notFound = () => new WriteError("not_found", "no such item", { reason: "item", param: "id" });
+
+const refuse = (kind: string, message: string, detail: Record<string, unknown> = {}) =>
+  new WriteError("internal", `a cancellation ${message} is not implemented`, {
+    reason: "not_implemented",
+    kind,
+    ...detail,
+  });
+
+/** One row the cancellation touches, worked out. */
+interface CancelRow {
+  readonly table: { readonly id: string; readonly name: string };
+  readonly id: string;
+  readonly isState: boolean;
+  readonly result: ReturnType<typeof cancellationResult>;
+  readonly items: CancellationItemsOut;
+}
+
+/** What a cancellation appends, worked out on the state `tx` reads. */
+export interface CancellationPlan {
+  readonly slot: string;
+  readonly schema: CompiledSchema;
+  readonly policyVersion: number;
+  readonly deletion: DeletionRow;
+  readonly rows: readonly CancelRow[];
+  readonly restated: readonly Restatement[];
+  /** The cancellation event's own seq, if it were appended now. */
+  readonly self: Seq;
+}
+
+/**
+ * Works out the cancellation of pending deletion `d` on the state `tx` reads. Refuses
+ * (`WriteError`) what this version does not do.
+ */
+export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<CancellationPlan> {
+  const slotRow = (await readSlots(tx)).find((s) => s.slot === d.slot);
+  if (slotRow === undefined) {
+    throw new WriteError("internal", "the deletion's slot has no current schema", {
+      reason: "inconsistent",
+    });
+  }
+  const compiled = slotRow.compiled;
+  const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
+  const prior = await priorDeletions(tx, d.slot);
+  const mine = prior.deletions.find((x) => x.id === d.id);
+  const head = prior.events.find((e) => e.header.seq === d.confirmed);
+  if (mine === undefined || mine.state !== "pending" || head === undefined) {
+    throw new WriteError("internal", "the deletion to cancel is not pending in the log", {
+      reason: "inconsistent",
+    });
+  }
+  const sources = ((head.blocks["target"] as { sources?: Seq[] } | undefined)?.sources ??
+    []) as Seq[];
+  const bases = await readCitations(tx, d.slot, sources);
+  // The rows and entities the deletion took a contribution away from: the rows it touched.
+  const byRow = new Map<string, string>();
+  for (const b of bases) {
+    if (b.targets.some((t) => mine.deleted.has(`${b.event}/${t}`))) byRow.set(b.row, b.table);
+  }
+  const versions = await compiledVersions(tx, d.slot);
+  const restores = await restoreHistory(tx);
+  const rows: CancelRow[] = [];
+  for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const table = compiled.tables.find((t) => t.id === tableId);
+    if (table === undefined || table.kind !== "base") {
+      throw new WriteError("internal", "a cited row's table is not a base table now", {
+        reason: "inconsistent",
+      });
+    }
+    await refuseRowShapes(tx, d.slot, table, id);
+    const shape = replayShape(table, versions);
+    const isState = shape.kind === "state";
+    const ctx: RowContext = {
+      table: table.id,
+      target: isState ? { entity: id as never } : { row: id as never },
+      shape,
+      granularity: isState && table.time.type === "state" ? table.time.granularity : "date",
+      restores,
+    };
+    const events: StoredEvent[] = await rowEvents(tx, table.id, id, {
+      includePendingDeletionBlocks: true,
+    });
+    // With the deletion still pending (the state before), and without it (the cancellation's).
+    const withIt = rowInputs(ctx, events, prior);
+    const without = rowInputs(ctx, events, prior, d.id);
+    for (const x of [withIt, without]) {
+      if ("kind" in x) {
+        throw refuse(
+          x.kind,
+          x.kind === "ops_after_deletion"
+            ? "on a row written or decided on after a deletion"
+            : "on a row a deletion carried out touched",
+          { row: id, ...x },
+        );
+      }
+    }
+    if ("kind" in withIt || "kind" in without || without.cancelling === undefined) continue;
+    const records = without.records;
+    const before = replayDeletion(
+      shape,
+      records,
+      withIt.pendingBefore,
+      [],
+      withIt.latest,
+      new Set(),
+      withIt.keptEffective,
+    ).state;
+    const logItems = itemsFromLog(events, before, stateFromRecord(shape, records));
+    let result: ReturnType<typeof cancellationResult>;
+    try {
+      result = cancellationResult(
+        shape,
+        records,
+        without.pendingBefore,
+        mine.deleted,
+        logItems.given,
+        onlyCancelledGave(without.latest, without.cancelling.cancelledGave),
+        without.cancelling.fromCancelled,
+        () => [],
+        {
+          cancelledOp: d.confirmed,
+          // No operation on the row after its earliest deletion event (`rowInputs`): none while it
+          // was covered, whatever the bound.
+          coveredSince: d.confirmed,
+          keptEffective: without.keptEffective,
+          effectiveSince: () => 0,
+        },
+      );
+    } catch (e) {
+      if (e instanceof JudgeError && e.reason === "not_implemented") {
+        throw refuse(String(e.detail["kind"] ?? "replay"), e.message, { row: id });
+      }
+      throw e;
+    }
+    if (result.keptEffective.length > 0) {
+      // Not reached: nothing is written in the grace period of a row this version cancels on.
+      throw new WriteError("internal", "a cancellation keeping a write in effect", {
+        reason: "inconsistent",
+      });
+    }
+    // An item index a restatement gives that the (event, target) did not have.
+    for (const r of result.replay.restated) {
+      const had = result.before.items.some(
+        (x) => x.event === r.item.event && x.target === r.item.target && x.k === r.item.k,
+      );
+      const given = records.some(
+        (x) =>
+          x.event === r.item.event &&
+          "items" in x &&
+          x.items.some((y) => y.target === r.item.target && y.k === r.item.k),
+      );
+      if (!had && !given) {
+        throw refuse("item_numbered_anew", "numbering an item anew", {
+          row: id,
+          item: `${r.item.event}/${r.item.target}/${r.item.k}`,
+        });
+      }
+    }
+    const items = cancellationItemEventsOf({
+      slot: d.slot,
+      events,
+      items: logItems.items,
+      layer: result.items,
+      after: result.replay.state,
+      self,
+      cancelled: d.confirmed,
+      opOf: (seq) => {
+        const e = events.find((x) => x.header.seq === seq);
+        return e === undefined ? undefined : (e.header.op ?? e.header.seq);
+      },
+    });
+    rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
+  }
+  return {
+    slot: d.slot,
+    schema: compiled,
+    policyVersion: slotRow.policyVersion,
+    deletion: d,
+    rows,
+    restated: rows.flatMap((r) => r.result.replay.restated),
+    self,
+  };
+}
+
+/**
+ * Appends the cancellation `plan` works out, as `deletion.cancelled` (09 §5.9) with its item
+ * events, and applies it, with the derived writes after it. The caller holds the write lock.
+ */
+export async function appendCancellation(
+  tx: Tx,
+  plan: CancellationPlan,
+  d: {
+    readonly actor: OpsContext["actor"];
+    readonly now: OpsContext["now"];
+    readonly head?: Readonly<Record<string, JsonValue>>;
+    readonly newPartitionId?: () => PartitionId;
+  },
+): Promise<{ readonly seq: Seq; readonly derived: readonly DerivedWrite[] }> {
+  const listed = plan.rows.filter((r) => r.result.result.listed);
+  const restored = [...new Set(plan.rows.flatMap((r) => r.items.restored))].sort();
+  const blocks = {
+    ctx: {
+      now: d.now,
+      today: d.now.slice(0, 10),
+      ruleset_version: 1,
+      policy_version: plan.policyVersion,
+    },
+    ...(d.head ?? {}),
+    ...encodeCancellation({
+      id: plan.deletion.id,
+      origin: "request",
+      results: listed.map((r) => ({
+        table: r.table.id,
+        id: r.id,
+        outcome: r.result.outcome as string,
+        stretches: r.result.result.stretches,
+        ...(r.result.result.gaps !== undefined ? { gaps: r.result.result.gaps } : {}),
+      })),
+      restated: plan.restated,
+      recreated: listed.flatMap((r) => r.result.result.recreated),
+      restoredItems: restored,
+      keptSuperseded: [],
+      keptEffective: [],
+    }),
+  };
+  let seq: Seq | undefined;
+  const { derived } = await refreshDerivedAround(
+    tx,
+    {
+      schema: plan.schema,
+      rows: plan.rows.map((r) => ({ table: r.table.id as TableId, row: r.id })),
+      actor: d.actor,
+      newPartitionId: d.newPartitionId ?? (() => `p_${randomCrockford(16)}` as PartitionId),
+    },
+    async () => {
+      const op = await appendOperation(tx, {
+        actor: d.actor,
+        now: d.now,
+        events: [
+          { type: "deletion.cancelled", slot: plan.slot, blocks } as NewEvent,
+          // 09 §4.4: every item.superseded, then every item.refreshed.
+          ...plan.rows.flatMap((r) => r.items.events.filter((e) => e.type === "item.superseded")),
+          ...plan.rows.flatMap((r) => r.items.events.filter((e) => e.type === "item.refreshed")),
+        ],
+      });
+      seq = op.events[0]?.seq as Seq;
+      if (seq !== plan.self) {
+        throw new WriteError("internal", "the cancellation did not get the seq worked out for it", {
+          reason: "inconsistent",
+        });
+      }
+      await applyEvents(tx, eventsOf(op));
+      return op;
+    },
+  );
+  return { seq: seq as Seq, derived };
+}
+
+type Target = { readonly table: string; readonly row?: string; readonly entity?: string };
+
+/**
+ * The writes a cancellation turns back (04-contract-types `cancelled.reverted`): an (event, row)
+ * one of whose items was in effect before it (with the deletion) and is pending after it (a
+ * candidate or awaiting). A restatement of an item pending on both sides (09 §5.9 rules 2 and 3
+ * restate some whose result did not change) is not one.
+ */
+function revertedOf(rows: readonly CancelRow[], targetOf: (r: CancelRow) => Target) {
+  const seen = new Set<string>();
+  const out: { seq: Seq; target: Target }[] = [];
+  const isIn = (s: string) => s === "applied" || s === "corroborated";
+  for (const r of rows) {
+    const before = r.result.before.items;
+    for (const x of r.result.replay.state.items) {
+      if (x.status !== "candidate" && x.status !== "awaiting") continue;
+      const was = before.find((y) => y.event === x.event && y.target === x.target && y.k === x.k);
+      if (was === undefined || !isIn(was.status)) continue;
+      const key = `${x.event} ${r.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ seq: x.event as Seq, target: targetOf(r) });
+    }
+  }
+  return out.sort((a, b) => a.seq - b.seq);
+}
+
+/** The items put back undecided: those restored, and open ones some candidates of which come back. */
+const restoredOf = (rows: readonly CancelRow[]) =>
+  [
+    ...new Set(
+      rows.flatMap((r) => [
+        ...r.items.restored,
+        ...r.items.events
+          .filter((e) => {
+            const t = (e.blocks as { target?: { restored_candidates?: unknown[] } }).target;
+            return e.type === "item.refreshed" && (t?.restored_candidates?.length ?? 0) > 0;
+          })
+          .map((e) => (e.blocks as { target: { item: string } }).target.item),
+      ]),
+    ),
+  ].sort();
+
+/**
+ * A cancellation's receipt rebuilt from its operation's events (a replay), read as readable now:
+ * the rows and their versions, the items put back (`restored_items`, and the items an
+ * `item.refreshed` of it gave candidates back). The writes it turned back need the replay's states,
+ * which the log does not keep apart, and the derived values are not rebuilt: both empty, `omitted`.
+ */
+async function replayedReceipt(
+  tx: ReadTx,
+  d: DeletionRow,
+  rc: number,
+): Promise<{ receipt: CancelReceipt; seq: Seq }> {
+  const heads = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM events WHERE type = 'deletion.cancelled' AND slot = $1 AND seq > $2 ORDER BY seq",
+    [d.slot, d.confirmed],
+  );
+  let seq: Seq | undefined;
+  for (const h of heads.rows) {
+    const [e] = await readEvents(tx, Number(h.seq) as Seq, Number(h.seq) as Seq);
+    const t = e?.blocks.get("target");
+    if (t?.state === "present" && (t.value as { deletion?: string }).deletion === d.id) {
+      seq = Number(h.seq) as Seq;
+      break;
+    }
+  }
+  if (seq === undefined) {
+    throw new WriteError("internal", "a cancelled deletion with no cancellation in the log", {
+      reason: "inconsistent",
+    });
+  }
+  const last = await tx.query<{ m: unknown }>(
+    "SELECT max(seq) AS m FROM events WHERE seq = $1 OR op = $1",
+    [seq],
+  );
+  const events = (await readEvents(tx, seq, Number(last.rows[0]?.m ?? seq) as Seq)).map((e) => ({
+    seq: e.seq,
+    type: e.header["type"] as string,
+    blocks: Object.fromEntries(
+      [...e.blocks].flatMap(([p, b]) => (b.state === "present" ? [[p, b.value]] : [])),
+    ) as Record<string, unknown>,
+  }));
+  const head = events.find((e) => e.seq === seq)?.blocks ?? {};
+  const names = new Map(
+    ((await readSlots(tx)).find((x) => x.slot === d.slot)?.compiled.tables ?? []).map((t) => [
+      t.id as string,
+      t.name,
+    ]),
+  );
+  const listed = Object.entries(head)
+    .filter(([p]) => /^results\/\d+\/target$/.test(p))
+    .map(([p, b]) => {
+      const v = b as Record<string, unknown>;
+      return {
+        k: Number(p.split("/")[1]),
+        table: v["table"] as string,
+        id: (v["entity"] ?? v["row"]) as string,
+        isState: typeof v["entity"] === "string",
+        outcome: v["outcome"] as string,
+      };
+    })
+    .sort((a, b) => a.k - b.k);
+  const vers = await versionsAt(
+    tx,
+    d.slot,
+    listed.filter((x) => x.outcome !== "deleted").map((x) => ({ table: x.table, id: x.id })),
+    seq,
+  );
+  const restored = [
+    ...new Set([
+      ...((head["restored_items"] as string[] | undefined) ?? []),
+      ...events
+        .filter((e) => e.type === "item.refreshed")
+        .map((e) => e.blocks["target"] as { item: string; restored_candidates?: unknown[] })
+        .filter((t) => (t.restored_candidates?.length ?? 0) > 0)
+        .map((t) => t.item),
+    ]),
+  ].sort();
+  return {
+    seq,
+    receipt: {
+      id: d.id as never,
+      type: "deletion" as never,
+      decision: "cancel" as never,
+      item_ver: itemVerOf(d.id, seq, rc),
+      status: "resolved",
+      cancelled: {
+        rows: listed.map((x) => {
+          const v = vers.get(x.id);
+          const name = names.get(x.table) ?? x.table;
+          return {
+            target: x.isState ? { table: name, entity: x.id } : { table: name, row: x.id },
+            ...(v !== undefined ? { ver: verOf(v as Seq, rc) } : {}),
+          };
+        }),
+        reverted: [],
+        restored,
+        kept_superseded: [],
+        kept_effective: [],
+        rejudged: [],
+        derived: [],
+      },
+      replayed: true,
+      omitted: ["lists", "derived_values"],
+    },
+  };
+}
+
+/**
+ * Cancels deletion `id` (`resolve` `{decision: "cancel"}`). `request`: the request's content for
+ * its request key (09 §5.1), as `normalizeResolve` gives it.
+ */
+export async function cancelDeletion(
+  store: TenantStore,
+  anchor: AnchorStore,
+  ctx: OpsContext,
+  input: {
+    readonly id: string;
+    readonly request: {
+      readonly content: string;
+      readonly idempotencyKey?: string;
+      readonly fingerprint?: string;
+    };
+  },
+): Promise<CancelReceipt> {
+  const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, input.request);
+  const { receipt, cancelled, effect } = await store.write(
+    async (
+      tx,
+    ): Promise<{ receipt: CancelReceipt; effect: CallEffect; cancelled?: DeletionRow }> => {
+      const d = await deletionRow(tx, input.id);
+      // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's).
+      if (d === undefined || !seesWhole(ctx.visibility, d.slot)) throw notFound();
+      await findRequest(tx, key, ctx.now, {
+        requestKey: ctx.idempotency_window,
+        idempotencyKey: ctx.idempotency_key_window,
+      });
+      const rc = await restoreCount(tx);
+      // 2. Cancelled already: the same decision, its receipt again.
+      if (d.state === "cancelled") {
+        const r = await replayedReceipt(tx, d, rc);
+        return { receipt: r.receipt, effect: { effect: "replayed", seq: r.seq, restores: rc } };
+      }
+      // Past its grace period: executed, or due and not yet executed.
+      if (d.state === "executed") {
+        throw new WriteError("item_closed", "the deletion's grace period is over", {
+          reason: "expired",
+        } as never);
+      }
+      if (Date.parse(ctx.now) >= Date.parse(d.dueAt)) {
+        throw new WriteError("item_closed", "the deletion's grace period is over", {
+          reason: "expired",
+          expires_at: d.dueAt,
+        } as never);
+      }
+      const plan = await planCancellation(tx, d);
+      const { seq, derived } = await appendCancellation(tx, plan, {
+        actor: ctx.actor,
+        now: ctx.now,
+        head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
+      });
+      const listed = plan.rows.filter((r) => r.result.result.listed);
+      const targetOf = (r: CancelRow): Target =>
+        r.isState ? { table: r.table.name, entity: r.id } : { table: r.table.name, row: r.id };
+      const vers = await versionsAt(
+        tx,
+        plan.slot,
+        listed
+          .filter((r) => r.result.result.existsAfter)
+          .map((r) => ({ table: r.table.id, id: r.id })),
+        seq,
+      );
+      const slotName = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot;
+      return {
+        receipt: {
+          id: d.id as never,
+          type: "deletion" as never,
+          decision: "cancel" as never,
+          item_ver: itemVerOf(d.id, seq, rc),
+          status: "resolved",
+          cancelled: {
+            rows: listed.map((r) => {
+              const v = vers.get(r.id);
+              return {
+                target: targetOf(r),
+                ...(v !== undefined ? { ver: verOf(v as Seq, rc) } : {}),
+              };
+            }),
+            reverted: revertedOf(plan.rows, targetOf),
+            restored: restoredOf(plan.rows),
+            kept_superseded: [],
+            kept_effective: [],
+            rejudged: [],
+            derived: derivedChangesOf(derived, plan.schema, slotName),
+          },
+        },
+        cancelled: d,
+        effect: { effect: "appended", seq, restores: rc },
+      };
+    },
+  );
+  if (cancelled !== undefined) {
+    // Committed: the registry entry is cancelled. A failure here is left to reconciliation.
+    try {
+      const a = await anchor.read(ctx.tenant as TenantId);
+      const entry = a.deletions.find((x) => x.deletion === cancelled.id);
+      if (entry !== undefined) {
+        await anchor.putDeletion(ctx.tenant as TenantId, { ...entry, state: "cancelled" });
+      }
+    } catch {
+      // Normal opening's reconciliation moves pending to cancelled (the log has the event).
+    }
+  }
+  return noteEffect(receipt, effect);
+}

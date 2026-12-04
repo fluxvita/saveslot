@@ -1586,7 +1586,7 @@ interface ResolveResult extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** deletion 的 cancel。 */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver: Ver }>;                       // 受影响行 / 实体的新 ver
+    rows: Array<{ target: TargetRef; ver?: Ver }>;                      // 受影响行 / 实体的新 ver；撤回后不存在的不给
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // 退回原状态的写入
     restored: ItemId[];                                                 // 恢复的事项
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // 保持"已被取代"的事项及改过它的写入

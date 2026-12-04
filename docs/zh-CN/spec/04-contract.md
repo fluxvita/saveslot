@@ -609,7 +609,7 @@
 
 ### `delete`
 
-0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`。0.4.0 起提供 `delete`，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；撤回删除尚未提供，本节讲它的部分是设计。
+0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`。0.4.0 起提供 `delete` 与撤回删除，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
 
 - 参数只有 `confirm`（`deletion_preview` 返回的 `dc_`）。只执行，不预览。
 - **判定顺序**：调用方当前看不全这个 `dc_` 绑定的 slot（第 12 节，含签发 `dc_` 之后范围被收窄）→ 与本服务没签发过的 `dc_` 同样回答，`invalid_argument`（`malformed`），排在一切之前，已执行过的也不重放，回答不透露它绑定了什么；这个 `dc_` 已经执行过 → 返回原结果，`replayed: true`；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。

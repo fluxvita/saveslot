@@ -889,10 +889,12 @@ async function readDeletion(
         `no table ${tableId} in the slot's current version`,
       );
     }
+    // The row's writes before this event: a replay appends a batch of events before applying
+    // them, so a later write may be in the table already.
     const evs = await tx.query<{ seq: unknown; op: unknown }>(
       `SELECT seq, op FROM events WHERE type = 'write.base' AND target_table = $1 AND target_row = $2
-       ORDER BY seq`,
-      [tableId, rowId],
+       AND seq < $3 ORDER BY seq`,
+      [tableId, rowId, ev.seq],
     );
     const seqs = evs.rows.map((x) => Number(x.seq));
     const blocks = await tx.query<{ seq: unknown; path: string; body: string }>(

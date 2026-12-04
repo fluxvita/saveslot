@@ -4,10 +4,16 @@
 // from the row's item events, and the item events the deletion writes after its own, from judge's
 // item layer (judge/fates.ts `itemsResult`).
 //
-// Only rows with no deletion on them yet: an item is the one its (event, target) was in when
-// written (`original` and `of` the same), and no item was superseded by an earlier deletion.
+// An (event, target)'s original item is the first one it was in, the one it is in now the last
+// (`itemsFromLog`). A confirmation writes no event that puts members back into an item; a
+// cancellation's item events are `cancellationItemEventsOf`.
 
-import type { FieldId, Seq } from "@fluxvita/saveslot-contract-core";
+import {
+  canonicalize,
+  type FieldId,
+  type JsonValue,
+  type Seq,
+} from "@fluxvita/saveslot-contract-core";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
 import type { ItemRef, OpRecord, Target, Unit } from "../judge/index.ts";
 import { uniqueRefs } from "../judge/index.ts";
@@ -30,6 +36,10 @@ export interface LogItem {
   readonly candidates: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
   /** The event each candidate's block is in, by its index. */
   readonly candidateAt: ReadonlyMap<number, Seq>;
+  /** Conflict items: the candidates a refresh dropped and none put back since, by index. */
+  readonly dropped: ReadonlySet<number>;
+  /** The operations that refreshed it (`item.refreshed`). */
+  readonly refreshedBy: ReadonlySet<number>;
   readonly standing: ItemStanding;
   /** The operation of its latest event: its version (`item_ver`). */
   readonly versionOp: number;
@@ -66,6 +76,8 @@ export function itemsFromLog(
     origin: Seq;
     candidates: Map<number, Readonly<Record<string, unknown>>>;
     candidateAt: Map<number, Seq>;
+    dropped: Set<number>;
+    refreshedBy: Set<number>;
     standing: ItemStanding;
     versionOp: number;
   };
@@ -85,6 +97,8 @@ export function itemsFromLog(
         origin: (t.origin_event ?? 0) as Seq,
         candidates: new Map(),
         candidateAt: new Map(),
+        dropped: new Set(),
+        refreshedBy: new Set(),
         standing: { kind: "open" },
         versionOp: op,
       });
@@ -99,22 +113,35 @@ export function itemsFromLog(
         x.candidateAt.set(Number(m[1]), e.header.seq);
       }
     }
+    if (e.header.type === "item.refreshed") {
+      x.refreshedBy.add(op);
+      const r = t as { dropped_candidates?: number[]; restored_candidates?: number[] };
+      for (const k of r.restored_candidates ?? []) x.dropped.delete(k);
+      for (const k of r.dropped_candidates ?? []) x.dropped.add(k);
+    }
     if (e.header.type === "item.resolved") x.standing = { kind: "resolved" };
     if (e.header.type === "item.superseded") {
       x.standing = { kind: "superseded", reason: t.reason ?? "" };
     }
   }
+  // By the items' creation order: the first item an (event, target) is in is its original one (the
+  // one it was in when written); the last, the one it is in now (a successor a deletion opened).
   const of = new Map<string, string>();
+  const original = new Map<string, string>();
+  const put = (key: string, id: string) => {
+    if (!original.has(key)) original.set(key, id);
+    of.set(key, id);
+  };
   for (const x of items.values()) {
     if (x.type === "conflict") {
       for (const b of x.candidates.values()) {
         const event = (b as { event: number }).event;
-        for (const target of candidateTargets(b)) of.set(contributionKey(event, target), x.id);
+        for (const target of candidateTargets(b)) put(contributionKey(event, target), x.id);
       }
     } else {
       for (const y of [...(written?.items ?? []), ...state.items]) {
         if (y.event === x.origin && y.status === "awaiting") {
-          of.set(contributionKey(y.event, y.target), x.id);
+          put(contributionKey(y.event, y.target), x.id);
         }
       }
     }
@@ -122,7 +149,7 @@ export function itemsFromLog(
   const kindOf = (t: LogItem["type"]): PendingKind => (t === "conflict" ? "conflict" : "awaiting");
   return {
     given: {
-      original: of,
+      original,
       of,
       items: new Map(
         [...items.values()].map((x) => [
@@ -394,3 +421,191 @@ export function itemEventsOf(input: {
     opened,
   };
 }
+
+// --- a cancellation's item events --------------------------------------------------------------
+
+/** What a cancellation's item events give (09 §5.9 `deletion.cancelled`, §5.8). */
+export interface CancellationItemsOut {
+  /** `item.superseded` (reason `deletion_cancelled`), then `item.refreshed` (09 §4.4). */
+  readonly events: readonly NewEvent[];
+  /** The items it supersedes. */
+  readonly superseded: readonly string[];
+  /** `restored_items`: the items a deletion superseded that are undecided again. */
+  readonly restored: readonly string[];
+}
+
+const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
+  new WriteError("internal", `a cancellation ${message} is not implemented`, {
+    reason: "not_implemented",
+    ...detail,
+  });
+
+/**
+ * The item events of one row a cancellation touches (03-deletion «撤回与宽限期»; 09 §5.8, §5.9),
+ * from judge's item layer of the cancellation (`layer`, before: with the deletion cancelled; after:
+ * without it), worked out on the state after (`after`):
+ *
+ * - an item every pending member of which leaves (an awaiting item the deletion opened) is
+ *   superseded, reason `deletion_cancelled`;
+ * - an item a deletion superseded whose members are pending again is put back (`restored_items`),
+ *   its entries as they were: the state after gives each of its candidates as its blocks do, or
+ *   the shape is refused;
+ * - an open item members of which come back is refreshed, `entries_restored` (`entries_deleted`
+ *   when some leave too): the candidates dropped whole put back (`restored_candidates`) and given
+ *   again by index on the state after, as is a candidate part of which comes back or whose block
+ *   last given is the deletion cancelled's;
+ * - an open item the deletion cancelled refreshed only because an entry of it was on its list of
+ *   positions (`cancelled`: the deletion's operation) is given again on the state after, with
+ *   `entries_restored` and no `restored_candidates`: its contents read the cancelled deletion's
+ *   blocks no more.
+ *
+ * A cancellation opens no item: a member whose kind after differs from its original item's, with no
+ * successor of that kind, is refused (`cancellation_opens_item`).
+ */
+export function cancellationItemEventsOf(input: {
+  readonly slot: string;
+  readonly events: readonly StoredEvent[];
+  readonly items: ReadonlyMap<string, LogItem>;
+  readonly layer: ItemsResult;
+  readonly after: RowState;
+  /** The cancellation event's seq (`by_event`, the contents' operation). */
+  readonly self: Seq;
+  /** The operation of the deletion cancelled. */
+  readonly cancelled: number;
+  /** The operation an event of the row's log is in. */
+  readonly opOf: (seq: Seq) => number | undefined;
+}): CancellationItemsOut {
+  const { layer, after, self } = input;
+  if (layer.opened.length > 0) {
+    throw notCancelled("opening an item", {
+      kind: "cancellation_opens_item",
+      items: layer.opened.map((o) => o.succeeds),
+    });
+  }
+  // A member back into an item restored, or into an open one, that does not come back whole as its
+  // block gives it (another deletion still pending takes part of it away): its entries would need
+  // giving again on an item not open, which this version does not do.
+  for (const id of layer.restored) {
+    const x = input.items.get(id);
+    if (x === undefined) {
+      throw new WriteError("internal", "a cancellation restoring an item the row does not hold", {
+        reason: "inconsistent",
+      });
+    }
+    for (const [k, block] of x.candidates) {
+      if (x.dropped.has(k)) continue;
+      const again = candidateAfter(block, after);
+      if (again === undefined || canonicalJson(again) !== canonicalJson(block)) {
+        throw notCancelled("restoring an item whose candidates are not as they were", {
+          kind: "items_restored",
+          item: id,
+        });
+      }
+    }
+  }
+  const at = { upTo: self as never };
+  const open = new Map(
+    [...input.items.values()]
+      .filter((x) => x.standing.kind === "open")
+      .map((x) => [x.id, x.versionOp as never]),
+  );
+  const tracked = new Map(
+    withProposals(after, trackedItems(input.events, open)).map((t) => [t.item as string, t]),
+  );
+  const supersededEvents: NewEvent[] = layer.superseded.map((item) => ({
+    type: "item.superseded",
+    slot: input.slot as never,
+    blocks: { target: { item, reason: "deletion_cancelled", by_event: self } } as never,
+  }));
+  const gone = new Set(layer.superseded);
+  const refreshed = new Map(layer.refreshed.map((r) => [r.item, r]));
+  // Refreshed by the deletion cancelled, not otherwise changed now: given again.
+  for (const x of input.items.values()) {
+    if (x.standing.kind !== "open" || gone.has(x.id) || refreshed.has(x.id)) continue;
+    if (x.refreshedBy.has(input.cancelled)) {
+      refreshed.set(x.id, { item: x.id, cause: "entries_restored", left: [], back: [] });
+    }
+  }
+  const refreshEvents: NewEvent[] = [];
+  for (const r of [...refreshed.values()].sort((a, b) => (a.item < b.item ? -1 : 1))) {
+    const x = input.items.get(r.item);
+    const t = tracked.get(r.item);
+    if (x === undefined || t === undefined) {
+      throw new WriteError("internal", "a cancellation refreshing an item the row does not hold", {
+        reason: "inconsistent",
+      });
+    }
+    const left = new Set(r.left);
+    const back = new Set(r.back);
+    const dropped: number[] = [];
+    const restored: number[] = [];
+    const regiven: Record<string, unknown> = {};
+    for (const [k, block] of [...x.candidates].sort(([a], [b]) => a - b)) {
+      const event = (block as { event: number }).event;
+      const keys = candidateTargets(block).map((g) => contributionKey(event, g));
+      const again = candidateAfter(block, after);
+      const wasDropped = x.dropped.has(k);
+      if (wasDropped) {
+        // Dropped whole earlier: put back when its members come back.
+        if (keys.some((key) => back.has(key)) && again !== undefined) {
+          restored.push(k);
+          regiven[`candidates/${k}`] = again;
+        }
+        continue;
+      }
+      if (keys.every((key) => left.has(key)) || again === undefined) {
+        dropped.push(k);
+        continue;
+      }
+      // Given again on the state after where the block last given is the deletion cancelled's (its
+      // refresh cut the candidate), or where part of it comes back: otherwise the block as given
+      // stands (09 §5.8: a refresh gives again only the candidates it names).
+      const at = x.candidateAt.get(k);
+      const byCancelled = at !== undefined && input.opOf(at) === input.cancelled;
+      if (byCancelled || keys.some((key) => back.has(key) || left.has(key))) {
+        regiven[`candidates/${k}`] = again;
+      }
+    }
+    const remaining = new Set(
+      [...x.candidates]
+        .filter(([k]) => !dropped.includes(k) && (!x.dropped.has(k) || restored.includes(k)))
+        .flatMap(([, b]) =>
+          candidateTargets(b).map((g) => contributionKey((b as { event: number }).event, g)),
+        ),
+    );
+    const refs =
+      x.type === "conflict"
+        ? after.items
+            .filter(
+              (y) => y.status === "candidate" && remaining.has(contributionKey(y.event, y.target)),
+            )
+            .map(refOf)
+        : t.refs;
+    const stillDropped = new Set(
+      [...x.dropped].filter((k) => !restored.includes(k)).concat(dropped),
+    );
+    const cause = dropped.length > 0 ? "entries_deleted" : "entries_restored";
+    refreshEvents.push({
+      type: "item.refreshed",
+      slot: input.slot as never,
+      blocks: {
+        target: {
+          item: r.item,
+          cause,
+          ...(dropped.length > 0 ? { dropped_candidates: dropped } : {}),
+          ...(restored.length > 0 ? { restored_candidates: restored } : {}),
+        },
+        ...contentBlocks(itemContents(after, { ...t, refs, dropped: stillDropped }, at)),
+        ...regiven,
+      } as never,
+    });
+  }
+  return {
+    events: [...supersededEvents, ...refreshEvents],
+    superseded: [...layer.superseded],
+    restored: [...layer.restored],
+  };
+}
+
+/** A JSON value's canonical text, for comparing blocks. */
+const canonicalJson = (v: unknown): string => canonicalize(v as JsonValue);

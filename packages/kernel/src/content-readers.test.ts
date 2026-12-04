@@ -109,6 +109,9 @@ const PENDING_REPLAYS: readonly string[] = [
   // The delete operation's plan: it replays each row it touches as the confirmation will, from
   // every contribution, those earlier pending deletions list included.
   "kernel/src/ops/deletion-plan.ts planDeletionOf",
+  // The cancellation's plan: it replays each row the deletion touched with that deletion still
+  // pending (the state before) and without it, other pending deletions' blocks included.
+  "kernel/src/ops/deletion-cancel.ts planCancellation",
   // A write to a row gone whole: whether it exists with every pending deletion taken out, which
   // decides whether `not_found` names them; only existence is read, nothing is returned.
   "kernel/src/write/pipeline.ts existsWithoutPending",
@@ -199,7 +202,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "ops/deletion-plan.ts": {
       why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); else metadata (compiled)",
-      readers: { slotVersions: 1, awaitingReferredBy: 1 },
+      readers: { compiledVersions: 1, awaitingReferredBy: 1 },
     },
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",

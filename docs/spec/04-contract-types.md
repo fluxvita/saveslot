@@ -1583,7 +1583,7 @@ interface ResolveResult extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** The cancel of a deletion. */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver: Ver }>;                       // the new ver of the affected rows / entities
+    rows: Array<{ target: TargetRef; ver?: Ver }>;                      // the new ver of the affected rows / entities; absent for one that does not exist after the cancellation
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // the writes returned to their original state
     restored: ItemId[];                                                 // the items that were restored
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // the items that stay "superseded", and the writes that changed them
