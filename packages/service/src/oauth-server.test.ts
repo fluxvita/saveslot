@@ -695,6 +695,67 @@ describe("redeeming a code", () => {
     T,
   );
 
+  for (const [what, refuse] of [
+    [
+      "its account disabled within the code's 60 seconds",
+      (): OAuthDeps => {
+        inactive.add(USER);
+        return deps();
+      },
+    ],
+    [
+      "its tenant no longer in the directory",
+      (): OAuthDeps => {
+        const d = deps();
+        return {
+          ...d,
+          control: new Proxy(d.control, {
+            get: (t, k) =>
+              k === "tenant" ? async () => undefined : Reflect.get(t, k, t)?.bind?.(t),
+          }),
+        };
+      },
+    ],
+    [
+      "its user unknown to the identity provider",
+      (): OAuthDeps => {
+        const d = deps();
+        return {
+          ...d,
+          identity: {
+            userState: async () => "unknown",
+            issueUserSession: (u, o) => d.identity.issueUserSession(u, o),
+          },
+        };
+      },
+    ],
+  ] as const) {
+    it(
+      `a connection's code, ${what}: invalid_grant, nothing registered or issued, the grant void, the code used up`,
+      async () => {
+        const name = freshName();
+        const c = await code({ name });
+        const at = later(59);
+        expect(await refused(redeemCode(refuse(), form(c), at))).toBe("invalid_grant");
+        expect(await registered(name)).toEqual([]);
+        expect(await count("credentials")).toBe(0);
+        expect(await count("oauth_refresh_tokens")).toBe(0);
+        const g = await control.read((tx) =>
+          tx.query<{ kind: string; principal: string | null; voided_at: string | null }>(
+            "SELECT kind, principal, voided_at FROM oauth_grants",
+          ),
+        );
+        expect(g.rows).toEqual([{ kind: "connection", principal: null, voided_at: at }]);
+        // Active again: the code is not redeemed a second time.
+        inactive.clear();
+        expect(await refused(redeemCode(deps(), form(c), at))).toBe("invalid_grant");
+        expect(await registered(name)).toEqual([]);
+        expect(await count("credentials")).toBe(0);
+      },
+      T,
+    );
+  }
+
   it(
     "the CLI's code is redeemed from the login it was consented under, not another of the user's",
     async () => {
