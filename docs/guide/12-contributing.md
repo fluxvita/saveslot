@@ -12,7 +12,7 @@ What you can take part in now:
 
 | What you can do | Where to start |
 |---|---|
-| Implement what the specification settles and this version does not provide yet, as section 7 of 07 lists it: for example privacy deletion and the restore flow, and migrations that need a physical table rebuilt | Section 7 of [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md); chapter 8, chapter 9 section 5 |
+| Implement what the specification settles and this version does not provide yet, as section 7 of 07 lists it: for example the cancellation and the physical erasure at expiry of privacy deletion, local mode's restore flow, changing the time zone and the time field | Section 7 of [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md); chapter 8, chapter 9 section 5 |
 | Finish the experiments: those in the table of section 3 that have no result yet, and the remaining steps of those done only in part. The results so far are under `docs/zh-CN/process/experiments/` (Chinese) | [`../zh-CN/process/decisions/pre-dev-w0-experiments.md`](../zh-CN/process/decisions/pre-dev-w0-experiments.md) (Chinese); section 3 |
 | Walk through a new scenario as a walkthrough, or check a rule against its definition | Section 4, "Walkthroughs: a way to test the design" |
 | Claim a matter that is not yet decided | [`../spec/08-open-questions.md`](../spec/08-open-questions.md); section 5 |
@@ -72,7 +72,7 @@ The whole project lives in one repository and is split into several packages (th
 
 Besides the packages there are two directories, neither published: `evals/` holds the data and the runner of the eval tasks (section 2, "Evals"), and `experiments/` holds the programs of the experiments (section 3, "Required experiments").
 
-The first version contains no package for a developer SDK, and no sync module or job module in `kernel`. In 0.2.0 neither the HTTP and MCP interface descriptions nor the HTTP client are generated from the contract: which route each operation maps to is written by hand in the client.
+The first version contains no package for a developer SDK, and no sync module or job module in `kernel`. In this version neither the HTTP and MCP interface descriptions nor the HTTP client are generated from the contract: which route each operation maps to is written by hand in the client.
 
 ### Dependency direction
 
@@ -242,7 +242,7 @@ The implementation is divided into steps; each step adds to the one before, and 
 | P6 Wrap-up | Completing the command line (including the data-size warning of `saveslot doctor`), start at boot, tuning the tool descriptions, `instructions`, the suggested text and the various values according to the eval results | — |
 | P4b (not part of the first version) | Extraction jobs: the full flow for when a schema change needs re-extraction from the original words | The second half of schema changes |
 
-What is provided and what is not yet is as [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7, says. 0.2.0 provides local mode and server mode both; what it mainly lacks is privacy deletion from P3 and migrations that need a physical table rebuilt from P4, the same in both modes; the restore flow from P3 is missing in local mode only, and server mode has `saveslot server restore`.
+What is provided and what is not yet is as [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7, says. This version provides local mode and server mode both; what it mainly lacks is the cancellation and the physical erasure at expiry of privacy deletion from P3, the same in both modes<!-- #388 depends on #329 B, C -->; the restore flow from P3 is missing in local mode only, and server mode has `saveslot server restore`.
 
 The restore flow is placed in P3 rather than P5: the acceptance tests of deletion need it, and local mode needs it too.
 
@@ -372,5 +372,5 @@ To find an entry point for taking part in the discussion, you can start from the
 
 - The code is split into packages by layer, and dependencies run only from the outside in; the kernel depends on no transport and no service layer, only on the two storage interfaces.
 - Each kind of test corresponds to a specific class of mistake: both backends, replay comparison, export replay, counterexamples of the kernel invariants, the reference evaluator and the three groups of property tests, contract and renderer tests; evals check whether a real agent can understand it.
-- The first version is implemented step by step, each step accepted by the evals that run through; the event format is frozen as of 0.1.0 and only grows; what 0.2.0 provides is in section 7 of `07-scope-v1.md`.
+- The first version is implemented step by step, each step accepted by the evals that run through; the event format is frozen as of 0.1.0 and only grows; what this version provides is in section 7 of `07-scope-v1.md`.
 - The authoritative definitions of rules are in `03-data-model/`, the shape of events in `09-event-format.md`, and the external shape in `04-contract-types.md`; when changing the design, update things together by the checklist; undecided matters are recorded in one place only.

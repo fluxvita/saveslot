@@ -96,7 +96,7 @@ A few notes:
 - **The first version relaxes none of them.** A few have a narrower area of application because the feature is not turned on: K5 (the first version has no background jobs for large writes, so derived values are never behind, which is stricter than the full design), K8 (the first version does not do "a candidate with a higher source level takes effect automatically"; during a conflict it always keeps the current value), K10 (the correction-impact query in the first version does not cover reads of derived values), K11 (the first version has no "evidence deletion" and no deletion by row, so the rules that concern them are not triggered for now), K12 (the check of "replay the log from an empty database and compare row for row with the live tables" is called a **replay comparison**; the first version has no periodic background spot check, and the user has to run it manually).
 - Every invariant has a corresponding test; see chapter 12.
 
-> Three of them do not fully apply in 0.2.0: K6's "the switch is atomic and reads do not stop" holds only for switches that do not rebuild tables, because migrations that rebuild physical tables are not provided yet; K11 has no operation that can trigger it, because privacy deletion is not provided yet; and K12's replay comparison (`saveslot verify --replay`) is not wired in yet, so it cannot be run manually either. See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
+> Three of them do not fully apply in this version: K6's "the switch is atomic and reads do not stop" holds only for switches that do not rebuild tables, because a switch that rebuilds tables is done in one write transaction and reads queue meanwhile; K11 goes only as far as the confirmation: deleted content can no longer be read, but it is not physically erased yet<!-- #388 depends on #329 C -->; and K12's replay comparison (`saveslot verify --replay`) is not wired in yet, so it cannot be run manually either. See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
 
 ## 4. The modules inside the kernel
 
@@ -124,7 +124,7 @@ The kernel is divided inside into modules, arranged in layers. The lower, the mo
 | L6 | `maintenance` maintenance plan | **Computes only, does nothing.** Given "now", it answers which background tasks are due. It opens no transaction, reads no clock and executes nothing |
 | L7 | `ops` kernel operation layer | The only entry point in the kernel for each operation in the contract, and the entry point for background tasks: opens the transaction, composes the modules above, assembles the receipt |
 
-There are also two modules, `jobs` (background jobs) and `sync` (multi-node synchronization), for which only a place is reserved; the first version does not implement them. `flags` and `maintenance` in the table are modules of the design; the kernel source code of 0.2.0 has no directory of their own for them yet.
+There are also two modules, `jobs` (background jobs) and `sync` (multi-node synchronization), for which only a place is reserved; the first version does not implement them. `flags` and `maintenance` in the table are modules of the design; the kernel source code has no directory of their own for them yet.
 
 ### Why judgement is its own module
 
@@ -364,7 +364,7 @@ A correspondence between two names: the physical name of a business table carrie
 
 ### After the content is deleted
 
-> This subsection describes the design of privacy deletion, which is not provided yet in 0.2.0 ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).
+> This subsection describes the design of privacy deletion; this version provides only the preview and the confirmation, and cancelling and physical erasure at expiry are not provided yet ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7).<!-- #388 depends on #329 B, C -->
 
 Suppose `s_2` was later privacy-deleted and the deletion has come due (case one in chapter 2). The four events of this write become:
 
@@ -442,7 +442,7 @@ So in local mode they are lost only when the process really crashes, and only th
 
 ### No dependence on the process staying up
 
-> Physical erasure at expiry is provided from 0.4.0 on; parts of it are still the design in this version, as [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7 lists. Re-applying deletions after a backup restore is provided from 0.4.0 on (server mode's `saveslot server restore`), a deletion that had been carried out before the restore and that the restored data has not carried out included (its execution is made up, or it is worked out again and carried out). When a confirmation, a withdrawal or an execution to make again falls in a case this version refuses (for instance an item handled after the backup is still open in it, and the deletion would touch it), the restore likewise stops before changing anything ([chapter 13, section 5](13-self-hosting.md#5-backup-and-restore)).
+> Physical erasure at expiry is provided; the parts of it that are still the design in this version are listed in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. Re-applying deletions after a backup restore is provided in server mode (`saveslot server restore`), a deletion that had been carried out before the restore and that the restored data has not carried out included (its execution is made up, or it is worked out again and carried out). When a confirmation, a withdrawal or an execution to make again falls in a case this version refuses (for instance an item handled after the backup is still open in it, and the deletion would touch it), the restore likewise stops before changing anything ([chapter 13, section 5](13-self-hosting.md#5-backup-and-restore)).
 
 Some things must be done when their time comes, the most typical being the physical erasure 24 hours after a deletion is confirmed. saveslot does not assume the process is always running: **each time storage is opened, the tasks that have already come due are done first**, and only then does it serve requests.
 
@@ -492,7 +492,7 @@ The second interface holds **what must still be remembered after the tenant stor
 
 Why it is needed: suppose a user deleted a sentence, and later the database broke and was restored from an earlier backup. That backup contains the sentence, and has no record at all that it was ever deleted. If "what was deleted" were recorded only in the tenant storage, it would be turned back along with everything else. So this kind of information must be kept outside the tenant storage:
 
-- **The deletion register**: which deletions are confirmed, when they come due, and the addresses of the deleted content. Only addresses are recorded, not content. (The deletion register is in use with privacy deletion from 0.4.0 on; see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.)
+- **The deletion register**: which deletions are confirmed, when they come due, and the addresses of the deleted content. Only addresses are recorded, not content. (The deletion register is in use with privacy deletion; see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.)
 - **Connection state**: the latest state of each connection instance that has been revoked or had its slot range changed. When a backup is restored, the revocations and range changes made after the backup are put back from it, so that a revoked token cannot work again.
 - **The highest sequence number**: up to which number the log of this tenant has been numbered.
 - **The restore count**: how many times this tenant has been restored from a backup.

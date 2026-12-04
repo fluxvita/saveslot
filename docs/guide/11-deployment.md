@@ -64,8 +64,8 @@ An agent connects to saveslot through **MCP** (introduced in chapter 1: a genera
 | `saveslot_pending`      | Read  | List pending items, and see the details of one |
 | `saveslot_write`        | Write | Write: add, change, correct, revoke |
 | `saveslot_resolve`      | Write | Resolve one pending item |
-| `saveslot_schema_draft` | Write | Submit a schema draft: create a slot, change an existing slot's schema (which changes take effect in 0.2.0: chapter 9) |
-| `saveslot_delete`       | Write | Execute a deletion that has been previewed (not provided yet in 0.2.0) |
+| `saveslot_schema_draft` | Write | Submit a schema draft: create a slot, change an existing slot's schema (which changes take effect in this version: chapter 9) |
+| `saveslot_delete`       | Write | Execute a deletion that has been previewed (not provided yet in this version; deletion is over HTTP)<!-- #388 depends on #461 --> |
 
 The complete design has two more tools related to "re-extraction"; they come later, together with that feature.
 
@@ -169,17 +169,17 @@ What people do with the command line:
 | Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connections list / revoke` |
 | Print the text for the host's long-term memory or rules file and the connecting message | `saveslot snippet` |
 | Handle pending items | `saveslot pending`, `saveslot pending show`, `saveslot pending resolve` |
-| Delete and cancel within the grace period (from 0.4.0: preview, confirm, apply a preview's handle, cancel) | `saveslot delete`, `saveslot delete preview`, `saveslot delete apply`, `saveslot delete cancel` |
+| Delete and cancel within the grace period (preview, confirm, apply a preview's handle, cancel) | `saveslot delete`, `saveslot delete preview`, `saveslot delete apply`, `saveslot delete cancel` |
 | Query data, see history | `saveslot query`, `saveslot history`, `saveslot sql`, `saveslot sources` |
 | See who read what | `saveslot reads` |
-| Verify, replay comparison (the replay comparison is not provided yet in 0.2.0) | `saveslot verify`, `saveslot verify --replay` |
+| Verify, replay comparison (the replay comparison is not provided yet in this version) | `saveslot verify`, `saveslot verify --replay` |
 | Export (optionally encrypted with a passphrase), import into an empty account | `saveslot export`, `saveslot import` |
 
 Three design points are worth knowing:
 
 - **The command line does no business writes.** There is no `saveslot write`. A write needs a sentence turned into an intent, rows, values and evidence, and that is the agent's job. A person who wants to change data tells the agent, and that sentence is the evidence.
 - **The command line does not touch the data directory directly.** Apart from the one-time initialization, all commands go through the saveslot service. This way the single writer and the recording of reads cannot be bypassed.
-- **What is bound at confirmation is the very version the person just saw.** When handling an item, the command line first shows the details, then executes with the item version obtained at display time; for a deletion, it uses the handle of the preview just shown, and confirming requires typing the full word `delete`; pressing `y` is not accepted (deletion is provided from 0.4.0; see the table above).
+- **What is bound at confirmation is the very version the person just saw.** When handling an item, the command line first shows the details, then executes with the item version obtained at display time; for a deletion, it uses the handle of the preview just shown, and confirming requires typing the full word `delete`; pressing `y` is not accepted (see the table above).
 
 Specification: [`../spec/06-cli.md`](../spec/06-cli.md).
 
@@ -205,7 +205,7 @@ Permissions are chosen when a connection is issued, and come in four kinds by ac
 | `saveslot.read` | All read operations, including the deletion preview | Every connection must have it |
 | `saveslot.write` | Writing; handling items related to writing | Given |
 | `saveslot.schema` | Submitting schema drafts; handling schema-change items | Given when issued on the command line; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all, and the user unticks it if they will not give it |
-| `saveslot.delete` | Executing deletions; cancelling a deletion (not provided yet in 0.2.0) | Not given when issued on the command line, must be asked for explicitly; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all |
+| `saveslot.delete` | Executing deletions; cancelling a deletion (cancelling not provided yet in this version)<!-- #388 depends on #329 B --> | Not given when issued on the command line, must be asked for explicitly; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all |
 
 When issuing on the command line, adjust with `--scope`. There are two forms, which cannot be mixed:
 
@@ -319,7 +319,7 @@ Standalone executables and a desktop installer (which would not require the user
 | `control/` | The control plane, which is several files: credential hashes, the tenant directory, registry storage (the deletion register, the high-water mark of the highest number, the restore count, and the "restore in progress" and "import in progress" marks), and the handle signing key |
 | `credentials/` | The user session's token, readable only by the current system user |
 
-The configuration file `config.toml` is not generated by `init`: without it every item takes its default. To change something, use `saveslot config set <item> <value>`, which takes only the items this version uses (in 0.2.0: `read_log.flush_seconds`, `mcp.autostart`, `upgrade.backup`); use `saveslot config get` to see the value of each item now and where it comes from. Numeric values such as the interval at which read records are flushed to disk are here (for example `read_log.flush_seconds`). If there is a mistake in the file, the service does not start, and says which item it is.
+The configuration file `config.toml` is not generated by `init`: without it every item takes its default. To change something, use `saveslot config set <item> <value>`, which takes only the items this version uses (in this version: `read_log.flush_seconds`, `mcp.autostart`, `upgrade.backup`, `service.low_memory`); use `saveslot config get` to see the value of each item now and where it comes from. Numeric values such as the interval at which read records are flushed to disk are here (for example `read_log.flush_seconds`). If there is a mistake in the file, the service does not start, and says which item it is.
 
 Do not put the data directory in a synced folder such as iCloud Drive or Dropbox: the sync software changes files without saveslot knowing; saveslot warns when it detects this.
 
@@ -355,7 +355,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 Seeing one read record other than the self-check shows that the agent really did connect through this connection. Typing `/mcp__saveslot__overview` in Claude Code works the same way: it makes the agent read the catalog, producing one such read.
 
-When something goes wrong, run `saveslot doctor` first. It checks item by item: the service is running, the permissions of the socket and credential files, the data directory is not in a synced folder, the single-writer lock, version consistency, the start-at-login job (the programs it runs are still there, and the Node it uses is a supported version), and the saveslot entries in each host (using the host's own view command, without reading its configuration file). The design has one more item, "whether any deletion is overdue for physical erasure"; 0.2.0 has no privacy deletion yet and does not list it. Each item's result is "pass / fail / warning". The following give only a warning and do not count as a failure: the system clock being more than 5 minutes behind the end of the log; a host's saveslot entry not showing the path of this saveslot (the host may write it another way; the warning gives the command to remove that entry); the agent in a host not having read anything through saveslot yet (if you have asked it to record something and nothing was recorded, the host has most likely not allowed it to use saveslot's tools, and the warning says how to allow them; it also appears for a host just connected and not yet used, and goes away after the first use); and the **data scale**, which lists the tables whose row count exceeds the comfort line or the measured line, along with the total number of events, the size of the data directory and the time of the most recent opening of the data, compared against the measured range (chapter 10, section 5, "About data volume and log size"). And **files in the data directory that belong to nothing in the database**: a process killed, or a disk that filled, half way through a storage format upgrade, a table rebuild or a residue clean-up can leave them, and saveslot never deletes them itself. The warning gives their number and total size; when they are over 1% of the data directory, or an upgrade did not happen for want of space, it also says how to reclaim them: put the backup made before the upgrade back and upgrade again when it still matches and holds fewer of these files (a backup made after they appeared holds them too), otherwise export and import into a new home. This item is checked even when the service is not running.
+When something goes wrong, run `saveslot doctor` first. It checks item by item: the service is running, the permissions of the socket and credential files, the data directory is not in a synced folder, the single-writer lock, version consistency, the start-at-login job (the programs it runs are still there, and the Node it uses is a supported version), and the saveslot entries in each host (using the host's own view command, without reading its configuration file). The design has one more item, "whether any deletion is overdue for physical erasure"; this version does not list it yet. Each item's result is "pass / fail / warning". The following give only a warning and do not count as a failure: the system clock being more than 5 minutes behind the end of the log; a host's saveslot entry not showing the path of this saveslot (the host may write it another way; the warning gives the command to remove that entry); the agent in a host not having read anything through saveslot yet (if you have asked it to record something and nothing was recorded, the host has most likely not allowed it to use saveslot's tools, and the warning says how to allow them; it also appears for a host just connected and not yet used, and goes away after the first use); and the **data scale**, which lists the tables whose row count exceeds the comfort line or the measured line, along with the total number of events, the size of the data directory and the time of the most recent opening of the data, compared against the measured range (chapter 10, section 5, "About data volume and log size"). And **files in the data directory that belong to nothing in the database**: a process killed, or a disk that filled, half way through a storage format upgrade, a table rebuild or a residue clean-up can leave them, and saveslot never deletes them itself. The warning gives their number and total size; when they are over 1% of the data directory, or an upgrade did not happen for want of space, it also says how to reclaim them: put the backup made before the upgrade back and upgrade again when it still matches and holds fewer of these files (a backup made after they appeared holds them too), otherwise export and import into a new home. This item is checked even when the service is not running.
 
 **Getting started in server mode**: `saveslot setup --profile <name>` follows the same line, with the steps changed to: if not logged in, `saveslot login` first (add `--device` when there is no browser over SSH); if there is no slot, create one from a template; for the selected hosts, run the add command in its remote form. There is no token on this path: the host obtains the credential itself through OAuth, and the one "Authorize" on the authorization page is that one agreement (section 2), so no permissions are selected here. Only Claude Code and Codex can be attached automatically; for the other hosts use `saveslot connect <host> --profile <name>`. When the host already has a `saveslot` entry (the local one, say), it is not overwritten, and setup gives the command to remove it. It does not switch the profile currently in use, and at the end it suggests `saveslot profile use <name>`. For self-hosting, you also need to initialize on the server first with `saveslot server init` and create an account with `saveslot server user add`.
 
@@ -444,7 +444,7 @@ So a restore is not "just swap the database back"; the restore procedure must be
 | Mode | How it is triggered |
 |---|---|
 | Server mode | The operations command `saveslot server restore --tenant <tenant>` (or `--user <account name>`) |
-| Local mode | `saveslot start --restored` (not provided yet in 0.2.0; see the end of this subsection) |
+| Local mode | `saveslot start --restored` (not provided yet in this version; see the end of this subsection) |
 
 What the restore procedure does, in order: set a "restore in progress" mark in the control plane and add one to the restore count; open the tenant; append a "restore" event; put back the revocations and slot range changes made after the backup; re-apply deletions according to the deletion register; carry out the physical erasures that have already come due; check; clear the mark; serve outside requests.
 
@@ -457,7 +457,7 @@ If the database was swapped directly without going through the procedure, savesl
 
 After detection, in server mode it refuses to serve outside requests and prompts to go through the restore procedure; in local mode it goes through the restore procedure automatically (local mode has only one user and no operator, so refusing service would be pointless). The fallbacks cannot detect every case: when the rollback is very small and there were no deletions in the period, it cannot be seen. So a restore should always be triggered explicitly.
 
-> How it is in 0.2.0: local mode has no restore procedure yet, and `saveslot start` does not accept `--restored`; on opening, finding the "restore in progress" mark, or the number at the end of the log below the highest number, it stops and does not serve, nor does it go through the restore procedure automatically. The highest number is advanced when the tenant is closed and, since 0.4.0, also as soon as a connection is revoked or its range changes, so the first fallback sees only a log wound back to before the latest of these. The second fallback (comparing the deletion register) comes with privacy deletion. In server mode, a log found behind makes the requests to this tenant be answered `internal`, and the answer does not mention `saveslot server restore`.
+> How it is in this version: local mode has no restore procedure yet, and `saveslot start` does not accept `--restored`; on opening, finding the "restore in progress" mark, or the number at the end of the log below the highest number, it stops and does not serve, nor does it go through the restore procedure automatically. The highest number is advanced when the tenant is closed, and also as soon as a connection is revoked or its range changes, so the first fallback sees only a log wound back to before the latest of these. The second fallback (comparing the deletion register) comes with privacy deletion. In server mode, a log found behind makes the requests to this tenant be answered `internal`, and the answer does not mention `saveslot server restore`.
 
 ### Cases the restore procedure cannot cover
 
@@ -498,6 +498,6 @@ Related to deployment and integration:
 | Windows support for local mode | macOS, Linux |
 | saveslot calling a model itself | Understanding and extraction are both done by the user's agent |
 
-0.2.0 provides both modes; what it provides and what it does not yet, see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7.
+This version provides both modes; what it provides and what it does not yet, see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md), section 7.
 
 For the complete scope see [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md); for later plans see [`../spec/01-positioning.md`](../spec/01-positioning.md) "Later plans (not in the first version)".
