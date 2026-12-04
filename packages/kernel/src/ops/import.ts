@@ -41,6 +41,8 @@ export interface StagedImport {
   readonly importedUpto: Seq;
   readonly events: number;
   readonly segments: number;
+  /** The `deletion.confirmed` whose content the file holds as placeholders (09 §5.2), ascending. */
+  readonly placeholders: readonly Seq[];
 }
 
 const BATCH = 200;
@@ -96,7 +98,13 @@ export async function importIntoStaging(o: {
   }
   await flush();
   const s = reader.end();
-  return { manifest: s.manifest, importedUpto: s.upto, events: s.events, segments: s.segments };
+  return {
+    manifest: s.manifest,
+    importedUpto: s.upto,
+    events: s.events,
+    segments: s.segments,
+    placeholders: s.placeholders,
+  };
 }
 
 /** Appends a batch of checked events as they are and applies them, in one transaction. */

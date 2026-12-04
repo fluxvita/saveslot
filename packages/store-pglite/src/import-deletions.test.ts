@@ -4,12 +4,17 @@
 // empty tenant with the file anchor store.
 //
 // - The export that includes the pending content: the import completes, the deletion still pending
-//   with its due time; step ⑥ writes its registry entry as the source's confirmation wrote it, the
-//   next opening's reconciliation has nothing to correct, and replaying the imported log from empty
-//   gives the same state.
-// - The default export, its pending content as placeholders: the file passes step ① (the
-//   confirmation holds its own impact summary as a placeholder of itself), and step ③ refuses it
-//   (`replay_failed` at the confirmation) until it can add the tombstones; the target stays empty.
+//   with its due time; the deleted content is not readable (K11) and `verifyLog` is clean; step ⑥
+//   writes its registry entry as the source's confirmation wrote it, the next opening's
+//   reconciliation has nothing to correct, and replaying the imported log from empty gives the same
+//   state.
+// - A file holding placeholders is refused at step ③ (`replay_failed` at the confirmation) until ③
+//   can add the tombstones; the target stays empty. Which deletions are placeholders is judged by
+//   the blocks (09 §5.2), not by the manifest: the default export (its confirmation holds its own
+//   impact summary as a placeholder of itself, read through ①); a file whose first segment was
+//   exported with the pending content before the confirmation and whose second, by default, after
+//   it (its manifest says `included`); and a default export whose manifest was changed to
+//   `included` (the manifest is under no checksum).
 //
 // Withdrawn and executed deletions are not here: no operation makes either yet. Fictional data.
 
@@ -26,12 +31,14 @@ import {
   importIntoStaging,
   newImportId,
   previewDeletion,
+  query,
   readTail,
   reconcileDeletionRegistry,
   reconcileLog,
   runImport,
   schemaDraft,
   type TenantStore,
+  verifyLog,
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
@@ -78,6 +85,8 @@ const ctx = (tenant: string) =>
 
 let source: TenantStore;
 let sourceAnchor: AnchorStore;
+/** The source exported with the pending content before its deletion was confirmed: `upto` 12. */
+let beforeConfirmation: string[];
 
 beforeAll(async () => {
   source = await open("source");
@@ -115,6 +124,7 @@ beforeAll(async () => {
         )
       ).rows[0]?.source_id as string,
   );
+  beforeConfirmation = await exportOf(true);
   const { binding } = await previewDeletion(source, { sources: [said] });
   await confirmDeletion(source, sourceAnchor, ctx(SOURCE), { binding, handle: "dc_lunch" });
 }, T);
@@ -124,12 +134,12 @@ afterAll(async () => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 }, T);
 
-async function exportOf(includePendingDeletion: boolean): Promise<string[]> {
+async function exportOf(includePendingDeletion: boolean, afterSeq?: number): Promise<string[]> {
   const lines: string[] = [];
   await source.read((tx) =>
     writeExport(
       tx,
-      { exportedAt: "2026-11-10T09:00:00.000Z" as never, includePendingDeletion },
+      { exportedAt: "2026-11-10T09:00:00.000Z" as never, includePendingDeletion, afterSeq },
       async (l) => {
         lines.push(l.replace(/\n$/, ""));
       },
@@ -164,10 +174,12 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
       const t = await target();
       const staging = await open("staging");
       const staged = await importIntoStaging({ staging, body: bodyOf(await exportOf(true), 999) });
+      expect(staged.placeholders).toEqual([]);
       const ev = await appendImportEvent(staging, {
         user: USER as never,
         tenant: TARGET as never,
         manifest: staged.manifest,
+        placeholders: staged.placeholders,
         now: "2026-11-10T10:00:00.000Z" as never,
       });
       const r = await runImport({
@@ -189,6 +201,16 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
       const logged = await deletionsOf(t.dir.current);
       expect(logged).toEqual(await deletionsOf(source));
       expect(logged.map((d) => d.state)).toEqual(["pending"]);
+
+      // K11: the deleted lunch is not readable, the other is; the imported log verifies clean.
+      const read = await query(t.dir.current, ctx(TARGET), { table: "lunches" });
+      expect(read.rows.map((x) => x.values["amount"])).toEqual(["lunch was 30"]);
+      expect(await t.dir.current.read((tx) => verifyLog(tx))).toMatchObject({
+        events: ev.seq,
+        chain: { intact: true },
+        checksum_mismatch: [],
+        index_mismatch: [],
+      });
 
       // ⑥ wrote its entry as the source's confirmation did: same ID, kind, due time, confirmation
       // seq, sources and positions; nothing else in the anchor.
@@ -215,34 +237,71 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
     T,
   );
 
+  /** `file` read through ①–②, refused at ③ (`replay_failed` at the confirmation); target empty. */
+  async function refusedAtThree(file: string[]) {
+    const t = await target();
+    const staging = await open("staging");
+    const staged = await importIntoStaging({ staging, body: bodyOf(file, 999) });
+    const [confirmed] = await deletionsOf(staging);
+    const at = Number(confirmed?.confirmed_seq);
+    expect(staged.placeholders).toEqual([at]);
+    const refused = await appendImportEvent(staging, {
+      user: USER as never,
+      tenant: TARGET as never,
+      manifest: staged.manifest,
+      placeholders: staged.placeholders,
+      now: "2026-11-10T10:00:00.000Z" as never,
+    }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ImportRejected);
+    expect(refused).toMatchObject({ reason: "replay_failed", seq: at });
+    // Nothing appended to the staging log; the target untouched.
+    expect((await staging.read(readTail))?.seq).toBe(staged.manifest.upto);
+    expect((await t.dir.current.read(readTail))?.seq).toBe(1);
+    expect(await t.anchor.read(TARGET as never)).toMatchObject({
+      deletions: [],
+      restoreCount: 0,
+      highWater: 1,
+    });
+  }
+
   it(
-    "as placeholders (the default): read through ①, refused at ③ (replay_failed at the confirmation) until the tombstones come; the target stays empty",
+    "as placeholders (the default): read through ①, refused at ③ until the tombstones come",
     async () => {
-      const t = await target();
-      const staging = await open("staging");
       const file = await exportOf(false);
       expect(JSON.parse(file[0] as string)).toMatchObject({ pending_deletions: "placeholder" });
-      const staged = await importIntoStaging({ staging, body: bodyOf(file, 999) });
-      const [confirmed] = await deletionsOf(staging);
-      const refused = await appendImportEvent(staging, {
-        user: USER as never,
-        tenant: TARGET as never,
-        manifest: staged.manifest,
-        now: "2026-11-10T10:00:00.000Z" as never,
-      }).catch((e: unknown) => e);
-      expect(refused).toBeInstanceOf(ImportRejected);
-      expect(refused).toMatchObject({
-        reason: "replay_failed",
-        seq: Number(confirmed?.confirmed_seq),
+      await refusedAtThree(file);
+    },
+    T,
+  );
+
+  it(
+    "a first segment with the pending content from before the confirmation, a default second after it: refused at ③ by its blocks, though the manifest says included",
+    async () => {
+      const upto = Number(JSON.parse(beforeConfirmation[0] as string).upto);
+      expect(upto).toBe(12);
+      const second = await exportOf(false, upto);
+      expect(JSON.parse(beforeConfirmation[0] as string)).toMatchObject({
+        pending_deletions: "included",
       });
-      // Nothing appended to the staging log; the target untouched.
-      expect((await staging.read(readTail))?.seq).toBe(staged.manifest.upto);
-      expect((await t.dir.current.read(readTail))?.seq).toBe(1);
-      expect(await t.anchor.read(TARGET as never)).toMatchObject({
-        deletions: [],
-        restoreCount: 0,
-        highWater: 1,
+      expect(JSON.parse(second[0] as string)).toMatchObject({
+        pending_deletions: "placeholder",
+        after: upto,
       });
+      await refusedAtThree([...beforeConfirmation, ...second]);
+    },
+    T,
+  );
+
+  it(
+    "a default export whose manifest was changed to included: refused at ③ by its blocks",
+    async () => {
+      const file = await exportOf(false);
+      const tampered = (file[0] as string).replace(
+        '"pending_deletions":"placeholder"',
+        '"pending_deletions":"included"',
+      );
+      expect(tampered).not.toBe(file[0]);
+      await refusedAtThree([tampered, ...file.slice(1)]);
     },
     T,
   );

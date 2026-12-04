@@ -13,11 +13,13 @@
 //
 // Not here yet: the tombstones ③ adds after the event for a placeholder export's pending deletions
 // (`deletion.executed`, trigger `import`, reason `import_placeholder`; 03-deletion «删除之后»). They
-// need apply of `deletion.executed`, which the due execution brings. Until then a placeholder export
-// holding a pending deletion is refused here (`replay_failed`, at its `deletion.confirmed`), before
-// ④, the tenant left empty: imported without its tombstones, the deletion would stay pending and
-// could be withdrawn, though its content never came. An export that includes the pending content
-// imports, its deletions still pending.
+// need apply of `deletion.executed`, which the due execution brings. Until then a file holding a
+// placeholder is refused here (`replay_failed`, at the first such `deletion.confirmed`), before ④,
+// the tenant left empty: imported without its tombstones, the deletion would stay pending and
+// could be withdrawn, though its content never came. Which deletions are placeholders is judged by
+// the file's blocks (09 §5.2), not by the manifest's `pending_deletions`: segments may differ (§8),
+// and the manifest is under no checksum. A file that includes the pending content imports, its
+// deletions still pending.
 
 import type {
   ExportManifest,
@@ -42,6 +44,11 @@ export interface ImportEventInput {
   readonly tenant: TenantId;
   /** The first segment's manifest. */
   readonly manifest: ExportManifest;
+  /**
+   * The `deletion.confirmed` whose content the file holds as placeholders
+   * ({@link StagedImport.placeholders}); none when not given.
+   */
+  readonly placeholders?: readonly Seq[];
   readonly now: Instant;
   /** For tests: the node ID the event takes. */
   readonly node?: NodeId;
@@ -121,18 +128,15 @@ export async function appendImportEvent(
         `the manifest's restore count is not the imported log's own (${latest.restoreCount})`,
       );
     }
-    if (o.manifest.pending_deletions === "placeholder") {
-      const pending = await tx.query<{ confirmed_seq: unknown }>(
-        "SELECT confirmed_seq FROM deletions WHERE state = 'pending' ORDER BY confirmed_seq LIMIT 1",
+    // Any placeholder: its deletion is pending (no tombstones yet) or was withdrawn after the
+    // segment holding it (its content never comes); executed ones wait for the tombstones too.
+    const [placeholder] = o.placeholders ?? [];
+    if (placeholder !== undefined) {
+      throw new ImportRejected(
+        "replay_failed",
+        "the tombstones of a placeholder export's deletions are not in this version",
+        { seq: placeholder },
       );
-      const at = pending.rows[0];
-      if (at !== undefined) {
-        throw new ImportRejected(
-          "replay_failed",
-          "the tombstones of a placeholder export's pending deletions are not in this version",
-          { seq: Number(at.confirmed_seq) as Seq },
-        );
-      }
     }
     const op = await appendOperation(tx, {
       actor: o.user,

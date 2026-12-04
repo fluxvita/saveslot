@@ -170,6 +170,7 @@ describe("a file that is right", () => {
       upto: 4,
       events: 4,
       segments: 1,
+      placeholders: [],
     });
   });
 
@@ -183,6 +184,7 @@ describe("a file that is right", () => {
       upto: 4,
       events: 4,
       segments: 2,
+      placeholders: [],
     });
   });
 
@@ -207,6 +209,8 @@ describe("a file that is right", () => {
       r.events.find((e) => e.seq === seq)?.blocks.find((b) => b.path === "ops/0/set/f2");
     expect(block(2)).toEqual({ path: "ops/0/set/f2", state: "removed", by: 5 });
     expect(block(3)).toEqual({ path: "ops/0/set/f2", state: "placeholder", of: 4 });
+    // Which deletions are placeholders, by block (09 §5.2): what step ③ refuses by.
+    expect(r.summary.placeholders).toEqual([4]);
   });
   it("with a placeholder a deletion gives a block of its own (its impact summary)", () => {
     // 03-deletion «由源数据派生出的内容»: the confirmation lists its own summary among its positions,
@@ -230,6 +234,7 @@ describe("a file that is right", () => {
       state: "placeholder",
       of: 4,
     });
+    expect(r.summary.placeholders).toEqual([4]);
   });
 });
 
