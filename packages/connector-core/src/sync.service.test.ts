@@ -259,6 +259,13 @@ describe("subscribing", () => {
       status: 400,
       extra: { reason: "fields", fields: [] },
     });
+    // The source key only: it is always taken, and the subscription would never write a row.
+    await expect(core.subscribe({ ...base, fields: ["record_id"] })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      extra: { reason: "fields", fields: [] },
+    });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
     expect(sent).toEqual([]);
   });
 

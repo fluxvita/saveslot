@@ -185,7 +185,7 @@ const subscription = await core.subscribe({
   sourceAccount: sources[0].id,
   sourceSlot: "health_connect",
   sourceTable: "weight",
-  fields: ["start_at", "kg"],   // 来源键总会带上
+  fields: ["start_at", "kg"],   // 来源键总会带上；至少还要一个别的字段
   targetSlot: "fitness_log",
   targetTable: "weight",        // 不填就用来源表的名字
   connection: { token, id },    // 服务连接和它的 id（必填）：宿主凭这个 id 吊销它
@@ -270,7 +270,7 @@ sequenceDiagram
 | 413 | `too_large` | 超过 500 个操作 |
 | 501 | `not_in_this_version` | 修改已建好的结构 |
 
-账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源账户、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表、订阅的连接没给 `id`，或 `records` 的 `limit`、`cursor` 不合法，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
+账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源账户、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表或只有来源键、订阅的连接没给 `id`，或 `records` 的 `limit`、`cursor` 不合法，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
 
 ## 安全
 

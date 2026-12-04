@@ -185,7 +185,7 @@ const subscription = await core.subscribe({
   sourceAccount: sources[0].id,
   sourceSlot: "health_connect",
   sourceTable: "weight",
-  fields: ["start_at", "kg"],   // the source key always comes along
+  fields: ["start_at", "kg"],   // the source key always comes along; at least one other field
   targetSlot: "fitness_log",
   targetTable: "weight",        // the source table's name when left out
   connection: { token, id },    // the service connection and its id (required): the host revokes it by that id
@@ -270,7 +270,7 @@ Gateway calls answer the service's error body, `{ "error": { "code", "message", 
 | 413 | `too_large` | More than 500 ops |
 | 501 | `not_in_this_version` | Changing a layout once made |
 
-The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's, a subscription's connection without its `id`, and a `limit` or `cursor` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
+The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's or only its source key, a subscription's connection without its `id`, and a `limit` or `cursor` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
 
 ## Security
 

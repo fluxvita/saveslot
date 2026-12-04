@@ -565,6 +565,15 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           fields: unknown,
         });
       }
+      // Key fields only: the source key is always taken, and nothing else would be written.
+      if (req.fields.every((f) => source.external_key.includes(f))) {
+        throw new CoreError(
+          400,
+          "invalid_argument",
+          "fields must name at least one field outside the source key",
+          { reason: "fields", fields: [] },
+        );
+      }
       const name = req.targetTable ?? source.name;
       await ensureTargetTable(
         options.saveslot,
