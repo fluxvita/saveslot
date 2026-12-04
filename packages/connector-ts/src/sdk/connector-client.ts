@@ -820,6 +820,9 @@ function invalid(field: string, message: string): SaveslotError {
 /** A refusal of a draft for its `labels`: a service that does not take the key. */
 function refusesLabels(err: unknown): boolean {
   if (!(err instanceof SaveslotError) || err.code !== "invalid_argument") return false;
+  // An unknown key, not a label refused for its value: a service that keeps labels and refuses one
+  // is told as it is, rather than all of them dropped.
+  if (err.details?.["reason"] !== "malformed") return false;
   const param = err.details?.["param"];
   return typeof param === "string" && /(^|\/)labels$/.test(param);
 }
