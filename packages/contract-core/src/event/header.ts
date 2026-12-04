@@ -6,9 +6,10 @@
 // - `trigger` appears only on head events whose `actor` is `system` (§2.1, §4.6, §6.9).
 // - `node_id`, `restore_count`, `restore_id`, `restored_to`, `high_water`, `imported_upto` appear
 //   only where §2.1 lists them.
-// - `v` is the type's format version (§1.6): 1 for every type, 2 for `slot.policy_set` as a head
-//   event (`policy.set`), and 2 for a `schema.compiled` that uses the slot's description (§5.5).
-//   FORMAT_VERSIONS lists the versions of each type.
+// - `v` is the type's format version (§1.6): 1 for every type; 2 for `slot.policy_set` as a head
+//   event (`policy.set`), 3 when its policy holds `undo_revoke_others`; 2 for a `schema.compiled`
+//   that uses the slot's description (§5.5); 2 for an `item.created` or `item.refreshed` that uses a
+//   shape of `other_writer` (§5.8). FORMAT_VERSIONS lists the versions of each type.
 
 import type { Trigger } from "./enums.ts";
 import type {
@@ -113,7 +114,8 @@ export type PrincipalRevokedHeader =
 
 /**
  * `slot.policy_set` (§5.4): at `v` = 1 a member of the slot-creating operation (the initial policy);
- * at `v` = 2 a head event by a user principal, a change of the policy (`policy.set`).
+ * at `v` = 2 or 3 a head event by a user principal, a change of the policy (`policy.set`), at 3
+ * exactly when the policy holds `undo_revoke_others`.
  */
 export type SlotPolicySetHeader =
   | (Member<"slot.policy_set"> & InSlot)

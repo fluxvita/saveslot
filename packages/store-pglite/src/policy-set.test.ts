@@ -205,64 +205,19 @@ describe("policy.set", () => {
   );
 
   it(
-    "undo_revoke_others: user_confirms is written at v = 3 with the key, apply at v = 2 without it, auto_apply copied",
+    "undo_revoke_others: reads apply, and is not taken until a connection's undo is judged by it",
     async () => {
-      const policyEvents = async () =>
-        (
-          await rows(
-            `SELECT e.header, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'policy'
-             WHERE e.type = 'slot.policy_set' ORDER BY e.seq`,
-          )
-        ).map((r) => ({
-          v: JSON.parse(r["header"] as string).v,
-          policy: JSON.parse(r["body"] as string),
-        }));
       expect(await policyGet(s.store, ctx(), { slot: "ledger" })).toMatchObject({
         undo_revoke_others: "apply",
       });
-      expect(await set({ slot: "ledger", undo_revoke_others: "user_confirms" })).toMatchObject({
-        policy_version: 2,
-        auto_apply: ALL,
-        undo_revoke_others: "user_confirms",
-      });
-      // Only auto_apply given: the key is copied as it is, still at v = 3.
-      await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
-      expect(await set({ slot: "ledger", undo_revoke_others: "apply" })).toMatchObject({
-        policy_version: 4,
-        auto_apply: WITHOUT_OPTIONAL,
-        undo_revoke_others: "apply",
-      });
-      const written = await policyEvents();
-      expect(written.map((e) => [e.v, e.policy.undo_revoke_others])).toEqual([
-        [1, undefined],
-        [3, "user_confirms"],
-        [3, "user_confirms"],
-        [2, undefined],
-      ]);
-      // Back at apply, the same bytes as a policy that never had the key.
-      expect(Object.keys(written[3]?.policy)).toEqual(Object.keys(written[0]?.policy));
-    },
-    T,
-  );
-
-  it(
-    "undo_revoke_others: the same policy as now appends nothing; neither key, or a value not known, is refused",
-    async () => {
       const before = await tail();
-      expect(await set({ slot: "ledger", undo_revoke_others: "apply" })).toMatchObject({
-        policy_version: 1,
-      });
-      expect(
-        await set({ slot: "ledger", auto_apply: ALL, undo_revoke_others: "apply" }),
-      ).toMatchObject({ policy_version: 1 });
-      expect(await tail()).toBe(before);
-      expect(await thrown(() => set({ slot: "ledger" }))).toMatchObject({
-        code: "invalid_argument",
-        reason: "missing",
-      });
-      for (const v of ["user-confirms", "ask", null, true])
-        expect(await thrown(() => set({ slot: "ledger", undo_revoke_others: v }))).toMatchObject({
-          code: "invalid_argument",
+      for (const p of [
+        { undo_revoke_others: "user_confirms" },
+        { undo_revoke_others: "apply" },
+        { auto_apply: ALL, undo_revoke_others: "user_confirms" },
+      ])
+        expect(await thrown(() => set({ slot: "ledger", ...p }))).toMatchObject({
+          code: "not_in_this_version",
           param: "undo_revoke_others",
         });
       expect(await tail()).toBe(before);
@@ -492,8 +447,6 @@ describe("the log replayed", () => {
     async () => {
       await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
       await set({ slot: "ledger", auto_apply: ALL });
-      await set({ slot: "ledger", undo_revoke_others: "user_confirms" });
-      await set({ slot: "ledger", undo_revoke_others: "apply" });
       expect(await replayed()).toEqual({ result: "applied", same: true });
     },
     T,
@@ -556,15 +509,11 @@ describe("the log replayed", () => {
 // header with the same table (`headerCheck`) before it replays the events with `parseEvent`; a `v`
 // that FORMAT_VERSIONS does not list for the type is refused there, as a format it does not know.
 describe("export and import", () => {
-  async function imported(edit?: (h: Record<string, unknown>) => void, v = 2) {
-    await set(
-      v === 3
-        ? { slot: "ledger", undo_revoke_others: "user_confirms" }
-        : { slot: "ledger", auto_apply: WITHOUT_OPTIONAL },
-    );
+  async function imported(edit?: (h: Record<string, unknown>) => void) {
+    await set({ slot: "ledger", auto_apply: WITHOUT_OPTIONAL });
     const lines = await s.store.read((tx) => exportLinesOf(tx));
     const last = lines.at(-1) as { h: Record<string, unknown> };
-    expect([last.h["type"], last.h["v"]]).toEqual(["slot.policy_set", v]);
+    expect([last.h["type"], last.h["v"]]).toEqual(["slot.policy_set", 2]);
     edit?.(last.h);
     const staging = await openReusable("saveslot-policy-set-staging-");
     try {
@@ -587,14 +536,6 @@ describe("export and import", () => {
     "a change of the policy (v = 2) is imported",
     async () => {
       expect(await imported()).toBe("imported");
-    },
-    T,
-  );
-
-  it(
-    "a change to user_confirms (v = 3) is imported",
-    async () => {
-      expect(await imported(undefined, 3)).toBe("imported");
     },
     T,
   );
