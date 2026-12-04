@@ -822,6 +822,29 @@ describe("planEvent: pending items", () => {
     expect(changes[3]).toEqual({ kind: "flag_valid", item: ITEM, spans: null });
   });
 
+  it("item.refreshed with target.other_writer: a log of a later saveslot, not read without it", () => {
+    const refreshed = op(50, [
+      writeHead(),
+      {
+        type: "item.refreshed",
+        v: 2,
+        slot: SLOT,
+        blocks: {
+          target: {
+            item: ITEM,
+            by_event: 52,
+            writer_had_read: false,
+            cause: "target_overwritten",
+            other_writer: true,
+          },
+        },
+      },
+    ])[1] as ApplyEvent;
+    expect(reason(refreshed, { item: { state: "open", nextEntry: 6 } })).toBe(
+      "unknown_version: target.other_writer is not kept yet",
+    );
+  });
+
   it("an update of an item that is missing or not open is inconsistent: decided in the plan", () => {
     const superseded = op(60, [
       writeHead(),

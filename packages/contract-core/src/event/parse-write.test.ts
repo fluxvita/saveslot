@@ -1553,6 +1553,33 @@ describe("parseEvent: rules between the blocks of one write event", () => {
       expect(parse(withBlock(created, "impact/1", bad))).toMatchObject({ ok: false });
   });
 
+  it("impact: the existence gap only on an awaiting item on a row, never on item.merged", () => {
+    const seg = S("item.created (other writer)").blocks["impact/1"];
+    // item.merged only extends a conflict item and stays at v = 1: an older kernel refuses the
+    // segment there as invalid, so this one does too.
+    const merged = withBlock(S("item.merged"), "impact/0", seg);
+    expect(issues(parse(merged))).toContain("impact/0: existence on item.merged");
+    // A state table's entity gets per-field gaps with `valid`, not the whole-row segment.
+    const created = S("item.created (other writer)");
+    const { row: _row, ...t } = created.blocks["target"] as Record<string, unknown>;
+    const onEntity = withBlock(created, "target", { ...t, entity: ENTITY });
+    const rule = "impact/1: existence only on an awaiting item on a row";
+    expect(issues(parse(onEntity))).toContain(rule);
+    // A conflict item never has it either.
+    const conflict = withHeader(withBlock(S("item.created"), "impact/1", seg), { v: 2 });
+    expect(issues(parse(conflict))).toContain(rule);
+  });
+
+  it("item.refreshed: other_writer not on entries_restored or matched_changed", () => {
+    for (const name of ["item.refreshed (entries restored)", "item.refreshed (matched changed)"]) {
+      const s = S(name);
+      const t = s.blocks["target"] as Record<string, unknown>;
+      const bad = withHeader(withBlock(s, "target", { ...t, other_writer: true }), { v: 2 });
+      expect(parse(bad)).toMatchObject({ ok: false });
+      expect(issues(parse(bad)).some((i) => i.startsWith("target"))).toBe(true);
+    }
+  });
+
   it("item.created: a schema change has no candidates", () => {
     const sc = withBlock(
       S("item.created (schema change)"),
