@@ -150,8 +150,21 @@ const meets = (c: EndCell, p: string | null): boolean =>
   p === null ? c.vt === null : c.vf === p || c.vt === p;
 
 /**
+ * Whether a revoke cell `c` meets P with an end the revoke does not state itself there: a revoke
+ * of the whole entity has no interval of its own (`unspanned`), and a revoke of an interval holds
+ * cells only where there was existence to revoke, so a cell of it cut short of its interval ends
+ * where that existence did. Such an end is resolved from the existence it revoked.
+ */
+const borrowedEnd = (c: EndCell, p: string | null): boolean => {
+  if (!meets(c, p)) return false;
+  if (unspanned(c)) return true;
+  if (p === null) return !endsAt(c, "to", null);
+  return (c.vf === p && !endsAt(c, "from", p)) || (c.vt === p && !endsAt(c, "to", p));
+};
+
+/**
  * One side's vote on `target`'s end at P (`targetEndWithheld`); undefined when nothing there gives
- * it. The walk back through revokes of the whole entity needs no bound: `prior` gives the cells in
+ * it. The walk back through revokes (`borrowedEnd`) needs no bound: `prior` gives the cells in
  * effect just before the revoke's operation, so a revoke found there was recorded earlier, and
  * each step goes to an earlier operation.
  */
@@ -187,9 +200,10 @@ function sideVote(
   }
   const r = vote(revokes, revokes, p, start);
   if (r !== undefined) votes.push(r);
-  // A revoke of the whole entity meeting P: the existence it revoked votes, as it stood then.
+  // A revoke meeting P with an end it does not state there (`borrowedEnd`): the existence it
+  // revoked votes, as it stood then.
   if (prior !== undefined)
-    for (const c of all.filter((x) => unspanned(x) && meets(x, p))) {
+    for (const c of all.filter((x) => borrowedEnd(x, p))) {
       const v = sideVote(prior(c), "existence", p, start, prior);
       if (v !== undefined) votes.push(v);
     }

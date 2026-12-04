@@ -31,7 +31,13 @@ import { stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellEnds, cellGiver, cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
+import {
+  cellEnds,
+  cellGiver,
+  cellWithheld,
+  readableContentOf,
+  withholdingIn,
+} from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
 import { type CellEnds, type EndCell, targetEndWithheld } from "./ends.ts";
 import {

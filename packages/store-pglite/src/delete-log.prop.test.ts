@@ -642,6 +642,30 @@ const revokeStarts = (store: PgliteTenantStore, op: number, entity: string): Pro
   });
 
 /**
+ * The days operation `op` states itself in blocks still kept (listed by no deletion still pending):
+ * the intervals of its own items (`span/…`) and, for a deletion or a cancellation, of the items it
+ * restates (`restated/<k>`, other than `dropped`). An end `changes` takes from the side after the
+ * operation is one of these; a day only removed content states is not. Read off the content table,
+ * by the stated dates only.
+ */
+const ownDays = (store: PgliteTenantStore, op: number): Promise<Set<string>> =>
+  store.read(async (tx) => {
+    const r = await tx.query<{ body: string }>(
+      `SELECT v.body FROM events e JOIN content v ON v.seq = e.seq
+       WHERE e.op = $1 AND (v.path LIKE 'span/%' OR v.path LIKE 'restated/%') AND v.body IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = v.seq AND p.path = v.path)`,
+      [op],
+    );
+    const out = new Set<string>();
+    for (const x of r.rows) {
+      const b = JSON.parse(x.body) as Json;
+      if (b.status === "dropped") continue;
+      for (const d of [b.valid?.from, b.valid?.to]) if (typeof d === "string") out.add(d);
+    }
+    return out;
+  });
+
+/**
  * On a state table, under the deletions pending: every day a `changes` entry gives is one `as_of`
  * gives at the entry's operation or just before it (the decision on interval ends of deleted
  * content: both reads give the same days; an end comes from the side after the operation first,
@@ -652,9 +676,15 @@ const revokeStarts = (store: PgliteTenantStore, op: number, entity: string): Pro
  * - on a revoke's entry (`*` and the fields it empties), its start, where it is the very start
  *   that revoke states in a block still kept (`revokeStarts`): a revoke kept states it itself,
  *   and `as_of` leaves it out where the stretch before has neither value nor start given and is
- *   not listed (the result is then marked `partially_deleted`, which is required here).
+ *   not listed (the result is then marked `partially_deleted`, which is required here);
+ * - a day the entry's operation states itself in a block still kept (`ownDays`): its item gives
+ *   it after the operation, and `as_of` leaves it out where the stretches on both sides of it hold
+ *   the same value after the operation (merged) and the side before is withheld.
  */
-async function changesDaysInAsOf(store: PgliteTenantStore, seen: { daysChecked: number }) {
+async function changesDaysInAsOf(
+  store: PgliteTenantStore,
+  seen: { daysChecked: number; ownDays: number },
+) {
   const ctx = READ_CTX();
   const ch: Json = await history(store, ctx, {
     table: "entities",
@@ -685,6 +715,10 @@ async function changesDaysInAsOf(store: PgliteTenantStore, seen: { daysChecked: 
             end === "valid_from" &&
             at.partially_deleted === true &&
             (await revokeStarts(store, e.seq, ENTITY)).has(day);
+          if ((await ownDays(store, e.seq)).has(day)) {
+            seen.ownDays++;
+            continue;
+          }
           expect({
             seq: e.seq,
             field: name,
@@ -827,6 +861,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     revokeInterval: 0,
     /** Days of `changes` entries checked against `as_of` (state table). */
     daysChecked: 0,
+    /** Of those, days `as_of` leaves out that the entry's operation states itself (`ownDays`). */
+    ownDays: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
