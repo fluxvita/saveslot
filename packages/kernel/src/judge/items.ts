@@ -312,7 +312,10 @@ export function proposalImpact(
  * An awaiting item's impact (09 §5.8): the stretches the write would overwrite (high impact ①)
  * and the later writes an `undo` would take back or hide (④).
  */
-export function awaitingImpact(state: RowState, j: Judgement): ImpactEntry[] {
+export function awaitingImpact(
+  state: RowState,
+  j: Pick<Judgement, "record" | "overwritten">,
+): ImpactEntry[] {
   const out: ImpactEntry[] = [];
   for (const o of j.overwritten) {
     // A stretch without a value is a gap the write fills (04-contract-types `filled_gaps`); a

@@ -266,7 +266,8 @@ const ROUTES: readonly Route[] = [
     parts: ["slot"],
     params: ([slot], q) => ({ ...q, slot }),
   }),
-  // The slot's name in the path; the body `{ "auto_apply": [...] }` (04-contract §17).
+  // The slot's name in the path; the body `{ "auto_apply"?: [...], "undo_revoke_others"?: … }`,
+  // at least one of the two (04-contract §17).
   route("PUT", "/v1/slots/{}/policy", "policy_set", {
     operation: "policy.set",
     parts: ["slot"],

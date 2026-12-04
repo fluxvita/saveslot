@@ -1,0 +1,419 @@
+// A privacy deletion on a slot whose policy has `undo_revoke_others: user_confirms` (decision record
+// undo-of-another-writer-by-policy.md §4): `other_writer` judged again on the state after the
+// deletion, the two refusals, and what a connection did that removes another principal's values
+// only after the deletion, listed apart. Through the real write and deletion paths. Fictional IDs
+// and values.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  type DeletionBinding,
+  pending,
+  policySet,
+  previewDeletion,
+  query,
+  type ReadTx,
+  readTail,
+  reconcileLog,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"6".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+const A = `ci_${"2".repeat(26)}`;
+const B = `ci_${"3".repeat(26)}`;
+
+/** A table no ref field points to. */
+const NOTES = {
+  name: "notes",
+  kind: "base",
+  description: "one row per note",
+  time: { type: "none" },
+  fields: [
+    { name: "title", type: "text", required: true, description: "what" },
+    { name: "body", type: "text", description: "more" },
+  ],
+};
+/** A table `meetings.person` refers to. */
+const PEOPLE = {
+  name: "people",
+  kind: "base",
+  description: "a person",
+  time: { type: "none" },
+  fields: [
+    { name: "name", type: "text", required: true, description: "who" },
+    { name: "phone", type: "text", description: "how to call" },
+  ],
+};
+const MEETINGS = {
+  name: "meetings",
+  kind: "base",
+  description: "a meeting",
+  time: { type: "none" },
+  fields: [
+    { name: "topic", type: "text", required: true, description: "what about" },
+    {
+      name: "person",
+      type: "ref",
+      description: "with whom",
+      ref: { table: "people", target: "row" },
+    },
+  ],
+};
+
+/** Rows the same by title: a second one opens a `flagged` item. */
+const NAMED = {
+  name: "named",
+  kind: "base",
+  description: "named rows",
+  time: { type: "none" },
+  duplicate_keys: [["title"]],
+  fields: [
+    { name: "title", type: "text", required: true, description: "a name" },
+    { name: "body", type: "text", description: "more" },
+  ],
+};
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+const ctx = (actor: string = USER) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-10T0${Math.floor(++minute / 60) % 10}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const w = (actor: string, ops: unknown[], evidence: string): Promise<Any> =>
+  write(s.store, ctx(actor), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: evidence }],
+    ops,
+  });
+const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+const sourceId = (text: string) =>
+  s.store.read(async (tx: ReadTx) => {
+    const r = await tx.query<{ source_id: string }>(
+      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%${text}%`],
+    );
+    return r.rows[0]?.source_id as string;
+  });
+const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
+  try {
+    await f();
+  } catch (e) {
+    return e;
+  }
+  return undefined;
+};
+const preview = async (...texts: string[]) =>
+  previewDeletion(s.store, { sources: await Promise.all(texts.map(sourceId)) });
+const confirm = (binding: DeletionBinding) =>
+  confirmDeletion(s.store, anchor, ctx(), { binding, handle: "dc_test" });
+/** A deletion refused as a whole, recording nothing. */
+const refusedAs = async (texts: string[], kind: string) => {
+  const at = await tail();
+  const e = await thrown(() => preview(...texts));
+  expect([e?.code, e?.detail?.reason, e?.detail?.kind]).toEqual([
+    "internal",
+    "not_implemented",
+    kind,
+  ]);
+  expect(await tail()).toBe(at);
+  return e;
+};
+const confirming = () =>
+  policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" });
+const row = (r: Any) => r.ops[0]?.target?.row as string;
+const ver = (r: Any) => r.ops[0]?.ver as string;
+const itemOf = (r: Any) => r.pending?.[0]?.id as string | undefined;
+const itemState = (id: string) =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ state: string }>("SELECT state FROM pending_items WHERE id = $1", [
+      id,
+    ]);
+    return r.rows[0]?.state;
+  });
+const rows = async (table: string): Promise<Any[]> =>
+  ((await query(s.store, ctx(), { table })) as Any).rows;
+const replaysTheSame = async () => {
+  await scratch.reset();
+  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+  expect(r.mismatches).toEqual([]);
+};
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-undo-others-del-");
+  scratch = await openReusable("saveslot-undo-others-del-scratch-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-undo-others-del-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [NOTES, PEOPLE, MEETINGS, NAMED],
+    },
+  });
+  await confirming();
+}, T);
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A note A wrote, its body then changed by B; A revokes it: awaiting, `other_writer`. */
+async function revokeOfB(
+  table = "notes",
+  fields: Record<string, string> = { title: "plan", body: "draft" },
+) {
+  const a = await w(A, [{ intent: "insert", table, set: fields }], "A wrote it");
+  const id = row(a);
+  const key = Object.keys(fields)[1] as string;
+  const b = await w(
+    B,
+    [{ intent: "update", table, row: id, ver: ver(a), set: { [key]: "final" } }],
+    "B changed it",
+  );
+  const r = await w(A, [{ intent: "revoke", table, row: id, ver: ver(b) }], "A revokes it");
+  expect(r.pending[0]?.reason ?? r.pending[0]?.cause).toBeDefined();
+  return { a, b, r, id, item: itemOf(r) as string };
+}
+
+describe("other_writer judged again in the replay (§4)", () => {
+  it(
+    "B's write deleted: A's revoke removes only A's values now and takes effect at its own number; the item is superseded",
+    async () => {
+      const { id, item } = await revokeOfB();
+      expect(item).toBeDefined();
+      const p = await preview("B changed it");
+      expect(p.preview.now_effective.map((x: Any) => x.item)).toEqual([item]);
+      expect(p.preview.now_removes_others).toBeUndefined();
+      await confirm(p.binding);
+      expect(await itemState(item)).not.toBe("open");
+      expect((await rows("notes")).some((x) => x.id === id)).toBe(false);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "in one request A overwrites B's value and revokes the row; deleting another write of A's on the row leaves the revoke awaiting",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const b = await w(
+        B,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "final" } }],
+        "B wrote the body",
+      );
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { title: "plan 2" } }],
+        "A renamed it",
+      );
+      const both = await w(
+        A,
+        [
+          { intent: "update", table: "notes", row: id, ver: ver(a2), set: { body: "mine" } },
+          { intent: "revoke", table: "notes", row: id },
+        ],
+        "A takes it over and drops it",
+      );
+      const item = itemOf(both) as string;
+      expect(item).toBeDefined();
+      const p = await preview("A renamed it");
+      expect(p.preview.now_effective).toEqual([]);
+      await confirm(p.binding);
+      expect(await itemState(item)).toBe("open");
+      // Still awaiting for other_writer; in the deletion's grace period no decision is offered.
+      const d = (await pending(s.store, ctx(A), { id: item })) as Any;
+      expect(d).toMatchObject({ reason: "other_writer", decisions: [] });
+      expect(d.blocked?.reason).toBe("pending_deletion");
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a deletion refused as a whole (§4)", () => {
+  it(
+    "on a table referred to, A's awaiting revoke would take effect: revoke_awaiting_now_effective naming its item; after a reject the same deletion goes through",
+    async () => {
+      const { item } = await revokeOfB("people", { name: "Ana", phone: "1" });
+      const e = await refusedAs(["B changed it"], "revoke_awaiting_now_effective");
+      expect(e?.detail?.item).toBe(item);
+      const d = (await pending(s.store, ctx(A), { id: item })) as Any;
+      await resolve(s.store, ctx(A), { id: item, decision: "reject", item_ver: d.item_ver });
+      const p = await preview("B changed it");
+      await confirm(p.binding);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "on a table referred to, B's words the row's only source: the row goes, the item closes, no refusal",
+    async () => {
+      const b = await w(
+        B,
+        [{ intent: "insert", table: "people", set: { name: "Bo" } }],
+        "B added Bo",
+      );
+      const id = row(b);
+      const r = await w(
+        A,
+        [{ intent: "revoke", table: "people", row: id, ver: ver(b) }],
+        "A drops Bo",
+      );
+      const item = itemOf(r) as string;
+      expect(item).toBeDefined();
+      const p = await preview("B added Bo");
+      await confirm(p.binding);
+      expect(await itemState(item)).not.toBe("open");
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("listed apart: now_removes_others (§4)", () => {
+  it(
+    "A revoked a row whose body B wrote and A then overwrote (only A's values, in effect at once); A's overwrite deleted: the revoke now removes B's body, as recorded, listed with B",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const b = await w(
+        B,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "B's" } }],
+        "B wrote the body",
+      );
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { body: "A's" } }],
+        "A rewrote the body",
+      );
+      const r = await w(
+        A,
+        [{ intent: "revoke", table: "notes", row: id, ver: ver(a2) }],
+        "A drops it",
+      );
+      expect(itemOf(r)).toBeUndefined();
+      const p = await preview("A rewrote the body");
+      expect(p.preview.now_removes_others).toEqual([
+        {
+          seq: r.ops[0].seq ?? expect.any(Number),
+          target: { table: "notes", row: id },
+          writers: [expect.objectContaining({ id: B })],
+        },
+      ]);
+      expect(p.preview.now_removes_others_total).toBe(1);
+      const done = (await confirm(p.binding)) as Any;
+      expect(done.now_removes_others).toEqual(p.preview.now_removes_others);
+      expect((await rows("notes")).some((x) => x.id === id)).toBe(false);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "the same done by the user: not listed",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const b = await w(
+        B,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "B's" } }],
+        "B wrote the body",
+      );
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(b), set: { body: "A's" } }],
+        "A rewrote the body",
+      );
+      await w(USER, [{ intent: "revoke", table: "notes", row: id, ver: ver(a2) }], "drop it");
+      const p = await preview("A rewrote the body");
+      expect(p.preview.now_removes_others).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "A's revoke of a flagged row, removing only A's values then; A's overwrite deleted: listed with its item and decision, and B",
+    async () => {
+      await w(A, [{ intent: "insert", table: "named", set: { title: "plan" } }], "A's first plan");
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "named", set: { title: "plan" } }],
+        "A's second plan",
+      );
+      const id = row(a);
+      const flagged = itemOf(a) as string;
+      expect(flagged).toBeDefined();
+      const b = await w(
+        B,
+        [{ intent: "update", table: "named", row: id, ver: ver(a), set: { body: "B's" } }],
+        "B wrote the body",
+      );
+      await w(
+        A,
+        [{ intent: "update", table: "named", row: id, ver: ver(b), set: { body: "A's" } }],
+        "A rewrote the body",
+      );
+      const d = (await pending(s.store, ctx(A), { id: flagged })) as Any;
+      await resolve(s.store, ctx(A), { id: flagged, decision: "revoke", item_ver: d.item_ver });
+      const p = await preview("A rewrote the body");
+      expect(p.preview.now_removes_others).toEqual([
+        expect.objectContaining({
+          target: { table: "named", row: id },
+          item: flagged,
+          decision: "revoke",
+          writers: [expect.objectContaining({ id: B })],
+        }),
+      ]);
+    },
+    T,
+  );
+});

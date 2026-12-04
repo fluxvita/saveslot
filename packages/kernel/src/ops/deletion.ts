@@ -223,7 +223,23 @@ export interface DeletionPreview {
    * key values are cleared with them (04-contract-types `DeletionPreviewResult`). Absent when none.
    */
   readonly group_keys_cleared?: readonly { readonly table: string; readonly count: number }[];
+  /**
+   * What a connection did under `undo_revoke_others: user_confirms` that removes another
+   * principal's stretches only after the deletion (04-contract-types
+   * `DeletionPreviewResult.now_removes_others`): it takes effect as recorded. Absent when none.
+   */
+  readonly now_removes_others?: readonly NowRemovesOthers[];
+  readonly now_removes_others_total?: number;
   readonly not_deleted: readonly NotDeleted[];
+}
+
+/** One entry of `now_removes_others`: the write or resolution, its target, the writers. */
+export interface NowRemovesOthers {
+  readonly seq: Seq;
+  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly item?: string;
+  readonly decision?: string;
+  readonly writers: readonly unknown[];
 }
 
 export interface PreviewOutcome {
@@ -284,6 +300,10 @@ async function writersOf(tx: ReadTx, ops: readonly number[]): Promise<Writers> {
   return { byOp, who: await actorsNow(tx, [...byOp.values()]) };
 }
 
+/** The operations whose writers `now_removes_others` names. */
+const removesOthersOps = (plan: DeletionPlan): number[] =>
+  plan.rows.flatMap((r) => r.removesOthersNow.flatMap((x) => x.ops));
+
 interface Writers {
   readonly byOp: ReadonlyMap<number, string>;
   readonly who: ReadonlyMap<string, unknown>;
@@ -299,6 +319,7 @@ function previewOf(
   const nowEffective: NowEffective[] = [];
   const nowAwaiting: (NowAwaiting & { readonly opened: string })[] = [];
   const superseded: SupersededItem[] = [];
+  const removesOthers: NowRemovesOthers[] = [];
   plan.rows.forEach((r, n) => {
     const out = items[n];
     if (out === undefined) return;
@@ -371,6 +392,16 @@ function previewOf(
     for (const id of out.superseded) {
       superseded.push({ item: id, type: r.items.get(id)?.type ?? "conflict", reason: "deleted" });
     }
+    for (const x of r.removesOthersNow) {
+      const ids = [...new Set(x.ops.flatMap((o) => writers.byOp.get(o) ?? []))].sort();
+      removesOthers.push({
+        seq: x.seq,
+        target,
+        ...(x.item !== undefined ? { item: x.item } : {}),
+        ...(x.decision !== undefined ? { decision: x.decision } : {}),
+        writers: ids.map((id) => writers.who.get(id) ?? id),
+      });
+    }
   });
   const byFirst = <T extends { seq?: Seq; item?: unknown }>(xs: T[]) => xs.slice(0, LIST_LIMIT);
   // The derived values the deletion changes (03-deletion «预览与回执要写明的内容»: "重算多少个派生
@@ -400,6 +431,12 @@ function previewOf(
     ...(cleared.size > 0
       ? { group_keys_cleared: [...cleared].map(([table, count]) => ({ table, count })) }
       : {}),
+    ...(removesOthers.length > 0
+      ? {
+          now_removes_others: removesOthers.slice(0, LIST_LIMIT),
+          now_removes_others_total: removesOthers.length,
+        }
+      : {}),
     not_deleted: notDeleted,
   };
 }
@@ -417,7 +454,7 @@ async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome
     preview: {
       ...previewOf(
         plan,
-        await writersOf(tx, impactOps(plan.items)),
+        await writersOf(tx, [...impactOps(plan.items), ...removesOthersOps(plan)]),
         await notDeletedOf(tx, plan.sourceIds),
       ),
       slot: name,
@@ -943,7 +980,7 @@ export async function confirmDeletion(
         receipt: receiptOf(
           previewOf(
             plan,
-            await writersOf(tx, impactOps(items)),
+            await writersOf(tx, [...impactOps(items), ...removesOthersOps(plan)]),
             await notDeletedOf(tx, input.binding.sources),
             items,
           ),

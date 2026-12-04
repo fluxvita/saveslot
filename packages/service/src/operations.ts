@@ -646,6 +646,7 @@ export async function runOperation(o: {
           keysOnly(params, [
             "slot",
             "auto_apply",
+            "undo_revoke_others",
             "effective_value_rule",
             "rank",
             "high_impact",

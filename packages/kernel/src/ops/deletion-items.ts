@@ -220,6 +220,11 @@ export function itemEventsOf(input: {
   readonly newId: () => string;
   /** The slot's policy version now, recorded by each item created (09 §5.8). */
   readonly policyVersion: number;
+  /**
+   * The events of the undos and revokes whose items list what they would remove (decision record
+   * undo-of-another-writer-by-policy.md §3): a connection's, under `user_confirms`.
+   */
+  readonly removes?: ReadonlySet<number>;
 }): ItemEventsOut {
   const { layer, after, self } = input;
   // Members or candidates going back to their original item, one an earlier deletion superseded
@@ -245,6 +250,10 @@ export function itemEventsOf(input: {
   const tracked = new Map(
     withProposals(after, trackedItems(input.events, open)).map((t) => [t.item as string, t]),
   );
+  for (const t of tracked.values()) {
+    if (t.type === "awaiting_confirmation" && input.removes?.has(t.origin) === true)
+      t.removes = true;
+  }
   const contentsOf = (t: TrackedItem) => contentBlocks(itemContents(after, t, at));
   const created: NewEvent[] = [];
   const opened: OpenedOut[] = [];

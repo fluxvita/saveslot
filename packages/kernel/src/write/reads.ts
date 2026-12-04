@@ -446,7 +446,7 @@ export async function proposalPolicies(
   const out = new Map<number, { actor: string; confirmsOthers: boolean }>();
   if (origins.length === 0) return out;
   const heads = await tx.query<{ seq: unknown; slot: string; actor: string; ctx: string | null }>(
-    `SELECT o.seq, o.slot, h.actor, c.body AS ctx FROM events o JOIN events h ON h.seq = o.op
+    `SELECT o.seq, o.slot, h.actor, c.body AS ctx FROM events o JOIN events h ON h.seq = COALESCE(o.op, o.seq)
      LEFT JOIN ${READABLE_CONTENT} c ON c.seq = h.seq AND c.path = 'ctx'
      WHERE o.seq = ANY($1)`,
     [origins] as never,
