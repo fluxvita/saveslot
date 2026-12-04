@@ -75,10 +75,13 @@ import {
   planPremiseChanged,
 } from "./premises.ts";
 import {
+  constSources,
+  filledRows,
   planRebuildRow,
   RebuildError,
   type RebuildSpec,
   rebuildRows,
+  SWITCH_PLACEHOLDER,
   tableChecksum,
 } from "./rebuild.ts";
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
@@ -102,7 +105,9 @@ import {
 
 export type { ItemInput } from "./items.ts";
 export * from "./model.ts";
+export { SWITCH_PLACEHOLDER } from "./rebuild.ts";
 export {
+  backfillOf,
   baseTableDdl,
   type MigrationInput,
   rebuilds,
@@ -1900,38 +1905,11 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await tx.query("DELETE FROM external_keys WHERE table_id = $1", [c.table_id]);
       return;
     case "table_rebuild": {
-      const versions = [
-        ...(await slotVersions(tx, c.slot)),
-        {
-          sv: c.version.sv,
-          switchedSeq: seq,
-          compiled: c.version.compiled,
-          changes: c.version.changes,
-        },
-      ];
-      const spec: RebuildSpec = {
-        from: c.from,
-        to: c.to,
-        map: c.map,
-        versions,
-        sv: c.version.sv,
-        switchSeq: seq,
-        switchOp: c.op,
-        backfill: c.backfill,
-        constOf: constsOf(tx, c.slot),
-      };
-      for (const id of await rebuildRows(tx, spec)) {
-        let planned: Awaited<ReturnType<typeof planRebuildRow>>;
-        try {
-          planned = await planRebuildRow(tx, spec, id);
-        } catch (e) {
-          // The log says the switch was made: a value it could not convert is the log at odds
-          // with this kernel.
-          if (e instanceof RebuildError)
-            throw new RebuildFailed("build", seq, `table ${c.to.id}, ${e.message}`);
-          throw e;
-        }
-        for (const x of [...planned.table, ...planned.sources]) await write(tx, seq, x);
+      const spec = await rebuildSpecOf(tx, c, seq, c.op);
+      if (opts.built?.has(c.to.physical.table) === true) await takeOverRebuilt(tx, spec);
+      else {
+        await tx.exec(c.ddl);
+        await buildRows(tx, spec, seq, true);
       }
       const { business } = physical(c.to);
       await write(tx, seq, {
@@ -2063,6 +2041,95 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
   }
 }
 
+type TableRebuild = Extract<Change, { readonly kind: "table_rebuild" }>;
+
+/** What rebuilding a table row by row needs, with the switch at event `seq` of operation `op`. */
+async function rebuildSpecOf(
+  tx: ReadTx,
+  c: Omit<TableRebuild, "kind" | "op" | "ddl" | "verify">,
+  seq: Seq,
+  op: Seq,
+): Promise<RebuildSpec> {
+  return {
+    from: c.from,
+    to: c.to,
+    map: c.map,
+    versions: [
+      ...(await slotVersions(tx, c.slot)),
+      {
+        sv: c.version.sv,
+        switchedSeq: seq,
+        compiled: c.version.compiled,
+        changes: c.version.changes,
+      },
+    ],
+    sv: c.version.sv,
+    switchSeq: seq,
+    switchOp: op,
+    backfill: c.backfill,
+    constOf: constsOf(tx, c.slot),
+  };
+}
+
+/**
+ * Every row or entity of `spec.from` converted into `spec.to`'s physical tables (./rebuild.ts), and
+ * with `sources` the constants' rows of the source table. A value that does not convert is
+ * {@link RebuildFailed} (`build`) at event `seq`.
+ */
+async function buildRows(tx: Tx, spec: RebuildSpec, seq: Seq, sources: boolean): Promise<void> {
+  for (const id of await rebuildRows(tx, spec)) {
+    let planned: Awaited<ReturnType<typeof planRebuildRow>>;
+    try {
+      planned = await planRebuildRow(tx, spec, id);
+    } catch (e) {
+      // At a switch the log records, a value it could not convert is the log at odds with this
+      // kernel; in an online build, the build failing.
+      if (e instanceof RebuildError)
+        throw new RebuildFailed("build", seq, `table ${spec.to.id}, ${e.message}`);
+      throw e;
+    }
+    for (const x of planned.table) await write(tx, seq, x);
+    if (sources) for (const x of planned.sources) await write(tx, seq, x);
+  }
+}
+
+/**
+ * The online build of table `c.to` for a switch not appended yet (the decision record
+ * `rebuild-a-table-online-in-batches.md` §5): its physical tables made, and every row converted by
+ * the same function a replay from empty runs at the switch, with {@link SWITCH_PLACEHOLDER} in
+ * place of the switch's event and operation. The constants' sources are left to the switch, which
+ * takes the tables over (`ApplyOptions.built`). Throws {@link RebuildFailed} (`build`) on a value
+ * that does not convert.
+ */
+export async function buildRebuiltOnline(
+  tx: Tx,
+  c: Omit<TableRebuild, "kind" | "op" | "verify">,
+): Promise<void> {
+  const at = SWITCH_PLACEHOLDER as Seq;
+  await tx.exec(c.ddl);
+  await buildRows(tx, await rebuildSpecOf(tx, c, at, at), at, false);
+}
+
+/**
+ * The switch taking over a table an online build made (`buildRebuiltOnline`): the placeholder
+ * rewritten to the switch's event and operation, and the constants' sources registered where the
+ * switch records them. What was built is otherwise what a replay from empty builds here.
+ */
+async function takeOverRebuilt(tx: Tx, spec: RebuildSpec): Promise<void> {
+  const { versions } = physical(spec.to);
+  for (const [column, to] of [
+    ["rec_from", spec.switchOp],
+    ["rec_to", spec.switchOp],
+    ["src_event", spec.switchSeq],
+  ] as const)
+    await tx.query(`UPDATE ${versions} SET ${column} = $1 WHERE ${column} = $2`, [
+      to,
+      SWITCH_PLACEHOLDER,
+    ]);
+  for (const id of filledRows(spec))
+    for (const x of constSources(spec, id)) await write(tx, spec.switchSeq, x);
+}
+
 /** What a caller of applyEvents may give besides the events. */
 export interface ApplyOptions {
   /**
@@ -2079,6 +2146,12 @@ export interface ApplyOptions {
    * drop then waits as long as it takes.
    */
   readonly dropWaitMs?: number;
+  /**
+   * The physical tables an online build made for the `schema.switched` among these
+   * (`buildRebuiltOnline`): the switch takes them over in place of rebuilding them. Only a live
+   * migration's switch gives it; a replay or an import builds every table at its switch.
+   */
+  readonly built?: ReadonlySet<string>;
 }
 
 const sameRows = (

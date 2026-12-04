@@ -619,6 +619,7 @@ function planSwitchFrom(
       to: now,
       map,
       version: { sv: c.sv, compiled: c, changes: to.changes ?? [] },
+      ddl: baseTableDdl(now),
       backfill: backfillOf(seq, present, now, map),
       ...(check !== undefined
         ? { verify: { rows: check["rows"] as number, checksum: check["checksum"] as string } }
@@ -645,7 +646,8 @@ function planSwitchFrom(
     {
       kind: "ddl",
       sql: [
-        ...built.map(baseTableDdl),
+        // A rebuilt table's are its rebuild's (an online build made them already).
+        ...built.filter((x) => !rebuilt.includes(x.id)).map(baseTableDdl),
         ...aligned,
         ...derived.map((x) => derivedTableDdl(x, (type) => COLUMN_TYPES[type])),
       ].join("\n"),
@@ -677,7 +679,12 @@ function planSwitchFrom(
  * state table (a block a deletion removed is not there: that stretch is filled no more). Each field
  * filled must have its constant in the map; anything else is the log at odds with itself.
  */
-function backfillOf(seq: Seq, present: Obj, table: CompiledBaseTable, map: TableMap): Backfill {
+export function backfillOf(
+  seq: Seq,
+  present: Obj,
+  table: CompiledBaseTable,
+  map: TableMap,
+): Backfill {
   const inconsistent = (what: string) => new ApplyError("inconsistent", seq, what);
   const values = new Map<FieldId, FieldValue>();
   for (const x of [...map.added, ...map.tightened])

@@ -694,7 +694,7 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
     expect(w2.ops[0].fields.distance.result).toBe("applied");
   };
 
-  for (const point of ["versions", "positions", "trial", "switch"] as const)
+  for (const point of ["versions", "positions", "build", "switch"] as const)
     it(
       `a statement of the build failing (division by zero) at ${point}: build_failed`,
       async () => {
@@ -759,7 +759,7 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
       const attempt = () =>
         resumeMigrations(s.store, {
           now: now(),
-          testing: { at: (p) => (p === "trial" ? oom : undefined) },
+          testing: { at: (p) => (p === "build" ? oom : undefined) },
         });
       expect((await attempt()).map((x: Any) => [x.outcome, x.sqlState])).toEqual([
         ["deferred", "53200"],
@@ -1041,7 +1041,7 @@ describe("a write sent while a migration builds", () => {
         now: now(),
         testing: {
           pause: async (p) => {
-            if (p !== "trial") return;
+            if (p !== "build") return;
             paused();
             await gate;
           },
