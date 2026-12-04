@@ -109,6 +109,38 @@ describe.skipIf(cell === undefined)("against a server", () => {
     for (const n of names) await pg.admin(`CREATE DATABASE "${n}"`);
   };
 
+  it("asks `recheck` just before the drop: no, nothing dropped (discard_deferred); yes, dropped", async () => {
+    const tenant = pg.name();
+    await made(tenant);
+    const asked: string[] = [];
+    // The import done and its replaced database to go, but by the time of the drop a restore has
+    // pointed the directory back at it: the caller's recheck says no.
+    const no = await discardDatabase(pg.cell, {
+      tenantDatabase: tenant,
+      current: `${tenant}_${IMPORT}`,
+      database: tenant,
+      recheck: async () => {
+        asked.push("no");
+        return false;
+      },
+    }).catch((e: unknown) => (e instanceof PostgresStoreError ? e.code : e));
+    expect({ no, asked, there: await exists(tenant) }).toEqual({
+      no: "discard_deferred",
+      asked: ["no"],
+      there: true,
+    });
+    await discardDatabase(pg.cell, {
+      tenantDatabase: tenant,
+      current: `${tenant}_${IMPORT}`,
+      database: tenant,
+      recheck: async () => {
+        asked.push("yes");
+        return true;
+      },
+    });
+    expect({ asked, there: await exists(tenant) }).toEqual({ asked: ["no", "yes"], there: false });
+  }, 300_000);
+
   it("drops the tenant's staging database, and the one an import replaced once the directory names the staging one", async () => {
     // Each drop waits for a checkpoint, behind every other file's writes on a busy server: the
     // two cases below run at once, so that their drops share one, and the case has the time a

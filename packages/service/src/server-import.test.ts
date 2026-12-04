@@ -100,6 +100,12 @@ const discards: string[] = [];
 const realDrops = new Set<TenantId>();
 const discardDatabase: DiscardDatabase = async (o) => {
   checkDiscard(o);
+  // As the PostgreSQL backend: asked just before the drop, nothing dropped when it says no.
+  if (o.recheck !== undefined && !(await o.recheck())) {
+    throw Object.assign(new Error("the drop could no longer be vouched for"), {
+      code: "discard_deferred",
+    });
+  }
   const tenant = [...realDrops].find((t) => o.tenantDatabase === databaseOf(t));
   if (tenant !== undefined) await dropTestStorage(dirOf(o.cell, o.database));
   const k = key(o.cell, o.database);
@@ -919,6 +925,66 @@ describe("the replaced database dropped after the answer, outside the exclusive"
     },
     T,
   );
+
+  // Between the drop's read of the directory and the drop itself, the control database's connection
+  // breaks and a restore, the lock had alone meanwhile, points the directory back at a database of
+  // the replaced one's name (02-architecture §8 «格式版本、导出、导入与恢复»). The drop is decided
+  // again just before it, and not done.
+  for (const how of ["the directory names it again", "the connection was replaced"] as const) {
+    it(
+      `${how} between the read and the drop: not dropped, told, the record kept`,
+      async () => {
+        const { tenant, owner } = await newTenant();
+        let connection = 1;
+        // The control plane as the server's: its connection can be replaced.
+        const control = new Proxy(cp, {
+          get(target, k) {
+            if (k === "connection") return () => connection;
+            const v = Reflect.get(target, k);
+            return typeof v === "function" ? v.bind(target) : v;
+          },
+        }) as ServerControl;
+        const pool = poolOf(control);
+        const failures: string[] = [];
+        let restored = false;
+        const drop: DiscardDatabase = async (o) => {
+          if (o.database === databaseOf(tenant) && !restored) {
+            restored = true;
+            // What a restore during a break leaves: the directory names the tenant's database
+            // again (the swap undone), or at least the connection the read was on is gone.
+            if (how === "the directory names it again") await cp.swapInStaging(tenant);
+            else connection++;
+          }
+          return discardDatabase(o);
+        };
+        const r = await importServerTenant({
+          control,
+          backend,
+          pool,
+          discardDatabase: drop,
+          onDiscardFailure: (_, database) => failures.push(database),
+          tenant,
+          user: owner,
+          body: bodyOf(file),
+          now: "2026-11-21T10:30:00.000Z" as never,
+        });
+        await expect(r.dropped).resolves.toBeUndefined();
+        expect(restored).toBe(true);
+        expect(failures).toEqual([databaseOf(tenant)]);
+        expect(discards).not.toContain(databaseOf(tenant));
+        const entry = await cp.tenant(tenant);
+        if (how === "the directory names it again") {
+          // The database the directory names is there, and is not dropped by anything.
+          expect(entry?.ref).toMatchObject({ database: databaseOf(tenant) });
+        } else {
+          // Left for the next round, decided again on the connection that is current then.
+          expect(entry?.staging).toBe(databaseOf(tenant));
+        }
+        await pool.closeAll();
+      },
+      T,
+    );
+  }
 });
 
 describe("a failed import's staging database dropped after the answer, outside the exclusive", () => {

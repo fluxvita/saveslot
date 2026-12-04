@@ -108,4 +108,10 @@ export interface ServerControl extends ControlPlane {
    * refused when there is none.
    */
   swapInStaging(id: TenantId): Promise<void>;
+  /**
+   * Which control database connection is current: the same value at two moments means the lock
+   * `server restore` takes alone was held, shared, throughout between them; undefined while there
+   * is none. Absent: a control plane whose connection is never replaced.
+   */
+  connection?(): number | undefined;
 }

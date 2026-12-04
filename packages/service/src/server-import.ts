@@ -70,6 +70,8 @@ export type DiscardDatabase = (o: {
   readonly tenantDatabase: string;
   readonly current: string;
   readonly database: string;
+  /** Asked just before the drop: false, nothing is dropped (the PostgreSQL backend's `recheck`). */
+  readonly recheck?: () => Promise<boolean>;
 }) => Promise<void>;
 
 /** An import's staging database: the tenant's database name, `_`, the import ID in lower case. */
@@ -121,6 +123,12 @@ export function stagingDiscarder(o: {
       await running.catch(() => {});
     }
     const drop = (async () => {
+      // The connection the directory is read on, the lock `server restore` takes alone held on it
+      // (shared) by the server: the drop goes on only while that connection has stayed, and the
+      // directory read again on it just before the drop still does not name the database
+      // (02-architecture §8 «格式版本、导出、导入与恢复»). A restore while it was broken may have
+      // pointed the directory back at a database of the same name.
+      const held = o.control.connection?.();
       const entry = await o.control.tenant(tenant);
       if (entry === undefined) return;
       const ref = postgresRef(entry.ref);
@@ -129,6 +137,14 @@ export function stagingDiscarder(o: {
         tenantDatabase: databaseOf(tenant),
         current: ref.database,
         database: staging,
+        recheck: async () => {
+          const now = await o.control.tenant(tenant).catch(() => undefined);
+          return (
+            now !== undefined &&
+            postgresRef(now.ref).database !== staging &&
+            o.control.connection?.() === held
+          );
+        },
       });
       await o.control.forgetStaging(tenant, staging);
     })();

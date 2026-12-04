@@ -2000,7 +2000,9 @@ describe("runServer: a staging database an import left", () => {
       if (tenant === undefined) throw new Error("no tenant");
       const staging = stagingDatabaseOf(tenant, "IM_0123456789ABCDEF");
       await cp.setStaging(tenant, staging);
-      const dropped: Parameters<DiscardDatabase>[0][] = [];
+      const dropped: (Omit<Parameters<DiscardDatabase>[0], "recheck"> & {
+        readonly recheck: boolean | undefined;
+      })[] = [];
       const token = await sessionFor(c.store, user);
       const s = await runServer({
         config: cfg,
@@ -2008,9 +2010,10 @@ describe("runServer: a staging database an import left", () => {
         openControl: async () => c.db,
         backend: t.backend,
         discardDatabase: async (d) => {
-          // What the PostgreSQL backend's drop checks first: this one it would drop.
+          // What the PostgreSQL backend's drop checks first, and asks just before the drop: this
+          // one it would drop, the directory read again on the same control connection.
           checkDiscard(d);
-          dropped.push(d);
+          dropped.push({ ...d, recheck: await d.recheck?.() });
         },
         now: () => NOW,
       });
@@ -2027,6 +2030,7 @@ describe("runServer: a staging database an import left", () => {
             tenantDatabase: databaseOf(tenant),
             current: databaseOf(tenant),
             database: staging,
+            recheck: true,
           },
         ]);
         expect((await cp.tenant(tenant))?.staging).toBeUndefined();
