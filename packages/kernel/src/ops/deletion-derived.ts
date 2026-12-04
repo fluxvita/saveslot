@@ -194,11 +194,15 @@ export async function derivedPositions(
     if (holders.get(partition) !== seq || gone.has(partition)) add(seq, "key");
   }
   // The holding key of a group the deletion empties, when the holding write's read set holds a
-  // contribution it takes away (03-deletion «由源数据派生出的内容»: "持有它的那一次的来源被删除、
-  // 且分组因删除变空时清除"): a holder registered from rows the deletion leaves is not listed.
+  // deleted contribution, this deletion's or an earlier one's not withdrawn (03-deletion
+  // «由源数据派生出的内容»: "持有它的那一次的来源被删除、且分组因删除变空时清除", not both in the
+  // same deletion): a holder registered from rows no deletion takes away is not listed. An earlier
+  // deletion's reach shows as the holder's `checksum` listed by a pending deletion or removed (a
+  // write holding a key always has one, and it is listed whenever its read set is reached).
   for (const partition of input.emptied) {
     const holder = holders.get(partition);
-    if (holder !== undefined && reached.has(holder)) add(holder, "key");
+    if (holder === undefined) continue;
+    if (reached.has(holder) || (await checksumTaken(tx, holder))) add(holder, "key");
   }
   if (candidates.size === 0) return [];
   // Only the blocks there and not removed, one event at a time (few: the derived writes reached).
@@ -212,4 +216,15 @@ export async function derivedPositions(
     for (const x of there.rows) present.add(`${seq} ${x.path}`);
   }
   return [...candidates.entries()].filter(([k]) => present.has(k)).map(([, v]) => v);
+}
+
+/** Whether a deletion not withdrawn lists or removed the `checksum` of a derived write. */
+async function checksumTaken(tx: ReadTx, seq: number): Promise<boolean> {
+  const r = await tx.query(
+    `SELECT 1 FROM content c WHERE c.seq = $1 AND c.path = 'checksum'
+       AND (c.removed_by IS NOT NULL
+         OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = 'checksum'))`,
+    [seq],
+  );
+  return r.rows.length > 0;
 }

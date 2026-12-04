@@ -559,4 +559,28 @@ describe("a deletion on a table a derived table reads", () => {
     },
     T,
   );
+  it(
+    "a group emptied by a later deletion, its holder's source deleted by an earlier one: the key listed then",
+    async () => {
+      // 03-deletion «由源数据派生出的内容»: the holder's source deleted and the group emptied by a
+      // deletion, not both by the same one. Alpha registered the group; beta joined it; alpha's
+      // source deleted (the group keeps beta: the checksum listed, the key kept); beta's source
+      // deleted: the group empties, and alpha's key rests on a source deleted.
+      await meal("2026-11-07", 500, "secret alpha 500 on the seventh");
+      const seventh = (await partitionOf("2026-11-07")) as string;
+      const [holder] = await writesOf(seventh);
+      await meal("2026-11-07", 300, "beta 300 on the seventh");
+      const first = await deleteSaid("secret alpha 500");
+      const firstListed = await derivedListed((first.receipt as Any).seq as number);
+      expect(firstListed).toContainEqual([holder?.seq, "checksum"]);
+      expect(firstListed).not.toContainEqual([holder?.seq, "key"]);
+      const second = await deleteSaid("beta 300 on the seventh");
+      expect(await derivedListed((second.receipt as Any).seq as number)).toContainEqual([
+        holder?.seq,
+        "key",
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
 });

@@ -210,8 +210,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { keysPending: 1 },
     },
     "ops/deletion-derived.ts": {
-      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose",
-      readers: { derivedPositions: 2 },
+      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; whether an earlier deletion listed or removed a holder's `checksum` (checksumTaken)",
+      readers: { derivedPositions: 2, checksumTaken: 1 },
     },
     "ops/deletion-row.ts": {
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
