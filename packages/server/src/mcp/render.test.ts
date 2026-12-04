@@ -1518,7 +1518,7 @@ describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => 
     };
     const text = renderStrict("saveslot_delete", receipt);
     expect(text).toContain(
-      `Deletion confirmed · ${PI("K")} (version iv_${"K".repeat(16)}.42.0) · #42 · its grace period ends 2026-11-12T09:12:30Z`,
+      `Deletion confirmed · ${PI("K")} (version iv_${"K".repeat(16)}.42.0) · #42 · it can be cancelled until 2026-11-12T09:12:30Z: saveslot_resolve ${PI("K")} cancel`,
     );
     expect(text).toContain("Deleted 1 source; 1 row affected; 0 derived values recomputed");
     expect(text).toContain(`(ver=v42.0)`);
@@ -1527,7 +1527,87 @@ describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => 
     );
     expect(text).toContain("tell the user, and resolve each only once they decide");
     expect(text).toContain("the erasure is carried out at its next start");
-    // Cancelling is not in this version: the receipt does not offer it.
-    expect(text).not.toContain("cancel");
+  });
+
+  it("a cancellation: each row back with its ver or gone, the writes pending again, the items put back, what stays, the derived values", () => {
+    const cancel = {
+      id: PI("K"),
+      type: "deletion",
+      decision: "cancel",
+      item_ver: `iv_${"K".repeat(16)}.43.0`,
+      status: "resolved",
+      cancelled: {
+        rows: [
+          { target: { table: "expenses", row: ROW("1") }, ver: "v43.0" },
+          { target: { table: "expenses", row: ROW("2") } },
+        ],
+        reverted: [{ seq: 24, target: { table: "budgets", entity: ENT } }],
+        restored: [PI("B"), PI("C")],
+        kept_superseded: [{ item: PI("D"), by: 40 }],
+        kept_effective: [{ seq: 25, target: { table: "expenses", row: ROW("3") }, by: 41 }],
+        rejudged: [],
+        derived: [
+          { table: "daily", key: { date: "2026-11-10" }, field: "total", before: 0, after: 45 },
+        ],
+      },
+    };
+    const lines = renderStrict("saveslot_resolve", cancel).split("\n");
+    expect(lines.slice(0, 8)).toEqual([
+      UNTRUSTED_NOTICE,
+      `${PI("K")} deletion: cancel · resolved · version iv_${"K".repeat(16)}.43.0`,
+      "Cancelled: what the deletion removed is back.",
+      `expenses ${ROW("1")} back (ver=v43.0)`,
+      `expenses ${ROW("2")} does not exist after the cancellation`,
+      `Pending again (in effect only while the deletion was): #24 budgets ${ENT}`,
+      `Items put back, undecided: ${PI("B")}, ${PI("C")} (saveslot_pending shows them)`,
+      `${PI("D")} stays superseded by #40, written within the grace period`,
+    ]);
+    expect(lines[8]).toBe(
+      `#25 expenses ${ROW("3")} stays in effect: #41 was written on it within the grace period`,
+    );
+    expect(lines[9]).toMatch(/^Derived: daily \(.*\): total .* → .*$/);
+  });
+
+  it("a cancellation sent again: rebuilt from the log, saying which lists it does not give", () => {
+    const text = renderStrict("saveslot_resolve", {
+      id: PI("K"),
+      type: "deletion",
+      decision: "cancel",
+      item_ver: `iv_${"K".repeat(16)}.43.0`,
+      status: "resolved",
+      cancelled: {
+        rows: [{ target: { table: "expenses", row: ROW("1") }, ver: "v43.0" }],
+        reverted: [],
+        restored: [],
+        kept_superseded: [],
+        kept_effective: [],
+        rejudged: [],
+        derived: [],
+      },
+      replayed: true,
+      omitted: ["lists", "derived_values"],
+    });
+    expect(text).toContain("This item was already resolved this way; nothing new was changed.");
+    expect(text).toContain(
+      "A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.",
+    );
+    expect(text).not.toContain("Pending again");
+    expect(text).not.toContain("Items put back");
+  });
+
+  it("a cancellation past the grace period (item_closed, expired): due, or carried out already", () => {
+    const due = renderError({
+      code: "item_closed",
+      reason: "expired",
+      message: "m",
+      expires_at: "2026-11-12T09:12:30Z",
+    });
+    expect(due).toContain(
+      "This deletion's grace period ended 2026-11-12T09:12:30Z: it can no longer be cancelled. Tell the user.",
+    );
+    const done = renderError({ code: "item_closed", reason: "expired", message: "m" });
+    expect(done).toContain(
+      "This deletion has been carried out: it can no longer be cancelled. Tell the user.",
+    );
   });
 });

@@ -62,7 +62,6 @@ import {
   time,
   untrusted,
 } from "./text.ts";
-import type { Phase } from "./texts.ts";
 
 type R = Readonly<Record<string, unknown>>;
 const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -1600,16 +1599,10 @@ const DECISION_SCOPE: ReadonlyMap<string, string> = new Map([
 const SCOPES: ReadonlySet<string> = new Set(DECISION_SCOPE.values());
 
 /**
- * The phases of 07-scope-v1 whose sentences a rendered text lets in: none in this version (05 §9
- * «这一版不出现的句子»). Tests only may let one in, to see the text read when it comes.
- */
-export const renderPhases: { open: ReadonlySet<Phase> } = { open: new Set() };
-
-/**
  * A target deletions still pending affect (05 §6 `saveslot_pending`, §7 `pending_deletion_target`):
- * which deletions, when the last of them is due, and that a decision waits until they have run.
- * Cancelling them comes with P3: then the text says what that brings back, that it is only for the
- * user to ask, and what it needs. No retry as it is.
+ * which deletions, when the last of them is due, and that a decision waits until they have run;
+ * cancelling them, what that brings back, that it is only for the user to ask, and what it needs.
+ * No retry as it is.
  */
 function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Part[] {
   const ids = arr(deletions);
@@ -1620,12 +1613,10 @@ function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Par
   const which = join(ids.map(idOf), t`, `);
   const due = t`due ${one ? [] : t`at the latest `}${timeOf(expiresAt)}`;
   const decide = one ? t`decide after it has run.` : t`decide after they have all run.`;
-  const cancel = renderPhases.open.has("P3")
-    ? t` Cancelling ${one ? t`it` : t`them`} (${join(
-        ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
-        t`, `,
-      )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`
-    : [];
+  const cancel = t` Cancelling ${one ? t`it` : t`them`} (${join(
+    ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
+    t`, `,
+  )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`;
   return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${which}; ${due}): ${decide}${cancel}`;
 }
 
@@ -2374,7 +2365,63 @@ function resolve(r: R, now: Date): Line[] {
             : []),
         ]
       : [t`Not switched: the draft is rejected, the slot stays as it is.`];
-  return [head, ...replayed, ...undid, ...schema, ...receipt, ...remindersOf(r, now)];
+  const cancelled = isObj(r["cancelled"]) ? cancelledLines(r) : [];
+  return [head, ...replayed, ...undid, ...schema, ...cancelled, ...receipt, ...remindersOf(r, now)];
+}
+
+/**
+ * A deletion's `cancel` (05 §6 `saveslot_resolve`; 04-contract-types §5.2 `cancelled`): what it
+ * brought back, row by row with its new `ver`; the writes in effect only because of the deletion,
+ * pending again; the items put back; what stays as it is because of a write within the grace
+ * period; the derived values it changed. `rejudged` does not come in the first version and is not
+ * written. A replayed receipt is rebuilt from the log: it says which lists it does not give.
+ */
+function cancelledLines(r: R): Line[] {
+  const c = obj(r["cancelled"]);
+  const out: Line[] = [t`Cancelled: what the deletion removed is back.`];
+  for (const x of arr(c["rows"])) {
+    const row = obj(x);
+    out.push(
+      row["ver"] !== undefined
+        ? t`${targetOf(row["target"])} back (ver=${idOf(row["ver"])})`
+        : t`${targetOf(row["target"])} does not exist after the cancellation`,
+    );
+  }
+  const reverted = arr(c["reverted"]);
+  if (reverted.length > 0) {
+    out.push(
+      t`Pending again (in effect only while the deletion was): ${join(
+        reverted.map((w) => t`${op(obj(w)["seq"])} ${targetOf(obj(w)["target"])}`),
+        t`; `,
+      )}`,
+    );
+  }
+  const restored = arr(c["restored"]);
+  if (restored.length > 0) {
+    out.push(
+      t`Items put back, undecided: ${join(restored.map(idOf), t`, `)} (saveslot_pending shows them)`,
+    );
+  }
+  for (const x of arr(c["kept_superseded"])) {
+    const k = obj(x);
+    out.push(
+      t`${idOf(k["item"])} stays superseded by ${op(k["by"])}, written within the grace period`,
+    );
+  }
+  for (const x of arr(c["kept_effective"])) {
+    const k = obj(x);
+    out.push(
+      t`${op(k["seq"])} ${targetOf(k["target"])} stays in effect: ${op(k["by"])} was written on it within the grace period`,
+    );
+  }
+  out.push(...derivedLines(c));
+  const omitted = arr(r["omitted"]);
+  if (r["replayed"] === true && omitted.length > 0) {
+    out.push(
+      t`A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.`,
+    );
+  }
+  return out;
 }
 
 /** The changes a new slot's receipt says by its tables already (05 §6 `saveslot_schema_draft`). */
@@ -2836,8 +2883,11 @@ function deleteReceipt(r: R, now: Date): Line[] {
   if (r["replayed"] === true) {
     out.push(t`This is the receipt of the same deletion confirmed earlier; nothing new was done.`);
   }
+  // The way to cancel it, as the receipt gives it (04-contract-types `cancel_with`): a resolve.
+  const w = obj(d["cancel_with"]);
+  need(w["op"] === "resolve" && w["decision"] === "cancel");
   out.push(
-    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · its grace period ends ${timeOf(d["expires_at"])}`,
+    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it can be cancelled until ${timeOf(d["expires_at"])}: saveslot_resolve ${idOf(w["id"])} cancel`,
   );
   const totals = obj(r["totals"]);
   const rowsN = int(totals["rows"]) ?? 0;
@@ -2870,8 +2920,8 @@ function deleteReceipt(r: R, now: Date): Line[] {
   if (omitted.length > 0) {
     out.push(
       r["replayed"] === true
-        ? t`A repeated receipt is rebuilt from the deletion's record and does not give the rows' details; saveslot_pending ${idOf(d["id"])} shows the deletion.`
-        : t`The receipt was shortened to fit; the deletion took effect. saveslot_pending ${idOf(d["id"])} shows it.`,
+        ? t`A repeated receipt is rebuilt from the deletion's record and does not give the rows' details.`
+        : t`The receipt was shortened to fit; the deletion took effect.`,
     );
   }
   return out;
@@ -3495,6 +3545,12 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "handle_expired" && reason === "expired") {
     return t`The cursor has expired: run the query again from the first page, without cursor.`;
+  }
+  // A deletion's cancel past its grace period (05 §7 `item_closed`): due, or carried out already.
+  if (c === "item_closed" && reason === "expired") {
+    return error["expires_at"] !== undefined
+      ? t`This deletion's grace period ended ${timeOf(error["expires_at"])}: it can no longer be cancelled. Tell the user.`
+      : t`This deletion has been carried out: it can no longer be cancelled. Tell the user.`;
   }
   return undefined;
 }

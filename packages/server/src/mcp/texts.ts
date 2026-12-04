@@ -458,7 +458,7 @@ export const RESOLVE = {
   description: [
     "Resolve one pending item (a conflict, or a change awaiting confirmation).",
     { text: "Flagged records are resolved here too.", later: "P2" },
-    { text: "Cancelling a deletion is done here too.", later: "P3" },
+    "Cancelling a deletion is done here too.",
     "Schema changes awaiting confirmation are resolved here too.",
     {
       text: "The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts, only those this connection may use.",
@@ -466,13 +466,10 @@ export const RESOLVE = {
     },
     "Conflicts and changes awaiting confirmation need saveslot.write, schema changes saveslot.schema; a way this connection may not use is refused with `insufficient_scope`.",
     { text: "Flagged records need saveslot.write too.", later: "P2" },
-    { text: "Cancelling a deletion needs saveslot.delete.", later: "P3" },
+    "Cancelling a deletion needs saveslot.delete.",
     "`confirm` on a change awaiting confirmation makes the proposal take effect; `reject` keeps it from taking effect: the current value stays, and the proposal stays in the history. `reject` on a schema change drops the draft, and the slot stays as it is.",
     "A resolved item is not reopened: when the user changes their mind after a `reject`, write the value they want as usual.",
-    {
-      text: "Cancelling a deletion brings back what it removed.",
-      later: "P3",
-    },
+    "Cancelling a deletion brings back what it removed.",
     "Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`.",
     {
       text: "Afterwards the item, with this decision, can still be read by its ID in saveslot_pending.",
@@ -484,12 +481,12 @@ export const RESOLVE = {
     decision: [
       "How to resolve it, only one of those its detail lists: a conflict `keep_effective` / `take_candidate` / `take_previous`; a change awaiting confirmation `confirm` / `reject`.",
       { text: "A flagged record `keep` / `revoke`.", later: "P2" },
-      { text: "Cancelling a deletion `cancel`.", later: "P3" },
+      "Cancelling a deletion `cancel`.",
       "A schema change `confirm` / `reject`.",
     ],
     item_ver: [
       "The `iv_…` of the item's detail or of a receipt, passed back unchanged: if the item changed since you looked, the call is refused with the latest content.",
-      { text: "Not needed to undo a deletion.", later: "P3" },
+      "Not needed to cancel a deletion.",
     ],
     candidate: [
       "Only with `take_candidate`, required when there are several: which candidate (its index in the detail, from 0).",
@@ -542,11 +539,7 @@ export const DELETE = {
       text: "The preview and the receipt list the source data that remains after the deletion but no longer supports any data; to forget those too, list them in the deletion as well.",
       later: "P3",
     },
-    {
-      // Cancelling within the grace period is not in this version yet (07-scope-v1 §7).
-      text: "It can be cancelled within 24 hours after confirmation (the receipt gives how).",
-      later: "P3",
-    },
+    "It can be cancelled within 24 hours after confirmation (the receipt gives how).",
     {
       text: "When a record should not exist but the original words may stay, use `revoke` of saveslot_write.",
       needs: "saveslot_write",
@@ -642,6 +635,9 @@ export const INSTRUCTIONS = {
         needs: "saveslot_delete",
       },
       {
+        // Shown once the instructions have room for it at a slot list of 660 (05 §9): with it the
+        // longest combination reaches 4,163 characters. The descriptions of saveslot_resolve and
+        // saveslot_delete, and the receipt, say how and when to cancel meanwhile.
         text: "Cancel a deletion with saveslot_resolve only when the user asks for it.",
         later: "P3",
         needs: ["saveslot_delete", "saveslot_resolve"],
