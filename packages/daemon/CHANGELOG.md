@@ -1,5 +1,116 @@
 # @fluxvita/saveslot-daemon
 
+## 0.3.0
+
+### Minor Changes
+
+- 58964e1: Server mode: authorization codes, device codes and grants record the login they came from, and for the external login its platform session (`login`, `login_sid`). The control database's tables upgrade at `server start` or `server init`: the control plane's to format 3 (an index of credentials by grant), the authorization server's to 4 (the source columns; every user session grant made before is voided, and the codes in flight are cleared, so the CLI signs in again once while connections are not affected), and the external login's to 2 (ended sessions recorded, a login's platform session required). With the external login, an identity assertion without `sid` is refused.
+  
+  Signing out now ends what the login issued. On the local accounts, `/account/logout` voids the user sessions and the codes not yet redeemed that came from that web login. With the external login, the platform posts its back-channel sign-out to `POST /oauth/identity/logout` (a logout token, `typ` `logout+jwt`): with `sid`, that platform session's web logins, codes and user sessions end; with `sub` only, all of the account's. Connections are not affected. The session or account is recorded for 150 seconds, so an identity assertion the platform signed before the sign-out and that arrives after it makes no login or session. An identity assertion with `typ` `logout+jwt` or an `events` claim is refused. A credential of a grant is written only while the grant is not voided, and the sweep deletes user session grants a day old that have neither a credential nor a refresh token left. `server init` now prints, under each set of tables it upgraded, each step with what it counted (grants voided, credentials deleted), as the `control_upgrade_step` log line names them.
+- 5f7c63f: Server mode: an import holds its tenant across processes. Step ④ seals the target database (`PostgresTenantStore.seal`, a write under the tenant's lock that checks the log holds the genesis event only): from then on a write of the tenant from any process is refused (`unavailable`, `importing`), one waiting on the lock included. Before step ①, the import takes the tenant's holder lock on a control database connection of its own and writes `tenants.import_holder`; another process's import is `rate_limited` (`busy`), and a use of the tenant elsewhere reads the mark and gets `importing` while the lock is held. When the import's process ended midway, the next use takes the lock, finishes or rolls the import back by the re-entry rules, lifts the seal, and clears the mark last. A staging database is dropped on opening only with no holder; the database a swap replaced no longer pushes the high water when closed. Each import uses one more connection to the control database. The kernel's `TenantStore` port gains the optional `seal` and `unseal`, `abortImportOnOpen` an optional `unseal`, `TenantPool` the `holders` option, and `TenantEntry` `importHolder`; `controlImportHolders` and `holderLockKey` are added. An import whose holder connection goes away while its process lives stops before its seal and its swap (`ImportHoldLost`): it confirms its hold on that connection right before ④ and swaps in the same transaction as the confirmation. ①'s staging database and ④'s marker are written on that connection too, each in a transaction with the confirmation, and ⑤ swaps in only the import's own staging database. An import that fails leaving ④'s marker or a seal behind keeps its mark and releases the lock, so that the next use in any process finishes it; a hold clears only its own mark (`ImportHold.clear` takes the import ID). An opening that would take up the anchor's import marker or lift a seal takes the holder lock first and reads the directory row again under it. An opening lifts a seal that neither the anchor's import marker nor a holder's mark accounts for (`tenant_seal_lifted`), and an open tenant whose write was refused as sealed with no holder's mark is opened again by the next use (`tenant_reopened`, reason `sealed`). `swapInStagingIn`, `setStagingIn` and `controlAnchorsOn` are added. The connection a process opens to finish an import or lift a seal is one at a time in a process, another tenant to finish meanwhile answered `unavailable` (`importing`): the connection budget counts 6 fixed connections per process, not 4: one control database connection and one tenant database connection for finishing. A seal is lifted only by the import ID it records: the kernel's `TenantStore.unseal` takes the import ID (PGlite implements neither `seal` nor `unseal`), and `seal` replaces a seal already there with its own ID. A finisher writes the anchor's markers on its holder connection, each in one transaction with a check that it still holds the lock, and confirms the lock before each lift of a seal, as an import taking up an earlier one does; holder connections turn `idle_session_timeout` off.
+- 16d5f4c: Server mode: more than one server process can run on one control database. The "server is running" lock is held shared by running processes and alone by a start that finds no other process, which upgrades the control database and records the shared settings' fingerprint before it goes down to shared with no gap. A start that cannot have it alone waits for it at most 30 seconds, each try alone first and then shared; SIGTERM or SIGINT ends the wait at once with exit code 0. Had alone, it upgrades and records as above, so of several starts waiting at once one has it alone and the others have it shared after. Had shared, it changes nothing: a control database of an older format is refused with exit code 5 (every process to be stopped and one to upgrade it alone), settings that differ from the recorded ones are refused with exit code 5, so is a control database with no settings recorded, and a wait that ends unanswered exits with code 7, saying that the lock is held alone (a restore, an upgrade, or another server starting). `server restore` and the control database's upgrade still take the lock alone, so they run only with no server running. Two processes creating one user's tenant at once both get it: the one whose genesis comes second opens the tenant the other made instead of failing. The daemon's `server-lock` gains `shareServerLock`, `awaitServerLock` and `releaseSharedServerLock`; `runServer` gains a `signal` option and the `ControlUpgradeNeedsAlone`, `ServerConfigNotRecorded` and `ServerStartStopped` refusals; the service gains `ConfigFingerprintNotRecorded`.
+- 041718e: With the external login configured, an operator can disable and enable an account: `saveslot server user disable --subject <account ID>` (and `enable`), with `--issuer` defaulting to the configured issuer. While it is disabled, every credential of its tenant (CLI sessions, their refresh, connection instances) is refused as `account_disabled`; enabled, the same tokens work again. An account not there gives exit code 4. It runs while the server is running.
+- 51ea094: The local service process starts with V8's baseline compiler only (Node's `--liftoff-only`), a new setting `service.low_memory`, on by default: its resident memory roughly halves (idle after a load of 34k rows, about 960 MB down to about 410 MB), and SQL runs 1.3 to 2 times slower. `saveslot config set service.low_memory off` turns it off at the next start (`saveslot config --help` names it among the keys `config set` takes); a start-at-login job takes it at `saveslot service install`. `/health` gives `low_memory`, `saveslot status` shows it, and `saveslot doctor` reminds when the running service or the start-at-login job differs from `config.toml`.
+
+### Patch Changes
+
+- 5368c5b: When `SAVESLOT_TOKEN` is set and is not a connection instance token, the CLI now says the variable is the cause and which case it is (empty, the user session token, another form), with what to do, instead of one sentence naming four possible files. `CredentialError` has three new codes for these: `token_empty`, `token_session` and `token_malformed`; `malformed` is now only about the session file, `profiles.json` and a profile's credentials file. `saveslot mcp` tells the same cases apart on standard error: `no_token` (not set or empty), `session_token`, `malformed_token`. A profile that does not exist (`saveslot profile use`, `--profile`) now exits 4, not found, instead of 6.
+- a5f362a: The control database's four groups of tables (the control plane's own, remote authorization's, the local accounts' and the external login's) are now checked and upgraded the same way: only `saveslot server start` and `saveslot server init`, holding the server lock alone, upgrade an older format, every group in a fixed order once all of them have been read. Any other command, and either of those while another server runs, refuses an older format with exit code 5, names the group, and changes nothing; `saveslot server user …` and `saveslot server restore` now check all four groups first. The upgrade's log entries carry the group (`tables`), and a step's counts. No group's format changes here.
+- 876f4a9: On a Linux without glibc, such as Alpine, a command that takes the local home's lock (`init`, `start`, `stop`, `status`, `setup`) no longer ends in a stack trace: it says in one line that the lock cannot be taken on this platform and that macOS, or Linux with glibc, is needed, and exits with code 5. Commands that take no lock run as before.
+- Updated dependencies [3656884]
+- Updated dependencies [a5f362a]
+- Updated dependencies [8d23cf5]
+- Updated dependencies [75bb9d1]
+- Updated dependencies [a517eec]
+- Updated dependencies [5d9dd05]
+- Updated dependencies [e6f1f2e]
+- Updated dependencies [65a9ff7]
+- Updated dependencies [58964e1]
+- Updated dependencies [e6f1f2e]
+- Updated dependencies [e129f0c]
+- Updated dependencies [508035f]
+- Updated dependencies [c7de613]
+- Updated dependencies [5d9dd05]
+- Updated dependencies [33b3b6c]
+- Updated dependencies [40d2b26]
+- Updated dependencies [2a34690]
+- Updated dependencies [876f4a9]
+- Updated dependencies [cf42915]
+- Updated dependencies [eeea3ad]
+- Updated dependencies [8fd027c]
+- Updated dependencies [b1450cb]
+- Updated dependencies [6b31abb]
+- Updated dependencies [13d4485]
+- Updated dependencies [5f7c63f]
+- Updated dependencies [16d5f4c]
+- Updated dependencies [51ea094]
+- Updated dependencies [1e6fe07]
+- Updated dependencies [75bb9d1]
+  - @fluxvita/saveslot-server@0.3.0
+  - @fluxvita/saveslot-service@0.3.0
+  - @fluxvita/saveslot-store-postgres@0.3.0
+  - @fluxvita/saveslot-store-pglite@0.3.0
+
+## 0.3.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [1e6fe07]
+  - @fluxvita/saveslot-server@0.3.0-rc.1
+  - @fluxvita/saveslot-service@0.3.0-rc.1
+  - @fluxvita/saveslot-store-pglite@0.3.0-rc.1
+  - @fluxvita/saveslot-store-postgres@0.3.0-rc.1
+
+## 0.3.0-rc.0
+
+### Minor Changes
+
+- 58964e1: Server mode: authorization codes, device codes and grants record the login they came from, and for the external login its platform session (`login`, `login_sid`). The control database's tables upgrade at `server start` or `server init`: the control plane's to format 3 (an index of credentials by grant), the authorization server's to 4 (the source columns; every user session grant made before is voided, and the codes in flight are cleared, so the CLI signs in again once while connections are not affected), and the external login's to 2 (ended sessions recorded, a login's platform session required). With the external login, an identity assertion without `sid` is refused.
+  
+  Signing out now ends what the login issued. On the local accounts, `/account/logout` voids the user sessions and the codes not yet redeemed that came from that web login. With the external login, the platform posts its back-channel sign-out to `POST /oauth/identity/logout` (a logout token, `typ` `logout+jwt`): with `sid`, that platform session's web logins, codes and user sessions end; with `sub` only, all of the account's. Connections are not affected. The session or account is recorded for 150 seconds, so an identity assertion the platform signed before the sign-out and that arrives after it makes no login or session. An identity assertion with `typ` `logout+jwt` or an `events` claim is refused. A credential of a grant is written only while the grant is not voided, and the sweep deletes user session grants a day old that have neither a credential nor a refresh token left. `server init` now prints, under each set of tables it upgraded, each step with what it counted (grants voided, credentials deleted), as the `control_upgrade_step` log line names them.
+- 5f7c63f: Server mode: an import holds its tenant across processes. Step ④ seals the target database (`PostgresTenantStore.seal`, a write under the tenant's lock that checks the log holds the genesis event only): from then on a write of the tenant from any process is refused (`unavailable`, `importing`), one waiting on the lock included. Before step ①, the import takes the tenant's holder lock on a control database connection of its own and writes `tenants.import_holder`; another process's import is `rate_limited` (`busy`), and a use of the tenant elsewhere reads the mark and gets `importing` while the lock is held. When the import's process ended midway, the next use takes the lock, finishes or rolls the import back by the re-entry rules, lifts the seal, and clears the mark last. A staging database is dropped on opening only with no holder; the database a swap replaced no longer pushes the high water when closed. Each import uses one more connection to the control database. The kernel's `TenantStore` port gains the optional `seal` and `unseal`, `abortImportOnOpen` an optional `unseal`, `TenantPool` the `holders` option, and `TenantEntry` `importHolder`; `controlImportHolders` and `holderLockKey` are added. An import whose holder connection goes away while its process lives stops before its seal and its swap (`ImportHoldLost`): it confirms its hold on that connection right before ④ and swaps in the same transaction as the confirmation. ①'s staging database and ④'s marker are written on that connection too, each in a transaction with the confirmation, and ⑤ swaps in only the import's own staging database. An import that fails leaving ④'s marker or a seal behind keeps its mark and releases the lock, so that the next use in any process finishes it; a hold clears only its own mark (`ImportHold.clear` takes the import ID). An opening that would take up the anchor's import marker or lift a seal takes the holder lock first and reads the directory row again under it. An opening lifts a seal that neither the anchor's import marker nor a holder's mark accounts for (`tenant_seal_lifted`), and an open tenant whose write was refused as sealed with no holder's mark is opened again by the next use (`tenant_reopened`, reason `sealed`). `swapInStagingIn`, `setStagingIn` and `controlAnchorsOn` are added. The connection a process opens to finish an import or lift a seal is one at a time in a process, another tenant to finish meanwhile answered `unavailable` (`importing`): the connection budget counts 6 fixed connections per process, not 4: one control database connection and one tenant database connection for finishing. A seal is lifted only by the import ID it records: the kernel's `TenantStore.unseal` takes the import ID (PGlite implements neither `seal` nor `unseal`), and `seal` replaces a seal already there with its own ID. A finisher writes the anchor's markers on its holder connection, each in one transaction with a check that it still holds the lock, and confirms the lock before each lift of a seal, as an import taking up an earlier one does; holder connections turn `idle_session_timeout` off.
+- 16d5f4c: Server mode: more than one server process can run on one control database. The "server is running" lock is held shared by running processes and alone by a start that finds no other process, which upgrades the control database and records the shared settings' fingerprint before it goes down to shared with no gap. A start that cannot have it alone waits for it at most 30 seconds, each try alone first and then shared; SIGTERM or SIGINT ends the wait at once with exit code 0. Had alone, it upgrades and records as above, so of several starts waiting at once one has it alone and the others have it shared after. Had shared, it changes nothing: a control database of an older format is refused with exit code 5 (every process to be stopped and one to upgrade it alone), settings that differ from the recorded ones are refused with exit code 5, so is a control database with no settings recorded, and a wait that ends unanswered exits with code 7, saying that the lock is held alone (a restore, an upgrade, or another server starting). `server restore` and the control database's upgrade still take the lock alone, so they run only with no server running. Two processes creating one user's tenant at once both get it: the one whose genesis comes second opens the tenant the other made instead of failing. The daemon's `server-lock` gains `shareServerLock`, `awaitServerLock` and `releaseSharedServerLock`; `runServer` gains a `signal` option and the `ControlUpgradeNeedsAlone`, `ServerConfigNotRecorded` and `ServerStartStopped` refusals; the service gains `ConfigFingerprintNotRecorded`.
+- 041718e: With the external login configured, an operator can disable and enable an account: `saveslot server user disable --subject <account ID>` (and `enable`), with `--issuer` defaulting to the configured issuer. While it is disabled, every credential of its tenant (CLI sessions, their refresh, connection instances) is refused as `account_disabled`; enabled, the same tokens work again. An account not there gives exit code 4. It runs while the server is running.
+- 51ea094: The local service process starts with V8's baseline compiler only (Node's `--liftoff-only`), a new setting `service.low_memory`, on by default: its resident memory roughly halves (idle after a load of 34k rows, about 960 MB down to about 410 MB), and SQL runs 1.3 to 2 times slower. `saveslot config set service.low_memory off` turns it off at the next start (`saveslot config --help` names it among the keys `config set` takes); a start-at-login job takes it at `saveslot service install`. `/health` gives `low_memory`, `saveslot status` shows it, and `saveslot doctor` reminds when the running service or the start-at-login job differs from `config.toml`.
+
+### Patch Changes
+
+- 5368c5b: When `SAVESLOT_TOKEN` is set and is not a connection instance token, the CLI now says the variable is the cause and which case it is (empty, the user session token, another form), with what to do, instead of one sentence naming four possible files. `CredentialError` has three new codes for these: `token_empty`, `token_session` and `token_malformed`; `malformed` is now only about the session file, `profiles.json` and a profile's credentials file. `saveslot mcp` tells the same cases apart on standard error: `no_token` (not set or empty), `session_token`, `malformed_token`. A profile that does not exist (`saveslot profile use`, `--profile`) now exits 4, not found, instead of 6.
+- a5f362a: The control database's four groups of tables (the control plane's own, remote authorization's, the local accounts' and the external login's) are now checked and upgraded the same way: only `saveslot server start` and `saveslot server init`, holding the server lock alone, upgrade an older format, every group in a fixed order once all of them have been read. Any other command, and either of those while another server runs, refuses an older format with exit code 5, names the group, and changes nothing; `saveslot server user …` and `saveslot server restore` now check all four groups first. The upgrade's log entries carry the group (`tables`), and a step's counts. No group's format changes here.
+- 876f4a9: On a Linux without glibc, such as Alpine, a command that takes the local home's lock (`init`, `start`, `stop`, `status`, `setup`) no longer ends in a stack trace: it says in one line that the lock cannot be taken on this platform and that macOS, or Linux with glibc, is needed, and exits with code 5. Commands that take no lock run as before.
+- Updated dependencies [3656884]
+- Updated dependencies [a5f362a]
+- Updated dependencies [8d23cf5]
+- Updated dependencies [75bb9d1]
+- Updated dependencies [a517eec]
+- Updated dependencies [5d9dd05]
+- Updated dependencies [e6f1f2e]
+- Updated dependencies [65a9ff7]
+- Updated dependencies [58964e1]
+- Updated dependencies [e6f1f2e]
+- Updated dependencies [e129f0c]
+- Updated dependencies [508035f]
+- Updated dependencies [c7de613]
+- Updated dependencies [5d9dd05]
+- Updated dependencies [33b3b6c]
+- Updated dependencies [40d2b26]
+- Updated dependencies [2a34690]
+- Updated dependencies [876f4a9]
+- Updated dependencies [cf42915]
+- Updated dependencies [eeea3ad]
+- Updated dependencies [8fd027c]
+- Updated dependencies [b1450cb]
+- Updated dependencies [6b31abb]
+- Updated dependencies [13d4485]
+- Updated dependencies [5f7c63f]
+- Updated dependencies [16d5f4c]
+- Updated dependencies [51ea094]
+- Updated dependencies [75bb9d1]
+  - @fluxvita/saveslot-server@0.3.0-rc.0
+  - @fluxvita/saveslot-service@0.3.0-rc.0
+  - @fluxvita/saveslot-store-postgres@0.3.0-rc.0
+  - @fluxvita/saveslot-store-pglite@0.3.0-rc.0
+
 ## 0.2.2
 
 ### Patch Changes
