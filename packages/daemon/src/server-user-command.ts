@@ -11,8 +11,9 @@
 //   sessions in the same transaction (and refreshes of sessions granted until now); its connections
 //   keep authenticating.
 //
-// With the external login configured, the accounts are the platform's: only `disable` and
-// `enable` work, on an account named by its subject (the account ID the platform gives) and the
+// With the external login configured, the accounts are the platform's: `list` gives each account
+// it knows (its subject and issuer, state, and tenant with the tenant's state), and `disable` and
+// `enable` work on an account named by its subject (the account ID the platform gives) and the
 // configured issuer (`--subject <sub> [--issuer <iss>]`), through `disableExternalUser` /
 // `enableExternalUser`; every other subcommand, and a name, is refused before the control database
 // is opened. `--subject` without the external login is a usage error. The password is read before
@@ -35,6 +36,7 @@ import {
   enableLocalUser,
   type LocalAccounts,
   LocalAccountsError,
+  listExternalUsers,
   listLocalUsers,
   openControlPlane,
   openExternalLogin,
@@ -270,9 +272,10 @@ export async function serverUser(
   target: UserTarget,
   io: ServerRestoreIO,
 ): Promise<number> {
-  // The accounts are the external platform's: only disable and enable by subject; anything else
-  // refused before anything is opened or asked.
+  // The accounts are the external platform's: list, and disable and enable by subject; anything
+  // else refused before anything is opened or asked.
   if (config.identity !== undefined) {
+    if (target.sub === "list") return externalList(config, io);
     if (!("external" in target)) {
       io.err(TEXTS.server.userExternal);
       return 5;
@@ -356,6 +359,69 @@ export async function serverUser(
         return accountRefused(e, "name" in target ? target.name : "", io);
       throw e;
     }
+  } finally {
+    await db.close();
+  }
+}
+
+/**
+ * `user list` with the external login configured: every account the platform has signed in here,
+ * by issuer and subject, with its state and its tenant: the tenant's ID and state, or none (the
+ * first sign-in stopped before it; the next one makes it). Exit codes: 5 for the control plane's or
+ * the external login's tables missing or of another format, 7 for the control database out of
+ * reach.
+ */
+async function externalList(config: ServerConfig, io: ServerRestoreIO): Promise<number> {
+  let db: ControlDatabase;
+  try {
+    db = await (io.openControl ?? ((at) => openControlDatabase(at.cell, at.database)))(
+      config.control,
+    );
+  } catch {
+    io.err(TEXTS.server.controlUnreachable);
+    return 7;
+  }
+  try {
+    const formats = tableFormats(io.tableFormats);
+    const refused = await refuseFormats(db, formats, io);
+    if (refused !== undefined) return refused;
+    const control = await openControlPlane(db, { format: formats.control });
+    const logins = await openExternalLogin(db, { format: formats.external });
+    const users = await listExternalUsers(logins);
+    if (users.length === 0) {
+      io.out(TEXTS.server.externalNone);
+      return 0;
+    }
+    const rows = await Promise.all(
+      users.map(async (u) => {
+        const t = await control.tenantOf(u.user);
+        return [
+          u.subject,
+          u.state,
+          t === undefined ? TEXTS.server.externalNoTenant : `${t.id} ${t.state}`,
+          u.issuer,
+        ] as const;
+      }),
+    );
+    const subjectWidth = Math.max(...rows.map((r) => r[0].length));
+    const tenantWidth = Math.max(...rows.map((r) => r[2].length));
+    for (const [subject, state, tenant, issuer] of rows) {
+      io.out(
+        `${subject.padEnd(subjectWidth)}  ${state.padEnd(8)}  ${tenant.padEnd(tenantWidth)}  ${issuer}`,
+      );
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof TableFormatError) return sayFormatRefused(e, io);
+    if (e instanceof ControlPlaneError && e.code === "control_not_initialized") {
+      io.err(TEXTS.server.startRefused("control", "not_initialized"));
+      return 5;
+    }
+    if (e instanceof ExternalLoginError && e.code === "external_not_initialized") {
+      io.err(TEXTS.server.startRefused("external", "not_initialized"));
+      return 5;
+    }
+    throw e;
   } finally {
     await db.close();
   }
