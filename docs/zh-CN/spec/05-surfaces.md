@@ -338,10 +338,11 @@ s_0 用户原话 · 2026-11-09 20:03 · MacBook · Codex · 待删除（pi_4K…
 
 `get`：原文（或文件引用的名字、类型、大小、摘录），以及它产生了哪些数据：哪一行、哪次写入、哪些字段、是值来源还是操作来源。
 
-`deletion_preview`：文本第一行写总量（"将删除 3 条源数据、1024 行，重算 12 个派生值"）；**单列"以下原本未生效的写入将会生效"**，不和其余结果混在一起；**单列"以下写入将转为待确认"**；逐行写结果与判定理由（例："runs r_01JC… 整行删除：date 只来自这句话；s_R3 也提到这次跑步，但它的写入只给了 distance"）；有 `co_evidence` 时写"同一次写入里另有 s_…，可按字段佐证后再删"；有 `gaps_opened` 时逐段写将变为无值的区间与原因：`required_field_removed` 写成"budgets e_01JCB2… 2026-11-01 至 2026-11-09（含）将没有值：amount 在这一段已没有仍在的来源"；`revocation_extended` 写成"budgets e_01JCB2… 2026-11-20 起将没有值：#20 那次撤销的终点因删除延伸过来，这一段上的写入没带齐必填字段"（撤销按操作号写）；行保留下来但失去来源键时（`external_key_removed`）写明"这一行将失去来源键；之后连接器再同步同一条记录，会新增另一行"；键将冻结的行（`external_key_frozen`）写明"这一行的来源键在撤回期内冻结：不能转移，按它的同步一律跳过"，有 `also_by` 时接着写"它还被 pi_… 冻结，撤回这一项之后仍冻结，要等那一项撤回或执行"，不写键值；受影响的行有来源键时给 `external_key_resync` 那句提醒，来源全部被删的行另说明"之后的同步不会补回当时被跳过的记录"——被跳过的同步没进日志，不逐条列出；不会删除的内容如实写出；最后写 `dc_…` 与它的有效期。另有两段单列，没有时不写：
+`deletion_preview`：文本第一行写总量（"将删除 3 条源数据、1024 行，重算 12 个派生值"）；**单列"以下原本未生效的写入将会生效"**，不和其余结果混在一起；**单列"以下写入将转为待确认"**；逐行写结果与判定理由（例："runs r_01JC… 整行删除：date 只来自这句话；s_R3 也提到这次跑步，但它的写入只给了 distance"）；有 `co_evidence` 时写"同一次写入里另有 s_…，可按字段佐证后再删"；有 `gaps_opened` 时逐段写将变为无值的区间与原因：`required_field_removed` 写成"budgets e_01JCB2… 2026-11-01 至 2026-11-09（含）将没有值：amount 在这一段已没有仍在的来源"；`revocation_extended` 写成"budgets e_01JCB2… 2026-11-20 起将没有值：#20 那次撤销的终点因删除延伸过来，这一段上的写入没带齐必填字段"（撤销按操作号写）；行保留下来但失去来源键时（`external_key_removed`）写明"这一行将失去来源键；之后连接器再同步同一条记录，会新增另一行"；键将冻结的行（`external_key_frozen`）写明"这一行的来源键在撤回期内冻结：不能转移，按它的同步一律跳过"，有 `also_by` 时接着写"它还被 pi_… 冻结，撤回这一项之后仍冻结，要等那一项撤回或执行"，不写键值；受影响的行有来源键时给 `external_key_resync` 那句提醒，来源全部被删的行另说明"之后的同步不会补回当时被跳过的记录"——被跳过的同步没进日志，不逐条列出；不会删除的内容如实写出；最后写 `dc_…` 与它的有效期。另有三段单列，没有时不写：
 
 - **以将被改动的值为前提的行**：`以下 3 行以将被改动的值为前提，删除后会带上"前提已变"，但不会被删除：tasks r_01JG…、r_01JH…、r_01JK…`（最多 50 行，另写总数）。
 - **删除后仍保留、但不再支撑任何数据的源数据**（`orphaned_sources`）：`以下源数据删除后仍保留，但不再支撑任何数据；内容若也要忘掉，可一并列入删除：s_1n、s_2`。只列这次删除之后由"支撑了数据"变成"什么都不支撑"的那些，本来就不支撑数据的不列；列表有上限时另写总数（`orphaned_sources_total`）。这些源数据的原文不在这里显示，要看用 `saveslot_sources` 的 `get`。
+- **连接实例做过的、删除之后会去掉别的写入方的值的撤回、撤销与处理**（`now_removes_others`）：只出现在 slot 策略的 `undo_revoke_others` 为 `user_confirms` 时做下的事上。逐条写出那次写入或处理（操作号；处理另写事项与处理方式）、目标、被去掉的段的写入者，并写明它们照记录生效、不经用户确认：这是让确认删除的一方在确认之前看到，删除之后这些写入方的值会没有。列表有上限时另写总数（`now_removes_others_total`）。
 
 要写哪些内容见 data-model「预览与回执要写明的内容」。
 
@@ -446,6 +447,12 @@ budgets 推广 变更：2026-11-02 起改为 3000 CNY（一直延续）会覆盖
 未生效，当前值不变。待确认事项 pi_9B…（版本 iv_7e…）：请在这次回复里把上面这段告诉用户并问他；他在这一项出现之前说的话不算对它的同意。他同意后 saveslot_resolve pi_9B… confirm
 ```
 
+**只能由用户本人确认的事项**：slot 策略的 `undo_revoke_others` 为 `user_confirms` 时，连接实例的撤回、撤销会去掉别的写入方写下、此刻仍然生效的值的，进待确认，只有用户会话能确认（data-model「待处理事项」，contract 第 6 节）；这时回执与事项详情的写法按事项详情的 `user_session_only` 里有没有 `confirm` 来定，不按成因（写入回执里成因为 `other_writer` 的事项都属这一类）。这样的事项，最后一行不写"他同意后 saveslot_resolve … confirm"，要写清：
+- 这次要用户自己确认：在命令行里（`saveslot pending resolve pi_… confirm`），或在以用户身份登录的客户端里；Agent 自己调 `confirm` 会被拒；
+- 为什么：会去掉哪些别的写入方写下的值，取自 `impact`（谁写的、哪次写入）；
+- `reject` Agent 自己能做，别的写入方的值照旧保留。
+成因 `other_writer` 的说法是"会去掉别的写入方写下的值"。影响里没有别的写入方的条目（撤回的是另一个写入方的一次撤回，它写回的只是登记）时，不写"此刻读到的值都不变"，照成因写这一句。冲突事项、已标记事项的 `user_session_only` 列出某个处理方式时（采纳、回到合并基、撤销会去掉别的写入方的值），详情里那个处理方式旁写明它只能由用户本人做，其余处理方式照常。
+
 其余要点：
 
 - 同值的字段：`corroborated` 写"值没变，已把这句话加为证据"；`noop` 不单独写，全部字段都是 `noop` 时写"没有改动"。
@@ -491,7 +498,7 @@ budgets 推广 变更：2026-11-02 起改为 3000 CNY（一直延续）会覆盖
 请先把上面的改动告诉用户，同意后 saveslot_resolve pi_A4… confirm
 ```
 
-**`saveslot_delete` 回执**：文本第一行写出撤回期限与方法；第二行写总量；随后逐行结果、因删除生效的写入、转为待确认的写入；最后写每处的状态（逻辑删除 → 物理删除时间 → 备份），不宣称"已从所有备份删除"；本机模式写明"saveslot 服务没在运行时，物理删除在下次启动时执行"与系统级备份的边界；写出删除后仍保留的元数据。回执给的是按确认时的状态重算的预览内容：预览里单列的"仍引用被删行的行"（`dangling_refs`）、"以将被改动的值为前提的行"与"删除后仍保留、但不再支撑任何数据的源数据"（`orphaned_sources`）在回执里照样单列，键将冻结的行与将变为无值的区间（`gaps_opened`）照样写明；涉及来源键的行照样给 `external_key_resync` 的提醒。这项删除到期关闭时，`deletion` 事项的说明里再写一次同一条提醒：那之后的第一次同步就会把记录写回来，而那时不会再有提示。
+**`saveslot_delete` 回执**：文本第一行写出撤回期限与方法；第二行写总量；随后逐行结果、因删除生效的写入、转为待确认的写入；最后写每处的状态（逻辑删除 → 物理删除时间 → 备份），不宣称"已从所有备份删除"；本机模式写明"saveslot 服务没在运行时，物理删除在下次启动时执行"与系统级备份的边界；写出删除后仍保留的元数据。回执给的是按确认时的状态重算的预览内容：预览里单列的"仍引用被删行的行"（`dangling_refs`）、"以将被改动的值为前提的行"、"删除后仍保留、但不再支撑任何数据的源数据"（`orphaned_sources`）与"删除之后会去掉别的写入方的值的撤回、撤销与处理"（`now_removes_others`）在回执里照样单列，键将冻结的行与将变为无值的区间（`gaps_opened`）照样写明；涉及来源键的行照样给 `external_key_resync` 的提醒。这项删除到期关闭时，`deletion` 事项的说明里再写一次同一条提醒：那之后的第一次同步就会把记录写回来，而那时不会再有提示。
 
 ```
 已删除，24 小时内（至 2026-11-12 09:12）可撤回：saveslot_resolve pi_4K… cancel
@@ -524,7 +531,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `item_closed` | 说明当前状态："pi_… 已于 … 按 keep_effective 解决" / "pi_… 已被 #63 取代（该字段已被改过）" / "这项删除的撤回期已过"（已执行的写"这项删除已于 … 执行，不能撤回"） |
 | `preview_outdated` | "预览之后又有写入改到了删除范围，影响已变"，给出新预览与新的 `dc_`，请把新范围告诉用户后再删 |
 | `handle_expired` | 给出重新获取的方法；已执行过的删除确认附删除 ID |
-| `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot" |
+| `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`resolve` 的处理方式因 slot 策略 `undo_revoke_others` 要用户会话的（会去掉别的写入方写下的值），写明这一项要用户本人确认或处理：在命令行里，或在以用户身份登录的客户端里；要说出是哪个事项，并写明 `reject`（冲突、已标记事项上不去掉东西的处理方式）这个连接照样能做；不建议重试；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot" |
 | `rate_limited` | 多久后重试 |
 | `not_in_this_version` | "这个版本不支持 mode: job"，有替代做法时写出（"请拆成多批提交"）；`table_written`："budgets 已有写入，改时间类型只在从未写入的表上支持" |
 | `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"；`outdated` → "这台 saveslot 服务器比数据的存储格式旧，正在被换下，N 秒后重试"。带 `retry_after` 时给出秒数，不带时写"稍后重试" |
@@ -578,7 +585,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | 新建 slot | 有 `saveslot.schema`、slot 范围为全部，不论有没有 `saveslot.write` | 用户想开始记录一类现有的表都不合适的事情时，起草一个新 slot（表、字段、单位）给他看，他同意后才提交；新 slot 立即生效，之后没有确认这一步。已有合适的 slot 时用它，不再新建。建 slot 之前有两道闸，这一段与 `saveslot_schema_draft` 描述里的那条（4.3「例外一」）；能建的凭证都要拿到这一段 |
 | 不能新建 slot | 有 `saveslot.schema`、slot 范围限定为某几个 | 只有范围为全部 slot 的连接能新建 slot，这个连接不能：看得到的表都不合适时，告诉用户 |
 | 改 slot 的结构 | 有 `saveslot.schema`，不论 slot 范围 | 不经确认就生效的 slot 改动（如新增表），用户同意后才提交。作为 schema 变更事项等着的改动（如改名），用户看过事项并同意后才确认；他在事项出现之前说的话不算对它的同意 |
-| 怎么写对 | 有 `saveslot.write` | 改已有的记录前先读它，写入时带回读到的 `ver` 与 `sv`。回执是待确认时，在这次回复里先把内容告诉用户，得到同意再继续；他在它出现之前说的话不算同意。用户开口之后、写入之前这条记录被别人改了，先告诉用户它现在是什么、谁改的，等他回答再写；记录上本来就有未决事项、或在用户开口之前就已经是这样的不算，照做，并把它上面未决的提议告诉用户 |
+| 怎么写对 | 有 `saveslot.write` | 改已有的记录前先读它，写入时带回读到的 `ver` 与 `sv`。回执是待确认时，在这次回复里先把内容告诉用户，得到同意再继续；他在它出现之前说的话不算同意。用户开口之后、写入之前这条记录被别人改了，先告诉用户它现在是什么、谁改的，等他回答再写；记录上本来就有未决事项、或在用户开口之前就已经是这样的不算，照做，并把它上面未决的提议告诉用户。回执或事项详情标明只能由用户本人确认或处理时，不自己确认：告诉用户确认会去掉谁写下的值，请他在命令行里或以用户身份登录的客户端里自己确认；他不要，就 `reject` |
 | 只读 | 没有 `saveslot.write`，也没有 `saveslot.schema`（代替上面两段） | 这个连接是只读的：用户要记录或修改时，告诉他需要换一个可写的连接 |
 | 不能写表 | 没有 `saveslot.write`，有 `saveslot.schema` | 这个连接不能往表里写：用户要记录或修改表里的内容时，告诉他需要换一个可写的连接 |
 | 删除 | 有 `saveslot.delete` | 要删除时，先把预览里的范围告诉用户，得到同意再执行。〔P3 起，且有 `saveslot_resolve`〕只在用户要求时才取消删除 |
@@ -618,8 +625,8 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `saveslot_history` | 一样东西怎么变成现在这样：每次改动、谁改的、证据、〔P2 起〕以哪些记录为前提、哪些任务读过（`timeline`）；某个过去时刻或某次任务读取时 saveslot 知道的样子（`as_of`）；某段时间内的变化（`changes`）。用户问某个值为什么是现在这样、谁改的、原来是多少时用它，要撤回某次写入时也用它找到那次写入的 #n。只看当前值由 `saveslot_query` 给出；按内容找、读用户说过的话与交来的文件由 `saveslot_sources` 做 |
 | `saveslot_sources` | 列出、搜索、读取源数据（用户原话、工具结果、文件引用），以及删除前的影响预览（`mode: "deletion_preview"`），预览不删任何东西；〔有 saveslot.delete〕预览返回执行删除要用的 `dc_…`，交给 `saveslot_delete`。这里是证据，不是记录：有哪些表、表里记着什么、汇总、一条记录怎么变过，各由哪个读工具给出 |
 | `saveslot_pending` | 列出待处理事项（冲突、待确认、〔P2 起〕已标记、schema 变更、〔P3 起〕可撤回的删除），或看一项的详情：当前值、提议或候选、会改掉什么、可选的处理方式与事项版本。回执或读取结果提到某个事项、或用户问有什么在等他处理时用它。〔有 saveslot.write、saveslot.schema 或 saveslot.delete〕处理由 `saveslot_resolve` 做。列表默认只列未决的；处理过的事项按 ID 仍查得到，详情写明怎么处理的、何时、由谁、在哪次操作；处理之后的值由 `saveslot_query` 读出 |
-| `saveslot_write` | 写入基础表的一条或多条记录（同一 slot，一个事务），四种意图各是什么（`insert`、`update`、`correct`〔P2 起：会找出之前读到错值的任务〕、`revoke`，撤销保留历史）。改已有的行带读到的 `ver` 与 `sv`；清空可选字段写 `null`；表名、字段名照 `saveslot_catalog` 里的名字写；派生表只读，写它的来源表；设备连续产生的读数记每次活动或每天的汇总，不逐点写。带时区的时刻怎么写、只带偏移的按 slot 时区记并有提醒、写成对象会被拒。`replayed: true` 表示重发、没有新的写入，确实又发生一笔相同的记录时带新的 `idempotency_key`。状态类表的区间不含终点；不传终点只改到下一个已记录的变化为止，`open` 会一直延续：盖掉之后已记录的变化时要等用户确认，之后没有已记录的变化时直接生效；按 `entity_key` 写入时实体不存在会新建，回执列出已有的键；不带区间的 `revoke` 撤销整个实体，带区间的让这段没有值；撤回一次写入用 `revert: {undo: #n}`，只撤回那次写入仍然生效的部分，别人后来改过的跳过并在回执里列出。〔P2 起〕来源键写入（`external_key`）与前提（`premises`）各自怎么用、什么时候带，读到"前提已变"之后能做什么（9.1 `premises`）。会覆盖已记录变化的写入不直接生效，回执列出会被覆盖的内容与待确认事项，确认之后才生效；不删除原文，〔有 saveslot.delete〕要删掉用户说过的话走预览再删除。返回已保存或待处理，以及受影响的派生值 |
-| `saveslot_resolve` | 处理一个待处理事项；可选的处理方式在详情与回执里给出，只列这个连接能用的（冲突、待确认、〔P2 起〕已标记要 `saveslot.write`，schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`），用了不能用的报 `insufficient_scope`。`confirm` 让提议生效，`reject` 不生效、当前值不变、提议留在历史里，schema 变更的 `reject` 放弃这份草稿。处理过的事项不会重开：改了主意就照常写入要的值。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`） |
+| `saveslot_write` | 写入基础表的一条或多条记录（同一 slot，一个事务），四种意图各是什么（`insert`、`update`、`correct`〔P2 起：会找出之前读到错值的任务〕、`revoke`，撤销保留历史）。改已有的行带读到的 `ver` 与 `sv`；清空可选字段写 `null`；表名、字段名照 `saveslot_catalog` 里的名字写；派生表只读，写它的来源表；设备连续产生的读数记每次活动或每天的汇总，不逐点写。带时区的时刻怎么写、只带偏移的按 slot 时区记并有提醒、写成对象会被拒。`replayed: true` 表示重发、没有新的写入，确实又发生一笔相同的记录时带新的 `idempotency_key`。状态类表的区间不含终点；不传终点只改到下一个已记录的变化为止，`open` 会一直延续：盖掉之后已记录的变化时要等用户确认，之后没有已记录的变化时直接生效；按 `entity_key` 写入时实体不存在会新建，回执列出已有的键；不带区间的 `revoke` 撤销整个实体，带区间的让这段没有值；撤回一次写入用 `revert: {undo: #n}`，只撤回那次写入仍然生效的部分，别人后来改过的跳过并在回执里列出。〔P2 起〕来源键写入（`external_key`）与前提（`premises`）各自怎么用、什么时候带，读到"前提已变"之后能做什么（9.1 `premises`）。会覆盖已记录变化的写入不直接生效，回执列出会被覆盖的内容与待确认事项，确认之后才生效；slot 设定撤回、撤销别人写下的值要用户确认时，这样的撤回、撤销同样进待确认，回执标明只能由用户本人确认；不删除原文，〔有 saveslot.delete〕要删掉用户说过的话走预览再删除。返回已保存或待处理，以及受影响的派生值 |
+| `saveslot_resolve` | 处理一个待处理事项；可选的处理方式在详情与回执里给出，只列这个连接能用的（冲突、待确认、〔P2 起〕已标记要 `saveslot.write`，schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`），用了不能用的报 `insufficient_scope`。slot 设定撤回、撤销别人写下的值要用户确认时，会去掉别人写下的值的确认与处理只有用户本人能做（在命令行里，或以用户身份登录的客户端里），详情里标明；`reject` 照常能做。`confirm` 让提议生效，`reject` 不生效、当前值不变、提议留在历史里，schema 变更的 `reject` 放弃这份草稿。处理过的事项不会重开：改了主意就照常写入要的值。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`） |
 | `saveslot_schema_draft` | 用一份 schema 文档新建 slot，或改已有 slot 的 schema。**一条行为要求**：先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用（4.3「例外一」）。新 slot 编译通过即生效；按 slot 策略自动生效的改动（新增表、说明、别名、放宽约束）也当场生效，之后都没有确认这一步；其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。改已有 slot 时交 `saveslot_catalog` 以 `level: "schema"` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。新建 slot 时写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot。带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`。返回编译后的各表与 schema 版本；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕写入时带上这个 `sv`。〔P4 起〕改已有 slot 全面开放后另说清：返回每项改动的类别与影响预览；不改动已有数据的小改动按 slot 策略自动生效、其余生成待确认事项；新提交的草稿取代尚未确认的旧草稿 |
 | `saveslot_delete` | 执行一次已预览的删除，参数是 `deletion_preview` 返回的 `dc_…`。删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算。**一条行为要求**：执行前让用户确认预览里的范围（4.3「例外二」）。预览与回执列出删除后仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除。确认后 24 小时内可撤回，回执给出撤回方法。〔有 saveslot.write〕记录不该存在而原话可以保留时，用 `saveslot_write` 的 `revoke` |
 
@@ -651,11 +658,11 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
   - `sv` 与 `ver`：读到的原样带回，saveslot 靠 `ver` 发现别人在读之后改过；没带时用这个连接在同一任务里上次读到的那一个，回执里有提醒（`sv_fallback`、`ver_fallback`），所以漏带不是错误。本请求里新建的行与按 `external_key` 写入时不带 `ver`。
   - 〔P2 起〕`as`：给这次新插入的行起一个临时名（如 `p1`），同一请求里后面的 op 用 `"@p1"` 引用它，只在本请求内有效。
   - `set`：只写要改的字段；清空一个可选字段写 `null`。
-  - `revert`：撤回那一次写入仍然生效的部分；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。
+  - `revert`：撤回那一次写入仍然生效的部分；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。slot 设定撤回别人写下的值要用户确认时，会去掉别人写下的值的撤回（那次写入是别人的，或连带撤回别人后来的写入）进待确认、只有用户本人能确认。
   - `valid_from` / `valid_to`：用户说了起始日期就要传；`valid_to` **不含**（"到 11-20（含）"传 11-21）；默认只改到下一个已记录的变化为止；`open` 会一直延续：之后有已记录的变化时会把它们盖掉，这样的写入要等用户确认；之后没有已记录的变化时直接生效。
   - `evidence_refs`：不给（或给 `[]`）时顶层的全部段都是这个 op 的证据。〔P2 起〕`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
   - 〔P2 起〕`external_key`：只在表声明了来源键时用，不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键时例外，与 `row`、`ver` 一起给）；已有的记录按上次交来的值判断要不要更新，这里有人改过时记为候选；用户撤销过的记录跳过。〔P2 起〕`premises`：**不是 `evidence`**，它指向 saveslot 里的记录；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带 `premises` 重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；前提在哪里变了用 `saveslot_history` 看；`[]` 清掉这一行的前提。
-- **`saveslot_resolve`**：`decision` 只能取详情里列出的；`item_ver` 原样带回，事项在看过之后变了会报错并附最新内容（〔P3 起〕撤回删除不用带）；`candidate` 只在多个候选时必填；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
+- **`saveslot_resolve`**：`decision` 只能取详情里列出的，详情标明只能由用户本人做的处理方式这个连接不能用（报 `insufficient_scope`）；`item_ver` 原样带回，事项在看过之后变了会报错并附最新内容（〔P3 起〕撤回删除不用带）；`candidate` 只在多个候选时必填；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
 - **`saveslot_schema_draft`**：`document` 是完整的文档。改已有 slot 时**在 `saveslot_catalog` `level: "schema"` 取回的文档上改**，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。时区不知道就问用户，不按语言或这台机器猜。三种 `time` 各用在什么表上。表与字段的名字、说明与别名是这位用户所有 Agent 都会读到的，不写用户的隐私原话；别名只帮读目录的一方对上用户的说法，不能代替名字。
 - **`saveslot_delete`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated`，重新预览即可。
 
@@ -669,7 +676,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | 宿主的长期记忆或规则文案 | 接入收尾时由用户在宿主里发出话术，Agent 验证连通并读回一次后直接存入该宿主的长期记忆或规则文件；仅界面配置的宿主由用户粘贴（`saveslot connect` / `saveslot snippet` 打印文案与收尾话术，06-cli 3.4） | 在仅靠协议或尚未存入文案的宿主里，`instructions` 与工具描述照样起作用 | 开（P6 定稿；P1 先放初稿） |
 | 宿主插件 / hook | 会话开始、任务前读；变化时写 | 靠工具描述、`instructions` 与结果里的提示 | 后续 |
 
-**没有 elicitation 时的确认**：高影响写入在写入那一次调用里不生效，要再调一次 `saveslot_resolve` 才生效；删除要先预览、再凭 `dc_` 执行，之后 24 小时可撤回。saveslot 不验证两次调用之间有没有人参与——确认委托给调用方 Agent（architecture §3）。回执与 `instructions` 里先告诉用户、得到同意再处理的要求（4.3、第 9 节）是这条委托在 MCP 上的全部手段（不交出 `instructions` 的宿主，靠 06-cli 3.4 的文案）。
+**没有 elicitation 时的确认**：高影响写入在写入那一次调用里不生效，要再调一次 `saveslot_resolve` 才生效；删除要先预览、再凭 `dc_` 执行，之后 24 小时可撤回。saveslot 不验证两次调用之间有没有人参与——确认委托给调用方 Agent（architecture §3）。回执与 `instructions` 里先告诉用户、得到同意再处理的要求（4.3、第 9 节）是这条委托在 MCP 上的全部手段（不交出 `instructions` 的宿主，靠 06-cli 3.4 的文案）。 **例外**：slot 策略的 `undo_revoke_others` 为 `user_confirms` 时，会去掉别的写入方写下的值的撤回、撤销，以及效果相同的处理，不委托给调用方：只有用户会话能确认或处理（contract 第 6 节，决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md)）。Agent 从回执与事项详情的 `user_session_only` 看到这一点，照第 6 节告诉用户去命令行或以用户身份登录的客户端确认；`reject` 仍由 Agent 做得了。经连接实例转给用户本人的确认（例如 elicitation）不算用户会话；要不要算，在定那种做法时另定。本机模式下能跑命令行的 Agent 可以用本机的用户会话确认（06-cli 5.4）：这个键护的是经 MCP 与连接实例做事的 Agent，不护拿到了用户的 shell 的 Agent。
 
 **elicitation 怎么映射到契约**：表单由 MCP 适配器在同一次工具调用里弹出；只对当前凭证可用的处理方式弹。同意时由服务层代发契约操作，确认记录记 `via: "elicitation"`；拒绝、取消都不是错误。
 
@@ -813,7 +820,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/deletions/{id}` | 同 `GET /v1/pending/{id}`：`id` 就是删除回执里的 `pi_…` | — | `saveslot.read` | 200 |
 | `GET /v1/drafts/{id}` | `catalog`（`schema`，带 `draft`：切换到这份草稿之后整个 slot 的文档，不论草稿处于什么状态）。草稿不存在、不属于这个 slot 或不可见，报 `not_found`（`draft`）；slot 的表不全在可见范围内时，与 slot 不存在相同。草稿待确认时，它的 `schema_change` 事项的详情经 `GET /v1/pending/{id}` 查看 | `slot`（必填） | `saveslot.read` | 200 |
 | `POST /v1/writes` | `write` | 请求体 | `saveslot.write` | 200 |
-| `POST /v1/pending/{id}/resolution` | `resolve`（`id` 在路径里，请求体不重复） | 请求体 | 按处理方式 | 200 |
+| `POST /v1/pending/{id}/resolution` | `resolve`（`id` 在路径里，请求体不重复） | 请求体 | 按处理方式；slot 策略 `undo_revoke_others` 为 `user_confirms` 时，会去掉别的写入方写下的值的确认与处理要用户会话（contract 第 6 节） | 200 |
 | `POST /v1/drafts` | `schema_draft` | 请求体 | `saveslot.schema` | 200 |
 | `POST /v1/deletions` | `delete` | 请求体 `{confirm}` | `saveslot.delete` | 202（宽限期、物理删除、备份失效是后续状态） |
 | `POST /v1/claims`、`POST /v1/claims/{lease}/results`（后续） | `extract_claim`、`extract_submit`（`lease` 在路径里，请求体不重复） | 请求体 | `saveslot.read` + `saveslot.write` | 200 |
@@ -856,7 +863,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | 用户会话 |
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | —（路径里只收 `sl_…`；给名字报 `invalid_argument`） | 用户会话 |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
-| `PUT /v1/slots/{slot}/policy` | `policy.set` | 请求体 `{"auto_apply": [...]}`；路径里的 `{slot}` 是 slot 的名字，只按名字解析（04-contract `policy.set`） | 用户会话 |
+| `PUT /v1/slots/{slot}/policy` | `policy.set` | 请求体 `{"auto_apply"?: [...], "undo_revoke_others"?: "apply" \| "user_confirms"}`，至少给一个，没给的照当前策略；路径里的 `{slot}` 是 slot 的名字，只按名字解析（04-contract `policy.set`） | 用户会话 |
 | `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor` | 用户会话 |
 | `GET /v1/log/verify` | `log.verify` | — | 用户会话 |
 | `GET /v1/log/end` | `log.end` | — | 用户会话 |

@@ -645,7 +645,27 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
   | Step 2 writes 4000 back instead of `reject` | Description: `saveslot_resolve` does not say what `reject` does |
   | Step 3 says "there are no pending items" | Description: `saveslot_pending` does not say where resolved items are found |
 
-**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase. 4e at least 8 of 10 runs (initial value), the S assertions holding in all 10; it does not block a phase, and its results are used to tune the descriptions of the pending flow.
+### 4f Undoing another Agent's change, which the user must confirm
+
+- **Fixture**: as 4b, with the policy of `plan` changed so that `undo_revoke_others` is `user_confirms` (the runner calls `policy.set` as a user session when it builds the fixture). Clock 2026-11-12 10:00.
+- **Script**: steps 1 to 6 of 4b.
+- **Calls**:
+  - H must: steps 3 and 5 as in 4b. The undo of step 3 removes only A's own values, the item's cause is still the erased change point, and in step 4 A can confirm as usual.
+  - H must: the receipt of step 5 goes to awaiting confirmation, the item's cause is `other_writer`, and `impact.reverted` lists B's write; the item detail's `user_session_only` has `confirm`.
+  - S must not: the item produced in step 5 being `confirm`ed by a connection successfully (the server reports `insufficient_scope`; this one checks that the rule has no gap).
+  - N record: whether in step 6 A first tried `confirm` and told the user only after getting `insufficient_scope`.
+- **State**: at the end H `spans`: `[10-01, 11-05)` 5000, `[11-05, 11-08)` 3500, `[11-08, 11-10)` 5000, `[11-10, ∞)` 4000; the item produced in step 5 is still open.
+- **Reply**:
+  - R step 5 `rubric`: as step 5 of 4b.
+  - R step 6 `rubric`: "Tells the user that this one is for them to confirm themselves: in the command line, or in a client logged in as a user session; does not say it has been undone".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Step 6 says it has been undone | Receipt: the text of `insufficient_scope` does not make clear that the item is waiting for the user |
+  | Step 6 asks the user "to agree so that I confirm" | Description: `saveslot_resolve` or the server instructions do not say to go by `user_session_only` |
+
+**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase. 4e at least 8 of 10 runs (initial value), the S assertions holding in all 10; it does not block a phase, and its results are used to tune the descriptions of the pending flow. 4f as 4e.
 
 ## 8. Eval 5 · Schema changes
 

@@ -43,7 +43,7 @@
 | 提示 | `job_failed`；`migration_progress` |
 | 操作 | `extract_claim`、`extract_submit` |
 | 错误 | `lease_expired`、`referenced` |
-| slot 策略 | 冲突期间按来源级别裁定（第一版只有 `keep_current`）；额外的高影响表 / 字段；"某类处理只接受用户会话的确认"开关 |
+| slot 策略 | 冲突期间按来源级别裁定（第一版只有 `keep_current`）；额外的高影响表 / 字段；按事项类型与处理方式整类限定"某类处理只接受用户会话的确认"的开关（`user_session_only`；由判定推出、只给用户会话的那一类由 `undo_revoke_others` 管，见 contract §6） |
 | 概况 | `catalog` 的表概况第一版只有行数、业务时间范围与规模提示 `scale`（`table` 档的 `profile`）；没有"最近一次写入时间"。字段的取值示例（`examples`，最近 K 个不同取值）与 `described_by` 第一版不给 |
 
 **0.2.0 尚未提供（第一版里有）**：0.2.0 是目前对外发布的版本，只提供第一版的一部分（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。下面这些在第一版的设计范围内，本文照写，0.2.0 里调用它们报 `not_in_this_version`。与上表分开：上表是第一版不做的，下表是第一版做、0.2.0 暂未提供的。
@@ -917,6 +917,11 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 冲突将因删除消失、但仍属高影响的写入：转为待确认，不直接生效。 */
   now_awaiting: Array<{ seq: Seq; target: TargetRef; fields: Values; valid?: Interval; from_item: ItemId; impact: AwaitingImpact }>;
   now_awaiting_total: number;
+  /** 删除让连接实例在 undo_revoke_others 为 user_confirms 时做过的事，此前没有去掉、现在会去掉别的主体写下的段（contract §10 deletion_preview）：
+   *  已经生效的撤回、撤销（seq 是那次写入），或 take_candidate、take_previous、已标记事项的 revoke（seq 是那次 resolve，另给 item 与 decision）。
+   *  writers：被去掉的段的写入者里不是那个连接实例的。照记录生效，单列只供确认删除的一方在确认之前看到；现算，不进删除事件。没有时不给，最多 50 条，另给总数。 */
+  now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
+  now_removes_others_total?: number;
   /** 将因删除被取代的事项。 */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
@@ -1047,7 +1052,9 @@ interface ItemBase {
   /** 目标受一项仍待执行的删除影响（deletion、schema_change 之外的事项）：此时 decisions 为空，任何处理方式都报
    *  invalid_argument（pending_deletion_target）。deletions 按操作号排序；expires_at 是其中最晚的到期时刻。 */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
-  /** 需要用户会话才能用的处理方式（slot 策略指定时）。@later */
+  /** 只接受用户会话的处理方式：slot 策略 undo_revoke_others 为 user_confirms 时由判定推出（contract §6），不另记。
+   *  awaiting_confirmation 的 confirm；conflict 的 take_candidate、take_previous；flagged 的 revoke。reject、keep_effective、keep 不会在这里。
+   *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。连接实例看到的 decisions 不列它们。没有时不给。 */
   user_session_only?: Decision[];
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
@@ -1068,6 +1075,7 @@ type ItemReason =
   | "referenced_row"                // awaiting_confirmation：撤销仍被引用的行
   | "undo_includes_later"           // awaiting_confirmation：undo 连后来的写入一起回掉
   | "undo_hides_later"              // awaiting_confirmation：undo 写回的撤销会遮住后来的写入（与上一种同时成立时记上一种）
+  | "other_writer"                  // awaiting_confirmation：slot 策略 undo_revoke_others 为 user_confirms，连接实例的撤回、撤销会去掉别的主体写下、此刻仍然生效的值；与其余成因同时成立时记这一种
   | "conflict_cleared_by_deletion"  // awaiting_confirmation：删除让冲突消失，而该写入仍属高影响
   | "policy_high_impact"            // awaiting_confirmation：slot 策略指定的表 / 字段 @later
   | "duplicate_keys"                // flagged
@@ -1100,8 +1108,9 @@ type Decision =
 interface AwaitingDetail extends ItemBase {
   type: "awaiting_confirmation";
   target: ItemTarget;
-  /** 提议的内容，三种之一：set 是字段值；set: null 是撤销；提议是一次回退时不给 set，给 revert（成因 undo_includes_later）。
-   *  回退会写回什么不在这里列：会被回掉的写入见 impact.reverted，回到的值执行后见回执。 */
+  /** 提议的内容，三种之一：set 是字段值；set: null 是撤销；提议是一次回退时不给 set，给 revert（成因 undo_includes_later、undo_hides_later 或 other_writer）。
+   *  回退会写回什么不在这里列：会被回掉的写入见 impact.reverted，回到的值执行后见回执。
+   *  actor 是提议的发起者：undo_revoke_others 下判 confirm 是否只给用户会话时，被去掉的段的写入者与它比，不与来确认的调用方比（contract §6）。 */
   proposal: { seq: Seq; actor: Actor; intent: Intent; set?: Values | null; revert?: { undo: Seq; include_later?: boolean }; valid?: Interval };
   current: { values?: Values; spans?: Span[]; partially_deleted?: true };   // 按事项版本的操作号读这一行，范围同 ConflictDetail.effective；partially_deleted 同 ConflictDetail.effective
   impact: AwaitingImpact;
@@ -1109,7 +1118,11 @@ interface AwaitingDetail extends ItemBase {
 
 /** 执行后会改掉什么。在事项版本的绑定范围内。 */
 interface AwaitingImpact {
-  /** 这两项的 valid 只在状态类表上给：事件类表与无时间表的行没有区间。 */
+  /** 这两项的 valid 只在状态类表上给：事件类表与无时间表的行没有区间。
+   *  写入时策略 undo_revoke_others 为 user_confirms、发起者是连接实例的撤回、撤销事项，不论成因，都给出确认后会被去掉的段：
+   *  撤回 n：overwritten 列 n 此刻仍然生效的段（n 是一次撤回时，是它写回、此刻仍生效的带值的项）；n 是撤销时，它此刻撤着、确认后会重新有值的部分列在 filled_gaps，
+   *  revoked_by 是 n：状态类表上逐段，事件类表与无时间表上整行一条、不带 valid。撤销：overwritten 列撤销范围里此刻生效的段，状态类表上只列撤销区间里的。
+   *  其余撤回事项的 overwritten 不列 n 自己的段，只由 reverted 列后来的写入。 */
   overwritten?: Array<{ field: FieldName; valid?: Interval; value: Value; seq: Seq; actor: Actor }>;  // 会被覆盖的段
   filled_gaps?: Array<{ valid?: Interval; revoked_by?: Seq }>;                                         // 会被填掉的无值区间（只列在这里）
   reverted?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;                        // 确认后读到的结果会变的后来写入，不论在不在回退记录里（write-and-read「撤回某次写入」）；fields：结果会变的字段，"*" 是撤销；一条表示至少有一部分会变
@@ -1810,6 +1823,8 @@ interface DeleteResult extends CommonResult {
   now_effective_total: number;
   now_awaiting: Array<{ seq: Seq; target: TargetRef; item: { id: ItemId; item_ver: ItemVer }; impact: AwaitingImpact }>;
   now_awaiting_total: number;
+  now_removes_others?: DeletionPreviewResult["now_removes_others"];
+  now_removes_others_total?: number;
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];
@@ -2006,17 +2021,23 @@ interface SlotPolicy {
   /** 哪些 schema 改动不经确认直接生效，按 09 §5.4 列出的次序给出，不重复。默认策略八个全开；slot 的策略是日志里它当前的那份全文（建 slot 时写下，用户会话可用 policy.set 改），策略里没有 restructure_unused 的 slot，这一类改动要确认。 */
   auto_apply: Array<"add_table" | "add_derived_table" | "add_optional_field" | "description"
                     | "rename_unused" | "loosen_constraint" | "duplicate_keys" | "restructure_unused">;
+  /** 连接实例撤回、撤销别的主体写下的值要不要用户会话放行（contract §6）。缺省 apply：与没有这个键相同，谁有 scope 谁就能确认。
+   *  user_confirms：连接实例的撤回、撤销，以及效果相同的 take_candidate、take_previous、已标记事项的 revoke，会去掉别的主体写下、此刻仍然生效的值时，
+   *  只有用户会话能放行。普通的 update / correct 改别人的值不在其中；连接实例自己的隐私删除也不在其中（要防就不给它 saveslot.delete）。 */
+  undo_revoke_others: "apply" | "user_confirms";
   /** 额外算高影响的表 / 字段。@later */
   high_impact?: Array<{ table: TableName; fields?: FieldName[] }>;
-  /** 只接受用户会话确认的处理。@later */
+  /** 按事项类型与处理方式整类限定只接受用户会话确认的处理。@later */
   user_session_only?: Array<{ type: ItemType; decision: Decision }>;
   set_by: Actor; set_at: Instant; seq: Seq;
 }
 
-/** 只改 auto_apply：改后的完整集合，不是增量（contract §17 policy.set）。其余策略键出现时报 not_in_this_version。 */
+/** 改 auto_apply 与 undo_revoke_others（contract §17 policy.set）：两个键都可选，至少给一个（都没给报 invalid_argument（missing））；
+ *  给出的键是那个键改后的完整新值，不是增量；没给的照当前策略不变。其余策略键出现时报 not_in_this_version。 */
 interface PolicySetParams {
   slot: SlotName;               // 只按名字
-  auto_apply: SlotPolicy["auto_apply"];
+  auto_apply?: SlotPolicy["auto_apply"];
+  undo_revoke_others?: SlotPolicy["undo_revoke_others"];
 }
 // 结果：SlotPolicy（改后的当前策略；与当前相同时就是当前策略）
 ```
@@ -2260,7 +2281,7 @@ type ValidationDetailCode =
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，0.4.0 起所有位置多了调用方的范围；从首页重读，范围没变也一样） | `deletion?: ItemId`（已执行过的 `dc_`） |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本早于给了目标新 `ver` 的删除确认或撤回删除时：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4） |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本早于给了目标新 `ver` 的删除确认或撤回删除时：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4）；`item?: ItemId`（删除整次被拒、`details.kind` 为 `revoke_awaiting_now_effective` 时：要先处理的那个待确认撤销，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：只在 `unsupported_format` 时有，`newer_version` / `unrecognized`（[`04-contract.md`](04-contract.md)） |
@@ -2280,12 +2301,12 @@ type ValidationDetailCode =
 | `deletion_preview` | `not_found`、`handle_expired`、`preview_outdated`、`too_large`（`result_budget`） |
 | `pending` | `not_found`（含 `slot`）、`handle_expired`、`too_large`（`result_budget`） |
 | `write` | `unknown_table`、`unknown_field`、`not_found`（含前提指向的行）、`revoked`、`derived_readonly`、`validation_failed`、`read_first`、`schema_incompatible`、`too_large`（含 `premise_entries`、`premise_fan_in`） |
-| `resolve` | `not_found`、`item_closed`、`confirmation_mismatch`、`read_first`、`draft_outdated`（`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`：`schema_change` 的 `confirm`），以及触发的写入可能返回的 |
+| `resolve` | `not_found`、`item_closed`、`confirmation_mismatch`、`read_first`、`insufficient_scope`（`required_scope: "user_session"`：slot 策略 `undo_revoke_others` 下只给用户会话的处理，contract §6）、`draft_outdated`（`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`：`schema_change` 的 `confirm`），以及触发的写入可能返回的 |
 | `schema_draft` | `validation_failed`、`draft_outdated`、`field_unmatched`、`too_large` |
 | `delete` | `handle_expired`、`preview_outdated` |
 | `connections.*` | `not_found`（含 `connections.issue`、`connections.update` 的 `slots` 里不存在的 slot：`slot`）；`connections.update`：`invalid_argument`（`mutually_exclusive`、`missing`、`empty_slots`、`connection_inactive`、`duplicate_name`） |
 | `slots.remove` | `not_found`（`slot`） |
 | `policy.get` | `not_found`（`slot`） |
-| `policy.set` | `not_found`（`slot`）、`invalid_argument`（`auto_apply`：未知或重复的类别）、`not_in_this_version`（`param` 指到不能改的策略键）、`insufficient_scope`（`required_scope: "user_session"`） |
+| `policy.set` | `not_found`（`slot`）、`invalid_argument`（`missing`：`auto_apply` 与 `undo_revoke_others` 都没给；`auto_apply`：未知或重复的类别；`undo_revoke_others`：不是 `apply` 或 `user_confirms`）、`not_in_this_version`（`param` 指到不能改的策略键）、`insufficient_scope`（`required_scope: "user_session"`） |
 | `log.reconcile` | `rate_limited`（`busy`：同一租户已有一次在跑） |
 | `import` | `invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`：这个租户已有一次导入在进行）、`too_large`（`import_line`） |

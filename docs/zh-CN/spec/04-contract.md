@@ -188,6 +188,7 @@
 - **`valid_from` / `valid_to` 只用于状态类表**；用在别的表上报 `invalid_argument`（`not_state_table`）。实体的键字段不随业务时间变化：带区间的写入里出现 `entity_key` 的键字段且值与实体的键不同，报 `invalid_argument`（`key_field_changed`）。
 - **同一请求里多个 op 作用于同一行 / 实体**：后面的 op 看得到前面 op 的结果。对本请求里新建的行 / 实体，后面的 op 不需要 `ver`；对请求之前已存在的，各 op 带的 `ver` 都表示"请求开始时所见的版本"，冲突判定只比请求之外的写入。各 op 独立判定：一个 op 成了候选，不影响其他 op 生效。同一行 / 实体只得一个新 `ver`。
 - **`acknowledge: ["overwrite"]`**：已与用户确认覆盖类的高影响，直接生效。**只在这个 op 显式带了当前 `ver` 时有效**，否则照常进待确认（data-model「写状态」）。哪些外化面开放见 surfaces。
+- **撤回、撤销别的主体写下的值**：slot 策略的 `undo_revoke_others` 为 `user_confirms` 时（缺省 `apply`，行为与没有这个键相同；types 8.2），连接实例的撤销（意图 `revoke`）与撤回（`revert: {undo: n}`，带不带 `include_later` 都算）会去掉此刻仍然生效、写入者不是它的段时，整个 op 进待确认，成因 `other_writer`，确认只给用户会话（第 6 节）。会去掉哪些段见 5.3；写入者是写下那一段的操作的头事件的 `actor`。同一次请求里，写入者除了 op 执行时在它的范围里生效的段，还看请求开始时在同一范围里生效的段：先用 `update` 把别人的值改成自己的、再撤销这一行，照样进待确认。`acknowledge` 不跳过这一项：它要的是用户会话本身，不是调用方自报。用户会话做什么都不受这个键管；普通的 `update` / `correct` 把别人的值改成别的值也不受管，所以先改成自己的值、再在另一次请求里撤销，不拦。依据见决定记录 [`../process/decisions/undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md)。
 
 #### 按来源键写入
 
@@ -255,6 +256,7 @@
 - **默认只撤回仍然生效的部分**；已被后来的写入覆盖的部分跳过：它们不出现在逐字段结果里，由 `undo.skipped_superseded` 逐项列出（字段、区间、覆盖它的写入）。
 - **`include_later: true`** 连后来的写入一起回掉，一律按高影响进待确认。此时待确认事项的 `proposal` 不带 `set`，带 `revert: {undo, include_later}`（`set` 留给字段值与撤销两种提议，`set: null` 专指提议撤销）；会被回掉的后来写入列在 `impact.reverted` 里，回到的值在确认执行后的回执里给出。读结果的 `awaiting` 标记相应带 `proposed_revert`，不带 `proposed`。
 - **`undo` 不做版本冲突判定，`ver` 可以不带**：调用方点名了要撤回的那次写入，默认只撤回它仍然生效的部分，别人在它之后写的值不会被动。它仍要过依赖状态的校验（行已撤销报 `revoked`，`revoked_by` 指当前生效、该先撤回的那条撤销；撤回的正是当前生效的撤销时不报；写回的 `ref` 值同样校验目标，目标已撤销报 `validation_failed`（`ref_not_found`），整次回退不生效）与高影响判定。撤回一次带区间的撤销（恢复那段的值）不算高影响。
+- **`undo_revoke_others` 为 `user_confirms` 时撤回会去掉什么**（5.1）：写入 n 此刻仍然生效的部分（n 是撤销时，是它撤着的行或留下的无值段；n 是一次撤回时，是它写回的项，含只做登记的），加上撤回之后读得到的结果会变的全部后来写入（`impact.reverted` 的口径，按撤回前后读得到的结果比，不论高影响是否另有成因）。有一段的写入者不是发起撤回的连接实例，就成立：撤回自己的写入、却带 `include_later` 回掉了别人后来的写入，同样成立；撤回别人的撤销或撤回同样成立，不受上一条"撤回一次带区间的撤销不算高影响"的限制。n 已没有生效的段、也不回掉不遮住任何写入时，本来就没有要撤回的，照旧不进事项。这样的待确认撤回、撤销，`impact` 给出确认之后会被去掉的段（types `AwaitingImpact`）：撤回时 `overwritten` 列 n 仍然生效的段，n 是撤销时它撤着的部分进 `filled_gaps`；撤销时 `overwritten` 列撤销范围里此刻生效的段。别的撤回事项的 `overwritten` 不列 n 自己的段。
 - **宽限期内不能撤回受影响的行上的写入**：目标行 / 实体受一项仍待执行的删除影响时，`undo` 报 `invalid_argument`（`pending_deletion_target`，`param` 指到那个 op），附相关的删除与最晚的到期时刻，整次请求不生效；删除到期或被撤回之后照常。行已被整行删除时报的是 `not_found`。按版本的回退是普通写入，不受限。
 - **回执里的 `reverted_later` 与待确认事项的 `impact.reverted` 不是一个口径**：前者是回退记录里标了 `later` 的条目，照记录列；后者是确认之前给人看的预告，只列确认之后读的人会看到不一样的后来写入——不论它在不在回退记录里，被撤回的那次 `undo` 自己的确认不算在内。所以同一次撤回，两处列出的写入可以不同，哪一边都可能多出一条。
 - 目标是插入或首次创建：`invalid_argument`（`undo_target`），提示用 `revoke`。目标是从没生效过的候选或待确认写入：同一错误，提示用 `resolve`。目标是 schema 切换的操作号（常量 `backfill` 补值的那一条）：同一错误，提示提交新的 schema 草稿。目标在这一行 / 实体上没有可撤回的改动（只做了同值佐证、全是无操作等）：同一错误。目标是撤销、系统裁定、由 `resolve` 触发的写入时可以撤回。
@@ -267,6 +269,8 @@
 **判定顺序**（data-model「写入请求」）：与状态无关的校验（`sv`、类型、单位、参数的格式与互斥）→ 请求键查重；没命中时核对证据里 `source_ref` 引用的源数据（整个请求一次，排在 `sv` / `ver` 的兜底与 `read_first` 之前）→ 同值 → `ver` 与冲突 → 对将要生效的部分做依赖状态的校验（含 `ref` 目标与前提）→ 高影响 → 疑似重复。按来源键的 op 先由内核按键定位，同值与冲突两步换成三方比较的输入（5.1）。
 
 已记录的同一请求在第 1 步之前就按原回执重放：请求键命中，显式幂等键的请求内容也相同。重发的请求与当时一字不差，按当前定义再校验它没有意义，而隔着一次表结构切换重发时，当前定义可能已经不认它用的名字（§14）。只有完全命中才这样：同一个显式键配了不同的内容，照常先过第 1 步，再在第 2 步报 `idempotency_key_reuse`；带前提又没给显式键的请求，请求键要等前提解析之后才算得出，仍在第 2 步查。原写入的表在那之后被一次切换删掉的，同样按原回执重放：被切换删掉的表照它的表 ID 判可见，删表不改变谁看得见它（data-model「可见范围」）。**重放之前先核可见范围**：请求键命中、而记下它的写入所在的 slot 已不在调用方当前的范围内（第 12 节，范围被收窄），不重放，也不按当前范围重新解析表名，直接报 `unknown_table`，与 slot 不存在时相同；这个请求键下不再写入任何内容。不重放，是因为回执会把一个对它已经不存在的 slot 里的行 ID 与值交出去；不重新解析，是因为不带 slot 前缀的表名此时可能落到范围里另一个 slot 的同名表（范围从 `[B]` 改成 `[C]`，`runs` 从 `B.runs` 变成 `C.runs`），照常判就会在同一个请求键下再写一次，一个键对应两个结果。要等到第 2 步才查得到请求键的（带前提、没给显式键）同样如此。顺序是先看 slot 在不在范围内，再按表 ID 判可见。
+
+高影响这一步里，"撤回、撤销会去掉别的主体写下的值"（5.1，只在这次写入的策略版本里 `undo_revoke_others` 为 `user_confirms`、调用方是连接实例时判）排在其余高影响成因之前：成立就整个 op 进待确认，成因 `other_writer`，同时符合的别的成因不再另记，仍从 `impact` 看得出；`acknowledge` 不跳过它。
 
 #### 逐字段结果
 
@@ -362,7 +366,12 @@
 
 - 事项详情只列出**当前凭证可用的**处理方式（`decisions`）；用了不可用的处理方式报 `insufficient_scope`。
 - **目标受一项仍待执行的删除影响的事项**（`deletion` 与 `schema_change` 之外）：`decisions` 为空，另带 `blocked`（原因 `pending_deletion`、相关的删除、最晚的到期时刻）；列表里这样的事项带 `blocked: true`。这时调用任何处理方式都报 `invalid_argument`（`pending_deletion_target`）。
-- **确认委托给调用方**：saveslot 不区分确认出自人还是 Agent（architecture §3）。slot 策略可以指定"某类处理只接受用户会话的确认"，届时事项详情的 `user_session_only` 列出这些处理方式，连接实例调用它们报 `insufficient_scope`（`required_scope: "user_session"`）；这个开关第一版不实现。
+- **确认委托给调用方**：saveslot 不区分确认出自人还是 Agent（architecture §3），有所需 scope 的凭证就能处理事项。**例外是 slot 策略 `undo_revoke_others` 为 `user_confirms`**（types 8.2；决定记录 [`../process/decisions/undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md)）：会去掉别的主体写下、此刻仍然生效的值的下列处理，只接受用户会话。事项详情的 `user_session_only` 列出它们，连接实例看到的 `decisions` 不列它们，连接实例调用它们报 `insufficient_scope`（`required_scope: "user_session"`）。`reject`、`keep_effective`、`keep` 谁都可以：不做就是保留别人的值。`user_session_only` 由下面的判定推出，不另记：
+  - **待确认的撤回、撤销的 `confirm`**（发起者是连接实例的）：写入那一版策略是 `user_confirms` 时，成因是 `other_writer`，或一次写入、解决请求在事项上记下过判定成立（事件格式 §5.8 `item.refreshed` 的 `target.other_writer`；记下之后不再放开），或按事项此刻的 `impact` 成立：`overwritten`、`reverted` 里有一条的写入者，或 `filled_gaps` 里有一条的 `revoked_by` 那次撤销的写入者，不是提议的发起者（`proposal.actor`）。确认这一版策略是 `user_confirms` 时，另在确认时按 5.3 的口径、按确认那一刻的状态判一次，所以打开之后，打开之前就开着的撤回、撤销事项同样受管。两条路都与发起者比，不与来确认的调用方比：被去掉的段都出自发起者自己时，谁有 scope 谁都能确认。
+  - **`take_candidate`**（采纳的候选是撤销；或事项的目标是"存在"、采纳的修改候选让行越过别的主体的撤销重新存在）、**`take_previous`**（回到合并基会回掉的写入，即 `reverted_by_previous`）、**已标记事项的 `revoke`**：由连接实例做、`resolve` 这次操作的策略版本是 `user_confirms`、会去掉的段有一段的写入者不是它时，只接受用户会话。在 `resolve` 的事务里按此刻的状态判；详情里列出的是查看时的状态，只供参考。
+  - **谁算别的主体**：同一个用户的另一个连接实例、连接器、用户会话、`system`，以及重新签发凭证、授权升级、导入之后的新连接实例都算；两个宿主共用一个令牌是同一个主体。经解决事项、确认写下的值，写入者是做这次处理的主体。schema 切换时常量 `backfill` 补出的段不属于任何主体，不让判定成立。
+  - **不在其中的**：普通的 `update` / `correct` 改别人的值、按版本的回退、用普通写入填上别人的撤销留下的无值区间；先用普通写入改成自己的值、再在另一次请求里撤销；连接实例自己的隐私删除（只要 `saveslot.delete`，第 12 节）。这个键护的是不经用户就去掉别人的值这一步，不是别人的值一直留着。
+  - 按事项类型与处理方式整类限定的 `user_session_only` 策略键（types 8.2）第一版不实现。
 - **读到的行是谁最近改的**：`query` 与 `history` 的 `as_of` 读到的基础表的行带 `changed_by`——它 `ver` 里那次操作的写入者，不是调用方自己时才给。看到别人刚改过要改的那一行，调用方先告诉用户、问过再写；内核不因此拒绝或改判写入（带着刚读到的 `ver` 写，按契约就是看过最新的再写）。
 
 ## 7. 数据标记
@@ -510,6 +519,7 @@
 - **来源键**：受影响的行有来源键时，`warnings` 给 `external_key_resync`——物理删除之后 saveslot 不记得这个键，连接器再次同步同一条记录时它会作为新的一行重新出现；要彻底忘掉，先在来源系统里删除，或让连接器停止同步它。行的来源全部被删时，之后的同步也不会补回当时被跳过的记录（被跳过的 op 不进日志，预览不逐条列出）。一项删除可以让多个键同时冻结；同一个键也可以被几项删除同时冻结，要等这几项都撤回或执行之后才按删除后的状态重算持有者，撤回其中一项不解冻。行保留下来、但会失去来源键的，逐行结果带 `external_key_removed`。预览与回执的逐行结果在键将冻结的行上带 `external_key_frozen`（不列键值）；同一个键还被另外几项未执行的删除冻结时附 `also_by`（那几项的删除 ID）：撤回这一项之后它仍冻结，要等它们撤回或执行。宽限期内被这项删除去掉的键仍然占位：命中它的按来源键 op 被跳过（`pending_deletion`）。
 - 逐行结果列出值或给出它的贡献与删除前不同的行：取值没变、只因为给出者、判定结果或给出它们的块被重新给出而列出的行，`result` 是 `sources_changed`（例：被删的写入给出的值，另有一次佐证给出同一个值；给出空洞的撤销因删除被重新解析，空洞仍在原处）。
 - 状态类表上由有值变成无值的区间单列在逐行结果的 `gaps_opened` 里，附原因：`required_field_removed` 是某个必填字段在该处已没有仍在的贡献；`revocation_extended` 是某次只带起点的撤销因删除延伸，吞掉了之后没带齐必填字段的写入；一个区间只列一次，落在撤销之内取后者，否则取前者（data-model「预览与回执要写明的内容」）。它在预览与回执里现算，不进事件。事件类表、无时间表上整行删除由 `result` 表达，不用它。
+- **连接实例在 `undo_revoke_others` 为 `user_confirms` 时做过的事，删除之后会去掉别的主体写下的段**，单列在 `now_removes_others`：由连接实例发起、已经生效的撤回与撤销（写入时就生效的；经连接实例确认生效、写入那一版或确认那一版策略有一个是 `user_confirms` 的），以及连接实例在 `resolve` 的策略版本为 `user_confirms` 时做的 `take_candidate`、`take_previous`、已标记事项的 `revoke`，只列此前没有去掉、删除之后会去掉别的主体写下的段的。逐条给出那次写入或处理、目标与那些段的写入者。它们照记录生效（data-model「删除结果的定义」），单列是让确认删除的一方在确认之前看得到；与 `gaps_opened` 一样在预览与回执里现算，不进删除事件。没有时不给。
 - 逐行结果里 `fields_reverted` 的 `reverted_to` 写明每个字段回到谁的值：`from_seq`（回到那次写入的值）与 `schema_const: {sv}`（回到那一版 schema 切换时常量 `backfill` 的补值，没有写入可指）二者必有其一。
 - **只有 `rows[]` 分页**；其余列表各自最多 50 条，另给总数。`totals` 总是全量；`dc_` 绑定的是整份预览，不随翻页变。
 - **删除 ID 在预览时预分配**，绑定在 `dc_` 里。认出"这个 `dc_` 已经执行过"靠的是按这个删除 ID 查删除表，不靠内容哈希。
@@ -539,6 +549,7 @@
 - `evidence` 与 `note`：`resolve` 没有请求级证据，证据只有 `evidence` 与 `evidence_by_field`，不收 `evidence_refs`；`evidence_by_field` 的下标数的就是本次的 `evidence` 数组，处理触发写入时按字段指明那次写入的证据（第一版不收，报 `not_in_this_version`：第一版各种处理方式触发的写入的项都是搬运来的，按字段指明证据改变不了它们的来源；`migration_diff` 的 `set` 带值时才用得上）。`evidence` 每段存为一条源数据；带了 `note`、或处理会触发写入而没带证据时，解决请求本身（含 `note`）另存一条 `api_call`。**不触发写入的处理方式（`keep_effective`、`reject`、`keep`、schema 的确认与拒绝）同样如此**，所以 `note` 总有地方落、总能被隐私删除清掉。它们只是操作来源；事项详情的 `resolution.note` 从这条源数据回显，源数据被删后不再回显。既没带证据也没带 `note`、又不触发写入的解决不产生源数据。
 - 结果：触发了写入时带 `write`（形状同写入回执的对应部分，含 `premise_affected`）；`schema_change` 带 `schema`：`confirm` 是已切换与新 `sv`（或迁移状态），`reject` 是 `switched: false`；`deletion` 的 `cancel` 带 `cancelled`（受影响行的新 `ver`、退回原状态的写入、恢复的事项、保持"已被取代"的事项、因已被当作基线而不退回的写入、前提的变化 `premise_affected`）。
 - **撤回时被重新判定的候选**（`cancelled.rejudged[]`，后续）：第一版不会出现——宽限期内受影响的行上不能解决事项，被删除去掉的候选撤回时回到仍未决的原事项，或随已关闭的原事项关闭。只有宽限期内也允许在受影响的行上解决事项时才会出现：删除曾从一个冲突事项里去掉某个候选，而那个事项在宽限期内已经被解决。撤回后候选回来，原事项的解决不动，候选按撤回时的当前值重新判定，一个候选一条：还有部分与当前值不同 → `reopened`，为它另开一个冲突事项（成因 `restored_candidate`，详情的 `related_item` 指回原事项；附新事项的 `id` 与 `item_ver`）；都与当前值相同、其中有指了证据的 → `corroborated`，成为佐证；都相同且没指证据 → `dropped`，不再是改动。后两种没有事项可处理，所以要在这里列出，调用方才知道那次写入最终没有生效。
+- **只给用户会话的处理**（第 6 节）：slot 策略 `undo_revoke_others` 下，连接实例做只接受用户会话的 `confirm`、`take_candidate`、`take_previous` 或已标记事项的 `revoke`，报 `insufficient_scope`（`required_scope: "user_session"`）。判定与处理在同一个事务里，按此刻的状态，在第 4 步之后；不产生事件，事项保持未决。
 - **确认记录**另记 `via: "call" | "elicitation"`（`elicitation` 后续）：由外化面填写，调用方不能传，只作记录。
 
 ### `schema_draft`
@@ -613,7 +624,7 @@
 
 - 参数只有 `confirm`（`deletion_preview` 返回的 `dc_`）。只执行，不预览。
 - **判定顺序**：调用方当前看不全这个 `dc_` 绑定的 slot（第 12 节，含签发 `dc_` 之后范围被收窄）→ 与本服务没签发过的 `dc_` 同样回答，`invalid_argument`（`malformed`），排在一切之前，已执行过的也不重放，回答不透露它绑定了什么；这个 `dc_` 已经执行过 → 返回原结果，`replayed: true`；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
-- 结果 = 按确认时的状态重算的预览内容，加回执另给的项。预览里有的列表回执里都有，上限与总数同预览：总量；逐行结果（另带新 `ver`）；因删除生效的写入、转为待确认的写入（另带生成的事项）、被取代的事项；清除的分组键（`group_keys_cleared`）；仍引用被删行的行（`dangling_refs`）；不会删除的内容；删除后不再支撑任何数据的源数据（`orphaned_sources`）；前提的变化（`premise_affected`）；本机模式的推迟执行（`local_deferred`）。另给：删除 ID（与宽限期内的 `deletion` 事项是同一个对象）、到期时刻、撤回方法；受影响的派生值；每处的状态与时间；删除后保留的元数据。受影响的行有来源键时同样给 `external_key_resync`。不宣称"已从所有备份删除"。
+- 结果 = 按确认时的状态重算的预览内容，加回执另给的项。预览里有的列表回执里都有，上限与总数同预览：总量；逐行结果（另带新 `ver`）；因删除生效的写入、转为待确认的写入（另带生成的事项）、被取代的事项；清除的分组键（`group_keys_cleared`）；仍引用被删行的行（`dangling_refs`）；不会删除的内容；删除后不再支撑任何数据的源数据（`orphaned_sources`）；前提的变化（`premise_affected`）；本机模式的推迟执行（`local_deferred`）；连接实例做过、删除之后会去掉别的主体写下的段的事（`now_removes_others`）。另给：删除 ID（与宽限期内的 `deletion` 事项是同一个对象）、到期时刻、撤回方法；受影响的派生值；每处的状态与时间；删除后保留的元数据。受影响的行有来源键时同样给 `external_key_resync`。不宣称"已从所有备份删除"。
 - 撤回走 `resolve`（`deletion` 事项、`cancel`）。撤销一行不是删除，用 `write` 的 `revoke`。
 
 ### 抽取作业：`extract_claim` / `extract_submit`（后续）
@@ -819,8 +830,8 @@
 | `connections.issue` | 签发连接实例：名字、scope、slot 范围（`slots`：slot 名或 `slot_id` 的数组，不给 = 全部；名字不分 ASCII 大小写，同一个 slot 列了几次只记一次；每个都必须存在且可见，否则 `not_found`（`slot`），按名字与按 ID 找不到的应答相同；空数组报 `invalid_argument`（`empty_slots`））。结果里的令牌只返回这一次，saveslot 只存它的哈希 |
 | `connections.list` / `update` / `revoke` | 列出（含每个连接实例的 slot 范围；`include_revoked: true` 时已吊销与已停用的都列出）、改名或改 slot 范围、吊销。`update` 一次只改一项（同时给 `name` 与 `slots` 报 `invalid_argument`（`mutually_exclusive`），都不给报 `invalid_argument`（`missing`））：`slots` 的校验同 `issue`，或为 `"all"`；改成当前的名字或当前的范围不记事件；已吊销、已停用的连接实例能改名、不能改范围（`invalid_argument`（`connection_inactive`））；吊销立即生效，重复吊销返回同一结果：吊销已吊销或已停用的连接实例不记事件，返回它的当前状态（已停用的仍是 `disabled`）。签发、改名、改范围、吊销都记为日志事件 |
 | `slots.remove` | 移除一个空的 slot。**只收 `slot_id`，不收名字**（`invalid_argument`，`param: "slot_id"`）：名字在 slot 移除后可以重用，按名字的移除一旦重发，会删掉后来同名新建的那个 slot；CLI 先把名字解析成 `slot_id`、在确认屏上显示，再按 ID 发。"空"按日志判：这个 slot 名下除结构（`schema.*`）与策略（`slot.policy_set`）外没有任何事件（结构变更事项的 `item.*` 也不算），在同一个写事务里判定并记下 `slot.removed`；不空报 `invalid_argument`（`slot_not_empty`）；判据与各事件类型的归类见 [`../process/decisions/remove-empty-slot.md`](../process/decisions/remove-empty-slot.md)，与表级的"从未被写入"并排见 data-model「schema 演进」。结构变更事项还开着时同样报 `slot_not_empty`，`details` 带原因与事项 ID。不存在的 `slot_id` 报 `not_found`（`slot`）。不收 `Idempotency-Key`：已移除的 slot 再移除一次，返回第一次的结果、不记事件。移除之后：名字可以重用，用同一个名字新建的是另一个 slot（另一个 `slot_id`），连接实例的 slot 范围、读取记录不会指到它；范围只剩已移除 slot 的连接实例什么都看不到（范围为空不等于不限 slot；恢复备份补回的范围也可能为空，见第 12 节），`connections.list` 里它的 `slots` 是空数组；读取记录照旧保留，列出时查不到名字的写原始 `slot_id`，按名字过滤一个已移除的 slot 报 `not_found` |
-| `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
-| `policy.set` | 修改 slot 策略的 `auto_apply`：八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`effective_value_rule`、`rank`、`high_impact`、`user_session_only` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。与当前集合相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4，`v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。不收 `Idempotency-Key`：参数是完整集合，重发同一个请求天然是同一个结果。不做版本前提 |
+| `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效、撤回与撤销别的主体写下的值要不要用户会话放行（`undo_revoke_others`）。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
+| `policy.set` | 修改 slot 策略的 `auto_apply` 与 `undo_revoke_others`。两个键都可选，至少给一个，一个都没给报 `invalid_argument`（`missing`）；没给的键照当前策略原样不变。`auto_apply` 是八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`undo_revoke_others` 是 `apply` 或 `user_confirms`（第 6 节），别的取值报 `invalid_argument`（`param: "undo_revoke_others"`）。`effective_value_rule`、`rank`、`high_impact`、`user_session_only` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。改后的整份策略与当前相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4：`undo_revoke_others` 为 `user_confirms` 时 `v` = 3，否则 `v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。`undo_revoke_others` 同样不追溯写入：一次撤回、撤销按它自己的策略版本判，打开期间写下的，改回 `apply` 之后照旧等用户会话。例外是确认与处理本身：它们是新的操作，按自己的策略版本判，所以打开之后，打开之前就开着的撤回、撤销事项的确认与那几种处理同样受管，改回之后不再受管（第 6 节）。不收 `Idempotency-Key`：给出的每个键都是那个键改后的完整新值，重发同一个请求天然是同一个结果。不做版本前提 |
 | `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」） |
 | `log.verify` | 校验日志：事件总数、事件头链完整与否（或自哪一条起断裂）、内容校验和不符的位置、索引列与事件头不符的位置（不算断裂）、已按删除移除的数量、恢复留下的序号空档（不算断裂） |
 | `log.end` | 日志末端：最新一条事件的 `seq` 与记录时刻（日志为空时为 null）。只读、不带参数；`saveslot status` 用它对照本机时钟 |
