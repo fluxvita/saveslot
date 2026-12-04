@@ -13,6 +13,7 @@ import {
   isMetaBlock,
   type NewEvent,
   query,
+  reconcileLog,
   schemaDraft,
   verifyLog,
   write,
@@ -43,6 +44,7 @@ const doc = (slot: string, ...tables: string[]) => ({
 });
 
 let s: ReusableStore;
+let scratch: ReusableStore;
 let minute = 0;
 const now = () => `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
 const ctx = () =>
@@ -60,12 +62,15 @@ const ctx = () =>
 
 beforeAll(async () => {
   s = await openReusable("saveslot-slot-deletion-apply-");
+  scratch = await openReusable("saveslot-slot-deletion-apply-scratch-");
 }, T);
 afterAll(async () => {
   await s?.close();
+  await scratch?.close();
 }, T);
 beforeEach(async () => {
   await s.reset();
+  await scratch.reset();
   minute = 0;
   await createTenant(s.store, ctx());
   await schemaDraft(s.store, ctx(), { document: doc("diary", "notes", "moods") });
@@ -368,6 +373,67 @@ describe("a whole slot's deletion, applied", () => {
       expect(await rows("SELECT state, slot_id FROM deletions WHERE id = $1", [DEL])).toEqual([
         { state: "executed", slot_id: gone },
       ]);
+    },
+    T,
+  );
+});
+
+describe("replaying a log with a whole slot's deletion (K12)", () => {
+  const spend = (what: string) =>
+    write(s.store, ctx(), {
+      sv: 1,
+      ops: [{ intent: "insert", table: "ledger.spend", set: { what } }],
+    });
+  const replayed = async () =>
+    (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
+
+  it(
+    "executed: the slot's events, interleaved with another's, are not applied, and the state is the live one",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      await spend("tea");
+      await note("two");
+      // A change of the slot's schema before its deletion: a second version, more tables.
+      await schemaDraft(s.store, ctx(), {
+        document: { ...doc("diary", "notes", "moods", "dreams"), base_version: 1 },
+      });
+      await spend("bread");
+      const tables = await tablesOf(diary);
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      await spend("milk");
+      await tombstone(diary, {
+        upto: c,
+        confirmed: c,
+        maxIds: { table: tables.at(-1), rule: null },
+      });
+      await spend("eggs");
+      expect(await replayed()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "in the grace period: replayed as written, the slot frozen",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      await confirm(diary);
+      await spend("tea");
+      expect(await replayed()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "cancelled: replayed as written, the slot back",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      await confirm(diary);
+      await cancel(diary);
+      await note("two");
+      expect(await replayed()).toEqual([]);
     },
     T,
   );

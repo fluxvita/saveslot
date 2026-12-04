@@ -2493,6 +2493,23 @@ export interface ApplyOptions {
    * drop then waits as long as it takes.
    */
   readonly dropWaitMs?: number;
+  /**
+   * A replay's wholly deleted slots (`wholeSlotTombstones`, or an export's manifest): their events
+   * are checked on the chain by whoever appended them and not applied, but for each one's own
+   * tombstone, which needs nothing but its own metadata (09 §5.9 «整个 slot 的删除»). Only a replay
+   * gives it; a live write never meets an event of such a slot after its tombstone.
+   */
+  readonly deletedSlots?: ReadonlySet<string>;
+}
+
+/** Whether a replay leaves `ev` unapplied: an event of a wholly deleted slot but its tombstone. */
+function skipped(ev: ApplyEvent, deleted: ReadonlySet<string> | undefined): boolean {
+  const slot = ev.header["slot"];
+  if (deleted === undefined || typeof slot !== "string" || !deleted.has(slot)) return false;
+  if (ev.header["type"] !== "deletion.executed") return true;
+  const t = ev.blocks.get("target");
+  const v = t?.state === "present" ? t.value : undefined;
+  return !(v !== null && typeof v === "object" && !Array.isArray(v) && "upto" in v);
 }
 
 const sameRows = (
@@ -2515,6 +2532,7 @@ export async function applyEvents(
   heads.delete(tx);
   try {
     for (const ev of events) {
+      if (skipped(ev, opts.deletedSlots)) continue;
       const inputs = await readInputs(tx, ev, parsed(ev), opts);
       for (const c of planEvent(ev, inputs)) await write(tx, ev.seq, c, opts);
     }
