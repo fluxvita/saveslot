@@ -511,6 +511,7 @@ describe("sources, request keys and pending items", () => {
           state: "open",
           decision: null,
           version_op: conflictOp,
+          other_writer: false,
         },
         {
           id: AWAITING,
@@ -521,6 +522,7 @@ describe("sources, request keys and pending items", () => {
           state: "open",
           decision: null,
           version_op: conflictOp,
+          other_writer: false,
         },
       ]);
       expect(
