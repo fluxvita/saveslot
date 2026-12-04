@@ -812,7 +812,7 @@ Iterate on the number of calls, parameter errors and token usage.
 | `POST /v1/deletions/preview` | `deletion_preview` | Request body: `{kind, sources}`, `{kind: "slot", slot_id}` or `{confirm}`; `limit` and `cursor` are in the request body. A name given for `slot_id` reports `invalid_argument` (`param: "slot_id"`) with the way to go | `saveslot.read`; `saveslot.delete` for a whole slot | 200 |
 | `GET /v1/pending` | `pending` (list) | `slot`, `type`, `status`, `limit`, `cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending` (details) | — | `saveslot.read` | 200 |
-| `GET /v1/deletions/{id}` | Same as `GET /v1/pending/{id}`: the `id` is the `pi_…` in the deletion receipt | — | `saveslot.read` | 200 |
+| `GET /v1/deletions/{id}` | Same as `GET /v1/pending/{id}`: the `id` is the `pi_…` in the deletion receipt. Only for privacy deletions; a whole-slot deletion has no item, and its state is queried with `GET /v1/deletions/{id}/status` in section 15 | — | `saveslot.read` | 200 |
 | `GET /v1/drafts/{id}` | `catalog` (`schema`, with `draft`: the document of the whole slot after switching to this draft, whatever state the draft is in). A draft that does not exist, does not belong to this slot or is not visible reports `not_found` (`draft`); when not all the slot's tables are in the visible range, it is the same as the slot not existing. When the draft is awaiting confirmation, the details of its `schema_change` item are viewed through `GET /v1/pending/{id}` | `slot` (required) | `saveslot.read` | 200 |
 | `POST /v1/writes` | `write` | Request body | `saveslot.write` | 200 |
 | `POST /v1/pending/{id}/resolution` | `resolve` (the `id` is in the path and is not repeated in the request body) | Request body | By resolution | 200 |
@@ -858,6 +858,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | User session |
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | — (the path takes only `sl_…`; giving a name reports `invalid_argument`) | User session |
 | `POST /v1/deletions/{id}/cancellation` | `slots.cancel_deletion` (`id` is the `pi_…` of a whole-slot deletion) | — | User session |
+| `GET /v1/deletions/{id}/status` | `slots.deletion_status` (`id` is the `pi_…` of a whole-slot deletion). It does not collide with `GET /v1/deletions/{id}` in section 14: that one is an item detail and knows only the `deletion` items of privacy deletions, so a whole-slot deletion, which has no item, gets `not_found` there; this one knows only whole-slot deletions, and the ID of a privacy deletion gets `not_found` (`deletion`) here | — | User session |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
 | `PUT /v1/slots/{slot}/policy` | `policy.set` | Request body `{"auto_apply": [...]}`; `{slot}` in the path is the slot's name, resolved by name only (04-contract `policy.set`) | User session |
 | `GET /v1/reads` | `reads.list` | `connection`, `slot`, `table`, `of_task` (lists only reads that carry this task identifier), `since`, `until`, `limit`, `cursor` | User session |

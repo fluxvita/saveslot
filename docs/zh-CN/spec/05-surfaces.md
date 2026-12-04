@@ -812,7 +812,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/deletions/preview` | `deletion_preview` | 请求体：`{kind, sources}`、`{kind: "slot", slot_id}` 或 `{confirm}`；`limit`、`cursor` 在请求体里。`slot_id` 给的是名字报 `invalid_argument`（`param: "slot_id"`）并指路 | `saveslot.read`；整个 slot 的要 `saveslot.delete` | 200 |
 | `GET /v1/pending` | `pending`（列表） | `slot`、`type`、`status`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending`（详情） | — | `saveslot.read` | 200 |
-| `GET /v1/deletions/{id}` | 同 `GET /v1/pending/{id}`：`id` 就是删除回执里的 `pi_…` | — | `saveslot.read` | 200 |
+| `GET /v1/deletions/{id}` | 同 `GET /v1/pending/{id}`：`id` 就是删除回执里的 `pi_…`。只对逐条删除；整个 slot 的删除没有事项，查它的状态用第 15 节的 `GET /v1/deletions/{id}/status` | — | `saveslot.read` | 200 |
 | `GET /v1/drafts/{id}` | `catalog`（`schema`，带 `draft`：切换到这份草稿之后整个 slot 的文档，不论草稿处于什么状态）。草稿不存在、不属于这个 slot 或不可见，报 `not_found`（`draft`）；slot 的表不全在可见范围内时，与 slot 不存在相同。草稿待确认时，它的 `schema_change` 事项的详情经 `GET /v1/pending/{id}` 查看 | `slot`（必填） | `saveslot.read` | 200 |
 | `POST /v1/writes` | `write` | 请求体 | `saveslot.write` | 200 |
 | `POST /v1/pending/{id}/resolution` | `resolve`（`id` 在路径里，请求体不重复） | 请求体 | 按处理方式 | 200 |
@@ -858,6 +858,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | 用户会话 |
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | —（路径里只收 `sl_…`；给名字报 `invalid_argument`） | 用户会话 |
 | `POST /v1/deletions/{id}/cancellation` | `slots.cancel_deletion`（`id` 是整个 slot 的删除的 `pi_…`） | — | 用户会话 |
+| `GET /v1/deletions/{id}/status` | `slots.deletion_status`（`id` 是整个 slot 的删除的 `pi_…`）。与第 14 节的 `GET /v1/deletions/{id}` 不冲突：那一个是事项详情，只认逐条删除的 `deletion` 事项，整个 slot 的删除没有事项，在那里报 `not_found`；这一个只认整个 slot 的删除，逐条删除的 ID 在这里报 `not_found`（`deletion`） | — | 用户会话 |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
 | `PUT /v1/slots/{slot}/policy` | `policy.set` | 请求体 `{"auto_apply": [...]}`；路径里的 `{slot}` 是 slot 的名字，只按名字解析（04-contract `policy.set`） | 用户会话 |
 | `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor` | 用户会话 |

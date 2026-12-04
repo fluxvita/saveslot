@@ -536,6 +536,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 | `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`），提示改用 `saveslot slot delete` | P1 |
 | `saveslot slot delete <slot 名或 sl_…>` | `deletion_preview`（`kind: slot`）→ 人确认 → `delete` | `--now`（不留宽限期，`immediate`）、`--preview`（只预览，输出预览与 `dc_…`，不提问） | 预览全文、确认提示、删除回执（撤回期限与方法）。名字的解析同 `slot remove`，解析出的 `slot_id` 显示在确认屏上，请求按 `slot_id` 发。见 5.3 | P3 |
 | `saveslot slot delete --cancel <pi_…>` | `slots.cancel_deletion` | `--yes` | 撤回的 slot 名与 ID、恢复为未决的事项 | P3 |
+| `saveslot slot delete --status <pi_…>` | `slots.deletion_status` | — | 状态（宽限期中 / 已撤回 / 已执行）、确认、到期、撤回或执行的时刻，逾期时写"已到期、尚未执行"；每处的状态与时间（逻辑删除 → 物理删除 → 备份失效日期）；执行之后只写 `slot_id`（名字已清空）；执行之后、撤回之后仍可查 | P3 |
 | `saveslot schema templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |
 | `saveslot slot create <名字>` | `schema_draft`（`base_version: null`） | `--template` / `--file`、`--timezone` | slot 名、schema 版本（`schema v1`）、表名；没给 `--timezone` 时写明取的是本机时区；回填的表 / 字段 ID 在 `--json` 里；编译失败逐条列出位置 | P1 |
 | `saveslot schema get <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
@@ -792,7 +793,7 @@ error validation_failed (「write」): 「the write falls where the entity has n
 | P0 | 无（只建 `cli` 包骨架，接上由契约生成的 `client`） | 契约初版类型此时才有 |
 | P1 | `setup`、`init`、`start` / `stop` / `status`、`mcp`、`config get`；`slot list` / `show` / `create`、`schema templates`；`connect`、`connections list` / `revoke`、`snippet`（文案初稿）；`pending list` / `show` / `resolve`（`awaiting_confirmation`、`conflict`）；`query`、`history`（`timeline` / `as_of`）；`verify`、`reads` | eval 1–4 要两个连接实例、用 CLI 喂 schema 建 slot，eval 4 的确认也要能由人处理；`setup` 只依赖本步已有的命令 |
 | P2 | `sql`、`sources`、`history changes`、`verify --replay` | 与 `saveslot_sql`、`saveslot_sources`、影响查询、双后端对拍同步出现 |
-| P3 | `delete`（交互式、`preview`、`apply`、`cancel`、`status`）、`slot delete`（含 `--cancel`）、`export`（含 `--encrypt`）、`start --restored` | 隐私删除、整个 slot 的删除、导出与恢复流程在这一步实现 |
+| P3 | `delete`（交互式、`preview`、`apply`、`cancel`、`status`）、`slot delete`（含 `--cancel`、`--status`）、`export`（含 `--encrypt`）、`start --restored` | 隐私删除、整个 slot 的删除、导出与恢复流程在这一步实现 |
 | P4 | `schema get` / `draft`、`pending resolve` 的 `schema_change` | schema 变更（不含抽取）在这一步 |
 | P5 | `login` / `logout`、`profile`、`connect --profile cloud`、`setup --profile`；`connect --slots` 与 `connections list` 的范围一列；`import`（含客户端一侧解密）；`server init` / `start` / `user` / `restore` | 服务器模式（云服务与自部署）、OAuth、凭证限定到 slot 与导入到空租户在这一步 |
 | P6 | `service install` / `uninstall`、`doctor`（含数据规模的提醒）、`connections rename`、`policy show`、`config set`；`snippet` 的文案定稿；按 eval 结果调文本 | 收尾：本地 daemon 的安装与自启、管理命令补齐 |
@@ -840,7 +841,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 |---|---|---|
 | `connections.issue` / `update` / `revoke` | `connect`、`connections …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；能改范围的 Agent 就能把自己扩到全部 slot，范围同样失去意义；吊销与收窄范围是人收回权限的手段 |
 | `slots.remove` | `slot remove` | 移除一个 slot 决定这个租户里有哪些 slot、名额给谁；Agent 建错的空 slot 由用户收拾 |
-| 整个 slot 的删除（`delete` 的 `kind: "slot"`）、`slots.cancel_deletion` | `slot delete`、`slot delete --cancel` | 逐条的隐私删除范围由引用的源数据限定，整个 slot 没有这个限定；它与 `slots.remove`、导入同一类。连接实例只能预览 |
+| 整个 slot 的删除（`delete` 的 `kind: "slot"`）、`slots.cancel_deletion`、`slots.deletion_status` | `slot delete`、`slot delete --cancel`、`slot delete --status` | 逐条的隐私删除范围由引用的源数据限定，整个 slot 没有这个限定；它与 `slots.remove`、导入同一类。连接实例只能预览 |
 | `policy.set` | `policy set` | 策略决定哪些改动不经确认就生效，相当于改确认规则 |
 | `reads.list` | `reads` | 审计的对象正是各个连接实例；被审计方不该能读全部审计 |
 | `log.verify`、对拍 | `verify` | 面向运维，读日志全量；对 Agent 没有用处 |
