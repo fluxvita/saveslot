@@ -1827,7 +1827,9 @@ describe("runServer: the identity provider", () => {
         expect(zh.status).toBe(400);
         expect(zh.body).toContain(oauthTexts("zh").errors.signIn);
         expect(
-          lines.filter((l) => l["record"] === "request" && l["route"] === "identity.callback"),
+          lines.filter(
+            (l) => l["record"] === "request" && l["route"] === "oauth.identity_callback",
+          ),
         ).toEqual([
           expect.objectContaining({ method: "GET", status: 400, ms: expect.any(Number) }),
           expect.objectContaining({ method: "GET", status: 400, ms: expect.any(Number) }),
@@ -1836,7 +1838,11 @@ describe("runServer: the identity provider", () => {
         const out = await send(s, { path: "/oauth/identity/logout" });
         expect([out.status, out.body]).toEqual([405, ""]);
         expect(lines).toContainEqual(
-          expect.objectContaining({ record: "request", route: "identity.logout", status: 405 }),
+          expect.objectContaining({
+            record: "request",
+            route: "oauth.identity_logout",
+            status: 405,
+          }),
         );
       } finally {
         await s.close();

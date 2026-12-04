@@ -421,10 +421,16 @@ export interface RunningServer {
  * the lock, `ServerStartRefused` or `IdentityTablesRefused` for tables it cannot use,
  * `ServerConfigNotRecorded`, `HandleKeyFileError` for the key file; nothing is left open.
  */
-/** The route name of an identity provider's own path: `/oauth/identity/callback` is `identity.callback`. */
-function identityRoute(path: string): string {
-  return path.replace(/^\/(oauth\/)?/, "").replaceAll("/", ".");
-}
+/**
+ * The route names of the identity providers' own paths, written out like the other routes
+ * (`oauth.token`, `oauth.device_verify`). A provider's path not listed is logged as `identity`.
+ */
+const IDENTITY_ROUTES: Readonly<Record<string, string>> = {
+  "/oauth/identity/callback": "oauth.identity_callback",
+  "/oauth/identity/logout": "oauth.identity_logout",
+  "/account/login": "account.login",
+  "/account/logout": "account.logout",
+};
 
 export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const { config } = o;
@@ -963,7 +969,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             requestLine({
               ...requestField(req),
               method: req.method ?? "",
-              route: identityRoute(path),
+              route: IDENTITY_ROUTES[path] ?? "identity",
               status: res.statusCode,
               ms: Date.now() - started,
             });
