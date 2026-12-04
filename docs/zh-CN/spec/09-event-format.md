@@ -65,12 +65,12 @@
 | `u_…`、`ci_…`；固定值 `system` | 主体 ID：用户、连接实例、内核自身 | 全局唯一 |
 | `n_…` | 节点 ID（`node_id`） | 全局唯一；见 §2.2 |
 | `sl_…` | slot ID | 租户内唯一；移除的、被整体删除的 slot 的 ID 都不再使用（新 `slot_id` 与 schema 版本表里、整个 slot 的墓碑的事件头里出现过的查重，§5.12「用过的 `slot_id`」） |
-| `t1`、`f2`、`r1` | 表 ID（租户内唯一）、字段 ID（表内唯一）、规则 ID（租户内唯一） | 递增的短 ID，删掉的不复用；数字部分从 1 起、无前导零、至多 9 位。新的表号、规则号取各版本编译结果里出现过的最大号与租户的**编号下限**（§5.12）两者中较大的那个加一：被整体删除的 slot 的编译结果随删除清空，它用过的最大号由编号下限记着（§5.9），所以它用过的号同样不再分配 |
+| `t1`、`f2`、`r1` | 表 ID（租户内唯一）、字段 ID（表内唯一）、规则 ID（租户内唯一） | 递增的短 ID，删掉的不复用；数字部分从 1 起、无前导零、至多 9 位。新的表号、规则号取各版本编译结果里出现过的最大号与租户的**编号下限**（§5.12）两者中较大的那个加一（按数字部分比较）：被整体删除的 slot 的编译结果随删除清空，它用过的最大号由编号下限记着（§5.9），所以它用过的号同样不再分配 |
 | `r_…` | 行 ID（UUIDv7） | 事件类表、无时间表 |
 | `e_…` | 实体 ID（UUIDv7） | 状态类表 |
 | `p_…` | 派生行的 `partition_id` | |
 | 源数据 | 用产生它的 `source.recorded` 事件的 `seq` 引用；对外的 `s_…` ID 记在该事件里 | |
-| `pi_…` | 待处理事项 ID；删除 ID 与它是同一个 | |
+| `pi_…` | 待处理事项 ID；逐条删除的删除 ID 与它是同一个（整个 slot 的删除的 ID 也是这个形状，但不是任何事项的 ID） | |
 | `d_…`、`m_…` | schema 草稿 ID、迁移 ID | |
 | `rs_…` | 一次恢复的 ID（`restore_id`） | |
 
@@ -621,7 +621,7 @@
 | `target` | 元 | `{"slot_id": <slot ID>, "sv": <移除时的当前版本>}`。`slot_id` 与事件头的 `slot` 相同 |
 | `name` | 数 | `{"name": <移除时的 slot 名>}`。用户起的名字。来源：无，不在隐私删除的级联范围内（同 `principal.registered` 的 `name`） |
 
-只有空的 slot 才能移除，是否为空在写入时按日志判定（契约 §17），`apply` 不再判。`apply`：删 `slots` 行、这个 slot 的数据目录（`catalog`）与行数计数（`counts`），DROP 它当前版本的物理表（基础表与它的版本表、派生表）。**保留** schema 版本表里它的各版本：表号与 `slot_id` 不再使用（按 §1.4：新的表号排在 schema 版本表里已有的最大号与编号下限两者中较大的那个之后，新 `slot_id` 与 schema 版本表里、墓碑的事件头里出现过的查重）；保留建它那次操作的请求键（窗口内重发那次 `schema_draft` 返回原回执，不会再建一个）；`principals` 不变（连接实例的 slot 范围里留着这个 ID，读取与鉴权时滤掉）；读取记录不变。`target.slot_id` 与事件头不符、这个 slot 不存在或当前版本不是 `target.sv` 时，`apply` 停止。
+只有空的 slot 才能移除，是否为空在写入时按日志判定（契约 §17），`apply` 不再判。`apply`：删 `slots` 行、这个 slot 的数据目录（`catalog`）与行数计数（`counts`），DROP 它当前版本的物理表（基础表与它的版本表、派生表）。**保留** schema 版本表里它的各版本：表号与 `slot_id` 不再使用（按 §1.4：新的表号排在 schema 版本表里已有的最大号与编号下限两者中较大的那个之后，新 `slot_id` 与 schema 版本表里出现过的、`deleted_slot_ids` 里记着的（整个 slot 的墓碑的事件头 `slot`）查重）；保留建它那次操作的请求键（窗口内重发那次 `schema_draft` 返回原回执，不会再建一个）；`principals` 不变（连接实例的 slot 范围里留着这个 ID，读取与鉴权时滤掉）；读取记录不变。`target.slot_id` 与事件头不符、这个 slot 不存在或当前版本不是 `target.sv` 时，`apply` 停止。
 
 ### 5.5 schema 生命周期
 
@@ -1410,7 +1410,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 键 | 含义 |
 |---|---|
-| `deletion` | 删除 ID，也是宽限期内那条 `deletion` 事项的 ID |
+| `deletion` | 删除 ID；逐条删除的，也是宽限期内那条 `deletion` 事项的 ID |
 | `kind` | `privacy`（逐条的隐私删除）/ `slot`（整个 slot 的删除）。保留值见 §10 |
 | `due_at` | 宽限期到期时刻 |
 | `sources` | 被删的源数据（`source.recorded` 的 `seq`）。整个 slot 的删除为空数组 |
@@ -1520,7 +1520,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
   - 键索引 `external_keys`：`positions` 里出现某条 `write.base` 的键字段项（`fields/<键字段ID>/0`）时，那一行持有的键，或它让出的键（它是 `key_from` 那一行时），条目转为"冻结"，持有者不变。冻结由 `positions` 推出，不由 `results` 里键字段值的前后差推出：从头重放时被删的块已不在，差值可能是"空 → 空"。冻结记的是**删除 ID 的集合**：几项待执行的删除冻结同一个键时各记一个。不另加块。
   - `superseded_items`：事项状态由随后的 `item.superseded` 事件落账。
   - `positions` 列出的块此后读不到（逻辑删除），到期前仍在存储里。
-  - `deletions` 加一行（待执行）；宽限期内的 `deletion` 事项由这一行得出。
+  - `deletions` 加一行（待执行）；逐条删除宽限期内的 `deletion` 事项由这一行得出（整个 slot 的删除没有这条事项，见下面「整个 slot 的删除」）。
   - 被删的源数据（`target.sources`）在源数据登记里记为待删除：之后的写入不能再以它为证据（`pending_deletion_source`）。撤回时置回。
 
 #### `deletion.cancelled`
@@ -1571,7 +1571,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 `apply`：
 
-- **确认**：这个 slot 从此冻结（`slots` 的 `frozen_by` 记这次删除的 ID），对读写与目录都不存在，它的块都是待删除（§3.3）；关闭的事项由随后的 `item.superseded` 落账；`deletions` 加一行（种类 `slot`，待执行，填 `slot_id`）。这一行不得出 `deletion` 事项：这个 slot 里的一切对调用方都不存在。`max_ids` 与 `deletions` 到墓碑才用。这个 slot 已冻结时 `apply` 停止。
+- **确认**：这个 slot 从此冻结（`slots` 的 `frozen_by` 记这次删除的 ID），对读写与目录都不存在，它的块都是待删除（§3.3）；关闭的事项由随后的 `item.superseded` 落账；`deletions` 加一行（种类 `slot`，待执行，填 `slot_id`）。这一行不派生 `deletion` 事项：这个 slot 里的一切对调用方都不存在。`max_ids` 与 `deletions` 到墓碑才用。这个 slot 已冻结时 `apply` 停止。
 - **撤回**：`frozen_by` 置空，slot 回到确认之前，`deletions` 置为已撤回，`restored_items` 恢复为未决。宽限期内没有任何东西被物理删除，撤回不需要恢复什么。`frozen_by` 不是这次删除时 `apply` 停止。
 - **墓碑**：清空位置所指的每一个块，记 `removed_by` = 本事件的 `seq`（已被更早的墓碑清空的不动）；删掉这个 slot 的物理表（各版本的基础表、版本表、派生表与索引）与物化状态里属于它的一切：`slots`、`schema_versions`、`migrations`、`catalog`、`counts`、`base_sources`、`block_deps`、`row_origins`、`sources`、`partitions`、`derived_reads`、`pending_items` 与 `pending_entries`（含它里面逐条删除的 `deletion` 事项）、`flags`、这个 slot 的操作的 `request_keys`、它里面逐条删除的 `pending_blocks`、`external_keys`、`premise_decls`、`premise_edges` 与全文索引里属于它的行（表名见 [`02-architecture.md`](02-architecture.md) §8「存储格式 v1」）。留下的是租户级的四样（§5.12）：`deletions` 里这次删除的一行，状态为已执行，到期时刻与确认 `seq` 取自 `confirmed`；`deletions/<k>` 每一项一行，种类按它的 `kind`，状态按列出的，到期时刻与确认 `seq` 取自这一块，另填 `slot_id` 与收尾它的这次删除的 ID（已有这一行的，只改状态、填这两列）；编号下限：表号与规则号各自取原来的下限与 `max_ids` 里的号中较大的那个；这个 `slot_id`，记为用过的。这个 slot 在而 `frozen_by` 不是这次删除时 `apply` 停止。
 - **这个 slot 不在物化状态里时**，确认不冻结什么、墓碑不删什么，`apply` 不停止，其余照做（删除表的行、编号下限、用过的 `slot_id`）；这与 `slot.removed` 遇到不存在的 slot 就停止不同（§5.4）。有两种情形：重放时被整体删除的 slot 的事件不落账，到它的墓碑时这个 slot 本来就不在（下面）；恢复流程按删除登记补出的确认与墓碑，所属的 slot 在恢复出的日志里根本没有（备份早于它的建立）。
@@ -1649,7 +1649,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
 | 派生表、分组映射、派生读集 | `write.derived`（含切换里填表的那些）；`schema.switched`（规则版本变了的派生表换空的新物理表，原有的映射不再被持有） |
-| 待处理事项及其条目（"成立过"不物化，从日志读，见 §5.8 `item.refreshed`；读的范围只是这个事项所在行的 item 事件，用到它的确认、事项详情与刷新都已载入这一行，不扫整个租户的日志，代价随这一行的事项事件数，不随租户的大小；之后加成 `pending_items` 的一列时，升级那一步按日志填已有的行，不记为没有——否则已经成立过的事项在升级后会让连接实例确认） | `item.*`；`deletion.confirmed` / `deletion.cancelled`（`deletion` 事项本身、`superseded_items`、`restored_items`） |
+| 待处理事项及其条目（"成立过"不物化，从日志读，见 §5.8 `item.refreshed`；读的范围只是这个事项所在行的 item 事件，用到它的确认、事项详情与刷新都已载入这一行，不扫整个租户的日志，代价随这一行的事项事件数，不随租户的大小；之后加成 `pending_items` 的一列时，升级那一步按日志填已有的行，不记为没有——否则已经成立过的事项在升级后会让连接实例确认） | `item.*`；`deletion.confirmed` / `deletion.cancelled`（逐条删除的 `deletion` 事项本身、`superseded_items`、`restored_items`） |
 | 数据标记 `disputed`、`awaiting`、`flagged` | 未决事项的 `target` 与 `scope_valid` |
 | 键索引 `external_keys`（来源键 → 行，状态"在"、"冻结"及冻结它的删除 ID 集合，"已让出"的行） | `schema.compiled` 的 `compiled`（表的 `external_key`）；`write.base` 的键字段项；`write.head` 的 `ops/<i>/target.key_from`（同一操作里键字段项在时）；`deletion.confirmed` 的 `positions`（冻结）与 `results/*`；`deletion.cancelled`（解冻）；`deletion.executed`（重算持有者）；`schema.switched`（按新版表重建） |
 | 前提声明 `premise_decls` | `write.head` 的 `ops/<i>/premises/<j>`、`ops/<i>/premise_valid/<j>`；`premise.changed`；`deletion.confirmed` 的 `positions`（列到 `premise_valid` 的声明，范围改按整条时间线）；`deletion.cancelled`（范围恢复）；`deletion.executed`（清空业务时间） |
@@ -1967,7 +1967,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `upto_hash` | 第 `upto` 条事件头的哈希，写法同 `prev_hash`（§2.1）。最后一条事件头后面没有下一条的 `prev_hash` 替它作证，由它来核：导入在每段末尾比较本段最后一条事件头的哈希（没有事件的段比较前一段最后一条的），不等报 `chain_broken`，位置是 `upto` |
 | `exported_at` | 导出时刻 |
 | `pending_deletions` | `placeholder`（默认：宽限期内待删除的块换成占位）/ `included`（用户会话显式要求包含） |
-| `slot_deletions` | 只在有被整体删除的 slot 时有，没有时不带这个键：`[{"deletion", "slot_id", "state", "confirmed", "executed", "covers_upto"}]`，按 `confirmed` 升序，列出导出时两种整个 slot 的删除。`deletion` 是删除 ID；`confirmed` 是它的确认事件的 `seq`；`covers_upto` 是它的位置上限（确认事件的 `target.upto`，§5.9「整个 slot 的删除」），与清单顶层的 `upto` 无关。`state` 为 `executed`：已执行的，`executed` 是它的墓碑的 `seq`；`state` 为 `pending`：待执行、以占位导出的，没有 `executed`。`pending` 的一项只在这一段以占位写了这个 slot 的块时列出（`pending_deletions` 为 `placeholder`，这一段里有这个 slot 的数据块）；这一段没写这个 slot 的块的不列，这次删除在导入时由写了它的那一段决定。重放据此在落账之前知道哪些 slot 不落账（§3.2）。列的与文件里的对不上，导入报 `incomplete`：列了而拼接到这一段为止的文件里没有这次删除的确认事件，或它的 slot、`target.upto` 与这一项的不同；`executed` 的一项，`executed` 处不是这次删除的墓碑；`pending` 的一项，这一段里这个 slot 的块没有一个是占位；这一段里有整个 slot 的墓碑而没列；这一段以占位写了某个 slot 的块，而拼接到这一段为止的文件里这个 slot 有一项待执行（已确认、没有撤回与墓碑）的整个 slot 的删除没列。几段续传拼接导入时取各段的并集，逐段核对 |
+| `slot_deletions` | 只在有被整体删除的 slot 时有，没有时不带这个键：`[{"deletion", "slot_id", "state", "confirmed", "executed", "covers_upto"}]`，按 `confirmed` 升序，列出导出时两种整个 slot 的删除。`deletion` 是删除 ID；`confirmed` 是它的确认事件的 `seq`；`covers_upto` 是它的位置上限（确认事件的 `target.upto`，§5.9「整个 slot 的删除」），与清单顶层的 `upto` 无关。`state` 为 `executed`：已执行的，`executed` 是它的墓碑的 `seq`；`state` 为 `pending`：待执行、以占位导出的，没有 `executed`。`pending` 的一项只在这一段以占位写了这个 slot 的块时列出（`pending_deletions` 为 `placeholder`，这一段至少把这个 slot 的一个块写成了占位）；这一段没写这个 slot 的块的不列，这次删除在导入时由写了它的那一段决定。重放据此在落账之前知道哪些 slot 不落账（§3.2）。列的与文件里的对不上，导入报 `incomplete`：列了而拼接到这一段为止的文件里没有这次删除的确认事件，或它的 slot、`target.upto` 与这一项的不同；`executed` 的一项，`executed` 处不是这次删除的墓碑；`pending` 的一项，这一段里这个 slot 的块没有一个是占位；这一段里有整个 slot 的墓碑而没列；这一段以占位写了某个 slot 的块，而拼接到这一段为止的文件里这个 slot 有一项待执行（已确认、没有撤回与墓碑）的整个 slot 的删除没列。几段续传拼接导入时取各段的并集，逐段核对 |
 
 事件行（每行按 JCS 序列化，键按字典序：`c` 在 `h` 之前；下面的例子为了易读分了行）：
 
