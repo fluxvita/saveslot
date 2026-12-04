@@ -1,0 +1,256 @@
+// The version lines of the release (RELEASING.md): the fixed group, `saveslot`, and each package on
+// a line of its own (`OWN_LINES` in ./smoke-install.ts), versioned, checked and published apart.
+//
+// Usage:
+//   node scripts/release-line.ts version <line>  `changeset version` for that line only: the
+//                                               changesets of the other lines are left for theirs
+//   node scripts/release-line.ts smoke <line>    a package on its own line, after `pnpm build`:
+//                                               packs it, checks what the tarball holds, installs
+//                                               it in a clean project and imports it, its types too
+//   node scripts/release-line.ts hide            the release workflow, before `changeset publish`:
+//                                               marks the packages on their own line private in
+//                                               the working tree, so a release of the fixed group
+//                                               publishes, tags and lists none of them
+//   node scripts/release-line.ts info <line>     the package, its version and its git tag, as
+//                                               `name=…`, `version=…`, `tag=…` lines
+//
+// `--keep` after `smoke <line>` leaves its temporary directory for a look afterwards.
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { OWN_LINES, workspacePackages } from "./smoke-install.ts";
+
+/** The fixed group's line: every published package not on a line of its own. */
+export const FIXED_LINE = "saveslot";
+
+/** What a clean project must find in a package of a line, by its export name, once installed. */
+export const EXPECTED_EXPORTS: Readonly<Record<string, readonly string[]>> = {
+  "connector-core": [
+    "createConnectorCore",
+    "pgPoolDatabase",
+    "pgliteDatabase",
+    "displayName",
+    "CoreError",
+  ],
+};
+
+/** A line's name, or undefined when there is no such line. */
+export function lineOf(name: string): string | undefined {
+  return OWN_LINES[name];
+}
+
+/** The package of an own line, by the line's name. */
+export function packageOf(line: string): string | undefined {
+  return Object.entries(OWN_LINES).find(([, l]) => l === line)?.[0];
+}
+
+/** The git tag of a version of a line. */
+export function tagOf(line: string, version: string): string {
+  return line === FIXED_LINE ? `v${version}` : `${line}-v${version}`;
+}
+
+/** The published packages `changeset version` leaves alone to version `line` only. */
+export function ignoredFor(root: string, line: string): string[] {
+  const published = workspacePackages(root)
+    .map((p) => p.manifest)
+    .filter((m) => m.private !== true);
+  if (line === FIXED_LINE)
+    return published.map((m) => m.name).filter((n) => lineOf(n) !== undefined);
+  if (packageOf(line) === undefined) throw new Error(`no version line ${line}`);
+  return published.map((m) => m.name).filter((n) => lineOf(n) !== line);
+}
+
+/**
+ * What is wrong with a packed package, one line each: `entries` are the tarball's paths
+ * (`package/…`), `manifest` its packed package.json. It holds the build with its types, the README,
+ * LICENSE and NOTICE, nothing of the sources or the tests, and a manifest a registry takes: not
+ * private, no workspace ranges, exports that point into the tarball, none to the sources.
+ */
+export function tarballProblems(
+  entries: readonly string[],
+  manifest: Record<string, unknown>,
+): string[] {
+  const problems: string[] = [];
+  const files = new Set(entries.map((e) => e.replace(/^package\//, "")));
+  for (const f of ["package.json", "README.md", "LICENSE", "NOTICE"]) {
+    if (!files.has(f)) problems.push(`the tarball has no ${f}`);
+  }
+  for (const f of files) {
+    const allowed =
+      /^(package\.json|README(\.[A-Za-z-]+)?\.md|LICENSE|NOTICE|CHANGELOG\.md)$/.test(f) ||
+      (f.startsWith("dist/") && !/\.(test|fixture)\.|\.tsbuildinfo$/.test(f));
+    if (!allowed) problems.push(`the tarball holds ${f}, which is not to be shipped`);
+  }
+  if (manifest["private"] === true) problems.push("the packed package.json is private");
+  const text = JSON.stringify(manifest);
+  if (text.includes('"workspace:')) problems.push("the packed package.json has a workspace: range");
+  const targets: string[] = [];
+  const walk = (v: unknown, condition: string) => {
+    if (typeof v === "string") {
+      if (condition === "source") problems.push(`an export points to the sources: ${v}`);
+      targets.push(v);
+    } else if (v !== null && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) walk(x, k);
+    }
+  };
+  walk(manifest["exports"], "");
+  if (targets.length === 0) problems.push("the packed package.json exports nothing");
+  for (const t of targets) {
+    if (!files.has(t.replace(/^\.\//, "")))
+      problems.push(`an export points to ${t}, not in the tarball`);
+  }
+  if (!targets.some((t) => t.endsWith(".d.ts"))) problems.push("no export gives types");
+  return problems;
+}
+
+function run(cmd: string, args: readonly string[], cwd: string, env = process.env): string {
+  const r = spawnSync(cmd, args, { cwd, env, encoding: "utf8" });
+  if (r.status !== 0) {
+    throw new Error(`${cmd} ${args.join(" ")} failed (exit ${r.status}):\n${r.stdout}${r.stderr}`);
+  }
+  return r.stdout;
+}
+
+function version(root: string, line: string): void {
+  const args = ["exec", "changeset", "version"];
+  for (const name of ignoredFor(root, line)) args.push("--ignore", name);
+  const r = spawnSync("pnpm", args, { cwd: root, stdio: "inherit" });
+  process.exit(r.status ?? 1);
+}
+
+function smoke(root: string, line: string, keep: boolean): number {
+  const name = packageOf(line);
+  if (name === undefined) throw new Error(`no package on a version line ${line}`);
+  const dir = workspacePackages(root).find((p) => p.manifest.name === name)?.dir;
+  if (dir === undefined) throw new Error(`${name} is not in the workspace`);
+  const tmp = mkdtempSync(join(tmpdir(), `saveslot-${line}-smoke-`));
+  try {
+    // pnpm packs as it publishes: publishConfig applied, workspace ranges replaced.
+    run("pnpm", ["pack", "--pack-destination", tmp], join(root, dir));
+    const tarball = readdirSync(tmp).find((f) => f.endsWith(".tgz"));
+    if (tarball === undefined) throw new Error("pnpm pack made no tarball");
+    const entries = run("tar", ["-tzf", join(tmp, tarball)], tmp)
+      .split("\n")
+      .filter((e) => e !== "");
+    const manifest = JSON.parse(
+      run("tar", ["-xzOf", join(tmp, tarball), "package/package.json"], tmp),
+    ) as Record<string, unknown>;
+    const problems = tarballProblems(entries, manifest);
+    if (problems.length > 0) {
+      for (const p of problems) console.error(p);
+      return 1;
+    }
+    console.log(`packed ${tarball}: ${entries.length} files`);
+
+    // A clean project: nothing of the workspace, an empty HOME and npm cache, the tarball alone.
+    const app = join(tmp, "app");
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env["PATH"],
+      HOME: join(tmp, "home"),
+      npm_config_cache: join(tmp, "npm-cache"),
+      npm_config_userconfig: join(tmp, "npmrc"),
+      npm_config_update_notifier: "false",
+      npm_config_audit: "false",
+      npm_config_fund: "false",
+    };
+    run("mkdir", ["-p", app, join(tmp, "home")], tmp);
+    writeFileSync(join(tmp, "npmrc"), "");
+    writeFileSync(
+      join(app, "package.json"),
+      `${JSON.stringify({ name: "smoke", private: true, type: "module" }, null, 2)}\n`,
+    );
+    run("npm", ["install", join(tmp, tarball)], app, env);
+    console.log(`installed ${name} in a clean project`);
+
+    const expected = EXPECTED_EXPORTS[line] ?? [];
+    writeFileSync(
+      join(app, "import.mjs"),
+      [
+        `const m = await import(${JSON.stringify(name)});`,
+        `const missing = ${JSON.stringify(expected)}.filter((k) => m[k] === undefined);`,
+        `if (missing.length > 0) throw new Error("not exported: " + missing.join(", "));`,
+        `console.log("imported: " + Object.keys(m).sort().join(", "));`,
+        "",
+      ].join("\n"),
+    );
+    process.stdout.write(run(process.execPath, ["import.mjs"], app, env));
+
+    // Its types, as a project resolves them through `exports` (the repository's TypeScript).
+    writeFileSync(
+      join(app, "types.ts"),
+      [
+        `import * as m from ${JSON.stringify(name)};`,
+        ...expected.map((k) => `export const ${k}: typeof m.${k} = m.${k};`),
+        "",
+      ].join("\n"),
+    );
+    run(
+      process.execPath,
+      [
+        resolve(root, "node_modules/typescript/bin/tsc"),
+        "--noEmit",
+        "--strict",
+        "--skipLibCheck",
+        "--module",
+        "nodenext",
+        "--moduleResolution",
+        "nodenext",
+        "--target",
+        "es2023",
+        "--lib",
+        "es2023,dom",
+        "types.ts",
+      ],
+      app,
+      env,
+    );
+    console.log(`its types resolve: ${expected.join(", ")}`);
+    return 0;
+  } finally {
+    if (keep) console.log(`kept: ${tmp}`);
+    else rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Marks the packages on their own line private, in the working tree only (the release workflow). */
+function hide(root: string): void {
+  for (const p of workspacePackages(root)) {
+    if (lineOf(p.manifest.name) === undefined || p.manifest.private === true) continue;
+    const file = join(root, p.dir, "package.json");
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, `${JSON.stringify({ ...manifest, private: true }, null, 2)}\n`);
+    console.log(`left out of this release: ${p.manifest.name} (a version line of its own)`);
+  }
+}
+
+function info(root: string, line: string): void {
+  const name = packageOf(line);
+  const p = workspacePackages(root).find((x) => x.manifest.name === name);
+  if (name === undefined || p === undefined)
+    throw new Error(`no package on a version line ${line}`);
+  const v = (
+    JSON.parse(readFileSync(join(root, p.dir, "package.json"), "utf8")) as { version: string }
+  ).version;
+  console.log(`name=${name}\nversion=${v}\ntag=${tagOf(line, v)}\ndir=${p.dir}`);
+}
+
+if (import.meta.main) {
+  const root = resolve(import.meta.dirname, "..");
+  const [command, line] = process.argv.slice(2);
+  try {
+    if (command === "version" && line !== undefined) version(root, line);
+    else if (command === "smoke" && line !== undefined)
+      process.exit(smoke(root, line, process.argv.includes("--keep")));
+    else if (command === "hide") hide(root);
+    else if (command === "info" && line !== undefined) info(root, line);
+    else {
+      console.error("usage: node scripts/release-line.ts version|smoke|info <line> | hide");
+      process.exit(2);
+    }
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}

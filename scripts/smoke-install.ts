@@ -1,7 +1,8 @@
-// The packages as npm installs them (02-architecture §11 «发布»): publishes every package that is
-// not private to a throwaway npm registry on 127.0.0.1, installs `@fluxvita/saveslot` globally into
-// a prefix of its own, with an empty HOME, and runs the installed command. Nothing is published
-// anywhere else. Run it before a release, after `pnpm build`.
+// The packages as npm installs them (02-architecture §11 «发布»): publishes every package of the
+// fixed group (those not private, but for those on a version line of their own) to a throwaway
+// npm registry on 127.0.0.1, installs `@fluxvita/saveslot` globally into a prefix of its own, with
+// an empty HOME, and runs the installed command. Nothing is published anywhere else. Run it before
+// a release, after `pnpm build`.
 //
 // Usage: pnpm build && node scripts/smoke-install.ts [--keep]
 //
@@ -40,6 +41,17 @@ export const BUGS = "https://github.com/fluxvita/saveslot/issues";
 /** What every published package leaves out of `dist`: test fixtures and the build cache. */
 export const FILES = ["dist", "!dist/**/*.fixture.*", "!dist/.tsbuildinfo"];
 
+/**
+ * Packages released on a version line of their own, apart from the fixed group (RELEASING.md,
+ * "Packages on their own version line"), by name: the line, which also starts their git tags
+ * (`<line>-v<version>`).
+ */
+export const OWN_LINES: Readonly<Record<string, string>> = {
+  "@fluxvita/saveslot-connector-core": "connector-core",
+};
+/** What a package on its own line ships: as the others, and the notice (npm adds LICENSE itself). */
+export const OWN_LINE_FILES = [...FILES, "NOTICE"];
+
 interface Manifest {
   name: string;
   private?: boolean;
@@ -73,12 +85,24 @@ export function workspacePackages(root: string): Pkg[] {
  * carry the same `files`, public access, repository (with their own directory), home page, issues
  * link and Node range as the root, and have a README whose opening says what they are. npm checks
  * a provenance statement against `repository`.
+ *
+ * Packages on a line of their own (`ownLines`) are published too, but not in the fixed group: they
+ * depend on no package of the workspace (none is published on their line), ship the root's LICENSE
+ * and NOTICE, and their README does not call them internal.
  */
-export function releaseProblems(root: string): string[] {
+export function releaseProblems(
+  root: string,
+  ownLines: Readonly<Record<string, string>> = OWN_LINES,
+): string[] {
   const problems: string[] = [];
   const pkgs = workspacePackages(root);
+  const isOwnLine = (name: string) => Object.hasOwn(ownLines, name);
   const published = pkgs.filter((p) => p.manifest.private !== true);
-  const names = new Set(published.map((p) => p.manifest.name));
+  for (const n of Object.keys(ownLines)) {
+    if (!published.some((p) => p.manifest.name === n))
+      problems.push(`${n}: on a version line of its own, but not published`);
+  }
+  const names = new Set(published.map((p) => p.manifest.name).filter((n) => !isOwnLine(n)));
   if (!names.has(ENTRY)) problems.push(`${ENTRY} is not published`);
 
   const config = JSON.parse(readFileSync(join(root, ".changeset/config.json"), "utf8")) as {
@@ -92,18 +116,38 @@ export function releaseProblems(root: string): string[] {
     problems.push(`.changeset/config.json: expected one fixed group, found ${fixed.length}`);
   for (const n of names)
     if (!group.has(n)) problems.push(`${n}: published but not in the fixed group`);
-  for (const n of group)
-    if (!names.has(n)) problems.push(`${n}: in the fixed group but not published`);
+  for (const n of group) {
+    if (isOwnLine(n)) problems.push(`${n}: on a version line of its own, but in the fixed group`);
+    else if (!names.has(n)) problems.push(`${n}: in the fixed group but not published`);
+  }
 
   for (const { dir, manifest: m } of published) {
+    const own = isOwnLine(m.name);
     for (const [dep, range] of Object.entries(m.dependencies ?? {})) {
       if (!range.startsWith("workspace:")) continue;
-      if (!names.has(dep)) problems.push(`${m.name}: depends on ${dep}, which is not published`);
+      if (own)
+        problems.push(`${m.name}: on a line of its own, but depends on ${dep} of the workspace`);
+      else if (isOwnLine(dep))
+        problems.push(`${m.name}: depends on ${dep}, which is on a version line of its own`);
+      else if (!names.has(dep))
+        problems.push(`${m.name}: depends on ${dep}, which is not published`);
       else if (range !== "workspace:*")
         problems.push(`${m.name}: ${dep} is ${range}, not workspace:*`);
     }
-    if (JSON.stringify(m.files) !== JSON.stringify(FILES)) {
-      problems.push(`${m.name}: files is ${JSON.stringify(m.files)}, not ${JSON.stringify(FILES)}`);
+    const files = own ? OWN_LINE_FILES : FILES;
+    if (JSON.stringify(m.files) !== JSON.stringify(files)) {
+      problems.push(`${m.name}: files is ${JSON.stringify(m.files)}, not ${JSON.stringify(files)}`);
+    }
+    if (own) {
+      for (const legal of ["LICENSE", "NOTICE"]) {
+        const mine = join(root, dir, legal);
+        if (
+          !existsSync(mine) ||
+          !existsSync(join(root, legal)) ||
+          readFileSync(mine, "utf8") !== readFileSync(join(root, legal), "utf8")
+        )
+          problems.push(`${m.name}: ${legal} is not the root's`);
+      }
     }
     if (m.publishConfig?.access !== "public")
       problems.push(`${m.name}: publishConfig.access is not "public"`);
@@ -126,6 +170,10 @@ export function releaseProblems(root: string): string[] {
     if (lines[0] !== `# ${m.name}`)
       problems.push(`${m.name}: README.md does not begin with "# ${m.name}"`);
     const internal = (lines[2] ?? "").startsWith(INTERNAL_NOTE);
+    if (own) {
+      if (internal) problems.push(`${m.name}: README.md calls it internal, on a line of its own`);
+      continue;
+    }
     if (m.name !== ENTRY && !internal) {
       problems.push(`${m.name}: README.md does not open with ${JSON.stringify(INTERNAL_NOTE)}`);
     }
@@ -195,7 +243,11 @@ async function smoke(root: string, keep: boolean): Promise<number> {
     for (const p of problems) console.error(p);
     return 1;
   }
-  const published = workspacePackages(root).filter((p) => p.manifest.private !== true);
+  // The fixed group: the packages on a line of their own have a smoke of their own
+  // (scripts/release-line.ts).
+  const published = workspacePackages(root).filter(
+    (p) => p.manifest.private !== true && !Object.hasOwn(OWN_LINES, p.manifest.name),
+  );
   for (const p of published) {
     if (!existsSync(join(root, p.dir, "dist"))) {
       console.error(`${p.dir}/dist does not exist: run pnpm build first`);
