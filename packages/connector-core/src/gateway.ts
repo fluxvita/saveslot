@@ -306,6 +306,15 @@ async function write(
   const requestDigest = digest(canonical(request));
   const now = ctx.now();
   return ctx.db.transaction(async (tx) => {
+    // One write at a time per source account, held until commit: `seq` comes from a sequence,
+    // which is not transactional, so without it two writes could commit out of `seq` order and a
+    // sync between the two commits would move a subscription past the later-committing one for
+    // good. With it, within a source account (all a subscription reads) commit order is `seq`
+    // order, and a sync never sees a `seq` before one it has not seen yet. `no key update` does
+    // not hold back what only references the source account (a connection made meanwhile).
+    await tx.query(`select 1 from ${ctx.s}.source_accounts where id = $1 for no key update`, [
+      c.sourceAccountId,
+    ]);
     if (idempotencyKey !== null) {
       const { rows } = await tx.query<{
         request_digest: string;

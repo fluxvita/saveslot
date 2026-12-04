@@ -1,6 +1,7 @@
 // Runs on PostgreSQL the tests that open their stores through the test backend
-// (02-architecture §11 «测试矩阵»: the kernel's tests run on both backends), store-postgres's own, and
-// the server mode's control plane (service), whose database is PostgreSQL in that mode.
+// (02-architecture §11 «测试矩阵»: the kernel's tests run on both backends), store-postgres's own,
+// the server mode's control plane (service), whose database is PostgreSQL in that mode, and
+// connector-core's tests that need a server.
 //
 // Usage: SAVESLOT_TEST_POSTGRES_URL=postgres://… node scripts/test-postgres.ts [vitest arguments…]
 //
@@ -51,6 +52,8 @@ export const TESTED = [
   "packages/service/src/oauth-assertion.test.ts",
   // log.reconcile's scratch database in that mode.
   "packages/service/src/reconcile.test.ts",
+  // connector-core on PostgreSQL, where its writes run at the same time.
+  "packages/connector-core/src/postgres.test.ts",
 ];
 
 /** Files not run on PostgreSQL, each with why. */
