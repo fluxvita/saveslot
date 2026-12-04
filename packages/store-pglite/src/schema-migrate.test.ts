@@ -1114,6 +1114,133 @@ describe("a confirmation whose build did not run", () => {
   );
 });
 
+describe("writes between two steps of a build: the rows converted already are converted again", () => {
+  /** Migration `id` to `tables` confirmed, built up to its rows converted, not switched. */
+  async function convertedNotSwitched(id: string, tables: unknown[]): Promise<void> {
+    await schemaDraft(s.store, ctx(), {
+      document: { slot: "home", base_version: 1, timezone: "UTC", tables },
+    });
+    const [v] = await one<{ slot_id: string }>(
+      "SELECT slot_id FROM schema_versions WHERE sv = 2 AND state = 'pending'",
+    );
+    await confirmOnly((v as { slot_id: string }).slot_id, id);
+    // The build started, then its rows converted, one step each.
+    expect((await migrationStep(s.store, { id, now: now() })).outcome).toBe("building");
+    expect((await migrationStep(s.store, { id, now: now() })).outcome).toBe("building");
+    expect(await one("SELECT progress FROM migration_builds")).not.toEqual([
+      { progress: '{"t1":null}' },
+    ]);
+  }
+  const pendingRows = () =>
+    one<{ table_id: string; target: string }>(
+      "SELECT table_id, target FROM migration_build_rows WHERE pending ORDER BY 1, 2",
+    );
+
+  it(
+    "an update and a revoke of converted rows: marked, converted again at the switch, as a replay from empty",
+    async () => {
+      const r1: Any = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "5", unit: "km" }, note: "easy" },
+      });
+      const r2: Any = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "10", unit: "km" } },
+      });
+      const id = `m_${"P".repeat(16)}`;
+      await convertedNotSwitched(id, [RUNS_M]);
+      await w({
+        table: "runs",
+        intent: "update",
+        row: r1.ops[0].target.row,
+        ver: r1.ops[0].ver,
+        set: { distance: { value: "7", unit: "km" } },
+      });
+      await w({ table: "runs", intent: "revoke", row: r2.ops[0].target.row, ver: r2.ops[0].ver });
+      expect(await pendingRows()).toEqual(
+        [r1.ops[0].target.row, r2.ops[0].target.row]
+          .sort()
+          .map((target: string) => ({ table_id: "t1", target })),
+      );
+      expect((await runMigration(s.store, { id, now: now() })).outcome).toBe("switched");
+      expect(await one("SELECT migration_id FROM migration_builds")).toEqual([]);
+      expect((await runs()).map((x: Any) => x.values)).toEqual([
+        { distance: { value: "7000", unit: "m" }, note: "easy" },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a row inserted after the build's progress: not marked, converted as its turn comes",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const id = `m_${"N".repeat(16)}`;
+      await convertedNotSwitched(id, [RUNS_M]);
+      const [p] = await one<{ progress: string }>("SELECT progress FROM migration_builds");
+      const last = JSON.parse((p as { progress: string }).progress).t1 as string;
+      const r: Any = await w({
+        table: "runs",
+        intent: "insert",
+        set: { distance: { value: "2", unit: "km" } },
+      });
+      const row = r.ops[0].target.row as string;
+      expect(await pendingRows()).toEqual(row <= last ? [{ table_id: "t1", target: row }] : []);
+      expect((await runMigration(s.store, { id, now: now() })).outcome).toBe("switched");
+      expect(
+        (await runs())
+          .map((x: Any) => x.values.distance.value)
+          .sort((a: string, b: string) => Number(a) - Number(b)),
+      ).toEqual(["2000", "5000"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a state table tightened with a constant, a stretch written again after it was converted: its positions worked out again",
+    async () => {
+      const b: Any = await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "100" },
+      });
+      const id = `m_${"Z".repeat(16)}`;
+      await convertedNotSwitched(id, [
+        RUNS,
+        {
+          ...BUDGET,
+          fields: [{ ...BUDGET.fields[0], min: 95, backfill: { const: "95" } }, BUDGET.fields[1]],
+        },
+      ]);
+      // Converted with nothing to fill; then a stretch below the bound, which the constant fills.
+      expect(await one("SELECT fills FROM migration_build_rows WHERE fills IS NOT NULL")).toEqual(
+        [],
+      );
+      await w({
+        table: "budget",
+        intent: "update",
+        entity: b.ops[0].target.entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-01",
+        set: { amount: "90.5" },
+      });
+      expect(await pendingRows()).toEqual([{ table_id: "t2", target: b.ops[0].target.entity }]);
+      expect((await runMigration(s.store, { id, now: now() })).outcome).toBe("switched");
+      expect((await budget()).map((x: Any) => [x.valid_from, x.valid_to, x.values.amount])).toEqual(
+        [
+          ["2026-10-01", "2026-11-01", "100"],
+          ["2026-11-01", null, "95"],
+        ],
+      );
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 describe("a write sent while a migration builds", () => {
   it(
     "waits for the batch it was sent during, lands on the earlier version before the switch, and is in the new version's table after it",

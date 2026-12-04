@@ -1423,6 +1423,7 @@ async function insert(tx: Tx, table: string, columns: readonly string[], row: re
 }
 
 async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
+  await notePending(tx, seq, c);
   switch (c.kind) {
     case "tenant_id":
       // The current tenant ID follows the latest genesis or import event (§8 `meta`).
@@ -2097,6 +2098,66 @@ async function buildRows(
     for (const x of planned.table) await write(tx, seq, x);
     if (sources) for (const x of planned.sources) await write(tx, seq, x);
   }
+}
+
+/** A physical table name of a base table (business or version table): the table's ID. */
+const tableOfPhysical = (name: string): string | undefined =>
+  /^"?t_(t[1-9][0-9]{0,8})_v[1-9][0-9]{0,8}(?:__ver)?"?$/.exec(name)?.[1];
+
+/**
+ * A change to a row or entity of a table a migration rebuilds, on the version built from, marks it to
+ * be converted again (08-schema-migration «追平»): by what it changes, not by the event, so that
+ * nothing is missed: its version cells, its business rows, its rows of the source table. Only rows at
+ * or before the build's progress on that table (a row after it is converted as it is when its turn
+ * comes), and only while a build state is there: a replay or an import has none. The online build's
+ * own writes into the new tables (at the switch's placeholder) mark nothing.
+ */
+async function notePending(tx: Tx, seq: Seq, c: Change): Promise<void> {
+  if (seq === SWITCH_PLACEHOLDER) return;
+  let table: string | undefined;
+  let rows: readonly string[] = [];
+  switch (c.kind) {
+    case "cells":
+      table = tableOfPhysical(c.table);
+      rows = [c.row_id];
+      break;
+    case "rows_replace":
+      table = tableOfPhysical(c.table);
+      rows = [c.id];
+      break;
+    case "base_sources_row":
+    case "base_sources_reverted":
+      rows = [c.row_id];
+      break;
+    case "rows_insert": {
+      if (c.table !== "base_sources") return;
+      const i = c.columns.indexOf("row_id");
+      rows = i < 0 ? [] : [...new Set(c.rows.map((r) => String(r[i])))];
+      break;
+    }
+    default:
+      return;
+  }
+  if (rows.length === 0) return;
+  if (table !== undefined) {
+    await tx.query(
+      `INSERT INTO migration_build_rows (migration_id, table_id, target, pending)
+       SELECT b.migration_id, $1, t, TRUE FROM migration_builds b, unnest($2::text[]) AS t
+       WHERE t COLLATE "C" <= (b.progress::jsonb ->> $1) COLLATE "C"
+       ON CONFLICT (migration_id, table_id, target) DO UPDATE SET pending = TRUE`,
+      [table, rows as never],
+    );
+    return;
+  }
+  // The source table names the row alone: its table from the write that created it.
+  await tx.query(
+    `INSERT INTO migration_build_rows (migration_id, table_id, target, pending)
+     SELECT b.migration_id, o.table_id, o.row_id, TRUE
+     FROM migration_builds b JOIN row_origins o ON o.row_id = ANY($1::text[])
+     WHERE o.row_id COLLATE "C" <= (b.progress::jsonb ->> o.table_id) COLLATE "C"
+     ON CONFLICT (migration_id, table_id, target) DO UPDATE SET pending = TRUE`,
+    [rows as never],
+  );
 }
 
 /** What an online build of one table is given (`TableRebuild` less what the switch adds). */
