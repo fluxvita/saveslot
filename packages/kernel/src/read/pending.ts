@@ -80,11 +80,15 @@ export interface PendingInput {
   readonly params: unknown;
   readonly read: ReadId;
   /**
-   * The decisions on an open item only a user session may take now (the write path's
-   * `usersOnlyDecisions`, given by the caller of the read: the read path does not judge writes).
+   * The decisions on an open item reserved for a user session (`only`, the same whoever views) and
+   * those the viewing connection may not take besides (`notCaller`): the write path's
+   * `usersOnlyDecisions`, given by the caller of the read (the read path does not judge writes).
    * Not given: none.
    */
-  readonly usersOnly?: (tx: ReadTx, item: string) => Promise<readonly string[]>;
+  readonly usersOnly?: (
+    tx: ReadTx,
+    item: string,
+  ) => Promise<{ readonly only: readonly string[]; readonly notCaller: readonly string[] }>;
 }
 
 const TYPES = new Set([
@@ -571,13 +575,15 @@ async function detailOf(
       ? (await readPendingTargets(tx)).on(x.target_table, x.target_row)
       : undefined;
   const takes = open && blocked === undefined ? [...(DECISIONS[x.type] ?? [])] : [];
-  // A user session's only (04-contract §6 `undo_revoke_others`): a connection is not offered them.
+  // 04-contract §6 `undo_revoke_others`: what is left to a user session is listed for every
+  // viewer; a connection is not offered it, nor what only another connection may take.
   const listed =
     takes.length > 0 && x.type !== "schema_change" && usersOnly !== undefined
       ? await usersOnly(tx, x.id)
-      : [];
-  const only = takes.filter((d) => listed.includes(d));
+      : { only: [], notCaller: [] };
+  const only = takes.filter((d) => listed.only.includes(d));
   const connection = isId("connection", base.actor);
+  const notMine = connection ? [...only, ...listed.notCaller] : [];
   const common = {
     id: x.id,
     item_ver: itemVer(x.id, versionOp, restore),
@@ -587,7 +593,7 @@ async function detailOf(
     reason: reasonOf(x),
     opened_at: x.opened_at,
     opened_by: n.actor(x.opened_by),
-    decisions: connection ? takes.filter((d) => !only.includes(d)) : takes,
+    decisions: takes.filter((d) => !notMine.includes(d)),
     ...(only.length > 0 ? { user_session_only: only } : {}),
     ...(blocked !== undefined
       ? {

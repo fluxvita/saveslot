@@ -822,7 +822,7 @@ describe("planEvent: pending items", () => {
     expect(changes[3]).toEqual({ kind: "flag_valid", item: ITEM, spans: null });
   });
 
-  it("item.refreshed with target.other_writer: a log of a later saveslot, not read without it", () => {
+  it("item.refreshed with target.other_writer: applied, the mark stays in the log", () => {
     const refreshed = op(50, [
       writeHead(),
       {
@@ -840,9 +840,14 @@ describe("planEvent: pending items", () => {
         },
       },
     ])[1] as ApplyEvent;
-    expect(reason(refreshed, { item: { state: "open", nextEntry: 6 } })).toBe(
-      "unknown_version: target.other_writer is not kept yet",
-    );
+    const changes = planEvent(refreshed, { item: { state: "open", nextEntry: 6 } });
+    expect(changes[0]).toEqual({ kind: "item_update", id: ITEM, version_op: 51 });
+    expect(changes[1]).toEqual({
+      kind: "entries_drop",
+      item: ITEM,
+      groups: ["scope_valid", "current", "previous", "impact", "proposed"],
+      paths: [],
+    });
   });
 
   it("an update of an item that is missing or not open is inconsistent: decided in the plan", () => {

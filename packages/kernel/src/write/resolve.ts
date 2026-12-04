@@ -1062,17 +1062,18 @@ export async function revertEntriesOf(
 }
 
 /**
- * Whether a resolution (`take_candidate`, `take_previous`, a flagged item's `revoke`) taking the row
- * from `before` to `after` removes a stretch someone but `caller` wrote (decision record
+ * The writers of the stretches a resolution (`take_candidate`, `take_previous`, a flagged item's
+ * `revoke`) taking the row from `before` to `after` would remove (decision record
  * undo-of-another-writer-by-policy.md §2: a candidate that is a modification only overwrites values;
- * revokes it lifts count on an item whose target is the row's existence).
+ * revokes it lifts count on an item whose target is the row's existence). An operation with no
+ * actor in the log (one of the request now being written) is `caller`'s; none: empty.
  */
-async function takesOthers(
+async function writersRemoved(
   tx: ReadTx,
   before: RowWork["state"],
   after: RowWork["state"],
-  o: { decision: string; existence: boolean; caller: string; op: OpNumber },
-): Promise<boolean> {
+  o: { decision: string; existence: boolean; caller: string | undefined; op: OpNumber },
+): Promise<Set<string>> {
   const ops = removedByChange(
     before,
     after,
@@ -1083,34 +1084,64 @@ async function takesOthers(
       lifts: o.decision !== "take_candidate" || o.existence,
     },
   );
-  if (ops.length === 0) return false;
+  if (ops.length === 0) return new Set();
   const writers = await actorsOf(tx, ops);
-  return ops.some((x) => (writers.get(x) ?? o.caller) !== o.caller);
+  const out = new Set<string>();
+  for (const x of ops) {
+    const w = writers.get(x) ?? o.caller;
+    if (w !== undefined) out.add(w);
+  }
+  return out;
+}
+
+/** Whether such a resolution removes a stretch someone but `caller` wrote (§2.2, §2.3). */
+async function takesOthers(
+  tx: ReadTx,
+  before: RowWork["state"],
+  after: RowWork["state"],
+  o: { decision: string; existence: boolean; caller: string; op: OpNumber },
+): Promise<boolean> {
+  return [...(await writersRemoved(tx, before, after, o))].some((w) => w !== o.caller);
+}
+
+/** The decisions on an open item reserved for a user session, and those `caller` may not take. */
+export interface UsersOnly {
+  /**
+   * 04-contract-types `user_session_only`, the same whoever views (decision record
+   * undo-of-another-writer-by-policy.md §3): `confirm` of an awaiting undo or revoke a connection
+   * proposed that would remove another's values (by the proposer); and, under the current policy of
+   * `user_confirms`, a resolution no connection could take: what it would remove has two or more
+   * writers, or its one writer is not a connection.
+   */
+  readonly only: ResolveDecision[];
+  /**
+   * For `caller` a connection, the resolutions it may not take though not reserved above: their one
+   * writer is another connection (that connection may take them). Left out of its `decisions`.
+   */
+  readonly notCaller: ResolveDecision[];
 }
 
 /**
- * The decisions on the open item `id` only a user session may take as things are now (04-contract-
- * types `user_session_only`; decision record undo-of-another-writer-by-policy.md §3): `confirm` of an
- * awaiting undo or revoke a connection proposed that would remove another's values (by the
- * proposer); and, under the current policy of `user_confirms`, for `caller` a connection, the
- * resolutions that would remove what someone but it wrote. For reference only: `resolve` judges
- * again in its own transaction. Read only.
+ * The decisions on the open item `id` reserved for a user session as things are now, and those the
+ * viewing `caller` may not take besides (`UsersOnly`). For reference only: `resolve` judges again
+ * in its own transaction, against its caller. Read only.
  */
 export async function usersOnlyDecisions(
   tx: Tx,
   id: string,
   o: { readonly caller: string; readonly now: string },
-): Promise<ResolveDecision[]> {
+): Promise<UsersOnly> {
+  const none: UsersOnly = { only: [], notCaller: [] };
   const item = await itemRow(tx, id);
   if (item === undefined || item.state !== "open" || item.row === null || item.table === null)
-    return [];
+    return none;
   if (item.type !== "awaiting_confirmation" && item.type !== "conflict" && item.type !== "flagged")
-    return [];
+    return none;
   const slot = (await readSlots(tx)).find((s) => s.slot === item.slot);
   const table = slot?.compiled.tables.find((t) => t.id === item.table && t.kind === "base") as
     | CompiledBaseTable
     | undefined;
-  if (slot === undefined || table === undefined) return [];
+  if (slot === undefined || table === undefined) return none;
   const shape = tableShape(table);
   const isState = shape.kind === "state";
   const ctx: RowContext = {
@@ -1125,10 +1156,11 @@ export async function usersOnlyDecisions(
   if (item.type === "awaiting_confirmation") {
     return tracked !== undefined &&
       (await confirmIsUsersOnly(tx, work.state, tracked, tail, slot.confirmsOthers))
-      ? ["confirm"]
-      : [];
+      ? { only: ["confirm"], notCaller: [] }
+      : none;
   }
-  if (!slot.confirmsOthers || !isId("connection", o.caller)) return [];
+  if (!slot.confirmsOthers) return none;
+  const connection = isId("connection", o.caller);
   const op = (tail + 1) as OpNumber;
   const base = {
     op,
@@ -1145,19 +1177,29 @@ export async function usersOnlyDecisions(
       throw e;
     }
   };
-  const takes = async (decision: string, input: JudgeInput) => {
+  // Where a resolution falls: reserved for a user session, not the viewing connection's, or open.
+  const placed = async (
+    decision: string,
+    input: JudgeInput,
+  ): Promise<"only" | "notCaller" | null> => {
     const after = judged(input);
-    return (
-      after !== undefined &&
-      (await takesOthers(tx, work.state, after, {
-        decision,
-        existence: tracked?.unit === "existence",
-        caller: o.caller,
-        op,
-      }))
-    );
+    if (after === undefined) return null;
+    const writers = await writersRemoved(tx, work.state, after, {
+      decision,
+      existence: tracked?.unit === "existence",
+      caller: undefined,
+      op,
+    });
+    const [one] = writers;
+    if (writers.size > 1 || (one !== undefined && !isId("connection", one))) return "only";
+    return connection && one !== undefined && one !== o.caller ? "notCaller" : null;
   };
-  const out: ResolveDecision[] = [];
+  const only: ResolveDecision[] = [];
+  const notCaller: ResolveDecision[] = [];
+  const put = (d: ResolveDecision, where: "only" | "notCaller" | null) => {
+    if (where === "only") only.push(d);
+    else if (where === "notCaller") notCaller.push(d);
+  };
   if (item.type === "flagged") {
     const nowPoint = (
       ctx.granularity === "date" ? todayIn(o.now as never, slot.timezone) : o.now
@@ -1169,19 +1211,25 @@ export async function usersOnlyDecisions(
       seenExplicit: true,
       now: nowPoint,
     };
-    if (await takes("revoke", input)) out.push("revoke");
-    return out;
+    put("revoke", await placed("revoke", input));
+    return { only, notCaller };
   }
-  if (tracked === undefined) return out;
-  for (const [k, cand] of tracked.cands.entries()) {
+  if (tracked === undefined) return { only, notCaller };
+  // `take_candidate`: the strictest among the candidates still on the item.
+  let cand: "only" | "notCaller" | null = null;
+  for (const k of tracked.cands.keys()) {
     if (tracked.dropped?.has(k) === true) continue;
-    void cand;
-    if (await takes("take_candidate", decisionInput("take_candidate", base, tracked, k))) {
-      out.push("take_candidate");
+    const where = await placed("take_candidate", decisionInput("take_candidate", base, tracked, k));
+    if (where === "only") {
+      cand = "only";
       break;
     }
+    cand ??= where;
   }
-  if (await takes("take_previous", decisionInput("take_previous", base, tracked, undefined)))
-    out.push("take_previous");
-  return out;
+  put("take_candidate", cand);
+  put(
+    "take_previous",
+    await placed("take_previous", decisionInput("take_previous", base, tracked, undefined)),
+  );
+  return { only, notCaller };
 }
