@@ -9,8 +9,10 @@
 // - once every process was stopped and this build upgraded the control database, the previous
 //   release refuses to start, and changes nothing;
 // - a tenant whose log holds an event shape this build added (`principal.scope_changed`, a
-//   `schema.compiled` of `v` = 2) stops the previous release's kernel at that event when it
-//   replays the log, rather than being read as something else (09-event-format §1.6).
+//   `schema.compiled` of `v` = 2) is refused by the previous release when it opens the tenant's
+//   storage, before any replay could meet that event: this build's storage format is newer
+//   (02-architecture §8). An export carries no storage format; the previous release importing one
+//   stops at such an event (09-event-format §1.6), which is tested from an export file.
 //
 // The previous release is the published package, installed outside the repository; its directory
 // (the one holding its node_modules) is SAVESLOT_TEST_PREVIOUS, and its version
@@ -85,40 +87,20 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** How a replay by the previous release's kernel ended: completed, or stopped at an event. */
-type Replayed =
-  | { readonly completed: true }
-  | {
-      readonly stopped: {
-        readonly name: string;
-        readonly reason?: string;
-        readonly seq?: number;
-        readonly message: string;
-      };
-    };
-
 /**
- * The previous release's kernel replaying a tenant's log into an empty storage (`log.reconcile`'s
- * replay), in a Node process of its own: its packages are loaded as published, and nothing of this
- * build's is in that process.
+ * The previous release's server backend opening a tenant's storage (`LIVE`), in a Node process of
+ * its own: what it says, or that it opened it.
  */
-const REPLAY = `
-const [kernel, store] = await Promise.all([import(process.env.KERNEL), import(process.env.STORE)]);
+const OPEN_TENANT = `
+const store = await import(process.env.STORE);
 const backend = new store.PostgresBackend({ cells: { main: JSON.parse(process.env.CELL) } });
-const live = await backend.open({ kind: "postgres", cell: "main", database: process.env.LIVE });
-const scratch = await backend.open(
-  { kind: "postgres", cell: "main", database: process.env.SCRATCH },
-  { create: true },
-);
 let out;
 try {
-  await kernel.reconcileLog({ live, scratch });
-  out = { completed: true };
-} catch (e) {
-  out = { stopped: { name: e.name, reason: e.reason, seq: e.seq, message: e.message } };
-} finally {
+  const live = await backend.open({ kind: "postgres", cell: "main", database: process.env.LIVE });
   await live.close();
-  await scratch.close();
+  out = { opened: true };
+} catch (e) {
+  out = { refused: { name: e.name, code: e.code, message: e.message } };
 }
 process.stdout.write(JSON.stringify(out));
 `;
@@ -518,14 +500,14 @@ describe.skipIf(previous === undefined)(
       T,
     );
 
-    // How that release's kernel tells each (09-event-format §1.6): a `v` it does not know of a type
-    // it knows is `unknown_version`; a type it does not know at all is not a valid event to it.
+    // The previous release does not get as far as these events: it refuses the tenant's storage,
+    // of a newer format, when it opens it.
     it.each([
-      ["robin", "schema.compiled", 2, "unknown_version", "unknown format version 2"],
-      ["sam", "principal.scope_changed", 1, "invalid", "unknown event type"],
+      ["robin", "schema.compiled", 2],
+      ["sam", "principal.scope_changed", 1],
     ] as const)(
-      "%s's tenant, whose log holds a %s of v %i: the previous release's kernel stops at that event when it replays the log (%s)",
-      async (name, type, v, reason, says) => {
+      "%s's tenant, whose log holds a %s of v %i: the previous release refuses its storage when it opens it (format_too_new), before any replay meets that event",
+      async (name, type, v) => {
         const database = tenants.get(name) as string;
         const at = (
           await pg.sql(
@@ -536,26 +518,18 @@ describe.skipIf(previous === undefined)(
         ).rows[0];
         expect(at).toBeDefined();
         expect(JSON.parse(String(at?.["header"]))["v"]).toBe(v);
-        const seq = Number(at?.["seq"]);
-        // Nothing of either new shape is earlier in the log: the replay meets this one first.
-        const earlier = await pg.sql(
-          database,
-          "SELECT count(*)::int4 AS n FROM events WHERE seq < $1 AND (type = 'principal.scope_changed' OR (type = 'schema.compiled' AND header LIKE '%\"v\":2%'))",
-          [seq],
-        );
-        expect(earlier.rows[0]?.["n"]).toBe(0);
-
-        const scratch = pg.name();
-        const replayed = (await prev.run(REPLAY, {
+        const format = async () =>
+          (await pg.sql(database, "SELECT value FROM meta WHERE key = 'storage_format'")).rows[0]?.[
+            "value"
+          ];
+        const before = await format();
+        const opened = (await prev.run(OPEN_TENANT, {
           CELL: JSON.stringify(pg.cell),
           LIVE: database,
-          SCRATCH: scratch,
-        })) as Replayed;
-        expect(replayed).toMatchObject({ stopped: { name: "ApplyError", seq, reason } });
-        expect(JSON.stringify(replayed)).toContain(says);
-        // Applied up to the event before it, and nothing after.
-        const applied = await pg.sql(scratch, "SELECT max(seq)::int8 AS s FROM events");
-        expect(Number(applied.rows[0]?.["s"] ?? 0)).toBeLessThan(seq);
+        })) as { refused?: { code: string; message: string } };
+        expect(opened.refused?.code).toBe("format_too_new");
+        expect(opened.refused?.message).toContain("newer than the supported format");
+        expect(await format()).toBe(before);
       },
       T,
     );
