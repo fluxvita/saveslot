@@ -23,7 +23,10 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   return "no error";
 }
 
-const step = (from: number, sql: string): SqlUpgradeStep => ({ from, sql });
+const step = (from: number, ...statements: string[]): SqlUpgradeStep => ({
+  from,
+  statements,
+});
 
 type Seen = {
   event: string;
@@ -78,7 +81,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const db = await made();
         const seen: Seen[] = [];
         const s = await backend(seen, F + 1, [
-          step(F, "CREATE TABLE up_a (x int); INSERT INTO up_a VALUES (1);"),
+          step(F, "CREATE TABLE up_a (x int)", "INSERT INTO up_a VALUES (1)"),
         ]).open(pg.ref(db), {});
         try {
           expect(s.formatVersion).toBe(F + 1);
@@ -104,8 +107,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
       async () => {
         const db = await made();
         const s = await backend([], F + 2, [
-          step(F + 1, "CREATE TABLE up_c (x int REFERENCES up_b (x));"),
-          step(F, "CREATE TABLE up_b (x int PRIMARY KEY);"),
+          step(F + 1, "CREATE TABLE up_c (x int REFERENCES up_b (x))"),
+          step(F, "CREATE TABLE up_b (x int PRIMARY KEY)"),
         ]).open(pg.ref(db), {});
         await s.close();
         expect(await formatIn(db)).toBe(F + 2);
@@ -122,7 +125,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const db = await made();
         const seen: Seen[] = [];
         // The database's message quotes the value it refused: as a stored value would be quoted.
-        const failed = await backend(seen, F + 1, [step(F, "SELECT 'MARK-3c9e-stored'::int;")])
+        const failed = await backend(seen, F + 1, [step(F, "SELECT 'MARK-3c9e-stored'::int")])
           .open(pg.ref(db), {})
           .then(
             () => undefined,
@@ -147,10 +150,10 @@ describe.skipIf(cell === undefined)("against a server", () => {
       "the second of two steps fails: upgrade_failed, the first stays done; the open after goes on from there",
       async () => {
         const db = await made();
-        const first = step(F, "CREATE TABLE up_d (x int);");
+        const first = step(F, "CREATE TABLE up_d (x int)");
         const failed = await backend([], F + 2, [
           first,
-          step(F + 1, "CREATE TABLE up_e (x int); SELECT 1/0;"),
+          step(F + 1, "CREATE TABLE up_e (x int)", "SELECT 1/0"),
         ])
           .open(pg.ref(db), {})
           .then(
@@ -164,7 +167,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
         expect((failed as PostgresStoreError).message).toContain(`format ${F + 1} to ${F + 2}`);
         expect(await formatIn(db)).toBe(F + 1);
         expect(await tablesIn(db)).toEqual(["up_d"]);
-        const s = await backend([], F + 2, [first, step(F + 1, "CREATE TABLE up_e (x int);")]).open(
+        const s = await backend([], F + 2, [first, step(F + 1, "CREATE TABLE up_e (x int)")]).open(
           pg.ref(db),
           {},
         );
@@ -183,31 +186,77 @@ describe.skipIf(cell === undefined)("against a server", () => {
           String(F - 1),
           META_KEYS.storageFormat,
         ]);
-        expect(
-          await codeOf(backend([], F + 1, [step(F - 1, ""), step(F, "")]).open(pg.ref(db), {})),
-        ).toBe("format_too_old");
+        expect(await codeOf(backend([], F + 1, [step(F - 1), step(F)]).open(pg.ref(db), {}))).toBe(
+          "format_too_old",
+        );
+      },
+      T,
+    );
+
+    /** Opens a store of the kernel's format with `steps`: the error, events, and the store after. */
+    async function refused(steps: readonly SqlUpgradeStep[]) {
+      const db = await made();
+      const seen: Seen[] = [];
+      const failed = await backend(seen, F + 1, steps)
+        .open(pg.ref(db), {})
+        .then(
+          async (opened) => {
+            await opened.close();
+            return undefined;
+          },
+          (e: unknown) => e as PostgresStoreError,
+        );
+      return { failed, seen, format: await formatIn(db), tables: await tablesIn(db) };
+    }
+
+    it(
+      "a statement ending the transaction half way is refused before it is sent; the store stays as it was, no SQLSTATE",
+      async () => {
+        const r = await refused([
+          step(F, "CREATE TABLE up_t (x int)", "COMMIT", "CREATE TABLE up_u (x int)"),
+        ]);
+        expect(r.failed?.code).toBe("upgrade_failed");
+        expect(String(r.failed)).toContain("COMMIT controls the transaction");
+        expect(r.failed?.sqlState).toBeUndefined();
+        expect(r.seen.find((x) => x.event === "upgrade_failed")?.fields).toEqual({
+          database: expect.any(String),
+          step: `${F}->${F + 1}`,
+        });
+        expect([r.format, r.tables]).toEqual([F, []]);
+      },
+      T,
+    );
+
+    it.each([
+      [
+        "an identifier with $ in it",
+        "CREATE TABLE up_a$b$c (x int); COMMIT; CREATE TABLE up_v (x int)",
+      ],
+      ["an escape string", "CREATE TABLE up_w (x int); SELECT E'a\\''; COMMIT; SELECT 1/0"],
+      ["a nested comment", "CREATE TABLE up_x (x int); /* /* */ ' */ COMMIT; SELECT 1/0"],
+    ])(
+      "a COMMIT behind %s in one text: the database refuses a second statement; nothing is committed",
+      async (_, text) => {
+        const r = await refused([step(F, text)]);
+        expect(r.failed?.code).toBe("upgrade_failed");
+        expect([r.format, r.tables]).toEqual([F, []]);
       },
       T,
     );
 
     it(
-      "a step that controls its transaction (a COMMIT half way) is refused; the store stays as it was",
+      "a step is given the backend it runs on: one for PGlite fails here, with no SQLSTATE",
       async () => {
-        const db = await made();
-        const failed = await backend([], F + 1, [
-          step(F, "CREATE TABLE up_t (x int); COMMIT; CREATE TABLE up_u (x int);"),
-        ])
-          .open(pg.ref(db), {})
-          .then(
-            () => undefined,
-            (e: unknown) => e,
-          );
-        expect(String(failed)).toContain(
-          "the step from format 5 controls its transaction (COMMIT)",
-        );
-        expect((failed as { code?: string }).code).toBe("upgrade_failed");
-        expect(await formatIn(db)).toBe(F);
-        expect(await tablesIn(db)).toEqual([]);
+        const here = await refused([
+          { ...step(F, "CREATE TABLE up_y (x int)"), backend: "postgres" },
+        ]);
+        expect(here.failed).toBeUndefined();
+        const there = await refused([
+          { ...step(F, "CREATE TABLE up_z (x int)"), backend: "pglite" },
+        ]);
+        expect(String(there.failed)).toContain("is for pglite, given postgres");
+        expect(there.failed?.sqlState).toBeUndefined();
+        expect([there.format, there.tables]).toEqual([F, []]);
       },
       T,
     );
@@ -224,9 +273,9 @@ describe.skipIf(cell === undefined)("against a server", () => {
           JSON.stringify(["SET TIME ZONE 'Asia/Shanghai'"]),
           META_KEYS.sessionSettings,
         ]);
-        expect(
-          await codeOf(backend([], F + 1, [step(F - 1, ""), step(F, "")]).open(pg.ref(db), {})),
-        ).toBe("format_too_old");
+        expect(await codeOf(backend([], F + 1, [step(F - 1), step(F)]).open(pg.ref(db), {}))).toBe(
+          "format_too_old",
+        );
       },
       T,
     );
@@ -243,7 +292,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
         let next: PostgresTenantStore | undefined;
         try {
           await old.write((tx) => tx.exec("CREATE TABLE up_h (x int)"));
-          next = await backend([], F + 1, [step(F, "CREATE TABLE up_i (x int);")]).open(
+          next = await backend([], F + 1, [step(F, "CREATE TABLE up_i (x int)")]).open(
             pg.ref(db),
             {},
           );
@@ -271,7 +320,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
               .rows[0]?.["value"],
           );
         const newer = backend([], F + 1, [
-          step(F, "SELECT pg_sleep(1.5); CREATE TABLE up_l (x int);"),
+          step(F, "SELECT pg_sleep(1.5)", "CREATE TABLE up_l (x int)"),
         ])
           .open(pg.ref(db), {})
           .then(
@@ -325,8 +374,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const db = await made();
         // The first step is slow, and fails when done twice (the second CREATE TABLE of a name).
         const steps = [
-          step(F, "SELECT pg_sleep(1.5); CREATE TABLE up_j (x int);"),
-          step(F + 1, "CREATE TABLE up_k (x int);"),
+          step(F, "SELECT pg_sleep(1.5)", "CREATE TABLE up_j (x int)"),
+          step(F + 1, "CREATE TABLE up_k (x int)"),
         ];
         const first = backend([], F + 2, steps)
           .open(pg.ref(db), {})

@@ -566,12 +566,10 @@ async function upgrade(
       if (now > step.from) return;
       try {
         const tx: UpgradeTx = {
+          // With parameters (none, here), `run` uses the extended protocol: one statement.
           query: async (sql, params) => {
             const r = await conn.run(sql, params ?? []);
             return { rows: r.rows as never[], affectedRows: affectedRows(r.command, r.rowCount) };
-          },
-          exec: async (sql) => {
-            await conn.run(sql);
           },
         };
         await runUpgradeStep(step, tx, { backend: "postgres" });

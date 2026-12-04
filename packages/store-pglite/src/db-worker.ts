@@ -319,14 +319,12 @@ async function upgrade(): Promise<UpgradeReply> {
         await runUpgradeStep(
           step,
           {
+            // PGlite's `query` uses the extended protocol: one statement.
             query: async (sql, params) => {
               const q = await tx.query(sql, params === undefined ? [] : [...params]);
               return q.affectedRows === undefined
                 ? { rows: q.rows as never[] }
                 : { rows: q.rows as never[], affectedRows: q.affectedRows };
-            },
-            exec: async (sql) => {
-              await tx.exec(sql);
             },
           },
           { backend: "pglite" },
@@ -337,11 +335,14 @@ async function upgrade(): Promise<UpgradeReply> {
         ]);
       });
     } catch (e) {
+      // A SQLSTATE only for the database's own error: a step is kernel code, and what it throws
+      // (its guard's refusal, or any error with a `code` of its own) has none (02-architecture §8
+      // «失败»).
       const w = toWire(e);
       throw new WorkerError(
         "upgrade_failed",
         `upgrading storage format ${step.from} to ${step.from + 1}: ${w.message}`,
-        w.sqlState,
+        isDatabaseError(e) ? w.sqlState : undefined,
       );
     }
     current = step.from + 1;
@@ -553,6 +554,17 @@ async function handle(req: Request): Promise<unknown> {
     case "close":
       return close();
   }
+}
+
+/** An error PGlite's database raised: it carries the server's severity beside its SQLSTATE. */
+function isDatabaseError(e: unknown): boolean {
+  const x = e as { code?: unknown; severity?: unknown } | null;
+  return (
+    e instanceof Error &&
+    typeof x?.severity === "string" &&
+    typeof x.code === "string" &&
+    /^[0-9A-Z]{5}$/.test(x.code)
+  );
 }
 
 function toWire(e: unknown): WireError {
