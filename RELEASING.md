@@ -203,7 +203,9 @@ The image holds no credential; the workflow pushes with its own token, scoped to
   of the workflow changed on another branch gets no token npm accepts. Set up once, before the first
   release of any line:
   1. A repository admin creates the environment `npm` (Settings → Environments), with "Deployment
-     branches and tags" set to "Selected branches and tags" and the one rule `main`.
+     branches and tags" set to "Selected branches and tags" and the one rule `main`. Check that `npm`
+     exists with that rule before the workflow first runs: a run that names an environment not
+     there yet makes it, with no branch rule.
   2. An owner of the `@fluxvita` scope adds, for each package on its own line, the trusted publisher
      on npm (the package's Settings → Trusted publishing → GitHub Actions): repository
      `fluxvita/saveslot`, workflow file `release-line.yml`, environment `npm`. It is set up shortly
