@@ -194,9 +194,10 @@ export async function syncSubscription(
       deleted: boolean;
       seq: string;
     }>(
-      `select record_key, data, deleted, seq::text as seq from ${ctx.s}.records
-       where source_account_id = $1 and slot = $2 and table_name = $3 and seq > $4
-       order by seq limit ${BATCH}`,
+      // By the number, `r.seq`: the output column `seq` is text, and would order 10 before 9.
+      `select record_key, data, deleted, seq::text as seq from ${ctx.s}.records r
+       where source_account_id = $1 and slot = $2 and table_name = $3 and r.seq > $4
+       order by r.seq limit ${BATCH}`,
       [sub.source_account_id, sub.source_slot, sub.source_table, position],
     );
     if (rows.length === 0) return sent;

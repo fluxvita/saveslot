@@ -53,6 +53,10 @@ export async function migrate(db: CoreDatabase, schema: string): Promise<void> {
       created_at timestamptz not null,
       primary key (source_account_id, slot)
     )`);
+    // A slot name is one layout whatever its case: it is looked up that way.
+    await tx.query(
+      `create unique index layouts_by_name on ${s}.layouts (source_account_id, lower(slot))`,
+    );
     await tx.query(`create table ${s}.layout_tables (
       source_account_id text not null,
       slot text not null,

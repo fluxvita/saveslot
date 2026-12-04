@@ -75,12 +75,24 @@ type Route = { op: "slot" | "tables"; slot: string } | { op: "draft" | "write" }
 /** The operation a path names; it ends with the service's path, after whatever prefix the host mounts it at. */
 function matchRoute(method: string, path: string): Route | undefined {
   let m = /\/v1\/slots\/([^/]+)$/.exec(path);
-  if (m && method === "GET") return { op: "slot", slot: decodeURIComponent(m[1] as string) };
+  if (m && method === "GET") return { op: "slot", slot: slotName(m[1] as string) };
   m = /\/v1\/slots\/([^/]+)\/tables$/.exec(path);
-  if (m && method === "GET") return { op: "tables", slot: decodeURIComponent(m[1] as string) };
+  if (m && method === "GET") return { op: "tables", slot: slotName(m[1] as string) };
   if (/\/v1\/drafts$/.test(path) && method === "POST") return { op: "draft" };
   if (/\/v1\/writes$/.test(path) && method === "POST") return { op: "write" };
   return undefined;
+}
+
+/** A slot name from the path; one that is not valid percent-encoding is refused, not thrown. */
+function slotName(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new CoreError(400, "invalid_argument", "the slot name is not valid percent-encoding", {
+      reason: "malformed",
+      param: "slot",
+    });
+  }
 }
 
 async function body(request: Request): Promise<Record<string, unknown>> {
@@ -347,6 +359,13 @@ async function write(
           throw invalid(`ops/${i}/external_key/${f}`, "a value");
       }
       const key = recordKey(table.external_key, keyValues);
+      // Kept as the key has them: text in NFC, so the same record in NFD is the same data.
+      const keyData = Object.fromEntries(
+        table.external_key.map((f) => {
+          const v = keyValues[f];
+          return [f, typeof v === "string" ? v.normalize("NFC") : v];
+        }),
+      );
       const { rows: existing } = await tx.query<{ data: string; digest: string; deleted: boolean }>(
         `select data, digest, deleted from ${ctx.s}.records
          where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4 for update`,
@@ -401,7 +420,7 @@ async function write(
         before && !before.deleted
           ? (JSON.parse(ctx.sealer.open(before.data, context)) as Record<string, unknown>)
           : {};
-      const data = { ...previous, ...set, ...keyValues };
+      const data = { ...previous, ...set, ...keyData };
       const dataDigest = digest(canonical(data));
       if (before && !before.deleted && before.digest === dataDigest) {
         outcomes.push("unchanged");
