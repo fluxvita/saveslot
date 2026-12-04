@@ -33,7 +33,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
-import { readEvents, type StoredEvent } from "../log/log.ts";
+import { clearBlocks, readEvents, type StoredEvent } from "../log/log.ts";
 import {
   type DerivedRow,
   derivedLayout,
@@ -53,8 +53,10 @@ import {
   type CancellationInput,
   type DeletionInput,
   type DeletionRow,
+  type ExecutionInput,
   planDeletionCancelled,
   planDeletionConfirmed,
+  planDeletionExecuted,
   type StoredItem,
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
@@ -136,6 +138,8 @@ export interface PlanInputs {
   readonly deletion?: DeletionInput;
   /** A `deletion.cancelled`: the rows it touches, the deletion it cancels, the items it puts back. */
   readonly cancellation?: CancellationInput;
+  /** A `deletion.executed`: the deletion it carries out and what its blocks gave. */
+  readonly execution?: ExecutionInput;
 }
 
 /** The events of an operation just appended, for apply in the same transaction. */
@@ -226,6 +230,16 @@ export function planEvent(ev: ApplyEvent, inputs: PlanInputs = {}): Change[] {
           inputs.cancellation ??
             (() => {
               throw new ApplyError("inconsistent", ev.seq, "no deletion to cancel");
+            })(),
+        )
+      : undefined) ??
+    (type === "deletion.executed"
+      ? planDeletionExecuted(
+          ev.seq,
+          present,
+          inputs.execution ??
+            (() => {
+              throw new ApplyError("inconsistent", ev.seq, "no deletion to carry out");
             })(),
         )
       : undefined) ??
@@ -631,6 +645,7 @@ async function readInputs(
     };
   }
   if (p.type === "deletion.cancelled") return { cancellation: await readCancellation(tx, ev, p) };
+  if (p.type === "deletion.executed") return { execution: await readExecution(tx, ev, p) };
   if (p.type === "write.derived") {
     const derived = await readDerived(tx, ev, p, opts.recomputed);
     return derived === undefined ? {} : { derived };
@@ -999,6 +1014,72 @@ async function readDeletion(
     });
   }
   return cancel === undefined ? { rows } : { rows, listed };
+}
+
+/**
+ * What a `deletion.executed` reads (./deletion.ts `planDeletionExecuted`): the deletion it carries
+ * out, pending (its confirmation's seq and sources); the partitions whose mapping a `key` block it
+ * lists holds (the partition's latest `write.derived` with a `key` block, while it has a mapping:
+ * ../ops/deletion-derived.ts `derivedPositions`); the operations whose request key it lists. Read
+ * before the blocks are cleared. What this version does not clear is refused (`not_implemented`):
+ * a premise declaration's business time, a key a deletion froze (neither is reached: a deletion
+ * on such a row is refused at its confirmation).
+ */
+async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<ExecutionInput> {
+  const id = (p.present["target"] as Obj)["deletion"] as string;
+  const d = await tx.query<{ confirmed_seq: unknown; state: string }>(
+    "SELECT confirmed_seq, state FROM deletions WHERE id = $1",
+    [id],
+  );
+  const row = d.rows[0];
+  if (row === undefined || row.state !== "pending") {
+    throw new ApplyError("inconsistent", ev.seq, `no pending deletion ${id} to carry out`);
+  }
+  const confirmed = Number(row.confirmed_seq) as Seq;
+  const tgt = await tx.query<{ body: string }>(
+    "SELECT body FROM content WHERE seq = $1 AND path = 'target'",
+    [confirmed],
+  );
+  const sources = (JSON.parse(tgt.rows[0]?.body ?? "{}") as { sources?: Seq[] }).sources ?? [];
+  const positions = (p.present["positions"] as { seq: Seq; path: string }[] | undefined) ?? [];
+  const notYet = (what: string) =>
+    new ApplyError("not_implemented", ev.seq, `a tombstone ${what} is not applied yet`);
+  if (positions.some((x) => /^ops\/\d+\/premise_valid\//.test(x.path))) {
+    throw notYet("clearing a premise declaration's business time");
+  }
+  const frozen = await tx.query<{ frozen_by: string | null }>(
+    "SELECT frozen_by FROM external_keys WHERE frozen_by IS NOT NULL",
+  );
+  if (frozen.rows.some((x) => (JSON.parse(x.frozen_by ?? "[]") as string[]).includes(id))) {
+    throw notYet("of a deletion that froze an external key");
+  }
+  const keys = positions.filter((x) => x.path === "key").map((x) => Number(x.seq));
+  const holders: string[] = [];
+  if (keys.length > 0) {
+    const parts = await tx.query<{ partition_id: string }>(
+      "SELECT DISTINCT partition_id FROM derived_reads WHERE derived_seq = ANY($1)",
+      [keys] as never,
+    );
+    const h = await tx.query<{ partition_id: string; derived_seq: unknown }>(
+      `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
+       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
+       WHERE d.partition_id = ANY($1) AND d.derived_seq < $2
+       ORDER BY d.partition_id, d.derived_seq DESC`,
+      [parts.rows.map((x) => x.partition_id), ev.seq] as never,
+    );
+    for (const x of h.rows) {
+      if (keys.includes(Number(x.derived_seq))) holders.push(x.partition_id);
+    }
+  }
+  const requestOps = [
+    ...new Set(
+      positions
+        .filter((x) => x.path === "request_key" || x.path === "idempotency")
+        .map((x) => x.seq),
+    ),
+  ];
+  return { id, confirmed, sources, holders: holders.sort(), requestOps };
 }
 
 /**
@@ -1791,6 +1872,36 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.id, c.deletion_kind, c.due_at, c.confirmed_seq],
       );
       return;
+    case "deletion_execute":
+      await one(
+        tx,
+        seq,
+        "UPDATE deletions SET state = 'executed' WHERE id = $1 AND state = 'pending'",
+        [c.id],
+        `no pending deletion ${c.id}`,
+      );
+      return;
+    case "blocks_clear":
+      await clearBlocks(tx as Tx, c.tombstone, c.positions);
+      return;
+    case "entries_at_drop":
+      for (const p of c.positions) {
+        await tx.query("DELETE FROM pending_entries WHERE content_seq = $1 AND content_path = $2", [
+          p.seq,
+          p.path,
+        ]);
+        // A cleared block's dependencies: a replay finds the block removed and records none.
+        await tx.query("DELETE FROM block_deps WHERE seq = $1 AND path = $2", [p.seq, p.path]);
+      }
+      return;
+    case "request_keys_drop":
+      await tx.query("DELETE FROM request_keys WHERE op = ANY($1)", [[...c.ops]] as never);
+      return;
+    case "group_key_clear":
+      await tx.query("UPDATE partitions SET group_key = NULL WHERE partition_id = ANY($1)", [
+        [...c.partitions],
+      ] as never);
+      return;
     case "deletion_cancel":
       await one(
         tx,
@@ -1974,6 +2085,15 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await tx.query(
         "INSERT INTO partitions (derived_table_id, partition_id, group_key) VALUES ($1, $2, $3)",
         [c.table_id, c.partition, c.group_key],
+      );
+      return;
+    case "partition_rekey":
+      await one(
+        tx,
+        seq,
+        "UPDATE partitions SET group_key = $3 WHERE derived_table_id = $1 AND partition_id = $2 AND group_key IS NULL",
+        [c.table_id, c.partition, c.group_key],
+        `no partition ${c.partition} with its key cleared`,
       );
       return;
     case "derived_set":

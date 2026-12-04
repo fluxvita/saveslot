@@ -454,6 +454,52 @@ export function planDeletionConfirmed(seq: Seq, present: Obj, input: DeletionInp
   ];
 }
 
+/** What a `deletion.executed` reads (./apply.ts `readExecution`). */
+export interface ExecutionInput {
+  /** The deletion carried out: pending until this tombstone. */
+  readonly id: string;
+  /** Its `deletion.confirmed`'s seq. */
+  readonly confirmed: Seq;
+  /** Its sources: removed now. */
+  readonly sources: readonly Seq[];
+  /** The partitions whose mapping a `key` block the tombstone lists holds. */
+  readonly holders: readonly string[];
+  /** The operations whose `request_key` or `idempotency` block the tombstone lists. */
+  readonly requestOps: readonly Seq[];
+}
+
+/**
+ * The changes of a `deletion.executed` (09 §5.9 «`deletion.executed`（墓碑）»; 03-deletion «删除之后»):
+ * the blocks it lists cleared and its `seq` recorded (a block cleared already is skipped); what
+ * the materialized state derived from them cleared with them: the pending items' entries, the
+ * request keys, a partition's mapping whose holding `key` it clears; its sources removed; its
+ * blocks pending no more; the deletion carried out. The current business state does not change.
+ * Pure; throws {@link ApplyError}.
+ */
+export function planDeletionExecuted(seq: Seq, present: Obj, input: ExecutionInput): Change[] {
+  const t = present["target"] as Obj;
+  if (t["deletion"] !== input.id) {
+    throw inconsistent(seq, `the tombstone names ${String(t["deletion"])}, not ${input.id}`);
+  }
+  const positions = ((present["positions"] as { seq: Seq; path: string }[] | undefined) ?? []).map(
+    (p) => ({ seq: p.seq, path: p.path }),
+  );
+  return [
+    // Read before the blocks are cleared: the entries, keys and mappings derived from them.
+    { kind: "entries_at_drop", positions },
+    ...(input.requestOps.length > 0
+      ? [{ kind: "request_keys_drop", ops: [...input.requestOps] } as Change]
+      : []),
+    ...(input.holders.length > 0
+      ? [{ kind: "group_key_clear", partitions: [...input.holders] } as Change]
+      : []),
+    { kind: "blocks_clear", tombstone: seq, positions },
+    { kind: "pending_release", deletion_seq: input.confirmed },
+    { kind: "sources_state", seqs: [...input.sources], state: "removed" },
+    { kind: "deletion_execute", id: input.id },
+  ];
+}
+
 /** What a cancellation reads besides the rows it touches. */
 export interface CancellationInput extends DeletionInput {
   /** The `deletion.confirmed` it cancels. */
