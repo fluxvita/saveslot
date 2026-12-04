@@ -218,6 +218,71 @@ describe("a deletion carried out", () => {
   );
 
   it(
+    "two deletions listing the same block: the second tombstone does not list what the first cleared",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+        "no, lunch was 35",
+      );
+      const a = await deleteSaid("no, lunch was 35");
+      const b = await deleteSaid("lunch was 45");
+      const listedA = await positionsOf(a.seq);
+      const listedB = await positionsOf(b.seq);
+      const shared = listedB.filter((p) =>
+        listedA.some((q) => q.seq === p.seq && q.path === p.path),
+      );
+      const first = await execute(a.deletion.id);
+      const second = await execute(b.deletion.id);
+      const t = JSON.parse(
+        ((
+          await rows("SELECT body FROM content WHERE seq = $1 AND path = 'positions'", [second.seq])
+        )[0]?.["body"] as string) ?? "[]",
+      ) as { seq: number; path: string }[];
+      for (const p of shared) {
+        expect(t).not.toContainEqual(p);
+        expect((await blockState(p))?.["removed_by"]).toBe(first.seq);
+      }
+      for (const p of listedB) expect((await blockState(p))?.["empty"]).toBe(true);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "not pending (executed already, or never confirmed): refused, nothing appended",
+    async () => {
+      await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "a lunch of 12");
+      const receipt = await deleteSaid("a lunch of 12");
+      await execute(receipt.deletion.id);
+      const at = await s.store.read(async (tx) => (await readTail(tx))?.seq);
+      for (const id of [receipt.deletion.id, `pi_${"9".repeat(16)}`]) {
+        let e: Any;
+        try {
+          await execute(id);
+        } catch (x) {
+          e = x;
+        }
+        expect([e?.code, e?.detail?.reason]).toEqual(["internal", "inconsistent"]);
+      }
+      expect(await s.store.read(async (tx) => (await readTail(tx))?.seq)).toBe(at);
+    },
+    T,
+  );
+});
+
+// The derived side of a tombstone (09 §5.7, §5.9): the apply part (the mapping its holding key gave
+// cleared) is here; the replay part, a `write.derived` replayed after its `key` or its read base
+// content was removed, is not done yet (apply asks the derived refresh for a partition it does not
+// recompute: "partition … was not recomputed"). Both cases fail at `replaysTheSame` until it is.
+// The two kinds of failure in the other cases are the version tables' (03-deletion «删除之后»:
+// the cells a removed block gave, kept as deleted on both sides).
+describe("a deletion carried out on a table a derived table reads", () => {
+  it(
     "a group the deletion emptied: its key mapping cleared once its holding key is (#458's due-time side)",
     async () => {
       await w(
@@ -273,63 +338,6 @@ describe("a deletion carried out", () => {
         { group_key: JSON.stringify(["2026-11-02"]) },
       ]);
       await replaysTheSame();
-    },
-    T,
-  );
-
-  it(
-    "two deletions listing the same block: the second tombstone does not list what the first cleared",
-    async () => {
-      const r1 = await w(
-        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
-        "lunch was 45",
-      );
-      const row = r1.ops[0].target.row as string;
-      await w(
-        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
-        "no, lunch was 35",
-      );
-      const a = await deleteSaid("no, lunch was 35");
-      const b = await deleteSaid("lunch was 45");
-      const listedA = await positionsOf(a.seq);
-      const listedB = await positionsOf(b.seq);
-      const shared = listedB.filter((p) =>
-        listedA.some((q) => q.seq === p.seq && q.path === p.path),
-      );
-      const first = await execute(a.deletion.id);
-      const second = await execute(b.deletion.id);
-      const t = JSON.parse(
-        ((
-          await rows("SELECT body FROM content WHERE seq = $1 AND path = 'positions'", [second.seq])
-        )[0]?.["body"] as string) ?? "[]",
-      ) as { seq: number; path: string }[];
-      for (const p of shared) {
-        expect(t).not.toContainEqual(p);
-        expect((await blockState(p))?.["removed_by"]).toBe(first.seq);
-      }
-      for (const p of listedB) expect((await blockState(p))?.["empty"]).toBe(true);
-      await replaysTheSame();
-    },
-    T,
-  );
-
-  it(
-    "not pending (executed already, or never confirmed): refused, nothing appended",
-    async () => {
-      await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "a lunch of 12");
-      const receipt = await deleteSaid("a lunch of 12");
-      await execute(receipt.deletion.id);
-      const at = await s.store.read(async (tx) => (await readTail(tx))?.seq);
-      for (const id of [receipt.deletion.id, `pi_${"9".repeat(16)}`]) {
-        let e: Any;
-        try {
-          await execute(id);
-        } catch (x) {
-          e = x;
-        }
-        expect([e?.code, e?.detail?.reason]).toEqual(["internal", "inconsistent"]);
-      }
-      expect(await s.store.read(async (tx) => (await readTail(tx))?.seq)).toBe(at);
     },
     T,
   );
