@@ -27,7 +27,8 @@
 | `client` | 契约的 HTTP 客户端 |
 | `cli` | `saveslot` 命令 |
 | `saveslot` | 用户安装的包，提供 `saveslot` 命令 |
-| `connector-ts` | 写连接器用的 TypeScript SDK，不发布 |
+| `connector-core` | 宿主服务器嵌入它，保存连接器上报的内容并同步进订阅它的 slot。单独一条版本线发布 |
+| `connector-ts` | 写连接器用的 TypeScript SDK。单独一条版本线发布 |
 | `reference` | 参考求值器，测试用的对照实现。只有测试文件可以引用它 |
 | `test-backend` | 测试打开存储时用的后端：PGlite，运行要求时换成 PostgreSQL。只给测试用 |
 

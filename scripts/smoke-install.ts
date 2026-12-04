@@ -48,6 +48,7 @@ export const FILES = ["dist", "!dist/**/*.fixture.*", "!dist/.tsbuildinfo"];
  */
 export const OWN_LINES: Readonly<Record<string, string>> = {
   "@fluxvita/saveslot-connector-core": "connector-core",
+  "@fluxvita/saveslot-connector-ts": "connector-ts",
 };
 /** What a package on its own line ships: as the others, and the notice (npm adds LICENSE itself). */
 export const OWN_LINE_FILES = [...FILES, "NOTICE"];
