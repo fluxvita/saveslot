@@ -136,6 +136,8 @@ function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
+/** How often the server scans for deletions that fell due (02-architecture «后台任务»). */
+export const DUE_SCAN_MS = 60 * 1000;
 
 /**
  * How long a server whose control database's connection broke tries to get back to it before it
@@ -311,6 +313,8 @@ export interface RunServerOptions {
    */
   readonly testing?: {
     readonly sweepMs?: number;
+    /** How often the due-time scan runs (DUE_SCAN_MS otherwise). */
+    readonly dueScanMs?: number;
     readonly onSweep?: () => void;
     readonly drainMs?: number;
     readonly timeoutMs?: number;
@@ -753,6 +757,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           migration,
           ...(detail !== undefined ? { detail } : {}),
         }),
+      // A deletion due that was not carried out: it stays pending (overdue), tried at the next scan.
+      onDeletionDeferred: (tenant, deletion, reason) =>
+        warn("deletion_overdue", { tenant, deletion, reason }),
       // A tenant opened again for a use: its connection gone, or another database named for it.
       onReopen: (tenant, why) => warn("tenant_reopened", { tenant, why }),
       now,
@@ -1015,6 +1022,25 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       });
     }, o.testing?.sweepMs ?? SWEEP_MS);
     sweep.unref();
+    // The deletions that fell due across the tenants (02-architecture «后台任务»: the scheduler opens
+    // them to carry them out). One scan at a time; every process scans, and each deletion is
+    // checked again under its tenant's write lock, so two processes carry it out once.
+    let scanning = false;
+    const dueScan = setInterval(() => {
+      if (scanning || !serving) return;
+      scanning = true;
+      const at = now();
+      control
+        .tenantsWithDueDeletions(at)
+        .then((tenants) => (tenants.length > 0 ? pool?.runDue(tenants, at) : undefined))
+        .catch((e: unknown) => {
+          warn("deletion_scan_failed", { error: (e as Error)?.name ?? "unknown" });
+        })
+        .finally(() => {
+          scanning = false;
+        });
+    }, o.testing?.dueScanMs ?? DUE_SCAN_MS);
+    dueScan.unref();
     const at = server.address() as AddressInfo;
     const lent = pool;
     if (!lost && !broken) {
@@ -1076,6 +1102,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // Before the requests in progress are waited for: an import still reading its body ends.
       for (const a of imports) a.abort();
       clearInterval(sweep);
+      clearInterval(dueScan);
       const ended = new Promise<void>((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
         server.closeIdleConnections();
