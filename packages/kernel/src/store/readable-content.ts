@@ -8,7 +8,9 @@ import type { ReadTx } from "./ports.ts";
 /**
  * SQL for the earliest `deletion.confirmed` (its `seq`) pending over block (`<a>.seq`, `<a>.path`):
  * one listing it, not yet executed or cancelled; or the whole-slot deletion that froze the slot of
- * its event (09 §3.3: every block of the slot is pending from that confirmation on); NULL when
+ * its event, for an event of an operation up to the confirming one (09 §3.3, §5.9: its position is
+ * the slot's events up to `upto`, the confirming operation's last; a later operation of the slot,
+ * as the cancellation, is not in it); NULL when
  * none is. `a` is the alias of a row of `content`. Its metadata blocks are pending too here: a
  * caller that must read them takes them through `readMetaBlocks` (../log/log.ts), which returns
  * metadata only. The frozen slots are looked at only when some slot is frozen: the subquery
@@ -18,7 +20,8 @@ export const pendingBy = (a: string): string =>
   `LEAST((SELECT min(p.deletion_seq) FROM pending_blocks p WHERE p.seq = ${a}.seq AND p.path = ${a}.path),
      CASE WHEN (SELECT EXISTS (SELECT 1 FROM slots WHERE frozen_by IS NOT NULL)) THEN
        (SELECT d.confirmed_seq FROM events fe JOIN slots fs ON fs.id = fe.slot
-          JOIN deletions d ON d.id = fs.frozen_by WHERE fe.seq = ${a}.seq) END)`;
+          JOIN deletions d ON d.id = fs.frozen_by
+          WHERE fe.seq = ${a}.seq AND fe.op <= d.confirmed_seq) END)`;
 
 /**
  * The `content` table as everything but its few allowed readers reads it. Use it in SQL where

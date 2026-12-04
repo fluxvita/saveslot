@@ -1046,6 +1046,15 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
   if (row === undefined || row.state !== "pending") {
     throw new ApplyError("inconsistent", ev.seq, `no pending deletion ${id} to cancel`);
   }
+  // A deletion is of the slot its events name in their header (09 §5.9): a whole slot's
+  // cancelled in another slot is not this log's.
+  if (row.kind === "slot" && row.slot_id !== ev.header["slot"]) {
+    throw new ApplyError(
+      "inconsistent",
+      ev.seq,
+      `deletion ${id} is of slot ${String(row.slot_id)}, not ${String(ev.header["slot"])}`,
+    );
+  }
   const cancelled = Number(row.confirmed_seq);
   const pos = await tx.query<{ body: string }>(
     "SELECT body FROM content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
@@ -1521,15 +1530,21 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         throw new ApplyError("inconsistent", seq, `the scopes of connection ${c.id} change`);
       }
       const ids = c.slots === null ? [] : (JSON.parse(c.slots) as string[]);
-      if (ids.length > 0) {
+      // A wholly deleted slot stays named in a range (its ID is never used again): one deleted
+      // already (`deleted_slot_ids`), or one a replay leaves unapplied (`deletedSlots`, its slot
+      // never made), is as good as a slot here (09 «整个 slot 的删除»).
+      const others = ids.filter((id) => opts.deletedSlots?.has(id) !== true);
+      if (others.length > 0) {
         // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
         // from `slots` when applied, so a count short of the list means one is missing or gone.
         // This check relies on that; if removed slots ever stay as rows, filter them out here.
+        const list = others.map((_, i) => `$${i + 1}`).join(", ");
         const found = await tx.query<{ n: unknown }>(
-          `SELECT count(*) AS n FROM slots WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(", ")})`,
-          ids,
+          `SELECT count(*) AS n FROM (SELECT id FROM slots WHERE id IN (${list})
+             UNION SELECT slot_id FROM deleted_slot_ids WHERE slot_id IN (${list})) x`,
+          others,
         );
-        if (Number(found.rows[0]?.n) !== ids.length) {
+        if (Number(found.rows[0]?.n) !== others.length) {
           throw new ApplyError("inconsistent", seq, "the range names a slot not in the log");
         }
       }
@@ -1888,7 +1903,21 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await purgeSlot(tx, c.slot, c.tables);
       return;
     }
-    case "deletion_close":
+    case "deletion_close": {
+      // The tombstone's own deletion, if it is in the table already, is of the same slot.
+      if (c.closed_by === null) {
+        const r = await tx.query<{ slot_id: string | null }>(
+          "SELECT slot_id FROM deletions WHERE id = $1",
+          [c.id],
+        );
+        const had = r.rows[0];
+        if (had !== undefined && had.slot_id !== c.slot_id)
+          throw new ApplyError(
+            "inconsistent",
+            seq,
+            `deletion ${c.id} is of slot ${String(had.slot_id)}, not ${c.slot_id}`,
+          );
+      }
       await tx.query(
         `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id, closed_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -1897,6 +1926,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.id, c.deletion_kind, c.state, c.due_at, c.confirmed_seq, c.slot_id, c.closed_by],
       );
       return;
+    }
     case "deleted_slot":
       await tx.query(
         "INSERT INTO deleted_slot_ids (slot_id, max_table, max_rule) VALUES ($1, $2, $3)",

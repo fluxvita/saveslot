@@ -8,18 +8,23 @@ import {
   appendOperation,
   applyEvents,
   catalog,
+  changeConnectionSlots,
+  clearSlotBlocks,
   createOpsContext,
   createTenant,
   eventsOf,
   isMetaBlock,
+  issueConnection,
   type NewEvent,
   query,
   readEvents,
   readMetaBlocks,
   reconcileLog,
+  removeSlot,
   schemaDraft,
   verifyLog,
   write,
+  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -560,6 +565,183 @@ describe("a frozen slot in its grace period", () => {
       // A path the vocabulary does not know is data, never metadata.
       expect(isMetaBlock("write.base", "zz/unknown")).toBe(false);
       expect(isMetaBlock("no.such_type", "target")).toBe(false);
+    },
+    T,
+  );
+});
+
+describe("found in review", () => {
+  const replayed = async (batch?: number) =>
+    (await reconcileLog({ live: s.store, scratch: scratch.store, ...(batch ? { batch } : {}) }))
+      .mismatches;
+
+  it(
+    "a connection's range naming a wholly deleted slot: replayed, and changed again after the tombstone",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      const c = (await issueConnection(s.store, ctx(), {
+        name: "laptop",
+        via: "token",
+      } as never)) as Any;
+      await changeConnectionSlots(s.store, ctx(), {
+        id: c.id,
+        slots: [diary, ledger].sort(),
+      } as never);
+      const conf = (await confirm(diary)).events[0]?.seq as number;
+      await tombstone(diary, { upto: conf, confirmed: conf });
+      // The range still names it; changed again, the whole range is stated again.
+      await changeConnectionSlots(s.store, ctx(), { id: c.id, slots: [ledger] } as never);
+      await changeConnectionSlots(s.store, ctx(), {
+        id: c.id,
+        slots: [diary, ledger].sort(),
+      } as never).catch(() => undefined);
+      expect(await replayed()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a cancellation's own request key, in a later batch than the confirmation, is replayed as written",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      await confirm(diary);
+      const t = now();
+      await appendApply([
+        {
+          type: "deletion.cancelled",
+          slot: diary as never,
+          blocks: {
+            ctx: { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+            request_key: { key: "cancel-1" },
+            target: { deletion: DEL, origin: "request" },
+          },
+        },
+      ]);
+      expect(await rows("SELECT count(*)::int AS n FROM request_keys")).not.toEqual([{ n: 0 }]);
+      // One operation a batch: the cancellation is read after the confirmation froze the slot.
+      expect(await replayed(1)).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "an export in the grace period writes the slot's data blocks as placeholders, its metadata as it is",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const w = await lastSeq();
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      const lines: string[] = [];
+      await s.store.read((tx) =>
+        writeExport(tx, { exportedAt: now() as never }, async (l) => {
+          lines.push(l);
+        }),
+      );
+      const ev = lines.map((l) => JSON.parse(l) as Any).find((x) => x.h?.seq === w);
+      const blocks = Object.entries(ev.c as Record<string, Any>);
+      expect(blocks.length).toBeGreaterThan(0);
+      for (const [path, b] of blocks) {
+        const meta = isMetaBlock(ev.h.type, path);
+        expect({ path, placeholder: "pending_deletion" in b }).toEqual({
+          path,
+          placeholder: !meta,
+        });
+        if (!meta) expect(b).toEqual({ pending_deletion: c });
+      }
+    },
+    T,
+  );
+
+  it(
+    "log.reconcile stops, to be run again, when a slot is wholly deleted while it runs",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const conf = (await confirm(diary)).events[0]?.seq as number;
+      // The tombstone lands after the first read of the live log (its end, and the set), before
+      // the first batch is read.
+      let reads = 0;
+      const live = new Proxy(s.store, {
+        get(target, k) {
+          if (k === "read")
+            return async (fn: never) => {
+              if (++reads === 2) await tombstone(diary, { upto: conf, confirmed: conf });
+              return target.read(fn);
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(reconcileLog({ live, scratch: scratch.store })).rejects.toThrow(
+        /wholly deleted while it ran/,
+      );
+    },
+    T,
+  );
+
+  it(
+    "a confirmation of a slot not in the materialized state does nothing; a cancellation or tombstone in another slot than its deletion's stops",
+    async () => {
+      const gone = `sl_${"7".repeat(16)}`;
+      await confirm(gone);
+      expect(await rows("SELECT slot_id, state FROM deletions WHERE id = $1", [DEL])).toEqual([
+        { slot_id: gone, state: "pending" },
+      ]);
+      // A cancellation or a tombstone naming in its header a slot the deletion is not of stops.
+      const diary = await slotId("diary");
+      await confirm(diary, DEL_OTHER);
+      await expect(cancel(diary, DEL)).rejects.toThrow(/is of slot/);
+      const c = await lastSeq();
+      await expect(tombstone(`sl_${"6".repeat(16)}`, { upto: c, confirmed: c })).rejects.toThrow(
+        /is of slot/,
+      );
+      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: DEL_OTHER },
+      ]);
+      expect(await rows("SELECT slot_id, state FROM deletions WHERE id = $1", [DEL])).toEqual([
+        { slot_id: gone, state: "pending" },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "clearing a slot's blocks again clears nothing: each block keeps the first tombstone",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const conf = (await confirm(diary)).events[0]?.seq as number;
+      const tb = (await tombstone(diary, { upto: conf, confirmed: conf })).events[0]?.seq as number;
+      const again = await s.store.write((tx) =>
+        clearSlotBlocks(tx, (tb + 100) as never, diary, conf as never),
+      );
+      expect(again).toBe(0);
+      expect(
+        await rows(
+          "SELECT DISTINCT removed_by::int AS by FROM content WHERE removed_by IS NOT NULL",
+        ),
+      ).toEqual([{ by: tb }]);
+    },
+    T,
+  );
+
+  it(
+    "a frozen slot cannot be put in a connection's range, nor removed",
+    async () => {
+      const diary = await slotId("diary");
+      await confirm(diary);
+      const c = (await issueConnection(s.store, ctx(), {
+        name: "phone",
+        via: "token",
+      } as never)) as Any;
+      await expect(
+        changeConnectionSlots(s.store, ctx(), { id: c.id, slots: [diary] } as never),
+      ).rejects.toThrow(/no slot/);
+      await expect(removeSlot(s.store, ctx(), { slot_id: diary } as never)).rejects.toThrow(
+        /no such slot/,
+      );
     },
     T,
   );

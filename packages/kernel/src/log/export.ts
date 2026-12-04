@@ -22,6 +22,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import { pendingBy } from "../store/readable-content.ts";
+import { isMetaBlock } from "./verify.ts";
 
 export type ExportErrorCode = "invalid_after_seq" | "changed_during_export" | "corrupt_log";
 
@@ -195,8 +196,8 @@ export async function exportBatch(
       );
     }
   }
-  const evs = await tx.query<{ seq: unknown; header: string }>(
-    "SELECT seq, header FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq LIMIT $3",
+  const evs = await tx.query<{ seq: unknown; header: string; type: string }>(
+    "SELECT seq, header, type FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq LIMIT $3",
     [from, start.upto, batch],
   );
   const last = evs.rows[evs.rows.length - 1];
@@ -215,6 +216,7 @@ export async function exportBatch(
      FROM content c WHERE c.seq > $1 AND c.seq <= $2 ORDER BY c.seq, c.path COLLATE "C"`,
     [from, n(last.seq)],
   );
+  const typeOf = new Map(evs.rows.map((e) => [n(e.seq), e.type]));
   const bySeq = new Map<number, Record<string, JsonValue>>();
   for (const b of blocks.rows) {
     // No prototype: a block path is never taken for an inherited key.
@@ -230,7 +232,14 @@ export async function exportBatch(
       );
     }
     if (b.removed_by !== null) c[b.path] = { removed_by: n(b.removed_by) };
-    else if (b.body !== null && b.pending_by !== null && !start.included)
+    // A metadata block is never a placeholder: a frozen slot's are pending under `pendingBy`, but
+    // only its data blocks are pending deletion (09 §3.3; metadata is exported as it is).
+    else if (
+      b.body !== null &&
+      b.pending_by !== null &&
+      !start.included &&
+      !isMetaBlock(typeOf.get(n(b.seq)) ?? "", b.path)
+    )
       c[b.path] = { pending_deletion: n(b.pending_by) };
     else if (b.body !== null) c[b.path] = { v: JSON.parse(b.body) as JsonValue, sum: b.checksum };
     else if (b.placeholder_of !== null) c[b.path] = { pending_deletion: n(b.placeholder_of) };
