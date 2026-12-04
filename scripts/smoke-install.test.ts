@@ -14,6 +14,8 @@ import {
   HOMEPAGE,
   homepageOf,
   INTERNAL_NOTE,
+  OWN_LINE_FILES,
+  OWN_LINES,
   REPOSITORY,
   releaseProblems,
 } from "./smoke-install.ts";
@@ -34,6 +36,8 @@ interface Spec {
   readme?: string | null;
   /** Fields that replace the right ones. */
   meta?: Record<string, unknown>;
+  /** Files written in the package's directory besides, by name. */
+  extra?: Record<string, string>;
 }
 
 const NODE = ">=24.22.1 <25 || >=26.12.1";
@@ -47,6 +51,8 @@ function repo(pkgs: Spec[], fixed: string[][]): string {
   };
   put(".changeset/config.json", JSON.stringify({ fixed }));
   put("package.json", JSON.stringify({ engines: { node: NODE } }));
+  put("LICENSE", "The license.\n");
+  put("NOTICE", "The notice.\n");
   for (const p of pkgs) {
     const dir = `packages/${p.name.replace(/^@fluxvita\/(saveslot-)?/, "") || "saveslot"}`;
     put(
@@ -69,6 +75,7 @@ function repo(pkgs: Spec[], fixed: string[][]): string {
         ? `# ${p.name}\n\n${p.name === ENTRY ? "saveslot." : `${INTERNAL_NOTE} More.`}\n`
         : p.readme;
     if (readme !== null) put(`${dir}/README.md`, readme);
+    for (const [file, body] of Object.entries(p.extra ?? {})) put(`${dir}/${file}`, body);
   }
   return root;
 }
@@ -111,7 +118,7 @@ describe("release set", () => {
       ],
       [[ENTRY, KERNEL]],
     );
-    expect(releaseProblems(root)).toEqual([]);
+    expect(releaseProblems(root, {})).toEqual([]);
   });
 
   it("reports a published package left out of the fixed group, and a member that is private", () => {
@@ -119,7 +126,7 @@ describe("release set", () => {
       [{ name: ENTRY }, { name: KERNEL }, { name: REF, private: true }],
       [[ENTRY, REF]],
     );
-    expect(releaseProblems(root)).toEqual([
+    expect(releaseProblems(root, {})).toEqual([
       `${KERNEL}: published but not in the fixed group`,
       `${REF}: in the fixed group but not published`,
     ]);
@@ -134,7 +141,7 @@ describe("release set", () => {
       ],
       [[ENTRY, KERNEL]],
     );
-    expect(releaseProblems(root)).toEqual([
+    expect(releaseProblems(root, {})).toEqual([
       `${ENTRY}: depends on ${REF}, which is not published`,
       `${ENTRY}: ${KERNEL} is workspace:^, not workspace:*`,
     ]);
@@ -142,7 +149,7 @@ describe("release set", () => {
 
   it("reports files that ship the fixtures, and access that is not public", () => {
     const root = repo([{ name: ENTRY, files: ["dist"], access: "restricted" }], [[ENTRY]]);
-    expect(releaseProblems(root)).toEqual([
+    expect(releaseProblems(root, {})).toEqual([
       `${ENTRY}: files is ["dist"], not ${JSON.stringify(FILES)}`,
       `${ENTRY}: publishConfig.access is not "public"`,
     ]);
@@ -163,7 +170,7 @@ describe("release set", () => {
       ],
       [[ENTRY]],
     );
-    expect(releaseProblems(root)).toEqual([
+    expect(releaseProblems(root, {})).toEqual([
       `${ENTRY}: repository is not {"type": "git", "url": "${REPOSITORY}", "directory": "packages/saveslot"}`,
       `${ENTRY}: homepage is not ${ENTRY_HOMEPAGE}`,
       `${ENTRY}: bugs is not ${BUGS}`,
@@ -179,7 +186,7 @@ describe("release set", () => {
       ],
       [[ENTRY, KERNEL]],
     );
-    expect(releaseProblems(root)).toEqual([
+    expect(releaseProblems(root, {})).toEqual([
       `${KERNEL}: homepage is not ${HOMEPAGE}`,
       `${ENTRY}: homepage is not ${ENTRY_HOMEPAGE}`,
     ]);
@@ -196,7 +203,7 @@ describe("release set", () => {
       ],
       [[ENTRY, KERNEL, "@fluxvita/saveslot-cli"]],
     );
-    expect(releaseProblems(root)).toEqual([
+    expect(releaseProblems(root, {})).toEqual([
       "@fluxvita/saveslot-cli: no README.md",
       `${KERNEL}: README.md does not open with ${JSON.stringify(INTERNAL_NOTE)}`,
       `${ENTRY}: README.md calls it internal`,
@@ -205,9 +212,72 @@ describe("release set", () => {
 
   it("reports an entry package that is not published, and more than one fixed group", () => {
     const root = repo([{ name: ENTRY, private: true }, { name: KERNEL }], [[KERNEL], [ENTRY]]);
-    expect(releaseProblems(root)).toEqual([
+    expect(releaseProblems(root, {})).toEqual([
       `${ENTRY} is not published`,
       ".changeset/config.json: expected one fixed group, found 2",
     ]);
   });
+
+  it("passes a package on a version line of its own, published apart from the fixed group", () => {
+    const own = { [CORE]: "connector-core" };
+    const root = repo(
+      [{ name: ENTRY, deps: { [KERNEL]: "workspace:*" } }, { name: KERNEL }, OWN()],
+      [[ENTRY, KERNEL]],
+    );
+    expect(releaseProblems(root, own)).toEqual([]);
+    expect(OWN_LINES).toEqual({ [CORE]: "connector-core" });
+  });
+
+  it("reports a package on its own line that is private, in the fixed group, or depended on by it", () => {
+    const own = { [CORE]: "connector-core" };
+    expect(
+      releaseProblems(repo([{ name: ENTRY }, OWN({ private: true })], [[ENTRY]]), own),
+    ).toEqual([`${CORE}: on a version line of its own, but not published`]);
+    expect(releaseProblems(repo([{ name: ENTRY }, OWN()], [[ENTRY, CORE]]), own)).toEqual([
+      `${CORE}: on a version line of its own, but in the fixed group`,
+    ]);
+    expect(
+      releaseProblems(
+        repo([{ name: ENTRY, deps: { [CORE]: "workspace:*" } }, OWN()], [[ENTRY]]),
+        own,
+      ),
+    ).toEqual([`${ENTRY}: depends on ${CORE}, which is on a version line of its own`]);
+  });
+
+  it("reports a package on its own line that depends on the workspace, lacks the license or notice, or says it is internal", () => {
+    const own = { [CORE]: "connector-core" };
+    const root = repo(
+      [
+        { name: ENTRY },
+        { name: KERNEL },
+        OWN({
+          deps: { [KERNEL]: "workspace:*" },
+          files: FILES,
+          readme: `# ${CORE}\n\n${INTERNAL_NOTE}\n`,
+          extra: { LICENSE: "Another license.\n", NOTICE: "Another notice.\n" },
+        }),
+      ],
+      [[ENTRY, KERNEL]],
+    );
+    expect(releaseProblems(root, own)).toEqual([
+      `${CORE}: on a line of its own, but depends on ${KERNEL} of the workspace`,
+      `${CORE}: files is ${JSON.stringify(FILES)}, not ${JSON.stringify(OWN_LINE_FILES)}`,
+      `${CORE}: LICENSE is not the root's`,
+      `${CORE}: NOTICE is not the root's`,
+      `${CORE}: README.md calls it internal, on a line of its own`,
+    ]);
+  });
 });
+
+const CORE = "@fluxvita/saveslot-connector-core";
+
+/** connector-core as a package on its own line, right but for `over`. */
+function OWN(over: Partial<Spec> = {}): Spec {
+  return {
+    name: CORE,
+    files: OWN_LINE_FILES,
+    readme: `# ${CORE}\n\nKeeps what connectors report.\n`,
+    ...over,
+    extra: { LICENSE: "The license.\n", NOTICE: "The notice.\n", ...over.extra },
+  };
+}

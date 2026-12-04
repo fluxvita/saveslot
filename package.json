@@ -19,6 +19,7 @@
     "test:postgres": "node scripts/test-postgres.ts",
     "test:postgres:connector-core": "node scripts/test-postgres.ts --connector-core",
     "smoke:install": "node scripts/smoke-install.ts",
+    "release:line": "node scripts/release-line.ts",
     "deps": "depcruise packages --config .dependency-cruiser.cjs",
     "docs:links": "node scripts/check-doc-links.ts",
     "docs:json": "node scripts/check-json-examples.ts",
