@@ -3,8 +3,9 @@
 // upgrade.test.ts). There is no code of format 5 left to make such a store. Format 5's DDL is
 // format 6's minus exactly: the kernel's indexes on the base tables and their version tables
 // (`<table>__i_…`), the column `last_ver` of timeless tables, the function `saveslot_text_sha256`,
-// the tables `erased_stretches` and `deletion_versions`, and part 7's columns and table; and its log's tables are `events` and `content`, whose hash and checksum are text columns, in
-// place of `log_events` and `log_content`.
+// the tables `erased_stretches` and `deletion_versions`, the column `pending_items.other_writer`,
+// and part 7's columns and table; and its log's tables are `events` and `content`, whose hash and
+// checksum are text columns, in place of `log_events` and `log_content`.
 
 import { META_KEYS } from "../store/format-v1.ts";
 import type { Tx } from "../store/ports.ts";
@@ -66,6 +67,7 @@ export async function toFormat5InTx(tx: Tx): Promise<void> {
   );
   for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
   await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
+  await tx.query("ALTER TABLE pending_items DROP COLUMN other_writer");
   // Part 7, back as format 5 had it.
   await tx.query("ALTER TABLE slots DROP COLUMN frozen_by");
   await tx.query("ALTER TABLE deletions DROP COLUMN slot_id, DROP COLUMN closed_by");
