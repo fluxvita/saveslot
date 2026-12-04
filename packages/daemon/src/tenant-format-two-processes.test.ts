@@ -9,9 +9,9 @@
 // PostgreSQL. Once the newer one upgraded a tenant (on its first use there), the older one answers
 // that tenant's calls `unavailable` (`outdated`) and closes the connection, and goes on serving a
 // tenant not upgraded; a read transaction the older one began before the upgrade committed
-// completes with what it read, and a call whose next transaction (a read's record, a write) begins
-// after it is answered `outdated`, nothing of it written: the format is checked per transaction
-// (02-architecture §7 «锁与格式核对»), reads included.
+// completes with what it read, and a call whose next transaction (another read, a read's record, a
+// write) begins after it is answered `outdated`, nothing of it written: the format is checked
+// per transaction (02-architecture §7 «锁与格式核对»), reads included.
 //
 // PostgreSQL only (`pnpm test:postgres`): two processes on one tenant is what the server mode has
 // and the local mode does not; without a server the file is skipped. Tenants' databases are made
@@ -141,6 +141,7 @@ describe.skipIf(cell === undefined)(
         const robin = await user("robin");
         const sam = await user("sam");
         const kim = await user("kim");
+        const jo = await user("jo");
         const lee = await user("lee");
         const ash = await user("ash");
         // The kernel's format, as the tenants were made at.
@@ -163,6 +164,7 @@ describe.skipIf(cell === undefined)(
         };
         const robinDb = databaseOf(robin.tenant);
         const kimDb = databaseOf(kim.tenant);
+        const joDb = databaseOf(jo.tenant);
         const leeDb = databaseOf(lee.tenant);
         const ashDb = databaseOf(ash.tenant);
         // A PostgreSQL backend still, so that the process tells the cell apart as the newer one
@@ -232,7 +234,7 @@ describe.skipIf(cell === undefined)(
         };
 
         // Both tenants made and written through the older process, at the kernel's format.
-        for (const u of [robin, sam, kim, lee, ash]) {
+        for (const u of [robin, sam, kim, jo, lee, ash]) {
           result(await onOlder(u.session, "schema_draft", { document: LEDGER }));
           result(await onOlder(u.session, "write", tea));
         }
@@ -347,21 +349,37 @@ describe.skipIf(cell === undefined)(
         expect(robinRows).toContain("tea");
         expect(robinRows).not.toContain("coffee");
 
-        // A catalog call is refused as well: the read transaction itself checks the format, not
-        // only a write's.
-        expect(await onOlder(robin.session, "catalog", {})).toEqual({
+        // A call whose reads are not recorded (a slot's policy) is refused as well: the read
+        // transaction itself checks the format, not only a read record's or a write's.
+        expect(await onOlder(robin.session, "policy.get", { slot: "ledger" })).toEqual({
           error: expect.objectContaining({ code: "unavailable", reason: "outdated" }),
         });
 
-        // A query of lee's whose read completed before the upgrade committed, and whose read
-        // record (a transaction of its own) begins after: answered outdated, and no query read
-        // recorded.
-        // Queries only are counted: the newer process records its own catalog call that upgrades.
+        // Reads of queries recorded in a tenant. Queries only: the newer process records its own
+        // catalog call, the one that upgrades.
         const readLog = async (database: string) =>
           Number(
             (await pg.sql(database, "SELECT count(*) AS n FROM read_log WHERE operation = 'query'"))
               .rows[0]?.["n"],
           );
+
+        // A call of jo's, its reads not recorded (a slot's policy), whose first read began before
+        // the upgrade committed and whose next read begins after: answered outdated, what the
+        // first read read not given.
+        const crossingRead = await heldAcross(
+          joDb,
+          () => onOlder(jo.session, "policy.get", { slot: "ledger" }),
+          () => onNewer(jo.session, "catalog", {}),
+          "first",
+        );
+        expect(crossingRead).toEqual({
+          error: expect.objectContaining({ code: "unavailable", reason: "outdated" }),
+        });
+        expect(await formatOf(jo.tenant)).toBe(F + 1);
+
+        // A query of lee's whose read completed before the upgrade committed, and whose read
+        // record (a transaction of its own) begins after: answered outdated, and no query read
+        // recorded.
         let recorded = -1;
         const crossingQuery = await heldAcross(
           leeDb,
@@ -407,7 +425,7 @@ describe.skipIf(cell === undefined)(
         ).not.toContain("juice");
         expect(
           newerSeen.filter((e) => e.event === "upgraded").map((e) => e.fields["database"]),
-        ).toEqual([robinDb, kimDb, leeDb, ashDb]);
+        ).toEqual([robinDb, kimDb, joDb, leeDb, ashDb]);
 
         // Sam's tenant, not upgraded, is served by the older process as before, reads and writes.
         result(await onOlder(sam.session, "write", coffee));
