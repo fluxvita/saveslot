@@ -628,7 +628,7 @@ interface AnchorStore {
 | `partitions` | `(派生表 ID, partition_id)`；`partition_id` 在租户内唯一，不只在本表内 | 分组键值（内容，随删除清空） | 派生写入 | 是 |
 | `derived_reads` | `(派生写入 seq, 基础表 ID, partition_id)` | 规则版本、读集的日志位置 | 派生写入 | 是 |
 | `counts` | `(表 ID, 分区键)` | 行数 | 基础写入、删除生命周期（整行删除、撤回后行回来）、切换（重建） | 是 |
-| `pending_items` | 事项 ID | 类型、slot、目标、状态、事项版本、已解决事项的处理方式 | 待处理事项生命周期、删除生命周期 | 是 |
+| `pending_items` | 事项 ID | 类型、slot、目标、状态、事项版本、已解决事项的处理方式；`other_writer`（`BOOLEAN NOT NULL DEFAULT FALSE`，排在最后）：写入或解决请求记下的「成立过」（事件格式 §5.8、§5.12；升级时已有的行为 `FALSE`） | 待处理事项生命周期、删除生命周期 | 是 |
 | `pending_entries` | `(事项 ID, 序号)` | 条目内容所在的内容块位置 | 同上 | 是 |
 | `flags` | `(表 ID, 行或实体 ID, 标记, 事项 ID)` | 字段、区间（事项区间的各段，不取外包） | 待处理事项生命周期、删除生命周期、切换（这里的标记都由未决事项得出，基础写入本身不设标记；`premise_changed` 不来自事项，由 `read` 从 `premise_decls`、`premise_edges` 与当前值的出处项读时现算，不存在这里） | 是 |
 | `request_keys` | 请求键 | 结果的操作号、记录时刻、显式幂等键的内容指纹 | 各类操作的头事件（只含按来源键 op 的请求不记请求键） | 是 |
