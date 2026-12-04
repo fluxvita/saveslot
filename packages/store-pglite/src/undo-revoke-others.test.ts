@@ -11,11 +11,11 @@ import {
   createTenant,
   eventsOf,
   pending,
-  policySet,
+  policyGet,
   resolve,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { COMPILED_V1, createSlotEvents } from "@fluxvita/saveslot-kernel/testing";
+import { COMPILED_V1, createSlotEvents, POLICY_V1, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -92,8 +92,37 @@ const w = (ops: Record<string, unknown>[], actor: string): Promise<Any> =>
   write(s.store, ctx(actor), { sv: 1, ops });
 const detail = (id: string, actor: string = USER): Promise<Any> =>
   pending(s.store, ctx(actor), { id });
-const confirming = () =>
-  policySet(s.store, ctx(), { slot: "ledger", undo_revoke_others: "user_confirms" });
+/**
+ * The slot policy at `user_confirms`. `policy.set` does not take the key until the step that opens
+ * it, so the head event a user session's `policy.set` would write (09 §5.4, v = 3) is appended
+ * directly: the whole policy as it is, the key added, its version one more.
+ */
+const confirming = async () => {
+  const now = ctx().now;
+  const current = await policyGet(s.store, ctx(), { slot: "ledger" });
+  await s.store.write(async (tx) => {
+    const op = await appendOperation(tx, {
+      actor: USER as never,
+      now: now as never,
+      events: [
+        {
+          type: "slot.policy_set",
+          v: 3,
+          slot: SLOT,
+          blocks: {
+            ctx: { now, ruleset_version: 1 },
+            policy: {
+              ...POLICY_V1,
+              policy_version: current.policy_version + 1,
+              undo_revoke_others: "user_confirms",
+            } as never,
+          },
+        },
+      ],
+    });
+    await applyEvents(tx, eventsOf(op));
+  });
+};
 const ver = (r: Any) => r.ops[0]?.ver as string;
 /** A decision on the item the receipt `r` opened, by `actor`, bound to that receipt's item version. */
 const decide = (r: Any, decision: string, actor: string): Promise<Any> =>
@@ -535,7 +564,7 @@ describe("user_confirms: held first on a refresh", () => {
   );
 });
 
-describe("user_confirms: the four resolutions, judged against the caller", () => {
+describe("user_confirms: the four resolutions, judged against the caller, listed by the item", () => {
   /** A row A inserted; B and A both change `c` from the same version: A's makes a conflict. */
   async function conflicted(aChange: Record<string, unknown>) {
     const a = await w([{ intent: "insert", table: "rows", set: { b: "1", c: "x" } }], A);
@@ -564,34 +593,47 @@ describe("user_confirms: the four resolutions, judged against the caller", () =>
     "take_candidate of A's modification over B's value: an ordinary change of value, goes through",
     async () => {
       const c = await conflicted({ intent: "update", set: { c: "z" } });
-      expect((await detail(c.pending[0].id, A)).user_session_only).toEqual(["take_previous"]);
+      expect((await detail(c.pending[0].id, A)).decisions).toContain("take_candidate");
       expect(await failure(take(c, "take_candidate", A, await candidateOf(c, A)))).toBeUndefined();
     },
     T,
   );
 
   it(
-    "take_previous that takes B's value away: the user's only",
+    "take_previous that takes only B's value away: B's to take, not A's; not reserved for the user",
     async () => {
       const c = await conflicted({ intent: "update", set: { c: "z" } });
       const seen = await detail(c.pending[0].id, A);
-      expect(seen.user_session_only).toEqual(["take_previous"]);
+      expect(seen).not.toHaveProperty("user_session_only");
       expect(seen.decisions).not.toContain("take_previous");
+      // The same item-level list whoever views; B's and the user's decisions offer it.
+      for (const viewer of [B, USER]) {
+        const d = await detail(c.pending[0].id, viewer);
+        expect(d).not.toHaveProperty("user_session_only");
+        expect(d.decisions).toContain("take_previous");
+      }
       const e = await failure(take(c, "take_previous", A));
       expect({ code: e?.code, detail: e?.detail }).toEqual({
         code: "insufficient_scope",
         detail: { required_scope: "user_session" },
       });
-      expect(await failure(take(c, "take_previous", USER))).toBeUndefined();
+      expect(await failure(take(c, "take_previous", B))).toBeUndefined();
     },
     T,
   );
 
   it(
-    "take_candidate of A's revoke, removing B's value: the user's only",
+    "take_candidate of A's revoke, removing A's and B's values: the user's only, listed for every viewer",
     async () => {
       const c = await conflicted({ intent: "revoke" });
+      for (const viewer of [A, B, USER])
+        expect((await detail(c.pending[0].id, viewer)).user_session_only).toContain(
+          "take_candidate",
+        );
+      expect((await detail(c.pending[0].id, B)).decisions).not.toContain("take_candidate");
+      expect((await detail(c.pending[0].id, USER)).decisions).toContain("take_candidate");
       const k = await candidateOf(c, A);
+      expect((await failure(take(c, "take_candidate", B, k)))?.code).toBe("insufficient_scope");
       expect((await failure(take(c, "take_candidate", A, k)))?.code).toBe("insufficient_scope");
       expect(await failure(take(c, "take_candidate", USER, k))).toBeUndefined();
     },
@@ -599,18 +641,39 @@ describe("user_confirms: the four resolutions, judged against the caller", () =>
   );
 
   it(
-    "revoke of a flagged row B wrote: the user's only; keep is anyone's",
+    "revoke of a flagged row B wrote: B's, not A's, not reserved for the user; keep is anyone's",
     async () => {
       await w([{ intent: "insert", table: "named", set: { b: "1" } }], A);
       await confirming();
       const second = await w([{ intent: "insert", table: "named", set: { b: "1" } }], B);
       expect(second.pending).toEqual([expect.objectContaining({ type: "flagged" })]);
-      expect(await detail(second.pending[0].id, A)).toMatchObject({
-        decisions: ["keep"],
-        user_session_only: ["revoke"],
-      });
+      const byA = await detail(second.pending[0].id, A);
+      expect(byA.decisions).toEqual(["keep"]);
+      expect(byA).not.toHaveProperty("user_session_only");
+      const byB = await detail(second.pending[0].id, B);
+      expect(byB.decisions).toEqual(expect.arrayContaining(["keep", "revoke"]));
+      expect(byB).not.toHaveProperty("user_session_only");
       expect((await failure(take(second, "revoke", A)))?.code).toBe("insufficient_scope");
       expect(await failure(take(second, "keep", A))).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "revoke of a flagged row a user session wrote: the user's only, listed for every viewer",
+    async () => {
+      await w([{ intent: "insert", table: "named", set: { b: "1" } }], A);
+      await confirming();
+      const second = await w([{ intent: "insert", table: "named", set: { b: "1" } }], USER);
+      expect(second.pending).toEqual([expect.objectContaining({ type: "flagged" })]);
+      for (const viewer of [A, USER])
+        expect(await detail(second.pending[0].id, viewer)).toMatchObject({
+          user_session_only: ["revoke"],
+        });
+      expect((await detail(second.pending[0].id, A)).decisions).toEqual(["keep"]);
+      expect((await detail(second.pending[0].id, USER)).decisions).toContain("revoke");
+      expect((await failure(take(second, "revoke", A)))?.code).toBe("insufficient_scope");
+      expect(await failure(take(second, "revoke", USER))).toBeUndefined();
     },
     T,
   );
