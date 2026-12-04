@@ -53,16 +53,33 @@ export async function executeDeletion(
     readonly id: string;
     readonly now: string;
     readonly why?: ExecutionReason;
+    /**
+     * Carry it out only if it is still pending and due by this time (the due-time scan's: what it
+     * read before taking the write lock may have been carried out or cancelled since). Without
+     * it, a deletion not pending is refused.
+     */
+    readonly ifDueBy?: string;
   },
-): Promise<{ readonly seq: Seq }> {
+): Promise<{ readonly seq: Seq } | undefined> {
   const why = input.why ?? { reason: "expiry", trigger: "deletion_expiry" };
   const seq = await store.write(async (tx) => {
-    const d = await tx.query<{ state: string; confirmed_seq: unknown; slot: string }>(
-      `SELECT d.state, d.confirmed_seq, e.slot FROM deletions d
+    const d = await tx.query<{
+      state: string;
+      confirmed_seq: unknown;
+      slot: string;
+      due_at: string;
+    }>(
+      `SELECT d.state, d.confirmed_seq, e.slot, d.due_at FROM deletions d
        JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
       [input.id],
     );
     const row = d.rows[0];
+    if (
+      input.ifDueBy !== undefined &&
+      (row?.state !== "pending" || Date.parse(row.due_at) > Date.parse(input.ifDueBy))
+    ) {
+      return undefined;
+    }
     if (row === undefined || row.state !== "pending") {
       throw new WriteError("internal", `no pending deletion ${input.id} to carry out`, {
         reason: "inconsistent",
@@ -87,6 +104,7 @@ export async function executeDeletion(
     await applyEvents(tx, eventsOf(op));
     return op.events[0]?.seq as Seq;
   });
+  if (seq === undefined) return undefined;
   // Committed: the registry entry is executed. A failure here is left to reconciliation.
   try {
     const a = await anchor.read(input.tenant);

@@ -171,4 +171,26 @@ describe("opening the local tenant reconciles the deletion registry with the log
     },
     T,
   );
+
+  it(
+    "a deletion that fell due while the service was not running: carried out on the next opening",
+    async () => {
+      const { home, t, entry } = await confirmedOnce();
+      await closeLocalTenant(t);
+      // 02-architecture «打开存储时先补跑已到期的任务»: the grace period of 24 hours is over.
+      const later = "2026-11-11T08:00:01.000Z";
+      const r = await openLocalTenant({ home, backend, now: () => later });
+      if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);
+      const logged = await r.tenant.store.read(
+        async (tx) =>
+          (await tx.query<{ id: string; state: string }>("SELECT id, state FROM deletions")).rows,
+      );
+      expect(logged).toEqual([{ id: entry.deletion, state: "executed" }]);
+      expect((await r.tenant.anchor.read(r.tenant.tenant)).deletions).toEqual([
+        { ...entry, state: "executed" },
+      ]);
+      await closeLocalTenant(r.tenant);
+    },
+    T,
+  );
 });
