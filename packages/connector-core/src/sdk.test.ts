@@ -105,7 +105,11 @@ describe("the connector SDK against connector-core", () => {
       "GET /connector/v1/slots/health/tables 200",
     ]);
     expect((await core.sources("acc_ada"))[0]?.layouts).toEqual([
-      { slot: "health", tables: [expect.objectContaining({ name: "sleep" })] },
+      {
+        slot: "health",
+        tables: [expect.objectContaining({ name: "sleep" })],
+        counts: { sleep: { records: 0, deleted: 0 } },
+      },
     ]);
   });
 
