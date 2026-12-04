@@ -47,6 +47,7 @@ import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { type RestorePoint, restorePoint } from "../store/restore-point.ts";
+import { lastVerSql } from "../store/version-ops.ts";
 import type { ValidParam } from "../time/index.ts";
 import { confirmationHash, confirmedChecksums } from "./confirmation.ts";
 import {
@@ -1818,6 +1819,9 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
          ON CONFLICT (row_id) DO UPDATE SET table_id = EXCLUDED.table_id, origin_seq = EXCLUDED.origin_seq`,
         [c.row_id, c.table_id, c.seq],
       );
+      return;
+    case "last_ver":
+      await tx.query(lastVerSql(c.table), [c.row_id]);
       return;
     case "rows_replace":
       await tx.query(`DELETE FROM "${c.table}" WHERE ${c.key} = $1`, [c.id]);

@@ -75,7 +75,15 @@ export async function profileOf(
       const c = column(f);
       const text = (e: string) =>
         f.type === "date" ? `${e}::text` : `to_char(${e}, ${INSTANT_TEXT})`;
-      sql = `SELECT count(*) AS n, ${text(`min(${c})`)} AS lo, ${text(`max(${c})`)} AS hi FROM ${business} WHERE NOT revoked`;
+      // Three statements: `min` and `max` each read one end of the time index (02-architecture §8
+      // «内核按 schema 建的索引»); in one statement with `count(*)` they read the whole table.
+      const one = async (e: string) =>
+        (await tx.query<{ v: unknown }>(`SELECT ${e} AS v FROM ${business} WHERE NOT revoked`))
+          .rows[0]?.v;
+      const n = Number((await one("count(*)")) ?? 0);
+      const lo = (await one(text(`min(${c})`))) as string | null;
+      const hi = (await one(text(`max(${c})`))) as string | null;
+      return profiled(n, lo, hi, bounds);
     } else if (t.time.type === "state") {
       const text = (e: string) =>
         t.time.type === "state" && t.time.granularity === "date"
@@ -90,13 +98,19 @@ export async function profileOf(
     }
   }
   const [row] = (await tx.query<Counted>(sql)).rows;
-  const rows = Number(row?.n ?? 0);
+  return profiled(Number(row?.n ?? 0), row?.lo ?? null, row?.hi ?? null, bounds);
+}
+
+function profiled(
+  rows: number,
+  lo: string | null,
+  hi: string | null,
+  bounds: ScaleBounds,
+): TableProfile {
   const scale = scaleOf(rows, bounds);
   return {
     rows,
-    ...(row?.lo != null
-      ? { time_range: { from: row.lo, ...(row.hi != null ? { to: row.hi } : {}) } }
-      : {}),
+    ...(lo != null ? { time_range: { from: lo, ...(hi != null ? { to: hi } : {}) } } : {}),
     ...(scale !== undefined ? { scale } : {}),
   };
 }

@@ -249,6 +249,19 @@ async function keyOf(tx: ReadTx, table: string): Promise<string[]> {
   return r.rows.map((x) => x.column_name);
 }
 
+/**
+ * A table's indexes, by name and definition: the kernel's on a business or version table come from
+ * the compiled definition in the log (02-architecture §8 «内核按 schema 建的索引»), so the replayed
+ * storage has the same set as the live one, retired tables' included.
+ */
+async function indexesOf(tx: ReadTx, table: string): Promise<string[]> {
+  const r = await tx.query<{ indexname: string; indexdef: string }>(
+    "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1",
+    [table],
+  );
+  return r.rows.map((x) => `INDEX ${x.indexname}: ${x.indexdef}`).sort(byCodePoint);
+}
+
 async function count(tx: ReadTx, table: string): Promise<number> {
   const r = await tx.query<{ n: unknown }>(`SELECT count(*) AS n FROM "${table}"`);
   return Number(r.rows[0]?.n ?? 0);
@@ -390,9 +403,10 @@ async function compare(
     }
     const [lc, sc] = [await columnsOf(live, name), await columnsOf(scratch, name)];
     const [key, sk] = [await keyOf(live, name), await keyOf(scratch, name)];
-    const shape = (cs: readonly Column[], k: readonly string[]) =>
-      [...cs.map((c) => c.shape), `PRIMARY KEY (${k.join(", ")})`].join("\n");
-    if (shape(lc, key) !== shape(sc, sk) || key.length === 0) {
+    const [li, si] = [await indexesOf(live, name), await indexesOf(scratch, name)];
+    const shape = (cs: readonly Column[], k: readonly string[], ix: readonly string[]) =>
+      [...cs.map((c) => c.shape), `PRIMARY KEY (${k.join(", ")})`, ...ix].join("\n");
+    if (shape(lc, key, li) !== shape(sc, sk, si) || key.length === 0) {
       tables.push({ name, rows: await count(live, name), mismatched: 1 });
       note({ table: name, kind: "different" });
       continue;

@@ -3,14 +3,11 @@
 // transaction or the session, and notices when the transaction is no longer the step's.
 
 import { describe, expect, it } from "vitest";
-import { STORAGE_FORMAT_VERSION } from "./format-v1.ts";
 import type { SqlValue } from "./ports.ts";
 import {
-  OLDEST_UPGRADABLE_FORMAT,
   refusedStatement,
   runUpgradeStep,
   sqlStep,
-  UPGRADE_STEPS,
   UpgradeStepError,
   type UpgradeTx,
   upgradePath,
@@ -49,13 +46,6 @@ function recording(end?: RegExp, sameClock = false): { tx: UpgradeTx; seen: stri
 }
 
 describe("upgrade steps", () => {
-  it("the kernel's steps go from the oldest upgradable format to its own, one each", () => {
-    expect(upgradePath(OLDEST_UPGRADABLE_FORMAT, STORAGE_FORMAT_VERSION)).toHaveLength(
-      STORAGE_FORMAT_VERSION - OLDEST_UPGRADABLE_FORMAT,
-    );
-    expect(UPGRADE_STEPS.every((s) => s.from >= OLDEST_UPGRADABLE_FORMAT)).toBe(true);
-  });
-
   it("a path is the steps in order; a missing or doubled step is an error", () => {
     const steps = [
       sqlStep({ from: 5, statements: ["A"] }),

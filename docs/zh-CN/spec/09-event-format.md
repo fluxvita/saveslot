@@ -436,6 +436,8 @@
 | `user` | 元 | `{"principal": <主体 ID>, "kind": "user"}` |
 | `system` | 元 | `{"principal": "system", "kind": "system"}` |
 
+`storage_format` 记的是租户建立时存储的格式（导入事件的同名字段：导入时的格式）。存储之后原地升级，它不变；重放时 `apply` 不拿它与存储当前的格式比，所以写着格式 5 的日志照样重放进格式 6 的存储。
+
 `apply`：建 `principals` 的两行。
 
 #### `tenant.restored`

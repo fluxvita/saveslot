@@ -74,6 +74,7 @@ const KERNEL_MODULE_DEPS = {
   ],
   read: ["store", "audit", "flags", "rules", "time", "schema", "pending", "request", "delta"],
   delete: ["store", "log", "rules", "time", "judge", "apply", "derive", "schema", "pending"],
+  upgrade: ["store", "apply"],
   jobs: ["write", "schema", "pending", "apply"],
   sync: ["log", "write", "apply"],
   maintenance: ["store", "log", "audit", "schema", "delete"],

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import {
   META_KEYS,
+  OLDEST_UPGRADABLE_FORMAT,
   runUpgradeStep,
   type SqlUpgradeStep,
   STORAGE_FORMAT_VERSION,
@@ -321,14 +322,64 @@ describe("what is refused: before any upgrade, or in a step", () => {
       const s = await backend([]).open(ref(dir));
       await s.write((tx) =>
         tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
-          String(F - 1),
+          String(OLDEST_UPGRADABLE_FORMAT - 1),
           META_KEYS.storageFormat,
         ]),
       );
       await s.close();
-      expect(await codeOf(backend([], F + 1, [step(F - 1), step(F)]).open(ref(dir)))).toBe(
-        "format_too_old",
-      );
+      expect(
+        await codeOf(
+          backend([], F + 1, [step(OLDEST_UPGRADABLE_FORMAT - 1), step(F)]).open(ref(dir)),
+        ),
+      ).toBe("format_too_old");
+    },
+    T,
+  );
+
+  it(
+    "a store of a newer format than the kernel's (format 6 opened by a version knowing 5) is refused when opened, nothing changed",
+    async () => {
+      const dir = await made();
+      const state = async () => {
+        const s = await backend([]).open(ref(dir));
+        try {
+          return await s.read(async (tx) => ({
+            meta: (
+              await tx.query<{ key: string; value: string }>(
+                "SELECT key, value FROM meta ORDER BY key",
+              )
+            ).rows,
+            relations: (
+              await tx.query(
+                "SELECT relname, relkind FROM pg_class WHERE relnamespace = 'public'::regnamespace ORDER BY 1",
+              )
+            ).rows,
+            functions: (
+              await tx.query(
+                "SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1",
+              )
+            ).rows,
+          }));
+        } finally {
+          await s.close();
+        }
+      };
+      // Each look at the store opens it, which takes ownership (the epoch goes up by one): the
+      // refused opens in between must not have.
+      const epoch = (x: { meta: readonly { key: string; value: string }[] }) =>
+        Number(x.meta.find((m) => m.key === META_KEYS.ownershipEpoch)?.value);
+      const rest = (x: Awaited<ReturnType<typeof state>>) => ({
+        ...x,
+        meta: x.meta.filter((m) => m.key !== META_KEYS.ownershipEpoch),
+      });
+      const before = await state();
+      expect(await codeOf(backend([], F - 1).open(ref(dir)))).toBe("format_too_new");
+      expect(
+        await codeOf(backend([], F - 1, [step(F - 1, "CREATE TABLE up_n (x int)")]).open(ref(dir))),
+      ).toBe("format_too_new");
+      const after = await state();
+      expect(rest(after)).toEqual(rest(before));
+      expect(epoch(after)).toBe(epoch(before) + 1);
     },
     T,
   );
@@ -429,7 +480,7 @@ describe("what is refused: before any upgrade, or in a step", () => {
       const s = await backend([]).open(ref(dir));
       await s.write(async (tx) => {
         await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
-          String(F - 1),
+          String(OLDEST_UPGRADABLE_FORMAT - 1),
           META_KEYS.storageFormat,
         ]);
         await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
@@ -438,9 +489,11 @@ describe("what is refused: before any upgrade, or in a step", () => {
         ]);
       });
       await s.close();
-      expect(await codeOf(backend([], F + 1, [step(F - 1), step(F)]).open(ref(dir)))).toBe(
-        "format_too_old",
-      );
+      expect(
+        await codeOf(
+          backend([], F + 1, [step(OLDEST_UPGRADABLE_FORMAT - 1), step(F)]).open(ref(dir)),
+        ),
+      ).toBe("format_too_old");
     },
     T,
   );

@@ -149,10 +149,17 @@ async function storedMatches(
   const table = quote(t.physical.table);
   const ver = quote(`${t.physical.table}__ver`);
   const params: unknown[] = [self];
+  const text = new Set(t.fields.filter((x) => x.type === "text").map((x) => `f_${x.id}`));
   const conds = group.flatMap((f) =>
     columnsOf(t, f, mine.get(f) as FieldValue).map(({ col, value }) => {
       params.push(value);
-      return `b.${quote(col)} = $${params.length}`;
+      const c = `b.${quote(col)}`;
+      const p = `$${params.length}`;
+      // A text value is indexed by its SHA-256 (02-architecture §8 «内核按 schema 建的索引»): the
+      // hash finds the index, the value itself decides.
+      return text.has(col)
+        ? `saveslot_text_sha256(${c}) = saveslot_text_sha256(${p}::text) AND ${c} = ${p}`
+        : `${c} = ${p}`;
     }),
   );
   params.push(limit);

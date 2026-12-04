@@ -167,6 +167,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         readRow: 1,
       },
     },
+    "upgrade/format-6.ts": {
+      why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does",
+      readers: { physicalDefinitions: 1 },
+    },
     "apply/row-items.ts": {
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
