@@ -154,7 +154,7 @@ const page = await core.records(account, sources[0].id, {
 - 只能读这个账号自己的来源账户：别的账号的返回 `404 not_found`（`reason: source_account`），和不存在一样。结构里没有的 slot 或表返回 `404 not_found`（`reason: source_table`）；slot 和表名不分大小写。
 - `fields` 是连接器写的值，用宿主的密钥解开，含来源键的字段。
 - 来源删掉的记录也列出，标 `deleted: true`，字段只有来源键（来源删除时数据就丢掉了），页面可以显示为已删除。
-- 记录按来源键排序（按字节）。游标是不透明的，只对给出它的那张表有效；别的返回 `400 invalid_argument`（`reason: cursor`）。翻页时每条记录只出现一次，翻页过程中记录有变化也一样：记录位置不变，变了的读到那一页时显示新值。
+- 记录按来源键排序（按字节）。游标是不透明的，只对给出它的那个来源账户的那张表有效；别的返回 `400 invalid_argument`（`reason: cursor`）。翻页时每条记录只出现一次，翻页过程中记录有变化也一样：记录位置不变，变了的读到那一页时显示新值。
 - `limit` 不在 1–200 之间返回 `400 invalid_argument`（`reason: limit`）。
 - 这里不改任何记录：记录是来源的，只有它的连接器能改。
 

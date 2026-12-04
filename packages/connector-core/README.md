@@ -154,7 +154,7 @@ const page = await core.records(account, sources[0].id, {
 - Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), as if it were not there. A slot or table the layout does not have is `404 not_found` (`reason: source_table`); the slot and the table are found whatever their case.
 - `fields` are the values the connector wrote, opened with the host key, the source key's included.
 - Records the source deleted are included, with `deleted: true` and their source key as their only fields (their data is dropped when the source deletes them), so the page can show them as deleted.
-- Records come in the order of their source key (by its bytes). The cursor is opaque and belongs to the table it was given for; another one is `400 invalid_argument` (`reason: cursor`). Paging visits every record once, also when records change between pages: a record keeps its place, a changed one shows its new values when its page is read.
+- Records come in the order of their source key (by its bytes). The cursor is opaque and belongs to the table it was given for, of that source account; another one is `400 invalid_argument` (`reason: cursor`). Paging visits every record once, also when records change between pages: a record keeps its place, a changed one shows its new values when its page is read.
 - `limit` out of 1–200 is `400 invalid_argument` (`reason: limit`).
 - Nothing here changes a record: the records are the source's, only its connector changes them.
 

@@ -273,10 +273,13 @@ describe("paging", () => {
       table: "sleep",
       limit: 1,
     });
-    const otherTable = Buffer.from(JSON.stringify({ s: "health", t: "naps", k: '["a"]' })).toString(
-      "base64url",
-    );
-    for (const cursor of ["", "not a cursor", "e30", otherTable]) {
+    const cursorOf = (fields: Record<string, unknown>) =>
+      Buffer.from(
+        JSON.stringify({ a: sourceAccount, s: "health", t: "sleep", k: '["a"]', ...fields }),
+      ).toString("base64url");
+    const otherTable = cursorOf({ t: "naps" });
+    const unbound = cursorOf({ a: undefined });
+    for (const cursor of ["", "not a cursor", "e30", otherTable, unbound]) {
       expect(
         await refusal(
           core.records("acc_ada", sourceAccount, { slot: "health", table: "sleep", cursor }),
@@ -289,6 +292,32 @@ describe("paging", () => {
 });
 
 describe("whose records", () => {
+  it("refuses a cursor of another source account's table of the same name", async () => {
+    // Two sources of the person's, each with a health layout and its sleep table.
+    const phone = await connected(core, "acc_ada", "inst_pixel", "health-connect");
+    const watch = await connected(core, "acc_ada", "inst_watch", "watch-health");
+    expect(watch.sourceAccount).not.toBe(phone.sourceAccount);
+    await write(core, phone.token, [nightOp("a"), nightOp("b")]);
+    await write(core, watch.token, [nightOp("a"), nightOp("b")]);
+    const query = { slot: "health", table: "sleep", limit: 1 };
+    const fromPhone = await core.records("acc_ada", phone.sourceAccount, query);
+    const cursor = fromPhone.next as string;
+    expect(cursor).not.toBeNull();
+    expect(
+      await refusal(
+        core.records("acc_ada", watch.sourceAccount, {
+          ...query,
+          cursor,
+        }),
+      ),
+    ).toEqual({ status: 400, code: "invalid_argument", reason: "cursor" });
+    const second = await core.records("acc_ada", phone.sourceAccount, {
+      ...query,
+      cursor,
+    });
+    expect(second.records.map((r) => r.key)).toEqual([{ record_id: "b" }]);
+  });
+
   it("refuses another account's source account as if it were not there", async () => {
     const ada = await connected(core, "acc_ada");
     await write(core, ada.token, [nightOp("n1")]);
