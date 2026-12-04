@@ -129,10 +129,10 @@ export interface TenantStore {
    * Removes plaintext residue after a physical deletion, in place (02-architecture §7
    * «残留清理的做法»): rewrites `tables`, then the statistics, then the write-ahead log, each step
    * one statement from a list fixed in the backend. `tables` are this tenant's physical tables the
-   * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure: the
-   * check after it found statistics rows a snapshot still kept, or another session held one past
-   * the wait; the caller tries again later. A statement that fails throws; one refused for want of
-   * a grant (PostgreSQL) throws a `PurgePermissionError`.
+   * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure:
+   * something that could still see the deleted rows held on past a wait, or what the wait reads
+   * could not be read (PostgreSQL); the caller tries again later. A statement that fails throws;
+   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`.
    */
   purgeResidue(tables: readonly string[]): Promise<PurgeOutcome>;
   /** Physical snapshot, only to speed things up; treated as a backup. Not in v1. */

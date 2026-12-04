@@ -517,7 +517,7 @@ export class PgliteTenantStore implements TenantStore {
   /**
    * The in-place residue clean-up (02-architecture §7 «残留清理的做法»; the kernel port's
    * `purgeResidue`): each of `tables` rewritten, ANALYZE, the statistics rewritten, then the
-   * write-ahead log (two checkpoints around a segment switch, and one more), and the check. Each
+   * write-ahead log (two checkpoints around a segment switch, and one more). Each
    * step is one request through the store's queue, so writes may come between two of them (what
    * they write holds no deleted text); before each, the owner is checked, as before a checkpoint.
    * There is no other session to wait for here (single-user mode). A name that is not one of the
