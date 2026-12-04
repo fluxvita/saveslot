@@ -506,11 +506,11 @@ PGlite 是单用户模式，没有别的会话，没有第 1、4 步。
 本机模式另有定期的 `ANALYZE`（§7「PGlite 与 PostgreSQL」的「统计信息」；`content.body` 与 `events.header` 不在其中），它不改变上面的步骤：它采到的样本里，删除确认之前的由残留清理自己的第 3 步换掉、旧行由第 5 步清掉；宽限期内采到的，被删的内容那时本来就在表里，由到期的物理删除一并清理。
 
 - **持有者**：还看得到被删行的东西，从三个视图分开读，按事务号比参照旧不旧：
-  - `pg_stat_activity`：本库的会话与不属于任何库的进程（`coalesce(datname, current_database()) = current_database()`；后者如转发备库反馈的 walsender）的 `backend_xmin`、`backend_xid`。只用这两列：它们对所有角色可见，`backend_type`、`state` 等列对无权限的角色是隐藏的，不能用来过滤。别的库的会话不挡本库的表（实测）；
-  - `pg_prepared_xacts`：本库的两阶段事务的 `transaction`。准备之后它不属于任何会话，`pg_stat_activity` 里看不到；
+  - `pg_stat_activity`：所有会话的 `backend_xid`，不论属于哪个库：`VACUUM FULL` 自己取的快照，xmin 是全实例最旧的进行中事务号，别的库里已分到事务号的事务（写过东西的）也会让它把被删行抄进新文件（实测）。本库的会话与不属于任何库的进程（`coalesce(datname, current_database()) = current_database()`；后者如转发备库反馈的 walsender）的 `backend_xmin`；别的库的会话只持快照时不挡本库的表（实测）。只用这两列：它们对所有角色可见，`backend_type`、`state` 等列对无权限的角色是隐藏的，不能用来过滤；
+  - `pg_prepared_xacts`：所有库的两阶段事务的 `transaction`，道理同 `backend_xid`。准备之后它不属于任何会话，`pg_stat_activity` 里看不到；
   - `pg_replication_slots`：**所有**复制槽的 `xmin` 与 `catalog_xmin`，不论槽属于哪个库：物理槽的 `xmin`（备库开了 `hot_standby_feedback` 时由备库推着走）挡所有表；逻辑槽的 `catalog_xmin` 挡每个库的系统表，`pg_statistic` 在内（实测：别的库里的逻辑槽同样让本库 `pg_statistic` 的旧统计行留在新文件里）。
 
-  比较用 `age()`：事务号会回绕，不能直接比大小。参照之后才开始的持有者看不到这些死行，不挡。用例覆盖本库会话的快照、两阶段事务、本库与别的库的逻辑复制槽；物理槽与备库反馈没有实测，查询照样把它们算进去。
+  比较用 `age()`：事务号会回绕，不能直接比大小。事务号与快照都不比参照旧的，看不到这些死行，不挡。这样数是保守的：PostgreSQL 自己不算的也算进去（普通 `VACUUM` 与 autovacuum 的快照，第一次等待时逻辑槽的 `catalog_xmin`），最多多等，不会漏。用例覆盖本库会话的快照、别的库里有事务号的事务、本库与别的库的两阶段事务、本库与别的库的逻辑复制槽；物理槽与备库反馈没有实测，查询照样把它们算进去。
 - **成功判据**：两次等待都在时限内等到、其余步骤都做完，才算成功；不事后检查。等待超时：没成，原因 `snapshot_timeout`。三个视图有一个读不到：没成，原因 `horizon_unreadable`，带视图名与 SQLSTATE，不把读不到当作没有持有者。两者都是上表"没成"一行：这次不算，进度不推进。
 - **不读服务器的文字**：判断一步做没做、能不能算成功，只用事务号、系统视图、文件节点、权限函数与 SQLSTATE，不读服务器返回的提示与报告（`lc_messages` 只有超级用户能在会话里改，托管与用户的实例可能是任何语言）。
 - **被跳过的步骤**：PostgreSQL 对角色没有权限的 `VACUUM`、`ANALYZE` 只给警告、跳过那张表，不报错。所以 `VACUUM FULL` 前后各读一次 `pg_relation_filenode`，没变就是被跳过了；`ANALYZE` 之前用 `has_table_privilege(…, 'MAINTAIN')` 查每张表与 `pg_statistic`。两者都按缺授权处理（上表权限类一行），在 PostgreSQL 上报 `purge_permission`。
@@ -538,7 +538,7 @@ saveslot 连 PostgreSQL 用的角色若不是超级用户，部署时要授予�
 | `wal_recycle = off` | 写进实例配置：`ALTER SYSTEM SET wal_recycle = off;` 后重载（`SELECT pg_reload_conf();`）。它由检查点进程读取，会话里 `SET` 不起作用；非超级用户执行 `ALTER SYSTEM` 要 `GRANT ALTER SYSTEM ON PARAMETER wal_recycle TO <角色>;`，也可以由运维直接改 `postgresql.conf` |
 
 - 两次等待读 `pg_stat_activity`、`pg_prepared_xacts`、`pg_replication_slots`，三个视图默认对所有角色开放，不需要额外授权（不需要 `pg_read_all_stats`）。部署方收回了其中一个的 `SELECT` 时，清理一直不算成功（`horizon_unreadable`）、进度不推进，也不改走重建；授回之后，下一次重试就能做完。
-- **这几步是实例级的**：切日志段、检查点、`wal_recycle` 作用于整个实例，不是一个 database。服务器模式下每租户一个 database、同一实例上有许多租户：清理按实例合并着做（一段时间内到期的各租户的表重写与 `pg_statistic` 重写各自做完，再统一切一次日志段、做检查点），不是每个租户各切一次。另一个 database 的会话不挡本库的清理（实测），所以一个租户的长事务不会让别的租户的清理"没成"；复制槽例外：实例上任何一个槽都挡每个库（上一节「持有者」）。
+- **这几步是实例级的**：切日志段、检查点、`wal_recycle` 作用于整个实例，不是一个 database。服务器模式下每租户一个 database、同一实例上有许多租户：清理按实例合并着做（一段时间内到期的各租户的表重写与 `pg_statistic` 重写各自做完，再统一切一次日志段、做检查点），不是每个租户各切一次。另一个 database 的会话只持快照时不挡本库的清理（实测），所以一个租户只读的长事务不会让别的租户的清理"没成"；已分到事务号的事务、两阶段事务与复制槽例外，不论属于哪个库都挡每个库（上一节「持有者」），所以长时间不结束的写事务会让同一实例上所有租户的清理等它。
 
 ## 8. 存储抽象
 
