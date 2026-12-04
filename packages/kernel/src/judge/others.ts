@@ -15,7 +15,7 @@
 import type { OpNumber } from "@fluxvita/saveslot-contract-core";
 import { type IntervalSet, WHOLE } from "../time/index.ts";
 import { awaitingImpact, type ImpactEntry } from "./items.ts";
-import type { JudgeInput, Judgement } from "./model.ts";
+import type { JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /** The stretches a field shows in `valid` at `at` that `keep` selects, merged where adjacent. */
@@ -66,7 +66,7 @@ export function removedByRevoke(state: RowState, valid: IntervalSet, at: Limit):
  */
 export function removedByUndo(
   state: RowState,
-  j: Judgement,
+  j: Pick<Judgement, "record">,
   n: OpNumber,
   at: Limit,
 ): ImpactEntry[] {
@@ -105,7 +105,10 @@ export function removedByUndo(
       }
     }
   }
-  const later = awaitingImpact(state, j).filter((e) => e.kind === "reverted_write");
+  // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
+  const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(
+    (e) => e.kind === "reverted_write",
+  );
   return [...values, ...gaps, ...later];
 }
 
@@ -187,8 +190,8 @@ function inEffectWhere(
  */
 export function removedBy(
   state: RowState,
-  j: Judgement,
-  input: JudgeInput,
+  j: Pick<Judgement, "record">,
+  input: Pick<JudgeInput, "kind" | "op" | "index"> & { readonly target?: unknown },
 ): { readonly removes: ImpactEntry[]; readonly judgeOnly: OpNumber[] } {
   const none = { removes: [], judgeOnly: [] };
   if (input.kind !== "undo" && input.kind !== "revoke") return none;
@@ -202,7 +205,7 @@ export function removedBy(
   let before: ImpactEntry[];
   const judgeOnly: OpNumber[] = [];
   if (input.kind === "undo") {
-    const n = input.target;
+    const n = input.target as OpNumber;
     now = removedByUndo(state, j, n, curAt);
     before = [...removedByUndo(state, j, n, startAt), ...inEffectWhere(state, now, startAt, curAt)];
     const registers = (at: Limit) =>
@@ -263,4 +266,19 @@ export function removedByChange(
     for (const r of before.revokedBy(atBefore)) if (!still.has(r)) out.add(r);
   }
   return [...out].sort((x, y) => x - y);
+}
+
+/**
+ * What the undo or revoke `record` would remove where it stands in `state` (the state before it), as
+ * `removedBy` judges it when written: for a deletion's replay, which judges `other_writer` again on
+ * the state after the deletion (decision record undo-of-another-writer-by-policy.md §4).
+ */
+export function removedByRecord(
+  state: RowState,
+  record: OpRecord,
+): { readonly removes: ImpactEntry[]; readonly judgeOnly: OpNumber[] } {
+  if (record.kind === "revoke") return removedBy(state, { record }, record);
+  if (record.kind !== "undo" || record.revert.before === undefined)
+    return { removes: [], judgeOnly: [] };
+  return removedBy(state, { record }, { ...record, target: record.revert.before });
 }

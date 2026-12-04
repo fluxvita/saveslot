@@ -38,6 +38,12 @@
 //   impact ②, so an awaiting one is the kind above (03-deletion «高影响（重算）»: who
 //   refers to it is other rows', which the replay of the affected rows does not see). The replay
 //   refuses the shapes on the row itself; the referrer on another row is refused here.
+// - On a slot that turned `undo_revoke_others` on (decision record undo-of-another-writer-by-
+//   policy.md §4), a revoke also awaits for `other_writer`, judged again in the replay:
+//   `revoke_noop_other_writer`, a revoke a no-op when written that would take effect removing
+//   another principal's values (no item to await in); `revoke_awaiting_now_effective`, on a table
+//   that may be referred to, an awaiting revoke whose item lists no referrer that would take
+//   effect (high impact ② is other rows'), naming its item.
 
 import { createHash } from "node:crypto";
 import {
@@ -46,6 +52,7 @@ import {
   canonicalize,
   type FieldId,
   type FieldValue,
+  isId,
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
@@ -56,16 +63,20 @@ import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { stateFromRecord, view } from "../judge/index.ts";
-import { deletionResult, replayDeletion } from "../judge/replay-deletion.ts";
+import { removedByChange } from "../judge/others.ts";
+import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { givenByRecords } from "../judge/restate.ts";
+import type { RowState } from "../judge/state.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
-import { readSlots, rowEvents } from "../write/reads.ts";
+import { proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
+import { actorsOf } from "../write/receipt.ts";
 import { decodeRecords, type RowContext, type StoredEvent } from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 import { priorDeletions, rowInputs } from "./deletion-row.ts";
@@ -87,7 +98,10 @@ export type RefusedKind =
   | "awaiting_not_a_write"
   /** Refused by the replay (judge/replay-deletion.ts), passed on with its kind. */
   | "revoke_conflict_cleared"
-  | "revoke_noop_now_effective";
+  | "revoke_noop_now_effective"
+  /** `other_writer` judged again (decision record undo-of-another-writer-by-policy.md §4). */
+  | "revoke_noop_other_writer"
+  | "revoke_awaiting_now_effective";
 
 const refuse = (kind: RefusedKind, message: string, detail: Record<string, unknown> = {}) =>
   new WriteError("internal", `a deletion ${message} is not implemented`, {
@@ -112,6 +126,28 @@ export interface RowPlan {
   readonly result: ReturnType<typeof deletionResult>;
   /** This deletion's restatements alone, without the other pending deletions (its positions). */
   readonly restatedAlone: readonly Restatement[];
+  /**
+   * The events of the undos and revokes a connection proposed under `user_confirms`: their items
+   * list what they would remove (decision record undo-of-another-writer-by-policy.md §3).
+   */
+  readonly removes: ReadonlySet<number>;
+  /** What a connection did that removes another principal's stretches only after the deletion. */
+  readonly removesOthersNow: readonly RemovesOthersNow[];
+}
+
+/**
+ * A connection's undo, revoke or resolution that, after the deletion, removes stretches another
+ * principal wrote and did not before (04-contract-types `DeletionPreviewResult.now_removes_others`;
+ * decision record undo-of-another-writer-by-policy.md §4): it takes effect as recorded and is listed
+ * apart. `seq`: the write (an undo or revoke, also one a connection's confirmation put in effect) or
+ * the resolution; `item` and `decision` for a resolution; `ops`: the operations whose stretches it
+ * now removes, their writers the list's.
+ */
+export interface RemovesOthersNow {
+  readonly seq: Seq;
+  readonly item?: string;
+  readonly decision?: string;
+  readonly ops: readonly number[];
 }
 
 /** The affected set, canonical: what the impact summary's hash is of. */
@@ -306,6 +342,170 @@ async function awaitingReferredBy(tx: ReadTx, rows: ReadonlySet<string>): Promis
   return [...out].sort();
 }
 
+/**
+ * What the replay of a row needs for `other_writer` (decision record undo-of-another-writer-by-policy.md
+ * §4): the undos and revokes a connection proposed under a policy version with `undo_revoke_others`
+ * at `user_confirms`, every operation's actor, and the awaiting revokes whose item lists a referrer
+ * now (high impact ②, by the item's current impact, not its cause).
+ */
+async function othersOf(
+  tx: ReadTx,
+  records: readonly OpRecord[],
+  events: readonly StoredEvent[],
+  row: string,
+): Promise<ReplayOthers> {
+  const proposals = records.filter((r) => r.kind === "undo" || r.kind === "revoke");
+  const policies = await proposalPolicies(
+    tx,
+    proposals.map((r) => r.event),
+  );
+  const confirms = new Set(
+    proposals
+      .filter((r) => {
+        const p = policies.get(r.event);
+        return p?.confirmsOthers === true && isId("connection", p.actor);
+      })
+      .map((r) => r.event),
+  );
+  const actorOf =
+    confirms.size === 0
+      ? new Map<number, string>()
+      : await actorsOf(tx, [...new Set(records.map((r) => r.op))]);
+  const referenced = new Set<number>();
+  if (confirms.size > 0) {
+    const r = await tx.query<{ item_id: string }>(
+      `SELECT DISTINCT e.item_id FROM pending_items i
+       JOIN pending_entries e ON e.item_id = i.id
+       JOIN ${READABLE_CONTENT} c ON c.seq = e.content_seq AND c.path = e.content_path
+       WHERE i.target_row = $1 AND i.state = 'open' AND i.type = 'awaiting_confirmation'
+         AND e.content_path LIKE 'impact/%' AND c.body IS NOT NULL
+         AND (c.body::jsonb ->> 'kind') = 'referencing_row'`,
+      [row],
+    );
+    const ids = new Set(r.rows.map((x) => x.item_id));
+    for (const e of events) {
+      if (e.header.type !== "item.created") continue;
+      const t = e.blocks["target"] as { item?: string; origin_event?: number } | undefined;
+      if (t?.item !== undefined && ids.has(t.item) && t.origin_event !== undefined) {
+        referenced.add(t.origin_event);
+      }
+    }
+  }
+  return { confirms, actorOf, referenced };
+}
+
+/**
+ * What a connection did under `undo_revoke_others: user_confirms` that removes another principal's
+ * stretches after the deletion and did not before (`RemovesOthersNow`): undos and revokes it
+ * proposed in effect when written (by the write's policy version) or by its confirmation (by the
+ * write's or the confirmation's), and `take_candidate`, `take_previous` and a flagged item's
+ * `revoke` it made (by the resolve's). What an operation removes is read by comparing the row just
+ * before it with the row just after it, on the state before the deletion and on the replay's
+ * (`removedByChange`), against the proposer or the one resolving.
+ */
+async function removesOthersNowOf(
+  tx: ReadTx,
+  records: readonly OpRecord[],
+  before: RowState,
+  after: RowState,
+  events: readonly StoredEvent[],
+): Promise<RemovesOthersNow[]> {
+  const kinds = ["undo", "revoke", "confirm", "take_candidate", "take_previous"];
+  const mine = records.filter((r) => kinds.includes(r.kind));
+  if (mine.length === 0) return [];
+  const origins = [
+    ...new Set(mine.flatMap((r) => (r.kind === "confirm" ? [r.event, r.target] : [r.event]))),
+  ];
+  const policies = await proposalPolicies(tx, origins);
+  const resolutions = new Map<number, { item?: string; decision?: string }>();
+  for (const e of events) {
+    if (e.header.type !== "item.resolved") continue;
+    const t = e.blocks["target"] as { item?: string; decision?: string } | undefined;
+    resolutions.set(e.header.seq, {
+      ...(t?.item !== undefined ? { item: t.item } : {}),
+      ...(t?.decision !== undefined ? { decision: t.decision } : {}),
+    });
+  }
+  const byConnection = (event: number) => {
+    const p = policies.get(event);
+    return p !== undefined && isId("connection", p.actor) ? p : undefined;
+  };
+  type Candidate = {
+    seq: Seq;
+    op: number;
+    against: string;
+    opts: { values: "any_change" | "to_no_value"; lifts: boolean };
+    resolution?: { item?: string; decision?: string };
+  };
+  const candidates: Candidate[] = [];
+  const anyChange = { values: "any_change" as const, lifts: true };
+  for (const r of mine) {
+    const p = byConnection(r.event);
+    if (r.kind === "confirm") {
+      const w = records.find((x) => x.event === r.target);
+      const proposer = byConnection(r.target);
+      if (p === undefined || proposer === undefined) continue;
+      if (w?.kind !== "undo" && w?.kind !== "revoke") continue;
+      if (!p.confirmsOthers && !proposer.confirmsOthers) continue;
+      candidates.push({ seq: w.event, op: r.op, against: proposer.actor, opts: anyChange });
+      continue;
+    }
+    if (p === undefined || !p.confirmsOthers) continue;
+    const head = records.find((x) => x.op === r.op && x.event !== r.event);
+    const resolution =
+      resolutions.get(r.op) ?? (head !== undefined ? resolutions.get(head.event) : undefined);
+    if (r.kind === "take_candidate" || r.kind === "take_previous") {
+      candidates.push({
+        seq: r.event,
+        op: r.op,
+        against: p.actor,
+        opts:
+          r.kind === "take_candidate"
+            ? { values: "to_no_value", lifts: r.unit === "existence" }
+            : anyChange,
+        ...(resolution !== undefined ? { resolution } : {}),
+      });
+      continue;
+    }
+    // An undo or revoke in effect when written; a flagged item's revoke is one, by its resolution.
+    if (r.kind !== "undo" && r.kind !== "revoke") continue;
+    const inEffect =
+      r.kind === "undo"
+        ? r.status === "applied"
+        : r.items.some((x) => x.target === "existence" && x.status === "applied");
+    if (!inEffect) continue;
+    candidates.push({
+      seq: r.event,
+      op: r.op,
+      against: p.actor,
+      opts: anyChange,
+      ...(resolution !== undefined ? { resolution } : {}),
+    });
+  }
+  if (candidates.length === 0) return [];
+  const removed = (st: RowState, c: Candidate) =>
+    removedByChange(st, st, { upTo: (c.op - 1) as never }, { upTo: c.op as never }, c.opts);
+  const ops = [
+    ...new Set(candidates.flatMap((c) => [...removed(before, c), ...removed(after, c)])),
+  ];
+  const actor = await actorsOf(tx, ops);
+  const out: RemovesOthersNow[] = [];
+  for (const c of candidates) {
+    const others = (st: RowState) =>
+      removed(st, c).filter((o) => (actor.get(o) ?? c.against) !== c.against);
+    const was = new Set(others(before));
+    const now = others(after).filter((o) => !was.has(o));
+    if (now.length === 0) continue;
+    out.push({
+      seq: c.seq,
+      ...(c.resolution?.item !== undefined ? { item: c.resolution.item } : {}),
+      ...(c.resolution?.decision !== undefined ? { decision: c.resolution.decision } : {}),
+      ops: now,
+    });
+  }
+  return out;
+}
+
 /** Whether a premise declaration names the row or entity, as its target or its dependent row. */
 async function inPremise(tx: ReadTx, id: string): Promise<boolean> {
   const r = await tx.query<{ n: unknown }>(
@@ -462,6 +662,7 @@ export async function planDeletionOf(
       );
     }
     const records = inputs.records;
+    const replayOthers = await othersOf(tx, records, events, id);
     // The state before this deletion: the records', with the other pending deletions (and what
     // cancellations kept in effect) replayed, as `deletionResult` takes it. An awaiting item an
     // earlier deletion opened has its members there, not in the records as written.
@@ -475,6 +676,9 @@ export async function planDeletionOf(
             inputs.latest,
             new Set(),
             inputs.keptEffective,
+            undefined,
+            undefined,
+            replayOthers,
           ).state
         : stateFromRecord(shape, records);
     // Which pending item each (event, target) is in, as the row's item events say.
@@ -500,6 +704,9 @@ export async function planDeletionOf(
             inputs.latestAlone,
             new Set(),
             inputs.keptEffective,
+            undefined,
+            undefined,
+            replayOthers,
           ).restated
         : undefined;
       // What its own list clears, the event restates as it is too (09 §5.9 rule 2): by a dep
@@ -526,11 +733,29 @@ export async function planDeletionOf(
               carried: (d) => takenHere(d) || byRef.get(ref(d))?.status === "dropped",
             }
           : undefined,
+        replayOthers,
       );
       restatedAlone = alone ?? result.replay.restated;
     } catch (e) {
       // A shape the replay refuses (`not_implemented`, by its kind): refused as this version's.
       if (e instanceof JudgeError && e.reason === "not_implemented") {
+        // An awaiting revoke the deletion would put in effect (decision record
+        // undo-of-another-writer-by-policy.md §4): named, with how to get past it.
+        if (e.detail["kind"] === "revoke_awaiting_now_effective") {
+          const item = [...logItems.items.values()].find(
+            (x) => x.origin === e.detail["event"] && x.standing.kind === "open",
+          );
+          throw new WriteError(
+            "internal",
+            `this deletion would put the awaiting revoke ${item?.id ?? ""} into effect, which this version does not do; reject it, or confirm it in a user session, then delete again`,
+            {
+              reason: "not_implemented",
+              kind: "revoke_awaiting_now_effective",
+              row: id,
+              ...(item !== undefined ? { item: item.id } : {}),
+            },
+          );
+        }
         throw new WriteError("internal", e.message, {
           reason: "not_implemented",
           kind: String(e.detail["kind"] ?? "replay"),
@@ -570,6 +795,14 @@ export async function planDeletionOf(
       last: Math.max(lastOf(events), ...inputs.touchedBy) as Seq,
       result,
       restatedAlone,
+      removes: replayOthers.confirms,
+      removesOthersNow: await removesOthersNowOf(
+        tx,
+        records,
+        result.before,
+        result.replay.state,
+        events,
+      ),
     });
   }
 
@@ -612,6 +845,7 @@ export async function planDeletionOf(
         self,
         newId,
         policyVersion: slotRow.policyVersion,
+        removes: r.removes,
       }),
     );
   let n = 0;

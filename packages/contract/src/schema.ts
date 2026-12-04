@@ -69,12 +69,15 @@ export interface PolicyGetParams {
 }
 
 /**
- * 04-contract-types §8.2 `PolicySetParams`: the slot by name only, and `auto_apply` the whole set
- * after the change (not a delta). The other policy keys are not changed in this version.
+ * 04-contract-types §8.2 `PolicySetParams`: the slot by name only; `auto_apply` and
+ * `undo_revoke_others` both optional, at least one given; a key given is that key's whole new value
+ * (not a delta), a key not given stays as in the current policy. The other policy keys are not
+ * changed in this version.
  */
 export interface PolicySetParams {
   slot: SlotName;
-  auto_apply: SlotPolicy["auto_apply"];
+  auto_apply?: SlotPolicy["auto_apply"];
+  undo_revoke_others?: SlotPolicy["undo_revoke_others"];
 }
 
 /**

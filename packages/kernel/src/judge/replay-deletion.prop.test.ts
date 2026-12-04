@@ -1848,6 +1848,8 @@ const REFUSED = new Set([
   "referenced_revoke_awaiting",
   "revoke_conflict_cleared",
   "revoke_noop_now_effective",
+  "revoke_noop_other_writer",
+  "revoke_awaiting_now_effective",
 ]);
 
 function refusedShape(e: unknown): boolean {
