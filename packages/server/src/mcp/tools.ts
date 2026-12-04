@@ -622,10 +622,17 @@ export const TOOLS: readonly Tool[] = [
       id: { schema: str, text: RESOLVE.params.id, required: true },
       decision: {
         schema: {
-          // This version's items are conflicts, changes awaiting confirmation and schema changes;
-          // the other decisions come with flagged items (P2) and deletions (P3).
+          // This version's items are conflicts, changes awaiting confirmation, schema changes and
+          // deletions (`cancel`); flagged items' decisions come with P2.
           type: "string",
-          enum: ["keep_effective", "take_candidate", "take_previous", "confirm", "reject"],
+          enum: [
+            "keep_effective",
+            "take_candidate",
+            "take_previous",
+            "confirm",
+            "reject",
+            "cancel",
+          ],
         },
         text: RESOLVE.params.decision,
         required: true,

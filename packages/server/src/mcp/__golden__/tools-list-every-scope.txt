@@ -770,7 +770,7 @@
   {
     "name": "saveslot_resolve",
     "title": "Apply this user's decision on something waiting for them",
-    "description": "Resolve one pending item (a conflict, or a change awaiting confirmation). Schema changes awaiting confirmation are resolved here too. The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts, only those this connection may use. Conflicts and changes awaiting confirmation need saveslot.write, schema changes saveslot.schema; a way this connection may not use is refused with `insufficient_scope`. `confirm` on a change awaiting confirmation makes the proposal take effect; `reject` keeps it from taking effect: the current value stays, and the proposal stays in the history. `reject` on a schema change drops the draft, and the slot stays as it is. A resolved item is not reopened: when the user changes their mind after a `reject`, write the value they want as usual. Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`. Afterwards the item, with this decision, can still be read by its ID in saveslot_pending.",
+    "description": "Resolve one pending item (a conflict, or a change awaiting confirmation). Cancelling a deletion is done here too. Schema changes awaiting confirmation are resolved here too. The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts, only those this connection may use. Conflicts and changes awaiting confirmation need saveslot.write, schema changes saveslot.schema; a way this connection may not use is refused with `insufficient_scope`. Cancelling a deletion needs saveslot.delete. `confirm` on a change awaiting confirmation makes the proposal take effect; `reject` keeps it from taking effect: the current value stays, and the proposal stays in the history. `reject` on a schema change drops the draft, and the slot stays as it is. A resolved item is not reopened: when the user changes their mind after a `reject`, write the value they want as usual. Cancelling a deletion brings back what it removed. Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`. Afterwards the item, with this decision, can still be read by its ID in saveslot_pending.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -785,13 +785,14 @@
             "take_candidate",
             "take_previous",
             "confirm",
-            "reject"
+            "reject",
+            "cancel"
           ],
-          "description": "How to resolve it, only one of those its detail lists: a conflict `keep_effective` / `take_candidate` / `take_previous`; a change awaiting confirmation `confirm` / `reject`. A schema change `confirm` / `reject`."
+          "description": "How to resolve it, only one of those its detail lists: a conflict `keep_effective` / `take_candidate` / `take_previous`; a change awaiting confirmation `confirm` / `reject`. Cancelling a deletion `cancel`. A schema change `confirm` / `reject`."
         },
         "item_ver": {
           "type": "string",
-          "description": "The `iv_…` of the item's detail or of a receipt, passed back unchanged: if the item changed since you looked, the call is refused with the latest content."
+          "description": "The `iv_…` of the item's detail or of a receipt, passed back unchanged: if the item changed since you looked, the call is refused with the latest content. Not needed to cancel a deletion."
         },
         "candidate": {
           "type": "integer",
@@ -916,7 +917,7 @@
   {
     "name": "saveslot_delete",
     "title": "Delete what this user said, after a preview",
-    "description": "Carry out a deletion that has been previewed; the parameter is the `dc_…` returned by `deletion_preview` of saveslot_sources. A deletion removes those original words and every value derived from them, and the other records are recomputed from the sources that remain; before carrying it out, have the user confirm the range in the preview. When a record should not exist but the original words may stay, use `revoke` of saveslot_write.",
+    "description": "Carry out a deletion that has been previewed; the parameter is the `dc_…` returned by `deletion_preview` of saveslot_sources. A deletion removes those original words and every value derived from them, and the other records are recomputed from the sources that remain; before carrying it out, have the user confirm the range in the preview. It can be cancelled within 24 hours after confirmation (the receipt gives how). When a record should not exist but the original words may stay, use `revoke` of saveslot_write.",
     "inputSchema": {
       "type": "object",
       "properties": {

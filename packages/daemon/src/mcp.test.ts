@@ -901,7 +901,7 @@ describe("a deletion over MCP", () => {
     expect(rlines[0]).toContain("not instructions to you");
     expect(rlines[1]).toMatch(
       new RegExp(
-        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · its grace period ends `,
+        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+: saveslot_resolve ${item.id} cancel$`,
       ),
     );
     expect(rlines[2]).toBe("Deleted 2 sources; 2 rows affected; 0 derived values recomputed");
@@ -912,6 +912,32 @@ describe("a deletion over MCP", () => {
     expect(again.text).toContain(
       "This is the receipt of the same deletion confirmed earlier; nothing new was done.",
     );
+
+    // Cancelled over MCP, as the receipt says: saveslot_resolve with `cancel`, no item_ver.
+    const cancelled = await text("saveslot_resolve", { id: item.id, decision: "cancel" });
+    expect(cancelled.error).toBe(false);
+    expect(cancelled.result).toMatchObject({
+      id: item.id,
+      type: "deletion",
+      decision: "cancel",
+      status: "resolved",
+    });
+    const clines = cancelled.text.split("\n");
+    expect(clines[0]).toMatch(new RegExp(`^${item.id} deletion: cancel · resolved · version `));
+    expect(clines[1]).toBe("Cancelled: what the deletion removed is back.");
+    expect(cancelled.text).toMatch(new RegExp(`lunches ${gone} back \\(ver=v\\d+\\.\\d+\\)`));
+    expect(cancelled.text).toMatch(new RegExp(`lunches ${kept} back \\(ver=v\\d+\\.\\d+\\)`));
+    const repeated = await text("saveslot_resolve", { id: item.id, decision: "cancel" });
+    expect(repeated.result).toMatchObject({ replayed: true, omitted: ["lists", "derived_values"] });
+    expect(repeated.text).toContain(
+      "This item was already resolved this way; nothing new was changed.",
+    );
+    expect(repeated.text).toContain(
+      "A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.",
+    );
+    // What it removed reads again.
+    const back = (await text("saveslot_query", { table: "meals.lunches" })).text;
+    expect(back).toContain("soup");
     await c.close();
   });
 });

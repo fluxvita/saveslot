@@ -1,8 +1,8 @@
 This is the receipt of the same deletion confirmed earlier; nothing new was done.
-Deletion confirmed · pi_F38YE5M7R9GNBPNQ (version iv_F38YE5M7R9GNBPNQ.16.0) · #16 · its grace period ends 2026-12-04T13:55:29.262Z
+Deletion confirmed · pi_F38YE5M7R9GNBPNQ (version iv_F38YE5M7R9GNBPNQ.16.0) · #16 · it can be cancelled until 2026-12-04T13:55:29.262Z: saveslot_resolve pi_F38YE5M7R9GNBPNQ cancel
 Deleted 2 sources; 2 rows affected; 0 derived values recomputed
 lunches r_BGJ9N9CM114Y96FM8KDQXR7TZS whole row deleted
 lunches r_VPYV5QFA5WYS3TFDFSWF7J4WA7 kept, some fields go back to an earlier value (ver=v16.0)
 Not deleted: the names and descriptions in schemas; the metadata a deletion keeps (the operations' headers, which rows existed, who did what); the names of connections; the task labels and idempotency keys of operations that have no sources (schema drafts, confirmed deletions).
 Kept after the deletion: the operations' headers (when, by whom, which operation); which rows existed; who did what with which intent.
-A repeated receipt is rebuilt from the deletion's record and does not give the rows' details; saveslot_pending pi_F38YE5M7R9GNBPNQ shows the deletion.
+A repeated receipt is rebuilt from the deletion's record and does not give the rows' details.
