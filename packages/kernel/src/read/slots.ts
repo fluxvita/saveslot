@@ -53,6 +53,7 @@ export async function visibleSlots(tx: ReadTx, visibility: Visibility): Promise<
     `SELECT s.id, s.name, s.timezone, s.current_sv, c.body
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
      JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE s.frozen_by IS NULL
      ORDER BY s.id`,
   );
   const out: VisibleSlot[] = [];

@@ -77,6 +77,7 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
     `SELECT s.id, s.name, s.timezone, s.current_sv, s.policy_version, c.body
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
      JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE s.frozen_by IS NULL
      ORDER BY s.id`,
   );
   return r.rows

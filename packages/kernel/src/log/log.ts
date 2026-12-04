@@ -14,7 +14,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
 import {
   buildContinuation,
   buildOperation,
@@ -200,12 +200,59 @@ export async function readEvents(tx: ReadTx, from: Seq, to: Seq): Promise<Stored
     else if (b.body !== null)
       m.set(b.path, { state: "present", value: JSON.parse(b.body) as JsonValue });
   }
-  return evs.rows.map((e) => ({
+  const out = evs.rows.map((e) => ({
     seq: n(e.seq),
     text: e.header,
     header: JSON.parse(e.header) as Record<string, JsonValue>,
     blocks: bySeq.get(n(e.seq)) ?? new Map(),
   }));
+  // A pending metadata block: its slot is frozen by a whole-slot deletion (a deletion by source
+  // lists data blocks only). Metadata is read on (09 §3.3), through the reader that returns it only.
+  const frozen = out.filter((e) =>
+    [...e.blocks].some(
+      ([path, b]) => b.state === "pending" && isMetaBlock(String(e.header["type"]), path),
+    ),
+  );
+  if (frozen.length > 0) {
+    const meta = await readMetaBlocks(
+      tx,
+      frozen.map((e) => e.seq),
+    );
+    for (const e of frozen) {
+      for (const [path, value] of meta.get(e.seq) ?? []) {
+        if (e.blocks.get(path)?.state === "pending")
+          e.blocks.set(path, { state: "present", value });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The metadata blocks of the events `seqs` lists, by event and path, whatever deletion is pending
+ * over them (09 §1.1, §3.3): metadata is never content and stays readable while its event's data
+ * blocks are pending, as when the slot is frozen by a whole slot's deletion. Only blocks the
+ * vocabulary names as metadata for the event's type are returned; a block it does not know is
+ * taken as data and left out. Removed blocks are not returned.
+ */
+export async function readMetaBlocks(
+  tx: ReadTx,
+  seqs: readonly Seq[],
+): Promise<Map<Seq, Map<string, JsonValue>>> {
+  const r = await tx.query<{ seq: unknown; type: string; path: string; body: string | null }>(
+    `SELECT c.seq, e.type, c.path, c.body FROM ${rawContentOf("$1")} c JOIN events e ON e.seq = c.seq
+     WHERE c.removed_by IS NULL AND c.body IS NOT NULL`,
+    [[...seqs]] as never,
+  );
+  const out = new Map<Seq, Map<string, JsonValue>>();
+  for (const b of r.rows) {
+    if (!isMetaBlock(b.type, b.path)) continue;
+    const seq = n(b.seq) as Seq;
+    const m = out.get(seq) ?? new Map<string, JsonValue>();
+    m.set(b.path, JSON.parse(b.body as string) as JsonValue);
+    out.set(seq, m);
+  }
+  return out;
 }
 
 /**
