@@ -4512,7 +4512,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
      * A server over real connections to the control database, its reopening gated by `mode`: let
      * through, refused, or left unanswered. The tenants' stores record being severed.
      */
-    async function broken(reconnectMs = 30_000) {
+    async function broken(reconnectMs = 30_000, discard?: DiscardDatabase) {
       const c = await controlDb();
       const cfg = config();
       await CursorKeys.createFile(cfg.handleKeyFile);
@@ -4619,6 +4619,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         now: () => NOW,
         warn: (event, fields) => warned.push([event, fields]),
         testing: { reconnectMs },
+        ...(discard !== undefined ? { discardDatabase: discard } : {}),
       });
       const other = await secondConnection(c.dir);
       /** Cuts the server's control connection: the session holding the server lock. */
@@ -4661,6 +4662,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         severed,
         close,
         token,
+        user,
         holdOpen,
       };
     }
@@ -4707,6 +4709,64 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
             expect.arrayContaining(["control_database_lost", "control_database_reconnected"]),
           );
           expect(events).not.toContain("control_database_given_up");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "an import's staging database whose drop read the directory before a break and a reconnect: not dropped, the record kept; dropped by the next opening",
+      async () => {
+        // The drop is let through to its check just before the DROP; for the first one, the
+        // control connection is cut first, and connected again, before the check: the directory
+        // reads as before on the new connection, and only the connection having been replaced
+        // (the lock let go meanwhile, which a restore could have had alone) stops the drop.
+        const asked: { readonly database: string; readonly recheck: boolean | undefined }[] = [];
+        let before: (() => Promise<void>) | undefined;
+        const b = await broken(30_000, async (d) => {
+          checkDiscard(d);
+          const now = before;
+          before = undefined;
+          await now?.();
+          const recheck = await d.recheck?.();
+          asked.push({ database: d.database, recheck });
+          // As the PostgreSQL backend: nothing dropped when the check says no.
+          if (recheck === false) {
+            throw Object.assign(new Error("not vouched for just before the drop"), {
+              code: "discard_deferred",
+            });
+          }
+        });
+        try {
+          const cp = b.c.cp as ServerControlPlane;
+          const tenant = (await cp.tenantOf(b.user))?.id;
+          if (tenant === undefined) throw new Error("no tenant");
+          const staging = stagingDatabaseOf(tenant, "IM_0123456789ABCDEF");
+          await cp.setStaging(tenant, staging);
+          before = async () => {
+            b.gate.mode = "fail";
+            await b.cut();
+            await b.until(async () => (await b.health()).reason === "control_database_lost");
+            b.gate.mode = "pass";
+            await b.until(async () => (await send(b.s, { path: "/ready" })).status === 200);
+          };
+          // The tenant's first opening drops the record's database, after the server's own
+          // reading of the directory.
+          await b.slots();
+          await b.until(async () => asked.length >= 1);
+          expect(asked[0]).toEqual({ database: staging, recheck: false });
+          // Opened again (the break severed it): decided again on the current connection,
+          // dropped, and the record forgotten. (The record is kept in between, but the next
+          // opening may come at once: read here only at the end.)
+          expect((await b.slots()).status).toBe(200);
+          await b.until(async () => (await cp.tenant(tenant))?.staging === undefined);
+          expect(asked).toEqual([
+            { database: staging, recheck: false },
+            { database: staging, recheck: true },
+          ]);
+          expect(b.warned.map(([e]) => e)).toContain("tenant_staging_left");
         } finally {
           await b.close();
         }
