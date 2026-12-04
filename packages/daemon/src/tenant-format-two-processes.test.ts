@@ -9,7 +9,9 @@
 // PostgreSQL. Once the newer one upgraded a tenant (on its first use there), the older one answers
 // that tenant's calls `unavailable` (`outdated`) and closes the connection, and goes on serving a
 // tenant not upgraded; a read transaction the older one began before the upgrade committed
-// completes with what it read.
+// completes with what it read, and a call whose next transaction (a read's record, a write) begins
+// after it is answered `outdated`, nothing of it written: the format is checked per transaction
+// (02-architecture §7 «锁与格式核对»), reads included.
 //
 // PostgreSQL only (`pnpm test:postgres`): two processes on one tenant is what the server mode has
 // and the local mode does not; without a server the file is skipped. Tenants' databases are made
@@ -50,8 +52,9 @@ const SESSION_ENDS = "2099-01-01T00:00:00.000Z";
 const step = (from: number) => ({ from, sql: "CREATE TABLE two_processes_added (x int);" });
 
 const cell = testCell();
-// First: its removal runs after every other hook of the file.
-const tmp = testRoot("saveslot-two-processes-", T);
+// First: its removal runs after every other hook of the file. Made only when the file runs: a
+// skipped file runs no `afterAll`, and would leave it behind.
+const tmp = cell === undefined ? undefined : testRoot("saveslot-two-processes-", T);
 
 const result = (o: Outcome): Record<string, unknown> => {
   if (!("result" in o)) throw new Error(`refused: ${JSON.stringify(o.error)}`);
@@ -77,7 +80,7 @@ describe.skipIf(cell === undefined)(
       cp = await initControlPlane(db);
       await initOAuthTables(db);
       accounts = await initLocalAccounts(db);
-      const keys = join(tmp.root, "keys");
+      const keys = join((tmp as NonNullable<typeof tmp>).root, "keys");
       mkdirSync(keys, { mode: 0o700 });
       config = {
         control: { cell: pg.cell, database: control },
@@ -133,16 +136,19 @@ describe.skipIf(cell === undefined)(
     };
 
     it(
-      "the older process answers an upgraded tenant outdated and serves one not upgraded; a read it began before the upgrade committed completes",
+      "the older process answers an upgraded tenant outdated and serves one not upgraded; a read it began before the upgrade committed completes, a call crossing the commit is answered outdated",
       async () => {
         const robin = await user("robin");
         const sam = await user("sam");
         const kim = await user("kim");
+        const lee = await user("lee");
+        const ash = await user("ash");
         // The kernel's format, as the tenants were made at.
         const F = await formatOf(robin.tenant);
 
-        // The older process: the kernel's format. Its reads of robin's tenant can be held open
-        // after their last statement, before they commit (`hold`), as a slow read would be.
+        // The older process: the kernel's format. Its reads of a tenant can be held open after
+        // their last statement, before they commit, as a slow read would be; or its next read
+        // record or write transaction held before it begins (`hold`).
         const olderWarned: string[] = [];
         const hold = {
           /** The tenant's database whose reads are counted; undefined: none. */
@@ -150,11 +156,15 @@ describe.skipIf(cell === undefined)(
           /** Its reads counted so far, and which of them is held (1 the first). */
           seen: 0,
           at: Number.POSITIVE_INFINITY,
+          /** Held instead before the first of these transactions begins; undefined: none. */
+          before: undefined as "recordReads" | "write" | undefined,
           entered: () => {},
           release: Promise.resolve(),
         };
         const robinDb = databaseOf(robin.tenant);
         const kimDb = databaseOf(kim.tenant);
+        const leeDb = databaseOf(lee.tenant);
+        const ashDb = databaseOf(ash.tenant);
         // A PostgreSQL backend still, so that the process tells the cell apart as the newer one
         // does (the deployment's recorded settings name the cell's cluster).
         class Held extends PostgresBackend {
@@ -175,6 +185,17 @@ describe.skipIf(cell === undefined)(
                       return r;
                     });
                   return read;
+                }
+                if (p === "recordReads" || p === "write") {
+                  const begin = Reflect.get(target, p, target) as (fn: unknown) => Promise<unknown>;
+                  return async (fn: unknown) => {
+                    if (hold.database === ref.database && hold.before === p) {
+                      hold.before = undefined;
+                      hold.entered();
+                      await hold.release;
+                    }
+                    return begin.call(target, fn);
+                  };
                 }
                 const v: unknown = Reflect.get(target, p, target);
                 return typeof v === "function" ? v.bind(target) : v;
@@ -211,7 +232,7 @@ describe.skipIf(cell === undefined)(
         };
 
         // Both tenants made and written through the older process, at the kernel's format.
-        for (const u of [robin, sam, kim]) {
+        for (const u of [robin, sam, kim, lee, ash]) {
           result(await onOlder(u.session, "schema_draft", { document: LEDGER }));
           result(await onOlder(u.session, "write", tea));
         }
@@ -220,16 +241,22 @@ describe.skipIf(cell === undefined)(
         expect(await formatOf(kim.tenant)).toBe(F);
 
         /**
-         * `call` on the older process, its last read of `database` held after its last statement,
-         * before it commits; meanwhile `upgrade` (on the newer process) upgrades that tenant; then
-         * the read is let go. Gives what `call` answered. A call may read in more than one
-         * transaction: how many, counted on a first call made before (each checks the format, so
-         * every read of the call has then begun before the upgrade committed).
+         * `call` on the older process, one of its reads of `database` held after its last
+         * statement, before it commits; meanwhile `upgrade` (on the newer process) upgrades that
+         * tenant; then the read is let go. Gives what `call` answered. A call may read in more than
+         * one transaction: how many, counted on a first call made before (`counted` runs after
+         * it). `last`: its last read is held, so every read of the call has begun before the
+         * upgrade committed; `first`: its first, so its next read begins after the commit;
+         * `recordReads`, `write`: the call's first transaction of that kind is held before it
+         * begins, every read before it having completed, so that transaction begins after the
+         * commit.
          */
         async function heldAcross(
           database: string,
           call: () => Promise<Outcome>,
           upgrade: () => Promise<Outcome>,
+          which: "last" | "first" | "recordReads" | "write" = "last",
+          counted: () => Promise<void> = async () => {},
         ): Promise<Outcome> {
           hold.database = database;
           hold.seen = 0;
@@ -237,8 +264,10 @@ describe.skipIf(cell === undefined)(
           result(await call());
           const reads = hold.seen;
           expect(reads).toBeGreaterThan(0);
+          await counted();
           hold.seen = 0;
-          hold.at = reads;
+          hold.at = which === "last" ? reads : which === "first" ? 1 : Number.POSITIVE_INFINITY;
+          hold.before = which === "recordReads" || which === "write" ? which : undefined;
           let release!: () => void;
           hold.release = new Promise<void>((r) => {
             release = r;
@@ -252,6 +281,7 @@ describe.skipIf(cell === undefined)(
           release();
           const r = await answer;
           hold.database = undefined;
+          hold.before = undefined;
           return r;
         }
 
@@ -316,6 +346,68 @@ describe.skipIf(cell === undefined)(
         );
         expect(robinRows).toContain("tea");
         expect(robinRows).not.toContain("coffee");
+
+        // A catalog call is refused as well: the read transaction itself checks the format, not
+        // only a write's.
+        expect(await onOlder(robin.session, "catalog", {})).toEqual({
+          error: expect.objectContaining({ code: "unavailable", reason: "outdated" }),
+        });
+
+        // A query of lee's whose read completed before the upgrade committed, and whose read
+        // record (a transaction of its own) begins after: answered outdated, and no query read
+        // recorded.
+        // Queries only are counted: the newer process records its own catalog call that upgrades.
+        const readLog = async (database: string) =>
+          Number(
+            (await pg.sql(database, "SELECT count(*) AS n FROM read_log WHERE operation = 'query'"))
+              .rows[0]?.["n"],
+          );
+        let recorded = -1;
+        const crossingQuery = await heldAcross(
+          leeDb,
+          () => onOlder(lee.session, "query", { table: "ledger.expenses" }),
+          () => onNewer(lee.session, "catalog", {}),
+          "recordReads",
+          async () => {
+            recorded = await readLog(leeDb);
+          },
+        );
+        expect(crossingQuery).toEqual({
+          error: expect.objectContaining({ code: "unavailable", reason: "outdated" }),
+        });
+        expect(await formatOf(lee.tenant)).toBe(F + 1);
+        expect(await readLog(leeDb)).toBe(recorded);
+
+        // A write of ash's whose reads began before the upgrade committed, and whose write
+        // transaction (under the tenant's lock) begins after: answered outdated, nothing written.
+        const juice = {
+          sv: 1,
+          ops: [
+            {
+              intent: "insert",
+              table: "ledger.expenses",
+              set: { date: "2026-11-22", note: "juice" },
+            },
+          ],
+        };
+        // The first (counting) write is tea again; the held one is juice.
+        let writes = 0;
+        const crossingWrite = await heldAcross(
+          ashDb,
+          () => onOlder(ash.session, "write", writes++ === 0 ? tea : juice),
+          () => onNewer(ash.session, "catalog", {}),
+          "write",
+        );
+        expect(crossingWrite).toEqual({
+          error: expect.objectContaining({ code: "unavailable", reason: "outdated" }),
+        });
+        expect(await formatOf(ash.tenant)).toBe(F + 1);
+        expect(
+          JSON.stringify(result(await onNewer(ash.session, "query", { table: "ledger.expenses" }))),
+        ).not.toContain("juice");
+        expect(
+          newerSeen.filter((e) => e.event === "upgraded").map((e) => e.fields["database"]),
+        ).toEqual([robinDb, kimDb, leeDb, ashDb]);
 
         // Sam's tenant, not upgraded, is served by the older process as before, reads and writes.
         result(await onOlder(sam.session, "write", coffee));

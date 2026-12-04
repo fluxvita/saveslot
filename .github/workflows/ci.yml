@@ -278,8 +278,10 @@ jobs:
           --health-retries 20
     env:
       SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
-      # The release before this line's, for packages/daemon/src/previous-release.test.ts: raised
-      # to the latest published release of the previous minor when a minor is released.
+      # The release before this line's, for packages/daemon/src/previous-release.test.ts. That
+      # test checks a stop-all upgrade from 0.3 (a control format change both ways, and the two
+      # event shapes 0.4.0 adds): raising this version means rewriting the test for the upgrade
+      # kind of the next minor (02-architecture §8), not only changing the number.
       SAVESLOT_TEST_PREVIOUS_VERSION: 0.3.0
       SAVESLOT_TEST_PREVIOUS_REQUIRED: "1"
       PGDG_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76

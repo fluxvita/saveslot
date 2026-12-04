@@ -39,23 +39,38 @@ const T = 180_000;
 const SESSION_ENDS = "2099-01-01T00:00:00.000Z";
 const PASSWORD = "correct horse battery";
 
-/** The previous release's install directory, or undefined when none is given (said on stderr). */
+/**
+ * The previous release's install directory, or undefined when the file is skipped (said on
+ * stderr): none is given, or the server's URL is one `saveslot server` does not take. With
+ * SAVESLOT_TEST_PREVIOUS_REQUIRED=1 either is an error.
+ */
 function previousRelease(): string | undefined {
+  const skip = (why: string): undefined => {
+    if (process.env["SAVESLOT_TEST_PREVIOUS_REQUIRED"] === "1") {
+      throw new Error(`SAVESLOT_TEST_PREVIOUS_REQUIRED=1, but ${why}`);
+    }
+    process.stderr.write(`skipped: the tests against the previous release (${why})\n`);
+    return undefined;
+  };
   const dir = process.env["SAVESLOT_TEST_PREVIOUS"];
-  if (dir !== undefined && dir !== "") return dir;
-  if (process.env["SAVESLOT_TEST_PREVIOUS_REQUIRED"] === "1") {
-    throw new Error("SAVESLOT_TEST_PREVIOUS_REQUIRED=1, but SAVESLOT_TEST_PREVIOUS is not set");
+  if (dir === undefined || dir === "") return skip("SAVESLOT_TEST_PREVIOUS names no install of it");
+  // Both releases are given it as their control and cell database URLs, which take no parameter
+  // but sslmode (server-config.ts): a Unix socket's `?host=<dir>`, which the other PostgreSQL
+  // tests accept, is refused there.
+  const url = new URL(process.env["SAVESLOT_TEST_POSTGRES_URL"] as string);
+  if ([...url.searchParams.keys()].some((k) => k !== "sslmode")) {
+    return skip("SAVESLOT_TEST_POSTGRES_URL is to be a TCP one, with no parameter but sslmode");
   }
-  process.stderr.write(
-    "skipped: the tests against the previous release (SAVESLOT_TEST_PREVIOUS names no install of it)\n",
-  );
-  return undefined;
+  return dir;
 }
 
 const cell = testCell();
 const previous = cell === undefined ? undefined : previousRelease();
-// First: its removal runs after every other hook of the file.
-const tmp = testRoot("saveslot-previous-release-", T);
+// First: its removal runs after every other hook of the file. Made only when the file runs: a
+// skipped file runs no `afterAll`, and would leave it behind.
+const tmp = previous === undefined ? undefined : testRoot("saveslot-previous-release-", T);
+/** The file's temporary directory (the file runs). */
+const root = (): string => (tmp as NonNullable<typeof tmp>).root;
 
 const result = (o: Outcome): Record<string, unknown> => {
   if (!("result" in o)) throw new Error(`refused: ${JSON.stringify(o.error)}`);
@@ -184,7 +199,9 @@ describe.skipIf(previous === undefined)(
     const controlUrl = new URL(url);
     controlUrl.pathname = `/${control}`;
     let prev: Previous;
+    /** The previous release's environment; this build's is the same but for its own port. */
     let env: Record<string, string>;
+    let thisEnv: Record<string, string>;
     let passwordFile: string;
     /** Tenants' databases made in the cell, by account name. */
     const tenants = new Map<string, string>();
@@ -194,7 +211,7 @@ describe.skipIf(previous === undefined)(
     beforeAll(async () => {
       prev = loadPrevious(previous as string);
       await (await openControlDatabase(pg.cell, control, { create: true })).close();
-      const keys = join(tmp.root, "keys");
+      const keys = join(root(), "keys");
       mkdirSync(keys, { mode: 0o700 });
       passwordFile = join(keys, "password");
       writeFileSync(passwordFile, `${PASSWORD}\n`, { mode: 0o600 });
@@ -206,6 +223,9 @@ describe.skipIf(previous === undefined)(
         SAVESLOT_LISTEN: `127.0.0.1:${await freePort()}`,
         SAVESLOT_SHUTDOWN_DRAIN: "0",
       };
+      // A port of its own: had this build started where it is to refuse, it is its own refusal
+      // or state that fails the case, not the previous release's port being taken.
+      thisEnv = { ...env, SAVESLOT_LISTEN: `127.0.0.1:${await freePort()}` };
     }, T);
 
     afterAll(async () => {
@@ -215,10 +235,13 @@ describe.skipIf(previous === undefined)(
       }
     }, T);
 
-    const listen = () => {
-      const [host, port] = (env["SAVESLOT_LISTEN"] as string).split(":");
+    const listenOf = (e: Record<string, string>) => {
+      const [host, port] = (e["SAVESLOT_LISTEN"] as string).split(":");
       return { host: host as string, port: Number(port) };
     };
+    /** Where the previous release listens, and where this build does. */
+    const listen = () => listenOf(env);
+    const thisListen = () => listenOf(thisEnv);
 
     /** The previous release's `saveslot server …`, run to its end. */
     function previousCommand(
@@ -226,7 +249,7 @@ describe.skipIf(previous === undefined)(
     ): Promise<{ code: number | null; out: string; err: string }> {
       return new Promise((resolve, reject) => {
         const c = spawn(process.execPath, [prev.bin, "server", ...argv], {
-          env: { PATH: process.env["PATH"] ?? "", HOME: tmp.root, ...env },
+          env: { PATH: process.env["PATH"] ?? "", HOME: root(), ...env },
           stdio: ["ignore", "pipe", "pipe"],
         });
         let out = "";
@@ -245,7 +268,7 @@ describe.skipIf(previous === undefined)(
     /** The previous release's `saveslot server start`, once it listens; `stop` ends it. */
     async function previousServer(): Promise<{ stop: () => Promise<number | null> }> {
       const c = spawn(process.execPath, [prev.bin, "server", "start"], {
-        env: { PATH: process.env["PATH"] ?? "", HOME: tmp.root, ...env },
+        env: { PATH: process.env["PATH"] ?? "", HOME: root(), ...env },
         stdio: ["ignore", "pipe", "pipe"],
       });
       running.add(c);
@@ -286,7 +309,7 @@ describe.skipIf(previous === undefined)(
       });
       let err = "";
       const run = serverCommand(["start"], {
-        env,
+        env: thisEnv,
         out: (l) => {
           if (l.includes("listens on")) listening();
         },
@@ -325,7 +348,7 @@ describe.skipIf(previous === undefined)(
       const timer = setTimeout(stop, 60_000);
       try {
         const code = await serverCommand(["start"], {
-          env,
+          env: thisEnv,
           out: (l) => {
             if (l.includes("listens on")) {
               listened = true;
@@ -456,7 +479,7 @@ describe.skipIf(previous === undefined)(
         const s = await thisServer();
         try {
           expect(await controlFormat()).toBe(CONTROL_FORMAT);
-          const on = httpDriver(listen);
+          const on = httpDriver(thisListen);
           // Robin's slot gets a description: a `schema.compiled` of `v` = 2.
           result(
             await on(sessions.get("robin") as string, "schema_draft", {
