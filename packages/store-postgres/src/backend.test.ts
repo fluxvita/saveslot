@@ -27,6 +27,20 @@ import { CELL, cellOf, testCell, testPostgres } from "./testing/test-postgres.fi
 
 const T = 60_000;
 
+/** A residue clean-up's outcome as one word: `done`, or why it was not done. */
+function outcomeOf(r: unknown): unknown {
+  if (typeof r !== "object" || r === null || !("ok" in r)) return r;
+  return r.ok === true ? "done" : (r as { why?: unknown }).why;
+}
+/** When a holder of the clean-up's wait began, as the outcome gives it: ISO 8601, in UTC. */
+const ISO_UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/;
+/** A `snapshot_timeout` outcome whose holders include one like `holder`. */
+const heldBy = (holder: Record<string, unknown>) => ({
+  ok: false,
+  why: "snapshot_timeout",
+  holders: expect.arrayContaining([expect.objectContaining(holder)]),
+});
+
 async function codeOf(p: Promise<unknown>): Promise<string> {
   try {
     await p;
@@ -840,7 +854,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
     // writing to it at once, they take far longer than alone.
     const TP = 240_000;
     /** Done, or not done for a snapshot held on: the server's other work decides which. */
-    const OUTCOMES = [{ ok: true }, { ok: false, why: "snapshot_timeout" }];
+    const OUTCOMES = ["done", "snapshot_timeout"];
     const quick = new PostgresBackend({ cells: { [CELL]: pg.cell }, purgeSnapshotWaitMs: 300 });
     /** The store's database with a table `notes`, rows written and deleted. */
     async function withNotes<T>(
@@ -883,7 +897,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
             // sessions of no database (the run's other files) may keep it from being so. With
             // wal_recycle on, read at the clean-up, nothing runs: purge_permission.
             const r = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-            if (off) expect(OUTCOMES).toContainEqual(r);
+            if (off) expect(OUTCOMES).toContain(outcomeOf(r));
             else expect(r instanceof PurgePermissionError ? r.step : r).toBe("wal_recycle");
           } else {
             expect(s.residueMode).not.toBe("in_place");
@@ -915,16 +929,14 @@ describe.skipIf(cell === undefined)("against a server", () => {
             // A snapshot, and no lock on the table the clean-up rewrites (which it would wait for).
             await other.run("SELECT count(*) FROM pg_class");
             if (!(await expectedMode(db)).off) return;
-            expect(await s.purgeResidue(["notes"])).toEqual({
-              ok: false,
-              why: "snapshot_timeout",
-            });
+            const pid = (await other.run("SELECT pg_backend_pid() AS pid")).rows[0]?.["pid"];
+            // Named, for the operator to find: its database, its process, when it began.
+            expect(await s.purgeResidue(["notes"])).toEqual(
+              heldBy({ kind: "session", database: db, pid, since: expect.stringMatching(ISO_UTC) }),
+            );
             await other.run("COMMIT");
             if ((await expectedMode(db)).su) {
-              expect(await doneSoon(s)).not.toEqual({
-                ok: false,
-                why: "snapshot_timeout",
-              });
+              expect(outcomeOf(await doneSoon(s))).not.toBe("snapshot_timeout");
             }
           } finally {
             await other.end();
@@ -970,7 +982,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
           await other.conn.run("SELECT count(*) FROM pg_class");
           await s.write((tx) => tx.exec("DELETE FROM notes"));
           // Held: the first wait runs out, before any rewrite.
-          expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+          expect(outcomeOf(await s.purgeResidue(["notes"]))).toBe("snapshot_timeout");
           // Let go: done, and the text is not in the file.
           await other.conn.run("COMMIT");
           expect(await doneSoon(s)).toEqual({ ok: true });
@@ -1159,8 +1171,16 @@ describe.skipIf(cell === undefined)("against a server", () => {
             await other.run("BEGIN");
             await other.run("SELECT pg_current_xact_id()");
             open = true;
+            const pid = (await other.run("SELECT pg_backend_pid() AS pid")).rows[0]?.["pid"];
             await s.write((tx) => tx.exec("DELETE FROM notes"));
-            expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+            expect(await s.purgeResidue(["notes"])).toEqual(
+              heldBy({
+                kind: "session",
+                database: pg.cell.maintenanceDatabase ?? "postgres",
+                pid,
+                since: expect.stringMatching(ISO_UTC),
+              }),
+            );
             await other.run("COMMIT");
             open = false;
             expect(await doneSoon(s)).toEqual({ ok: true });
@@ -1203,7 +1223,14 @@ describe.skipIf(cell === undefined)("against a server", () => {
               await c.end();
             }
             await s.write((tx) => tx.exec("DELETE FROM notes"));
-            expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+            expect(await s.purgeResidue(["notes"])).toEqual(
+              heldBy({
+                kind: "prepared",
+                database: on,
+                name: gid,
+                since: expect.stringMatching(ISO_UTC),
+              }),
+            );
             await pg.sql(on, `ROLLBACK PREPARED '${gid}'`);
             prepared = false;
             expect(await doneSoon(s)).toEqual({ ok: true });
@@ -1258,7 +1285,9 @@ describe.skipIf(cell === undefined)("against a server", () => {
               await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
             });
             await s.write((tx) => tx.exec("DELETE FROM notes"));
-            expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+            expect(await s.purgeResidue(["notes"])).toEqual(
+              heldBy({ kind: "slot", database: on, name: slot }),
+            );
             const slots = await pg.admin(
               "SELECT count(*)::int AS n FROM pg_replication_slots WHERE slot_name = $1",
               [slot],
@@ -1324,7 +1353,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
   // so a test run as the owner cannot see a VACUUM that PostgreSQL skips for want of a grant.
   describe("purgeResidue as a role owning nothing", () => {
     const TP = 240_000;
-    const OUTCOMES = [{ ok: true }, { ok: false, why: "snapshot_timeout" }];
+    const OUTCOMES = ["done", "snapshot_timeout"];
     interface Grants {
       readonly maintain: boolean;
       readonly checkpoint: boolean;
@@ -1426,7 +1455,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
             // failure, it is tried again); a few tries apart, it is done.
             let r = await s.purgeResidue(["notes"]);
             for (let i = 0; i < 10 && !r.ok; i++) {
-              expect(OUTCOMES).toContainEqual(r);
+              expect(OUTCOMES).toContain(outcomeOf(r));
               await new Promise((f) => setTimeout(f, 1000));
               r = await s.purgeResidue(["notes"]);
             }
@@ -1589,10 +1618,13 @@ describe.skipIf(cell === undefined)("against a server", () => {
             try {
               await other.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
               await other.run("SELECT count(*) FROM pg_class");
-              expect(await s.purgeResidue(["notes"])).toEqual({
-                ok: false,
-                why: "snapshot_timeout",
-              });
+              const pid = (await other.run("SELECT pg_backend_pid() AS pid")).rows[0]?.["pid"];
+              // Named all the same, by its database and process; when it began is not shown to
+              // this role (pg_stat_activity hides xact_start of another role's session).
+              const r = await s.purgeResidue(["notes"]);
+              expect(r).toEqual(heldBy({ kind: "session", database: db, pid }));
+              const named = !r.ok && r.why === "snapshot_timeout" ? r.holders : [];
+              expect(named.find((h) => h.pid === pid)?.since).toBeUndefined();
             } finally {
               await other.run("ROLLBACK").catch(() => {});
               await other.end();
