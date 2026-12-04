@@ -24,14 +24,13 @@ import {
   type ReadTx,
   SESSION_SETTINGS,
   type SnapshotRef,
+  type SqlUpgradeStep,
   type SqlValue,
   STORAGE_FORMAT_VERSION,
   type StorageBackend,
   type TenantRef,
   type TenantStore,
   type Tx,
-  UPGRADE_STEPS,
-  type UpgradeStep,
 } from "@fluxvita/saveslot-kernel";
 import { PgliteStoreError } from "./errors.ts";
 import { fsyncPath, fsyncTree } from "./fsutil.ts";
@@ -85,11 +84,12 @@ export interface PgliteBackendOptions {
   readonly purgeSteps?: (steps: readonly MaintainStep[]) => readonly MaintainStep[];
   /**
    * Tests only: the format this backend takes for the kernel's, and the upgrade steps to it, in
-   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (a test's own format, steps and failures).
+   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (a test's own format, steps and failures; each
+   * step its statements, made a step by the kernel's `sqlStep` in the DB worker).
    */
   readonly formatUpgrade?: {
     readonly format: number;
-    readonly steps: readonly UpgradeStep[];
+    readonly steps: readonly SqlUpgradeStep[];
     /** Awaited before each step, once `upgrade_step` is told: holds a step where a test wants it. */
     readonly beforeStep?: (from: number) => Promise<void>;
   };
@@ -218,7 +218,7 @@ export class PgliteBackend implements StorageBackend {
   readonly #checkpointAfterBytes: number;
   readonly #analyze: AnalyzeMode;
   readonly #format: number;
-  readonly #upgradeSteps: readonly UpgradeStep[];
+  readonly #upgradeSteps: "kernel" | readonly SqlUpgradeStep[];
   readonly #beforeStep: ((from: number) => Promise<void>) | undefined;
   readonly #onEvent: PgliteBackendOptions["onEvent"];
   readonly #purgeSteps: PgliteBackendOptions["purgeSteps"];
@@ -230,7 +230,7 @@ export class PgliteBackend implements StorageBackend {
     this.#checkpointAfterBytes = opts.checkpointAfterBytes ?? CHECKPOINT_AFTER_BYTES;
     this.#analyze = opts.analyze ?? "stale";
     this.#format = opts.formatUpgrade?.format ?? STORAGE_FORMAT_VERSION;
-    this.#upgradeSteps = opts.formatUpgrade?.steps ?? UPGRADE_STEPS;
+    this.#upgradeSteps = opts.formatUpgrade?.steps ?? "kernel";
     this.#beforeStep = opts.formatUpgrade?.beforeStep;
     this.#onEvent = opts.onEvent;
     this.#purgeSteps = opts.purgeSteps;

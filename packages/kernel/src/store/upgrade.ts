@@ -4,11 +4,77 @@
 // in the kernel; the backends run them when they open a store, each step in a transaction of its
 // own whose last statement sets the format, so that a store is never between two formats.
 
-/** One step: what turns a store of format `from` into one of format `from + 1`. */
+import type { Tx } from "./ports.ts";
+
+/** The backend a step runs on: a step may differ by it (02-architecture §8 «升级机制»). */
+export type UpgradeBackend = "pglite" | "postgres";
+
+/** What a step is given besides its transaction. */
+export interface UpgradeContext {
+  readonly backend: UpgradeBackend;
+}
+
+/** The transaction a step runs in: statements only; it neither commits nor rolls back. */
+export type UpgradeTx = Pick<Tx, "query" | "exec">;
+
+/**
+ * One step: a kernel function that turns a store of format `from` into one of format `from + 1`,
+ * given the step's transaction. The backend runs it, then sets the format, then commits; when it
+ * throws, the whole step rolls back (`upgrade_failed`). Every statement it issues goes through
+ * `guardedTx`: one that controls the transaction is refused there.
+ */
 export interface UpgradeStep {
   readonly from: number;
-  /** The statements, run in one transaction before the format is set to `from + 1`. */
+  readonly run: (tx: UpgradeTx, ctx: UpgradeContext) => Promise<void>;
+}
+
+/**
+ * A step of fixed statements, as data: what a test gives a backend in place of the kernel's steps
+ * (it crosses to the local mode's DB worker, where a function cannot). `sqlStep` makes it a step.
+ */
+export interface SqlUpgradeStep {
+  readonly from: number;
   readonly sql: string;
+}
+
+/** The step that runs `s.sql` as one script. */
+export function sqlStep(s: SqlUpgradeStep): UpgradeStep {
+  return {
+    from: s.from,
+    run: async (tx) => {
+      if (s.sql.trim() !== "") await tx.exec(s.sql);
+    },
+  };
+}
+
+/** Thrown by `guardedTx` for a statement that controls the transaction: a fault of this version. */
+export class UpgradeStepError extends Error {
+  override readonly name = "UpgradeStepError";
+}
+
+/**
+ * `tx` for the step from `from`, each statement checked first (`transactionControl`): one that
+ * controls the transaction throws, and the step rolls back. A COMMIT half way would make what
+ * comes before it stay when the rest fails, a store neither of the old format nor of the new.
+ */
+export function guardedTx(tx: UpgradeTx, from: number): UpgradeTx {
+  const check = (sql: string): void => {
+    const found = transactionControl(sql);
+    if (found.length > 0)
+      throw new UpgradeStepError(
+        `the step from format ${from} controls its transaction (${found.join("; ")})`,
+      );
+  };
+  return {
+    query: (sql, params) => {
+      check(sql);
+      return tx.query(sql, params);
+    },
+    exec: (sql) => {
+      check(sql);
+      return tx.exec(sql);
+    },
+  };
 }
 
 /**
@@ -23,9 +89,6 @@ export const UPGRADE_STEPS: readonly UpgradeStep[] = [];
 /**
  * The statements of `sql` that control the transaction (BEGIN, COMMIT, ROLLBACK, SAVEPOINT, …), by
  * their first words, comments, quoted literals and identifiers and dollar-quoted bodies left out.
- * A step runs as one script in the transaction that sets the format last: a COMMIT in it would
- * make what comes before it stay when the rest fails, a store neither of the old format nor of the
- * new.
  */
 export function transactionControl(sql: string): readonly string[] {
   let bare = "";
@@ -71,21 +134,13 @@ export function transactionControl(sql: string): readonly string[] {
 
 /**
  * The steps that take a store of format `from` to format `to`, one after another; an error when a
- * step is missing or given twice, or when a step of the list controls the transaction it runs in
- * (`transactionControl`): the kernel's own list, so it is a fault of this version.
+ * step is missing or given twice: the kernel's own list, so it is a fault of this version.
  */
 export function upgradePath(
   from: number,
   to: number,
   steps: readonly UpgradeStep[] = UPGRADE_STEPS,
 ): readonly UpgradeStep[] {
-  for (const s of steps) {
-    const found = transactionControl(s.sql);
-    if (found.length > 0)
-      throw new Error(
-        `upgrade steps: the step from format ${s.from} controls its transaction (${found.join("; ")})`,
-      );
-  }
   const path: UpgradeStep[] = [];
   for (let f = from; f < to; f++) {
     const step = steps.filter((s) => s.from === f);
@@ -94,4 +149,16 @@ export function upgradePath(
     path.push(step[0] as UpgradeStep);
   }
   return path;
+}
+
+/**
+ * Runs `step` in `tx`, its statements guarded (`guardedTx`). The backend sets the format after it,
+ * in the same transaction, and commits.
+ */
+export function runUpgradeStep(
+  step: UpgradeStep,
+  tx: UpgradeTx,
+  ctx: UpgradeContext,
+): Promise<void> {
+  return step.run(guardedTx(tx, step.from), ctx);
 }

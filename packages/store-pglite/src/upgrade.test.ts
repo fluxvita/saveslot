@@ -7,7 +7,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { META_KEYS, STORAGE_FORMAT_VERSION, type UpgradeStep } from "@fluxvita/saveslot-kernel";
+import { META_KEYS, type SqlUpgradeStep, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore, StoreEvent, UpgradeAhead } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
@@ -30,7 +30,7 @@ const F = STORAGE_FORMAT_VERSION;
 type Seen = { event: StoreEvent; fields: Readonly<Record<string, string | number>> };
 
 /** A backend of format `format` with `steps`, its store events kept in `seen`. */
-const backend = (seen: Seen[], format?: number, steps: readonly UpgradeStep[] = []) =>
+const backend = (seen: Seen[], format?: number, steps: readonly SqlUpgradeStep[] = []) =>
   testBackend({
     analyze: "stale",
     ...(format !== undefined ? { formatUpgrade: { format, steps } } : {}),
@@ -73,7 +73,7 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   return "no error";
 }
 
-const step = (from: number, sql: string): UpgradeStep => ({ from, sql });
+const step = (from: number, sql: string): SqlUpgradeStep => ({ from, sql });
 
 describe("a store of an older format is upgraded when opened", () => {
   it(
@@ -356,6 +356,7 @@ describe("what is refused before any upgrade", () => {
           (e: unknown) => e,
         );
       expect(String(failed)).toContain("the step from format 5 controls its transaction (COMMIT)");
+      expect((failed as { code?: string }).code).toBe("upgrade_failed");
       const s = await backend([]).open(ref(dir));
       try {
         expect(await formatOf(s)).toBe(F);

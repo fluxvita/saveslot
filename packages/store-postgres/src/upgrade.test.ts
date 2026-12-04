@@ -4,7 +4,7 @@
 // last statement sets the format. The kernel has no step yet (format 5 is the only one); these cases give
 // the backend a format and steps of their own (PostgresBackendOptions `formatUpgrade`).
 
-import { META_KEYS, STORAGE_FORMAT_VERSION, type UpgradeStep } from "@fluxvita/saveslot-kernel";
+import { META_KEYS, type SqlUpgradeStep, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import { PostgresBackend, type PostgresTenantStore } from "./backend.ts";
 import { PostgresStoreError } from "./errors.ts";
@@ -23,7 +23,7 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   return "no error";
 }
 
-const step = (from: number, sql: string): UpgradeStep => ({ from, sql });
+const step = (from: number, sql: string): SqlUpgradeStep => ({ from, sql });
 
 type Seen = {
   event: string;
@@ -36,7 +36,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
   const pg = testPostgres(cell);
 
   /** A backend of format `format` with `steps`, its events kept in `seen`. */
-  const backend = (seen: Seen[] = [], format?: number, steps: readonly UpgradeStep[] = []) =>
+  const backend = (seen: Seen[] = [], format?: number, steps: readonly SqlUpgradeStep[] = []) =>
     new PostgresBackend({
       cells: { [CELL]: pg.cell },
       ...(format !== undefined ? { formatUpgrade: { format, steps } } : {}),
@@ -205,6 +205,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
         expect(String(failed)).toContain(
           "the step from format 5 controls its transaction (COMMIT)",
         );
+        expect((failed as { code?: string }).code).toBe("upgrade_failed");
         expect(await formatIn(db)).toBe(F);
         expect(await tablesIn(db)).toEqual([]);
       },

@@ -6,7 +6,13 @@
 
 import { parentPort } from "node:worker_threads";
 import { type Extension, PGlite } from "@electric-sql/pglite";
-import { type UpgradeStep, upgradePath } from "@fluxvita/saveslot-kernel";
+import {
+  runUpgradeStep,
+  sqlStep,
+  UPGRADE_STEPS,
+  type UpgradeStep,
+  upgradePath,
+} from "@fluxvita/saveslot-kernel";
 import { expectedSettings, hostSyncStats, nodeFs, startParams } from "./durability.ts";
 import type {
   AnalyzeMode,
@@ -175,7 +181,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
     checkpointAfterBytes = p.checkpointAfterBytes;
     analyzeMode = p.analyze;
     upgradeTo = p.supportedFormat;
-    upgradeSteps = p.upgradeSteps;
+    upgradeSteps = p.upgradeSteps === "kernel" ? UPGRADE_STEPS : p.upgradeSteps.map(sqlStep);
     formatKey = p.metaKeys.storageFormat;
     // An older format: upgraded by the `upgrade` request that follows, then analyzed.
     if (formatVersion < p.supportedFormat) {
@@ -309,7 +315,21 @@ async function upgrade(): Promise<UpgradeReply> {
   if (step !== undefined) {
     try {
       await pg.transaction(async (tx) => {
-        if (step.sql.trim() !== "") await tx.exec(step.sql);
+        await runUpgradeStep(
+          step,
+          {
+            query: async (sql, params) => {
+              const q = await tx.query(sql, params === undefined ? [] : [...params]);
+              return q.affectedRows === undefined
+                ? { rows: q.rows as never[] }
+                : { rows: q.rows as never[], affectedRows: q.affectedRows };
+            },
+            exec: async (sql) => {
+              await tx.exec(sql);
+            },
+          },
+          { backend: "pglite" },
+        );
         await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
           String(step.from + 1),
           formatKey,

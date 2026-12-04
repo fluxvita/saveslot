@@ -19,7 +19,7 @@ import { TEXTS } from "./texts.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-/** An upgrade step (kernel `UpgradeStep`; the daemon does not import the kernel). */
+/** An upgrade step as a test gives it (kernel `SqlUpgradeStep`; the daemon does not import the kernel). */
 type UpgradeStep = NonNullable<PgliteBackendOptions["formatUpgrade"]>["steps"][number];
 
 /** The kernel's storage format: the one the template home's store is made with. */
