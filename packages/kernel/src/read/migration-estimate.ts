@@ -5,22 +5,20 @@
 //
 // A rough count, by what a rebuild goes through: the version-table cells of each table the new
 // version rebuilds (a table kept with another physical table that has cells), as of the draft's
-// operation, so that the same draft read again gives the same; times two, as a build in one write
-// transaction rebuilds once on trial and once at the switch; times a constant. None when the draft
-// rebuilds no written table.
+// operation, so that the same draft read again gives the same; times a constant (each row is built
+// once, before the switch takes the built tables over). None when the draft rebuilds no written
+// table.
 
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 
 /**
- * Seconds a rebuild takes per version-table cell, each pass. Measured on a local store (PGlite, an
+ * Seconds a rebuild takes per version-table cell. Measured on a local store (PGlite, an
  * Apple M4 with 16 GB, the machine under other load): 0.377 ms a cell a pass over 10,000 cells, 0.373
  * ms over 100,000, linear. Taken a third slower than measured, so that the estimate is on the long
  * side; the capacity experiment for schema rebuilds is to set it again.
  */
 export const REBUILD_SECONDS_PER_CELL = 0.0005;
-/** How many times the build goes through the rows: a trial, then the switch. */
-export const REBUILD_PASSES = 2;
 
 /** The estimated pause of switching from `before` to `after`, as of operation `upTo`; or none. */
 export async function rebuildEstimate(
@@ -44,5 +42,5 @@ export async function rebuildEstimate(
     cells += Number(r.rows[0]?.n ?? 0);
   }
   if (cells === 0) return undefined;
-  return Math.max(1, Math.ceil(cells * REBUILD_SECONDS_PER_CELL * REBUILD_PASSES));
+  return Math.max(1, Math.ceil(cells * REBUILD_SECONDS_PER_CELL));
 }
