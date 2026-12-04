@@ -77,13 +77,15 @@ const depOut = (d: ItemRef): JsonValue =>
 
 /**
  * The `backfill_rows/*` or `backfill/*` blocks of rebuilding table `from` (the version switched
- * from) as `to` (the one switched to), by path. Empty when nothing is filled.
+ * from) as `to` (the one switched to), by path. Empty when nothing is filled. With `only`, those
+ * rows (entities on a state table) alone: what a batch of an online build converts.
  */
 export async function backfillBlocks(
   tx: ReadTx,
   from: CompiledBaseTable,
   to: CompiledBaseTable,
   map: TableMap,
+  only?: readonly string[],
 ): Promise<Record<string, JsonValue>> {
   const fields = filledFields(to, map);
   if (fields.length === 0) return {};
@@ -96,8 +98,10 @@ export async function backfillBlocks(
   const r = await tx.query<Record<string, unknown>>(
     `SELECT ${state ? "entity_id AS id, valid_from::text AS vf, valid_to::text AS vt" : "row_id AS id"}
        ${selects.length > 0 ? `, ${selects.join(", ")}` : ""}
-     FROM ${business}${state ? "" : " WHERE NOT revoked"}
+     FROM ${business}
+     WHERE ${state ? "TRUE" : "NOT revoked"}${only !== undefined ? ` AND ${state ? "entity_id" : "row_id"} = ANY($1)` : ""}
      ORDER BY ${state ? "entity_id, valid_from" : "row_id"}`,
+    only !== undefined ? [only as never] : [],
   );
   /** A field's value in a stored row, converted to the new shape (null: none, or a new field). */
   const newValue = (row: Record<string, unknown>, f: CompiledBaseField): FieldValue => {

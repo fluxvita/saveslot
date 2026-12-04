@@ -28,7 +28,7 @@ import { createOpsContext } from "./context.ts";
 import { cancelDeletion } from "./deletion-cancel.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
-import { migrationOfItem, migrationStanding, migrationStep } from "./migration-build.ts";
+import { migrationOfItem, migrationStanding, runMigration } from "./migration-build.ts";
 import { resolveSchemaChangeInTx } from "./schema-resolve.ts";
 
 const PREFIX = { row: "r_", entity: "e_", source: "s_", item: "pi_", partition: "p_" } as const;
@@ -203,7 +203,7 @@ async function afterConfirmation(
     return result;
   const id = await store.read((tx) => migrationOfItem(tx, result.id));
   if (id === undefined) return result;
-  const built = await migrationStep(store, { id, now: ctx.now });
+  const built = await runMigration(store, { id, now: ctx.now });
   if (built.outcome === "failed" && built.detail !== undefined)
     hooks.onMigrationFailed?.(id, built.detail);
   const step = await migrationStanding(store, id);

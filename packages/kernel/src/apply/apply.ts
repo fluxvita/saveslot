@@ -76,14 +76,12 @@ import {
   planPremiseChanged,
 } from "./premises.ts";
 import {
-  BATCH_CELLS,
   constSources,
   filledRows,
   planRebuildRow,
   RebuildError,
   type RebuildSpec,
   rebuildRows,
-  rebuildSegment,
   SWITCH_PLACEHOLDER,
   tableChecksum,
 } from "./rebuild.ts";
@@ -2110,40 +2108,41 @@ export async function createRebuilt(tx: Tx, c: Pick<OnlineRebuild, "ddl">): Prom
 }
 
 /**
- * One segment of the online build of table `c.to` for a switch not appended yet (the decision
- * record `rebuild-a-table-online-in-batches.md` §5): the next rows after `after` (none: from the
- * start), up to `cells` cells (`rebuildSegment`), converted by the same function a replay from empty
- * runs at the switch, with {@link SWITCH_PLACEHOLDER} in place of the switch's event and operation.
- * The constants' sources are left to the switch, which takes the tables over
- * (`ApplyOptions.built`). The last row converted; none when no row was left. Throws
- * {@link RebuildFailed} (`build`) on a value that does not convert.
+ * Rows or entities `ids` of an online build of table `c.to` for a switch not appended yet (08
+ * «分批构建»), converted by the same function a replay from empty runs at the switch, with
+ * {@link SWITCH_PLACEHOLDER} in place of the switch's event and operation. `c.backfill` holds the
+ * constants' positions of these rows. The constants' sources are left to the switch, which takes the
+ * tables over (`ApplyOptions.built`). Throws {@link RebuildFailed} (`build`) on a value that does not
+ * convert.
  */
-export async function buildRebuiltSegment(
+export async function convertRebuilt(
   tx: Tx,
   c: OnlineRebuild,
-  after: string | null,
-  cells: number = BATCH_CELLS,
-): Promise<string | undefined> {
+  ids: readonly string[],
+): Promise<void> {
   const at = SWITCH_PLACEHOLDER as Seq;
-  const spec = await rebuildSpecOf(tx, c, at, at);
-  const ids = await rebuildSegment(tx, spec, after, cells);
-  await buildRows(tx, spec, at, false, ids);
-  return ids.at(-1);
-}
-
-/** The whole online build of table `c.to`, segment after segment, in one transaction. */
-export async function buildRebuiltOnline(tx: Tx, c: OnlineRebuild): Promise<void> {
-  await createRebuilt(tx, c);
-  let after: string | null = null;
-  for (;;) {
-    const last = await buildRebuiltSegment(tx, c, after);
-    if (last === undefined) return;
-    after = last;
-  }
+  await buildRows(tx, await rebuildSpecOf(tx, c, at, at), at, false, ids);
 }
 
 /**
- * The switch taking over a table an online build made (`buildRebuiltOnline`): the placeholder
+ * What rows or entities `ids` have in the online build of table `to` deleted, from its business
+ * and version tables: before they are converted again, or as a tombstone reaches them (08 «追平»,
+ * «迁移进行中确认的删除»).
+ */
+export async function dropRebuilt(
+  tx: Tx,
+  to: CompiledBaseTable,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const { business, versions } = physical(to);
+  const key = to.time.type === "state" ? "entity_id" : "row_id";
+  await tx.query(`DELETE FROM ${business} WHERE ${key} = ANY($1)`, [ids as never]);
+  await tx.query(`DELETE FROM ${versions} WHERE row_id = ANY($1)`, [ids as never]);
+}
+
+/**
+ * The switch taking over a table an online build made (`convertRebuilt`): the placeholder
  * rewritten to the switch's event and operation, and the constants' sources registered where the
  * switch records them. What was built is otherwise what a replay from empty builds here.
  */
@@ -2180,7 +2179,7 @@ export interface ApplyOptions {
   readonly dropWaitMs?: number;
   /**
    * The physical tables an online build made for the `schema.switched` among these
-   * (`buildRebuiltOnline`): the switch takes them over in place of rebuilding them. Only a live
+   * (`convertRebuilt`): the switch takes them over in place of rebuilding them. Only a live
    * migration's switch gives it; a replay or an import builds every table at its switch.
    */
   readonly built?: ReadonlySet<string>;

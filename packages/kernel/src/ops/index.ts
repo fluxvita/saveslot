@@ -22,6 +22,7 @@ export {
   migrationStanding,
   migrationStep,
   resumeMigrations,
+  runMigration,
 } from "./migration-build.ts";
 export * from "./notices.ts";
 export * from "./open-tenant.ts";

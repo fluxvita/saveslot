@@ -15,6 +15,7 @@ import {
   reconcileLog,
   resolve,
   resumeMigrations,
+  runMigration,
   SWITCH_PLACEHOLDER,
   schemaDraft,
   write,
@@ -901,10 +902,12 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
     T,
   );
   it(
-    "a build the process does not come back from, three times: counted each time; the fourth opening records the failure and serves",
+    "a step the process does not come back from, three times: its mark counted each time; the fourth step records the failure and serves",
     async () => {
       const slot = await startMetres(`m_${"C".repeat(16)}`);
-      // A crash in the build: the count is written, and nothing after it lands.
+      const id = `m_${"C".repeat(16)}`;
+      // The build started; then each step's mark is begun and nothing after it lands.
+      expect((await migrationStep(s.store, { id, now: now() })).outcome).toBe("building");
       const crashing = () => {
         let writes = 0;
         return new Proxy(s.store, {
@@ -918,25 +921,31 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
           },
         });
       };
-      for (let i = 1; i <= 3; i++) {
-        await resumeMigrations(crashing(), { now: now() });
-        expect(await one("SELECT cursor FROM task_cursors")).toEqual([{ cursor: String(i) }]);
+      const failures = () => one("SELECT batch_failures AS n FROM migration_builds");
+      for (let i = 0; i < 3; i++) {
+        expect(
+          (await resumeMigrations(crashing(), { now: now() })).map((x: Any) => x.outcome),
+        ).toEqual(["deferred"]);
+        expect(await failures()).toEqual([{ n: i }]);
       }
-      // The fourth opening builds no more: the failure, the count cleared, the tenant serving.
+      // The fourth step counts the third mark and builds no more: the failure, the build's tables
+      // and state gone, the tenant serving.
       expect(
         (await resumeMigrations(s.store, { now: now() })).map((x: Any) => [x.outcome, x.reason]),
       ).toEqual([["failed", "build_failed"]]);
-      expect(await one("SELECT task FROM task_cursors")).toEqual([]);
+      expect(await one("SELECT migration_id FROM migration_builds")).toEqual([]);
       await leftAsItWas(slot);
       await replaysTheSame();
     },
     T,
   );
   it(
-    "a build that ends with the service stopping: retried, and its count kept",
+    "a step that ends with the service stopping: retried, and its mark counted",
     async () => {
-      await startMetres(`m_${"S".repeat(16)}`);
-      // The build's write transaction (each step's second, after the count) ends as the service stops.
+      const id = `m_${"S".repeat(16)}`;
+      await startMetres(id);
+      expect((await migrationStep(s.store, { id, now: now() })).outcome).toBe("building");
+      // The step's write transaction (after its mark's) ends as the service stops.
       const stopping = () => {
         let writes = 0;
         return new Proxy(s.store, {
@@ -953,7 +962,9 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
       expect(
         (await resumeMigrations(stopping(), { now: now() })).map((x: Any) => x.outcome),
       ).toEqual(["deferred"]);
-      expect(await one("SELECT cursor FROM task_cursors")).toEqual([{ cursor: "1" }]);
+      expect(await one("SELECT batch_failures AS n, batch_mark FROM migration_builds")).toEqual([
+        { n: 1, batch_mark: null },
+      ]);
       expect(await one("SELECT state FROM migrations")).toEqual([{ state: "started" }]);
     },
     T,
@@ -1022,7 +1033,7 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
 
 describe("two slots' migrations started together", () => {
   it(
-    "each step builds the migration it is given, in either order",
+    "each build goes on with the migration it is given, in either order",
     async () => {
       await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
       const a = await draftMetres();
@@ -1053,7 +1064,7 @@ describe("two slots' migrations started together", () => {
       await confirmOnly(a, idA);
       await confirmOnly((b as { slot_id: string }).slot_id, idB);
       // B first, then A: each one its own.
-      expect(await migrationStep(s.store, { id: idB, now: now() })).toMatchObject({
+      expect(await runMigration(s.store, { id: idB, now: now() })).toMatchObject({
         outcome: "switched",
         migration: idB,
         to: 2,
@@ -1062,7 +1073,7 @@ describe("two slots' migrations started together", () => {
         { id: idA, state: "started" },
         { id: idB, state: "switched" },
       ]);
-      expect(await migrationStep(s.store, { id: idA, now: now() })).toMatchObject({
+      expect(await runMigration(s.store, { id: idA, now: now() })).toMatchObject({
         outcome: "switched",
         migration: idA,
       });
@@ -1105,7 +1116,7 @@ describe("a confirmation whose build did not run", () => {
 
 describe("a write sent while a migration builds", () => {
   it(
-    "queues behind the build and lands after the switch, in the new version's table",
+    "waits for the batch it was sent during, lands on the earlier version before the switch, and is in the new version's table after it",
     async () => {
       await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
       const slot = await draftMetres();
@@ -1129,7 +1140,7 @@ describe("a write sent while a migration builds", () => {
         },
       });
       await reached;
-      // Sent while the build holds the tenant's writer: it waits.
+      // Sent while a batch holds the tenant's writer: it waits for that batch.
       let landed = false;
       const late = w({
         table: "runs",
@@ -1147,7 +1158,9 @@ describe("a write sent while a migration builds", () => {
       const [sw] = await one<{ seq: unknown }>(
         "SELECT seq FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
       );
-      expect(Number(r.seq)).toBeGreaterThan(Number((sw as { seq: unknown }).seq));
+      // It landed between two steps of the build, on the earlier version.
+      expect(Number(r.seq)).toBeLessThan(Number((sw as { seq: unknown }).seq));
+      expect(r.sv).toBe(1);
       expect(
         (await runs())
           .map((x: Any) => x.values.distance)

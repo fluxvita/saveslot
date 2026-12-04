@@ -93,7 +93,8 @@ export interface Unconverted {
  * The first value a `write.base` event wrote on one of `tables` that does not convert to version
  * `to`: through the switches since it was written to version `from`, then from `from` to `to`.
  * Candidates, awaiting and rejected values included, which are in no cell. In the order of the
- * tables, then of the log; undefined when every one converts.
+ * tables, then of the log; undefined when every one converts. With `events`, only those written by
+ * the events after `after` and up to `upTo`: what one batch of an online build checks.
  */
 export async function firstUnconverted(
   tx: ReadTx,
@@ -101,6 +102,7 @@ export async function firstUnconverted(
   from: { readonly sv: number; readonly compiled: CompiledSchema },
   to: { readonly compiled: CompiledSchema; readonly changes: SlotVersion["changes"] },
   tables: readonly string[],
+  events?: { readonly after: number; readonly upTo: number },
 ): Promise<Unconverted | undefined> {
   let versions: SlotVersion[] | undefined;
   for (const t of tables) {
@@ -123,8 +125,9 @@ export async function firstUnconverted(
        FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
        WHERE e.type = 'write.base' AND e.target_table = $1 AND c.path LIKE 'fields/%'
          AND split_part(c.path, '/', 2) = ANY($2) AND c.body IS NOT NULL
+         AND e.seq > $3 AND e.seq <= $4
        ORDER BY e.seq, c.path`,
-      [t, converted as never],
+      [t, converted as never, events?.after ?? 0, events?.upTo ?? Number.MAX_SAFE_INTEGER],
     );
     for (const x of r.rows) {
       const field = x.path.split("/")[1] as FieldId;

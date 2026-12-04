@@ -90,6 +90,7 @@ export async function tightenViolations(
   table: CompiledBaseTable,
   qualified: string,
   checks: readonly TightenedCheck[],
+  only?: readonly string[],
 ): Promise<Violations[]> {
   const out: Violations[] = [];
   const { business } = physical(table);
@@ -116,8 +117,9 @@ export async function tightenViolations(
       `SELECT id, count(*) OVER () AS n FROM (
          SELECT DISTINCT ${id} AS id FROM ${business}
          WHERE ${c} IS NOT NULL AND ${sql} ${state ? "" : "AND NOT revoked"}
+           ${only !== undefined ? `AND ${id} = ANY($${params.length + 2})` : ""}
        ) x ORDER BY id LIMIT $1`,
-      [BACKFILL_SAMPLES, ...params] as never,
+      [BACKFILL_SAMPLES, ...params, ...(only !== undefined ? [only] : [])] as never,
     );
     if (r.rows.length === 0) continue;
     out.push({
@@ -128,6 +130,43 @@ export async function tightenViolations(
           state ? { table: qualified, entity: x.id } : { table: qualified, row: x.id },
       ),
     });
+  }
+  return out;
+}
+
+/**
+ * How many of `checks` each of rows (entities on a state table) `only` of `table` breaks, by the
+ * same criterion as {@link tightenViolations}; a row breaking none is left out. What an online build
+ * counts per row as it converts it (08-schema-migration «迁移中的写入»: summed at the switch).
+ */
+export async function brokenRows(
+  tx: ReadTx,
+  table: CompiledBaseTable,
+  checks: readonly TightenedCheck[],
+  only: readonly string[],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (only.length === 0) return out;
+  const { business } = physical(table);
+  const state = table.time.type === "state";
+  const id = state ? "entity_id" : "row_id";
+  for (const k of checks) {
+    const was = table.fields.find((f) => f.id === k.field.id);
+    if (was === undefined) continue;
+    if (converts(was, k.field))
+      throw new SchemaDraftError(
+        "not_in_this_version",
+        "counting converted values is not implemented",
+        { reason: "not_implemented", param: k.path },
+      );
+    const c = column(was);
+    const { sql, params } = breaks(k.field, c);
+    const r = await tx.query<{ id: string }>(
+      `SELECT DISTINCT ${id} AS id FROM ${business}
+       WHERE ${c} IS NOT NULL AND ${sql} ${state ? "" : "AND NOT revoked"} AND ${id} = ANY($1)`,
+      [only, ...params] as never,
+    );
+    for (const x of r.rows) out.set(x.id, (out.get(x.id) ?? 0) + 1);
   }
   return out;
 }

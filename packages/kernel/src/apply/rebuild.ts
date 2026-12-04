@@ -127,38 +127,48 @@ export async function rebuildRows(tx: ReadTx, spec: RebuildSpec): Promise<string
 export const BATCH_CELLS = 2_000;
 
 /**
- * The next rows and entities a rebuild goes through after `after` (none: from the start), in the
- * order of `rebuildRows`, up to `cells` cells of the old version table (at least one row). Empty
- * when none is left.
+ * The next rows and entities of table `from` (the version switched from) an online build goes
+ * through after `after` (none: from the start), in ID order, up to `cells` cells of its version
+ * table (at least one row, a row never split). Every row and entity has a cell there (its existence
+ * cells), so these are all of them: the rows a constant fills are among them. Empty when none is
+ * left.
  */
 export async function rebuildSegment(
   tx: ReadTx,
-  spec: RebuildSpec,
+  from: CompiledBaseTable,
   after: string | null,
   cells: number,
 ): Promise<string[]> {
-  const { versions } = physical(spec.from);
+  const { versions } = physical(from);
   const r = await tx.query<{ row_id: string; n: string | number }>(
     `SELECT row_id, count(*) AS n FROM ${versions}
      WHERE $1::text IS NULL OR row_id COLLATE "C" > $1::text COLLATE "C"
      GROUP BY row_id ORDER BY row_id COLLATE "C" LIMIT $2`,
     [after, Math.max(1, cells)],
   );
-  const counted = new Map(r.rows.map((x) => [x.row_id, Number(x.n)]));
-  // Rows the constants fill with no cell yet count as one cell each.
-  for (const id of filledRows(spec))
-    if (after === null || id > after) counted.set(id, counted.get(id) ?? 1);
   const out: string[] = [];
   let n = 0;
-  const lastRead = r.rows.at(-1)?.row_id;
-  for (const id of [...counted.keys()].sort()) {
-    // Past the last row read, a row of the version table may come before this one: stop there.
-    if (r.rows.length === Math.max(1, cells) && lastRead !== undefined && id > lastRead) break;
-    if (out.length > 0 && n + (counted.get(id) ?? 0) > cells) break;
-    out.push(id);
-    n += counted.get(id) ?? 0;
+  for (const x of r.rows) {
+    if (out.length > 0 && n + Number(x.n) > cells) break;
+    out.push(x.row_id);
+    n += Number(x.n);
   }
   return out;
+}
+
+/** How many cells rows or entities `ids` have in table `from`'s version table. */
+export async function cellsOf(
+  tx: ReadTx,
+  from: CompiledBaseTable,
+  ids: readonly string[],
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  const { versions } = physical(from);
+  const r = await tx.query<{ n: string | number }>(
+    `SELECT count(*) AS n FROM ${versions} WHERE row_id = ANY($1)`,
+    [ids as never],
+  );
+  return Number(r.rows[0]?.n ?? 0);
 }
 
 /** The constant `backfill` items of a row, as the switch records them. */
