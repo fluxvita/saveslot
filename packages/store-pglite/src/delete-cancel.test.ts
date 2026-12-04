@@ -353,6 +353,34 @@ describe("a deletion cancelled", () => {
   );
 });
 
+describe("a row's version in the receipt, first and sent again", () => {
+  it(
+    "an entity with no value at any time after the cancellation: no ver, the first time and replayed",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      const ver = r1.ops[0].ver;
+      for (const words of ["no budget", "still no budget"]) {
+        await w(
+          [{ intent: "revoke", table: "budget", entity, ver, valid_from: "2026-10-01" }],
+          words,
+        );
+      }
+      const receipt = await deleteWords("budget is 5000 from october");
+      const out = await cancel(receipt.deletion.id);
+      const row = out.cancelled.rows.find((r: Any) => r.target.entity === entity);
+      expect(row).toEqual({ target: { table: "budget", entity } });
+      const again = await cancel(receipt.deletion.id);
+      expect(again.cancelled.rows).toEqual(out.cancelled.rows);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 describe("the items a deletion changed, as they were", () => {
   it(
     "a conflict the deletion superseded put back (restored_items); the write it put in effect reverted",
@@ -545,6 +573,113 @@ describe("the items a deletion changed, as they were", () => {
   );
 });
 
+describe("an item a cancellation put back, for the deletions and cancellations after it", () => {
+  /** #1 45; #2 35 (seen #1); #3 30 (seen #1): a candidate against #2, in conflict item C. */
+  async function conflict() {
+    const { row, first } = await lunch();
+    await w(
+      [{ intent: "correct", table: "lunches", row, ver: first.ops[0].ver, set: { amount: "30" } }],
+      "it was 30",
+    );
+    const item = (await openItems())[0] as string;
+    return { row, item };
+  }
+
+  it(
+    "a second cancellation on the row: the item the first put back is open, and nothing is put back twice",
+    async () => {
+      const { item } = await conflict();
+      // A: #2's words: #3 takes effect, C superseded. B, with A pending: #1's words.
+      const a = await deleteWords("no, lunch was 35");
+      const b = await deleteWords("lunch was 45");
+      expect(await openItems()).toEqual([]);
+      const first = await cancel(a.deletion.id);
+      expect(first.cancelled.restored).toEqual([item]);
+      expect(await openItems()).toEqual([item]);
+      // B cancelled: C is open already, not put back again (apply would refuse it).
+      const second = await cancel(b.deletion.id);
+      expect(second.cancelled.restored).toEqual([]);
+      expect(await openItems()).toEqual([item]);
+      expect(await amounts()).toEqual(["35"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "the competing write deleted again after the cancellation: the candidate takes effect, the item put back superseded",
+    async () => {
+      const { item } = await conflict();
+      const a = await deleteWords("no, lunch was 35");
+      await cancel(a.deletion.id);
+      expect(await openItems()).toEqual([item]);
+      // The same words again: as when first deleted.
+      const again = await deleteWords("no, lunch was 35");
+      expect(again.superseded).toEqual([{ item, type: "conflict", reason: "deleted" }]);
+      expect(await openItems()).toEqual([]);
+      expect(await amounts()).toEqual(["30"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  /** On the budget: #1 5000 from 10-01; #2 4000 from 11-01 (seen #1); #3 3000 from 11-01 (seen #1). */
+  async function budgetConflict() {
+    const r1 = await w(
+      [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+      "budget is 5000 from october",
+    );
+    const entity = r1.ops[0].target.entity as string;
+    const ver = r1.ops[0].ver;
+    const upd = (amount: string, words: string) =>
+      w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: "2026-11-01",
+            set: { amount },
+          },
+        ],
+        words,
+      );
+    await upd("4000", "4000 from november");
+    await upd("3000", "3000 from november");
+    const item = (await openItems())[0] as string;
+    return { entity, item };
+  }
+  const budgetNow = async () =>
+    (await query(s.store, ctx(), { table: "budget" })).rows.map(
+      (x: Any) => `${x.valid_from ?? x.valid?.from ?? ""}:${x.values.amount}`,
+    );
+
+  it(
+    "a state table: a second cancellation on the entity, and the competing write deleted again",
+    async () => {
+      const { item } = await budgetConflict();
+      expect(item).toBeDefined();
+      const before = await budgetNow();
+      const a = await deleteWords("4000 from november");
+      const b = await deleteWords("budget is 5000 from october");
+      await cancel(a.deletion.id);
+      expect(await openItems()).toEqual([item]);
+      const second = await cancel(b.deletion.id);
+      expect(second.cancelled.restored).toEqual([]);
+      expect(await openItems()).toEqual([item]);
+      expect(await budgetNow()).toEqual(before);
+      await replaysTheSame();
+      // The competing write deleted again: the item put back is superseded.
+      const again = await deleteWords("4000 from november");
+      expect(again.superseded.map((x: Any) => x.item)).toEqual([item]);
+      expect(await openItems()).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 describe("the order of the checks, and what the decision takes", () => {
   it(
     "not there, or in a slot not seen whole: not_found; another decision: invalid_argument with cancel",
@@ -594,6 +729,40 @@ describe("the order of the checks, and what the decision takes", () => {
       const receipt = await deleteWords("no, lunch was 35");
       const e = await thrown(() => pending(s.store, ctx(), { id: receipt.deletion.id }));
       expect(e?.code).toBe("not_found");
+    },
+    T,
+  );
+
+  it(
+    "an explicit idempotency key used for another request: refused, nothing appended (04-contract «幂等»)",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch of 12",
+      );
+      await w([{ intent: "insert", table: "lunches", set: { amount: "15" } }], "a lunch of 15");
+      expect(r1.ops[0].target.row).toBeDefined();
+      const a = await deleteWords("a lunch of 12");
+      const b = await deleteWords("a lunch of 15");
+      await cancel(a.deletion.id, { idempotency_key: "undo-1" });
+      // The same key, another deletion's cancellation.
+      const at = await tail();
+      const e1 = await thrown(() => cancel(b.deletion.id, { idempotency_key: "undo-1" }));
+      expect([e1?.code, e1?.detail?.reason]).toEqual(["invalid_argument", "idempotency_key_reuse"]);
+      // The same key, a write.
+      const e2 = await thrown(() =>
+        write(s.store, ctx(), {
+          sv: 1,
+          idempotency_key: "undo-1",
+          evidence: [{ kind: "user_message", text: "a lunch of 20" }],
+          ops: [{ intent: "insert", table: "lunches", set: { amount: "20" } }],
+        }),
+      );
+      expect([e2?.code, e2?.detail?.reason]).toEqual(["invalid_argument", "idempotency_key_reuse"]);
+      expect(await tail()).toBe(at);
+      expect(await registryState(b.deletion.id)).toBe("pending");
+      // The same key, the same cancellation: replayed.
+      expect((await cancel(a.deletion.id, { idempotency_key: "undo-1" })).replayed).toBe(true);
     },
     T,
   );

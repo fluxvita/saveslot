@@ -497,6 +497,7 @@ export async function planDeletionOf(
       inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0
         ? stateFromRecord(shape, records)
         : undefined,
+      prior.events,
     );
     let result: ReturnType<typeof deletionResult>;
     let restatedAlone: readonly Restatement[];

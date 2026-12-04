@@ -245,7 +245,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       new Set(),
       withIt.keptEffective,
     ).state;
-    const logItems = itemsFromLog(events, before, stateFromRecord(shape, records));
+    const logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
     let result: ReturnType<typeof cancellationResult>;
     try {
       result = cancellationResult(
@@ -440,6 +440,93 @@ const restoredOf = (rows: readonly CancelRow[]) =>
   ].sort();
 
 /**
+ * Of `rows`, those that exist as of operation `seq`, by the version table's cells open then (its
+ * `rec_from` at or before, its `rec_to` after or none): an entity where some field cell is not a
+ * no-value one (05-time «无值区间»: it has a value at some time); an event or timeless row likewise,
+ * and not revoked (no open `existence` cell marked revoked). As of one operation, whatever comes
+ * after it: the first receipt and a replayed one read the same.
+ */
+async function existingAt(
+  tx: ReadTx,
+  slot: string,
+  rows: readonly { readonly table: string; readonly id: string; readonly isState: boolean }[],
+  seq: Seq,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const tables = (await readSlots(tx)).find((x) => x.slot === slot)?.compiled.tables ?? [];
+  const byTable = new Map<string, { ids: string[]; isState: boolean }>();
+  for (const r of rows) {
+    const x = byTable.get(r.table) ?? { ids: [], isState: r.isState };
+    x.ids.push(r.id);
+    byTable.set(r.table, x);
+  }
+  const open = "v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)";
+  for (const [tableId, x] of byTable) {
+    const t = tables.find((y) => y.id === tableId);
+    if (t === undefined || t.kind !== "base") continue;
+    const ver = `"${t.physical.table}__ver"`;
+    const r = await tx.query<{ row_id: string }>(
+      `SELECT DISTINCT v.row_id FROM ${ver} v
+       WHERE v.row_id = ANY($1) AND ${open} AND v.field_id <> 'existence' AND v.no_value IS NOT TRUE
+       ${
+         x.isState
+           ? ""
+           : `AND NOT EXISTS (SELECT 1 FROM ${ver} v2 WHERE v2.row_id = v.row_id
+               AND v2.field_id = 'existence' AND v2.revoked IS TRUE
+               AND v2.rec_from <= $2 AND (v2.rec_to IS NULL OR v2.rec_to > $2))`
+       }`,
+      [x.ids, seq] as never,
+    );
+    for (const y of r.rows) out.add(y.row_id);
+  }
+  return out;
+}
+
+/**
+ * The rows a cancellation's event lists (`results/<k>/target`), each with its version after when
+ * it exists after (04-contract-types `cancelled.rows`; `existingAt`). The same function for the
+ * first receipt and a replayed one.
+ */
+async function rowsOf(
+  tx: ReadTx,
+  slot: string,
+  seq: Seq,
+  head: Readonly<Record<string, unknown>>,
+  rc: number,
+): Promise<CancelledOut["rows"][number][]> {
+  const names = new Map(
+    ((await readSlots(tx)).find((x) => x.slot === slot)?.compiled.tables ?? []).map((t) => [
+      t.id as string,
+      t.name,
+    ]),
+  );
+  const listed = Object.entries(head)
+    .filter(([p]) => /^results\/\d+\/target$/.test(p))
+    .map(([p, b]) => {
+      const v = b as Record<string, unknown>;
+      const k = Number(p.split("/")[1]);
+      const isState = typeof v["entity"] === "string";
+      return { k, table: v["table"] as string, id: (v["entity"] ?? v["row"]) as string, isState };
+    })
+    .sort((a, b) => a.k - b.k);
+  const existing = await existingAt(tx, slot, listed, seq);
+  const vers = await versionsAt(
+    tx,
+    slot,
+    listed.filter((x) => existing.has(x.id)).map((x) => ({ table: x.table, id: x.id })),
+    seq,
+  );
+  return listed.map((x) => {
+    const v = vers.get(x.id);
+    const name = names.get(x.table) ?? x.table;
+    return {
+      target: x.isState ? { table: name, entity: x.id } : { table: name, row: x.id },
+      ...(existing.has(x.id) && v !== undefined ? { ver: verOf(v as Seq, rc) } : {}),
+    };
+  });
+}
+
+/**
  * A cancellation's receipt rebuilt from its operation's events (a replay), read as readable now:
  * the rows and their versions, the items put back (`restored_items`, and the items an
  * `item.refreshed` of it gave candidates back). The writes it turned back need the replay's states,
@@ -480,31 +567,7 @@ async function replayedReceipt(
     ) as Record<string, unknown>,
   }));
   const head = events.find((e) => e.seq === seq)?.blocks ?? {};
-  const names = new Map(
-    ((await readSlots(tx)).find((x) => x.slot === d.slot)?.compiled.tables ?? []).map((t) => [
-      t.id as string,
-      t.name,
-    ]),
-  );
-  const listed = Object.entries(head)
-    .filter(([p]) => /^results\/\d+\/target$/.test(p))
-    .map(([p, b]) => {
-      const v = b as Record<string, unknown>;
-      return {
-        k: Number(p.split("/")[1]),
-        table: v["table"] as string,
-        id: (v["entity"] ?? v["row"]) as string,
-        isState: typeof v["entity"] === "string",
-        outcome: v["outcome"] as string,
-      };
-    })
-    .sort((a, b) => a.k - b.k);
-  const vers = await versionsAt(
-    tx,
-    d.slot,
-    listed.filter((x) => x.outcome !== "deleted").map((x) => ({ table: x.table, id: x.id })),
-    seq,
-  );
+  const rows = await rowsOf(tx, d.slot, seq, head, rc);
   const restored = [
     ...new Set([
       ...((head["restored_items"] as string[] | undefined) ?? []),
@@ -524,14 +587,7 @@ async function replayedReceipt(
       item_ver: itemVerOf(d.id, seq, rc),
       status: "resolved",
       cancelled: {
-        rows: listed.map((x) => {
-          const v = vers.get(x.id);
-          const name = names.get(x.table) ?? x.table;
-          return {
-            target: x.isState ? { table: name, entity: x.id } : { table: name, row: x.id },
-            ...(v !== undefined ? { ver: verOf(v as Seq, rc) } : {}),
-          };
-        }),
+        rows,
         reverted: [],
         restored,
         kept_superseded: [],
@@ -598,17 +654,14 @@ export async function cancelDeletion(
         now: ctx.now,
         head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
       });
-      const listed = plan.rows.filter((r) => r.result.result.listed);
       const targetOf = (r: CancelRow): Target =>
         r.isState ? { table: r.table.name, entity: r.id } : { table: r.table.name, row: r.id };
-      const vers = await versionsAt(
-        tx,
-        plan.slot,
-        listed
-          .filter((r) => r.result.result.existsAfter)
-          .map((r) => ({ table: r.table.id, id: r.id })),
-        seq,
+      // The rows as its event lists them, read back as a replayed receipt reads them.
+      const [own] = await readEvents(tx, seq, seq);
+      const head = Object.fromEntries(
+        [...(own?.blocks ?? [])].flatMap(([p, b]) => (b.state === "present" ? [[p, b.value]] : [])),
       );
+      const rows = await rowsOf(tx, plan.slot, seq, head, rc);
       const slotName = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot;
       return {
         receipt: {
@@ -618,13 +671,7 @@ export async function cancelDeletion(
           item_ver: itemVerOf(d.id, seq, rc),
           status: "resolved",
           cancelled: {
-            rows: listed.map((r) => {
-              const v = vers.get(r.id);
-              return {
-                target: targetOf(r),
-                ...(v !== undefined ? { ver: verOf(v as Seq, rc) } : {}),
-              };
-            }),
+            rows,
             reverted: revertedOf(plan.rows, targetOf),
             restored: restoredOf(plan.rows),
             kept_superseded: [],

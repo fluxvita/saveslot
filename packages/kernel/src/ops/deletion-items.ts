@@ -68,6 +68,12 @@ export function itemsFromLog(
    * opened when written (one such a deletion superseded since included) has its proposal there.
    */
   written?: RowState,
+  /**
+   * The slot's deletion events (./deletion-row.ts `PriorLog.events`): a `deletion.cancelled` puts
+   * the items of its `restored_items` back undecided (09 §5.9), which no `item.*` event of the row
+   * says; its operation is their version, as apply records it.
+   */
+  deletionEvents: readonly StoredEvent[] = [],
 ): { readonly given: ItemsGiven; readonly items: ReadonlyMap<string, LogItem> } {
   type Mutable = {
     id: string;
@@ -82,7 +88,18 @@ export function itemsFromLog(
     versionOp: number;
   };
   const items = new Map<string, Mutable>();
-  for (const e of [...events].sort((a, b) => a.header.seq - b.header.seq)) {
+  const cancellations = deletionEvents.filter((e) => e.header.type === "deletion.cancelled");
+  for (const e of [...events, ...cancellations].sort((a, b) => a.header.seq - b.header.seq)) {
+    if (e.header.type === "deletion.cancelled") {
+      const op = e.header.op ?? e.header.seq;
+      for (const id of (e.blocks["restored_items"] as string[] | undefined) ?? []) {
+        const x = items.get(id);
+        if (x === undefined) continue;
+        x.standing = { kind: "open" };
+        x.versionOp = Math.max(x.versionOp, op);
+      }
+      continue;
+    }
     const t = e.blocks["target"] as
       | { item?: string; type?: string; unit?: string[]; origin_event?: number; reason?: string }
       | undefined;
