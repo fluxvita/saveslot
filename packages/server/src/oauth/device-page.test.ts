@@ -41,13 +41,14 @@ const signIn = (i: number) => ({
   expiresAt: new Date(Date.parse(clock) + (ending.has(i) ? 59 : 3600) * 1000).toISOString(),
 });
 let loginsBegun: string[] = [];
+let switchLoginsBegun: string[] = [];
 const identity: IdentityProvider = {
   currentUser: async (req: IdentityRequest) => {
     const m = /^s-(\d)$/.exec(req.cookies.get("sid") ?? "");
     return m === null ? undefined : signIn(Number(m[1]));
   },
-  beginLogin: async (_req, returnTo) => {
-    loginsBegun.push(returnTo);
+  beginLogin: async (_req, returnTo, options) => {
+    (options?.switchAccount === true ? switchLoginsBegun : loginsBegun).push(returnTo);
     return {
       kind: "redirect",
       location: `/account/login?return_to=${encodeURIComponent(returnTo)}`,
@@ -110,6 +111,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   loginsBegun = [];
+  switchLoginsBegun = [];
   ending = new Set();
   // A poll's session is issued from the login that approved the code.
   bed.logins.clear();
@@ -314,21 +316,46 @@ describe("the page", () => {
   );
 
   it(
-    "who answers: in the form, right above its buttons",
+    "who answers is in the account bar with switch account",
     async () => {
-      for (const [lang, who] of [
-        ["en", "Signed in as Alex &lt;Example&gt;."],
-        ["zh-CN", "当前登录：Alex &lt;Example&gt;。"],
+      for (const [lang, who, sw] of [
+        ["en", "Signed in as Alex &lt;Example&gt;.", "Switch account"],
+        ["zh-CN", "当前登录：Alex &lt;Example&gt;。", "切换账户"],
       ] as const) {
-        const r = await fetch(`${base}${VERIFY}`, {
+        const r = await fetch(`${base}${VERIFY}?user_code=BCDF-GHJK`, {
           headers: { cookie: "sid=s-0", "accept-language": lang },
         });
-        const form = /<form [^>]*>([\s\S]*?)<\/form>/.exec(await r.text())?.[1] ?? "";
-        expect(form, lang).toMatch(/<p class="fine">[^<]*<\/p>\n<div class="actions">/);
-        expect(/<p class="fine">([^<]*)<\/p>\n<div class="actions">/.exec(form)?.[1], lang).toBe(
-          who,
-        );
+        const html = await r.text();
+        const account = /<form [^>]*class="account"[^>]*>([\s\S]*?)<\/form>/.exec(html)?.[1] ?? "";
+        expect(account, lang).toContain(who);
+        expect(account, lang).toContain('name="decision" value="switch"');
+        expect(account, lang).toContain(sw);
       }
+    },
+    T,
+  );
+
+  it(
+    "switch account starts a fresh sign-in preserving user_code in returnTo and consumes the form token",
+    async () => {
+      const page = await getPage(0, "?user_code=BCDF-GHJK");
+      const token = await formToken(page);
+      const r = await fetch(`${base}${VERIFY}?user_code=BCDF-GHJK`, {
+        method: "POST",
+        headers: { ...FORM, cookie: "sid=s-0" },
+        body: new URLSearchParams({ form_token: token, decision: "switch" }).toString(),
+        redirect: "manual",
+      });
+      expect(r.status).toBe(302);
+      expect(switchLoginsBegun).toEqual([`${VERIFY}?user_code=BCDF-GHJK`]);
+      expect(loginsBegun).toEqual([]);
+      // Token consumed: cannot be replayed to approve a code.
+      const replay = await post(0, {
+        form_token: token,
+        user_code: "BCDF-GHJK",
+        decision: "approve",
+      });
+      expect(replay.status).toBe(400);
     },
     T,
   );

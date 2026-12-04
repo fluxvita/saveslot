@@ -123,14 +123,28 @@ export interface CurrentUser {
   readonly sid?: string;
 }
 
+/** Options for `IdentityProvider.beginLogin`. */
+export interface BeginLoginOptions {
+  /**
+   * The user asked to sign in with another account (from the authorization or device page): clear
+   * any browser login cookie of the current sign-in on this service and ask the login page (or
+   * external platform, via `prompt=login`) to sign in anew, returning to `returnTo` afterwards.
+   */
+  readonly switchAccount?: boolean;
+}
+
 export interface IdentityProvider {
   /** The person this browser's request is from, by the provider's own login state. */
   currentUser(req: IdentityRequest): Promise<CurrentUser | undefined>;
   /**
-   * Sends a browser with no person to sign in, coming back to `returnTo` (a path of this service,
-   * checked by `safeReturnTo`).
+   * Sends a browser with no person (or one switching accounts) to sign in, coming back to
+   * `returnTo` (a path of this service, checked by `safeReturnTo`).
    */
-  beginLogin(req: IdentityRequest, returnTo: string): Promise<IdentityResponse>;
+  beginLogin(
+    req: IdentityRequest,
+    returnTo: string,
+    options?: BeginLoginOptions,
+  ): Promise<IdentityResponse>;
   /**
    * The paths the provider answers. The server reads a request's form body only for these (a body
    * can be read once: another route's, such as the token endpoint's, is left alone) and calls

@@ -19,6 +19,7 @@ export interface OAuthTexts {
   readonly title: string;
   readonly signedInAs: (name: string) => string;
   readonly switchAccount: string;
+  readonly switchingAccount: string;
   /** `client` and `host` are escaped by the caller. */
   readonly asksAccess: (client: string, host: string) => string;
   readonly redirectsTo: (host: string) => string;
@@ -89,7 +90,8 @@ const EN: OAuthTexts = {
   gap: " ",
   title: "Authorize access to saveslot",
   signedInAs: (name) => `Signed in as ${name}.`,
-  switchAccount: "Not you? Sign in with another account.",
+  switchAccount: "Switch account",
+  switchingAccount: "Switching account…",
   asksAccess: (client, host) => `${client} (${host}) wants access to your saveslot.`,
   redirectsTo: (host) => `You will return to ${host}.`,
   knownAsks: (app) => `${app} wants access to your saveslot.`,
@@ -163,7 +165,8 @@ const ZH: OAuthTexts = {
   gap: "",
   title: "授权访问 saveslot",
   signedInAs: (name) => `当前登录：${name}。`,
-  switchAccount: "不是你？换一个账户登录。",
+  switchAccount: "切换账户",
+  switchingAccount: "正在切换账户…",
   asksAccess: (client, host) => `${client}（${host}）请求访问你的 saveslot。`,
   redirectsTo: (host) => `完成后回到 ${host}。`,
   knownAsks: (app) => `${app} 请求访问你的 saveslot。`,
