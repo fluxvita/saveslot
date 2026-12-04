@@ -1,0 +1,364 @@
+// Connections and accounts: who a credential reports for, what stops it, and that one account
+// never reaches another's sources, connections or subscriptions.
+
+import type { PGlite } from "@electric-sql/pglite";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { ConnectorCore } from "./index.ts";
+import {
+  type Clock,
+  call,
+  clock,
+  connected,
+  layoutDocument,
+  newCore,
+  nightOp,
+  write,
+} from "./testing/core.fixture.ts";
+
+let core: ConnectorCore;
+let pg: PGlite;
+let time: Clock;
+
+beforeEach(async () => {
+  time = clock();
+  ({ core, pg } = await newCore({ now: () => time.now }));
+});
+
+/** What a 401 looks like, whatever made it. */
+const UNAUTHENTICATED = {
+  status: 401,
+  body: {
+    error: {
+      code: "unauthenticated",
+      message: "the credential is missing, expired or revoked",
+    },
+  },
+};
+
+describe("a credential", () => {
+  it("is refused when there is no Authorization header", async () => {
+    expect(await call(core, "GET", "/v1/slots/health")).toEqual(UNAUTHENTICATED);
+  });
+
+  it("is refused when the header is not a bearer token", async () => {
+    const { token } = await connected(core);
+    for (const authorization of [
+      token,
+      `Basic ${token}`,
+      `Bearer`,
+      `Bearer `,
+      `Bearer ${token} extra`,
+      `Bearer${token}`,
+    ]) {
+      expect(
+        await call(core, "GET", "/v1/slots/health", { headers: { authorization } }),
+        authorization,
+      ).toEqual(UNAUTHENTICATED);
+    }
+  });
+
+  it("is taken whatever the case of the scheme", async () => {
+    const { token } = await connected(core);
+    const r = await call(core, "GET", "/v1/slots/health", {
+      headers: { authorization: `bearer ${token}` },
+    });
+    expect(r.status).toBe(200);
+  });
+
+  it("is refused when nobody was given it", async () => {
+    await connected(core);
+    expect(await call(core, "GET", "/v1/slots/health", { token: "cc_not_issued" })).toEqual(
+      UNAUTHENTICATED,
+    );
+  });
+
+  it("is refused once its connection was disconnected, and what it reported is kept", async () => {
+    const { token, connection } = await connected(core);
+    await write(core, token, [nightOp("n1")]);
+    await core.disconnect("acc_ada", connection);
+    expect(await call(core, "GET", "/v1/slots/health", { token })).toEqual(UNAUTHENTICATED);
+    expect(
+      await call(core, "POST", "/v1/writes", { token, body: { ops: [nightOp("n2")] } }),
+    ).toEqual(UNAUTHENTICATED);
+    const [c] = await core.connections("acc_ada");
+    expect(c).toMatchObject({ id: connection, status: "disconnected" });
+    expect((await core.sources("acc_ada"))[0]?.records).toBe(1);
+  });
+
+  it("is replaced by connecting the same installation again: the old one is refused, the new one works", async () => {
+    const first = await connected(core);
+    const again = await core.connect({
+      account: "acc_ada",
+      source: "health-connect",
+      installation: "inst_pixel",
+      label: "Pixel 9a (renamed)",
+    });
+    expect(again.token).not.toBe(first.token);
+    expect(again.connection.id).toBe(first.connection);
+    expect(again.connection.label).toBe("Pixel 9a (renamed)");
+    expect(await call(core, "GET", "/v1/slots/health", { token: first.token })).toEqual(
+      UNAUTHENTICATED,
+    );
+    expect((await call(core, "GET", "/v1/slots/health", { token: again.token })).status).toBe(200);
+    expect(await core.connections("acc_ada")).toHaveLength(1);
+  });
+
+  it("works again after a disconnected installation is connected again", async () => {
+    const { connection } = await connected(core);
+    await core.disconnect("acc_ada", connection);
+    const again = await core.connect({
+      account: "acc_ada",
+      source: "health-connect",
+      installation: "inst_pixel",
+      label: "Pixel 9a",
+    });
+    expect(again.connection).toMatchObject({ id: connection, status: "connected" });
+    expect((await call(core, "GET", "/v1/slots/health", { token: again.token })).status).toBe(200);
+  });
+
+  it("is answered 401 the same way on every operation, before anything else is looked at", async () => {
+    const { token, connection } = await connected(core);
+    await core.disconnect("acc_ada", connection);
+    const calls: [string, string, unknown][] = [
+      ["GET", "/v1/slots/health", undefined],
+      ["GET", "/v1/slots/no_such_slot", undefined],
+      ["GET", "/v1/slots/health/tables", undefined],
+      ["GET", "/v1/slots/health/tables?tables=sleep", undefined],
+      ["POST", "/v1/drafts", layoutDocument("other")],
+      ["POST", "/v1/drafts", { not: "a draft" }],
+      ["POST", "/v1/writes", { ops: [nightOp("n1")] }],
+      ["POST", "/v1/writes", { ops: [] }],
+    ];
+    for (const t of [undefined, "cc_not_issued", token]) {
+      for (const [method, path, body] of calls) {
+        const r = await call(core, method, path, {
+          ...(t === undefined ? {} : { token: t }),
+          ...(body === undefined ? {} : { body }),
+        });
+        expect(
+          r,
+          `${method} ${path} with ${t === token ? "a disconnected" : String(t)} token`,
+        ).toEqual(UNAUTHENTICATED);
+      }
+    }
+  });
+
+  it("is kept only as a digest", async () => {
+    const { token } = await connected(core);
+    const { rows } = await pg.query<Record<string, unknown>>(
+      "select * from connector_core.connections",
+    );
+    expect(JSON.stringify(rows)).not.toContain(token);
+    expect(JSON.stringify(rows)).not.toContain(token.slice(3));
+  });
+});
+
+describe("connecting", () => {
+  it("makes one connection per installation, both reporting into one source account", async () => {
+    const pixel = await connected(core, "acc_ada", "inst_pixel");
+    const tablet = await connected(core, "acc_ada", "inst_tablet");
+    expect(tablet.connection).not.toBe(pixel.connection);
+    expect(tablet.sourceAccount).toBe(pixel.sourceAccount);
+    const list = await core.connections("acc_ada");
+    expect(list.map((c) => c.installation).sort()).toEqual(["inst_pixel", "inst_tablet"]);
+    const sources = await core.sources("acc_ada");
+    expect(sources).toHaveLength(1);
+    // The tablet sees the layout the phone made, and a record from either is the same record.
+    expect((await call(core, "GET", "/v1/slots/health", { token: tablet.token })).status).toBe(200);
+    await write(core, pixel.token, [nightOp("n1")]);
+    const again = await write(core, tablet.token, [nightOp("n1")]);
+    expect(again["external_key_summary"]).toMatchObject({ created: 0, unchanged: 1 });
+    expect((await core.sources("acc_ada"))[0]?.records).toBe(1);
+  });
+
+  it("makes a source account per kind of source", async () => {
+    await connected(core, "acc_ada", "inst_pixel", "health-connect");
+    await connected(core, "acc_ada", "inst_mail", "mailbox");
+    const sources = await core.sources("acc_ada");
+    expect(sources.map((s) => s.source).sort()).toEqual(["health-connect", "mailbox"]);
+    expect(new Set(sources.map((s) => s.id)).size).toBe(2);
+  });
+
+  it("gives a view of the connection, with when it last reported", async () => {
+    const { connection, token } = await core.connect({
+      account: "acc_ada",
+      source: "health-connect",
+      installation: "inst_pixel",
+      label: "Pixel 9a",
+    });
+    expect(connection).toMatchObject({
+      source: "health-connect",
+      installation: "inst_pixel",
+      label: "Pixel 9a",
+      status: "connected",
+      createdAt: "2026-12-01T08:00:00.000Z",
+      lastReportAt: null,
+    });
+    expect(token).toMatch(/^cc_[A-Za-z0-9_-]{43}$/);
+  });
+});
+
+describe("when a connection last reported", () => {
+  it("moves on each write, and not on reads or drafts", async () => {
+    const { token } = await connected(core);
+    await call(core, "GET", "/v1/slots/health", { token });
+    expect((await core.connections("acc_ada"))[0]?.lastReportAt).toBeNull();
+    time.advance(60_000);
+    await write(core, token, [nightOp("n1")]);
+    expect((await core.connections("acc_ada"))[0]?.lastReportAt).toBe("2026-12-01T08:01:00.000Z");
+    time.advance(60_000);
+    // A write that changes nothing is still a report.
+    await write(core, token, [nightOp("n1")]);
+    expect((await core.connections("acc_ada"))[0]?.lastReportAt).toBe("2026-12-01T08:02:00.000Z");
+    time.advance(60_000);
+    await call(core, "GET", "/v1/slots/health/tables", { token });
+    expect((await core.connections("acc_ada"))[0]?.lastReportAt).toBe("2026-12-01T08:02:00.000Z");
+  });
+
+  it("does not move on a write that was refused", async () => {
+    const { token } = await connected(core);
+    await call(core, "POST", "/v1/writes", {
+      token,
+      body: { ops: [nightOp("n1", { not_a_field: 1 })] },
+    });
+    expect((await core.connections("acc_ada"))[0]?.lastReportAt).toBeNull();
+  });
+});
+
+describe("two accounts", () => {
+  it("never see each other's sources, connections or subscriptions", async () => {
+    const ada = await connected(core, "acc_ada");
+    const bo = await connected(core, "acc_bo");
+    expect(bo.sourceAccount).not.toBe(ada.sourceAccount);
+    await write(core, ada.token, [nightOp("n1"), nightOp("n2")]);
+    await write(core, bo.token, [nightOp("n1")]);
+    expect((await core.sources("acc_ada")).map((s) => [s.id, s.records])).toEqual([
+      [ada.sourceAccount, 2],
+    ]);
+    expect((await core.sources("acc_bo")).map((s) => [s.id, s.records])).toEqual([
+      [bo.sourceAccount, 1],
+    ]);
+    expect((await core.connections("acc_ada")).map((c) => c.id)).toEqual([ada.connection]);
+    expect((await core.connections("acc_bo")).map((c) => c.id)).toEqual([bo.connection]);
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+    expect(await core.sources("acc_cy")).toEqual([]);
+    expect(await core.connections("acc_cy")).toEqual([]);
+  });
+
+  it("keep records of the same source key apart", async () => {
+    const ada = await connected(core, "acc_ada");
+    const bo = await connected(core, "acc_bo");
+    await write(core, ada.token, [nightOp("n1", { minutes: 100 })]);
+    const r = await write(core, bo.token, [nightOp("n1", { minutes: 100 })]);
+    // A record of the same key in another account is a new one, not unchanged.
+    expect(r["external_key_summary"]).toMatchObject({ created: 1, unchanged: 0 });
+  });
+
+  it("cannot disconnect each other's connections", async () => {
+    const ada = await connected(core, "acc_ada");
+    await expect(core.disconnect("acc_bo", ada.connection)).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+      extra: { reason: "connection" },
+    });
+    expect((await call(core, "GET", "/v1/slots/health", { token: ada.token })).status).toBe(200);
+    await expect(core.disconnect("acc_ada", "cn_no_such")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("cannot subscribe to each other's source accounts", async () => {
+    const ada = await connected(core, "acc_ada");
+    await expect(
+      core.subscribe({
+        account: "acc_bo",
+        sourceAccount: ada.sourceAccount,
+        sourceSlot: "health",
+        sourceTable: "sleep",
+        fields: ["minutes"],
+        targetSlot: "sleep",
+        connection: { token: "sls_not_used", id: "cn_not_used" },
+      }),
+    ).rejects.toMatchObject({ status: 404, extra: { reason: "source_table" } });
+  });
+
+  it("cannot unsubscribe each other's subscriptions", async () => {
+    await expect(core.unsubscribe("acc_bo", "sb_no_such")).rejects.toMatchObject({
+      status: 404,
+      extra: { reason: "subscription" },
+    });
+  });
+});
+
+describe("forgetting an account", () => {
+  it("removes everything kept for it, and nothing of another's", async () => {
+    const ada = await connected(core, "acc_ada");
+    await connected(core, "acc_ada", "inst_mail", "mailbox");
+    const bo = await connected(core, "acc_bo");
+    await write(core, ada.token, [nightOp("n1")], "run-1");
+    await write(core, bo.token, [nightOp("n1")], "run-1");
+    await pg.query(
+      `insert into connector_core.subscriptions (id, account, source_account_id, source_slot, source_table, fields,
+         target_slot, target_table, kernel_token, created_at)
+       values ('sb_ada', 'acc_ada', $1, 'health', 'sleep', '["minutes"]', 'sleep', 'sleep', 'sealed', now()),
+              ('sb_bo', 'acc_bo', $2, 'health', 'sleep', '["minutes"]', 'sleep', 'sleep', 'sealed', now())`,
+      [ada.sourceAccount, bo.sourceAccount],
+    );
+    await pg.query(
+      `insert into connector_core.row_map values ('sb_ada', '["n1"]', 'r_1', 'v1'), ('sb_bo', '["n1"]', 'r_2', 'v1')`,
+    );
+    const counts = async () => {
+      const out: Record<string, number> = {};
+      for (const t of [
+        "source_accounts",
+        "connections",
+        "layouts",
+        "layout_tables",
+        "records",
+        "idempotency",
+        "subscriptions",
+        "row_map",
+      ]) {
+        const { rows } = await pg.query<{ n: number }>(
+          `select count(*)::int as n from connector_core.${t}`,
+        );
+        out[t] = rows[0]?.n ?? -1;
+      }
+      return out;
+    };
+    expect(await counts()).toEqual({
+      source_accounts: 3,
+      connections: 3,
+      layouts: 3,
+      layout_tables: 3,
+      records: 2,
+      idempotency: 2,
+      subscriptions: 2,
+      row_map: 2,
+    });
+
+    await core.forgetAccount("acc_ada");
+    expect(await counts()).toEqual({
+      source_accounts: 1,
+      connections: 1,
+      layouts: 1,
+      layout_tables: 1,
+      records: 1,
+      idempotency: 1,
+      subscriptions: 1,
+      row_map: 1,
+    });
+    expect(await core.sources("acc_ada")).toEqual([]);
+    expect(await core.connections("acc_ada")).toEqual([]);
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+    expect(await call(core, "GET", "/v1/slots/health", { token: ada.token })).toEqual(
+      UNAUTHENTICATED,
+    );
+    // The other account goes on as before.
+    expect((await core.sources("acc_bo"))[0]?.records).toBe(1);
+    expect((await core.subscriptions("acc_bo")).map((s) => s.id)).toEqual(["sb_bo"]);
+    expect((await call(core, "GET", "/v1/slots/health", { token: bo.token })).status).toBe(200);
+  });
+
+  it("is fine for an account with nothing kept", async () => {
+    await expect(core.forgetAccount("acc_nobody")).resolves.toEqual({ connections: [] });
+  });
+});

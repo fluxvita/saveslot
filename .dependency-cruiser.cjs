@@ -22,6 +22,8 @@ const PACKAGE_DEPS = {
   "test-backend": ["kernel", "store-pglite", "store-postgres"],
   // The TypeScript connector SDK is a caller of the service over HTTP, like a script: it imports no package.
   "connector-ts": [],
+  // Keeps what connectors report and syncs it into subscribed slots: a caller of the service over HTTP too.
+  "connector-core": [],
 };
 
 /**
@@ -30,6 +32,8 @@ const PACKAGE_DEPS = {
  */
 const TEST_DEPS = {
   "connector-ts": ["daemon", "service", "store-pglite"],
+  // connector-core's tests run the connector SDK against it, and its syncs against the real local service.
+  "connector-core": ["connector-ts", "daemon", "service", "store-pglite"],
 };
 
 /** Test-only packages: any test file may import them, no other file may. */
