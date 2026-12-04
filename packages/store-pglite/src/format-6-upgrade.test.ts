@@ -1,7 +1,7 @@
 // The step from storage format 5 to 6 on a store with data (docs/zh-CN/process/decisions/
 // table-indexes-format-6.md §5 "怎么验"; 02-architecture §8 «内核按 schema 建的索引»): a text value
 // near the limit in a group of duplicate keys, a step that fails half way, and a switch that changes
-// `duplicate_keys` on a table already written. Fictional data.
+// `duplicate_keys` on a table already written, and an open item carried over. Fictional data.
 
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -185,7 +185,27 @@ const added = (s: PgliteTenantStore) =>
         "SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' AND tablename = 'entity_keys'",
       )
     ).rows.map((r) => r.t),
+    /** `pending_items`' columns in their order. */
+    itemColumns: (
+      await tx.query<{ c: string }>(
+        `SELECT column_name AS c FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'pending_items' ORDER BY ordinal_position`,
+      )
+    ).rows.map((r) => r.c),
   }));
+
+/** `pending_items`' columns as a store created in format 6 has them. */
+const ITEM_COLUMNS = [
+  "id",
+  "type",
+  "slot_id",
+  "target_table",
+  "target_row",
+  "state",
+  "decision",
+  "version_op",
+  "other_writer",
+];
 
 /** The kernel's index set of every physical base table, as the step builds it, in its order. */
 const expectedIndexes = (s: PgliteTenantStore) =>
@@ -280,6 +300,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           deletion: back.deletion,
           requestKey: ["key"],
           entityKeys: [],
+          itemColumns: ITEM_COLUMNS.filter((c) => c !== "other_writer"),
         });
         // Nothing of part 7 either: no new column, no new table.
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
@@ -299,7 +320,46 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
         expect(now.readLogLast).toBe("fetched_rows");
         expect(now.entityKeys).toEqual(["entity_keys"]);
+        expect(now.itemColumns).toEqual(ITEM_COLUMNS);
       } finally {
+        await t.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "an item open before the step: pending_items gets other_writer last, the item reads it false, replay gives the same",
+    async () => {
+      const { dir, s } = await made([MEALS]);
+      await w(s, [meal({ day: "2026-11-01", note: "noodles" })]);
+      const again = await w(s, [meal({ day: "2026-11-02", note: "noodles" })]);
+      expect(again.pending).toEqual([
+        expect.objectContaining({ type: "flagged", reason: "duplicate_keys" }),
+      ]);
+      await toFormat5(s);
+
+      const t = await current().open(ref(dir));
+      const scratch = await openReusable("saveslot-format-6-items-scratch-");
+      try {
+        const now = await added(t);
+        expect(now.format).toBe(F);
+        expect(now.itemColumns).toEqual(ITEM_COLUMNS);
+        const items = await t.read(
+          async (tx) =>
+            (
+              await tx.query<{ type: string; other_writer: boolean }>(
+                "SELECT type, other_writer FROM pending_items",
+              )
+            ).rows,
+        );
+        expect(items).toEqual([{ type: "flagged", other_writer: false }]);
+
+        const r = await reconcileLog({ live: t, scratch: scratch.store });
+        expect(r.mismatches).toEqual([]);
+        expect(r.mismatches_total).toBe(0);
+      } finally {
+        await scratch.close();
         await t.close();
       }
     },

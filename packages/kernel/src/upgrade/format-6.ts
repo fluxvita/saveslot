@@ -17,6 +17,12 @@
 //   indexes on every base table and its version table;
 // - the entity key index `entity_keys`, its rows for every state table with `entity_key`: after
 //   `deletion_versions`, as its `last_ver` reads it;
+// - `pending_items.other_writer` (whether `apply` has recorded, from an `item.refreshed` a write or
+//   a resolution request wrote, that only the user session may confirm the item): after the
+//   kernel's indexes and the entity key index, before the two tables of the online rebuild and the
+//   whole-slot deletion. `ADD COLUMN … DEFAULT FALSE` does not depend on the rows, so a later part
+//   that inserts or deletes `pending_items` rows does not depend on it as long as it names its
+//   columns; one that recreates the table, or inserts by position, does;
 // - a whole slot's deletion (09-event-format «整个 slot 的删除»): `slots.frozen_by`,
 //   `deletions.slot_id` and `closed_by`, the table `deleted_slot_ids`, and `request_keys` keyed by
 //   key and operation; after the indexes;
@@ -204,6 +210,13 @@ async function run(tx: UpgradeTx, fault: LogTablesFault | undefined): Promise<vo
   for (const t of keyed.values())
     await setEntityKeys(tx, t, t.physical.table, await keyVersionsOf(tx, t.id));
 
+  // `pending_items.other_writer`: the table's last column, as a store created in format 6 has it, so
+  // the two compare equal by column order. No `item.refreshed` before format 6 carries
+  // `target.other_writer` (no version before it has the slot policy key `undo_revoke_others`), so
+  // filling existing rows from the log leaves every one of them false.
+  await tx.query(
+    "ALTER TABLE pending_items ADD COLUMN other_writer BOOLEAN NOT NULL DEFAULT FALSE",
+  );
   // A whole slot's deletion: the columns added last and nullable, as a store made in format 6 has them; the new
   // table as it is made; `request_keys` keyed by key and operation (its columns as they were). The
   // step is taken with every process stopped (0.4.0 stops every process), so no reader of the old

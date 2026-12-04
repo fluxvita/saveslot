@@ -373,7 +373,11 @@ CREATE INDEX pending_blocks_deletion ON pending_blocks (deletion_seq);`,
   target_row ${T},
   state ${T} NOT NULL,
   decision ${T},                    -- how a resolved item was resolved
-  version_op BIGINT NOT NULL        -- operation number of the latest content change
+  version_op BIGINT NOT NULL,       -- operation number of the latest content change
+  -- Whether the item has held because the proposal would remove another principal's stretch
+  -- (cause \`other_writer\`). Last, with a constant default: the step from 5 to 6 adds it to an
+  -- existing table, where it lands last, and old rows read as never held.
+  other_writer BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX pending_items_target ON pending_items (target_table, target_row);`,
   },
