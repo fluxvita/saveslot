@@ -192,14 +192,24 @@ The image holds no credential; the workflow pushes with its own token, scoped to
 - A package added to the published set gets the same trusted publisher before the release that first
   publishes it. A trusted publisher that has not published within 2 days of being created expires, so
   it is set up shortly before that release.
-- A package on its own line trusts the workflow `release-line.yml` instead (same repository, "Allow
-  npm publish" and "Allow npm dist-tag" on): an owner of the `@fluxvita` scope sets it up on npm
-  shortly before the line's first release. Where npm sets up a trusted publisher only for a
-  package that is on npm already, that first version is published by an owner by hand instead,
-  with two-factor authentication, from the release commit: `pnpm build && pnpm release:line smoke
-  <line>`, then `pnpm publish --tag latest` in the package's directory (no provenance), the tag
-  `<line>-v<version>` pushed, and its GitHub Release made as the workflow makes it; the trusted
-  publisher is added right after, and every later version goes through the workflow.
+- A package on its own line trusts the workflow `release-line.yml` instead, in the environment
+  `npm` (same repository, "Allow npm publish" and "Allow npm dist-tag" on). The workflow's publish
+  job runs in that GitHub environment, whose deployment branches are limited to `main`, so a copy
+  of the workflow changed on another branch gets no token npm accepts. Set up once, before the first
+  release of any line:
+  1. A repository admin creates the environment `npm` (Settings → Environments), with "Deployment
+     branches and tags" set to "Selected branches and tags" and the one rule `main`.
+  2. An owner of the `@fluxvita` scope adds, for each package on its own line, the trusted publisher
+     on npm (the package's Settings → Trusted publishing → GitHub Actions): repository
+     `fluxvita/saveslot`, workflow file `release-line.yml`, environment `npm`. It is set up shortly
+     before the line's first release.
+
+  Where npm sets up a trusted publisher only for a package that is on npm already, that first
+  version is published by an owner by hand instead, with two-factor authentication, from the
+  release commit: `pnpm build && pnpm release:line smoke <line>`, then `pnpm publish --tag latest`
+  in the package's directory (no provenance), the tag `<line>-v<version>` pushed, and its GitHub
+  Release made as the workflow makes it; the trusted publisher is added right after, and every
+  later version goes through the workflow.
 - Once the workflow has published through OIDC, each package's publishing access is "Require
   two-factor authentication and disallow tokens". A maintainer publishing by hand (a prerelease, or
   moving `next` in step 7 of "A release") signs in to npm with two-factor authentication.

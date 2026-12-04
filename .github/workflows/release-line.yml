@@ -29,6 +29,10 @@ jobs:
     if: github.repository == 'fluxvita/saveslot' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # The environment's deployment branches are limited to main, and the packages' trusted publishers
+    # on npm name it: a copy of this file on another branch, with the ref check above removed, gets
+    # no OIDC token npm accepts (RELEASING.md, "Credentials").
+    environment: npm
     permissions:
       contents: write # the tag and the GitHub Release
       id-token: write # npm trusted publishing (OIDC), and provenance
@@ -83,7 +87,7 @@ jobs:
           node scripts/release-line.ts smoke "$LINE"
       # npm trusted publishing, as in release.yml: pnpm trades the job's OIDC token for a
       # short-lived token of this package (pnpm 12.12.1 or later); no npm token is stored. The
-      # package's trusted publisher names this workflow file.
+      # package's trusted publisher names this workflow file and the environment `npm`.
       - id: publish
         if: steps.due.outputs.publish == 'true'
         working-directory: ${{ steps.info.outputs.dir }}
