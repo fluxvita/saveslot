@@ -345,7 +345,7 @@ s_0 用户原话 · 2026-11-09 20:03 · MacBook · Codex · 待删除（pi_4K…
 
 要写哪些内容见 data-model「预览与回执要写明的内容」。
 
-**整个 slot 的删除的预览**（`kind: "slot"`）：MCP 上只有预览，确认（`delete`）与撤回只给用户会话，连接实例调 `saveslot_delete` 会得到 `insufficient_scope`。文本要讲清：要删的是哪个 slot（名字与 `slot_id`）与总量（表、行、源数据）；确认时将关闭的事项、各自照常到期的逐条删除、只限定到这个 slot 的连接实例（不吊销）；删除后留下的元数据与不会删除的东西；宽限期 7 天、期间这个 slot 对所有调用方不存在。**它必须写明这一步只能由用户自己在命令行（`saveslot slot delete <slot>`）或控制台里确认**，Agent 不能替他确认，所以不叫 Agent 去调 `saveslot_delete`，也不给 `dc_` 当作下一步；并提示用户删除之前先导出（导出是整个租户的）。按删除整个 slot 的规模，这段文字要让 Agent 把它转给用户、不自行往下做。
+**整个 slot 的删除的预览**（`kind: "slot"`）：MCP 上只有预览，确认（`delete`）与撤回只给用户会话，连接实例调 `saveslot_delete` 会得到 `insufficient_scope`。文本要讲清：要删的是哪个 slot（名字与 `slot_id`）与总量（表、行、源数据）；确认时将关闭的事项、各自照常到期的逐条删除、只限定到这个 slot 的连接实例有几个（不吊销；连接实例拿到的只有个数，不写别的连接实例的名字）；删除后留下的元数据与不会删除的东西；宽限期 7 天、期间这个 slot 对所有调用方不存在。**它必须写明这一步只能由用户自己在命令行（`saveslot slot delete <slot>`）或控制台里确认**，Agent 不能替他确认，所以不叫 Agent 去调 `saveslot_delete`，也不给 `dc_` 当作下一步；并提示用户删除之前先导出（导出是整个租户的）。按删除整个 slot 的规模，这段文字要让 Agent 把它转给用户、不自行往下做。
 
 **`saveslot_pending`**
 
@@ -812,7 +812,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/deletions/preview` | `deletion_preview` | 请求体：`{kind, sources}`、`{kind: "slot", slot_id}` 或 `{confirm}`；`limit`、`cursor` 在请求体里。`slot_id` 给的是名字报 `invalid_argument`（`param: "slot_id"`）并指路 | `saveslot.read`；整个 slot 的要 `saveslot.delete` | 200 |
 | `GET /v1/pending` | `pending`（列表） | `slot`、`type`、`status`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending`（详情） | — | `saveslot.read` | 200 |
-| `GET /v1/deletions/{id}` | 同 `GET /v1/pending/{id}`：`id` 就是删除回执里的 `pi_…`。只对逐条删除；整个 slot 的删除没有事项，查它的状态用第 15 节的 `GET /v1/deletions/{id}/status` | — | `saveslot.read` | 200 |
+| `GET /v1/deletions/{id}` | 删除的状态，按 `id`（删除回执里的 `pi_…`）的种类分派：逐条删除同 `GET /v1/pending/{id}`（`deletion` 事项的详情，形状不变）；整个 slot 的删除是 `slots.deletion_status`，结果带 `kind: "slot"`，只给用户会话。连接实例问一个整个 slot 的删除的 ID，得到与不存在的 ID 完全相同的 `not_found`（`item`），不报 `insufficient_scope`：先按 ID 查出种类，再按种类核对凭证 | — | `saveslot.read`；整个 slot 的删除是用户会话 | 200 |
 | `GET /v1/drafts/{id}` | `catalog`（`schema`，带 `draft`：切换到这份草稿之后整个 slot 的文档，不论草稿处于什么状态）。草稿不存在、不属于这个 slot 或不可见，报 `not_found`（`draft`）；slot 的表不全在可见范围内时，与 slot 不存在相同。草稿待确认时，它的 `schema_change` 事项的详情经 `GET /v1/pending/{id}` 查看 | `slot`（必填） | `saveslot.read` | 200 |
 | `POST /v1/writes` | `write` | 请求体 | `saveslot.write` | 200 |
 | `POST /v1/pending/{id}/resolution` | `resolve`（`id` 在路径里，请求体不重复） | 请求体 | 按处理方式 | 200 |
@@ -858,7 +858,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | 用户会话 |
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | —（路径里只收 `sl_…`；给名字报 `invalid_argument`） | 用户会话 |
 | `POST /v1/deletions/{id}/cancellation` | `slots.cancel_deletion`（`id` 是整个 slot 的删除的 `pi_…`） | — | 用户会话 |
-| `GET /v1/deletions/{id}/status` | `slots.deletion_status`（`id` 是整个 slot 的删除的 `pi_…`）。与第 14 节的 `GET /v1/deletions/{id}` 不冲突：那一个是事项详情，只认逐条删除的 `deletion` 事项，整个 slot 的删除没有事项，在那里报 `not_found`；这一个只认整个 slot 的删除，逐条删除的 ID 在这里报 `not_found`（`deletion`） | — | 用户会话 |
+| `GET /v1/deletions` | `slots.list_deletions`：列出整个 slot 的删除。`kind` 必填，这一版只收 `slot`（逐条删除是事项，由 `GET /v1/pending?type=deletion` 列出）；`state`、`limit`、`cursor` | 查询参数 | 用户会话 |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
 | `PUT /v1/slots/{slot}/policy` | `policy.set` | 请求体 `{"auto_apply": [...]}`；路径里的 `{slot}` 是 slot 的名字，只按名字解析（04-contract `policy.set`） | 用户会话 |
 | `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor` | 用户会话 |
@@ -869,6 +869,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/import` | `import`：把一份导出装进一个空租户；同步返回 | 请求体是导出文件的 NDJSON，`Content-Type: application/x-ndjson`，流式上传；按 `after` 续传切出的几段按顺序接在同一个请求体里 | 用户会话 |
 
 **导出格式**：`Content-Type: application/x-ndjson`（社区通行的写法，没有在 IANA 登记），流式输出。第一行是清单（contract-types 的 `ExportHeader`），之后每行一条事件（事件头 + 内容块与校验和），形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准。宽限期内待删除的内容块默认换成占位，清单的 `pending_deletions` 写明是否包含。**端点不提供加密**：在请求里传口令，它会经过代理与日志，而且等于把口令交给本来就看得到明文的一方；传输途中已有 HTTPS 或只对当前系统用户开放的套接字。加密是 CLI 的可选项（06-cli 4.8），直接调 HTTP 的人把响应接到任何 age 实现上即可。
+
+**整个 slot 的删除的端点与滚动更新**：上一个版本的进程不认识 `POST /v1/deletions/{id}/cancellation`、`GET /v1/deletions`，也不认识预览请求体里的 `kind: "slot"`，在它按格式核对之前就以 `not_found`（`route`）或 `invalid_argument` 回答，不是可重试的 `unavailable`（`outdated`）。滚动更新的那几分钟里，请求落到旧进程上会得到这样的应答；接受，发布说明里写明，客户端照提示稍后重试即可。
 
 **导入**只收明文 NDJSON：服务端不接收口令，也就不解密；加了密的导出由 CLI 在客户端一侧解开后再上传。目标租户必须是空的（只有创世事件），整体要么完成、要么保持为空；导入期间这个租户的其他请求报 `unavailable`（`importing`），本机服务在认证之前就这样回答：认证要读租户，而导入期间租户不可读；服务器模式的认证经过租户池，导入期间同样被拒绝，回答相同。另一次导入报 `rate_limited`（`busy`），带 `retry_after`。请求体中途断开、停住超过 60 秒没有新的字节，或服务在读请求体期间停止，都报 `import_rejected`（`incomplete`），租户仍是空的。规则见 contract「管理类操作」。
 
