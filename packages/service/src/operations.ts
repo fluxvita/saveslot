@@ -62,7 +62,8 @@ async function slotNames(
   t: Pick<ServedTenant, "store">,
 ): Promise<{ name: Map<string, string>; id: Map<string, string> }> {
   const r = await t.store.read((tx) =>
-    tx.query<{ id: string; name: string }>("SELECT id, name FROM slots"),
+    // A slot frozen by a whole slot's deletion is no slot to any caller (09 §5.9).
+    tx.query<{ id: string; name: string }>("SELECT id, name FROM slots WHERE frozen_by IS NULL"),
   );
   return {
     name: new Map(r.rows.map((x) => [x.id, x.name])),

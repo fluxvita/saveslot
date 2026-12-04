@@ -159,7 +159,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
     },
     "apply/apply.ts": {
-      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a tombstone later in the log cleared on a row (clearedLater: addresses and `removed_by` only of the row's blocks and of earlier deletion events' `restated/*`; those events' `results/*/target` and `positions` and a cancellation's `target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",
+      why: "apply: a deletion's and a cancellation's own rows and the content they restore; a whole slot's tombstone: the compiled definitions of the slot's versions, to drop their tables; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a tombstone later in the log cleared on a row (clearedLater: addresses and `removed_by` only of the row's blocks and of earlier deletion events' `restated/*`; those events' `results/*/target` and `positions` and a cancellation's `target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",
       readers: {
         readInputs: 5,
         retiredDerivedOf: 1,
@@ -169,6 +169,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         readDeletion: 4,
         readCancellation: 5,
         readExecution: 2,
+        readSlotTombstone: 1,
         lastGiven: 1,
         readRow: 1,
       },
@@ -202,7 +203,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "what a deletion's sources take away",
       readers: { readCitations: 1 },
     },
-    "log/log.ts": { why: "verify: checksums of every block", readers: { verifyLog: 2 } },
+    "log/log.ts": {
+      why: "verify: checksums of every block; a whole slot's tombstone: the paths (never the bodies) of the slot's blocks it clears, and the tombstones' `target` metadata a replay reads first (wholeSlotTombstones); the metadata blocks of events whose data blocks are pending (readMetaBlocks: metadata only, by the vocabulary)",
+      readers: { verifyLog: 2, clearSlotBlocks: 1, wholeSlotTombstones: 1, readMetaBlocks: 1 },
+    },
     "log/export.ts": {
       why: "export: a pending block as a placeholder unless included (09 §8), by pendingBy; else metadata",
       readers: { pendingDeletions: 1, exportStart: 1, exportBatch: 1 },

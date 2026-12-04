@@ -7,12 +7,15 @@
 import {
   appendOperation,
   applyEvents,
+  catalog,
   createOpsContext,
   createTenant,
   eventsOf,
   isMetaBlock,
   type NewEvent,
   query,
+  readEvents,
+  readMetaBlocks,
   reconcileLog,
   schemaDraft,
   verifyLog,
@@ -434,6 +437,90 @@ describe("replaying a log with a whole slot's deletion (K12)", () => {
       await cancel(diary);
       await note("two");
       expect(await replayed()).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("a frozen slot in its grace period", () => {
+  it(
+    "is no slot to reads, writes and the catalog; its name stays taken; cancelled, it is back",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const before = await query(s.store, ctx(), { table: "diary.notes" });
+      await confirm(diary);
+      await expect(query(s.store, ctx(), { table: "diary.notes" })).rejects.toThrow();
+      await expect(note("two")).rejects.toThrow();
+      const list = JSON.stringify(await catalog(s.store, ctx(), {}));
+      expect(list).not.toContain("diary");
+      expect(list).toContain("ledger");
+      // The name stays taken: no second slot of that name.
+      await schemaDraft(s.store, ctx(), { document: doc("diary", "other") }).catch(() => undefined);
+      expect(await rows("SELECT id FROM slots WHERE name = 'diary'")).toEqual([{ id: diary }]);
+      await cancel(diary);
+      expect(await query(s.store, ctx(), { table: "diary.notes" })).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "its data blocks read as pending from the confirmation on, its metadata blocks as they are",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const w = await lastSeq();
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      const [ev] = await s.store.read((tx) => readEvents(tx, w as never, w as never));
+      const states = [...(ev?.blocks ?? [])].map(([path, b]) => [
+        path,
+        b.state,
+        isMetaBlock(String(ev?.header["type"]), path),
+      ]);
+      expect(states.length).toBeGreaterThan(0);
+      for (const [path, state, meta] of states)
+        expect({ path, state }).toEqual({ path, state: meta ? "present" : "pending" });
+      expect(states.some(([, , meta]) => !meta)).toBe(true);
+      expect(states.some(([, , meta]) => meta)).toBe(true);
+      const pending = [...(ev?.blocks.values() ?? [])].find((b) => b.state === "pending");
+      expect(pending).toEqual({ state: "pending", by: c });
+    },
+    T,
+  );
+
+  it(
+    "the metadata reader returns no data block, of a frozen slot or any other",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "ledger.spend", set: { what: "tea" } }],
+      });
+      await confirm(diary);
+      const all = await rows<{ seq: unknown }>("SELECT seq FROM events ORDER BY seq");
+      const seqs = all.map((x) => Number(x.seq));
+      const meta = await s.store.read((tx) => readMetaBlocks(tx, seqs as never));
+      const types = new Map(
+        (await rows<{ seq: unknown; type: string }>("SELECT seq, type FROM events")).map((x) => [
+          Number(x.seq),
+          x.type,
+        ]),
+      );
+      let n = 0;
+      for (const [seq, blocks] of meta)
+        for (const path of blocks.keys()) {
+          n++;
+          expect({ seq, path, meta: isMetaBlock(types.get(seq) as string, path) }).toEqual({
+            seq,
+            path,
+            meta: true,
+          });
+        }
+      expect(n).toBeGreaterThan(0);
+      // A path the vocabulary does not know is data, never metadata.
+      expect(isMetaBlock("write.base", "zz/unknown")).toBe(false);
+      expect(isMetaBlock("no.such_type", "target")).toBe(false);
     },
     T,
   );
