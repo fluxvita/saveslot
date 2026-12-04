@@ -403,7 +403,7 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 | 名字不存在、不可见、有歧义；物理名、系统对象 | `sql_rejected`（`unknown_name`）；不带 slot 的表名在几个 slot 里都有：`invalid_argument`（`ambiguous_table`） | `rule_sql_rejected`；别的 slot 的表：`cross_slot_ref` | 本字段以外的字段：`not_in_this_version`；其余 `rule_sql_rejected` |
 | 类型或单位不合 | `sql_rejected`（`type`） | 单位：`unit_inference_failed`；类型：`rule_sql_rejected` | `rule_sql_rejected` |
 | 超出上限 | `sql_rejected`（`limit`） | `rule_sql_rejected` | `rule_sql_rejected` |
-| 求值出错 | `sql_rejected`（`runtime`） | 试跑时 `rule_sql_rejected`；之后的写入里 `validation_failed`（`write`），明细码 `rule_eval_failed` | 编译试跑时 `validation_failed`（`schema`），明细码 `migrate_failed`；确认（`resolve`）时对试跑之后的新写入重新求值，失败报 `draft_outdated`（`migrate_failed`），事项保持未决；迁移中带旧 `sv` 的写入在写入的事务里对新版求值，失败报 `validation_failed`（`migrate_failed`，`path` 指到字段），提示按新版本重读再写 |
+| 求值出错 | `sql_rejected`（`runtime`） | 试跑时 `rule_sql_rejected`；之后的写入里 `validation_failed`（`write`），明细码 `rule_eval_failed` | 编译试跑时 `validation_failed`（`schema`），明细码 `migrate_failed`；确认（`resolve`）时对试跑之后的新写入重新求值，失败报 `draft_outdated`（`migrate_failed`），事项保持未决；迁移中带旧 `sv` 的写入在写入的事务里对新版求值，失败报 `validation_failed`（带 `migration`；明细码 `migrate_failed`，`path` 指到字段，`sql_reason` 给细分），提示切换之后按新版重读再写 |
 | 最外层不是聚合 | — | `not_in_this_version` | — |
 | 参数个数不对 | `invalid_argument`（`malformed`） | — | — |
 | 时间粒度不合 | `invalid_argument`（`granularity`） | `rule_sql_rejected` | — |

@@ -183,3 +183,11 @@ Do as section 2's "Upgrading to a version that changes the control database's fo
 - **Applications already connected are not affected.** Connections that ChatGPT, Claude, connectors and others got through authorization keep working.
 - **Signing out on the web also ends the command-line sign-ins issued from that login.** Only those of that one web login; other logins and connections are untouched. Once the web login has expired (it is valid only for a while) it can no longer void them: then end the command-line sign-in with `saveslot logout`, or change the password to end every session.
 - **An authorization page left open is submitted again**: the upgrade clears the authorization codes, device codes and form tokens not yet used.
+
+## 9. Upgrading from 0.3.x to 0.4.0
+
+Do as section 2's "Upgrading to a version that changes the control database's format stops every process" says: stop the service, take a snapshot of the control database, then start 0.4.0. What the deployer does and should know:
+
+- **The control database is upgraded once, with every process stopped before starting again.** The tenant directory gains a column recording the schema migrations being built on each tenant, so that the scheduler opens such a tenant and finishes the build even with no request coming in. The column is empty after the upgrade and filled from the log the next time each tenant is opened. A rolling update does not work: while a process of the old version is still running, a process of the new version refuses to start on a control database of the old format.
+- **Schema migrations that rebuild a table are built in batches in the background, without making reads and writes stop and wait.** Reads and writes go on meanwhile, and a final switch transaction does the switch ([`09-schema.md`](09-schema.md) section 5). A tenant with a build in progress keeps a connection place (`SAVESLOT_TENANT_CONNECTIONS`) during the build, and gives it up when every place is taken and a request is waiting.
+- **Connections go to the database directly.** The process advancing a build holds one more session lock on its control database connection, which, like the "server is running" lock and an import's holder lock, does not work through a transaction-mode pooler ([`../spec/06-cli.md`](../spec/06-cli.md) §4.1); a deployment already set up that way needs no change.

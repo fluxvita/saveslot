@@ -113,7 +113,7 @@ Where each host keeps such a text, and which hosts ask for a confirmation of the
 | ChatGPT | Settings → Personalization → Custom Instructions (UI), or Saved Memories (not verified); project instructions (UI) | Custom instructions: no (UI only); Memory: yes when enabled (not verified) | Custom instructions must be pasted by the user in Settings; write/action MCP calls may prompt for connector confirmation (not verified) |
 - **In the first version these texts are in English.** They are written for the model to read, and the model still answers you in your language.
 
-> **A reminder**: once a schema change that rebuilds a table is confirmed, saveslot pauses for about the estimated time (`estimated_seconds` in the preview). The tenant's reads and writes queue meanwhile, without an error; a host whose own request timeout is shorter gives up that request first, and can retry it.
+> **A reminder**: once a schema change that rebuilds a table is confirmed (or takes effect automatically by the policy), saveslot builds the new version in batches in the background, and the new version takes effect after about `estimated_seconds` from the preview, with reads and writes going on meanwhile, each waiting at most for one small batch. The final switch transaction is in proportion to the size of the table, and on a large table that moment takes longer; the tenant's reads and writes queue meanwhile, without an error, and a host whose own request timeout is shorter gives up that request first, and can retry it.
 
 ### Connecting in local mode
 
