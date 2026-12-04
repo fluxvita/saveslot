@@ -27,6 +27,7 @@ connector-core is a **library, not a service**. A host server creates it, mounts
 - [Set it up in a host](#set-it-up-in-a-host)
 - [Connect a connector](#connect-a-connector)
 - [What a connector reports](#what-a-connector-reports)
+- [Show a source's records](#show-a-sources-records)
 - [Subscribe a slot](#subscribe-a-slot)
 - [How changes reach a slot](#how-changes-reach-a-slot)
 - [API](#api)
@@ -134,6 +135,37 @@ connector-core answers the four operations the connector SDK calls, in the servi
 - An idempotency key makes a write sent again within 24 hours replay its first receipt; the same key with another request is `400 invalid_argument` (`idempotency_key_reuse`), which the SDK reports as `key_reused`.
 - At most 500 ops in a write; the host decides the body limit (2 MiB is enough for a hundred records with readings).
 
+## Show a source's records
+
+A host can show the person what a source reported, read-only: one table of a source account at a time, in pages.
+
+```ts
+const page = await core.records(account, sources[0].id, {
+  slot: "health_connect",
+  table: "weight",
+  limit: 50,        // 50 when left out, at most 200
+  cursor: undefined // the `next` of the page before
+});
+// { records: [{ key: { record_id: "w1" }, fields: { record_id: "w1", start_at: "…", kg: 61.2 },
+//               deleted: false, updatedAt: "2026-12-01T08:00:00.000Z", seq: 17 }],
+//   next: "eyJzIjoi…" }   // null on the last page
+```
+
+- Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), as if it were not there. A slot or table the layout does not have is `404 not_found` (`reason: source_table`); the slot and the table are found whatever their case.
+- `fields` are the values the connector wrote, opened with the host key, the source key's included.
+- Records the source deleted are included, with `deleted: true` and their source key as their only fields (their data is dropped when the source deletes them), so the page can show them as deleted.
+- Records come in the order of their source key (by its bytes). The cursor is opaque and belongs to the table it was given for; another one is `400 invalid_argument` (`reason: cursor`). Paging visits every record once, also when records change between pages: a record keeps its place, a changed one shows its new values when its page is read.
+- `limit` out of 1–200 is `400 invalid_argument` (`reason: limit`).
+- Nothing here changes a record: the records are the source's, only its connector changes them.
+
+`sources(account)` gives each table's counts, for a list of "table and how many":
+
+```ts
+// layouts: [{ slot: "health_connect", tables: [...], counts: { weight: { records: 102, deleted: 3 } } }]
+```
+
+`records` counts what is kept; `deleted` what the source deleted, which `records(…)` lists too.
+
 ## Subscribe a slot
 
 The host lists what an account's sources have, so the person can choose:
@@ -141,7 +173,8 @@ The host lists what an account's sources have, so the person can choose:
 ```ts
 const sources = await core.sources(account);
 // [{ id, source: "health-connect", records: 102,
-//    layouts: [{ slot: "health_connect", tables: [{ name: "weight", fields: [...], external_key: ["record_id"] }] }] }]
+//    layouts: [{ slot: "health_connect", tables: [{ name: "weight", fields: [...], external_key: ["record_id"] }],
+//                counts: { weight: { records: 102, deleted: 3 } } }] }]
 ```
 
 Then it issues a connection of the service **in the person's own session**, for this subscription only (that slot; `saveslot.read`, `saveslot.write`, and `saveslot.schema` to create the table), and subscribes:
@@ -205,7 +238,8 @@ sequenceDiagram
 | `connect({ account, source, installation, label })` | `{ connection, token }`. |
 | `connections(account)` | The account's connections, newest first: `id`, `sourceAccount`, `source`, `installation`, `label`, `status`, `createdAt`, `lastReportAt`. |
 | `disconnect(account, id)` | Stops a connection; `404` when it is not the account's. What it reported stays. |
-| `sources(account)` | Source accounts, their record counts, layouts, tables and fields. |
+| `sources(account)` | Source accounts, their record counts, layouts, tables and fields, and each table's `counts` (`records` kept, `deleted`). |
+| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | One table's records, read-only, in pages: `{ records: [{ key, fields, deleted, updatedAt, seq }], next }`. Deleted records included and marked; ordered by source key; `limit` 50 by default, at most 200. |
 | `subscribe(request)` | Creates the target table, fills it; the subscription. |
 | `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, `behind` (changes not synced yet), `skipped` (records the slot refused), and `connection` (the service connection it writes with, so the host can keep it out of the person's own agents and keys). |
 | `skipped(account, id)` | The records a subscription's slot refused: `recordKey`, the service's `code` and `message`, `at`. |
@@ -235,7 +269,7 @@ Gateway calls answer the service's error body, `{ "error": { "code", "message", 
 | 413 | `too_large` | More than 500 ops |
 | 501 | `not_in_this_version` | Changing a layout once made |
 
-The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source table or subscription; `400` for fields that are not the table's or a subscription's connection without its `id`; `409` for a target table with another source key or one waiting for the user's confirmation.
+The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's, a subscription's connection without its `id`, and a `limit` or `cursor` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
 
 ## Security
 

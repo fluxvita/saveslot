@@ -27,6 +27,7 @@ connector-core 是**库，不是服务**。宿主服务创建它，把它挂在�
 - [在宿主里创建](#在宿主里创建)
 - [连接连接器](#连接连接器)
 - [连接器上报的数据](#连接器上报的数据)
+- [查看来源的记录](#查看来源的记录)
 - [订阅](#订阅)
 - [变化怎么同步到 slot](#变化怎么同步到-slot)
 - [API](#api)
@@ -134,6 +135,37 @@ connector-core 接 SDK 调用的四个操作，形状和服务相同：
 - 带幂等键的写入，24 小时内重发会拿到第一次的回执；同一个键配别的请求返回 `400 invalid_argument`（`idempotency_key_reuse`），SDK 报为 `key_reused`。
 - 一次写入最多 500 个操作；请求体上限由宿主决定（2 MiB 够一百条带读数的记录）。
 
+## 查看来源的记录
+
+宿主可以把来源上报的记录只读地给用户看：一次一个来源账户的一张表，分页读。
+
+```ts
+const page = await core.records(account, sources[0].id, {
+  slot: "health_connect",
+  table: "weight",
+  limit: 50,        // 不给时 50，最多 200
+  cursor: undefined // 上一页的 `next`
+});
+// { records: [{ key: { record_id: "w1" }, fields: { record_id: "w1", start_at: "…", kg: 61.2 },
+//               deleted: false, updatedAt: "2026-12-01T08:00:00.000Z", seq: 17 }],
+//   next: "eyJzIjoi…" }   // 最后一页是 null
+```
+
+- 只能读这个账号自己的来源账户：别的账号的返回 `404 not_found`（`reason: source_account`），和不存在一样。结构里没有的 slot 或表返回 `404 not_found`（`reason: source_table`）；slot 和表名不分大小写。
+- `fields` 是连接器写的值，用宿主的密钥解开，含来源键的字段。
+- 来源删掉的记录也列出，标 `deleted: true`，字段只有来源键（来源删除时数据就丢掉了），页面可以显示为已删除。
+- 记录按来源键排序（按字节）。游标是不透明的，只对给出它的那张表有效；别的返回 `400 invalid_argument`（`reason: cursor`）。翻页时每条记录只出现一次，翻页过程中记录有变化也一样：记录位置不变，变了的读到那一页时显示新值。
+- `limit` 不在 1–200 之间返回 `400 invalid_argument`（`reason: limit`）。
+- 这里不改任何记录：记录是来源的，只有它的连接器能改。
+
+`sources(account)` 给出每张表的计数，用来列「表名和条数」：
+
+```ts
+// layouts: [{ slot: "health_connect", tables: [...], counts: { weight: { records: 102, deleted: 3 } } }]
+```
+
+`records` 是保存着的条数；`deleted` 是来源删掉的条数，`records(…)` 也会列出它们。
+
 ## 订阅
 
 宿主先列出账号的来源有哪些数据，让用户选：
@@ -141,7 +173,8 @@ connector-core 接 SDK 调用的四个操作，形状和服务相同：
 ```ts
 const sources = await core.sources(account);
 // [{ id, source: "health-connect", records: 102,
-//    layouts: [{ slot: "health_connect", tables: [{ name: "weight", fields: [...], external_key: ["record_id"] }] }] }]
+//    layouts: [{ slot: "health_connect", tables: [{ name: "weight", fields: [...], external_key: ["record_id"] }],
+//                counts: { weight: { records: 102, deleted: 3 } } }] }]
 ```
 
 然后**在用户自己的会话里**签发一个服务连接，只给这个订阅用（只限这个 slot；`saveslot.read`、`saveslot.write`，要建表时加 `saveslot.schema`），再订阅：
@@ -205,7 +238,8 @@ sequenceDiagram
 | `connect({ account, source, installation, label })` | 返回 `{ connection, token }`。 |
 | `connections(account)` | 账号的连接，新的在前：`id`、`sourceAccount`、`source`、`installation`、`label`、`status`、`createdAt`、`lastReportAt`。 |
 | `disconnect(account, id)` | 停用一个连接；不是这个账号的返回 `404`。已上报的数据保留。 |
-| `sources(account)` | 来源账户、记录数、结构、表和字段。 |
+| `sources(account)` | 来源账户、记录数、结构、表和字段，以及每张表的 `counts`（保存着的 `records`、来源删掉的 `deleted`）。 |
+| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | 一张表的记录，只读，分页：`{ records: [{ key, fields, deleted, updatedAt, seq }], next }`。来源删掉的也列出并标记；按来源键排序；`limit` 默认 50，最多 200。 |
 | `subscribe(request)` | 建目标表并回填，返回订阅。 |
 | `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）、`skipped`（slot 拒收的记录数）、`connection`（它写入用的服务连接，宿主据此把它和用户自己的 Agent、密钥区分开）。 |
 | `skipped(account, id)` | 订阅的 slot 拒收的记录：`recordKey`、服务的 `code` 和 `message`、`at`。 |
@@ -235,7 +269,7 @@ sequenceDiagram
 | 413 | `too_large` | 超过 500 个操作 |
 | 501 | `not_in_this_version` | 修改已建好的结构 |
 
-账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表、或订阅的连接没给 `id`，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
+账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源账户、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表、订阅的连接没给 `id`，或 `records` 的 `limit`、`cursor` 不合法，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
 
 ## 安全
 
