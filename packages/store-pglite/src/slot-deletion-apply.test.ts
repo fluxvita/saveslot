@@ -305,6 +305,45 @@ describe("a whole slot's deletion, applied", () => {
   );
 
   it(
+    "the tombstone clears the slot's rows of the local read and field tables, the other slot's kept",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      const [mine] = await tablesOf(diary);
+      const [theirs] = await tablesOf(ledger);
+      // No operation writes these two yet: rows as a read and a field use would leave them.
+      await s.store.write(async (tx) => {
+        for (const [slot, table] of [
+          [diary, mine],
+          [ledger, theirs],
+        ] as const) {
+          const r = await tx.query<{ n: unknown }>(
+            `INSERT INTO read_log (read_id, actor, at, pos, operation, slot_id, table_id)
+             VALUES ($1, $2, '2026-11-05T03:00:00.000Z', 1, 'query', $3, $4) RETURNING n`,
+            [`rd_${slot.slice(3)}`, USER, slot, table],
+          );
+          await tx.query(
+            "INSERT INTO possibly_affected (read_id, actor, since_op) VALUES ($1, $2, 1)",
+            [r.rows[0]?.n, USER],
+          );
+          await tx.query(
+            `INSERT INTO field_name_usage (actor, table_id, field_id, last_at, uses)
+             VALUES ($1, $2, 'f1', '2026-11-05T03:00:00.000Z', 1)`,
+            [USER, table],
+          );
+        }
+      });
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      await tombstone(diary, { upto: c, confirmed: c });
+      expect(await rows("SELECT table_id FROM field_name_usage")).toEqual([{ table_id: theirs }]);
+      expect(
+        await rows("SELECT r.slot_id FROM possibly_affected p JOIN read_log r ON r.n = p.read_id"),
+      ).toEqual([{ slot_id: ledger }]);
+    },
+    T,
+  );
+
+  it(
     "the tombstone writes a row for each deletion it lists, closed by it, inserted or updated",
     async () => {
       const diary = await slotId("diary");

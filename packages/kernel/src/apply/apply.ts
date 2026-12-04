@@ -2561,6 +2561,8 @@ async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promi
     `DELETE FROM premise_decls WHERE op IN (${events})`,
     `DELETE FROM derived_reads WHERE derived_seq IN (${events})`,
     "DELETE FROM sources WHERE slot_id = $1",
+    // The local tables that name the slot's reads and fields (09 «整个 slot 的删除»).
+    "DELETE FROM possibly_affected WHERE read_id IN (SELECT n FROM read_log WHERE slot_id = $1)",
     "DELETE FROM catalog WHERE slot_id = $1",
     "DELETE FROM migrations WHERE slot_id = $1",
     "DELETE FROM schema_versions WHERE slot_id = $1",
@@ -2573,6 +2575,7 @@ async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promi
     "DELETE FROM counts WHERE table_id = ANY($1)",
     "DELETE FROM flags WHERE table_id = ANY($1)",
     "DELETE FROM external_keys WHERE table_id = ANY($1)",
+    "DELETE FROM field_name_usage WHERE table_id = ANY($1)",
     "DELETE FROM partitions WHERE derived_table_id = ANY($1)",
     "DELETE FROM derived_reads WHERE base_table_id = ANY($1)",
     "DELETE FROM premise_decls WHERE dep_table = ANY($1) OR target_table = ANY($1)",
