@@ -165,6 +165,7 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
     expect([...service.rows.keys()].sort()).toEqual(["from_phone", "from_watch"]);
     expect((await core.subscriptions("acc_ada")).find((s) => s.id === sub.id)).toMatchObject({
       behind: 0,
+      skipped: 0,
       lastError: null,
     });
     // The watch's write waited for the phone's to commit: one write at a time per source account.

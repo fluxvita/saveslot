@@ -131,8 +131,19 @@ async function version1(tx: Tx, s: string): Promise<void> {
     )`);
 }
 
-/** No data kept for what the source deleted. */
+/** Records a slot refused, set aside; and no data kept for what the source deleted. */
 async function version2(tx: Tx, s: string): Promise<void> {
+  // A record of a subscription's source the service refused: the position went past it, and it is
+  // sent again when the source changes it.
+  await tx.query(`create table ${s}.skipped (
+    subscription_id text not null references ${s}.subscriptions(id) on delete cascade,
+    record_key text not null,
+    seq bigint not null,
+    code text not null,
+    message text not null,
+    at timestamptz not null,
+    primary key (subscription_id, record_key)
+  )`);
   // Deleted at the source before this version: their data is dropped as a revoke now drops it.
   await tx.query(`update ${s}.records set data = '', digest = '' where deleted`);
 }

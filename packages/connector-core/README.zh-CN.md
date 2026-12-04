@@ -82,7 +82,7 @@ setInterval(() => void core.catchUp(), 60_000);
 | `saveslot` | 是 | `{ baseUrl, fetch? }`：订阅写入的服务；`fetch` 用于自定义传输（本地开发时走 unix socket）。 |
 | `schema` | 否 | 表所在的 PostgreSQL schema，默认 `connector_core`：小写字母、数字和下划线。 |
 | `now` | 否 | 时钟，测试用。 |
-| `onSynced` | 否 | 某个订阅把变化写进 slot 之后调用：`{ account, subscription, slot, records }`。 |
+| `onSynced` | 否 | 某个订阅把变化写进 slot 之后调用：`{ account, subscription, slot, records, skipped }`（`skipped`：slot 拒收、被搁置的记录数）。 |
 | `onSyncError` | 否 | 同步失败后调用。下次有变化或补齐时会重试。 |
 
 `migrate()` 在表不存在时建表，每次启动都可以调用。由更新的版本建的库会被拒绝。
@@ -125,10 +125,12 @@ connector-core 接 SDK 调用的四个操作，形状和服务相同：
 | `GET /v1/slots/{slot}` | 返回连接器声明的结构；还没声明时返回 `404 not_found`。 |
 | `GET /v1/slots/{slot}/tables?tables=…` | 返回声明的表、字段和来源键。 |
 | `POST /v1/drafts` | 建结构：每张表都要有来源键（`externalKey`），记录按来源给的 ID 保存。结构建好后不能修改。 |
-| `POST /v1/writes` | 按来源键写入：`update` 保存记录（没发的字段保留原值），`revoke` 标记来源已删除。 |
+| `POST /v1/writes` | 按来源键写入：`update` 保存记录（没发的字段保留原值），`revoke` 标记来源已删除，并丢掉它的数据。 |
 
-- 记录原样再报不写入（`unchanged`）；变了是 `updated`；撤销过的记录再写会恢复。
-- 每次变化都推进一个序号，和记录在同一个事务里写：订阅从这个序号接着同步。
+- 记录原样再报不写入（`unchanged`）；变了是 `updated`；撤销过的记录再写会恢复，按新记录算。
+- 值按服务的规则检查：每个值要符合字段声明的类型（`type_mismatch`、`malformed`、`out_of_range`、`enum_value`、`unit_missing`），新记录要给全必填字段，任何写入都不能清空必填字段（`required_missing`）。有一个不符合，整次写入被拒，返回 `422 validation_failed`，`details[]` 列出每一处，和服务一样。留给服务判断的：数量的单位词表、字段的 `min` / `max`。
+- 每次变化都推进一个序号，和记录在同一个事务里写：订阅从这个序号接着同步。同一个来源账户的写入一次只处理一个，锁一直持有到提交，所以它的记录按序号顺序提交，同步不会越过一条还在提交中的记录。
+- 来源删掉的记录只留来源键，供订阅据此撤销对应的行；数据丢掉。
 - 带幂等键的写入，24 小时内重发会拿到第一次的回执；同一个键配别的请求返回 `400 invalid_argument`（`idempotency_key_reuse`），SDK 报为 `key_reused`。
 - 一次写入最多 500 个操作；请求体上限由宿主决定（2 MiB 够一百条带读数的记录）。
 
@@ -153,7 +155,7 @@ const subscription = await core.subscribe({
   fields: ["start_at", "kg"],   // 来源键总会带上
   targetSlot: "fitness_log",
   targetTable: "weight",        // 不填就用来源表的名字
-  connection: { token, id },    // 服务连接；取消订阅时会把 id 还给宿主
+  connection: { token, id },    // 服务连接和它的 id（必填）：宿主凭这个 id 吊销它
   labels: { table: "体重", fields: { kg: "体重（kg）" } }, // 可选：用用户的语言给表和字段起名
 });
 ```
@@ -168,7 +170,7 @@ const subscription = await core.subscribe({
 
 同名的表已经存在时，来源键相同就沿用，不同就拒绝（`409`）。然后把来源已有的数据回填进去。
 
-`unsubscribe(account, id)` 停止订阅，并返回服务连接，由宿主吊销。已经同步进去的行保留在 slot 里。
+`unsubscribe(account, id)` 停止订阅，并返回服务连接，宿主必须吊销它：它的令牌这里不再保存，别人没法吊销。想先吊销再取消的宿主，事先从 `subscriptions` 读出来。已经同步进去的行保留在 slot 里。
 
 ## 变化怎么同步到 slot
 
@@ -187,8 +189,9 @@ sequenceDiagram
 
 - **新增和修改**按来源键写入，遵守服务的规则：用户或 Agent 改过的字段保留；两边都改了生成冲突交给用户；用户撤销过的行不写回；判重字段的值相同时标成疑似重复。
 - **来源删掉的记录**，用上次同步写入时的版本撤销对应的行，不用当前版本。没人改过的行直接撤掉；用户之后改过的行不会被撤掉：这次撤销等用户决定，当前值保留。
-- **同步失败**（服务连不上、被拒绝）时不推进进度，记下错误。下次有变化时重试，`catchUp` 也会补。
-- 重发的一批带同样的幂等键，同步中途断开也不会重复写入。两个进程同步同一个订阅不会互相覆盖：进度只从本次开始的位置往前推。
+- **slot 拒收的记录**（值超出目标字段的范围、服务不肯给的键）带着服务给的原因被搁置，其余照常同步：一次写入要么全成要么全败，不搁置的话它会挡住这张表之后的所有变化。服务指明了是哪个操作时，去掉那条重发其余；没指明时，这一批逐条发送。`subscriptions` 给出数量（`skipped`），`skipped(account, id)` 列出明细；被搁置的记录在来源改动它时会再发。
+- **其他原因的同步失败**（服务连不上、连接被拒、目标表没了）不推进进度，记下错误。下次有变化时重试，`catchUp` 也会补。
+- 重发的一批带同样的幂等键，键由这批的起点和请求内容算出：同步中途断开也不会重复写入；这批内容在此期间变了（记录改了、slot 的 schema 变了）就用新键，不会被当成重用的键拒掉。两个进程同步同一个订阅不会互相覆盖：进度只从本次开始的位置往前推。
 - **撤销不是删除**：撤销的行不再显示，但内容还在 slot 的历史里。断开数据源时，不要对用户说「数据已删除」。
 
 ## API
@@ -204,11 +207,12 @@ sequenceDiagram
 | `disconnect(account, id)` | 停用一个连接；不是这个账号的返回 `404`。已上报的数据保留。 |
 | `sources(account)` | 来源账户、记录数、结构、表和字段。 |
 | `subscribe(request)` | 建目标表并回填，返回订阅。 |
-| `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）、`connection`（它写入用的服务连接，宿主据此把它和用户自己的 Agent、密钥区分开）。 |
+| `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）、`skipped`（slot 拒收的记录数）、`connection`（它写入用的服务连接，宿主据此把它和用户自己的 Agent、密钥区分开）。 |
+| `skipped(account, id)` | 订阅的 slot 拒收的记录：`recordKey`、服务的 `code` 和 `message`、`at`。 |
 | `unsubscribe(account, id)` | 返回 `{ connection }`：要吊销的服务连接。 |
 | `catchUp()` | 同步所有落后的订阅；清掉过期的幂等键。 |
 | `idle()` | 等进行中的同步结束（测试、停机时用）。 |
-| `forgetAccount(account)` | 删除为这个账号保存的一切：连接、记录、订阅。 |
+| `forgetAccount(account)` | 删除为这个账号保存的一切：连接、记录、订阅。返回 `{ connections }`：它的订阅用的服务连接，要吊销。 |
 
 ### 数据库适配器
 
@@ -227,11 +231,11 @@ sequenceDiagram
 | 404 | `not_found` | 没有这个操作（`reason: route`），或结构还没建（`reason: slot`） |
 | 404 | `unknown_table` | 写入的表连接器没声明过 |
 | 400 | `invalid_argument` | 请求或路径格式不对（`param` 指出哪一处）、不是按来源键写入、`idempotency_key_reuse` |
-| 422 | `validation_failed` | 表没有来源键（`external_key_required`）、字段没声明过（`unknown_field`） |
+| 422 | `validation_failed` | 表没有来源键（`external_key_required`）、字段没声明过（`unknown_field`）、值不符合字段（`details[]`） |
 | 413 | `too_large` | 超过 500 个操作 |
 | 501 | `not_in_this_version` | 修改已建好的结构 |
 
-账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
+账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表、或订阅的连接没给 `id`，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
 
 ## 安全
 

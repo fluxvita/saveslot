@@ -154,11 +154,12 @@ describe("migrating", () => {
     ]);
   });
 
-  it("upgrades the first version: no data of deleted records", async () => {
+  it("upgrades the first version: a table of records set aside, and no data of deleted records", async () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
     await migrate(db, "connector_core");
     // As the first version left it.
+    await db.query("drop table connector_core.skipped");
     await db.query("update connector_core.meta set version = 1");
     await db.query(
       "insert into connector_core.source_accounts values ('sa_1', 'acc_ada', 'hc', now())",
@@ -174,6 +175,9 @@ describe("migrating", () => {
     ).toEqual([
       { record_key: '["n1"]', data: "", digest: "" },
       { record_key: '["n2"]', data: "sealed-2", digest: "d2" },
+    ]);
+    expect((await db.query("select count(*)::int as n from connector_core.skipped")).rows).toEqual([
+      { n: 0 },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
       { version: 2 },

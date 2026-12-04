@@ -7,6 +7,7 @@ export {
   type ConnectorCore,
   type ConnectorCoreOptions,
   createConnectorCore,
+  type SkippedRecord,
   type SourceAccountView,
   type SubscribeRequest,
   type SubscriptionView,

@@ -82,7 +82,7 @@ setInterval(() => void core.catchUp(), 60_000);
 | `saveslot` | Yes | `{ baseUrl, fetch? }`: the service the subscriptions write to; `fetch` for a transport of your own (a unix socket in local development). |
 | `schema` | No | The PostgreSQL schema of its tables, `connector_core` by default: lower-case letters, digits and underscores. |
 | `now` | No | The clock, for tests. |
-| `onSynced` | No | After a subscription took changes into its slot: `{ account, subscription, slot, records }`. |
+| `onSynced` | No | After a subscription took changes into its slot: `{ account, subscription, slot, records, skipped }` (`skipped`: records the slot refused, set aside). |
 | `onSyncError` | No | After a sync failed. It is tried again on the next change or catch-up. |
 
 `migrate()` creates the tables when they are not there and can run at every start. A database made by a newer version is refused.
@@ -125,10 +125,12 @@ connector-core answers the four operations the connector SDK calls, in the servi
 | `GET /v1/slots/{slot}` | The layout the connector declared, or `404 not_found` before it declared one. |
 | `GET /v1/slots/{slot}/tables?tables=…` | The declared tables, their fields and source keys. |
 | `POST /v1/drafts` | Creates the layout: every table needs a source key (`externalKey`); records are kept by the ID the source gives them. A layout once made is not changed. |
-| `POST /v1/writes` | Writes by source key: `update` keeps the record (fields not sent keep their value), `revoke` marks it deleted at the source. |
+| `POST /v1/writes` | Writes by source key: `update` keeps the record (fields not sent keep their value), `revoke` marks it deleted at the source and drops its data. |
 
-- A record sent again as it is kept writes nothing (`unchanged`); a changed one is `updated`; a revoked one written again comes back.
-- Each change moves a sequence number on, in the same transaction as the record: subscriptions go on from it.
+- A record sent again as it is kept writes nothing (`unchanged`); a changed one is `updated`; a revoked one written again comes back, as a new record.
+- Values are checked as the service checks them: each against its field's type (`type_mismatch`, `malformed`, `out_of_range`, `enum_value`, `unit_missing`), and a new record must give every required field, which no write can clear (`required_missing`). One that does not fit refuses the whole write, `422 validation_failed` with every one in `details[]`, as the service would. Left to the service: a quantity's unit vocabulary, a field's `min` / `max`.
+- Each change moves a sequence number on, in the same transaction as the record: subscriptions go on from it. Writes to one source account are taken one at a time, held until they commit, so its records commit in sequence order and a sync never passes over one still committing.
+- A record deleted at the source keeps only its source key, for the subscriptions to revoke its row by; its data is dropped.
 - An idempotency key makes a write sent again within 24 hours replay its first receipt; the same key with another request is `400 invalid_argument` (`idempotency_key_reuse`), which the SDK reports as `key_reused`.
 - At most 500 ops in a write; the host decides the body limit (2 MiB is enough for a hundred records with readings).
 
@@ -153,7 +155,7 @@ const subscription = await core.subscribe({
   fields: ["start_at", "kg"],   // the source key always comes along
   targetSlot: "fitness_log",
   targetTable: "weight",        // the source table's name when left out
-  connection: { token, id },    // the service connection; its id is given back on unsubscribe
+  connection: { token, id },    // the service connection and its id (required): the host revokes it by that id
   labels: { table: "Weight", fields: { kg: "Weight (kg)" } }, // optional: names in the person's language
 });
 ```
@@ -168,7 +170,7 @@ const subscription = await core.subscribe({
 
 A table of that name already there is used when it has the same source key, refused otherwise (`409`). Then it fills the table with what the source has (the backfill).
 
-`unsubscribe(account, id)` stops it and returns the service connection for the host to revoke. Rows already synced stay in the slot.
+`unsubscribe(account, id)` stops it and returns the service connection, which the host must revoke: its token is no longer kept, so nothing else can. A host that would rather revoke first reads it from `subscriptions` before. Rows already synced stay in the slot.
 
 ## How changes reach a slot
 
@@ -187,8 +189,9 @@ sequenceDiagram
 
 - **New and changed records** are written by source key. The service's rules apply: a field the user or an agent changed since is kept; both sides changed is a conflict for the user; a row the user revoked is not written back; equal values on the table's duplicate keys flag a suspected duplicate.
 - **A record deleted at the source** revokes its row at the version the last sync wrote, never the current one. A row nobody changed is taken away; a row the user changed since is not: the revoke waits for the user, and the current value stays.
-- **A sync that fails** (the service unreachable, a refusal) keeps its position and records the error. It is tried again on the next change, and by `catchUp`.
-- A batch sent again carries the same idempotency key, so a sync interrupted halfway never writes twice. Two processes syncing the same subscription do not undo each other: the position only moves on from where a run started.
+- **A record the slot refuses** (a value outside the target field's bounds, a key the service will not give) is set aside with the service's reason, and the others go on: a write succeeds or fails as a whole, so it would otherwise hold back every later change of the table. When the service names the op, that record is left out and the rest sent again; when it does not, the batch is sent one record at a time. `subscriptions` counts them (`skipped`) and `skipped(account, id)` lists them; a record set aside is sent again when the source changes it.
+- **A sync that fails** for another reason (the service unreachable, the connection refused, the target table gone) keeps its position and records the error. It is tried again on the next change, and by `catchUp`.
+- A batch sent again carries the same idempotency key, made from where the batch starts and the request's content, so a sync interrupted halfway never writes twice, and a batch whose content changed since (a record changed, the slot's schema moved on) goes under a new key rather than being refused as a reused one. Two processes syncing the same subscription do not undo each other: the position only moves on from where a run started.
 - **Revoking is not deleting**: a revoked row no longer shows, but its content stays in the slot's history. Do not tell people their data was deleted when a source was disconnected.
 
 ## API
@@ -204,11 +207,12 @@ sequenceDiagram
 | `disconnect(account, id)` | Stops a connection; `404` when it is not the account's. What it reported stays. |
 | `sources(account)` | Source accounts, their record counts, layouts, tables and fields. |
 | `subscribe(request)` | Creates the target table, fills it; the subscription. |
-| `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, `behind` (changes not synced yet), and `connection` (the service connection it writes with, so the host can keep it out of the person's own agents and keys). |
+| `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, `behind` (changes not synced yet), `skipped` (records the slot refused), and `connection` (the service connection it writes with, so the host can keep it out of the person's own agents and keys). |
+| `skipped(account, id)` | The records a subscription's slot refused: `recordKey`, the service's `code` and `message`, `at`. |
 | `unsubscribe(account, id)` | `{ connection }`: the service connection to revoke. |
 | `catchUp()` | Syncs every subscription that is behind; clears expired idempotency keys. |
 | `idle()` | Waits for the syncs under way (tests, shutdown). |
-| `forgetAccount(account)` | Deletes everything kept for the account: connections, records, subscriptions. |
+| `forgetAccount(account)` | Deletes everything kept for the account: connections, records, subscriptions. `{ connections }`: the service connections of its subscriptions, to revoke. |
 
 ### Database adapters
 
@@ -227,11 +231,11 @@ Gateway calls answer the service's error body, `{ "error": { "code", "message", 
 | 404 | `not_found` | No such operation (`reason: route`), or the layout is not made yet (`reason: slot`) |
 | 404 | `unknown_table` | A write names a table the connector did not declare |
 | 400 | `invalid_argument` | A malformed request or path (`param` names the part), a write not by source key, `idempotency_key_reuse` |
-| 422 | `validation_failed` | A table without a source key (`external_key_required`), a field not declared (`unknown_field`) |
+| 422 | `validation_failed` | A table without a source key (`external_key_required`), a field not declared (`unknown_field`), values that do not fit their fields (`details[]`) |
 | 413 | `too_large` | More than 500 ops |
 | 501 | `not_in_this_version` | Changing a layout once made |
 
-The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source table or subscription; `400` for fields that are not the table's; `409` for a target table with another source key or one waiting for the user's confirmation.
+The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source table or subscription; `400` for fields that are not the table's or a subscription's connection without its `id`; `409` for a target table with another source key or one waiting for the user's confirmation.
 
 ## Security
 

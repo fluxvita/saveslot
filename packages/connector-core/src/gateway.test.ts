@@ -573,12 +573,153 @@ describe("a write", () => {
     expect((await opened("n1"))?.data["minutes"]).toBe(2);
   });
 
-  it("keeps a source key that is a number apart from the same digits as text", async () => {
-    await write(core, token, [
-      { ...nightOp("x"), external_key: { record_id: 7 } },
-      { ...nightOp("x"), external_key: { record_id: "7" } },
+  it("refuses a source key that is a number where the key field is text, as the service would", async () => {
+    const r = await call(core, "POST", "/v1/writes", {
+      token,
+      body: { ops: [{ ...nightOp("x"), external_key: { record_id: 7 } }] },
+    });
+    expect(r.status).toBe(422);
+    expect(r.body["error"]).toMatchObject({
+      code: "validation_failed",
+      details: [{ op: 0, table: "health.sleep", field: "record_id", code: "type_mismatch" }],
+    });
+    expect(await seqs()).toEqual({});
+  });
+});
+
+describe("a write's values", () => {
+  /** A layout of every field type, in a slot of its own; the token of a connection to it. */
+  async function typed(): Promise<string> {
+    const made = await connected(core, "acc_ada", "inst_typed", "typed-source");
+    const r = await call(core, "POST", "/v1/drafts", {
+      token: made.token,
+      body: layoutDocument("kinds", [
+        {
+          name: "things",
+          kind: "base",
+          description: "Things",
+          time: { type: "none" },
+          fields: [
+            { name: "id", type: "text", required: true, description: "ID" },
+            { name: "label", type: "text", required: true, description: "Label" },
+            { name: "note", type: "text", description: "Note" },
+            { name: "count", type: "integer", description: "Count" },
+            { name: "amount", type: "decimal", description: "Amount" },
+            { name: "done", type: "boolean", description: "Done" },
+            { name: "level", type: "enum", values: ["low", "high"], description: "Level" },
+            { name: "day", type: "date", description: "Day" },
+            { name: "at", type: "zoned_datetime", description: "At" },
+            { name: "weight", type: "quantity", unit: "kg", description: "Weight" },
+          ],
+          external_key: ["id"],
+        },
+      ]),
+    });
+    expect(r.status).toBe(200);
+    return made.token;
+  }
+
+  const thing = (set: Record<string, unknown>, id = "t1") => ({
+    intent: "update",
+    table: "kinds.things",
+    external_key: { id },
+    set: { label: "A thing", ...set },
+  });
+
+  it("are taken when they fit their fields", async () => {
+    const t = await typed();
+    const r = await write(core, t, [
+      thing({
+        note: null,
+        count: "9007199254740993",
+        amount: 1.25,
+        done: false,
+        level: "high",
+        day: "2026-12-01",
+        at: "2026-12-01T08:00:00+08:00[Asia/Shanghai]",
+        weight: { value: "70.5", unit: "kg" },
+      }),
+      thing({ count: 12, amount: "1e3", at: "2026-12-01T00:00:00Z" }, "t2"),
     ]);
-    expect(Object.keys(await seqs()).sort()).toEqual(['["7"]', "[7]"]);
+    expect(r["ops"]).toEqual([
+      { op_index: 0, outcome: "created" },
+      { op_index: 1, outcome: "created" },
+    ]);
+  });
+
+  it("are refused as the service refuses them, every one in the details, and nothing is kept", async () => {
+    const t = await typed();
+    const before = await seqs();
+    const r = await call(core, "POST", "/v1/writes", {
+      token: t,
+      body: {
+        ops: [
+          thing({
+            note: 5,
+            count: 1.5,
+            amount: "01",
+            done: "yes",
+            level: "medium",
+            day: "2026-02-30",
+            at: "2026-12-01T08:00:00+08:00[PRC]",
+            weight: { value: "70" },
+          }),
+          thing({ count: "9223372036854775808", note: "a\u0000b" }, "t2"),
+        ],
+      },
+    });
+    expect(r.status).toBe(422);
+    const error = r.body["error"] as { code: string; details: unknown[] };
+    expect(error.code).toBe("validation_failed");
+    const t1 = (field: string, code: string) => ({ op: 0, table: "kinds.things", field, code });
+    const t2 = (field: string, code: string) => ({ op: 1, table: "kinds.things", field, code });
+    expect(error.details).toEqual([
+      t1("note", "type_mismatch"),
+      t1("count", "type_mismatch"),
+      t1("amount", "malformed"),
+      t1("done", "type_mismatch"),
+      t1("level", "enum_value"),
+      t1("day", "type_mismatch"),
+      t1("at", "type_mismatch"),
+      t1("weight", "unit_missing"),
+      t2("count", "out_of_range"),
+      t2("note", "type_mismatch"),
+    ]);
+    expect(await seqs()).toEqual(before);
+  });
+
+  it("must give a new record every required field, and cannot clear one", async () => {
+    const t = await typed();
+    const missing = await call(core, "POST", "/v1/writes", {
+      token: t,
+      body: {
+        ops: [
+          {
+            intent: "update",
+            table: "kinds.things",
+            external_key: { id: "t1" },
+            set: { note: "x" },
+          },
+        ],
+      },
+    });
+    expect(missing.status).toBe(422);
+    expect((missing.body["error"] as { details: unknown[] }).details).toEqual([
+      { op: 0, table: "kinds.things", field: "label", code: "required_missing" },
+    ]);
+    await write(core, t, [thing({})]);
+    // An existing record: what is not sent keeps its value.
+    await write(core, t, [
+      { intent: "update", table: "kinds.things", external_key: { id: "t1" }, set: { note: "x" } },
+    ]);
+    const cleared = await call(core, "POST", "/v1/writes", {
+      token: t,
+      body: { ops: [thing({ label: null })] },
+    });
+    expect(cleared.status).toBe(422);
+    expect((cleared.body["error"] as { details: unknown[] }).details).toEqual([
+      { op: 0, table: "kinds.things", field: "label", code: "required_missing" },
+    ]);
   });
 });
 
@@ -601,11 +742,20 @@ describe("a revoke by source key", () => {
   it("is undone by writing the record again, which counts it created, without its old fields", async () => {
     await write(core, token, [nightOp("n1", { app: "com.example.watch" })]);
     await write(core, token, [revokeOp("n1")]);
+    const started_at = "2026-12-01T23:00:00+08:00[Asia/Shanghai]";
     const r = await write(core, token, [
-      { intent: "update", table: "sleep", external_key: { record_id: "n1" }, set: { minutes: 5 } },
+      {
+        intent: "update",
+        table: "sleep",
+        external_key: { record_id: "n1" },
+        set: { started_at, minutes: 5 },
+      },
     ]);
     expect(r["ops"]).toEqual([{ op_index: 0, outcome: "created" }]);
-    expect(await opened("n1")).toEqual({ data: { record_id: "n1", minutes: 5 }, deleted: false });
+    expect(await opened("n1")).toEqual({
+      data: { record_id: "n1", started_at, minutes: 5 },
+      deleted: false,
+    });
     expect((await core.sources("acc_ada"))[0]?.records).toBe(1);
   });
 
@@ -625,6 +775,7 @@ describe("records at rest", () => {
     );
     expect(rows).toEqual([{ data: "", digest: "", deleted: true }]);
   });
+
   it("are sealed: the plain values are nowhere in the table, and another key does not open them", async () => {
     await write(core, token, [nightOp("n1", { app: "com.example.secret-watch" })]);
     const { rows } = await pg.query<Record<string, unknown>>(

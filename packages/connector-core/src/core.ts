@@ -36,7 +36,20 @@ export interface SyncedEvent {
   readonly account: string;
   readonly subscription: string;
   readonly slot: string;
+  /** Records the service took. */
   readonly records: number;
+  /** Records the service refused, set aside (`skipped`). */
+  readonly skipped: number;
+}
+
+/** A record of the source a subscription's slot refused: set aside, and sent again when it changes. */
+export interface SkippedRecord {
+  /** The record's source key: its key fields' values, in the key's order, as JSON. */
+  readonly recordKey: string;
+  /** The service's error code and message. */
+  readonly code: string;
+  readonly message: string;
+  readonly at: string;
 }
 
 export interface ConnectionView {
@@ -74,6 +87,8 @@ export interface SubscriptionView {
   readonly lastError: string | null;
   /** Changes in the source after what was synced. */
   readonly behind: number;
+  /** Records the slot refused, set aside (`skipped` lists them); the others went on. */
+  readonly skipped: number;
   /**
    * The service connection the subscription writes with: the host can tell it from the
    * connections people made themselves (agents, keys), and revokes it when the subscription ends.
@@ -130,6 +145,8 @@ export interface ConnectorCore {
   /** Subscribes a slot to part of a source: creates the target table and fills it. */
   subscribe(request: SubscribeRequest): Promise<SubscriptionView>;
   subscriptions(account: string, slot?: string): Promise<SubscriptionView[]>;
+  /** The records a subscription's slot refused, set aside, oldest first. */
+  skipped(account: string, subscription: string): Promise<SkippedRecord[]>;
   /**
    * Stops a subscription; gives the service connection it wrote with, which the host must revoke
    * (its token is no longer kept here, so nothing else can). Synced rows stay. A host that would
@@ -178,13 +195,14 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           const fresh = await loadSubscription(sub.id);
           if (!fresh) return;
           try {
-            const records = await syncSubscription(ctx, options.saveslot, fresh);
-            if (records > 0) {
+            const { sent, skipped } = await syncSubscription(ctx, options.saveslot, fresh);
+            if (sent > 0 || skipped > 0) {
               options.onSynced?.({
                 account: fresh.account,
                 subscription: fresh.id,
                 slot: fresh.target_slot,
-                records,
+                records: sent,
+                skipped,
               });
             }
           } catch (err) {
@@ -240,11 +258,13 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       last_error: string | null;
       kernel_connection: string | null;
       behind: string;
+      skipped: string;
     }>(
       `select s.id, s.source_account_id, a.source, s.source_slot, s.source_table, s.fields, s.target_slot,
               s.target_table, s.last_sync_at, s.last_error, s.kernel_connection,
               (select count(*) from ${s}.records r where r.source_account_id = s.source_account_id
-                 and r.slot = s.source_slot and r.table_name = s.source_table and r.seq > s.position)::text as behind
+                 and r.slot = s.source_slot and r.table_name = s.source_table and r.seq > s.position)::text as behind,
+              (select count(*) from ${s}.skipped k where k.subscription_id = s.id)::text as skipped
        from ${s}.subscriptions s join ${s}.source_accounts a on a.id = s.source_account_id
        where s.account = $1 ${where} order by s.created_at`,
       [account, ...params],
@@ -261,6 +281,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       lastSyncAt: r.last_sync_at ? new Date(r.last_sync_at).toISOString() : null,
       lastError: r.last_error,
       behind: Number(r.behind),
+      skipped: Number(r.skipped),
       connection: r.kernel_connection,
     }));
   };
@@ -431,6 +452,26 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
 
     subscriptions: (account, slot) =>
       slot === undefined ? view(account, "", []) : view(account, "and s.target_slot = $2", [slot]),
+
+    async skipped(account, subscription) {
+      const { rows } = await ctx.db.query<{
+        record_key: string;
+        code: string;
+        message: string;
+        at: Date;
+      }>(
+        `select k.record_key, k.code, k.message, k.at from ${s}.skipped k
+         join ${s}.subscriptions s on s.id = k.subscription_id
+         where s.account = $1 and s.id = $2 order by k.at, k.seq`,
+        [account, subscription],
+      );
+      return rows.map((r) => ({
+        recordKey: r.record_key,
+        code: r.code,
+        message: r.message,
+        at: new Date(r.at).toISOString(),
+      }));
+    },
 
     async unsubscribe(account, subscription) {
       const { rows } = await ctx.db.query<{ kernel_connection: string | null }>(

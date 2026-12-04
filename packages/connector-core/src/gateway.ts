@@ -7,6 +7,10 @@
 // Writes are by source key only: every table must declare one, since a record is kept as the
 // mirror of the source's record with that key. `update` by key keeps the record as sent (fields
 // not sent keep their value); `revoke` by key marks the source's record deleted and drops its data.
+//
+// A write is checked the way the service checks it (values against their declared types, required
+// fields), so a record the service would refuse is refused here, when the connector reports it,
+// rather than later, when a subscription syncs it.
 
 import {
   type Context,
@@ -18,6 +22,7 @@ import {
   type TableDocument,
 } from "./model.ts";
 import { digest, newId } from "./seal.ts";
+import { checkValue, type ValidationDetail } from "./values.ts";
 
 /** The layout version a connector reads and sends: there is one, the one it created. */
 const SV = 1;
@@ -344,6 +349,7 @@ async function write(
       [c.sourceAccountId],
     );
     const outcomes: Outcome[] = [];
+    const details: ValidationDetail[] = [];
     let seq: number | undefined;
     for (const [i, op] of ops.entries()) {
       if (!isObject(op)) throw invalid(`ops/${i}`, "an op");
@@ -366,6 +372,21 @@ async function write(
       for (const f of table.external_key) {
         if (keyValues[f] === null || keyValues[f] === undefined)
           throw invalid(`ops/${i}/external_key/${f}`, "a value");
+      }
+      const qualified = `${slot}.${table.name}`;
+      const byName = new Map(table.fields.map((f) => [f.name, f]));
+      let keyValid = true;
+      for (const f of table.external_key) {
+        const field = byName.get(f);
+        const code = field && checkValue(field, keyValues[f]);
+        if (code) {
+          details.push({ op: i, table: qualified, field: f, code });
+          keyValid = false;
+        }
+      }
+      if (!keyValid) {
+        outcomes.push("unchanged");
+        continue;
       }
       const key = recordKey(table.external_key, keyValues);
       // Kept as the key has them: text in NFC, so the same record in NFD is the same data.
@@ -428,10 +449,41 @@ async function write(
           );
         }
       }
-      const previous =
-        before && !before.deleted
-          ? (JSON.parse(ctx.sealer.open(before.data, context)) as Record<string, unknown>)
-          : {};
+      let valid = true;
+      for (const [f, v] of Object.entries(set)) {
+        const field = byName.get(f);
+        if (!field) continue;
+        // `null` clears an optional field; a required one cannot be cleared.
+        const code =
+          v === null
+            ? field.required === true
+              ? "required_missing"
+              : undefined
+            : checkValue(field, v);
+        if (code) {
+          details.push({ op: i, table: qualified, field: f, code });
+          valid = false;
+        }
+      }
+      const exists = before !== undefined && !before.deleted;
+      // A record made by this op (new, or made again after the source deleted it) is a row the
+      // service adds: it needs every required field.
+      if (!exists) {
+        for (const f of table.fields) {
+          if (f.required === true && (set[f.name] ?? keyData[f.name] ?? null) === null) {
+            if (!(f.name in set))
+              details.push({ op: i, table: qualified, field: f.name, code: "required_missing" });
+            valid = false;
+          }
+        }
+      }
+      if (!valid) {
+        outcomes.push("unchanged");
+        continue;
+      }
+      const previous = exists
+        ? (JSON.parse(ctx.sealer.open(before.data, context)) as Record<string, unknown>)
+        : {};
       const data = { ...previous, ...set, ...keyData };
       const dataDigest = digest(canonical(data));
       if (before && !before.deleted && before.digest === dataDigest) {
@@ -456,6 +508,10 @@ async function write(
         ],
       );
       outcomes.push(before && !before.deleted ? "updated" : "created");
+    }
+    // Refused as a whole, as the service refuses a write: nothing of it is kept.
+    if (details.length > 0) {
+      throw new CoreError(422, "validation_failed", "values do not fit their fields", { details });
     }
     const count = (o: Outcome) => outcomes.filter((x) => x === o).length;
     const receipt: Record<string, unknown> = {

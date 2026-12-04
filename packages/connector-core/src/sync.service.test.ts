@@ -369,12 +369,12 @@ describe("subscribing", () => {
     await write(core, token, [
       nightOp("n1", { minutes: 400 }),
       nightOp("n2", { minutes: 380 }),
-      // Only a field the subscription does not take.
+      // Only fields the subscription does not take.
       {
         intent: "update",
         table: "health.sleep",
         external_key: { record_id: "n3" },
-        set: { app: "x" },
+        set: { started_at: "2026-11-30T23:00:00+08:00[Asia/Shanghai]", app: "x" },
       },
     ]);
     await write(core, token, [revokeOp("n2")]);
@@ -385,7 +385,9 @@ describe("subscribing", () => {
     expect(sent).toEqual([{ key: expect.any(String), ops: 1 }]);
     expect(sub.behind).toBe(0);
     expect(await position(sub.id)).toBe(await lastSeq());
-    expect(synced).toEqual([{ account: "acc_ada", subscription: sub.id, slot, records: 1 }]);
+    expect(synced).toEqual([
+      { account: "acc_ada", subscription: sub.id, slot, records: 1, skipped: 0 },
+    ]);
     const row = (await rowsOf(`${slot}.sleep`))[0];
     expect(row?.values).toMatchObject({ origin: sourceAccount, record_id: "n1" });
     expect(row?.values).not.toHaveProperty("app");
@@ -847,6 +849,116 @@ describe("a batch sent again after its receipt was lost", () => {
     expect((await lossy.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
     expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
     expect(await position(sub.id)).toBe(await lastSeq());
+  });
+});
+
+describe("a record the slot refuses", () => {
+  /** A slot whose sleep table takes at most 500 minutes: the source's layout has no such bound. */
+  const boundedSlot = () =>
+    userSlot([
+      {
+        name: "sleep",
+        kind: "base",
+        description: "Sleep",
+        time: { type: "none" },
+        fields: [
+          { name: "origin", type: "text", required: true, description: "Origin" },
+          { name: "record_id", type: "text", required: true, description: "ID" },
+          { name: "minutes", type: "integer", max: "500", description: "Minutes" },
+        ],
+        external_key: ["origin", "record_id"],
+      },
+    ]);
+
+  it("is set aside with the service's reason, and the records around it reach the slot", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [
+      nightOp("n1", { minutes: 400 }),
+      nightOp("n2", { minutes: 600 }),
+      nightOp("n3", { minutes: 300 }),
+    ]);
+    const slot = await boundedSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n3: "300" });
+    expect(sub).toMatchObject({ behind: 0, skipped: 1, lastError: null });
+    expect(await position(sub.id)).toBe(await lastSeq());
+    const skipped = await core.skipped("acc_ada", sub.id);
+    expect(skipped).toEqual([
+      {
+        recordKey: '["n2"]',
+        code: "validation_failed",
+        message: expect.any(String),
+        at: expect.any(String),
+      },
+    ]);
+    expect(synced).toEqual([
+      { account: "acc_ada", subscription: sub.id, slot, records: 2, skipped: 1 },
+    ]);
+    // Later changes go on; and the record, once the source changes it, is sent again.
+    await write(core, token, [nightOp("n4", { minutes: 200 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toMatchObject({ n4: "200" });
+    await write(core, token, [nightOp("n2", { minutes: 450 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({
+      n1: "400",
+      n2: "450",
+      n3: "300",
+      n4: "200",
+    });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ skipped: 0, behind: 0 });
+    expect(await core.skipped("acc_ada", sub.id)).toEqual([]);
+    // Another account sees none of it.
+    expect(await core.skipped("acc_bo", sub.id)).toEqual([]);
+  });
+
+  it("is found by sending one at a time when the service names no op", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [
+      nightOp("n1", { minutes: 400 }),
+      nightOp("n2", { minutes: 380 }),
+      nightOp("n3", { minutes: 300 }),
+    ]);
+    const slot = await userSlot();
+    const batches: number[] = [];
+    const picky = createConnectorCore({
+      database: pgliteDatabase(pg),
+      key: KEY,
+      saveslot: {
+        baseUrl: BASE,
+        fetch: async (input, init) => {
+          if (pathOf(input) === "/v1/writes") {
+            const body = JSON.parse(String(init?.body)) as {
+              ops: { external_key: { record_id: string } }[];
+            };
+            batches.push(body.ops.length);
+            if (body.ops.some((o) => o.external_key.record_id === "n2")) {
+              return Response.json(
+                { error: { code: "invalid_argument", message: "refused", reason: "malformed" } },
+                { status: 400 },
+              );
+            }
+          }
+          return toService(input, init);
+        },
+      },
+    });
+    const connection = await issue();
+    const sub = await picky.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["minutes"],
+      targetSlot: slot,
+      connection,
+    });
+    expect(batches).toEqual([3, 1, 1, 1]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n3: "300" });
+    expect(sub).toMatchObject({ behind: 0, skipped: 1, lastError: null });
+    expect((await picky.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+      ['["n2"]', "invalid_argument"],
+    ]);
   });
 });
 
