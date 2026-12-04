@@ -1,0 +1,770 @@
+// Subscriptions against the real local service: what `subscribe` checks and creates, how the
+// source's changes reach the slot, and what happens when the service cannot be reached, refuses
+// the subscription's connection, or several syncs run at once.
+
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { socketFetch } from "../../connector-ts/src/testing/socket-fetch.fixture.ts";
+import { type RunningService, runService, socketFile } from "../../daemon/src/service.ts";
+import { initLocalHome, sessionFile } from "../../service/src/index.ts";
+import { osFileLock } from "../../store-pglite/src/index.ts";
+import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
+import {
+  type ConnectorCore,
+  createConnectorCore,
+  pgliteDatabase,
+  type SubscriptionView,
+  type SyncedEvent,
+} from "./index.ts";
+import { connected, KEY, nightOp, revokeOp, write } from "./testing/core.fixture.ts";
+
+const T = 60_000;
+const root = mkdtempSync(join(tmpdir(), "saveslot-connector-core-sync-"));
+const home = join(root, "home");
+const BASE = "http://saveslot.local";
+let service: RunningService;
+let session = "";
+
+const viaSocket = () => socketFetch(socketFile(home));
+
+beforeAll(async () => {
+  await initLocalHome({
+    home,
+    backend: testBackend(),
+    lock: osFileLock,
+    now: new Date().toISOString(),
+  });
+  service = await runService({ home, version: "t", signals: false, log: () => {} });
+  expect(service.state).toBe("ready");
+  session = readFileSync(sessionFile(home), "utf8").trim();
+}, T);
+afterAll(async () => {
+  await service?.stop();
+  rmSync(root, { recursive: true, force: true });
+}, T);
+
+/** A call to the service as the user. */
+async function asUser(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Record<string, unknown>> {
+  const response = await viaSocket()(`${BASE}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const parsed = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(parsed)}`);
+  return parsed;
+}
+
+interface Row {
+  row: string;
+  ver: string;
+  values: Record<string, unknown>;
+}
+
+/** The rows of a table, as the user reads them. */
+async function rowsOf(table: string): Promise<Row[]> {
+  const result = await asUser("POST", "/v1/query", { table, limit: 100 });
+  expect(result["next_cursor"] ?? null).toBeNull();
+  return result["rows"] as Row[];
+}
+
+/** The rows of a table, by source key, with the minutes as text. */
+async function minutesOf(table: string): Promise<Record<string, string>> {
+  return Object.fromEntries(
+    (await rowsOf(table))
+      .map((r) => [String(r.values["record_id"]), String(r.values["minutes"])] as const)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+}
+
+/** A table of the slot's schema, as the user reads it. */
+async function schemaTable(slot: string, table: string): Promise<Record<string, unknown>> {
+  const schema = await asUser("GET", `/v1/slots/${slot}/schema`);
+  const tables = (schema["document"] as { tables: Record<string, unknown>[] }).tables;
+  const found = tables.find((t) => t["name"] === table);
+  if (!found) throw new Error(`no table ${table} in ${slot}`);
+  return found;
+}
+
+let slotCount = 0;
+/** A new slot of the user's, with a table of notes, under a name no other test uses. */
+async function userSlot(tables: unknown[] = []): Promise<string> {
+  const slot = `s${++slotCount}_${process.pid}`;
+  await asUser("POST", "/v1/drafts", {
+    document: {
+      slot,
+      base_version: null,
+      timezone: "Asia/Shanghai",
+      tables: [
+        {
+          name: "notes",
+          kind: "base",
+          description: "Notes",
+          time: { type: "none" },
+          fields: [{ name: "note", type: "text", description: "Note" }],
+        },
+        ...tables,
+      ],
+    },
+  });
+  return slot;
+}
+
+/** A connection of the service for one subscription. */
+let issued = 0;
+async function issue(slots?: string[]): Promise<{ token: string; id: string }> {
+  const made = await asUser("POST", "/v1/connections", {
+    name: `health → slot ${++issued}`,
+    ...(slots === undefined ? {} : { slots }),
+  });
+  return { token: made["token"] as string, id: made["id"] as string };
+}
+
+/** The service as the core reaches it: down while `down` is set; every write it is sent, counted. */
+let down = false;
+const sent: { key: string | null; ops: number }[] = [];
+const toService: typeof fetch = async (input, init) => {
+  if (down) throw new Error("the service is unreachable");
+  if (init?.method === "POST" && pathOf(input) === "/v1/writes") {
+    const body = JSON.parse(String(init.body)) as { ops: unknown[] };
+    sent.push({ key: new Headers(init.headers).get("idempotency-key"), ops: body.ops.length });
+  }
+  return viaSocket()(input, init);
+};
+
+function pathOf(input: string | URL | Request): string {
+  return new URL(input instanceof Request ? input.url : String(input)).pathname;
+}
+
+let pg: PGlite;
+let core: ConnectorCore;
+let synced: SyncedEvent[];
+let errors: { subscription: string; error: unknown }[];
+
+function coreOn(db: PGlite): ConnectorCore {
+  return createConnectorCore({
+    database: pgliteDatabase(db),
+    key: KEY,
+    saveslot: { baseUrl: BASE, fetch: toService },
+    onSynced: (e) => synced.push(e),
+    onSyncError: (subscription, error) => errors.push({ subscription, error }),
+  });
+}
+
+beforeEach(async () => {
+  down = false;
+  sent.length = 0;
+  synced = [];
+  errors = [];
+  pg = new PGlite();
+  core = coreOn(pg);
+  await core.migrate();
+});
+
+/** A source account of acc_ada with a connector that declared the health layout. */
+async function source(account = "acc_ada") {
+  return connected(core, account);
+}
+
+async function subscribe(
+  sourceAccount: string,
+  targetSlot: string,
+  options: { fields?: string[]; targetTable?: string; account?: string; slots?: string[] } = {},
+): Promise<SubscriptionView & { connection: string }> {
+  const connection = await issue(options.slots);
+  const sub = await core.subscribe({
+    account: options.account ?? "acc_ada",
+    sourceAccount,
+    sourceSlot: "health",
+    sourceTable: "sleep",
+    fields: options.fields ?? ["started_at", "minutes"],
+    targetSlot,
+    ...(options.targetTable === undefined ? {} : { targetTable: options.targetTable }),
+    connection,
+  });
+  return { ...sub, connection: connection.id };
+}
+
+/** The position a subscription has synced to. */
+async function position(id: string): Promise<number> {
+  const { rows } = await pg.query<{ position: string }>(
+    "select position::text as position from connector_core.subscriptions where id = $1",
+    [id],
+  );
+  return Number(rows[0]?.position);
+}
+
+async function lastSeq(): Promise<number> {
+  const { rows } = await pg.query<{ seq: string }>(
+    "select max(seq)::text as seq from connector_core.records",
+  );
+  return Number(rows[0]?.seq);
+}
+
+describe("subscribing", () => {
+  it("refuses a source account, slot or table that is not there", async () => {
+    const { sourceAccount } = await source();
+    const base = {
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["minutes"],
+      targetSlot: "anywhere",
+      connection: { token: "sls_not_used" },
+    };
+    for (const wrong of [
+      { sourceAccount: "sa_no_such" },
+      { sourceSlot: "mail" },
+      { sourceTable: "steps" },
+      { account: "acc_bo" },
+    ]) {
+      await expect(
+        core.subscribe({ ...base, ...wrong }),
+        JSON.stringify(wrong),
+      ).rejects.toMatchObject({
+        status: 404,
+        code: "not_found",
+        extra: { reason: "source_table" },
+      });
+    }
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+  });
+
+  it("refuses fields the source table does not have, and no fields at all", async () => {
+    const { sourceAccount } = await source();
+    const base = {
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      targetSlot: "anywhere",
+      connection: { token: "sls_not_used" },
+    };
+    await expect(
+      core.subscribe({ ...base, fields: ["minutes", "steps", "heart_rate"] }),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      extra: { reason: "fields", fields: ["steps", "heart_rate"] },
+    });
+    await expect(core.subscribe({ ...base, fields: [] })).rejects.toMatchObject({
+      status: 400,
+      extra: { reason: "fields", fields: [] },
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it("creates the target table: origin and the source key as its key, and only the chosen fields", async () => {
+    const { sourceAccount } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["started_at", "minutes"] });
+    expect(sub).toMatchObject({
+      sourceAccount,
+      source: "health-connect",
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["started_at", "minutes"],
+      targetSlot: slot,
+      targetTable: "sleep",
+      lastError: null,
+      behind: 0,
+    });
+    const table = await schemaTable(slot, "sleep");
+    expect((table["fields"] as { name: string }[]).map((f) => f.name)).toEqual([
+      "origin",
+      "record_id",
+      "started_at",
+      "minutes",
+    ]);
+    expect(table["external_key"]).toEqual(["origin", "record_id"]);
+    // The event time is kept when its field is chosen.
+    expect(table["time"]).toMatchObject({ type: "event", field: "started_at" });
+  });
+
+  it("makes a table without event time when the time field is not chosen", async () => {
+    const { sourceAccount } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"], targetTable: "nights" });
+    const table = await schemaTable(slot, "nights");
+    expect(table["time"]).toMatchObject({ type: "none" });
+    expect((table["fields"] as { name: string }[]).map((f) => f.name)).toEqual([
+      "origin",
+      "record_id",
+      "minutes",
+    ]);
+  });
+
+  it("takes a table already in the slot with the same source key", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    const first = await subscribe(sourceAccount, slot, { fields: ["started_at", "minutes"] });
+    const second = await subscribe(sourceAccount, slot, { fields: ["started_at", "minutes"] });
+    expect(second.id).not.toBe(first.id);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+  });
+
+  it("refuses a table already in the slot with another source key, and keeps no subscription", async () => {
+    const { sourceAccount } = await source();
+    const slot = await userSlot([
+      {
+        name: "nights",
+        kind: "base",
+        description: "Nights kept by hand",
+        time: { type: "none" },
+        fields: [
+          { name: "record_id", type: "text", description: "ID" },
+          { name: "minutes", type: "integer", description: "How long" },
+        ],
+        external_key: ["record_id"],
+      },
+    ]);
+    await expect(
+      subscribe(sourceAccount, slot, { fields: ["minutes"], targetTable: "nights" }),
+    ).rejects.toMatchObject({ status: 409, code: "conflict", extra: { reason: "target_table" } });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+  });
+
+  it("fills the table with what the source has, skipping records with none of the chosen fields", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [
+      nightOp("n1", { minutes: 400 }),
+      nightOp("n2", { minutes: 380 }),
+      // Only a field the subscription does not take.
+      {
+        intent: "update",
+        table: "health.sleep",
+        external_key: { record_id: "n3" },
+        set: { app: "x" },
+      },
+    ]);
+    await write(core, token, [revokeOp("n2")]);
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    // A record deleted before it was ever synced is not sent.
+    expect(sent).toEqual([{ key: expect.any(String), ops: 1 }]);
+    expect(sub.behind).toBe(0);
+    expect(await position(sub.id)).toBe(await lastSeq());
+    expect(synced).toEqual([{ account: "acc_ada", subscription: sub.id, slot, records: 1 }]);
+    const row = (await rowsOf(`${slot}.sleep`))[0];
+    expect(row?.values).toMatchObject({ origin: sourceAccount, record_id: "n1" });
+    expect(row?.values).not.toHaveProperty("app");
+    expect(row?.values).not.toHaveProperty("started_at");
+  });
+
+  it("keeps the subscription's connection sealed", async () => {
+    const { sourceAccount } = await source();
+    const slot = await userSlot();
+    const connection = await issue();
+    await core.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["minutes"],
+      targetSlot: slot,
+      connection,
+    });
+    const { rows } = await pg.query("select * from connector_core.subscriptions");
+    expect(JSON.stringify(rows)).not.toContain(connection.token);
+  });
+
+  it("works with a connection of the service limited to the target slot", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"], slots: [slot] });
+    await write(core, token, [nightOp("n2", { minutes: 300 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "300" });
+    expect((await core.subscriptions("acc_ada", slot))[0]).toMatchObject({
+      id: sub.id,
+      lastError: null,
+      behind: 0,
+    });
+  });
+
+  it("is refused by the service with a connection limited to another slot", async () => {
+    const { sourceAccount } = await source();
+    const slot = await userSlot();
+    const other = await userSlot();
+    await expect(
+      subscribe(sourceAccount, slot, { fields: ["minutes"], slots: [other] }),
+    ).rejects.toMatchObject({ status: 502 });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+  });
+});
+
+describe("a source's changes", () => {
+  it("reach the slot: new records, changed ones and deletions", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await write(core, token, [nightOp("n1", { minutes: 400 }), nightOp("n2", { minutes: 380 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "380" });
+    await write(core, token, [nightOp("n1", { minutes: 410 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "410", n2: "380" });
+    await write(core, token, [revokeOp("n2")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "410" });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+  });
+
+  it("do not send a field that is not taken, and a change only to such a field writes nothing new", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400, app: "a" })]);
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    const before = await rowsOf(`${slot}.sleep`);
+    await write(core, token, [nightOp("n1", { minutes: 400, app: "b" })]);
+    await core.idle();
+    expect((await rowsOf(`${slot}.sleep`)).map((r) => r.ver)).toEqual(before.map((r) => r.ver));
+  });
+
+  // The service does not revive a revoked row (03-data-model «按来源键写入»): the write is sent
+  // and skipped there, and the sync goes on.
+  it("do not bring back a record deleted at the source and then made again", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await core.idle();
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+    sent.length = 0;
+    await write(core, token, [nightOp("n1", { minutes: 405 })]);
+    await core.idle();
+    expect(sent).toHaveLength(1);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+  });
+
+  it("do not take away a row the user changed: the deletion waits for the user", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await core.idle();
+    const [n1] = await rowsOf(`${slot}.sleep`);
+    await asUser("POST", "/v1/writes", {
+      ops: [
+        {
+          intent: "update",
+          table: `${slot}.sleep`,
+          row: n1?.row,
+          ver: n1?.ver,
+          set: { minutes: 999 },
+        },
+      ],
+    });
+    const pendingBefore = await asUser("GET", "/v1/pending");
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "999" });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+    // The deletion at the version the sync wrote is a conflict for the user on that row.
+    const pendingAfter = await asUser("GET", "/v1/pending");
+    expect(pendingAfter["total"]).toBe((pendingBefore["total"] as number) + 1);
+    expect(pendingAfter["items"]).toContainEqual(
+      expect.objectContaining({
+        type: "conflict",
+        status: "open",
+        slot,
+        target: expect.objectContaining({ table: `${slot}.sleep`, row: n1?.row }),
+      }),
+    );
+  });
+
+  it("reach two subscriptions of different slots, each on its own", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const one = await userSlot();
+    const two = await userSlot();
+    const a = await subscribe(sourceAccount, one, { fields: ["minutes"] });
+    const b = await subscribe(sourceAccount, two, {
+      fields: ["started_at"],
+      targetTable: "nights",
+    });
+    await write(core, token, [nightOp("n2", { minutes: 300 })]);
+    await core.idle();
+    expect(await minutesOf(`${one}.sleep`)).toEqual({ n1: "400", n2: "300" });
+    expect((await rowsOf(`${two}.nights`)).map((r) => r.values["record_id"]).sort()).toEqual([
+      "n1",
+      "n2",
+    ]);
+    // One that cannot sync does not hold the other back.
+    await asUser("DELETE", `/v1/connections/${b.connection}`);
+    await write(core, token, [nightOp("n3", { minutes: 200 })]);
+    await core.idle();
+    expect(await minutesOf(`${one}.sleep`)).toEqual({ n1: "400", n2: "300", n3: "200" });
+    const views = await core.subscriptions("acc_ada");
+    expect(views.find((v) => v.id === a.id)).toMatchObject({ behind: 0, lastError: null });
+    expect(views.find((v) => v.id === b.id)).toMatchObject({ behind: 1 });
+    expect(views.find((v) => v.id === b.id)?.lastError).not.toBeNull();
+    expect(await core.subscriptions("acc_ada", one)).toHaveLength(1);
+    expect((await core.subscriptions("acc_ada", two))[0]?.id).toBe(b.id);
+  });
+
+  it("stop reaching a slot that unsubscribed; its rows stay, and the host gets the connection to revoke", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    expect(await core.unsubscribe("acc_ada", sub.id)).toEqual({ connection: sub.connection });
+    await expect(core.unsubscribe("acc_ada", sub.id)).rejects.toMatchObject({ status: 404 });
+    sent.length = 0;
+    await write(core, token, [nightOp("n2", { minutes: 300 }), revokeOp("n1")]);
+    await core.idle();
+    await core.catchUp();
+    expect(sent).toEqual([]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    const { rows } = await pg.query("select * from connector_core.row_map");
+    expect(rows).toEqual([]);
+  });
+
+  it("gives no connection to revoke for a subscription made without its id", async () => {
+    const { sourceAccount } = await source();
+    const slot = await userSlot();
+    const { token } = await issue();
+    const sub = await core.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["minutes"],
+      targetSlot: slot,
+      connection: { token },
+    });
+    expect(await core.unsubscribe("acc_ada", sub.id)).toEqual({ connection: null });
+  });
+});
+
+describe("a sync that fails", () => {
+  it("keeps its position and its error while the service is unreachable, and the catch-up brings it in", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    const at = await position(sub.id);
+    down = true;
+    await write(core, token, [nightOp("n1", { minutes: 400 }), nightOp("n2", { minutes: 300 })]);
+    await write(core, token, [nightOp("n1", { minutes: 410 })]);
+    await core.idle();
+    expect(await position(sub.id)).toBe(at);
+    // Two records changed since the last sync.
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 2,
+      lastError: expect.stringContaining("unreachable"),
+    });
+    // A change while a sync runs joins it; a sync that failed is not run again until the next.
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(errors.map((e) => e.subscription))).toEqual(new Set([sub.id]));
+    // Still down: the catch-up fails the same way and moves nothing.
+    await core.catchUp();
+    expect(await position(sub.id)).toBe(at);
+    down = false;
+    await core.catchUp();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "410", n2: "300" });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+    expect(await position(sub.id)).toBe(await lastSeq());
+    expect(synced.at(-1)).toMatchObject({ subscription: sub.id, records: 2 });
+  });
+
+  it("keeps its position and the service's refusal when the service no longer takes its connection", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    const at = await position(sub.id);
+    await asUser("DELETE", `/v1/connections/${sub.connection}`);
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await core.idle();
+    expect(await position(sub.id)).toBe(at);
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 1 });
+    expect((await core.subscriptions("acc_ada"))[0]?.lastError).toMatch(/^GET /);
+    expect(errors[0]?.error).toMatchObject({ status: 401, extra: { upstream_status: 401 } });
+    // Nothing reached the slot, and a catch-up does not make it so.
+    await core.catchUp();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+  });
+
+  it("is recorded on subscribing when the backfill cannot be sent, and caught up later", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    // The table is made, then the service goes away before the backfill.
+    const connection = await issue();
+    let reads = 0;
+    const flaky = createConnectorCore({
+      database: pgliteDatabase(pg),
+      key: KEY,
+      saveslot: {
+        baseUrl: BASE,
+        fetch: (input, init) => {
+          if (pathOf(input).endsWith("/tables") && reads++ === 0) {
+            return Promise.reject(new Error("the service is unreachable"));
+          }
+          return toService(input, init);
+        },
+      },
+    });
+    const sub = await flaky.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["minutes"],
+      targetSlot: slot,
+      connection,
+    });
+    expect(sub).toMatchObject({ behind: 1, lastError: expect.stringContaining("unreachable") });
+    await flaky.catchUp();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+  });
+});
+
+describe("a sync of many records", () => {
+  it("goes in batches by seq, sending each record once, and none is left behind", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    sent.length = 0;
+    // 250 records, seqs 1 to 250: past 100, where seqs as text would sort out of order.
+    await write(
+      core,
+      token,
+      Array.from({ length: 250 }, (_, i) => nightOp(`n${i}`, { minutes: i })),
+    );
+    await core.idle();
+    expect(sent.map((s) => s.ops)).toEqual([100, 100, 50]);
+    expect(sent.map((s) => s.key)).toEqual([
+      `${sub.id}.0.100`,
+      `${sub.id}.100.200`,
+      `${sub.id}.200.250`,
+    ]);
+    const ids = new Set<unknown>();
+    let cursor: unknown = null;
+    do {
+      const page = await asUser("POST", "/v1/query", {
+        table: `${slot}.sleep`,
+        limit: 100,
+        ...(cursor === null ? {} : { cursor }),
+      });
+      for (const r of page["rows"] as Row[]) ids.add(r.values["record_id"]);
+      cursor = page["next_cursor"] ?? null;
+    } while (cursor !== null);
+    expect(ids.size).toBe(250);
+    expect(await position(sub.id)).toBe(250);
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+  });
+});
+
+describe("syncs at the same time", () => {
+  it("write each record once when changes come quickly one after another", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    sent.length = 0;
+    await Promise.all(
+      Array.from({ length: 8 }, (_, i) => write(core, token, [nightOp(`n${i}`, { minutes: i })])),
+    );
+    await core.idle();
+    const rows = await rowsOf(`${slot}.sleep`);
+    expect(rows.map((r) => r.values["record_id"]).sort()).toEqual(
+      Array.from({ length: 8 }, (_, i) => `n${i}`),
+    );
+    // No record went out twice, and no idempotency key was used twice.
+    expect(sent.reduce((n, s) => n + s.ops, 0)).toBe(8);
+    expect(new Set(sent.map((s) => s.key)).size).toBe(sent.length);
+    expect(await position(sub.id)).toBe(await lastSeq());
+  });
+
+  it("from two processes on one database write each record once and end at the same position", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    down = true;
+    await write(
+      core,
+      token,
+      Array.from({ length: 30 }, (_, i) => nightOp(`n${i}`, { minutes: i })),
+    );
+    await core.idle();
+    down = false;
+    sent.length = 0;
+    const other = coreOn(pg);
+    await Promise.all([core.catchUp(), other.catchUp(), core.catchUp()]);
+    const rows = await rowsOf(`${slot}.sleep`);
+    expect(rows).toHaveLength(30);
+    expect(new Set(rows.map((r) => r.values["record_id"])).size).toBe(30);
+    // Whatever went out twice went under the same key, so the service applied it once.
+    const byKey = new Map<string | null, number>();
+    for (const s of sent) byKey.set(s.key, s.ops);
+    expect([...byKey.values()].reduce((n, x) => n + x, 0)).toBe(30);
+    expect(await position(sub.id)).toBe(await lastSeq());
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
+  });
+
+  it("send a batch again under the same key after its receipt was lost", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    let lose = true;
+    const keys: (string | null)[] = [];
+    const lossy = createConnectorCore({
+      database: pgliteDatabase(pg),
+      key: KEY,
+      saveslot: {
+        baseUrl: BASE,
+        fetch: async (input, init) => {
+          const response = await toService(input, init);
+          if (pathOf(input) === "/v1/writes") {
+            keys.push(new Headers(init?.headers).get("idempotency-key"));
+            if (lose) {
+              lose = false;
+              throw new Error("the answer was lost");
+            }
+          }
+          return response;
+        },
+      },
+    });
+    await write(lossy, token, [nightOp("n1", { minutes: 400 })]);
+    await lossy.idle();
+    expect((await lossy.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 1 });
+    await lossy.catchUp();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    expect(await position(sub.id)).toBe(await lastSeq());
+    // The row map was filled from the replayed receipt: a deletion at the source still reaches it.
+    await write(lossy, token, [revokeOp("n1")]);
+    await lossy.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({});
+  });
+});
+
+describe("forgetting an account with subscriptions", () => {
+  it("stops its syncs, and leaves the rows already synced in the slot", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await core.forgetAccount("acc_ada");
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+    sent.length = 0;
+    await core.catchUp();
+    expect(sent).toEqual([]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+  });
+});
