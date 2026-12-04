@@ -34,12 +34,21 @@
 // pending deletion lists.
 
 import { createHash } from "node:crypto";
-import type { CompiledBaseTable, JsonValue, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
+import {
+  type CompiledBaseTable,
+  canonicalize,
+  type JsonValue,
+  type PartitionId,
+  type Seq,
+  type TableId,
+  type TenantId,
+} from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { encodeDeletion } from "../delete/index.ts";
+import type { DerivedWrite } from "../derive/index.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
-import { appendOperation, readEvents } from "../log/log.ts";
+import { appendOperation, readEvents, readTail } from "../log/log.ts";
 import {
   actorsNow,
   type Blocks,
@@ -56,11 +65,23 @@ import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/zone.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
-import { intervalOut } from "../write/receipt.ts";
+import {
+  DERIVED_SHOWN,
+  type DerivedChange,
+  derivedChangesOf,
+  intervalOut,
+} from "../write/receipt.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
+import { derivedPositions, derivedReads, refreshDerivedAround } from "./deletion-derived.ts";
 import type { ItemEventsOut } from "./deletion-items.ts";
-import { type DeletionPlan, type PreviewRow, planDeletion, previewRows } from "./deletion-plan.ts";
+import {
+  affectedHash,
+  type DeletionPlan,
+  type PreviewRow,
+  planDeletion,
+  previewRows,
+} from "./deletion-plan.ts";
 import { randomCrockford } from "./ids.ts";
 
 /** The grace period of a privacy deletion (03-deletion «撤回与宽限期»: 24 hours). */
@@ -197,6 +218,11 @@ export interface DeletionPreview {
   readonly now_awaiting_total: number;
   readonly superseded: readonly SupersededItem[];
   readonly superseded_total: number;
+  /**
+   * Derived tables whose group key comes from a text field: the groups the deletion empties, whose
+   * key values are cleared with them (04-contract-types `DeletionPreviewResult`). Absent when none.
+   */
+  readonly group_keys_cleared?: readonly { readonly table: string; readonly count: number }[];
   readonly not_deleted: readonly NotDeleted[];
 }
 
@@ -222,12 +248,10 @@ export interface DeletionReceipt
   readonly seq: Seq;
   readonly rows: readonly (PreviewRow & { readonly ver?: string })[];
   readonly rows_total: number;
-  /**
-   * The derived values the deletion changes: none, as a deletion reaching a table a derived table
-   * reads is refused in this version (`derived`).
-   */
-  readonly derived: readonly never[];
-  readonly derived_total: 0;
+  /** The derived values the deletion changes, the first `DERIVED_SHOWN` (first receipt only). */
+  readonly derived: readonly DerivedChange[];
+  /** First receipt: all the derived values it changes; a replayed one: none (`omitted`). */
+  readonly derived_total: number;
   readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
   /** A replayed receipt rebuilt from the event: the rows' details are not (04-contract-types §5.4). */
@@ -349,10 +373,22 @@ function previewOf(
     }
   });
   const byFirst = <T extends { seq?: Seq; item?: unknown }>(xs: T[]) => xs.slice(0, LIST_LIMIT);
+  // The derived values the deletion changes (03-deletion «预览与回执要写明的内容»: "重算多少个派生
+  // 值"), counted as a write's receipt counts them; and the groups it empties whose key is text.
+  const derivedChanges = derivedChangesOf(plan.derived ?? [], plan.schema, "").length;
+  const cleared = new Map<string, number>();
+  for (const w of plan.derived ?? []) {
+    if (!w.target.emptied) continue;
+    const t = plan.schema.tables.find((x) => x.id === w.target.table);
+    if (t === undefined || t.kind !== "derived" || t.rule.scope.kind === "tenant") continue;
+    const keys = t.rule.scope.key;
+    if (!t.fields.some((f) => keys.includes(f.id) && f.type === "text")) continue;
+    cleared.set(t.name, (cleared.get(t.name) ?? 0) + 1);
+  }
   return {
     slot: plan.slot,
     kind: "privacy",
-    totals: { sources: plan.sources.length, rows: rows.length, derived: 0 },
+    totals: { sources: plan.sources.length, rows: rows.length, derived: derivedChanges },
     rows,
     total: rows.length,
     now_effective: byFirst(nowEffective),
@@ -361,6 +397,9 @@ function previewOf(
     now_awaiting_total: nowAwaiting.length,
     superseded: superseded.slice(0, LIST_LIMIT),
     superseded_total: superseded.length,
+    ...(cleared.size > 0
+      ? { group_keys_cleared: [...cleared].map(([table, count]) => ({ table, count })) }
+      : {}),
     not_deleted: notDeleted,
   };
 }
@@ -400,13 +439,15 @@ export async function previewDeletion(
   params: { readonly sources: readonly string[] },
   o: { readonly visibility?: Visibility } = {},
 ): Promise<PreviewOutcome> {
-  return store.read(async (tx) =>
+  return withPlan(store, async (tx, derive) =>
     outcomeOf(
       tx,
-      await planDeletion(tx, {
-        sourceIds: params.sources,
-        ...(o.visibility !== undefined ? { visibility: o.visibility } : {}),
-      }),
+      await derive(
+        await planDeletion(tx, {
+          sourceIds: params.sources,
+          ...(o.visibility !== undefined ? { visibility: o.visibility } : {}),
+        }),
+      ),
     ),
   );
 }
@@ -426,7 +467,7 @@ export async function repreviewDeletion(
     readonly visibility?: Visibility;
   },
 ): Promise<PreviewOutcome> {
-  return store.read(async (tx) => {
+  return withPlan(store, async (tx, derive) => {
     seenOrNotGiven(input.visibility ?? { kind: "all" }, input.binding);
     if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
       throw new WriteError("handle_expired", "this deletion was confirmed already", {
@@ -446,11 +487,14 @@ export async function repreviewDeletion(
     }
     let plan: DeletionPlan;
     try {
-      plan = await planDeletion(tx, {
-        sourceIds: input.binding.sources,
-        ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
-      });
+      plan = await derive(
+        await planDeletion(tx, {
+          sourceIds: input.binding.sources,
+          ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
+        }),
+      );
     } catch (e) {
+      if (e instanceof NeedsTrial) throw e;
       if (!(e instanceof WriteError)) throw e;
       throw new WriteError("preview_outdated", "what the preview lists has changed", {
         preview_refused: { code: e.code, ...(e.detail as Record<string, unknown>) },
@@ -480,6 +524,8 @@ function receiptOf(
   replayed: boolean,
   /** The items opened, in the order of `now_awaiting` (the item events'). */
   opened: readonly string[] = [],
+  /** The derived values the deletion changed, all of them (first receipt). */
+  derived: readonly DerivedChange[] = [],
 ): DeletionReceipt {
   const { slot: _slot, rows, total: _total, now_awaiting, ...rest } = preview;
   return {
@@ -503,8 +549,8 @@ function receiptOf(
       return v !== undefined ? { ...r, ver: verOf(v as Seq, d.rc) } : r;
     }),
     rows_total: rows.length,
-    derived: [],
-    derived_total: 0,
+    derived: derived.slice(0, DERIVED_SHOWN),
+    derived_total: derived.length,
     retained_metadata: RETAINED_METADATA,
     ...(replayed ? { replayed: true as const } : {}),
   };
@@ -844,10 +890,13 @@ export async function confirmDeletion(
         new WriteError("preview_outdated", "what the preview lists has changed", detail as never);
       let plan: DeletionPlan;
       try {
-        plan = await planDeletion(tx, {
-          sourceIds: input.binding.sources,
-          visibility: ctx.visibility,
-        });
+        plan = await planWithDerived(
+          tx,
+          await planDeletion(tx, {
+            sourceIds: input.binding.sources,
+            visibility: ctx.visibility,
+          }),
+        );
       } catch (e) {
         if (!(e instanceof WriteError)) throw e;
         throw outdated({
@@ -874,7 +923,7 @@ export async function confirmDeletion(
         sources: [...plan.sources],
         positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
       });
-      const { seq, items } = await appendDeletion(tx, plan, {
+      const { seq, items, derived } = await appendDeletion(tx, plan, {
         id,
         dueAt,
         actor: ctx.actor,
@@ -902,6 +951,11 @@ export async function confirmDeletion(
           vers,
           false,
           items.flatMap((out) => out.opened.map((o) => o.id)),
+          derivedChangesOf(
+            derived,
+            plan.schema,
+            (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot,
+          ),
         ),
         registered: { id, seq, dueAt, positions: plan.positions, sources: plan.sources },
         effect: { effect: "appended", seq, restores: rc },
@@ -944,8 +998,15 @@ export async function appendDeletion(
     readonly head?: Readonly<Record<string, JsonValue>>;
     /** The new items' IDs (`pi_…`). */
     readonly newId: () => string;
+    /** New derived partitions' IDs (`p_…`); random when not given. */
+    readonly newPartitionId?: () => PartitionId;
   },
-): Promise<{ readonly seq: Seq; readonly items: readonly ItemEventsOut[] }> {
+): Promise<{
+  readonly seq: Seq;
+  readonly items: readonly ItemEventsOut[];
+  /** The derived writes appended after it (./deletion-derived.ts). */
+  readonly derived: readonly DerivedWrite[];
+}> {
   const listed = plan.rows.filter((r) => r.result.result.listed);
   const items = plan.itemEvents(d.newId);
   const blocks = {
@@ -975,22 +1036,149 @@ export async function appendDeletion(
       superseded: items.flatMap((x) => x.superseded).sort(),
     }),
   };
-  const op = await appendOperation(tx, {
-    actor: d.actor,
-    now: d.now,
-    events: [
-      { type: "deletion.confirmed", slot: plan.slot, blocks } as NewEvent,
-      ...items.flatMap((x) => x.events),
-    ],
-  });
-  const seq = op.events[0]?.seq as Seq;
-  if (seq !== plan.self) {
-    throw new WriteError("internal", "the deletion event did not get the seq worked out for it", {
+  let seq: Seq | undefined;
+  // The derived writes after the deletion and its items (09 §4.4), for every partition an
+  // affected row falls in before or after (./deletion-derived.ts).
+  const { derived } = await refreshDerivedAround(
+    tx,
+    {
+      schema: plan.schema,
+      rows: plan.rows.map((r) => ({ table: r.table.id as TableId, row: r.id })),
+      actor: d.actor,
+      newPartitionId: d.newPartitionId ?? (() => `p_${randomCrockford(16)}` as PartitionId),
+    },
+    async () => {
+      const op = await appendOperation(tx, {
+        actor: d.actor,
+        now: d.now,
+        events: [
+          { type: "deletion.confirmed", slot: plan.slot, blocks } as NewEvent,
+          ...items.flatMap((x) => x.events),
+        ],
+      });
+      seq = op.events[0]?.seq as Seq;
+      if (seq !== plan.self) {
+        throw new WriteError(
+          "internal",
+          "the deletion event did not get the seq worked out for it",
+          { reason: "inconsistent" },
+        );
+      }
+      await applyEvents(tx, eventsOf(op));
+      return op;
+    },
+  );
+  return { seq: seq as Seq, items, derived };
+}
+
+/** The deletion ID of a trial, rolled back: never in the log. */
+const TRIAL_ID = `pi_${"0".repeat(16)}`;
+
+/** A plan that needs its derived writes worked out in a write transaction (`planWithDerived`). */
+class NeedsTrial extends Error {
+  override readonly name = "NeedsTrial";
+}
+
+/** Whether a derived table of the plan's slot reads an affected row's table. */
+/**
+ * Whether a derived table reads an affected row's table: one of the current version (it is
+ * refreshed), or one whose derived writes read it, as the log has them (`derived_reads`): a derived
+ * table dropped since, or one whose rule no longer reads that table, still has blocks the deletion
+ * lists.
+ */
+async function touchesDerived(tx: ReadTx, plan: DeletionPlan): Promise<boolean> {
+  const tables = [...new Set(plan.rows.map((r) => r.table.id as string))];
+  if (derivedReads(plan.schema, tables)) return true;
+  if (tables.length === 0) return false;
+  const r = await tx.query("SELECT 1 FROM derived_reads WHERE base_table_id = ANY($1) LIMIT 1", [
+    tables,
+  ] as never);
+  return r.rows.length > 0;
+}
+
+/**
+ * `plan` with its derived side (03-deletion «结果怎么落进日志»; 09 §5.7): when a derived table reads
+ * an affected row's table, the deletion is appended and applied under a savepoint, its derived
+ * writes worked out by the confirmation's own code (`appendDeletion`), and all of it rolled back:
+ * the log's tail, its rows and every table as they were. The positions then gain the derived
+ * blocks it lists (./deletion-derived.ts `derivedPositions`), and the impact summary what the
+ * derived writes are, so that a confirmation whose derived writes would differ from the preview's is
+ * `preview_outdated`. Any other plan is returned as it is.
+ */
+export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<DeletionPlan> {
+  if (!(await touchesDerived(tx, plan))) return plan;
+  const tail = await readTail(tx);
+  // Who appends the trial: the tenant's user; when: the log's last time. Neither stays.
+  const user = (
+    await tx.query<{ id: string }>(
+      "SELECT id FROM principals WHERE kind = 'user' ORDER BY registered_seq LIMIT 1",
+    )
+  ).rows[0]?.id;
+  if (tail === undefined || user === undefined) {
+    throw new WriteError("internal", "a deletion's trial with no log or no user", {
       reason: "inconsistent",
     });
   }
-  await applyEvents(tx, eventsOf(op));
-  return { seq, items };
+  let n = 0;
+  await tx.query("SAVEPOINT deletion_derived_trial");
+  let derived: readonly DerivedWrite[];
+  try {
+    ({ derived } = await appendDeletion(tx, plan, {
+      id: TRIAL_ID,
+      dueAt: tail.at,
+      actor: user as OpsContext["actor"],
+      now: tail.at as OpsContext["now"],
+      newId: () => `pi_${String(++n).padStart(16, "0")}`,
+    }));
+  } finally {
+    await tx.query("ROLLBACK TO SAVEPOINT deletion_derived_trial");
+    await tx.query("RELEASE SAVEPOINT deletion_derived_trial");
+  }
+  const extra = await derivedPositions(tx, {
+    bases: plan.bases,
+    deleted: plan.deleted,
+    emptied: derived.filter((w) => w.target.emptied).map((w) => w.target.partition),
+    current: new Set(
+      plan.schema.tables.flatMap((t) => (t.kind === "derived" ? [t.id as string] : [])),
+    ),
+  });
+  const seen = new Set(plan.positions.map((p) => `${p.seq} ${p.path}`));
+  const positions = [
+    ...plan.positions,
+    ...extra.filter((p) => !seen.has(`${p.seq} ${p.path}`)),
+  ].sort((a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const affected = {
+    ...plan.affected,
+    derived: derived.map((w) => ({
+      table: w.target.table,
+      key: canonicalize(w.groupKey as unknown as JsonValue),
+      emptied: w.target.emptied,
+      checksum: w.checksum?.checksum ?? null,
+    })),
+  };
+  return { ...plan, positions, derived, affected, hash: affectedHash(affected) };
+}
+
+/**
+ * A plan worked out in a read transaction, or, when it needs its derived side, in a write
+ * transaction with it (`planWithDerived`): the store's lock is then taken as a write's, queued
+ * behind the writes before it. The plan's work is `body`'s, given the plan step to call.
+ */
+async function withPlan<T>(
+  store: TenantStore,
+  body: (tx: ReadTx, plan: (p: DeletionPlan) => Promise<DeletionPlan>) => Promise<T>,
+): Promise<T> {
+  try {
+    return await store.read((tx) =>
+      body(tx, async (p) => {
+        if (await touchesDerived(tx, p)) throw new NeedsTrial();
+        return p;
+      }),
+    );
+  } catch (e) {
+    if (!(e instanceof NeedsTrial)) throw e;
+  }
+  return store.write((tx) => body(tx, (p) => planWithDerived(tx, p)));
 }
 
 /**

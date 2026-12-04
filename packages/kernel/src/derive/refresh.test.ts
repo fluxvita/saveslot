@@ -37,6 +37,8 @@ interface Store {
 function fake(s: Store) {
   const calls = { rule: 0, partitions: 0, stored: 0 };
   const query: Query = async (sql, params) => {
+    // No `key` block a pending deletion lists (keysPending).
+    if (sql.includes("FROM derived_reads")) return { rows: [] };
     if (sql.startsWith("WITH ")) {
       calls.rule++;
       return { rows: s.computed };
@@ -287,7 +289,9 @@ describe("derivedWrites", () => {
     expect(f.calls).toEqual({ rule: 1, partitions: 1, stored: 1 });
   });
 
-  it("a partition whose key was cleared stops: registering it again belongs with deletion", async () => {
+  it("a partition whose key a deletion cleared has no mapping: not registered, nothing to write for it", async () => {
+    // 03-deletion «由源数据派生出的内容»: once its holding block is removed the mapping is gone; a
+    // group with that key again is a new partition, registered by its own `key` block.
     const query: Query = async (sql) => {
       if (sql.includes("FROM partitions"))
         return { rows: [{ partition_id: "p_a", group_key: null }] };
@@ -295,7 +299,7 @@ describe("derivedWrites", () => {
     };
     await expect(
       derivedWrites({ query, schema: WEEKLY, changes: [RUNS], newPartitionId: ids(), readPos: 1 }),
-    ).rejects.toThrow("its key was cleared");
+    ).resolves.toEqual([]);
   });
 });
 
@@ -310,6 +314,7 @@ function routed(o: {
   return async (sql, params) => {
     const rule = o.rules.get(sql);
     if (rule !== undefined) return { rows: rule };
+    if (sql.includes("FROM derived_reads")) return { rows: [] };
     if (sql.startsWith("SELECT partition_id, group_key FROM partitions")) {
       const t = String(params[0]);
       return {

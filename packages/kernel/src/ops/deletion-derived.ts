@@ -1,0 +1,230 @@
+// The derived writes of a deletion's confirmation, and of its cancellation (03-data-model/
+// 03-deletion «结果怎么落进日志»; 09-event-format §4.4, §5.7): appended in the same operation after
+// its other events, one for every derived partition an affected row falls in before or after, its
+// result changed or not. They are what brings a replay from nothing, once the tombstones are
+// applied, back to the derived tables as they are live.
+//
+// `refreshDerivedAround` is the one entry both use: it reads the groups the affected rows are in
+// before, lets the caller append and apply its own events, then refreshes the derived tables those
+// rows reach on the state they left and appends the derived writes to that operation.
+
+import type {
+  CompiledSchema,
+  PartitionId,
+  PrincipalId,
+  Seq,
+  TableId,
+} from "@fluxvita/saveslot-contract-core";
+import { applyEvents, eventsOf } from "../apply/index.ts";
+import type { BaseCitations } from "../delete/taken.ts";
+import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
+import type { BlockAddress } from "../judge/index.ts";
+import { contributionKey } from "../judge/model.ts";
+import { continueOperation, type NewEvent, type PreparedOperation } from "../log/index.ts";
+import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
+import type { ReadTx, Tx } from "../store/ports.ts";
+import { WriteError } from "../write/errors.ts";
+
+/** A row a deletion (or its cancellation) affects, by its table's ID. */
+export interface AffectedRow {
+  readonly table: TableId;
+  readonly row: string;
+}
+
+export interface DerivedAround {
+  /** The last of the operation's events: the caller's, or the derived writes after them. */
+  readonly last: PreparedOperation;
+  /** The derived writes appended, in order; none when no derived table reads an affected row. */
+  readonly derived: readonly DerivedWrite[];
+}
+
+/** Whether a stored derived table of `schema` reads one of `tables`. */
+export function derivedReads(schema: CompiledSchema, tables: Iterable<string>): boolean {
+  const read = new Set(tables);
+  return schema.tables.some(
+    (t) => t.kind === "derived" && t.rule.depends_on.some((d) => read.has(d.table)),
+  );
+}
+
+/** A rule failing on the data fails the deletion as it fails a write (`rule_eval_failed`). */
+async function asWriteError<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (e) {
+    if (e instanceof RuleEvaluationError) {
+      throw new WriteError("validation_failed", "a derived rule failed on the data", {
+        reason: "write",
+        details: [{ code: "rule_eval_failed", sql_reason: "runtime" }],
+      });
+    }
+    throw e;
+  }
+}
+
+/**
+ * Appends the caller's events (`append`, which appends and applies them, the operation's first
+ * part, and returns it), then the derived writes for the partitions `rows` fall in before and after,
+ * every one of them (09 §5.7 "删除确认与撤回删除里……结果没变也有"), in the same operation, applied.
+ * `schema`: the slot's current definition. No derived table reading an affected row's table: only
+ * the caller's events.
+ */
+export async function refreshDerivedAround(
+  tx: Tx,
+  input: {
+    readonly schema: CompiledSchema;
+    readonly rows: readonly AffectedRow[];
+    readonly actor: PrincipalId;
+    readonly newPartitionId: () => PartitionId;
+  },
+  append: () => Promise<PreparedOperation>,
+): Promise<DerivedAround> {
+  const changes: BaseChange[] = input.rows.map((r) => ({ table: r.table, row: r.row, fields: [] }));
+  if (
+    changes.length === 0 ||
+    !derivedReads(
+      input.schema,
+      input.rows.map((r) => r.table),
+    )
+  ) {
+    return { last: await append(), derived: [] };
+  }
+  const query = async (sql: string, params: readonly unknown[]) =>
+    tx.query<Record<string, unknown>>(sql, params as never);
+  // The groups the rows are in before: read before the caller's events are applied.
+  const before = await asWriteError(() => memberKeys({ query, schema: input.schema, changes }));
+  const appended = await append();
+  const recomputed = new Map<PartitionId, RecomputedPartition>();
+  const derived = await asWriteError(() =>
+    derivedWrites({
+      query,
+      schema: input.schema,
+      changes,
+      before,
+      newPartitionId: input.newPartitionId,
+      readPos: appended.events.at(-1)?.seq as Seq,
+      recomputed,
+      everyPartition: true,
+    }),
+  );
+  if (derived.length === 0) return { last: appended, derived };
+  const more = await continueOperation(
+    tx,
+    appended,
+    derived.map(
+      (w): NewEvent => ({
+        type: "write.derived",
+        slot: input.schema.slot,
+        blocks: {
+          target: w.target as never,
+          ...(w.key !== undefined ? { key: w.key as never } : {}),
+          ...(w.checksum !== undefined ? { checksum: w.checksum as never } : {}),
+        },
+      }),
+    ),
+  );
+  await applyEvents(tx, eventsOf(more), { recomputed });
+  return { last: more, derived };
+}
+
+/**
+ * The derived blocks a deletion lists (09 §5.7 «key 块什么时候列入位置列表», `checksum`):
+ * - the `key` block holding the mapping of each partition the deletion empties (`emptied`), when
+ *   its own read set holds a contribution taken away;
+ * - for each `write.derived` whose read set holds a contribution taken away (a deleted contribution
+ *   on a table it reads, at or before its `read_pos`): its `checksum`, and its `key` unless that
+ *   holds its partition's mapping (one a switch superseded, or a later registration).
+ * A block removed already is not listed; one another pending deletion lists is (§1.1: each lists its
+ * own in full). Read before the deletion is appended: none of its own derived writes are here.
+ */
+export async function derivedPositions(
+  tx: ReadTx,
+  input: {
+    readonly bases: readonly BaseCitations[];
+    readonly deleted: ReadonlySet<string>;
+    readonly emptied: readonly PartitionId[];
+    /** The derived tables the slot's current version stores (not computed at read time). */
+    readonly current: ReadonlySet<string>;
+  },
+): Promise<BlockAddress[]> {
+  // The earliest contribution taken away on each base table.
+  const earliest = new Map<string, number>();
+  for (const b of input.bases) {
+    if (!b.targets.some((t) => input.deleted.has(contributionKey(b.event, t)))) continue;
+    const was = earliest.get(b.table);
+    if (was === undefined || b.event < was) earliest.set(b.table, b.event);
+  }
+  const reached = new Map<number, PartitionId>();
+  for (const [table, seq] of earliest) {
+    const r = await tx.query<{ derived_seq: unknown; partition_id: string }>(
+      "SELECT DISTINCT derived_seq, partition_id FROM derived_reads WHERE base_table_id = $1 AND read_pos >= $2",
+      [table, seq],
+    );
+    for (const x of r.rows) reached.set(Number(x.derived_seq), x.partition_id as PartitionId);
+  }
+  const partitions = [...new Set([...reached.values(), ...input.emptied])];
+  // Each partition's holder: its latest `write.derived` with a `key` block, while the partition has
+  // a mapping (a switch gives up those of a group its new rule has no rows for: §5.7 "新规则下没有
+  // 行的分区不再有映射"; a mapping cleared at expiry has none).
+  const holders = new Map<PartitionId, number>();
+  // The partitions whose derived table the current version no longer stores (the draft dropped
+  // it): their mappings stay in `partitions` until their blocks are removed, and no write of the
+  // current version registers them again.
+  const gone = new Set<PartitionId>();
+  if (partitions.length > 0) {
+    const h = await tx.query<{ partition_id: string; derived_seq: unknown; table_id: string }>(
+      `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq, pt.derived_table_id AS table_id
+       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
+       WHERE d.partition_id = ANY($1)
+       ORDER BY d.partition_id, d.derived_seq DESC`,
+      [partitions] as never,
+    );
+    for (const x of h.rows) {
+      holders.set(x.partition_id as PartitionId, Number(x.derived_seq));
+      if (!input.current.has(x.table_id)) gone.add(x.partition_id as PartitionId);
+    }
+  }
+  const candidates = new Map<string, BlockAddress>();
+  const add = (seq: number, path: string) =>
+    candidates.set(`${seq} ${path}`, { seq: seq as Seq, path } as BlockAddress);
+  for (const [seq, partition] of reached) {
+    add(seq, "checksum");
+    // A key no longer holding its partition's mapping; and any key of a dropped derived table's
+    // partition: nothing registers it again, so it is not kept for a group with rows again.
+    if (holders.get(partition) !== seq || gone.has(partition)) add(seq, "key");
+  }
+  // The holding key of a group the deletion empties, when the holding write's read set holds a
+  // deleted contribution, this deletion's or an earlier one's not withdrawn (03-deletion
+  // «由源数据派生出的内容»: "持有它的那一次的来源被删除、且分组因删除变空时清除", not both in the
+  // same deletion): a holder registered from rows no deletion takes away is not listed. An earlier
+  // deletion's reach shows as the holder's `checksum` listed by a pending deletion or removed (a
+  // write holding a key always has one, and it is listed whenever its read set is reached).
+  for (const partition of input.emptied) {
+    const holder = holders.get(partition);
+    if (holder === undefined) continue;
+    if (reached.has(holder) || (await checksumTaken(tx, holder))) add(holder, "key");
+  }
+  if (candidates.size === 0) return [];
+  // Only the blocks there and not removed, one event at a time (few: the derived writes reached).
+  const present = new Set<string>();
+  for (const seq of new Set([...candidates.values()].map((c) => c.seq))) {
+    const there = await tx.query<{ path: string }>(
+      `SELECT path FROM content WHERE seq = $1 AND path IN ('key', 'checksum')
+         AND removed_by IS NULL AND placeholder_of IS NULL`,
+      [seq],
+    );
+    for (const x of there.rows) present.add(`${seq} ${x.path}`);
+  }
+  return [...candidates.entries()].filter(([k]) => present.has(k)).map(([, v]) => v);
+}
+
+/** Whether a deletion not withdrawn lists or removed the `checksum` of a derived write. */
+async function checksumTaken(tx: ReadTx, seq: number): Promise<boolean> {
+  const r = await tx.query(
+    `SELECT 1 FROM content c WHERE c.seq = $1 AND c.path = 'checksum'
+       AND (c.removed_by IS NOT NULL
+         OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = 'checksum'))`,
+    [seq],
+  );
+  return r.rows.length > 0;
+}

@@ -554,3 +554,65 @@ describe("a table not there", () => {
     ]);
   });
 });
+
+describe("a deletion preview reaching a derived table, by a connection that may only read", () => {
+  it("is answered with what the derived values become; confirming it is not this connection's", async () => {
+    const document = {
+      slot: "Diary",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "meals",
+          kind: "base",
+          description: "one row per meal",
+          time: { type: "event", field: "date" },
+          fields: [
+            { name: "date", type: "date", required: true, description: "the day" },
+            { name: "kcal", type: "integer", required: true, description: "energy" },
+          ],
+        },
+        {
+          name: "daily",
+          kind: "derived",
+          description: "energy per day",
+          rule: {
+            sql: "SELECT date, sum(kcal) AS total FROM meals GROUP BY date",
+            time_dependency: "bucketed",
+          },
+          fields: [
+            { name: "date", description: "the day" },
+            { name: "total", description: "energy that day" },
+          ],
+        },
+      ],
+    };
+    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
+    for (const [kcal, said] of [
+      [500, "a breakfast of 500 the user wants forgotten"],
+      [700, "a lunch of 700"],
+    ] as const) {
+      expect(
+        await call(user, "write", {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: said }],
+          ops: [{ intent: "insert", table: "Diary.meals", set: { date: "2026-11-01", kcal } }],
+        }),
+      ).not.toHaveProperty("refused");
+    }
+    const found = await call(user, "sources", { mode: "search", q: "breakfast of 500" });
+    const id = (found["sources"] as { id: string }[])[0]?.id as string;
+    const issued = await call(user, "connections.issue", {
+      name: "reader",
+      scopes: ["saveslot.read"],
+    });
+    const reader = await principal(issued["token"] as string);
+    // A write transaction under the preview (its trial, rolled back) asks no more than a read.
+    const preview = await call(reader, "deletion_preview", { kind: "privacy", sources: [id] });
+    expect(preview).not.toHaveProperty("refused");
+    expect(preview["totals"]).toEqual({ sources: 1, rows: 1, derived: 1 });
+    expect(await call(reader, "delete", { confirm: preview["confirm"] as string })).toMatchObject({
+      refused: "insufficient_scope",
+    });
+  });
+});
