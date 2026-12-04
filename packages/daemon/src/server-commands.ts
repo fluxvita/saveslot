@@ -76,6 +76,7 @@ import { LinkedKeyRefused } from "./server-linked-provider.ts";
 import { releaseServerLock, takeServerLock } from "./server-lock.ts";
 import { restoreTarget, type ServerRestoreIO, serverRestore } from "./server-restore-command.ts";
 import { sayFormatRefused } from "./server-table-formats.ts";
+import { serverTenant, type TenantDeleteTarget, tenantTarget } from "./server-tenant-command.ts";
 import {
   accountRefused,
   addUser,
@@ -90,7 +91,7 @@ import {
 import { serverWeb, webTarget } from "./server-web-command.ts";
 import { TEXTS } from "./texts.ts";
 
-const SUBCOMMANDS = ["init", "start", "restore", "user", "web"] as const;
+const SUBCOMMANDS = ["init", "start", "restore", "user", "web", "tenant"] as const;
 
 /** `init`'s first account: its name, and the password file if one is given. */
 interface FirstUser {
@@ -159,6 +160,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   }
   let target: Exclude<ReturnType<typeof restoreTarget>, number> | undefined;
   let user: UserTarget | undefined;
+  let tenantDelete: TenantDeleteTarget | undefined;
   let first: FirstUser = {};
   let web: "revoke-all" | undefined;
   if (sub === "web") {
@@ -173,6 +175,10 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
     const t = userTarget(rest, io);
     if (typeof t === "number") return t;
     user = t;
+  } else if (sub === "tenant") {
+    const t = tenantTarget(rest, io);
+    if (typeof t === "number") return t;
+    tenantDelete = t;
   } else if (sub === "init") {
     const f = initTarget(rest, io);
     if (typeof f === "number") return f;
@@ -198,6 +204,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
     if (target !== undefined) return await serverRestore(config, target, io);
     if (user !== undefined) return await serverUser(config, user, io);
     if (web !== undefined) return await serverWeb(config, io);
+    if (tenantDelete !== undefined) return await serverTenant(config, tenantDelete, io);
     return sub === "start" ? await serverStart(config, io) : await serverInit(config, first, io);
   } catch (e) {
     // A tenant's storage format upgrade that failed (02-architecture §8): the step and the

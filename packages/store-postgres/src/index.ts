@@ -19,3 +19,12 @@ export {
   stagingDatabaseShape,
 } from "./discard.ts";
 export { type ErrorCode, PostgresStoreError } from "./errors.ts";
+export {
+  databaseMissing,
+  dropTenantDatabases,
+  type InstanceResidueGrant,
+  instanceResidue,
+  outOfReach,
+  type TenantDrop,
+  tenantDatabases,
+} from "./tenant-drop.ts";
