@@ -21,7 +21,6 @@ import {
 } from "./backend.ts";
 import { Connection, type PostgresCell } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
-import { skipWarning } from "./residue-check.ts";
 import { CELL, cellOf, testCell, testPostgres } from "./testing/test-postgres.fixture.ts";
 
 const T = 60_000;
@@ -838,12 +837,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
     // A CHECKPOINT and VACUUM FULL wait on the whole instance's work: with the other test files
     // writing to it at once, they take far longer than alone.
     const TP = 240_000;
-    /** Done, or not done for one of the two reasons: the server's other work decides which. */
-    const OUTCOMES = [
-      { ok: true },
-      { ok: false, why: "dead_not_removable" },
-      { ok: false, why: "snapshot_timeout" },
-    ];
+    /** Done, or not done for a snapshot held on: the server's other work decides which. */
+    const OUTCOMES = [{ ok: true }, { ok: false, why: "snapshot_timeout" }];
     const quick = new PostgresBackend({ cells: { [CELL]: pg.cell }, purgeSnapshotWaitMs: 300 });
     /** The store's database with a table `notes`, rows written and deleted. */
     async function withNotes<T>(
@@ -937,6 +932,63 @@ describe.skipIf(cell === undefined)("against a server", () => {
       TP,
     );
 
+    /**
+     * Whether the deleted rows' text is in table `notes`' file as the server has it on disk: read
+     * through the server, which takes a superuser (undefined otherwise). VACUUM FULL writes the new
+     * file directly; a CHECKPOINT first writes out what is still in shared buffers.
+     */
+    async function onDisk(db: string): Promise<boolean | undefined> {
+      if (!(await expectedMode(db)).su) return undefined;
+      await pg.sql(db, "CHECKPOINT");
+      const r = await pg.sql(
+        db,
+        `SELECT position(convert_to('gone', 'UTF8')
+           in pg_read_binary_file(pg_relation_filepath('notes'))) > 0 AS found`,
+      );
+      return (r.rows[0] as { found: boolean }).found;
+    }
+
+    it(
+      "a snapshot from before the deletion, held while the tables are rewritten and let go before the end: not done",
+      async (ctx) => {
+        const other: { conn?: Connection } = {};
+        // Let go before ANALYZE: after the tables' rewrite, before any later wait or check.
+        const b = new PostgresBackend({
+          cells: { [CELL]: pg.cell },
+          purgeSnapshotWaitMs: 300,
+          purgeBeforeStep: async (step) => {
+            if (step === "analyze" && other.conn !== undefined) await other.conn.run("COMMIT");
+          },
+        });
+        const db = pg.name();
+        const s = await b.open(pg.ref(db), { create: true });
+        try {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          await s.write(async (tx) => {
+            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+            await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+          });
+          // A snapshot from before the deletion, of a session that has not read `notes` (reading it
+          // would hold a lock the rewrite waits for).
+          other.conn = await Connection.connect(pg.cell, db);
+          await other.conn.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
+          await other.conn.run("SELECT count(*) FROM pg_class");
+          await s.write((tx) => tx.exec("DELETE FROM notes"));
+          expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+          // Let go now (the first never reached ANALYZE): done, and the text is not in the file.
+          await other.conn.run("COMMIT");
+          expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
+          expect(await onDisk(db)).toBe(false);
+        } finally {
+          await other.conn?.run("ROLLBACK").catch(() => {});
+          await other.conn?.end();
+          await s.close();
+        }
+      },
+      TP,
+    );
+
     it(
       "a role without the grants: residueMode names them, and a step it may not run is purge_permission",
       async (ctx) => {
@@ -985,11 +1037,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
   // so a test run as the owner cannot see a VACUUM that PostgreSQL skips for want of a grant.
   describe("purgeResidue as a role owning nothing", () => {
     const TP = 240_000;
-    const OUTCOMES = [
-      { ok: true },
-      { ok: false, why: "dead_not_removable" },
-      { ok: false, why: "snapshot_timeout" },
-    ];
+    const OUTCOMES = [{ ok: true }, { ok: false, why: "snapshot_timeout" }];
     interface Grants {
       readonly maintain: boolean;
       readonly checkpoint: boolean;
@@ -1068,7 +1116,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
       e instanceof PurgePermissionError ? [e.code, e.step] : [String(e)];
 
     it(
-      "all three grants: residueMode in place, and no statement of the clean-up is skipped",
+      "all three grants: residueMode in place, and the clean-up done, no step skipped",
       async (ctx) => {
         await asRole(
           () => ctx.skip(),
@@ -1090,24 +1138,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
               await new Promise((f) => setTimeout(f, 1000));
               r = await s.purgeResidue(["notes"]);
             }
+            // Done: a step skipped would have thrown (its file unchanged, or MAINTAIN missing).
             expect(r).toEqual({ ok: true });
-            // Each statement as the role, its notices kept: none says it skipped a relation.
-            const c = await Connection.connect(as, db);
-            try {
-              const said: string[] = [];
-              for (const q of [
-                'VACUUM FULL public."notes"',
-                "ANALYZE",
-                "VACUUM FULL pg_statistic",
-                "CHECKPOINT",
-                "VACUUM (VERBOSE) pg_statistic",
-              ])
-                said.push(...(await c.runWithNotices(q)).notices);
-              await c.run("SELECT pg_switch_wal()", []);
-              expect(said.filter((n) => /skipping|permission denied/.test(n))).toEqual([]);
-            } finally {
-              await c.end();
-            }
           },
         );
       },
@@ -1210,22 +1242,32 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
-      "without pg_maintain, ANALYZE and VACUUM FULL pg_statistic each warn of a relation skipped",
+      "without pg_maintain, a VACUUM FULL PostgreSQL skips leaves the file as it was, and MAINTAIN reads false",
       async (ctx) => {
-        // Through purgeResidue the rewrite of pg_statistic is never reached skipped: a role that
-        // may ANALYZE every table of the database (pg_maintain, or not at all for its owner: the
-        // shared catalogs) may rewrite pg_statistic too. Its warning is checked here on its own.
+        // What the clean-up tells a skipped step by, read as the role without the server's words:
+        // PostgreSQL skips a VACUUM the role may not run with only a warning.
         await asRole(
           () => ctx.skip(),
           { maintain: false, checkpoint: true, switchWal: true },
           async (_s, db, as) => {
             const c = await Connection.connect(as, db);
             try {
-              await c.run("SET client_min_messages = warning", []);
-              for (const q of ["ANALYZE", "VACUUM FULL pg_statistic"])
-                expect(skipWarning((await c.runWithNotices(q)).notices)).toMatch(
-                  /^permission denied to (analyze|vacuum) "/,
+              for (const relation of ['public."notes"', "pg_catalog.pg_statistic"]) {
+                const node = async () =>
+                  (await c.run("SELECT pg_relation_filenode($1::regclass)::text AS f", [relation]))
+                    .rows[0]?.["f"];
+                const was = await node();
+                await c.run(`VACUUM FULL ${relation}`);
+                const may = await c.run(
+                  "SELECT has_table_privilege(current_user, $1::regclass, 'MAINTAIN') AS may",
+                  [relation],
                 );
+                expect({
+                  relation,
+                  same: (await node()) === was,
+                  may: may.rows[0]?.["may"],
+                }).toEqual({ relation, same: true, may: false });
+              }
             } finally {
               await c.end();
             }
