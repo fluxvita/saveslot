@@ -27,6 +27,7 @@ import {
 import { decodeCanonical } from "./encode.ts";
 import type { ExportedEvent } from "./import-file.ts";
 import {
+  isMetaBlock,
   LogVerifier,
   type LogVerifyResult,
   type StoredBlockRow,
@@ -229,6 +230,43 @@ export async function clearBlocks(
   return cleared;
 }
 
+/** `rows` in slices of at most 5,000, one statement's parameters each. */
+function* slices<T>(rows: readonly T[]): Generator<readonly T[]> {
+  for (let i = 0; i < rows.length; i += 5000) yield rows.slice(i, i + 5000);
+}
+
+/**
+ * Clears the data blocks of a wholly deleted slot for its tombstone (09 §5.9 «整个 slot 的删除»):
+ * every data block of every event whose header `slot` is `slot` and whose `seq` is at most `upto`,
+ * emptied with the tombstone's `seq` recorded; metadata blocks stay, as with any deletion. A block
+ * already removed keeps the tombstone that removed it first, so a second call clears nothing.
+ * Returns how many blocks this call cleared.
+ */
+export async function clearSlotBlocks(
+  tx: Tx,
+  tombstone: Seq,
+  slot: string,
+  upto: Seq,
+): Promise<number> {
+  const r = await tx.query<{ seq: unknown; type: string; path: string }>(
+    `SELECT e.seq, e.type, c.path FROM events e JOIN content c ON c.seq = e.seq
+     WHERE e.slot = $1 AND e.seq <= $2 AND c.removed_by IS NULL`,
+    [slot, upto],
+  );
+  const data = r.rows.filter((x) => !isMetaBlock(x.type, x.path));
+  let cleared = 0;
+  for (const bs of slices(data)) {
+    const u = await tx.query(
+      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1
+       FROM unnest(CAST($2 AS bigint[]), CAST($3 AS text[])) AS u(seq, path)
+       WHERE content.seq = u.seq AND content.path = u.path AND content.removed_by IS NULL`,
+      [tombstone, bs.map((x) => n(x.seq)), bs.map((x) => x.path)] as never,
+    );
+    cleared += u.affectedRows ?? 0;
+  }
+  return cleared;
+}
+
 /** `verify` over the whole log, read in batches. */
 export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResult> {
   const v = new LogVerifier();
@@ -294,9 +332,13 @@ export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResu
       body: string | null;
       checksum: string | null;
       removed_by: unknown;
+      event_slot: string | null;
+      event_type: string;
     }>(
-      `SELECT seq, path, body, checksum, removed_by FROM content
-       WHERE (seq, path) > ($1, $2) ORDER BY seq, path LIMIT $3`,
+      `SELECT c.seq, c.path, c.body, c.checksum, c.removed_by, e.slot AS event_slot,
+              e.type AS event_type
+       FROM content c JOIN events e ON e.seq = c.seq
+       WHERE (c.seq, c.path) > ($1, $2) ORDER BY c.seq, c.path LIMIT $3`,
       [cursor.seq, cursor.path, batch],
     );
     for (const row of r.rows) {
@@ -306,6 +348,8 @@ export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResu
         body: row.body,
         checksum: row.checksum,
         removed_by: nOrNull(row.removed_by),
+        event_slot: row.event_slot,
+        event_type: row.event_type,
       };
       v.addBlock(b);
       cursor = { seq: b.seq, path: b.path };

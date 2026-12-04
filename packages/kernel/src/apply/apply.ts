@@ -31,9 +31,10 @@ import {
   type JsonValue,
   parseEvent,
   type Seq,
+  wholeSlotTarget,
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
-import { readEvents, type StoredEvent } from "../log/log.ts";
+import { clearSlotBlocks, readEvents, type StoredEvent } from "../log/log.ts";
 import {
   type DerivedRow,
   derivedLayout,
@@ -56,6 +57,8 @@ import {
   type DeletionRow,
   planDeletionCancelled,
   planDeletionConfirmed,
+  planSlotTombstone,
+  type SlotTombstoneInput,
   type StoredItem,
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
@@ -84,6 +87,7 @@ import {
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
 import { constsOf, givesContent, rowItems } from "./row-items.ts";
 import {
+  dropAllVersions,
   type MigrationInput,
   planSchema,
   type RemoveInput,
@@ -137,6 +141,8 @@ export interface PlanInputs {
   readonly deletion?: DeletionInput;
   /** A `deletion.cancelled`: the rows it touches, the deletion it cancels, the items it puts back. */
   readonly cancellation?: CancellationInput;
+  /** A whole slot's tombstone: the slot's tables and their drops (09 §5.9 «整个 slot 的删除»). */
+  readonly slotTombstone?: SlotTombstoneInput;
 }
 
 /** The events of an operation just appended, for apply in the same transaction. */
@@ -218,7 +224,18 @@ export function planEvent(ev: ApplyEvent, inputs: PlanInputs = {}): Change[] {
       ? planDerived(ev.seq, op, present, removedOf(ev), inputs.derived)
       : undefined) ??
     (type === "deletion.confirmed"
-      ? planDeletionConfirmed(ev.seq, present, inputs.deletion ?? { rows: [] })
+      ? planDeletionConfirmed(ev.seq, present, inputs.deletion ?? { rows: [] }, slot)
+      : undefined) ??
+    (type === "deletion.executed" && wholeSlotTarget(type, present["target"] as never)
+      ? planSlotTombstone(
+          ev.seq,
+          slot,
+          present,
+          inputs.slotTombstone ??
+            (() => {
+              throw new ApplyError("inconsistent", ev.seq, "no slot read for the tombstone");
+            })(),
+        )
       : undefined) ??
     (type === "deletion.cancelled"
       ? planDeletionCancelled(
@@ -618,6 +635,9 @@ async function readInputs(
       })),
     };
   }
+  if (p.type === "deletion.confirmed" && (p.present["target"] as Obj)["kind"] === "slot") return {};
+  if (p.type === "deletion.executed" && wholeSlotTarget(p.type, p.present["target"] as never))
+    return { slotTombstone: await readSlotTombstone(tx, ev.header["slot"] as string) };
   if (p.type === "deletion.confirmed") {
     const deletion = await readDeletion(tx, ev, p);
     return {
@@ -1016,10 +1036,12 @@ async function readDeletion(
  */
 async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<CancellationInput> {
   const id = (p.present["target"] as Obj)["deletion"] as string;
-  const d = await tx.query<{ confirmed_seq: unknown; state: string }>(
-    "SELECT confirmed_seq, state FROM deletions WHERE id = $1",
-    [id],
-  );
+  const d = await tx.query<{
+    confirmed_seq: unknown;
+    state: string;
+    kind: string;
+    slot_id: string | null;
+  }>("SELECT confirmed_seq, state, kind, slot_id FROM deletions WHERE id = $1", [id]);
   const row = d.rows[0];
   if (row === undefined || row.state !== "pending") {
     throw new ApplyError("inconsistent", ev.seq, `no pending deletion ${id} to cancel`);
@@ -1085,6 +1107,29 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
     sources: deleted.filter((x) => !still.has(x)),
     listed: read.listed ?? new Set(),
     restored,
+    ...(row.kind === "slot" && row.slot_id !== null ? { wholeSlot: row.slot_id } : {}),
+  };
+}
+
+/**
+ * What a whole slot's tombstone reads (09 §5.9 «整个 slot 的删除»): the compiled definition of every
+ * version of the slot, for its table IDs and the drops of their physical tables. None when the
+ * slot is not in the materialized state (a replay that did not apply its events, a restore whose
+ * log never had it). Its compiled definitions are data blocks of the slot, read as they are.
+ */
+async function readSlotTombstone(tx: ReadTx, slot: string): Promise<SlotTombstoneInput> {
+  const r = await tx.query<{ body: string | null }>(
+    `SELECT c.body FROM schema_versions v
+     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE v.slot_id = $1 ORDER BY v.sv`,
+    [slot],
+  );
+  const versions = r.rows.flatMap((x) =>
+    x.body === null ? [] : [JSON.parse(x.body) as CompiledSchema],
+  );
+  return {
+    tables: [...new Set(versions.flatMap((c) => c.tables.map((t) => t.id as string)))],
+    drops: dropAllVersions(versions),
   };
 }
 
@@ -1794,8 +1839,68 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "deletion_insert":
       await tx.query(
-        `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq) VALUES ($1, $2, 'pending', $3, $4)`,
-        [c.id, c.deletion_kind, c.due_at, c.confirmed_seq],
+        `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
+         VALUES ($1, $2, 'pending', $3, $4, $5)`,
+        [c.id, c.deletion_kind, c.due_at, c.confirmed_seq, c.slot_id ?? null],
+      );
+      return;
+    case "slot_freeze": {
+      // 09 §5.9 «整个 slot 的删除»: frozen from the confirmation on; a slot not in the materialized
+      // state (not replayed, or never in a restored log) has nothing to freeze.
+      const r = await tx.query<{ frozen_by: string | null }>(
+        "SELECT frozen_by FROM slots WHERE id = $1",
+        [c.slot],
+      );
+      const row = r.rows[0];
+      if (row === undefined) return;
+      if (row.frozen_by !== null)
+        throw new ApplyError("inconsistent", seq, `slot ${c.slot} is frozen by ${row.frozen_by}`);
+      await tx.query("UPDATE slots SET frozen_by = $2 WHERE id = $1", [c.slot, c.deletion]);
+      return;
+    }
+    case "slot_unfreeze": {
+      const r = await tx.query<{ frozen_by: string | null }>(
+        "SELECT frozen_by FROM slots WHERE id = $1",
+        [c.slot],
+      );
+      const row = r.rows[0];
+      if (row === undefined) return;
+      if (row.frozen_by !== c.deletion)
+        throw new ApplyError("inconsistent", seq, `slot ${c.slot} is not frozen by ${c.deletion}`);
+      await tx.query("UPDATE slots SET frozen_by = NULL WHERE id = $1", [c.slot]);
+      return;
+    }
+    case "slot_blocks_clear":
+      await clearSlotBlocks(tx, c.by, c.slot, c.upto);
+      return;
+    case "slot_purge": {
+      const r = await tx.query<{ frozen_by: string | null }>(
+        "SELECT frozen_by FROM slots WHERE id = $1",
+        [c.slot],
+      );
+      const row = r.rows[0];
+      if (row !== undefined && row.frozen_by !== c.deletion)
+        throw new ApplyError(
+          "inconsistent",
+          seq,
+          `slot ${c.slot} is not frozen by ${c.deletion}, whose tombstone this is`,
+        );
+      await purgeSlot(tx, c.slot, c.tables);
+      return;
+    }
+    case "deletion_close":
+      await tx.query(
+        `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id, closed_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, slot_id = EXCLUDED.slot_id,
+           closed_by = EXCLUDED.closed_by`,
+        [c.id, c.deletion_kind, c.state, c.due_at, c.confirmed_seq, c.slot_id, c.closed_by],
+      );
+      return;
+    case "deleted_slot":
+      await tx.query(
+        "INSERT INTO deleted_slot_ids (slot_id, max_table, max_rule) VALUES ($1, $2, $3)",
+        [c.slot, c.max_table, c.max_rule],
       );
       return;
     case "deletion_cancel":
@@ -2107,4 +2212,43 @@ export async function applyEvents(
   } finally {
     heads.delete(tx);
   }
+}
+
+/**
+ * Deletes everything of a wholly deleted slot from the materialized state (09 §5.9 «整个 slot 的删除»):
+ * the rows keyed by its slot ID, by one of its tables (`tables`, every version's, IDs unique in the
+ * tenant), or by one of its events (`events.slot`). Its rows in `deletions` stay; the tombstone
+ * sets them (`deletion_close`).
+ */
+async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
+  const events = "SELECT seq FROM events WHERE slot = $1";
+  const items = "SELECT id FROM pending_items WHERE slot_id = $1";
+  const bySlot: readonly string[] = [
+    `DELETE FROM pending_entries WHERE item_id IN (${items})`,
+    "DELETE FROM pending_items WHERE slot_id = $1",
+    `DELETE FROM pending_blocks WHERE seq IN (${events}) OR deletion_seq IN (${events})`,
+    `DELETE FROM base_sources WHERE event_seq IN (${events})`,
+    `DELETE FROM block_deps WHERE seq IN (${events})`,
+    `DELETE FROM request_keys WHERE op IN (${events})`,
+    `DELETE FROM premise_edges WHERE item_event IN (${events}) OR decl_op IN (${events})`,
+    `DELETE FROM premise_decls WHERE op IN (${events})`,
+    `DELETE FROM derived_reads WHERE derived_seq IN (${events})`,
+    "DELETE FROM sources WHERE slot_id = $1",
+    "DELETE FROM catalog WHERE slot_id = $1",
+    "DELETE FROM migrations WHERE slot_id = $1",
+    "DELETE FROM schema_versions WHERE slot_id = $1",
+    "DELETE FROM slots WHERE id = $1",
+  ];
+  for (const sql of bySlot) await tx.query(sql, [slot]);
+  if (tables.length === 0) return;
+  const byTable: readonly string[] = [
+    "DELETE FROM row_origins WHERE table_id = ANY($1)",
+    "DELETE FROM counts WHERE table_id = ANY($1)",
+    "DELETE FROM flags WHERE table_id = ANY($1)",
+    "DELETE FROM external_keys WHERE table_id = ANY($1)",
+    "DELETE FROM partitions WHERE derived_table_id = ANY($1)",
+    "DELETE FROM derived_reads WHERE base_table_id = ANY($1)",
+    "DELETE FROM premise_decls WHERE dep_table = ANY($1) OR target_table = ANY($1)",
+  ];
+  for (const sql of byTable) await tx.query(sql, [[...tables]] as never);
 }

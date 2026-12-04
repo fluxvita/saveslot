@@ -130,7 +130,9 @@ CREATE INDEX events_target_event ON events (target_event);`,
   timezone ${T} NOT NULL,
   current_sv INTEGER,
   policy_seq BIGINT,
-  policy_version INTEGER
+  policy_version INTEGER,
+  -- The whole-slot deletion that froze it, while that deletion is pending (09 §5.9 «整个 slot 的删除»)
+  frozen_by ${T}
 );`,
   },
   {
@@ -360,9 +362,25 @@ CREATE INDEX request_keys_at ON request_keys (at);`,
   kind ${T} NOT NULL,
   state ${T} NOT NULL CHECK (state IN ('pending', 'cancelled', 'executed')),
   due_at ${T} NOT NULL,
-  confirmed_seq BIGINT NOT NULL
+  confirmed_seq BIGINT NOT NULL,
+  -- A whole-slot deletion's slot, and on each deletion its tombstone lists, that slot and the
+  -- whole-slot deletion that closed it (09 §5.9 «整个 slot 的删除», §5.12)
+  slot_id ${T},
+  closed_by ${T}
 );
 CREATE INDEX deletions_due ON deletions (state, due_at);`,
+  },
+  {
+    // Wholly deleted slots: their IDs are not used again, and no table or rule number at or below
+    // the highest they used is given again (the numbering floor; 09 §1.4, §5.9, §5.12).
+    name: "deleted_slot_ids",
+    class: "materialized",
+    reconciled: true,
+    ddl: `CREATE TABLE deleted_slot_ids (
+  slot_id ${T} PRIMARY KEY,
+  max_table ${T},
+  max_rule ${T}
+);`,
   },
   {
     name: "external_keys",

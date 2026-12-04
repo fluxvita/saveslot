@@ -434,9 +434,32 @@ function runs(cells: readonly Cell[], field: string) {
   return out;
 }
 
-/** The changes of a `deletion.confirmed`. Pure; throws {@link ApplyError}. */
-export function planDeletionConfirmed(seq: Seq, present: Obj, input: DeletionInput): Change[] {
+/**
+ * The changes of a `deletion.confirmed`. Pure; throws {@link ApplyError}. A whole slot's (09 §5.9
+ * «整个 slot 的删除»): the slot frozen and the deletion's row, with its slot; nothing is restated and
+ * no block listed, its blocks are pending by the slot's `frozen_by`.
+ */
+export function planDeletionConfirmed(
+  seq: Seq,
+  present: Obj,
+  input: DeletionInput,
+  slot?: string,
+): Change[] {
   const t = present["target"] as Obj;
+  if (t["kind"] === "slot") {
+    if (slot === undefined) throw new ApplyError("inconsistent", seq, "a whole slot's deletion in no slot");
+    return [
+      { kind: "slot_freeze", slot, deletion: t["deletion"] as string },
+      {
+        kind: "deletion_insert",
+        id: t["deletion"] as string,
+        deletion_kind: "slot",
+        due_at: t["due_at"] as string,
+        confirmed_seq: seq,
+        slot_id: slot,
+      },
+    ];
+  }
   const positions = present["positions"] as { seq: Seq; path: string }[];
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   for (const p of positions) {
@@ -476,6 +499,8 @@ export interface CancellationInput extends DeletionInput {
     readonly id: string;
     readonly flag?: Extract<Change, { kind: "flag_insert" }>["row"];
   }[];
+  /** A whole slot's deletion cancelled: the slot it froze (09 §5.9 «整个 slot 的删除»). */
+  readonly wholeSlot?: string;
 }
 
 /**
@@ -490,6 +515,8 @@ export interface CancellationInput extends DeletionInput {
 export function planDeletionCancelled(seq: Seq, present: Obj, input: CancellationInput): Change[] {
   const t = present["target"] as Obj;
   const changes = planRows(seq, present, input, input.listed, "deletion_cancelled");
+  if (input.wholeSlot !== undefined)
+    changes.push({ kind: "slot_unfreeze", slot: input.wholeSlot, deletion: t["deletion"] as string });
   changes.push(
     { kind: "deletion_cancel", id: t["deletion"] as string },
     { kind: "pending_release", deletion_seq: input.cancelled },
@@ -694,4 +721,70 @@ function complement(has: IntervalSet): IntervalSet {
   if (!started) return [WHOLE];
   out.push({ from: at, to: null } as Interval);
   return out;
+}
+
+/** What a whole slot's tombstone reads: the slot's tables, every version's, and how to drop them. */
+export interface SlotTombstoneInput {
+  /** Every table ID the slot's compiled versions hold; none when the slot is not there. */
+  readonly tables: readonly string[];
+  /** `DROP TABLE IF EXISTS` of each of their physical tables. */
+  readonly drops: readonly string[];
+}
+
+/**
+ * The changes of a whole slot's tombstone (09 §5.9 «整个 slot 的删除»): everything of the slot in the
+ * materialized state and its physical tables gone; left are the tenant-level four: this deletion's
+ * row (executed), a row for each deletion it lists (in the state listed, closed by it), the slot
+ * ID as used, and the numbers it used as the floor. All it needs is in its own metadata. Its
+ * blocks are cleared here too, in the log (`clearSlotBlocks`): every source of a tombstone (the
+ * expiry, a restore's backfill, an import's placeholder) comes through apply. Pure.
+ */
+export function planSlotTombstone(
+  seq: Seq,
+  slot: string | undefined,
+  present: Obj,
+  input: SlotTombstoneInput,
+): Change[] {
+  if (slot === undefined) throw new ApplyError("inconsistent", seq, "a whole slot's tombstone in no slot");
+  const t = present["target"] as Obj;
+  const confirmed = present["confirmed"] as Obj;
+  const ids = present["max_ids"] as Obj;
+  const deletion = t["deletion"] as string;
+  const listed = Object.keys(present)
+    .filter((p) => /^deletions\/\d+$/.test(p))
+    .sort((a, b) => Number(a.slice(10)) - Number(b.slice(10)))
+    .map((p) => present[p] as Obj);
+  return [
+    { kind: "slot_purge", slot, deletion, tables: input.tables },
+    { kind: "slot_blocks_clear", slot, upto: t["upto"] as Seq, by: seq },
+    { kind: "drop", statements: [...input.drops] },
+    {
+      kind: "deletion_close",
+      id: deletion,
+      deletion_kind: "slot",
+      state: "executed",
+      due_at: confirmed["due_at"] as string,
+      confirmed_seq: confirmed["seq"] as Seq,
+      slot_id: slot,
+      closed_by: null,
+    },
+    ...listed.map(
+      (d): Change => ({
+        kind: "deletion_close",
+        id: d["deletion"] as string,
+        deletion_kind: d["kind"] as string,
+        state: d["state"] as "executed" | "cancelled",
+        due_at: d["due_at"] as string,
+        confirmed_seq: d["seq"] as Seq,
+        slot_id: slot,
+        closed_by: deletion,
+      }),
+    ),
+    {
+      kind: "deleted_slot",
+      slot,
+      max_table: (ids["table"] as string | null) ?? null,
+      max_rule: (ids["rule"] as string | null) ?? null,
+    },
+  ];
 }
