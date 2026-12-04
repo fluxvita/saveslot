@@ -26,7 +26,7 @@ import {
   toOps,
   type WriteResult,
 } from "../record/slot-record.ts";
-import { newSlotDocument } from "../schema/definition.ts";
+import { newSlotDocument, withoutLabels } from "../schema/definition.ts";
 import {
   type ConnectorProvider,
   type DeclaredSchema,
@@ -404,9 +404,15 @@ export class ConnectorClient {
 
   async #createIfMissing(schema: DeclaredSchema): Promise<void> {
     if ((await this.#client.getSlot(schema.slot)) !== undefined) return;
-    const receipt = await this.#client.submitDraft(newSlotDocument(schema), {
-      task: this.#manifest.id,
-    });
+    const document = newSlotDocument(schema);
+    const receipt = await this.#client
+      .submitDraft(document, { task: this.#manifest.id })
+      .catch((err: unknown) => {
+        // The service itself keeps no labels (only connector-core does) and refuses the key:
+        // the slot is made without them.
+        if (!refusesLabels(err)) throw err;
+        return this.#client.submitDraft(withoutLabels(document), { task: this.#manifest.id });
+      });
     if (receipt.outcome !== "applied") {
       throw new SaveslotError(
         "schema_pending",
@@ -809,4 +815,11 @@ function checkPackages(
 
 function invalid(field: string, message: string): SaveslotError {
   return new SaveslotError("invalid_config", message, { details: { field } });
+}
+
+/** A refusal of a draft for its `labels`: a service that does not take the key. */
+function refusesLabels(err: unknown): boolean {
+  if (!(err instanceof SaveslotError) || err.code !== "invalid_argument") return false;
+  const param = err.details?.["param"];
+  return typeof param === "string" && /(^|\/)labels$/.test(param);
 }
