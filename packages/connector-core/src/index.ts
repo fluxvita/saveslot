@@ -7,11 +7,15 @@ export {
   type ConnectorCore,
   type ConnectorCoreOptions,
   createConnectorCore,
+  type RecordsPage,
+  type RecordsQuery,
+  type RecordView,
   type SkippedRecord,
   type SourceAccountView,
   type SubscribeRequest,
   type SubscriptionView,
   type SyncedEvent,
+  type TableCounts,
 } from "./core.ts";
 export {
   type CoreDatabase,

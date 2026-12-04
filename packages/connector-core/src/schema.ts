@@ -7,7 +7,7 @@ import type { CoreDatabase } from "./database.ts";
 export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** The layout version this build creates and reads. */
-const VERSION = 2;
+const VERSION = 3;
 
 /** Creates the tables when they are not there yet. */
 export async function migrate(db: CoreDatabase, schema: string): Promise<void> {
@@ -25,6 +25,7 @@ export async function migrate(db: CoreDatabase, schema: string): Promise<void> {
     if (current === VERSION) return;
     if (current < 1) await version1(tx, s);
     if (current < 2) await version2(tx, s);
+    if (current < 3) await version3(tx, s);
     await tx.query(`delete from ${s}.meta`);
     await tx.query(`insert into ${s}.meta (version) values ($1)`, [VERSION]);
   });
@@ -146,4 +147,14 @@ async function version2(tx: Tx, s: string): Promise<void> {
   )`);
   // Deleted at the source before this version: their data is dropped as a revoke now drops it.
   await tx.query(`update ${s}.records set data = '', digest = '' where deleted`);
+}
+
+/**
+ * A source table's records in the order `records()` pages them, the key's bytes ("C"), read from
+ * the primary key: under another collation (a database in en_US.UTF-8) the key's own order did not
+ * match the query's, so every page read and sorted all of the table. Changing the column's
+ * collation rebuilds the primary key in it.
+ */
+async function version3(tx: Tx, s: string): Promise<void> {
+  await tx.query(`alter table ${s}.records alter column record_key type text collate "C"`);
 }

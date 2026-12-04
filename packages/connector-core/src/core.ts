@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import type { CoreDatabase } from "./database.ts";
 import { handleGateway } from "./gateway.ts";
-import { type Context, CoreError, type TableDocument } from "./model.ts";
+import { type Context, CoreError, isObject, recordContext, type TableDocument } from "./model.ts";
 import { migrate, SCHEMA_NAME } from "./schema.ts";
 import { digest, newId, sealer } from "./seal.ts";
 import {
@@ -71,7 +71,50 @@ export interface SourceAccountView {
   readonly layouts: readonly {
     readonly slot: string;
     readonly tables: readonly TableDocument[];
+    /** Per table name: the records kept, and those the source deleted. */
+    readonly counts: Readonly<Record<string, TableCounts>>;
   }[];
+}
+
+export interface TableCounts {
+  /** Records kept, deleted ones not counted. */
+  readonly records: number;
+  /** Records the source deleted; `records` lists them too, marked. */
+  readonly deleted: number;
+}
+
+export interface RecordsQuery {
+  /** A slot of the source account's layout. */
+  readonly slot: string;
+  /** A table of that slot. */
+  readonly table: string;
+  /** The `next` of the page before; the first page when left out. */
+  readonly cursor?: string;
+  /** Records on the page: 50 when left out, at most 200. */
+  readonly limit?: number;
+}
+
+export interface RecordView {
+  /** The source key's values, by field. */
+  readonly key: Readonly<Record<string, unknown>>;
+  /**
+   * Every field the source reported, the key's included. For a record the source deleted, only
+   * its key: what the source deleted is not kept.
+   */
+  readonly fields: Readonly<Record<string, unknown>>;
+  /** The source deleted it. */
+  readonly deleted: boolean;
+  /** When it last changed, its deletion included. */
+  readonly updatedAt: string;
+  /** Its last change's sequence number: moves on with every change. */
+  readonly seq: number;
+}
+
+export interface RecordsPage {
+  /** In the order of their source key. */
+  readonly records: readonly RecordView[];
+  /** The cursor of the next page; null on the last. */
+  readonly next: string | null;
 }
 
 export interface SubscriptionView {
@@ -142,6 +185,11 @@ export interface ConnectorCore {
   /** Stops a connection: its credential answers 401 from now on. What it reported is kept. */
   disconnect(account: string, connection: string): Promise<void>;
   sources(account: string): Promise<SourceAccountView[]>;
+  /**
+   * The records one table of a source account has, read-only and paged, for the host to show the
+   * person: deleted ones included and marked. `404` when the source account is not the account's.
+   */
+  records(account: string, sourceAccount: string, query: RecordsQuery): Promise<RecordsPage>;
   /** Subscribes a slot to part of a source: creates the target table and fills it. */
   subscribe(request: SubscribeRequest): Promise<SubscriptionView>;
   subscriptions(account: string, slot?: string): Promise<SubscriptionView[]>;
@@ -380,16 +428,116 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           `select slot, definition from ${s}.layout_tables where source_account_id = $1 order by slot, name`,
           [r.id],
         );
+        const { rows: counted } = await ctx.db.query<{
+          slot: string;
+          table_name: string;
+          records: string;
+          deleted: string;
+        }>(
+          `select slot, table_name, count(*) filter (where not deleted)::text as records,
+                  count(*) filter (where deleted)::text as deleted
+           from ${s}.records where source_account_id = $1 group by slot, table_name`,
+          [r.id],
+        );
+        const counts = new Map(counted.map((c) => [`${c.slot}\n${c.table_name}`, c]));
         const layouts = new Map<string, TableDocument[]>();
         for (const t of tables) layouts.set(t.slot, [...(layouts.get(t.slot) ?? []), t.definition]);
         out.push({
           id: r.id,
           source: r.source,
           records: Number(r.records),
-          layouts: [...layouts].map(([slot, ts]) => ({ slot, tables: ts })),
+          layouts: [...layouts].map(([slot, ts]) => ({
+            slot,
+            tables: ts,
+            counts: Object.fromEntries(
+              ts.map((t) => {
+                const c = counts.get(`${slot}\n${t.name}`);
+                return [
+                  t.name,
+                  { records: Number(c?.records ?? 0), deleted: Number(c?.deleted ?? 0) },
+                ];
+              }),
+            ),
+          })),
         });
       }
       return out;
+    },
+
+    async records(account, sourceAccount, query) {
+      if (!isObject(query) || typeof query.slot !== "string" || typeof query.table !== "string") {
+        throw new CoreError(400, "invalid_argument", "a slot and a table are needed", {
+          reason: "table",
+        });
+      }
+      const limit = query.limit ?? DEFAULT_PAGE;
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
+        throw new CoreError(
+          400,
+          "invalid_argument",
+          `limit must be a whole number from 1 to ${MAX_PAGE}`,
+          { reason: "limit" },
+        );
+      }
+      const { rows: accounts } = await ctx.db.query<{ id: string }>(
+        `select id from ${s}.source_accounts where id = $2 and account = $1`,
+        [account, sourceAccount],
+      );
+      if (accounts.length === 0)
+        throw new CoreError(404, "not_found", "no such source account", {
+          reason: "source_account",
+        });
+      const { rows: tables } = await ctx.db.query<{ slot: string; definition: TableDocument }>(
+        `select slot, definition from ${s}.layout_tables
+         where source_account_id = $1 and lower(slot) = lower($2) and lower(name) = lower($3)`,
+        [sourceAccount, query.slot, query.table],
+      );
+      const found = tables[0];
+      if (!found)
+        throw new CoreError(404, "not_found", "no such source table", { reason: "source_table" });
+      const { slot, definition: table } = found;
+      const after =
+        query.cursor === undefined ? undefined : readCursor(query.cursor, slot, table.name);
+      // By the key's bytes ("C"), not the database's collation: the order the cursor goes on in
+      // does not change with the server, and a record changed between pages keeps its place. The
+      // column is in "C" (layout version 3), so the primary key serves this order.
+      const { rows } = await ctx.db.query<{
+        record_key: string;
+        data: string;
+        deleted: boolean;
+        seq: string;
+        updated_at: Date;
+      }>(
+        `select record_key, data, deleted, seq::text as seq, updated_at from ${s}.records
+         where source_account_id = $1 and slot = $2 and table_name = $3
+           ${after === undefined ? "" : `and record_key collate "C" > $5`}
+         order by record_key collate "C" limit $4`,
+        [sourceAccount, slot, table.name, limit + 1, ...(after === undefined ? [] : [after])],
+      );
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        records: page.map((r) => {
+          const values = JSON.parse(r.record_key) as unknown[];
+          const key = Object.fromEntries(table.external_key.map((f, i) => [f, values[i]]));
+          return {
+            key,
+            // A deleted record's data was dropped with its revoke: its key is all there is.
+            fields: r.deleted
+              ? { ...key }
+              : (JSON.parse(
+                  ctx.sealer.open(
+                    r.data,
+                    recordContext(sourceAccount, slot, table.name, r.record_key),
+                  ),
+                ) as Record<string, unknown>),
+            deleted: r.deleted,
+            updatedAt: new Date(r.updated_at).toISOString(),
+            seq: Number(r.seq),
+          };
+        }),
+        next: rows.length > limit && last ? writeCursor(slot, table.name, last.record_key) : null,
+      };
     },
 
     async subscribe(req) {
@@ -514,4 +662,34 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       });
     },
   };
+}
+
+/** Records on a page when the host does not say, and the most it may ask for. */
+const DEFAULT_PAGE = 50;
+const MAX_PAGE = 200;
+
+/** A page's cursor: the table it is of and the last record key it gave, opaque to the host. */
+function writeCursor(slot: string, table: string, key: string): string {
+  return Buffer.from(JSON.stringify({ s: slot, t: table, k: key })).toString("base64url");
+}
+
+/** The last record key of the page before; refused when it is not a cursor of this table. */
+function readCursor(cursor: string, slot: string, table: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    parsed = undefined;
+  }
+  if (
+    !isObject(parsed) ||
+    parsed["s"] !== slot ||
+    parsed["t"] !== table ||
+    typeof parsed["k"] !== "string"
+  ) {
+    throw new CoreError(400, "invalid_argument", "the cursor is not one of this table's pages", {
+      reason: "cursor",
+    });
+  }
+  return parsed["k"];
 }

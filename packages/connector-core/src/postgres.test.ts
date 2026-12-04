@@ -171,4 +171,32 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
     // The watch's write waited for the phone's to commit: one write at a time per source account.
     expect(watchDoneFirst).toBe(false);
   });
+  it("pages a table's records from its primary key, whatever the database's collation", async () => {
+    // The order records() asks for, by the key's bytes, must be the primary key's: no Sort, even
+    // on a database whose collation is not "C" (PGlite's always is, so only this file shows it).
+    const core = createConnectorCore({
+      database: pgPoolDatabase(pool),
+      schema: SCHEMA,
+      key: KEY,
+      saveslot: { baseUrl: "http://saveslot.test/" },
+    });
+    await core.migrate();
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("set local enable_seqscan = off");
+      const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+        `explain (format json) select record_key from ${SCHEMA}.records
+         where source_account_id = $1 and slot = $2 and table_name = $3 and record_key collate "C" > $4
+         order by record_key collate "C" limit 51`,
+        ["sa_x", "health", "sleep", "[]"],
+      );
+      const plan = JSON.stringify(rows[0]?.["QUERY PLAN"]);
+      expect(plan).toContain("records_pkey");
+      expect(plan).not.toContain('"Node Type":"Sort"');
+    } finally {
+      await client.query("rollback");
+      client.release();
+    }
+  });
 });
