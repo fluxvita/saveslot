@@ -12,8 +12,7 @@ import { join } from "node:path";
 import { addProfile, ContractCallError, writeProfileCredentials } from "@fluxvita/saveslot-client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { describeError } from "./errors.ts";
-import { deleteReceipt, deletionPreview } from "./render/deletion.ts";
-import { cliPhases } from "./render/pending.ts";
+import { cancelReceipt, deleteReceipt, deletionPreview } from "./render/deletion.ts";
 import { type Boundary, render } from "./render/text.ts";
 import { run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
@@ -202,7 +201,7 @@ describe("the preview's text (06 §5.3)", () => {
 });
 
 describe("the receipt's text (06 §5.3)", () => {
-  it("the deletion, when its grace period ends, the totals, each row with its ver; no cancel line in this version", () => {
+  it("the deletion, when its grace period ends, how to cancel it, the totals, each row with its ver", () => {
     const r = receipt({
       rows: [
         {
@@ -215,8 +214,9 @@ describe("the receipt's text (06 §5.3)", () => {
       local_deferred: true,
     });
     const lines = render(deleteReceipt(r as never), terminal).split("\n");
-    expect(lines.slice(0, 4)).toEqual([
+    expect(lines.slice(0, 5)).toEqual([
       `Deleted: ${DELETION} (#42) · its grace period ends 2026-11-12T13:05:00.000Z`,
+      `It can be cancelled until 2026-11-12T13:05:00.000Z: saveslot delete cancel ${DELETION}`,
       "Deleted 1 source; 1 row affected; 0 derived values recomputed",
       `health.runs ${ROW} kept, some fields cleared · ver v42.0`,
       "  cleared: note",
@@ -228,19 +228,6 @@ describe("the receipt's text (06 §5.3)", () => {
     expect(lines.at(-1)).toBe(
       "Kept after the deletion: each operation's header (when, which operation); which rows existed; who did what with which intent",
     );
-    expect(lines.join("\n")).not.toContain("cancel");
-  });
-
-  it("the cancel line comes once cancelling is let in (07-scope-v1 §7)", () => {
-    cliPhases.open = new Set(["P3"]);
-    try {
-      const lines = render(deleteReceipt(receipt() as never), terminal).split("\n");
-      expect(lines[1]).toBe(
-        `It can be cancelled until 2026-11-12T13:05:00.000Z: saveslot delete cancel ${DELETION}`,
-      );
-    } finally {
-      cliPhases.open = new Set();
-    }
   });
 
   it("replayed: said so, and where to see the rows' details", () => {
@@ -252,6 +239,57 @@ describe("the receipt's text (06 §5.3)", () => {
       "This deletion was confirmed already: its receipt again; nothing new was done",
     );
     expect(text).toContain(`saveslot pending show ${DELETION} shows the deletion`);
+  });
+});
+
+const cancelled = (more: Record<string, unknown> = {}) => ({
+  id: DELETION,
+  type: "deletion",
+  decision: "cancel",
+  item_ver: "iv_4KWKRM296X61WJ8V.50.0",
+  status: "resolved",
+  cancelled: {
+    rows: [
+      { target: { table: "health.runs", row: ROW }, ver: "v50.0" },
+      { target: { table: "health.weight", entity: ENTITY } },
+    ],
+    reverted: [{ seq: 44, target: { table: "health.runs", row: ROW } }],
+    restored: ["pi_9BEZWJ3J7BMKMXTV"],
+    kept_superseded: [],
+    kept_effective: [],
+    rejudged: [],
+    derived: [
+      { table: "health.totals", key: { day: "2026-11-11" }, field: "km", before: "5", after: "15" },
+    ],
+  },
+  ...more,
+});
+
+describe("the cancellation's text (06 §4.6, §5.3)", () => {
+  it("the deletion cancelled, each row's new ver or that it is gone, the writes pending again, the items put back, the derived values", () => {
+    expect(render(cancelReceipt(cancelled() as never), terminal).split("\n")).toEqual([
+      `Cancelled: ${DELETION} · version iv_4KWKRM296X61WJ8V.50.0`,
+      `health.runs ${ROW} · ver v50.0`,
+      `health.weight ${ENTITY} does not exist after the cancellation`,
+      "Pending again, as before the deletion:",
+      `  #44 health.runs ${ROW}`,
+      "Put back undecided: pi_9BEZWJ3J7BMKMXTV",
+      "Recomputed: health.totals day 「2026-11-11」 km 「5」 → 「15」",
+    ]);
+  });
+
+  it("replayed: said so, and that the writes and derived values are not listed again", () => {
+    const r = cancelled({ replayed: true, omitted: ["lists", "derived_values"] });
+    (r.cancelled as Record<string, unknown>)["reverted"] = [];
+    (r.cancelled as Record<string, unknown>)["derived"] = [];
+    const lines = render(cancelReceipt(r as never), terminal).split("\n");
+    expect(lines[0]).toBe(
+      "This deletion was cancelled already: its receipt again; nothing new was done",
+    );
+    expect(lines.at(-1)).toBe(
+      "A repeated receipt does not list the writes pending again or the derived values",
+    );
+    expect(lines.join("\n")).not.toContain("Pending again");
   });
 });
 
@@ -468,12 +506,10 @@ describe("saveslot delete --source", () => {
     ]);
   });
 
-  it("cancel and status are not in this version: a usage error, nothing sent", async () => {
-    for (const w of ["cancel", "status"]) {
-      const r = await cli(["delete", w, DELETION]);
-      expect(r.code).toBe(2);
-      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteNotYet)}\n`);
-    }
+  it("status is not in this version: a usage error, nothing sent", async () => {
+    const r = await cli(["delete", "status", DELETION]);
+    expect(r.code).toBe(2);
+    expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteNotYet)}\n`);
     expect((await cli(["delete"], { answers: [] })).code).toBe(2);
     expect(seen).toEqual([]);
   });
@@ -585,11 +621,11 @@ describe("saveslot delete apply", () => {
 });
 
 describe("saveslot delete --help", () => {
-  it("its three lines and the options", async () => {
+  it("its four lines and the options", async () => {
     const r = await cli(["delete", "--help"]);
     expect(r.code).toBe(0);
     const lines = r.out.split("\n");
-    expect(lines.filter((l) => l.startsWith("  delete "))).toHaveLength(3);
+    expect(lines.filter((l) => l.startsWith("  delete "))).toHaveLength(4);
   });
 });
 
@@ -675,5 +711,54 @@ describe("saveslot delete with a server profile", () => {
       },
       { line: "POST /v1/deletions", auth: `Bearer ${ACCESS}`, body: { confirm: dc(1) } },
     ]);
+  });
+});
+
+describe("saveslot delete cancel", () => {
+  const resolution = [`POST /v1/pending/${DELETION}/resolution`, { decision: "cancel" }];
+
+  it("asked y/N with the deletion's ID; y: resolve cancel, no item version, the receipt", async () => {
+    answers = [[200, cancelled()]];
+    const r = await cli(["delete", "cancel", DELETION], { answers: ["y"] });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual([`${TEXTS.deleteCancelAsk} ${DELETION}? [y/N] `]);
+    expect(sent()).toEqual([resolution]);
+    expect(r.out.split("\n")[0]).toBe(`Cancelled: ${DELETION} · version iv_4KWKRM296X61WJ8V.50.0`);
+  });
+
+  it("n, an empty line or stdin's end: not done (8), nothing sent", async () => {
+    for (const a of [["n"], [""], []]) {
+      const r = await cli(["delete", "cancel", DELETION], { answers: a });
+      expect(r.code).toBe(8);
+      expect(seen).toEqual([]);
+    }
+  });
+
+  it("--yes: nothing asked; stdin no terminal without --yes: not run (8), the way said, nothing sent", async () => {
+    answers = [[200, cancelled()]];
+    const yes = await cli(["delete", "cancel", DELETION, "--yes"]);
+    expect(yes.code).toBe(0);
+    expect(asked).toEqual([]);
+    expect(sent()).toEqual([resolution]);
+    const no = await cli(["delete", "cancel", DELETION]);
+    expect(no.code).toBe(8);
+    expect(no.err).toContain(TEXTS.deleteCancelNoTerminal);
+    expect(seen).toEqual([]);
+  });
+
+  it("--json: the contract's result on stdout", async () => {
+    answers = [[200, cancelled()]];
+    const r = await cli(["delete", "cancel", DELETION, "--yes", "--json"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toEqual(cancelled());
+  });
+
+  it("not one deletion's ID: a usage error (2), nothing sent", async () => {
+    for (const args of [[], [DELETION, DELETION], [SOURCE], ["pi_4K\u001b[2J"]]) {
+      const r = await cli(["delete", "cancel", ...args, "--yes"]);
+      expect(r.code).toBe(2);
+      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteCancelArgs)}\n`);
+    }
+    expect(seen).toEqual([]);
   });
 });

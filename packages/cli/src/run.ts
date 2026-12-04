@@ -171,7 +171,13 @@ const ownList = (o: Options, k: string): string[] =>
   Array.isArray(o.own[k]) ? (o.own[k] as string[]) : [];
 const ownFlag = (o: Options, k: string): boolean => o.own[k] === true;
 
-import { type DeleteIO, deleteApply, deleteBySources, deletePreview } from "./delete.ts";
+import {
+  type DeleteIO,
+  deleteApply,
+  deleteBySources,
+  deleteCancel,
+  deletePreview,
+} from "./delete.ts";
 import { exportCommand } from "./export.ts";
 import type { Terminal } from "./export-crypto.ts";
 import { importCommand } from "./import.ts";
@@ -1305,6 +1311,16 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   [
     "delete preview",
     command(["source"], async (o, client) => deletePreview(o.args, ownList(o, "source"), client)),
+  ],
+  [
+    "delete cancel",
+    command(
+      ["yes"],
+      async (o, client, io, env) =>
+        deleteCancel(o.args, ownFlag(o, "yes"), client, deleteIO(o, io, env)),
+      undefined,
+      TEXTS.cancelUnknown,
+    ),
   ],
   [
     "delete apply",
