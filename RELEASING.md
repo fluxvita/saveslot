@@ -74,8 +74,10 @@ between them are `workspace:*` in the repository and the exact version when publ
    older one, the previous release was not brought back to `main` (step 5), and that is done first.
    Then a maintainer adds the commit `chore(release): <version>` there, which runs
    `pnpm release:line version saveslot`: `changeset version` for the fixed group, the versions and
-   the changelogs, leaving the changesets of the packages on their own line for their releases. Before the first release of a minor
-   version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
+   the changelogs, leaving the changesets of the packages on their own line for their releases. A
+   release branch cut before packages had lines of their own has no such package and no
+   `scripts/release-line.ts`: there it is still plain `pnpm changeset version`. Before the first
+   release of a minor version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
    the release branch itself: until the release there is nothing in it for `main`.
 3. On that push to the release branch, the release workflow builds, runs `pnpm smoke:install` (a
    throwaway local registry, an install from it, the installed `saveslot` run), and publishes the
