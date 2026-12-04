@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { Agent, createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { oauthTexts } from "@fluxvita/saveslot-server";
 import {
   ACCOUNTS_FORMAT,
   APP_SCHEMA,
@@ -21,6 +22,7 @@ import {
   DEFAULT_APP_ROLE,
   type DiscardDatabase,
   databaseOf,
+  escapeHtml,
   HandleKeyFileError,
   HOLD_KEEPALIVE,
   initControlPlane,
@@ -2067,6 +2069,50 @@ describe("runServer: the identity provider", () => {
           400,
           { error: "invalid_request" },
         ]);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a refused sign-in's return: a page that says what to do, in the browser's language, and its request line",
+    async () => {
+      const c = await controlDb({ external: true });
+      const cfg = config({ identity: externalSettings() });
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const lines: Record<string, unknown>[] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: tenants().backend,
+        now: () => NOW,
+        log: (line) => lines.push(line),
+      });
+      try {
+        // A state no sign-in began (expired, used already, or begun in another browser).
+        const path = "/oauth/identity/callback?state=not-begun&assertion=x.y.z";
+        const en = await send(s, { path });
+        expect(en.status).toBe(400);
+        expect(en.headers["content-type"]).toMatch(/^text\/html/);
+        expect(en.body).toContain(escapeHtml(oauthTexts("en").errors.signIn));
+        const zh = await send(s, { path, headers: { "accept-language": "zh-CN" } });
+        expect(zh.status).toBe(400);
+        expect(zh.body).toContain(oauthTexts("zh").errors.signIn);
+        expect(
+          lines.filter((l) => l["record"] === "request" && l["route"] === "identity.callback"),
+        ).toEqual([
+          expect.objectContaining({ method: "GET", status: 400, ms: expect.any(Number) }),
+          expect.objectContaining({ method: "GET", status: 400, ms: expect.any(Number) }),
+        ]);
+        // The sign-out's answers are logged too, and stay as the platform reads them.
+        const out = await send(s, { path: "/oauth/identity/logout" });
+        expect([out.status, out.body]).toEqual([405, ""]);
+        expect(lines).toContainEqual(
+          expect.objectContaining({ record: "request", route: "identity.logout", status: 405 }),
+        );
       } finally {
         await s.close();
       }

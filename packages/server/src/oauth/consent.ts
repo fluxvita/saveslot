@@ -378,7 +378,31 @@ export function moveOn(
   );
 }
 
-export function identityResponse(res: ServerResponse, r: IdentityResponse): number {
+/**
+ * An identity provider's refusal, which comes with no page (what failed is not said), given one a
+ * person can read: the same for every refusal of its kind, with what to do next. Any other answer
+ * is as it was.
+ */
+export function withRefusalPage(r: IdentityResponse, t: OAuthTexts): IdentityResponse {
+  if (r.kind !== "page" || r.html !== "" || r.status < 400) return r;
+  const message =
+    r.status === 429
+      ? t.errors.clientLimited
+      : r.status >= 500
+        ? t.errors.internal
+        : t.errors.signIn;
+  return {
+    ...r,
+    html: page(t, `<h1>${escapeHtml(t.errorTitle)}</h1><p class="sub">${escapeHtml(message)}</p>`),
+  };
+}
+
+export function identityResponse(
+  res: ServerResponse,
+  answer: IdentityResponse,
+  t: OAuthTexts,
+): number {
+  const r = withRefusalPage(answer, t);
   if (r.kind === "redirect") return redirect(res, r.location, r.cookies);
   if (r.kind === "page") return sendPage(res, r.status, r.html, r.cookies, r.headers);
   // A status is answered only to the provider's own paths; a sign-in sent here has none.
@@ -841,6 +865,7 @@ export async function handleAuthorize(
       prompt.login
         ? withCookie(begun, await newReauth(ctx, reauth.left, who?.session, query, now))
         : begun,
+      t,
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
