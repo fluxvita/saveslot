@@ -578,11 +578,13 @@ export class ServerControlPlane implements ServerControl {
    */
   async setBuildingMigrations(id: TenantId, migrations: readonly string[]): Promise<void> {
     const set = [...new Set(migrations)].sort();
+    // The array as JSON text: a query's values are scalars.
     await this.#db.write((tx) =>
       tx.query(
-        `UPDATE tenants SET building_migrations = $2::text[]
-           WHERE id = $1 AND building_migrations IS DISTINCT FROM $2::text[]`,
-        [id, set.length === 0 ? null : set],
+        `UPDATE tenants SET building_migrations = CASE WHEN $2::jsonb IS NULL THEN NULL ELSE
+           ARRAY(SELECT x FROM jsonb_array_elements_text($2::jsonb) WITH ORDINALITY AS e(x, i) ORDER BY i)
+           END WHERE id = $1`,
+        [id, set.length === 0 ? null : JSON.stringify(set)],
       ),
     );
   }
@@ -590,23 +592,24 @@ export class ServerControlPlane implements ServerControl {
   /** The active tenants with a migration building, each with its migrations (§7 «推进迁移»). */
   async tenantsBuilding(): Promise<{ readonly tenant: TenantId; readonly migrations: string[] }[]> {
     const r = await this.#db.read((tx) =>
-      tx.query<{ id: TenantId; building_migrations: string[] }>(
-        `SELECT id, building_migrations FROM tenants
+      tx.query<{ id: TenantId; m: string }>(
+        `SELECT id, array_to_json(building_migrations)::text AS m FROM tenants
            WHERE building_migrations IS NOT NULL AND state = 'active' ORDER BY id`,
       ),
     );
-    return r.rows.map((x) => ({ tenant: x.id, migrations: [...x.building_migrations] }));
+    return r.rows.map((x) => ({ tenant: x.id, migrations: JSON.parse(x.m) as string[] }));
   }
 
   /** The tenant's migrations building, as recorded (§5 `tenants`). */
   async buildingMigrations(id: TenantId): Promise<string[]> {
     const r = await this.#db.read((tx) =>
-      tx.query<{ building_migrations: string[] | null }>(
-        "SELECT building_migrations FROM tenants WHERE id = $1",
+      tx.query<{ m: string | null }>(
+        "SELECT array_to_json(building_migrations)::text AS m FROM tenants WHERE id = $1",
         [id],
       ),
     );
-    return [...(r.rows[0]?.building_migrations ?? [])];
+    const m = r.rows[0]?.m;
+    return m === null || m === undefined ? [] : (JSON.parse(m) as string[]);
   }
 
   /** Runs an UPDATE of one tenant's row, `RETURNING id`; refuses a tenant not there. */

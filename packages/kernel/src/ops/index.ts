@@ -22,6 +22,7 @@ export {
   type MigrationStepTesting,
   migrationStanding,
   migrationStep,
+  reconcileBuilding,
   resumeMigrations,
   runMigration,
 } from "./migration-build.ts";

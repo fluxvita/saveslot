@@ -86,7 +86,25 @@ export interface ControlPlane {
  * The server mode's control plane: the tenant directory's states, which the service's flows write
  * (tenant creation, an import's swap). Each call is one transaction of the control database.
  */
-export interface ServerControl extends ControlPlane {
+/**
+ * The tenant directory's migrations building (§5 `tenants`): the IDs of the migrations building on
+ * each tenant, set by its log, scanned by the server mode's scheduler (§7 «推进迁移»). Each call is
+ * one transaction of the control database.
+ */
+export interface BuildingDirectory {
+  /** Adds the migration to the tenant's; kept when there. */
+  addBuildingMigration(id: TenantId, migration: string): Promise<void>;
+  /** Takes the migration off the tenant's, the others kept. */
+  removeBuildingMigration(id: TenantId, migration: string): Promise<void>;
+  /** Sets the tenant's to the ones its log has building, the log read under its write lock. */
+  setBuildingMigrations(id: TenantId, migrations: readonly string[]): Promise<void>;
+  /** The active tenants with a migration building, each with its migrations. */
+  tenantsBuilding(): Promise<{ readonly tenant: TenantId; readonly migrations: string[] }[]>;
+  /** The tenant's, as recorded. */
+  buildingMigrations(id: TenantId): Promise<string[]>;
+}
+
+export interface ServerControl extends ControlPlane, BuildingDirectory {
   /** Registers a tenant as `creating`; the owner's tenant as it is when it has one (v1: one a user). */
   registerTenant(e: {
     readonly id: TenantId;

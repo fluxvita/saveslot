@@ -528,6 +528,12 @@ export async function runOperation(o: {
                 o.warn("migration_failed", { migration, detail }),
               anchor: o.tenant.anchor,
               ...(o.tenant.buildsToEnd === true ? { toEnd: true } : {}),
+              ...(o.tenant.building !== undefined
+                ? {
+                    onMigrationStarting: o.tenant.building.started,
+                    onMigrationEnded: o.tenant.building.ended,
+                  }
+                : {}),
             }),
           );
         case "schema_draft":

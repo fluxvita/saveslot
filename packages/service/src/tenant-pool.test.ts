@@ -994,6 +994,8 @@ describe("TenantPool and a migration left started", () => {
         );
       });
       await p.closeAll();
+      // A confirmation that recorded its migration and never committed: not in the log at all.
+      await cp.addBuildingMigration(e.id, `m_${"5".repeat(16)}`);
       const q = pool();
       const state = await q.use(e.id, (t) =>
         t.store.read(
@@ -1001,6 +1003,8 @@ describe("TenantPool and a migration left started", () => {
         ),
       );
       expect(state).toEqual([{ state: "switched" }]);
+      // Set by the log on opening (02-architecture §5 `tenants` «对上»): none building.
+      expect(await cp.buildingMigrations(e.id)).toEqual([]);
       await q.closeAll();
     },
     T,

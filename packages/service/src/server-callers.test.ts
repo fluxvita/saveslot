@@ -10,7 +10,12 @@ import type { Principal } from "./auth.ts";
 import { ContractError } from "./contract-error.ts";
 import type { ControlPlane } from "./control-plane.ts";
 import type { CheckCredential } from "./server-auth.ts";
-import { type AccountStates, type AuthenticateServer, serverCallers } from "./server-callers.ts";
+import {
+  type AccountStates,
+  type AuthenticateServer,
+  buildingRecord,
+  serverCallers,
+} from "./server-callers.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "./tenant-pool.ts";
 
 const TENANT = `tn_${"8".repeat(26)}` as const;
@@ -237,5 +242,56 @@ describe("the server mode's callers", () => {
       code: "unavailable",
       reason: "importing",
     });
+  });
+});
+
+// The tenant's record of its migrations building (02-architecture §5 `tenants`): «写» fails the
+// confirmation with it, «清» does not, being harmless not done.
+describe("buildingRecord", () => {
+  const TN = `tn_${"3".repeat(26)}` as const;
+  const M = `m_${"1".repeat(16)}`;
+
+  it("none when the control plane keeps no record of builds", () => {
+    expect(buildingRecord({}, TN)).toBeUndefined();
+  });
+
+  it("started and ended reach the directory for the tenant; a failure of started is thrown", async () => {
+    const calls: string[] = [];
+    let fail = false;
+    const r = buildingRecord(
+      {
+        addBuildingMigration: async (t, m) => {
+          if (fail) throw Object.assign(new Error("gone"), { code: "connection_failed" });
+          calls.push(`add ${t} ${m}`);
+        },
+        removeBuildingMigration: async (t, m) => {
+          calls.push(`remove ${t} ${m}`);
+        },
+      },
+      TN,
+    );
+    await r?.started(M);
+    await r?.ended(M);
+    expect(calls).toEqual([`add ${TN} ${M}`, `remove ${TN} ${M}`]);
+    fail = true;
+    await expect(r?.started(M)).rejects.toMatchObject({ code: "connection_failed" });
+  });
+
+  it("a failure of ended is told with its code, not thrown", async () => {
+    const told: [string, Readonly<Record<string, string>>][] = [];
+    const r = buildingRecord(
+      {
+        addBuildingMigration: async () => {},
+        removeBuildingMigration: async () => {
+          throw Object.assign(new Error("gone"), { code: "connection_failed" });
+        },
+      },
+      TN,
+      (event, fields) => told.push([event, fields]),
+    );
+    await r?.ended(M);
+    expect(told).toEqual([
+      ["building_record_deferred", { tenant: TN, migration: M, code: "connection_failed" }],
+    ]);
   });
 });

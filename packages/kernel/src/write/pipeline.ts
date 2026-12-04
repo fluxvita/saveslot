@@ -209,6 +209,13 @@ export interface WriteInput {
   readonly reads: ReadBuffer;
   /** Where a resolution hands its effect back to the operation's entry (log/effect.ts). */
   readonly effect?: EffectSlot;
+  /**
+   * A confirmation about to start a migration (`schema.migration_started`), in its transaction: the
+   * tenant's write lock held, before the commit. The server mode records the migration in the tenant
+   * directory here, in a transaction of its own committed first (02-architecture §5 `tenants`
+   * «写»); throwing rolls the confirmation back.
+   */
+  readonly onMigrationStarting?: (migration: string) => Promise<void>;
 }
 
 export const RULESET = 1;

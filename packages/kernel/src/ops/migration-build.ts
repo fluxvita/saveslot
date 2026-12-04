@@ -266,6 +266,24 @@ export async function startedMigrations(tx: ReadTx): Promise<string[]> {
   return r.rows.map((x) => x.id);
 }
 
+/**
+ * The tenant directory's migrations building set by the log (02-architecture §5 `tenants` «对上»):
+ * the migrations started and neither switched nor failed, read in a write transaction, so under the
+ * tenant's write lock, and handed to `record` before that transaction ends. A confirmation that
+ * recorded its migration and has not committed is then over: one recorded and not in the log is
+ * not one still to come. The migrations handed over.
+ */
+export function reconcileBuilding(
+  store: TenantStore,
+  record: (migrations: readonly string[]) => Promise<void>,
+): Promise<string[]> {
+  return store.write(async (tx) => {
+    const started = await startedMigrations(tx);
+    await record(started);
+    return started;
+  });
+}
+
 /** A point of a step where a test injects a failure or waits. */
 export type MigrationStepPoint = "versions" | "positions" | "build" | "switch";
 

@@ -13,6 +13,7 @@ import {
   migrationStep,
   pending,
   query,
+  reconcileBuilding,
   reconcileLog,
   resolve,
   resumeMigrations,
@@ -588,6 +589,97 @@ describe("confirmed through resolve, the host going on with the build (08 «由�
         { value: "5000", unit: "m" },
       ]);
       await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("the tenant directory's migrations building, as the kernel tells the host (02-architecture §5 `tenants`)", () => {
+  it(
+    "the confirmation hands the migration over, and the end once switched",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
+      });
+      const started: string[] = [];
+      const ended: string[] = [];
+      const r: Any = await resolve(
+        s.store,
+        ctx(),
+        { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
+        {
+          toEnd: true,
+          onMigrationStarting: async (m) => {
+            started.push(m);
+          },
+          onMigrationEnded: async (m) => {
+            ended.push(m);
+          },
+        },
+      );
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      const [m] = (await one<{ id: string }>("SELECT id FROM migrations")).map((x) => x.id);
+      expect(started).toEqual([m]);
+      expect(ended).toEqual([m]);
+    },
+    T,
+  );
+  it(
+    "the record failing: the confirmation rolls back, the item still open and no migration started",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
+      });
+      await expect(
+        resolve(
+          s.store,
+          ctx(),
+          { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
+          {
+            onMigrationStarting: async () => {
+              throw new Error("control database gone");
+            },
+          },
+        ),
+      ).rejects.toThrow("control database gone");
+      expect(await one("SELECT id FROM migrations")).toEqual([]);
+      expect(((await pending(s.store, ctx(), { id: d.item.id })) as Any).status).toBe("open");
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a step that leaves it building tells no end; set by the log, the migrations started and only those",
+    async () => {
+      await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M] },
+      });
+      const ended: string[] = [];
+      const r: Any = await resolve(
+        s.store,
+        ctx(),
+        { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
+        {
+          onMigrationEnded: async (m) => {
+            ended.push(m);
+          },
+        },
+      );
+      expect(r.schema.migration.state).toBe("building");
+      expect(ended).toEqual([]);
+      const [m] = (await one<{ id: string }>("SELECT id FROM migrations")).map((x) => x.id);
+      const set: (readonly string[])[] = [];
+      expect(
+        await reconcileBuilding(s.store, async (x) => {
+          set.push(x);
+        }),
+      ).toEqual([m]);
+      expect(set).toEqual([[m]]);
+      await resumeMigrations(s.store, { now: now() });
+      expect(await reconcileBuilding(s.store, async () => {})).toEqual([]);
     },
     T,
   );

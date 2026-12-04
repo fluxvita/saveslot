@@ -653,6 +653,7 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       blocks: { target: { draft_id: draft.id } },
     });
   }
+  if (confirm && migration !== undefined) await input.onMigrationStarting?.(migration);
   const appended = await appendOperation(tx, {
     actor: actor as never,
     now: now as never,

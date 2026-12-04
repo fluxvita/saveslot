@@ -37,6 +37,19 @@ export interface ServedTenant {
    * with.
    */
   readonly buildsToEnd?: true;
+  /**
+   * The server mode's record of the migrations building on the tenant (02-architecture §5
+   * `tenants`): what its scheduler scans. The local mode has none.
+   */
+  readonly building?: BuildingRecord;
+}
+
+/** The tenant directory's migrations building, for one tenant (02-architecture §5 `tenants`). */
+export interface BuildingRecord {
+  /** «写»: in the confirmation's transaction, before it commits; throwing rolls it back. */
+  started(migration: string): Promise<void>;
+  /** «清»: after the switch or failure committed; not done is harmless, the next opening sets it. */
+  ended(migration: string): Promise<void>;
 }
 
 export interface ConnectionIssuer {

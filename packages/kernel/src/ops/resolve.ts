@@ -57,6 +57,13 @@ export interface ResolveHooks {
    * in the call (`runMigration`), not one step, and an error that is to be retried propagates.
    */
   readonly toEnd?: true;
+  /** A confirmation about to start a migration, in its transaction (`WriteInput.onMigrationStarting`). */
+  readonly onMigrationStarting?: (migration: string) => Promise<void>;
+  /**
+   * The confirmation's migration switched or failed, committed (02-architecture §5 `tenants` «清»):
+   * the server mode takes it off the tenant directory. Not told for a step that left it building.
+   */
+  readonly onMigrationEnded?: (migration: string) => Promise<void>;
 }
 
 /** Resolves the pending item `params` names (a `ResolveParams` as the caller sent it). */
@@ -98,6 +105,9 @@ export async function resolve(
           newId: (kind) => `${PREFIX[kind]}${randomCrockford(LENGTH[kind])}`,
           reads,
           effect: slot,
+          ...(hooks.onMigrationStarting !== undefined
+            ? { onMigrationStarting: hooks.onMigrationStarting }
+            : {}),
         });
       } catch (e) {
         if (!(e instanceof WriteError) || e.code !== "confirmation_mismatch") throw e;
@@ -228,6 +238,7 @@ async function afterConfirmation(
     return result;
   }
   const step = await migrationStanding(store, id);
+  if (step.outcome === "switched" || step.outcome === "failed") await hooks.onMigrationEnded?.(id);
   if (step.outcome === "switched") return { ...result, schema: { switched: true, sv: step.to } };
   if (step.outcome === "failed")
     return {

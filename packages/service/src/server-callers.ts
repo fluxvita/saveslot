@@ -5,14 +5,14 @@
 // port as the local mode's (callers.ts).
 
 import type { AuthFailure } from "./auth.ts";
-import type { CallerResolver, ServedTenant } from "./callers.ts";
+import type { BuildingRecord, CallerResolver, ServedTenant } from "./callers.ts";
 import {
   ContractError,
   LostConnectionOf,
   lostConnectionOf,
   RetryOnLostConnection,
 } from "./contract-error.ts";
-import type { ControlPlane, TenantId, UserId } from "./control-plane.ts";
+import type { BuildingDirectory, ControlPlane, TenantId, UserId } from "./control-plane.ts";
 import { authenticateServer, type Caller, type CheckCredential } from "./server-auth.ts";
 import {
   issueServerConnection,
@@ -117,8 +117,40 @@ export function poolContractError(e: unknown): unknown {
   return e;
 }
 
+/**
+ * The tenant's record of its migrations building, in the tenant directory (02-architecture §5
+ * `tenants`): written before the confirmation commits, so its failure fails the confirmation; taken
+ * off after the end, a failure only told (`building_record_deferred`): the next opening sets it.
+ * None when the control plane keeps no such record.
+ */
+export function buildingRecord(
+  control: Partial<BuildingDirectory>,
+  tenant: TenantId,
+  warn?: (event: string, fields: Readonly<Record<string, string>>) => void,
+): BuildingRecord | undefined {
+  const add = control.addBuildingMigration?.bind(control);
+  const remove = control.removeBuildingMigration?.bind(control);
+  if (add === undefined || remove === undefined) return undefined;
+  return {
+    started: (migration) => add(tenant, migration),
+    ended: async (migration) => {
+      try {
+        await remove(tenant, migration);
+      } catch (e) {
+        warn?.("building_record_deferred", { tenant, migration, code: codeOf(e) });
+      }
+    },
+  };
+}
+
+/** An error's code for the log, no message. */
+const codeOf = (e: unknown): string => {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === "string" ? c : e instanceof Error ? e.name : "unknown";
+};
+
 export function serverCallers(o: {
-  readonly control: ControlPlane;
+  readonly control: ControlPlane & Partial<BuildingDirectory>;
   readonly pool: TenantPool;
   /** A disabled account refuses every credential of its tenant. */
   readonly identity: AccountStates;
@@ -137,26 +169,30 @@ export function serverCallers(o: {
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
-  const served = (tenant: TenantId, t: OpenTenant, retryOnLost: boolean): ServedTenant => ({
-    tenant,
-    store: t.store,
-    anchor: o.control.anchors,
-    retryOnLost,
-    buildsToEnd: true,
-    connections: {
-      issue: (ctx, params) =>
-        issueServerConnection({
-          control: o.control,
-          tenant,
-          store: t.store,
-          ctx,
-          params,
-          via: "token",
-        }),
-      revoke: (ctx, id) =>
-        revokeServerConnection({ control: o.control, oauth, tenant, store: t.store, ctx, id }),
-    },
-  });
+  const served = (tenant: TenantId, t: OpenTenant, retryOnLost: boolean): ServedTenant => {
+    const building = buildingRecord(o.control, tenant, o.warn);
+    return {
+      tenant,
+      store: t.store,
+      anchor: o.control.anchors,
+      retryOnLost,
+      buildsToEnd: true,
+      ...(building !== undefined ? { building } : {}),
+      connections: {
+        issue: (ctx, params) =>
+          issueServerConnection({
+            control: o.control,
+            tenant,
+            store: t.store,
+            ctx,
+            params,
+            via: "token",
+          }),
+        revoke: (ctx, id) =>
+          revokeServerConnection({ control: o.control, oauth, tenant, store: t.store, ctx, id }),
+      },
+    };
+  };
   return {
     async resolve(authorization) {
       const once = () =>

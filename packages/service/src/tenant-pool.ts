@@ -95,6 +95,7 @@ import {
   type OpenTenantStop,
   openTenant,
   readTail,
+  reconcileBuilding,
   reconcileDeletionRegistry,
   resumeMigrations,
   type StorageBackend,
@@ -102,7 +103,13 @@ import {
   type Tx,
 } from "@fluxvita/saveslot-kernel";
 import { storageRefusal } from "./contract-error.ts";
-import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
+import type {
+  BuildingDirectory,
+  ControlPlane,
+  TenantEntry,
+  TenantId,
+  UserId,
+} from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
 
@@ -118,7 +125,8 @@ export interface OpenTenant {
 }
 
 export interface TenantPoolOptions {
-  readonly control: ControlPlane;
+  /** The server mode's, with the tenant directory's migrations building (set on opening). */
+  readonly control: ControlPlane & Partial<BuildingDirectory>;
   readonly backend: StorageBackend;
   /** How long a tenant stays open after its last use ends, in milliseconds. */
   readonly idleMs: number;
@@ -1174,6 +1182,13 @@ export class TenantPool {
       // not a lock of their own.
       for (const r of await resumeMigrations(store, { now: this.#now() }))
         if (r.outcome === "deferred" || r.outcome === "failed") this.#reportMigration(tenant, r);
+      // The tenant directory's migrations building set by the log, under the tenant's write lock
+      // (02-architecture §4 `openTenant`, §5 `tenants` «对上»).
+      const directory = this.options.control;
+      if (directory.setBuildingMigrations !== undefined)
+        await reconcileBuilding(store, async (m) => {
+          await directory.setBuildingMigrations?.(tenant, m);
+        });
       const slot = this.#slot(tenant);
       // One storage object for as long as the tenant is open: what the kernel keeps by storage
       // (the read buffer, the restore count) stays with it.
