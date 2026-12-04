@@ -163,14 +163,32 @@ export const cellWithheld = (v: string, withholding: boolean): string =>
  * - `taken`: the item's contribution a deletion still pending, confirmed after the cell, took away
  *   (its `fields/<f>/<k>` listed; a revoke's interval parameter `ops/<i>/valid` listed);
  * - `listed`: the block giving the interval listed by such a deletion.
- * Only the identity and the interval of these blocks are read, never a value. NULL for a cell no
- * contribution gave, and for every cell when `withholding` is false (no deletion was ever
- * confirmed: nothing is withheld).
+ * Only the identity and the interval of these blocks are read, never a value. A cell no
+ * contribution gave that a deletion's confirmation or cancellation recorded (from its `results`)
+ * has `own` (its ends are the cell's own bounds, resolved, not stated) and `listed`, any block of
+ * that event's results for its row and target listed by a deletion still pending confirmed after
+ * the cell (more withheld rather than any given). NULL for any other cell no contribution gave,
+ * and for every cell when `withholding` is false (no deletion was ever confirmed: nothing is
+ * withheld).
  */
 export const cellEnds = (v: string, withholding: boolean): string =>
   !withholding
     ? "NULL"
-    : `(CASE WHEN ${v}.src_event IS NULL OR ${v}.src_field IS NULL THEN NULL ELSE (
+    : `(CASE WHEN ${v}.src_event IS NULL THEN (
+     -- A cell no contribution gave, recorded by a deletion's confirmation or cancellation: its
+     -- ends are where that event's results for this row and target put them, resolved, not
+     -- stated ("own": the cell's own bounds), listed when a block of those results is.
+     SELECT jsonb_build_object('own', TRUE, 'taken', FALSE, 'spanned', TRUE,
+         'listed', bool_or(COALESCE((SELECT max(p.deletion_seq) FROM pending_blocks p
+                   WHERE p.seq = rb.seq AND p.path = rb.path) > ${v}.rec_from, FALSE)))
+     FROM events de
+     JOIN content rt ON rt.seq = de.seq AND rt.path LIKE 'results/%/target'
+       AND ${v}.row_id IN (rt.body::jsonb ->> 'entity', rt.body::jsonb ->> 'row')
+     JOIN content rb ON rb.seq = de.seq AND rb.path LIKE left(rt.path, -length('target'))
+       || CASE WHEN ${v}.field_id = 'existence' THEN 'existence' ELSE 'fields/' || ${v}.field_id || '/%' END
+     WHERE de.op = ${v}.rec_from AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
+     HAVING count(*) > 0
+   ) WHEN ${v}.src_field IS NULL THEN NULL ELSE (
      SELECT jsonb_build_object(
          'from', gb.body::jsonb -> COALESCE(CASE WHEN gb.body::jsonb ? 'valid' THEN 'valid' END, 'seen_valid') ->> 'from',
          'to', gb.body::jsonb -> COALESCE(CASE WHEN gb.body::jsonb ? 'valid' THEN 'valid' END, 'seen_valid') ->> 'to',

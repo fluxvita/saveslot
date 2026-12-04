@@ -472,13 +472,100 @@ const revokeStarts = (op: number, entity: string): Promise<Set<string>> =>
     return out;
   });
 
+/** The IDs of the base-table fields named `name`, in the slot's current definition. */
+const fieldIds = (name: string): Promise<string[]> =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ body: string }>(
+      `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       WHERE v.state = 'current'`,
+    );
+    const ids: string[] = [];
+    for (const x of r.rows)
+      for (const t of (JSON.parse(x.body) as Any).tables)
+        for (const f of t.fields ?? []) if (f.name === name) ids.push(f.id);
+    return ids;
+  });
+
+/**
+ * As delete-log.prop.test.ts `giverStates`: whether a cell that gave the end `day` of an entry of
+ * operation `op` on `entity` states that day itself in a block still kept (the side after and the
+ * side before; a revoke cell whose block does not state it, by the cells just before it).
+ */
+const giverStates = (
+  entity: string,
+  op: number,
+  ids: readonly string[] | "all",
+  day: string,
+): Promise<boolean> =>
+  s.store.read(async (tx) => {
+    // The entity's version table: the state table this file writes.
+    const ver = (
+      await tx.query<{ t: string }>(
+        "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
+      )
+    ).rows.map((x) => `"${x.t}"`)[0];
+    const visit = async (at: number): Promise<boolean> => {
+      const r = await tx.query<{
+        field_id: string;
+        src_event: unknown;
+        src_field: string | null;
+        src_k: number | null;
+        revoked: boolean | null;
+        rec_from: unknown;
+      }>(
+        `SELECT field_id, src_event, src_field, src_k, revoked, rec_from FROM ${ver}
+         WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)
+           AND (valid_from::text = $3 OR valid_to::text = $3)`,
+        [entity, at, day],
+      );
+      for (const c of r.rows) {
+        if (ids !== "all" && c.field_id !== "existence" && !ids.includes(c.field_id)) continue;
+        if (c.src_event === null || c.src_field === null) continue;
+        const b = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+          `SELECT g.seq, g.path, g.body FROM (
+             (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM content rc JOIN events re ON re.seq = rc.seq
+              WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= $1
+                AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+                AND (rc.body::jsonb ->> 'event')::bigint = $2 AND rc.body::jsonb ->> 'field' = $3
+                AND (rc.body::jsonb ->> 'k')::int = $4
+              ORDER BY rc.seq DESC LIMIT 1)
+             UNION ALL
+             (SELECT seq, path, body, 2 AS o FROM content
+              WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
+           ) g ORDER BY g.o LIMIT 1`,
+          [Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
+        );
+        const g = b.rows[0];
+        const body =
+          g?.body === null || g?.body === undefined ? undefined : (JSON.parse(g.body) as Any);
+        const pending =
+          g !== undefined &&
+          (
+            await tx.query("SELECT 1 FROM pending_blocks WHERE seq = $1 AND path = $2", [
+              Number(g.seq),
+              g.path,
+            ])
+          ).rows.length > 0;
+        const v = body?.valid ?? body?.seen_valid;
+        const states = body?.status !== "dropped" && (v?.from === day || v?.to === day);
+        if (states && !pending) return true;
+        if (!states && c.field_id === "existence" && c.revoked === true) {
+          if (await visit(Number(c.rec_from) - 1)) return true;
+        }
+      }
+      return false;
+    };
+    return (await visit(op)) || (await visit(op - 1));
+  });
+
 /**
  * Every day a `changes` entry of `entity` in `r` gives is one `as_of` gives at the entry's
  * operation or just before it: a day `as_of` leaves out would be removed content's. Accepted, as
  * in delete-log.prop.test.ts:
  * - `valid_to_inclusive`, not checked: it is `valid_to` less a day, and `valid_to` is;
  * - on a revoke's entry, its start, where it is the very start that revoke states in a block still
- *   kept and `as_of` does not list the stretch before it (marked `partially_deleted`).
+ *   kept and `as_of` does not list the stretch before it (marked `partially_deleted`);
+ * - a day a cell that gave that end states itself in a block still kept (`giverStates`).
  */
 async function checkDays(r: Any, entity: string): Promise<void> {
   const days = (rows: unknown) =>
@@ -498,6 +585,8 @@ async function checkDays(r: Any, entity: string): Promise<void> {
             end === "valid_from" &&
             at.partially_deleted === true &&
             (await revokeStarts(e.seq, entity)).has(day);
+          const ids = name === "*" ? "all" : await fieldIds(name);
+          if (!accepted && (await giverStates(entity, e.seq, ids, day))) continue;
           expect({ seq: e.seq, field: name, end, day, accepted }).toEqual({
             seq: e.seq,
             field: name,
@@ -767,6 +856,46 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       await deleteSources("DELETED 5000 from 11-05");
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-11-05");
+      expect(text(r)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "an end a deletion's results gave, those results listed by a later deletion: not given",
+    async () => {
+      const a = await w("DELETED-A 1000 from 11-01", {
+        intent: "insert",
+        valid_from: "2026-11-01",
+        set: { amount: "SECRET-1000", note: "SECRET-note" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("DELETED-B 7 from 11-09", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-09",
+        set: { amount: "SECRET-7" },
+      });
+      const c = await w("2 for 11-03 to 11-05", {
+        intent: "update",
+        entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-03",
+        valid_to: "2026-11-05",
+        set: { amount: "2" },
+      });
+      await w("gone from 11-11", {
+        intent: "revoke",
+        entity,
+        ver: c.ops[0].ver,
+        valid_from: "2026-11-11",
+      });
+      // The first deletion's results cut the note's cells at B's start, 11-09; the second
+      // deletion lists those results: 11-09 is B's alone.
+      await deleteSources("DELETED-A 1000 from 11-01");
+      await deleteSources("DELETED-B 7 from 11-09");
+      const r = await daysInAsOf(entity);
+      expect(daysOf(r.changes)).not.toContain("2026-11-09");
       expect(text(r)).not.toContain("SECRET");
     },
     T,

@@ -28,6 +28,8 @@ export interface CellEnds {
   readonly listed: boolean;
   /** Whether a block holds the item's interval: false for a revoke of the whole entity. */
   readonly spanned?: boolean;
+  /** A cell a deletion's results gave, no contribution: its ends are its own bounds. */
+  readonly own?: boolean;
 }
 
 /** A cell as the ends are worked out from: its field, its business interval, where its ends came from. */
@@ -57,6 +59,7 @@ function withheld(c: EndCell, side: "from" | "to"): boolean {
 function endsAt(c: EndCell, side: "from" | "to", p: string | null): boolean {
   const e = c.ends;
   if (e === null || e === undefined) return false;
+  if (e.own === true) return side === "to" ? c.vt === p : p !== null && c.vf === p;
   if (side === "to") return p === null ? (e.to ?? null) === null : e.to === p;
   return p !== null && e.from === p;
 }
