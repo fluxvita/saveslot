@@ -29,6 +29,7 @@ const BASE: FingerprintInput = {
   publicUrl: "https://saveslot.example",
   allowedOrigins: ["https://app.example", "https://other.example"],
   handleKeyIds: ["k1111111111111111", "k2222222222222222"],
+  deletionGraceS: 604800,
   cell: { by: "system_identifier", value: "7712000000000000001" },
 };
 

@@ -544,6 +544,12 @@ export const META_KEYS = {
   ownershipEpoch: "ownership_epoch",
   /** The server mode: the tenant sealed by an import in progress, its writes refused (§8). */
   sealed: "sealed",
+  /**
+   * The server mode: the whole tenant's deletion the tenant is frozen for, by its number: written
+   * when the deletion starts, cleared when it is withdrawn (02-architecture §9 «删除整个租户（服务器模式）»,
+   * «冻结的两处记录»). Read by the deletion only; the tenant's reads and writes do not look at it.
+   */
+  deletionFreeze: "deletion_freeze",
   sessionSettings: "session_settings",
   tzdbVersion: "tzdb_version",
 } as const;

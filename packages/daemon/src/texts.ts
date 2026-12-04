@@ -4,7 +4,11 @@
 // Words: to a person, "connection instance" (the MCP texts tell the agent of "a connection"); in a
 // sentence, "the saveslot service", and "saveslot service:" only as the label of a status line.
 
-import type { HandleKeyFileError } from "@fluxvita/saveslot-service";
+import type {
+  DeletionPreview as DeletionPreviewText,
+  DeletionStatus as DeletionStatusText,
+  HandleKeyFileError,
+} from "@fluxvita/saveslot-service";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
 
@@ -288,7 +292,7 @@ export const TEXTS = {
   // variable, never its value: a connection URL may hold a password.
   server: {
     usage:
-      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd",
+      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | tenant delete",
     userUsage:
       "usage: saveslot server user add <name> [--password-file <path>] | list | disable <name> | enable <name> | passwd <name> [--password-file <path>]; with the external login: disable|enable --subject <account ID> [--issuer <issuer>]",
     userTakesName: (sub: string) => `saveslot server user ${sub} takes one account name`,
@@ -323,6 +327,116 @@ export const TEXTS = {
       }. Nothing was done`,
     /** What a refusal says was left: nothing, or (`init --user`, after its tables) the account only. */
     nothingDone: "nothing was done",
+    tenantUsage:
+      "usage: saveslot server tenant delete --tenant <tenant> | --user <name> | --subject <account ID> [--issuer <issuer>] [--preview] [--grace <seconds>] [--yes] [--database-missing] | --cancel <deletion> | --status <deletion or tenant>; --grace is 0 to 1814400",
+    tenantUserExternal:
+      "error: with the external login configured, there are no local account names: name the account with --subject <account ID> [--issuer <issuer>], or the tenant with --tenant; nothing was done",
+    tenantLockHeld:
+      "error: a restore or an upgrade of the control database holds the server lock alone; try again once it is done. Nothing was done",
+    tenantDeleteRefused: (
+      code: "not_found" | "refused" | "unavailable",
+      why: string | undefined,
+    ): string => {
+      if (code === "not_found") {
+        return "error: no such tenant, account or deletion here; nothing was done";
+      }
+      switch (why) {
+        case "deleted":
+          return "error: the tenant was deleted already; nothing was done";
+        case "database_missing":
+          return "error: the tenant's database is not there. Once you are sure it will not come back (no backup to put back, not moved elsewhere), run the command again with --database-missing. Nothing was done";
+        case "database_present":
+          return "error: --database-missing was given, but the tenant's database is there; nothing was done";
+        case "purging":
+          return "error: the deletion is being carried out: it can no longer be withdrawn";
+        case "completed":
+          return "error: the deletion is done: there is nothing to withdraw";
+        case "withdrawn":
+          return "error: the deletion was withdrawn already";
+        case "unreachable":
+          return "error: the tenant's database cannot be reached now; try again later. Nothing was done";
+        default:
+          return "error: the tenant is being created or imported into; try again shortly. Nothing was done";
+      }
+    },
+    tenantNeedsYes:
+      "error: starting a deletion asks for a confirmation, and there is no terminal to ask on: pass --yes. Nothing was done",
+    tenantExportFirst:
+      "During the grace period every credential of the tenant is refused, so its data cannot be exported: export it first if it is wanted.",
+    tenantAsk: "Start the deletion? [y/N] ",
+    tenantNoTenant:
+      "Done: the account had no tenant. Its web logins and the account are deleted; there is no deletion number.",
+    tenantInProgress: (deletion: string, dueAt: string, graceGiven: boolean) =>
+      `A deletion is in progress already: ${deletion}, due at ${dueAt}.${graceGiven ? " The --grace given does not change it: withdraw it and start again for another." : ""}`,
+    tenantStarted: (deletion: string, dueAt: string, replaced: string | undefined) =>
+      [
+        `Started deletion ${deletion}, due at ${dueAt}. Keep this number: it is what the deletion is asked about and withdrawn by, and once it is done, the only way to its receipt.`,
+        ...(replaced === undefined
+          ? []
+          : [
+              `It replaces deletion ${replaced}, which was waiting to be confirmed (recorded as withdrawn).`,
+            ]),
+        "Until it is due, the tenant's credentials and logins are refused; withdraw it with saveslot server tenant delete --cancel <deletion>.",
+      ].join("\n"),
+    tenantCarriedOut: (deletion: string, residue: "done" | readonly string[]) =>
+      residue === "done"
+        ? `Deletion ${deletion} is done.`
+        : `Deletion ${deletion} is done. The instance's clean-up of its write-ahead log was not done (missing: ${residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.`,
+    tenantLeftToServers: (deletion: string) =>
+      `Deletion ${deletion} is being carried out; the running servers finish what is left (see --status).`,
+    tenantWithdrawn: (deletion: string, tenant: string) =>
+      `Withdrew deletion ${deletion}: tenant ${tenant} is as it was before the deletion started.`,
+    tenantWithdrawalPending: (deletion: string, tenant: string) =>
+      `Recorded the withdrawal of deletion ${deletion} of tenant ${tenant}: it will not be carried out. The tenant's database cannot be reached now, so its freeze is cleared once it can; the servers do that themselves.`,
+    tenantPreviewNoTenant:
+      "The account has no tenant: starting the deletion deletes its web logins and the account at once, with no grace period.",
+    tenantPreview: (p: Extract<DeletionPreviewText, { kind: "tenant" }>) =>
+      [
+        `Tenant ${p.tenant}`,
+        ...(p.inProgress === undefined
+          ? [`Due at: ${p.dueAt}`]
+          : [`A deletion is in progress: ${p.inProgress.deletion}, due at ${p.inProgress.dueAt}`]),
+        p.database === "present"
+          ? `Slots: ${p.slots ?? "?"}; storage: ${p.bytes ?? "?"} bytes; connections: ${p.connections ?? "?"}`
+          : p.database === "missing"
+            ? "Its database is not there: the slots and the storage cannot be given."
+            : "Its database cannot be reached now: the slots and the storage cannot be given.",
+        `Privacy deletions falling due in the grace period (carried out at once after a withdrawal): ${p.privacyDeletions}`,
+        "Export first if the data is wanted: it cannot be exported in the grace period.",
+        "Not deleted: copies outside saveslot (files the user exported, connectors and other systems, the account system's own records, your backups). Copies in backups go when the backups' retention period ends.",
+      ].join("\n"),
+    tenantStatus: (s: DeletionStatusText): string => {
+      switch (s.state) {
+        case "completed":
+          return [
+            `Deletion ${s.deletion} of tenant ${s.tenant}: done`,
+            `Started: ${s.startedAt}; completed: ${s.completedAt}`,
+            s.residue === "done"
+              ? "saveslot's storage no longer holds the tenant; the instance's write-ahead log was cleaned up."
+              : `saveslot's storage no longer holds the tenant; the instance's write-ahead log was not cleaned up (missing: ${s.residue.join(", ")}) and holds it until the server recycles its old segments.`,
+            "Rows deleted from the control database stay in its free pages, write-ahead log and backups until those are cleaned up or expire; deleted files stay in the file system's free blocks; backups hold copies until their retention period ends.",
+          ].join("\n");
+        case "withdrawn":
+          return `Deletion ${s.deletion} of tenant ${s.tenant}: withdrawn at ${s.withdrawnAt}`;
+        default:
+          return [
+            `Deletion ${s.deletion} of tenant ${s.tenant}: ${
+              s.state === "deleting"
+                ? "in its grace period"
+                : s.state === "purging"
+                  ? "being carried out"
+                  : `waiting to be confirmed (${s.reason ?? "freeze_missing"}: ${
+                      s.reason === "database_missing"
+                        ? "the tenant's database is not there; an operator is to see to it"
+                        : s.reason === "withdrawal_pending"
+                          ? "the withdrawal is recorded; the servers finish it"
+                          : "start it again to carry it out"
+                    })`
+            }${s.overdue ? ", overdue" : ""}`,
+            `Started: ${s.startedAt}; due: ${s.dueAt}`,
+          ].join("\n");
+      }
+    },
     initAccountNotMade:
       "the handle key file and the control database's tables are in place, the account was not made: run saveslot server init --user again",
     passwordsDiffer: (after: string) => `error: the two entries differed each time; ${after}`,
@@ -452,10 +566,16 @@ export const TEXTS = {
     /** A tenant's storage format upgrade failed (02-architecture §8): never the database's message. */
     upgradeFailed: (step: string | undefined, sqlState: string | undefined) =>
       `error: upgrading a tenant's storage format failed${step !== undefined ? ` at step ${step}` : ""}${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}, and the command stopped there. That step was undone; the steps before it stay done. The database's own message is not shown, since it may quote what the store holds; its SQLSTATE says what went wrong (53100: the disk is full). Deal with that, then run the command again: the upgrade goes on from that step.`,
-    restoreTenantRefused: (code: "unknown_tenant" | "tenant_not_active") =>
+    restoreTenantRefused: (
+      code: "unknown_tenant" | "tenant_not_active" | "tenant_deleted" | "tenant_deleting",
+    ) =>
       code === "unknown_tenant"
         ? "error: the tenant directory has no such tenant; nothing was done"
-        : "error: the tenant's creation has not finished: there is nothing to restore; nothing was done",
+        : code === "tenant_deleted"
+          ? "error: the tenant was deleted: a backup put back does not bring it back; nothing was done"
+          : code === "tenant_deleting"
+            ? "error: the tenant is being deleted (in its grace period or being carried out): it is not restored; nothing was done"
+            : "error: the tenant's creation has not finished: there is nothing to restore; nothing was done",
     restoreFlowRefused: (
       code: "deletion_backfill_not_implemented" | "import_in_progress" | "log_empty",
     ) =>

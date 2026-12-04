@@ -22,6 +22,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
+import type { ImportHolders } from "./import-holders.ts";
 import {
   dummyHash,
   hashPassword,
@@ -29,7 +30,12 @@ import {
   PASSWORD_MAX,
   PASSWORD_MIN,
 } from "./local-passwords.ts";
-import { type ControlDb, isInstant, type ServerControlPlane } from "./server-control-plane.ts";
+import {
+  type ControlDb,
+  isInstant,
+  ownerFrozen,
+  type ServerControlPlane,
+} from "./server-control-plane.ts";
 import { createServerTenant, ServerTenantError } from "./server-tenant.ts";
 
 /** `control_meta.accounts_format`: the local accounts' tables. */
@@ -76,7 +82,9 @@ export type LocalAccountsErrorCode =
   | "bad_name"
   | "bad_password"
   | "name_taken"
-  | "unknown_user";
+  | "unknown_user"
+  /** Enabling an account whose tenant a whole tenant's deletion freezes (`deleting`, `purging`). */
+  | "tenant_deleting";
 
 export class LocalAccountsError extends Error {
   override readonly name = "LocalAccountsError";
@@ -205,6 +213,8 @@ export async function addLocalUser(
     /** The cells this deployment has. */
     readonly cells: ReadonlySet<string>;
     readonly now: string;
+    /** The tenants' holder locks, which the tenant's creation takes (02-architecture §5 «建租户»). */
+    readonly holders?: ImportHolders;
   },
 ): Promise<{ readonly user: UserId; readonly tenant: TenantId }> {
   checkName(o.name);
@@ -236,6 +246,8 @@ export async function addLocalUser(
       cell: o.cell,
       cells: o.cells,
       now: o.now,
+      account: "local",
+      ...(o.holders === undefined ? {} : { holders: o.holders }),
     });
     if (user !== id) {
       await accounts.db.write((tx) => replacePassword(tx, user, hash, o.now));
@@ -341,5 +353,11 @@ async function setState(
       state,
     ]);
     if (r.rows.length === 0) throw new LocalAccountsError("unknown_user", "no such account");
+    // Its tenant frozen by a whole tenant's deletion: not enabled, only a withdrawal ends it (§5
+    // «账户口令与账户名»); the row's lock is held, so a deletion starting waits for this.
+    const id = (r.rows[0] as { id: string }).id;
+    if (state === "active" && (await ownerFrozen(tx, id))) {
+      throw new LocalAccountsError("tenant_deleting", "the account's tenant is being deleted");
+    }
   });
 }

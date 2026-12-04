@@ -99,6 +99,7 @@ async function serve(store: Store, backend: TenantPoolOptions["backend"]): Promi
     allowedOrigins: [],
     shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
     tenants: { maxOpen: 50, idleSeconds: 300 },
+    deletionGraceSeconds: 604800,
   };
   await CursorKeys.createFile(config.handleKeyFile);
   const db: ControlDatabase = {

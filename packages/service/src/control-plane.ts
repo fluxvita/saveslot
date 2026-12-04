@@ -20,8 +20,19 @@ export interface TenantEntry {
   /** The user who owns it (v1: a tenant is a user's). */
   readonly owner: UserId;
   readonly ref: TenantRef;
-  /** `creating` until its storage holds the genesis; only an `active` tenant serves. */
+  /**
+   * `creating` until its storage holds the genesis; only an `active` tenant serves. Under a whole
+   * tenant's deletion (`deletion`), the state it had when the deletion started, which a withdrawal
+   * goes back to: an `unconfirmed` deletion's tenant is treated as that state says.
+   */
   readonly state: "creating" | "active";
+  /**
+   * A whole tenant's deletion in progress (server mode, 02-architecture §9 «删除整个租户（服务器模式）»);
+   * absent when there is none.
+   */
+  readonly deletion?: TenantDeletion;
+  /** The last deletion withdrawn, and when: kept after the withdrawal, replaced by the next one. */
+  readonly withdrawn?: { readonly deletion: string; readonly at: string };
   /**
    * An import's staging database while there is one, and after the swap the database it replaced
    * until that is dropped (server mode; 02-architecture §5, §8).
@@ -35,6 +46,31 @@ export interface TenantEntry {
    */
   readonly importHolder?: string;
 }
+
+/** Why a deletion was not carried out and waits to be confirmed (`unconfirmed`). */
+export type UnconfirmedReason = "freeze_missing" | "database_missing" | "withdrawal_pending";
+
+/**
+ * A whole tenant's deletion as its directory row records it (02-architecture §5 `tenants`):
+ * `deleting` in its grace period, `purging` past the step that cannot be undone (both freeze the
+ * tenant), `unconfirmed` when the freeze could not be confirmed and nothing was carried out (no
+ * freeze).
+ */
+export interface TenantDeletion {
+  readonly state: "deleting" | "purging" | "unconfirmed";
+  /** The deletion's number: `td_` and 26 random characters. */
+  readonly id: string;
+  readonly startedAt: string;
+  readonly dueAt: string;
+  /** Started with no `meta` in the tenant's storage (a `creating` tenant, or `--database-missing`). */
+  readonly noMeta: boolean;
+  /** `unconfirmed` only. */
+  readonly reason?: UnconfirmedReason;
+}
+
+/** Whether the tenant is frozen by a whole tenant's deletion: `deleting` or `purging`. */
+export const isFrozen = (e: Pick<TenantEntry, "deletion"> | undefined): boolean =>
+  e?.deletion !== undefined && e.deletion.state !== "unconfirmed";
 
 /** What a token's hash stands for. The scopes and the slot range are not here: they are the log's. */
 export interface CredentialEntry {
@@ -92,6 +128,11 @@ export interface ServerControl extends ControlPlane {
     readonly id: TenantId;
     readonly owner: UserId;
     readonly ref: TenantRef;
+    /**
+     * The owner's account, locked shared in the registration's transaction: not there, nothing is
+     * registered (`no_account`). Absent: not checked (tests).
+     */
+    readonly account?: "local" | "external";
   }): Promise<TenantEntry>;
   /** Marks the tenant `active`; on an active tenant, nothing. */
   activateTenant(id: TenantId): Promise<void>;

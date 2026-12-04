@@ -229,6 +229,7 @@ function config(over: Partial<ServerConfig> = {}): ServerConfig {
     // No drain: a test that closes a server does not wait for a load balancer.
     shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
     tenants: { maxOpen: 50, idleSeconds: 300 },
+    deletionGraceSeconds: 604800,
     ...over,
   };
 }

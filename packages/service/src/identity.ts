@@ -229,14 +229,20 @@ export async function writeUserSession(
     );
     if (g.rows.length === 0) throw new UserSessionError("login_ended", "the grant is void");
   }
-  const t = await tx.query<{ id: string; state: string }>(
-    "SELECT id, state FROM tenants WHERE owner = $1",
+  const t = await tx.query<{ id: string; state: string; deletion_prior: string | null }>(
+    "SELECT id, state, deletion_prior FROM tenants WHERE owner = $1",
     [user],
   );
   const tenant = t.rows[0];
   if (tenant === undefined) throw new UserSessionError("unknown_user", "the user has no tenant");
-  // One more line of defence: authentication refuses such a session anyway.
-  if (tenant.state !== "active") {
+  // Frozen by a whole tenant's deletion: as a disabled account (02-architecture §12 «身份提供者»).
+  if (tenant.state === "deleting" || tenant.state === "purging") {
+    throw new UserSessionError("account_inactive", "the account's tenant is being deleted");
+  }
+  // One more line of defence: authentication refuses such a session anyway. A deletion waiting to
+  // be confirmed leaves the tenant as it was before it.
+  const state = tenant.state === "unconfirmed" ? tenant.deletion_prior : tenant.state;
+  if (state !== "active") {
     throw new UserSessionError("tenant_not_active", "the user's tenant is not active yet");
   }
   const token = newToken("session");

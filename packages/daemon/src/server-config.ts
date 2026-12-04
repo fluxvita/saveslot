@@ -8,7 +8,12 @@
 
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
-import { type ProxyEntryProblem, parseProxyEntry } from "@fluxvita/saveslot-service";
+import {
+  DEFAULT_DELETION_GRACE_S,
+  MAX_DELETION_GRACE_S,
+  type ProxyEntryProblem,
+  parseProxyEntry,
+} from "@fluxvita/saveslot-service";
 import type { PostgresCell } from "@fluxvita/saveslot-store-postgres";
 
 /** The variables, in the order of 06-cli §4.1's table. */
@@ -29,6 +34,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SHUTDOWN_TIMEOUT",
   "SAVESLOT_TENANT_CONNECTIONS",
   "SAVESLOT_TENANT_IDLE",
+  "SAVESLOT_TENANT_DELETION_GRACE",
   "SAVESLOT_CALL_RECORDS",
   "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
@@ -99,6 +105,11 @@ export interface ServerConfig {
    * on its own connection; one unused for `idleSeconds` is closed.
    */
   readonly tenants: { readonly maxOpen: number; readonly idleSeconds: number };
+  /**
+   * A whole tenant's deletion's default grace period, in seconds (`SAVESLOT_TENANT_DELETION_GRACE`,
+   * 0 to 21 days; 02-architecture §9 «删除整个租户（服务器模式）»).
+   */
+  readonly deletionGraceSeconds: number;
 }
 
 /**
@@ -335,6 +346,14 @@ const within =
     return Number(text);
   };
 
+/** A grace period: an integer of 0 to 1814400 seconds (21 days). */
+export const graceSeconds = (text: string): number => {
+  if (!/^[0-9]{1,7}$/.test(text) || Number(text) > MAX_DELETION_GRACE_S) {
+    throw new Bad(`not an integer of 0 to ${MAX_DELETION_GRACE_S}`);
+  }
+  return Number(text);
+};
+
 const IDENTITY_VARIABLES = [
   "SAVESLOT_IDENTITY_ISSUER",
   "SAVESLOT_IDENTITY_LOGIN_URL",
@@ -403,6 +422,8 @@ export function readServerConfig(
   const idleSeconds =
     take("SAVESLOT_TENANT_IDLE", false, within(MAX_TENANT_IDLE_SECONDS)) ??
     DEFAULT_TENANTS.idleSeconds;
+  const deletionGraceSeconds =
+    take("SAVESLOT_TENANT_DELETION_GRACE", false, graceSeconds) ?? DEFAULT_DELETION_GRACE_S;
   const callRecords =
     take("SAVESLOT_CALL_RECORDS", false, (s) => {
       if (s === "on") return true;
@@ -446,6 +467,7 @@ export function readServerConfig(
       : {}),
     shutdown: { drainSeconds, timeoutSeconds },
     tenants: { maxOpen, idleSeconds },
+    deletionGraceSeconds,
     ...(callRecords ? { callRecords: true as const } : {}),
     ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(knownAppsFile !== undefined ? { knownAppsFile } : {}),

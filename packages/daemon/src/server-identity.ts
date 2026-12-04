@@ -10,6 +10,7 @@ import {
   type ExternalLoginConfig,
   ExternalLoginError,
   type IdentityProvider,
+  type ImportHolders,
   initExternalLogin,
   initLocalAccounts,
   LocalAccountsError,
@@ -89,6 +90,8 @@ export async function openIdentity(o: {
   readonly formats: TableFormats;
   /** The service's event log: the external login's sign-outs of unknown accounts, and failures. */
   readonly log?: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /** The tenants' holder locks, which a tenant's creation takes (02-architecture §5 «建租户»). */
+  readonly holders?: ImportHolders;
 }): Promise<IdentityProvider> {
   try {
     if (o.external !== undefined) {
@@ -101,6 +104,7 @@ export async function openIdentity(o: {
         cells: new Set([o.config.cellName]),
         now: () => Date.parse(o.now()),
         ...(o.log === undefined ? {} : { log: o.log }),
+        ...(o.holders === undefined ? {} : { holders: o.holders }),
       });
     }
     return new LocalIdentity({

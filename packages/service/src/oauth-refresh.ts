@@ -19,7 +19,7 @@
 
 import { createOpsContext, revokeConnection } from "@fluxvita/saveslot-kernel";
 import { principalFromRow, principalRow, SCOPES } from "./auth.ts";
-import type { ConnectionId, UserId } from "./control-plane.ts";
+import { type ConnectionId, isFrozen, type UserId } from "./control-plane.ts";
 import { UserSessionError } from "./identity.ts";
 import { audienceOf } from "./oauth-authorize.ts";
 import {
@@ -143,7 +143,8 @@ export async function exchangeRefreshToken(
   if (kind === "connection") {
     const tenant = await deps.control.tenant(g.tenant);
     const state = tenant === undefined ? "unknown" : await deps.identity.userState(tenant.owner);
-    if (state !== "active") {
+    // Frozen by a whole tenant's deletion: as a disabled account (02-architecture §9 «删除整个租户（服务器模式）»).
+    if (state !== "active" || isFrozen(tenant)) {
       throw new TokenError("invalid_grant", "the account is not active");
     }
   }

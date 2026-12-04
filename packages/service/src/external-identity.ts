@@ -78,8 +78,15 @@ import {
   wideSourceKey,
   writeUserSession,
 } from "./identity.ts";
+import type { ImportHolders } from "./import-holders.ts";
 import { voidLoginGrants } from "./oauth-store.ts";
-import { type ControlDb, isInstant, type ServerControlPlane } from "./server-control-plane.ts";
+import {
+  type ControlDb,
+  FROZEN_STATES,
+  isInstant,
+  ownerFrozen,
+  type ServerControlPlane,
+} from "./server-control-plane.ts";
 import { createServerTenant, creatingBusy, ServerTenantError } from "./server-tenant.ts";
 
 /**
@@ -200,7 +207,12 @@ ${ENDED_INDEX};
 ${SID_REQUIRED};`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
-export type ExternalLoginErrorCode = "external_not_initialized" | "bad_config" | "unknown_user";
+export type ExternalLoginErrorCode =
+  | "external_not_initialized"
+  | "bad_config"
+  | "unknown_user"
+  /** Enabling an account whose tenant a whole tenant's deletion freezes (`deleting`, `purging`). */
+  | "tenant_deleting";
 
 export class ExternalLoginError extends Error {
   override readonly name = "ExternalLoginError";
@@ -368,6 +380,8 @@ export class ExternalIdentity implements IdentityProvider {
     readonly log?: (event: string, fields: Readonly<Record<string, string>>) => void;
     /** Tests only: how many sources the count of new users holds at most. */
     readonly countCapForTests?: number;
+    /** The tenants' holder locks, which a tenant's creation takes (02-architecture §5 «建租户»). */
+    readonly holders?: ImportHolders;
     /** Tests only: makes a user's tenant in place of `createServerTenant`. */
     readonly makeTenantForTests?: (owner: UserId, now: string) => Promise<unknown>;
   }) {
@@ -394,6 +408,8 @@ export class ExternalIdentity implements IdentityProvider {
           cell: o.cell,
           cells: o.cells,
           now,
+          account: "external",
+          ...(o.holders === undefined ? {} : { holders: o.holders }),
         }));
   }
 
@@ -411,7 +427,9 @@ export class ExternalIdentity implements IdentityProvider {
       }>(
         `SELECT l.id, l.user_id, l.name, u.subject, l.expires_at, l.sid FROM external_logins l
            JOIN external_users u ON u.user_id = l.user_id
-           WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND u.state = 'active'`,
+           WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND u.state = 'active'
+             AND NOT EXISTS (SELECT 1 FROM tenants t
+                               WHERE t.owner = l.user_id AND t.state IN ${FROZEN_STATES})`,
         [hashOf(cookie), iso(this.#now())],
       ),
     );
@@ -591,6 +609,11 @@ export class ExternalIdentity implements IdentityProvider {
       if (state !== "active") {
         throw new UserSessionError("account_inactive", "the account is not active");
       }
+      // A tenant frozen by a whole tenant's deletion: as a disabled account, from any source, so a
+      // refresh refused keeps its grant for after a withdrawal (02-architecture §12 «身份提供者»).
+      if (await ownerFrozen(tx, user)) {
+        throw new UserSessionError("account_inactive", "the account's tenant is being deleted");
+      }
       if ("login" in from) {
         const l = await tx.query(
           `SELECT 1 FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
@@ -672,6 +695,8 @@ export class ExternalIdentity implements IdentityProvider {
         [claimed.user],
       );
       if (u.rows.length === 0 || (await signedOut(tx, issuer, a, now))) return false;
+      // A tenant frozen by a whole tenant's deletion: refused as a disabled account (§12 «网页登录与冻结»).
+      if (await ownerFrozen(tx, claimed.user)) return false;
       await tx.query("DELETE FROM external_logins WHERE expires_at <= $1", [iso(now)]);
       await tx.query(
         `INSERT INTO external_logins (id, cookie_hash, user_id, sid, name, expires_at)
@@ -771,6 +796,10 @@ export class ExternalIdentity implements IdentityProvider {
       await this.#makeTenant(row.user, iso(now));
     } catch (e) {
       if (creatingBusy(e)) return "busy";
+      // Its tenant frozen by a whole tenant's deletion, or the account deleted meanwhile: refused as
+      // a disabled account (§12 «网页登录与冻结»).
+      const code = e instanceof ServerTenantError ? e.code : undefined;
+      if (code === "tenant_frozen" || code === "no_account") return "disabled";
       throw e;
     }
     return { user: row.user };
@@ -859,9 +888,14 @@ async function setState(
 ): Promise<void> {
   await logins.db.write(async (tx) => {
     const r = await tx.query(
-      "UPDATE external_users SET state = $3 WHERE issuer = $1 AND subject = $2 RETURNING 1",
+      "UPDATE external_users SET state = $3 WHERE issuer = $1 AND subject = $2 RETURNING user_id",
       [o.issuer, o.subject, state],
     );
     if (r.rows.length === 0) throw new ExternalLoginError("unknown_user", "no such account");
+    // Its tenant frozen by a whole tenant's deletion: not enabled, only a withdrawal ends it.
+    const user = (r.rows[0] as { user_id: string }).user_id;
+    if (state === "active" && (await ownerFrozen(tx, user))) {
+      throw new ExternalLoginError("tenant_deleting", "the account's tenant is being deleted");
+    }
   });
 }

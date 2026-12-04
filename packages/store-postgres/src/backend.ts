@@ -266,7 +266,11 @@ export class PostgresBackend implements StorageBackend {
     } catch (e) {
       if (e instanceof PostgresStoreError) throw e;
       if (e instanceof Gone && e.sqlState === "3D000") {
-        throw new PostgresStoreError("store_not_found", `no ${where}`, { cause: e });
+        // The SQLSTATE kept: a database not there (3D000) is told from one that is empty.
+        throw new PostgresStoreError("store_not_found", `no ${where}`, {
+          cause: e,
+          sqlState: "3D000",
+        });
       }
       throw storeError(e, "connection_failed");
     }

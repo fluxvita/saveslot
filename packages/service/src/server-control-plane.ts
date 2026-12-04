@@ -32,6 +32,7 @@ import type {
   ServerControl,
   TenantEntry,
   TenantId,
+  UnconfirmedReason,
   UserId,
 } from "./control-plane.ts";
 import {
@@ -61,7 +62,9 @@ export interface ControlDb {
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
  * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
  * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
- * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»).
+ * adds `control_meta`'s `server_generation` row (§7 «控制面库断开») and what a whole tenant's
+ * deletion keeps (§9 «删除整个租户（服务器模式）»): `tenants`' deletion columns and its three
+ * deletion states, `deleted_tenants`, `tenant_deletion_keys`.
  */
 export const CONTROL_FORMAT = 4;
 
@@ -72,6 +75,43 @@ export const CONTROL_FORMAT = 4;
  */
 const SERVER_GENERATION_ROW =
   "INSERT INTO control_meta (key, value) VALUES ('server_generation', '0') ON CONFLICT (key) DO NOTHING";
+
+/**
+ * The tenant states' CHECK: added `NOT VALID` where the tables are made as where they upgrade, so
+ * that both have the one constraint (an upgrade swaps the older, narrower one for it without a scan
+ * of the table, 02-architecture §8 «控制面库的升级»: every row an older version wrote satisfies it).
+ */
+const TENANT_STATES = `ALTER TABLE tenants ADD CONSTRAINT tenants_state
+  CHECK (state IN ('creating', 'active', 'deleting', 'purging', 'unconfirmed')) NOT VALID`;
+
+/**
+ * A whole tenant's deletion (§5 `tenants`, §9 «删除整个租户（服务器模式）»): the directory row's
+ * columns, none of them with a default (no table rewritten), empty while no deletion is in progress
+ * but for the last withdrawal's; the minimal record each deletion leaves; the idempotency keys.
+ */
+const DELETION_COLUMNS = [
+  "deletion text",
+  "deletion_started_at text",
+  "deletion_due_at text",
+  "deletion_prior text",
+  "deletion_no_meta boolean",
+  "deletion_unconfirmed text",
+  "withdrawn_deletion text",
+  "withdrawn_at text",
+];
+const DELETION_TABLES = `
+CREATE TABLE deleted_tenants (
+  deletion text PRIMARY KEY,
+  tenant text NOT NULL,
+  started_at text NOT NULL,
+  completed_at text,
+  residue text
+);
+CREATE INDEX deleted_tenants_tenant ON deleted_tenants (tenant);
+CREATE TABLE tenant_deletion_keys (
+  key_hash text PRIMARY KEY,
+  deletion text NOT NULL
+);`;
 
 /** The index format 3 adds: the same statement where the tables are made and where they upgrade. */
 const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (grant_id)";
@@ -88,7 +128,18 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
   { from: 2, run: CREDENTIALS_GRANT_INDEX },
-  { from: 3, run: SERVER_GENERATION_ROW },
+  {
+    from: 3,
+    run: async (tx) => {
+      await tx.query(SERVER_GENERATION_ROW);
+      await tx.exec(
+        `ALTER TABLE tenants ${DELETION_COLUMNS.map((c) => `ADD COLUMN ${c}`).join(", ")};
+         ${TENANT_STATES};
+         ALTER TABLE tenants DROP CONSTRAINT tenants_state_check;
+         ${DELETION_TABLES}`,
+      );
+    },
+  },
 ];
 
 const DDL = `
@@ -101,12 +152,14 @@ CREATE TABLE tenants (
   owner text NOT NULL UNIQUE,
   cell text NOT NULL,
   database text NOT NULL,
-  state text NOT NULL CHECK (state IN ('creating', 'active')),
+  state text NOT NULL,
   staging_database text,
   import_holder text,
   UNIQUE (cell, database),
-  UNIQUE (cell, staging_database)
+  UNIQUE (cell, staging_database),
+  ${DELETION_COLUMNS.join(",\n  ")}
 );
+${TENANT_STATES};
 CREATE TABLE credentials (
   hash text PRIMARY KEY,
   kind text NOT NULL CHECK (kind IN ('session', 'connection')),
@@ -129,7 +182,8 @@ CREATE TABLE anchor_deletions (
   position integer NOT NULL,
   entry text NOT NULL,
   PRIMARY KEY (tenant, position)
-);`;
+);
+${DELETION_TABLES}`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.
@@ -151,6 +205,8 @@ CREATE TABLE anchor_deletions (
  * - `no_staging`: a swap asked of a tenant with no staging database.
  * - `staging_replaced`: a swap asked for one staging database while the directory records another
  *   (an import whose hold was lost, and another's recorded since).
+ * - `no_account`: a tenant registered for an owner whose account is not there (deleted meanwhile:
+ *   a whole tenant's deletion, §5 «建租户»); nothing registered.
  */
 export type ControlPlaneErrorCode =
   | "control_not_initialized"
@@ -161,7 +217,8 @@ export type ControlPlaneErrorCode =
   | "tenant_taken"
   | "invalid_database"
   | "no_staging"
-  | "staging_replaced";
+  | "staging_replaced"
+  | "no_account";
 
 export class ControlPlaneError extends Error {
   override readonly name = "ControlPlaneError";
@@ -171,6 +228,15 @@ export class ControlPlaneError extends Error {
     this.code = code;
   }
 }
+
+/** Where an owner's account is: the local accounts' table or the external login's. */
+export type AccountRow = "local" | "external";
+const ACCOUNT_TABLES: Readonly<
+  Record<AccountRow, { readonly table: string; readonly user: string }>
+> = {
+  local: { table: "accounts", user: "id" },
+  external: { table: "external_users", user: "user_id" },
+};
 
 /** The advisory lock initializations take turns on: two processes starting at once. */
 export const INIT_LOCK = 0x5ab05107;
@@ -329,26 +395,85 @@ export async function openControlPlane(
   return ServerControlPlane.over(db);
 }
 
-interface TenantRow {
+/** The directory states of a tenant frozen by a whole tenant's deletion (§9 «删除整个租户（服务器模式）»). */
+export const FROZEN_STATES = "('deleting', 'purging')";
+
+/**
+ * Whether the user's tenant is frozen by a whole tenant's deletion, read in `tx`: where a session or
+ * a web login is issued, after the account's row is locked (§12 «锁的次序»).
+ */
+export async function ownerFrozen(tx: ReadTx, user: string): Promise<boolean> {
+  const r = await tx.query(`SELECT 1 FROM tenants WHERE owner = $1 AND state IN ${FROZEN_STATES}`, [
+    user,
+  ]);
+  return r.rows.length > 0;
+}
+
+/** The directory row's columns `tenantEntry` reads. */
+export const TENANT_COLUMNS = `id, owner, cell, database, state, staging_database, import_holder,
+  deletion, deletion_started_at, deletion_due_at, deletion_prior, deletion_no_meta,
+  deletion_unconfirmed, withdrawn_deletion, withdrawn_at`;
+
+export interface TenantRow {
   id: string;
   owner: string;
   cell: string;
   database: string;
-  state: "creating" | "active";
+  state: "creating" | "active" | "deleting" | "purging" | "unconfirmed";
   staging_database: string | null;
   import_holder: string | null;
+  deletion: string | null;
+  deletion_started_at: string | null;
+  deletion_due_at: string | null;
+  deletion_prior: "creating" | "active" | null;
+  deletion_no_meta: boolean | null;
+  deletion_unconfirmed: UnconfirmedReason | null;
+  withdrawn_deletion: string | null;
+  withdrawn_at: string | null;
 }
 
-const tenantEntry = (r: TenantRow): TenantEntry => ({
-  id: r.id as TenantId,
-  owner: r.owner as UserId,
-  ref: { kind: "postgres", cell: r.cell, database: r.database },
-  state: r.state,
-  ...(r.staging_database === null ? {} : { staging: r.staging_database }),
-  ...(r.import_holder === null || r.import_holder === undefined
-    ? {}
-    : { importHolder: r.import_holder }),
-});
+/** A directory row as its entry; a deletion's row by the state it had before the deletion. */
+export const tenantEntry = (r: TenantRow): TenantEntry => {
+  const deleting = r.state === "deleting" || r.state === "purging" || r.state === "unconfirmed";
+  if (
+    deleting &&
+    (r.deletion === null ||
+      r.deletion_started_at === null ||
+      r.deletion_due_at === null ||
+      r.deletion_prior === null)
+  ) {
+    throw new Error(`the directory row of tenant ${r.id} is ${r.state} without its deletion`);
+  }
+  return {
+    id: r.id as TenantId,
+    owner: r.owner as UserId,
+    ref: { kind: "postgres", cell: r.cell, database: r.database },
+    state: deleting
+      ? (r.deletion_prior as "creating" | "active")
+      : (r.state as "creating" | "active"),
+    ...(r.staging_database === null ? {} : { staging: r.staging_database }),
+    ...(r.import_holder === null || r.import_holder === undefined
+      ? {}
+      : { importHolder: r.import_holder }),
+    ...(deleting
+      ? {
+          deletion: {
+            state: r.state as "deleting" | "purging" | "unconfirmed",
+            id: r.deletion as string,
+            startedAt: r.deletion_started_at as string,
+            dueAt: r.deletion_due_at as string,
+            noMeta: r.deletion_no_meta === true,
+            ...(r.state === "unconfirmed" && r.deletion_unconfirmed !== null
+              ? { reason: r.deletion_unconfirmed }
+              : {}),
+          },
+        }
+      : {}),
+    ...(r.withdrawn_deletion === null || r.withdrawn_at === null
+      ? {}
+      : { withdrawn: { deletion: r.withdrawn_deletion, at: r.withdrawn_at } }),
+  };
+};
 
 /**
  * ① of an import in `tx`: `database` recorded as the tenant's staging database, never one a tenant
@@ -432,20 +557,22 @@ export class ServerControlPlane implements ServerControl {
 
   async tenant(id: TenantId): Promise<TenantEntry | undefined> {
     const r = await this.#db.read((tx) =>
-      tx.query<TenantRow>(
-        "SELECT id, owner, cell, database, state, staging_database, import_holder FROM tenants WHERE id = $1",
-        [id],
-      ),
+      tx.query<TenantRow>(`SELECT ${TENANT_COLUMNS} FROM tenants WHERE id = $1`, [id]),
     );
     return r.rows[0] === undefined ? undefined : tenantEntry(r.rows[0]);
   }
 
+  /** Whether a whole tenant's deletion deleted the tenant, or got past its point of no return. */
+  async wasDeleted(id: TenantId): Promise<boolean> {
+    const r = await this.#db.read((tx) =>
+      tx.query("SELECT 1 FROM deleted_tenants WHERE tenant = $1", [id]),
+    );
+    return r.rows.length > 0;
+  }
+
   async tenantOf(owner: UserId): Promise<TenantEntry | undefined> {
     const r = await this.#db.read((tx) =>
-      tx.query<TenantRow>(
-        "SELECT id, owner, cell, database, state, staging_database, import_holder FROM tenants WHERE owner = $1",
-        [owner],
-      ),
+      tx.query<TenantRow>(`SELECT ${TENANT_COLUMNS} FROM tenants WHERE owner = $1`, [owner]),
     );
     return r.rows[0] === undefined ? undefined : tenantEntry(r.rows[0]);
   }
@@ -454,14 +581,26 @@ export class ServerControlPlane implements ServerControl {
     readonly id: TenantId;
     readonly owner: UserId;
     readonly ref: TenantRef;
+    readonly account?: AccountRow;
   }): Promise<TenantEntry> {
     if (e.ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
     const { cell, database } = e.ref;
     checkDatabase(database);
     return this.#db.write(async (tx) => {
+      // The owner's account first, shared, in §12 «锁的次序»'s order: one deleted since it was read
+      // (a whole tenant's deletion's ④) leaves nothing to register a tenant for (§5 «建租户»).
+      if (e.account !== undefined) {
+        const a = await tx.query(
+          `SELECT 1 FROM ${ACCOUNT_TABLES[e.account].table} WHERE ${ACCOUNT_TABLES[e.account].user} = $1 FOR SHARE`,
+          [e.owner],
+        );
+        if (a.rows.length === 0) {
+          throw new ControlPlaneError("no_account", "the owner's account is not there");
+        }
+      }
       await tx.query("SELECT pg_advisory_xact_lock($1)", [NAMES_LOCK]);
       const own = await tx.query<TenantRow>(
-        "SELECT id, owner, cell, database, state, staging_database, import_holder FROM tenants WHERE owner = $1",
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE owner = $1`,
         [e.owner],
       );
       if (own.rows[0] !== undefined) return tenantEntry(own.rows[0]);
@@ -477,7 +616,7 @@ export class ServerControlPlane implements ServerControl {
         [e.id, e.owner, cell, database],
       );
       const r = await tx.query<TenantRow>(
-        "SELECT id, owner, cell, database, state, staging_database, import_holder FROM tenants WHERE owner = $1",
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE owner = $1`,
         [e.owner],
       );
       if (r.rows[0] === undefined) {
@@ -488,9 +627,16 @@ export class ServerControlPlane implements ServerControl {
   }
 
   async activateTenant(id: TenantId): Promise<void> {
-    await this.#updateTenant(id, "UPDATE tenants SET state = 'active' WHERE id = $1 RETURNING id", [
+    // A creation finished while a deletion waits to be confirmed: the state a withdrawal goes back
+    // to becomes `active` (§5 «建租户»). A frozen tenant's creation stops before this.
+    await this.#updateTenant(
       id,
-    ]);
+      `UPDATE tenants SET
+         state = CASE WHEN state = 'creating' THEN 'active' ELSE state END,
+         deletion_prior = CASE WHEN state = 'unconfirmed' THEN 'active' ELSE deletion_prior END
+       WHERE id = $1 RETURNING id`,
+      [id],
+    );
   }
 
   async setStaging(id: TenantId, database: string | null): Promise<void> {

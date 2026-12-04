@@ -1,0 +1,1188 @@
+// A whole tenant's deletion (docs/zh-CN/spec/02-architecture.md §9 «删除整个租户（服务器模式）»): the
+// deployment's action, not an operation of the contract. Previewed, started, withdrawn and asked
+// about by the operator's command (06-cli §4.1 `server tenant delete`); carried out by each server
+// process's scan once it is due, in steps that can be entered again (① to ④).
+//
+// The freeze is kept in two places with no transaction in common, the directory row and the
+// tenant's `meta` (02-architecture §9 «冻结的两处记录»): written in an order such that any step failing leaves the
+// deletion not carried out (`unconfirmed`), never a withdrawn deletion carried out.
+//
+// The control database's locks are taken in the order of 02-architecture §12 «锁的次序»: the external login's
+// account advisory lock, the account's row, the directory row, the web logins, the codes, the
+// grants with their credentials and refresh tokens. The tenant's holder lock (§5 `tenants`) is
+// outside that order: tried, never waited for.
+
+import { createHash } from "node:crypto";
+import {
+  META_KEYS,
+  randomCrockford,
+  type StorageBackend,
+  type TenantStore,
+  type Tx,
+} from "@fluxvita/saveslot-kernel";
+import type {
+  TenantDeletion,
+  TenantEntry,
+  TenantId,
+  UnconfirmedReason,
+  UserId,
+} from "./control-plane.ts";
+import { accountLockKey } from "./external-identity.ts";
+import type { ImportHold, ImportHolders } from "./import-holders.ts";
+import {
+  type ControlDb,
+  TENANT_COLUMNS,
+  type TenantRow,
+  tenantEntry,
+} from "./server-control-plane.ts";
+import { finishAbandonedImport } from "./tenant-pool.ts";
+
+/** The longest grace period a deletion may be given: 21 days, in seconds (§9). */
+export const MAX_DELETION_GRACE_S = 21 * 24 * 60 * 60;
+/** The default grace period: 7 days, in seconds (`SAVESLOT_TENANT_DELETION_GRACE`). */
+export const DEFAULT_DELETION_GRACE_S = 7 * 24 * 60 * 60;
+/** How long past its due a deletion not completed is overdue, and how often that is logged again. */
+export const OVERDUE_AFTER_MS = 24 * 60 * 60 * 1000;
+/** How long the freeze's write in the tenant's storage waits for the tenant's lock (§9: seconds). */
+export const FREEZE_LOCK_WAIT_MS = 5_000;
+/** How long an external account's end is kept (§12 «退出之后才到的声明»): 150 seconds. */
+const ENDED_KEPT_MS = 150_000;
+
+/** A deletion's number: `td_` and 26 random characters (§9). */
+export const DELETION_ID = /^td_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** Whom a deletion is of: a tenant by ID, a local account by name, an external account. */
+export type DeletionTarget =
+  | { readonly tenant: TenantId }
+  | { readonly user: string }
+  | { readonly subject: string; readonly issuer: string };
+
+/** The deployment's sign-in: its accounts' tables, and the external login's issuer. */
+export type DeletionIdentity = { readonly kind: "local" } | { readonly kind: "external" };
+
+/**
+ * Why a deletion's request was not done:
+ * - `not_found`: no such tenant, account or deletion (exit 4);
+ * - `refused`: not in this state (`why`), nothing changed (exit 5);
+ * - `unavailable`: try again later (`why`), nothing changed (exit 7).
+ */
+export type TenantDeletionErrorCode = "not_found" | "refused" | "unavailable";
+export type TenantDeletionRefusal =
+  /** The tenant was deleted (`deleted_tenants`). */
+  | "deleted"
+  /** The tenant's database is not there: started again with `--database-missing`. */
+  | "database_missing"
+  /** `--database-missing`, and the database is there. */
+  | "database_present"
+  /** A withdrawal of a deletion past its point of no return. */
+  | "purging"
+  /** A withdrawal of a deletion completed. */
+  | "completed"
+  /** A withdrawal of a deletion withdrawn already. */
+  | "withdrawn";
+export type TenantDeletionUnavailable =
+  /** The tenant's database could not be reached (§9 «租户库够不着与不在»). */
+  | "unreachable"
+  /** A tenant's creation or an import holds the tenant. */
+  | "busy";
+
+export class TenantDeletionError extends Error {
+  override readonly name = "TenantDeletionError";
+  readonly code: TenantDeletionErrorCode;
+  readonly why?: TenantDeletionRefusal | TenantDeletionUnavailable;
+  constructor(
+    code: TenantDeletionErrorCode,
+    message: string,
+    why?: TenantDeletionRefusal | TenantDeletionUnavailable,
+  ) {
+    super(message);
+    this.code = code;
+    if (why !== undefined) this.why = why;
+  }
+}
+
+const notFound = (what: string) => new TenantDeletionError("not_found", what);
+const refused = (why: TenantDeletionRefusal, what: string) =>
+  new TenantDeletionError("refused", what, why);
+const unavailable = (why: TenantDeletionUnavailable, what: string) =>
+  new TenantDeletionError("unavailable", what, why);
+
+/** The tenant's storage as a deletion finds it (§9 «租户库够不着与不在»). */
+type Probe =
+  /** Opened: its `meta` is there. Closed by whoever got it. */
+  | { readonly kind: "open"; readonly store: TenantStore }
+  /** The database is there and holds no saveslot storage yet (a creation stopped before `meta`). */
+  | { readonly kind: "no_meta" }
+  /** Not there: the cell is the deployment's server, and the database refused as not existing. */
+  | { readonly kind: "missing" }
+  /** Anything else: out of reach, for now. */
+  | { readonly kind: "unreachable" };
+
+/** What the deletion needs of its host (the daemon): the PostgreSQL side, behind ports. */
+export interface TenantDeletionDeps {
+  readonly db: ControlDb;
+  readonly holders: ImportHolders;
+  /** Opens a tenant's storage, never creating it. */
+  readonly backend: StorageBackend;
+  readonly identity: DeletionIdentity;
+  /**
+   * Whether the server the cell is on is the one the deployment records (its configuration
+   * fingerprint's): only then is a database refused as not existing taken for not there.
+   */
+  readonly sameServer: (cell: string) => Promise<boolean>;
+  /** Step ③: drops the tenant's databases (its own, staging, scratch), each not there as dropped. */
+  readonly dropDatabases: (entry: TenantEntry) => Promise<void>;
+  /** Step ③'s instance step of the residue clean-up on the cell; or what it is missing. */
+  readonly instanceResidue: (
+    cell: string,
+  ) => Promise<{ readonly done: true } | { readonly missing: readonly string[] }>;
+  /** Drops a staging database an import left (finishing an import whose holder ended). */
+  readonly discardStaging: (tenant: TenantId, database: string) => Promise<void>;
+  /**
+   * Whether an error is a database or the cell out of reach (the connection could not be made, was
+   * ended, or refused as too many): expected, the step waits for the next round, not logged.
+   */
+  readonly outOfReach: (e: unknown) => boolean;
+  /** Tests only: the freeze's wait for the tenant's lock. */
+  readonly freezeLockWaitMs?: number;
+}
+
+/** A deletion started, or the one in progress returned as it is. */
+export interface Started {
+  readonly kind: "started" | "in_progress";
+  readonly tenant: TenantId;
+  readonly deletion: string;
+  readonly dueAt: string;
+  /** An `unconfirmed` deletion this one replaced. */
+  readonly replaced?: string;
+}
+
+/** An account with no directory row: nothing to keep, done at once (§9). */
+export interface NoTenant {
+  readonly kind: "no_tenant";
+}
+
+/** A withdrawal: done, or recorded on the directory row and finished by a scan later. */
+export interface Withdrawn {
+  readonly kind: "withdrawn" | "withdrawal_pending";
+  readonly tenant: TenantId;
+  readonly deletion: string;
+}
+
+/** A deletion as `--status` gives it (§9; 06-cli §4.1). */
+export type DeletionStatus =
+  | {
+      readonly state: "deleting" | "purging" | "unconfirmed";
+      readonly deletion: string;
+      readonly tenant: TenantId;
+      readonly startedAt: string;
+      readonly dueAt: string;
+      readonly overdue: boolean;
+      readonly reason?: UnconfirmedReason;
+    }
+  | {
+      readonly state: "withdrawn";
+      readonly deletion: string;
+      readonly tenant: TenantId;
+      readonly withdrawnAt: string;
+    }
+  | {
+      readonly state: "completed";
+      readonly deletion: string;
+      readonly tenant: TenantId;
+      readonly startedAt: string;
+      readonly completedAt: string;
+      /** `done`, or the grants and settings the instance's step lacked. */
+      readonly residue: "done" | readonly string[];
+    };
+
+/** What a deletion would do (06-cli §4.1 `--preview`). */
+export type DeletionPreview =
+  | { readonly kind: "no_tenant" }
+  | {
+      readonly kind: "tenant";
+      readonly tenant: TenantId;
+      /** In progress already: that deletion. */
+      readonly inProgress?: { readonly deletion: string; readonly dueAt: string };
+      readonly dueAt: string;
+      /** Undefined when the database is not there or out of reach. */
+      readonly slots?: number;
+      readonly bytes?: number;
+      readonly connections?: number;
+      readonly database: "present" | "missing" | "unreachable";
+      /** Privacy deletions falling due in the grace period: carried out at once after a withdrawal. */
+      readonly privacyDeletions: number;
+    };
+
+/** The step of a deletion's carrying out (or of a withdrawal's finishing) an error stopped. */
+export type DeletionStep = "purge" | "credentials" | "drop" | "catalog" | "withdraw";
+
+/** A deletion put down by an unexpected error at `step`, for the server log (§9 «服务日志»). */
+export class DeletionStepFailed extends Error {
+  readonly step: DeletionStep;
+  readonly deletion: string;
+  override readonly cause: unknown;
+  constructor(step: DeletionStep, deletion: string, cause: unknown) {
+    super(`step ${step} of ${deletion} failed`, { cause });
+    this.name = "DeletionStepFailed";
+    this.step = step;
+    this.deletion = deletion;
+    this.cause = cause;
+  }
+}
+
+/**
+ * The kind of an error, never its text (§9 «服务日志»): the store's error code, a system error
+ * code, or else the error's class name.
+ */
+export function errorKind(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[A-Za-z0-9_]{1,64}$/.test(code)) return code;
+  const name = (e as { name?: unknown } | null)?.name;
+  return typeof name === "string" && name !== "" ? name : "unknown";
+}
+
+/** One outcome of a scan's work on a deletion, for the server log. */
+export type ScanEvent =
+  | {
+      readonly kind: "deleted";
+      readonly tenant: TenantId;
+      readonly deletion: string;
+      readonly cell: string;
+      readonly residue: "done" | readonly string[];
+    }
+  | { readonly kind: "overdue"; readonly tenant: TenantId; readonly deletion: string }
+  | {
+      readonly kind: "unconfirmed";
+      readonly tenant: TenantId;
+      readonly deletion: string;
+      readonly why: UnconfirmedReason;
+    };
+
+export const sqlStateOf = (e: unknown): string | undefined => {
+  const s = (e as { sqlState?: unknown } | null)?.sqlState;
+  return typeof s === "string" ? s : undefined;
+};
+
+const addMs = (iso: string, ms: number): string => new Date(Date.parse(iso) + ms).toISOString();
+
+/** The control database's clock, as an instant (§9: due is judged by it). */
+async function dbNow(tx: { query: Tx["query"] }): Promise<string> {
+  const r = await tx.query<{ now: string }>(
+    `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now`,
+  );
+  const v = r.rows[0]?.now;
+  if (v === undefined) throw new Error("the control database gave no time");
+  return v;
+}
+
+/** A user's web logins and the answer forms bound to them, in the deployment's tables. */
+const loginTable = (id: DeletionIdentity) =>
+  id.kind === "local" ? "web_logins" : "external_logins";
+
+export class TenantDeletions {
+  readonly #d: TenantDeletionDeps;
+  /** When each deletion was last logged overdue or unconfirmed, in this process. */
+  readonly #logged = new Map<string, number>();
+  /** The unconfirmed deletions seen at the last scan, and why: logged from the next one on. */
+  #seenUnconfirmed = new Map<string, UnconfirmedReason>();
+
+  constructor(deps: TenantDeletionDeps) {
+    this.#d = deps;
+  }
+
+  // ---- finding what is asked about ---------------------------------------------------------------
+
+  /** The account's user and its (issuer, subject) when external; undefined when it is not there. */
+  async #account(
+    t: Exclude<DeletionTarget, { tenant: TenantId }>,
+  ): Promise<
+    { readonly user: UserId; readonly subject?: string; readonly issuer?: string } | undefined
+  > {
+    return this.#d.db.read(async (tx) => {
+      if ("user" in t) {
+        if (this.#d.identity.kind !== "local") return undefined;
+        const r = await tx.query<{ id: string }>("SELECT id FROM accounts WHERE name = $1", [
+          t.user,
+        ]);
+        return r.rows[0] === undefined ? undefined : { user: r.rows[0].id as UserId };
+      }
+      if (this.#d.identity.kind !== "external") return undefined;
+      const r = await tx.query<{ user_id: string }>(
+        "SELECT user_id FROM external_users WHERE issuer = $1 AND subject = $2",
+        [t.issuer, t.subject],
+      );
+      return r.rows[0] === undefined
+        ? undefined
+        : { user: r.rows[0].user_id as UserId, subject: t.subject, issuer: t.issuer };
+    });
+  }
+
+  async #row(
+    where: "id" | "owner" | "deletion" | "withdrawn_deletion",
+    v: string,
+  ): Promise<TenantRow | undefined> {
+    const r = await this.#d.db.read((tx) =>
+      tx.query<TenantRow>(`SELECT ${TENANT_COLUMNS} FROM tenants WHERE ${where} = $1`, [v]),
+    );
+    return r.rows[0];
+  }
+
+  async #wasDeleted(tenant: string): Promise<boolean> {
+    const r = await this.#d.db.read((tx) =>
+      tx.query("SELECT 1 FROM deleted_tenants WHERE tenant = $1", [tenant]),
+    );
+    return r.rows.length > 0;
+  }
+
+  /**
+   * The tenant a target names; an account with no directory row is `no_tenant`. A tenant ID in
+   * neither the directory nor `deleted_tenants`, or an account not there, is `not_found`; a deleted
+   * tenant is refused (`deleted`).
+   */
+  async #resolve(t: DeletionTarget): Promise<
+    | { readonly kind: "tenant"; readonly row: TenantRow }
+    | {
+        readonly kind: "no_tenant";
+        readonly user: UserId;
+        readonly subject?: string;
+        readonly issuer?: string;
+      }
+  > {
+    if ("tenant" in t) {
+      const row = await this.#row("id", t.tenant);
+      if (row !== undefined) return { kind: "tenant", row };
+      if (await this.#wasDeleted(t.tenant)) throw refused("deleted", "the tenant was deleted");
+      throw notFound("no such tenant");
+    }
+    const a = await this.#account(t);
+    if (a === undefined) throw notFound("no such account");
+    const row = await this.#row("owner", a.user);
+    return row === undefined ? { kind: "no_tenant", ...a } : { kind: "tenant", row };
+  }
+
+  // ---- the tenant's storage ------------------------------------------------------------------------
+
+  /** Opens the tenant's storage, as §9 «租户库够不着与不在» tells its outcomes apart. */
+  async #probe(entry: TenantEntry): Promise<Probe> {
+    let store: TenantStore;
+    try {
+      store = await this.#d.backend.open(entry.ref, {});
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === "store_not_found") {
+        if (sqlStateOf(e) !== "3D000") return { kind: "no_meta" };
+        if (
+          entry.ref.kind === "postgres" &&
+          (await this.#d.sameServer(entry.ref.cell).catch(() => false))
+        ) {
+          return { kind: "missing" };
+        }
+      }
+      return { kind: "unreachable" };
+    }
+    return { kind: "open", store };
+  }
+
+  /** The deletion the tenant's `meta` records a freeze for; undefined when none. */
+  async #freezeOf(store: TenantStore): Promise<string | undefined> {
+    const r = await store.read((tx) =>
+      tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
+        META_KEYS.deletionFreeze,
+      ]),
+    );
+    return r.rows[0]?.value;
+  }
+
+  /**
+   * One write transaction of the tenant's storage, its lock waited for a few seconds at most: past
+   * that the store's connection is cut, the write certainly not done, and the tenant out of reach
+   * for now. A seal no import accounts for (no holder mark on the directory row, which the caller
+   * holds locked) is lifted first and the write tried again (§9 «冻结的两处记录»).
+   */
+  async #writeMeta(
+    store: TenantStore,
+    sql: string,
+    params: readonly string[],
+    unmarked: boolean,
+  ): Promise<void> {
+    const once = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<never>((_, no) => {
+        timer = setTimeout(() => {
+          store.sever?.();
+          no(unavailable("unreachable", "the tenant's storage is busy"));
+        }, this.#d.freezeLockWaitMs ?? FREEZE_LOCK_WAIT_MS);
+      });
+      try {
+        await Promise.race([store.write((tx) => tx.query(sql, [...params])), timedOut]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    try {
+      await once();
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code !== "tenant_sealed" || !unmarked) throw e;
+      const seal = await store.read((tx) =>
+        tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [META_KEYS.sealed]),
+      );
+      const id = seal.rows[0]?.value;
+      if (id !== undefined) await store.unseal?.(id);
+      await once();
+    }
+  }
+
+  /** Runs `fn` with the probe, the store closed after. */
+  async #withProbe<T>(entry: TenantEntry, fn: (p: Probe) => Promise<T>): Promise<T> {
+    const p = await this.#probe(entry);
+    try {
+      return await fn(p);
+    } finally {
+      if (p.kind === "open") await p.store.close().catch(() => {});
+    }
+  }
+
+  // ---- preview -------------------------------------------------------------------------------------
+
+  async preview(target: DeletionTarget, o: { readonly graceS: number }): Promise<DeletionPreview> {
+    const r = await this.#resolve(target);
+    if (r.kind === "no_tenant") return { kind: "no_tenant" };
+    const entry = tenantEntry(r.row);
+    const now = await this.#d.db.read((tx) => dbNow(tx));
+    const inProgress =
+      entry.deletion !== undefined && entry.deletion.state !== "unconfirmed"
+        ? { deletion: entry.deletion.id, dueAt: entry.deletion.dueAt }
+        : undefined;
+    const dueAt = inProgress?.dueAt ?? addMs(now, o.graceS * 1000);
+    const anchors = await this.#d.db.read((tx) =>
+      tx.query<{ entry: string }>("SELECT entry FROM anchor_deletions WHERE tenant = $1", [
+        entry.id,
+      ]),
+    );
+    const privacyDeletions = anchors.rows.filter((a) => {
+      try {
+        const e = JSON.parse(a.entry) as { state?: unknown; dueAt?: unknown };
+        return e.state === "pending" && typeof e.dueAt === "string" && e.dueAt <= dueAt;
+      } catch {
+        return false;
+      }
+    }).length;
+    const base = {
+      kind: "tenant" as const,
+      tenant: entry.id,
+      dueAt,
+      privacyDeletions,
+      ...(inProgress === undefined ? {} : { inProgress }),
+    };
+    return this.#withProbe(entry, async (p) => {
+      if (p.kind !== "open") {
+        return {
+          ...base,
+          database:
+            p.kind === "missing" ? "missing" : p.kind === "no_meta" ? "present" : "unreachable",
+        };
+      }
+      const counts = await p.store.read(async (tx) => {
+        const slots = await tx.query<{ n: number }>("SELECT count(*)::int AS n FROM slots");
+        const conns = await tx.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM principals WHERE kind = 'connection' AND state <> 'revoked'",
+        );
+        const size = await tx.query<{ n: string }>(
+          "SELECT pg_database_size(current_database())::text AS n",
+        );
+        return {
+          slots: Number(slots.rows[0]?.n ?? 0),
+          connections: Number(conns.rows[0]?.n ?? 0),
+          bytes: Number(size.rows[0]?.n ?? 0),
+        };
+      });
+      return { ...base, database: "present", ...counts };
+    });
+  }
+
+  // ---- start ---------------------------------------------------------------------------------------
+
+  /**
+   * Starts the deletion of the target's tenant (§9 «流程», «冻结的两处记录»): the freeze written in
+   * the tenant's `meta`, then the directory row made `deleting`, under its row lock. One in progress
+   * is returned as it is; an `unconfirmed` one is replaced. An account with no directory row is done
+   * at once. `databaseMissing`: the operator confirmed the database will not come back.
+   */
+  async start(
+    target: DeletionTarget,
+    o: { readonly graceS: number; readonly databaseMissing?: boolean },
+  ): Promise<Started | NoTenant> {
+    if (!Number.isInteger(o.graceS) || o.graceS < 0 || o.graceS > MAX_DELETION_GRACE_S) {
+      throw new RangeError("a grace period is 0 to 1814400 seconds");
+    }
+    const r = await this.#resolve(target);
+    if (r.kind === "no_tenant") {
+      if (await this.#endAccount(r)) return { kind: "no_tenant" };
+      // A directory row was written meanwhile (a creation): that tenant is deleted.
+      return this.start(target, o);
+    }
+    const before = tenantEntry(r.row);
+    if (before.deletion !== undefined && before.deletion.state !== "unconfirmed") {
+      return this.#inProgress(before);
+    }
+    // A creation's tenant, or one an import's mark is on: taken from its holder (§9).
+    const needsHold = before.state === "creating" || before.importHolder !== undefined;
+    let hold: ImportHold | undefined;
+    if (needsHold) {
+      hold = await this.#d.holders.take(before.id);
+      if (hold === undefined) {
+        throw unavailable(
+          "busy",
+          "the tenant is being created or imported into: try again shortly",
+        );
+      }
+    }
+    try {
+      if (hold !== undefined && before.importHolder !== undefined) {
+        const now = await this.#row("id", before.id);
+        if (now?.import_holder !== null && now?.import_holder !== undefined) {
+          const e = tenantEntry(now);
+          await finishAbandonedImport({
+            backend: this.#d.backend,
+            discardStaging: this.#d.discardStaging,
+            tenant: e.id,
+            entry: e,
+            hold,
+          }).catch((err: unknown) => {
+            throw unavailable(
+              "unreachable",
+              `the tenant's import could not be finished: ${String(err)}`,
+            );
+          });
+          await hold.clear(now.import_holder);
+        }
+      }
+      return await this.#startLocked(before.id, o, hold !== undefined);
+    } finally {
+      await hold?.release();
+    }
+  }
+
+  async #inProgress(e: TenantEntry): Promise<Started> {
+    const d = e.deletion;
+    if (d === undefined) throw new Error("no deletion");
+    return { kind: "in_progress", tenant: e.id, deletion: d.id, dueAt: d.dueAt };
+  }
+
+  async #startLocked(
+    tenant: TenantId,
+    o: { readonly graceS: number; readonly databaseMissing?: boolean },
+    held: boolean,
+  ): Promise<Started> {
+    const deletion = `td_${randomCrockford(26)}`;
+    return this.#d.db.write(async (tx) => {
+      const r = await tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE id = $1 FOR NO KEY UPDATE`,
+        [tenant],
+      );
+      const row = r.rows[0];
+      if (row === undefined) {
+        if (await this.#wasDeleted(tenant)) throw refused("deleted", "the tenant was deleted");
+        throw notFound("no such tenant");
+      }
+      const e = tenantEntry(row);
+      if (e.deletion !== undefined && e.deletion.state !== "unconfirmed")
+        return this.#inProgress(e);
+      // An import marked it since, or a creation's tenant not held: the other goes first.
+      if (row.import_holder !== null || (e.state === "creating" && !held)) {
+        throw unavailable(
+          "busy",
+          "the tenant is being created or imported into: try again shortly",
+        );
+      }
+      const now = await dbNow(tx);
+      const dueAt = addMs(now, o.graceS * 1000);
+      const noMeta = await this.#withProbe(e, async (p) => {
+        if (o.databaseMissing === true) {
+          if (p.kind === "missing") return true;
+          if (p.kind === "unreachable")
+            throw unavailable("unreachable", "the tenant's database is out of reach");
+          throw refused("database_present", "the tenant's database is there");
+        }
+        if (p.kind === "unreachable")
+          throw unavailable("unreachable", "the tenant's database is out of reach");
+        if (p.kind === "missing") {
+          if (e.state === "creating") return true;
+          throw refused("database_missing", "the tenant's database is not there");
+        }
+        if (p.kind === "no_meta") {
+          if (e.state === "creating") return true;
+          throw unavailable("unreachable", "the tenant's database holds no storage");
+        }
+        await this.#writeMeta(
+          p.store,
+          "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+          [META_KEYS.deletionFreeze, deletion],
+          true,
+        );
+        return false;
+      });
+      const replaced = e.deletion?.state === "unconfirmed" ? e.deletion.id : undefined;
+      await tx.query(
+        `UPDATE tenants SET state = 'deleting', deletion = $2, deletion_started_at = $3,
+           deletion_due_at = $4, deletion_prior = $5, deletion_no_meta = $6, deletion_unconfirmed = NULL
+           ${replaced === undefined ? "" : ", withdrawn_deletion = $7, withdrawn_at = $3"}
+         WHERE id = $1`,
+        [
+          tenant,
+          deletion,
+          now,
+          dueAt,
+          e.state,
+          noMeta,
+          ...(replaced === undefined ? [] : [replaced]),
+        ],
+      );
+      return {
+        kind: "started",
+        tenant,
+        deletion,
+        dueAt,
+        ...(replaced === undefined ? {} : { replaced }),
+      };
+    });
+  }
+
+  /**
+   * An account with no directory row (§9 «没有租户目录行的账户»): its web logins and its row deleted,
+   * the external one's end recorded, under its advisory lock alone and its row locked, the
+   * directory read in the same transaction. False, nothing done, when a row is there now.
+   */
+  async #endAccount(a: {
+    readonly user: UserId;
+    readonly subject?: string;
+    readonly issuer?: string;
+  }): Promise<boolean> {
+    return this.#d.db.write(async (tx) => {
+      if (a.subject !== undefined && a.issuer !== undefined) {
+        await tx.query("SELECT pg_advisory_xact_lock($1)", [accountLockKey(a.issuer, a.subject)]);
+      }
+      const table = this.#d.identity.kind === "local" ? "accounts" : "external_users";
+      const key = this.#d.identity.kind === "local" ? "id" : "user_id";
+      const acc = await tx.query(`SELECT 1 FROM ${table} WHERE ${key} = $1 FOR UPDATE`, [a.user]);
+      if (acc.rows.length === 0) return true;
+      const t = await tx.query("SELECT 1 FROM tenants WHERE owner = $1", [a.user]);
+      if (t.rows.length > 0) return false;
+      await this.#deleteLogins(tx, a.user);
+      await tx.query(`DELETE FROM ${table} WHERE ${key} = $1`, [a.user]);
+      if (a.subject !== undefined && a.issuer !== undefined)
+        await this.#recordEnded(tx, a.issuer, a.subject);
+      return true;
+    });
+  }
+
+  async #recordEnded(tx: Tx, issuer: string, subject: string): Promise<void> {
+    const now = await dbNow(tx);
+    await tx.query("DELETE FROM external_ended WHERE keep_until <= $1", [now]);
+    await tx.query(
+      `INSERT INTO external_ended (issuer, kind, value, ended_at, keep_until)
+         VALUES ($1, 'sub', $2, $3, $4)
+         ON CONFLICT (issuer, kind, value) DO UPDATE SET
+           ended_at = GREATEST(external_ended.ended_at, EXCLUDED.ended_at),
+           keep_until = GREATEST(external_ended.keep_until, EXCLUDED.keep_until)`,
+      [issuer, subject, now, addMs(now, ENDED_KEPT_MS)],
+    );
+  }
+
+  /** A user's web logins, with the answer forms bound to them. */
+  async #deleteLogins(tx: Tx, user: UserId): Promise<void> {
+    const table = loginTable(this.#d.identity);
+    const logins = await tx.query<{ id: string }>(
+      `SELECT id FROM ${table} WHERE user_id = $1 FOR UPDATE`,
+      [user],
+    );
+    if (logins.rows.length > 0 && (await this.#has(tx, "web_forms"))) {
+      await tx.query(
+        `DELETE FROM web_forms WHERE split_part(bound_to, ' ', 1) = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
+        [JSON.stringify(logins.rows.map((l) => l.id))],
+      );
+    }
+    await tx.query(`DELETE FROM ${table} WHERE user_id = $1`, [user]);
+  }
+
+  async #has(tx: { query: Tx["query"] }, table: string): Promise<boolean> {
+    const r = await tx.query<{ made: boolean }>("SELECT to_regclass($1) IS NOT NULL AS made", [
+      table,
+    ]);
+    return r.rows[0]?.made === true;
+  }
+
+  // ---- withdrawal ----------------------------------------------------------------------------------
+
+  /**
+   * Withdraws a deletion in its grace period or unconfirmed (§9 «撤回»): the freeze in `meta`
+   * cleared first (only if it is this deletion's), then the directory row put back to the state it
+   * had before. The tenant's storage out of reach: recorded on the row first (`withdrawal_pending`),
+   * finished by a scan once the storage opens.
+   */
+  async withdraw(deletion: string): Promise<Withdrawn> {
+    const row = await this.#row("deletion", deletion);
+    if (row === undefined) {
+      if ((await this.#row("withdrawn_deletion", deletion)) !== undefined) {
+        throw refused("withdrawn", "the deletion was withdrawn");
+      }
+      const d = await this.#d.db.read((tx) =>
+        tx.query("SELECT 1 FROM deleted_tenants WHERE deletion = $1", [deletion]),
+      );
+      if (d.rows.length > 0) throw refused("completed", "the deletion is done");
+      throw notFound("no such deletion");
+    }
+    if (row.state === "purging") throw refused("purging", "the deletion is being carried out");
+    const e = tenantEntry(row);
+    const cleared = await this.#clearFreeze(e, deletion);
+    return this.#d.db.write(async (tx) => {
+      const r = await tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE id = $1 FOR NO KEY UPDATE`,
+        [e.id],
+      );
+      const now = r.rows[0];
+      if (now === undefined || now.deletion !== deletion) {
+        throw refused("withdrawn", "the deletion is no longer in progress");
+      }
+      if (now.state === "purging") throw refused("purging", "the deletion is being carried out");
+      if (!cleared) {
+        await tx.query(
+          "UPDATE tenants SET state = 'unconfirmed', deletion_unconfirmed = 'withdrawal_pending' WHERE id = $1",
+          [e.id],
+        );
+        return { kind: "withdrawal_pending", tenant: e.id, deletion };
+      }
+      await this.#putBack(tx, e.id, deletion);
+      return { kind: "withdrawn", tenant: e.id, deletion };
+    });
+  }
+
+  /** The row back to the state before the deletion, the withdrawal recorded. */
+  async #putBack(tx: Tx, tenant: TenantId, deletion: string): Promise<void> {
+    const now = await dbNow(tx);
+    await tx.query(
+      `UPDATE tenants SET state = deletion_prior, deletion = NULL, deletion_started_at = NULL,
+         deletion_due_at = NULL, deletion_prior = NULL, deletion_no_meta = NULL,
+         deletion_unconfirmed = NULL, withdrawn_deletion = $2, withdrawn_at = $3
+       WHERE id = $1`,
+      [tenant, deletion, now],
+    );
+  }
+
+  /** The freeze cleared from `meta` if it is `deletion`'s; true unless the storage is out of reach. */
+  async #clearFreeze(e: TenantEntry, deletion: string): Promise<boolean> {
+    return this.#withProbe(e, async (p) => {
+      if (p.kind === "unreachable") return false;
+      if (p.kind !== "open") return true;
+      try {
+        await this.#writeMeta(
+          p.store,
+          "DELETE FROM meta WHERE key = $1 AND value = $2",
+          [META_KEYS.deletionFreeze, deletion],
+          false,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  // ---- status --------------------------------------------------------------------------------------
+
+  /** A deletion by its number, or a tenant's latest, from the control database only. */
+  async status(of: string): Promise<DeletionStatus> {
+    return this.#d.db.read(async (tx) => {
+      const now = await dbNow(tx);
+      const byId = DELETION_ID.test(of);
+      const rows = await tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE ${byId ? "deletion = $1 OR withdrawn_deletion = $1" : "id = $1"}`,
+        [of],
+      );
+      const row = rows.rows[0];
+      if (row !== undefined) {
+        const e = tenantEntry(row);
+        if (e.deletion !== undefined && (!byId || e.deletion.id === of)) {
+          return {
+            state: e.deletion.state,
+            deletion: e.deletion.id,
+            tenant: e.id,
+            startedAt: e.deletion.startedAt,
+            dueAt: e.deletion.dueAt,
+            overdue:
+              e.deletion.state !== "unconfirmed" &&
+              addMs(e.deletion.dueAt, OVERDUE_AFTER_MS) <= now,
+            ...(e.deletion.reason === undefined ? {} : { reason: e.deletion.reason }),
+          };
+        }
+        if (e.withdrawn !== undefined && (!byId || e.withdrawn.deletion === of)) {
+          return {
+            state: "withdrawn",
+            deletion: e.withdrawn.deletion,
+            tenant: e.id,
+            withdrawnAt: e.withdrawn.at,
+          };
+        }
+      }
+      const done = await tx.query<{
+        deletion: string;
+        tenant: string;
+        started_at: string;
+        completed_at: string | null;
+        residue: string | null;
+      }>(
+        `SELECT deletion, tenant, started_at, completed_at, residue FROM deleted_tenants
+           WHERE ${byId ? "deletion" : "tenant"} = $1 AND completed_at IS NOT NULL
+           ORDER BY completed_at DESC LIMIT 1`,
+        [of],
+      );
+      const d = done.rows[0];
+      if (d === undefined || d.completed_at === null) throw notFound("no such deletion");
+      return {
+        state: "completed",
+        deletion: d.deletion,
+        tenant: d.tenant as TenantId,
+        startedAt: d.started_at,
+        completedAt: d.completed_at,
+        residue: d.residue === null || d.residue === "done" ? "done" : d.residue.split(","),
+      };
+    });
+  }
+
+  // ---- carrying it out -----------------------------------------------------------------------------
+
+  /**
+   * One pass at the tenant's deletion, if it is due or `purging` (§9 «执行：可以重入的几步»): its
+   * holder lock taken first (another process at it: nothing, `busy`), held until ④ commits. Stops
+   * where a step cannot be done now, to go on at the next pass. Gives what was done.
+   */
+  async carryOut(tenant: TenantId): Promise<
+    | "done"
+    | "not_due"
+    | "unconfirmed"
+    | "busy"
+    | "retry"
+    | {
+        readonly residue: "done" | readonly string[];
+        readonly cell: string;
+        readonly deletion: string;
+      }
+  > {
+    const hold = await this.#d.holders.take(tenant);
+    if (hold === undefined) return "busy";
+    try {
+      const first = await this.#row("id", tenant);
+      if (first === undefined) return "done";
+      // Each step's error: expected (out of reach; ③'s database still connected to; ④'s deadlock
+      // or foreign key, §12 «锁的次序») waits for the next pass, unlogged; any other is the step's.
+      const step = async <T>(
+        name: DeletionStep,
+        deletion: string,
+        fn: () => Promise<T>,
+        expected?: (s: string | undefined) => boolean,
+      ): Promise<T | "retry"> => {
+        try {
+          return await fn();
+        } catch (e) {
+          if (this.#d.outOfReach(e) || expected?.(sqlStateOf(e)) === true) return "retry";
+          throw new DeletionStepFailed(name, deletion, e);
+        }
+      };
+      if (first.state === "deleting") {
+        const one = await step("purge", first.deletion as string, () => this.#stepOne(tenant));
+        if (one !== "purging") return one;
+      } else if (first.state !== "purging") {
+        return "not_due";
+      }
+      const row = await this.#row("id", tenant);
+      if (row === undefined || row.state !== "purging") return "done";
+      const entry = tenantEntry(row);
+      const deletion = row.deletion as string;
+      const two = await step("credentials", deletion, () =>
+        this.#d.db.write((tx) => this.#clearCredentials(tx, entry)),
+      );
+      if (two === "retry") return two;
+      // ③: the databases, then the instance's step, whether or not this pass dropped anything.
+      const inUse = (s: string | undefined) => s === "55006";
+      if ((await step("drop", deletion, () => this.#d.dropDatabases(entry), inUse)) === "retry")
+        return "retry";
+      const cell = entry.ref.kind === "postgres" ? entry.ref.cell : "";
+      const r = await step("drop", deletion, () => this.#d.instanceResidue(cell));
+      if (r === "retry") return r;
+      const residue: "done" | readonly string[] = "done" in r ? "done" : r.missing;
+      const four = await step(
+        "catalog",
+        deletion,
+        () => this.#stepFour(entry, deletion, residue),
+        (s) => s === "40P01" || s === "23503",
+      );
+      if (four === "retry") return four;
+      return { residue, cell, deletion };
+    } finally {
+      await hold.release();
+    }
+  }
+
+  /** ①: past it, a withdrawal is refused. */
+  async #stepOne(
+    tenant: TenantId,
+  ): Promise<"purging" | "not_due" | "unconfirmed" | "retry" | "done"> {
+    try {
+      return await this.#d.db.write(async (tx) => {
+        const r = await tx.query<TenantRow & { due: boolean }>(
+          `SELECT ${TENANT_COLUMNS}, deletion_due_at <= to_char(clock_timestamp() AT TIME ZONE 'UTC',
+             'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS due
+           FROM tenants WHERE id = $1 FOR NO KEY UPDATE`,
+          [tenant],
+        );
+        const row = r.rows[0];
+        if (row === undefined) return "done";
+        if (row.state === "purging") return "purging";
+        if (row.state !== "deleting") return "not_due";
+        if (row.due !== true) return "not_due";
+        const e = tenantEntry(row);
+        const d = e.deletion;
+        if (d === undefined) return "not_due";
+        const check = await this.#withProbe(
+          e,
+          async (p): Promise<"ok" | UnconfirmedReason | "retry"> => {
+            if (p.kind === "unreachable") return "retry";
+            if (d.noMeta) return p.kind === "open" ? "freeze_missing" : "ok";
+            if (p.kind === "missing") return "database_missing";
+            if (p.kind === "no_meta") return "freeze_missing";
+            return (await this.#freezeOf(p.store)) === d.id ? "ok" : "freeze_missing";
+          },
+        );
+        if (check === "retry") throw new RetryLater();
+        if (check !== "ok") {
+          await tx.query(
+            "UPDATE tenants SET state = 'unconfirmed', deletion_unconfirmed = $2 WHERE id = $1",
+            [tenant, check],
+          );
+          return "unconfirmed";
+        }
+        await tx.query("UPDATE tenants SET state = 'purging' WHERE id = $1", [tenant]);
+        await tx.query(
+          `INSERT INTO deleted_tenants (deletion, tenant, started_at) VALUES ($1, $2, $3)
+             ON CONFLICT (deletion) DO NOTHING`,
+          [d.id, tenant, d.startedAt],
+        );
+        return "purging";
+      });
+    } catch (e) {
+      if (e instanceof RetryLater) return "retry";
+      throw e;
+    }
+  }
+
+  /**
+   * ② (and again in ④): the tenant's web logins with their forms, its codes and device codes, then
+   * its grants with their credentials and refresh tokens, and any credential left (§12 «锁的次序»).
+   */
+  async #clearCredentials(tx: Tx, e: TenantEntry): Promise<void> {
+    await this.#deleteLogins(tx, e.owner);
+    if (await this.#has(tx, "oauth_grants")) {
+      await tx.query("DELETE FROM oauth_codes WHERE tenant = $1", [e.id]);
+      await tx.query("DELETE FROM oauth_device_codes WHERE tenant = $1", [e.id]);
+      await tx.query("SELECT 1 FROM oauth_grants WHERE tenant = $1 FOR UPDATE", [e.id]);
+      await tx.query(
+        "DELETE FROM oauth_refresh_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE tenant = $1)",
+        [e.id],
+      );
+      await tx.query("DELETE FROM credentials WHERE tenant = $1", [e.id]);
+      await tx.query("DELETE FROM oauth_grants WHERE tenant = $1", [e.id]);
+    }
+    await tx.query("DELETE FROM credentials WHERE tenant = $1", [e.id]);
+  }
+
+  /** ④: the directory row, its anchor and the account gone; the deletion's record completed. */
+  async #stepFour(
+    e: TenantEntry,
+    deletion: string,
+    residue: "done" | readonly string[],
+  ): Promise<void> {
+    const external = this.#d.identity.kind === "external";
+    const account = external
+      ? await this.#d.db.read(
+          async (tx) =>
+            (
+              await tx.query<{ issuer: string; subject: string }>(
+                "SELECT issuer, subject FROM external_users WHERE user_id = $1",
+                [e.owner],
+              )
+            ).rows[0],
+        )
+      : undefined;
+    await this.#d.db.write(async (tx) => {
+      if (account !== undefined) {
+        await tx.query("SELECT pg_advisory_xact_lock($1)", [
+          accountLockKey(account.issuer, account.subject),
+        ]);
+      }
+      const table = external ? "external_users" : "accounts";
+      const key = external ? "user_id" : "id";
+      await tx.query(`SELECT 1 FROM ${table} WHERE ${key} = $1 FOR UPDATE`, [e.owner]);
+      const r = await tx.query<{ state: string; deletion: string | null }>(
+        "SELECT state, deletion FROM tenants WHERE id = $1 FOR UPDATE",
+        [e.id],
+      );
+      if (r.rows[0]?.state !== "purging" || r.rows[0]?.deletion !== deletion) return;
+      await this.#clearCredentials(tx, e);
+      await tx.query("DELETE FROM anchor_deletions WHERE tenant = $1", [e.id]);
+      await tx.query("DELETE FROM anchors WHERE tenant = $1", [e.id]);
+      await tx.query("DELETE FROM tenants WHERE id = $1", [e.id]);
+      await tx.query(`DELETE FROM ${table} WHERE ${key} = $1`, [e.owner]);
+      if (account !== undefined) await this.#recordEnded(tx, account.issuer, account.subject);
+      const now = await dbNow(tx);
+      await tx.query(
+        "UPDATE deleted_tenants SET completed_at = $2, residue = $3 WHERE deletion = $1",
+        [deletion, now, residue === "done" ? "done" : residue.join(",")],
+      );
+    });
+  }
+
+  /**
+   * A withdrawal recorded on the row while the storage was out of reach, finished once it opens
+   * (§9 «撤回»): the freeze cleared if it is this deletion's, then the row put back if it is still
+   * this deletion's `withdrawal_pending`. False when the storage is still out of reach.
+   */
+  async finishWithdrawal(tenant: TenantId): Promise<boolean> {
+    const row = await this.#row("id", tenant);
+    if (
+      row === undefined ||
+      row.state !== "unconfirmed" ||
+      row.deletion_unconfirmed !== "withdrawal_pending"
+    )
+      return true;
+    const e = tenantEntry(row);
+    const deletion = row.deletion as string;
+    try {
+      return await this.#finishWithdrawal(e, deletion);
+    } catch (err) {
+      if (this.#d.outOfReach(err)) return false;
+      throw new DeletionStepFailed("withdraw", deletion, err);
+    }
+  }
+
+  async #finishWithdrawal(e: TenantEntry, deletion: string): Promise<boolean> {
+    const tenant = e.id;
+    if (!(await this.#clearFreeze(e, deletion))) return false;
+    await this.#d.db.write(async (tx) => {
+      const r = await tx.query<{
+        state: string;
+        deletion: string | null;
+        deletion_unconfirmed: string | null;
+      }>(
+        "SELECT state, deletion, deletion_unconfirmed FROM tenants WHERE id = $1 FOR NO KEY UPDATE",
+        [tenant],
+      );
+      const now = r.rows[0];
+      if (
+        now?.state !== "unconfirmed" ||
+        now.deletion !== deletion ||
+        now.deletion_unconfirmed !== "withdrawal_pending"
+      )
+        return;
+      await this.#putBack(tx, tenant, deletion);
+    });
+    return true;
+  }
+
+  // ---- the scan ------------------------------------------------------------------------------------
+
+  /**
+   * One scan of the directory (§7 «后台任务»): the deletions due carried out, those `purging` gone on
+   * with, the `withdrawal_pending` withdrawals finished; then what is overdue or unconfirmed told,
+   * the first time and every 24 hours after, in this process. One deletion at a time. `report`
+   * gets what to log; a deletion's failure is reported (`failed`) and the scan goes on.
+   */
+  async scan(
+    report: (e: ScanEvent) => void,
+    failed: (tenant: TenantId, e: DeletionStepFailed) => void,
+  ): Promise<void> {
+    const rows = await this.#d.db.read(async (tx) => {
+      const now = await dbNow(tx);
+      const r = await tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE state IN ('deleting', 'purging', 'unconfirmed')
+           ORDER BY deletion_due_at, id`,
+      );
+      return { now, rows: r.rows };
+    });
+    for (const row of rows.rows) {
+      const e = tenantEntry(row);
+      const d = e.deletion;
+      if (d === undefined) continue;
+      try {
+        if (d.state === "purging" || (d.state === "deleting" && d.dueAt <= rows.now)) {
+          const r = await this.carryOut(e.id);
+          if (typeof r === "object") {
+            report({
+              kind: "deleted",
+              tenant: e.id,
+              deletion: r.deletion,
+              cell: r.cell,
+              residue: r.residue,
+            });
+            this.#logged.delete(r.deletion);
+          }
+        } else if (d.state === "unconfirmed" && d.reason === "withdrawal_pending") {
+          await this.finishWithdrawal(e.id);
+        }
+      } catch (err) {
+        // Put down for this round; the next does it again (§7 «后台任务»). Out of reach: expected.
+        if (!(err instanceof DeletionStepFailed) && this.#d.outOfReach(err)) continue;
+        failed(
+          e.id,
+          err instanceof DeletionStepFailed
+            ? err
+            : new DeletionStepFailed(stepAt(d.state), d.id, err),
+        );
+      }
+    }
+    // What is still overdue or unconfirmed after the work, read again.
+    const after = await this.#d.db.read(async (tx) => {
+      const now = await dbNow(tx);
+      const r = await tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE state IN ('deleting', 'purging', 'unconfirmed')`,
+      );
+      return { now, rows: r.rows };
+    });
+    const nowMs = Date.parse(after.now);
+    const unconfirmed = new Map<string, UnconfirmedReason>();
+    for (const row of after.rows) {
+      const e = tenantEntry(row);
+      const d = e.deletion;
+      if (d === undefined) continue;
+      const due = (key: string) => {
+        const last = this.#logged.get(key);
+        return last === undefined || nowMs - last >= OVERDUE_AFTER_MS;
+      };
+      if (d.state !== "unconfirmed") {
+        if (Date.parse(d.dueAt) + OVERDUE_AFTER_MS <= nowMs && due(d.id)) {
+          this.#logged.set(d.id, nowMs);
+          report({ kind: "overdue", tenant: e.id, deletion: d.id });
+        }
+        continue;
+      }
+      const why = d.reason ?? "freeze_missing";
+      unconfirmed.set(d.id, why);
+      // Told from the scan after the one that found it: a withdrawal's two steps may straddle ①.
+      if (this.#seenUnconfirmed.get(d.id) === why && due(`${d.id}:u`)) {
+        this.#logged.set(`${d.id}:u`, nowMs);
+        report({ kind: "unconfirmed", tenant: e.id, deletion: d.id, why });
+      }
+    }
+    this.#seenUnconfirmed = unconfirmed;
+  }
+}
+
+class RetryLater extends Error {}
+
+/** The step a deletion in this state would fail at, for an error outside a step's own. */
+const stepAt = (state: TenantDeletion["state"]): DeletionStep =>
+  state === "deleting" ? "purge" : state === "purging" ? "credentials" : "withdraw";
+
+/** The SHA-256 of an idempotency key, as `tenant_deletion_keys` keeps it. */
+export const deletionKeyHash = (key: string): string =>
+  createHash("sha256").update(key, "utf8").digest("hex");

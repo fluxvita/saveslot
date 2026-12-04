@@ -70,6 +70,7 @@ import {
   controlImportHolders,
   DCR_KEY_PURPOSE,
   type DiscardDatabase,
+  errorKind,
   type FingerprintDifference,
   fingerprintOf,
   HOLD_KEEPALIVE,
@@ -89,6 +90,7 @@ import {
   requestSource,
   serverCallers,
   serverGeneration,
+  sqlStateOf,
   stagingDiscarder,
   TableFormatError,
   type TableFormatOverrides,
@@ -110,6 +112,7 @@ import {
 import { identityRequest, readForm, sendIdentityResponse } from "./identity-http.ts";
 import { ReconnectingControlDatabase } from "./reconnecting-control.ts";
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
+import { cellDeletions, DELETION_SCAN_MS } from "./server-deletions.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
 import {
@@ -133,6 +136,12 @@ function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
   }
   return out;
 }
+
+/** The SQLSTATE of an error as a log line's field, when it has one. */
+const sqlStateField = (e: unknown): { sql_state?: string } => {
+  const s = sqlStateOf(e);
+  return s === undefined ? {} : { sql_state: s };
+};
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
@@ -325,6 +334,8 @@ export interface RunServerOptions {
     readonly reconnectMs?: number;
     /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
     readonly sharedWaitMs?: number;
+    /** How often whole tenant deletions are scanned for (DELETION_SCAN_MS otherwise). */
+    readonly deletionScanMs?: number;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -650,6 +661,18 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     stores = new SeverableBackend(cellStorage);
     const backend = stores.backend;
     const cursors = await CursorKeys.fromFile(config.handleKeyFile);
+    // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
+    // connection of the control database of each import's own, its lock released with it.
+    const holders = controlImportHolders({
+      db,
+      open: () => openControl(config.control),
+      // Once a process: its holder connections fall back to the server's own keepalive.
+      onKeepaliveRefused: (sqlState) =>
+        warn("keepalive_refused", {
+          connection: "import_holder",
+          ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
+        }),
+    });
     const identity = await openIdentity({
       db,
       config,
@@ -662,6 +685,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       formKeys: cursors.derive(LOGIN_FORM_PURPOSE),
       formats,
       log: warn,
+      holders,
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
     // «各进程相同的配置»).
@@ -680,6 +704,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           }
         : {}),
       handleKeyIds: cursors.keyIds(),
+      deletionGraceS: config.deletionGraceSeconds,
       cell,
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
@@ -700,18 +725,6 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     if (!alone) generation = await serverGeneration(db);
     // Upgraded and recorded: down to shared, so that other processes start beside this one.
     if (alone) await shareServerLock(db);
-    // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
-    // connection of the control database of each import's own, its lock released with it.
-    const holders = controlImportHolders({
-      db,
-      open: () => openControl(config.control),
-      // Once a process: its holder connections fall back to the server's own keepalive.
-      onKeepaliveRefused: (sqlState) =>
-        warn("keepalive_refused", {
-          connection: "import_holder",
-          ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
-        }),
-    });
     pool = new TenantPool({
       holders,
       // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
@@ -1015,6 +1028,61 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       });
     }, o.testing?.sweepMs ?? SWEEP_MS);
     sweep.unref();
+    // Whole tenant deletions due carried out, those stopped half way gone on with, and what is
+    // overdue or unconfirmed told (02-architecture §7 «后台任务», §9 «服务日志»). One scan at a time.
+    const deletions = cellDeletions({
+      config,
+      db,
+      holders,
+      backend: cellStorage,
+      external: external !== undefined,
+      discardDatabase: cellDiscarder(config),
+      cellIdentity: () => cellIdentityOf(cellStorage, config),
+    });
+    let scanning = false;
+    const scan = () => {
+      if (scanning || state === "stopping") return;
+      scanning = true;
+      deletions
+        .scan(
+          (e) => {
+            if (e.kind === "deleted") {
+              warn("tenant_deleted", {
+                tenant: e.tenant,
+                deletion: e.deletion,
+                cell: e.cell,
+                residue: e.residue === "done" ? "done" : e.residue.join(","),
+              });
+            } else if (e.kind === "overdue") {
+              warn("tenant_deletion_overdue", { tenant: e.tenant, deletion: e.deletion });
+            } else {
+              warn("tenant_deletion_unconfirmed", {
+                tenant: e.tenant,
+                deletion: e.deletion,
+                why: e.why,
+              });
+            }
+          },
+          (tenant, e) =>
+            warn("tenant_deletion_failed", {
+              tenant,
+              deletion: e.deletion,
+              step: e.step,
+              error: errorKind(e.cause),
+              ...sqlStateField(e.cause),
+            }),
+        )
+        .catch((e: unknown) =>
+          warn("tenant_deletion_scan_failed", { error: errorKind(e), ...sqlStateField(e) }),
+        )
+        .finally(() => {
+          scanning = false;
+        });
+    };
+    const deletionScan = setInterval(scan, o.testing?.deletionScanMs ?? DELETION_SCAN_MS);
+    deletionScan.unref();
+    // At start too: what fell due while no process ran is done by the next to start.
+    scan();
     const at = server.address() as AddressInfo;
     const lent = pool;
     if (!lost && !broken) {
@@ -1076,6 +1144,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // Before the requests in progress are waited for: an import still reading its body ends.
       for (const a of imports) a.abort();
       clearInterval(sweep);
+      clearInterval(deletionScan);
       const ended = new Promise<void>((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
         server.closeIdleConnections();

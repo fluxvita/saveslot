@@ -35,6 +35,15 @@ export class ImportHoldLost extends Error {
 }
 
 /**
+ * An import's mark not written: the tenant is not active (a whole tenant's deletion started, 02-
+ * architecture §9 «删除整个租户（服务器模式）»). Nothing done: the import is answered `busy`.
+ */
+export class ImportNotMarked extends Error {
+  override readonly name = "ImportNotMarked";
+  readonly code = "import_not_marked";
+}
+
+/**
  * TCP keepalive on a connection that holds a lock (02-architecture §8 «跨进程的占有»): a holder
  * whose host crashed or lost the network is found gone within about a minute (30 s idle, then 3
  * probes 10 s apart) rather than after the server's default (two hours on Linux). Each set on its
@@ -213,9 +222,17 @@ export function controlImportHolders(o: {
       const fenced: ControlDb = { read: readOn, write: confirmed };
       return {
         mark: async (importId) => {
-          await onConn((tx) =>
-            tx.query("UPDATE tenants SET import_holder = $2 WHERE id = $1", [tenant, importId]),
+          // Only on an active tenant, or one whose deletion waits to be confirmed and was active
+          // before: a deletion started first is not taken over (§8 «跨进程的占有»).
+          const r = await onConn((tx) =>
+            tx.query(
+              `UPDATE tenants SET import_holder = $2 WHERE id = $1
+                 AND (state = 'active' OR (state = 'unconfirmed' AND deletion_prior = 'active'))
+               RETURNING id`,
+              [tenant, importId],
+            ),
           );
+          if (r.rows.length === 0) throw new ImportNotMarked("the tenant is not active");
           marked = importId;
         },
         confirm: () => onConn(check),
