@@ -86,7 +86,7 @@ setInterval(() => void core.catchUp(), 60_000);
 | `onSynced` | 否 | 某个订阅把变化写进 slot 之后调用：`{ account, subscription, slot, records, skipped }`（`skipped`：slot 拒收、被搁置的记录数）。 |
 | `onSyncError` | 否 | 同步失败后调用。下次有变化或补齐时会重试。 |
 
-`migrate()` 在表不存在时建表，每次启动都可以调用。由更新的版本建的库会被拒绝。
+`migrate()` 在表不存在时建表，每次启动都可以调用，几个进程同时调用也可以：它们依次进行。由更新的版本建的库会被拒绝。
 
 ## 连接连接器
 

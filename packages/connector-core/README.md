@@ -86,7 +86,7 @@ setInterval(() => void core.catchUp(), 60_000);
 | `onSynced` | No | After a subscription took changes into its slot: `{ account, subscription, slot, records, skipped }` (`skipped`: records the slot refused, set aside). |
 | `onSyncError` | No | After a sync failed. It is tried again on the next change or catch-up. |
 
-`migrate()` creates the tables when they are not there and can run at every start. A database made by a newer version is refused.
+`migrate()` creates the tables when they are not there and can run at every start, also from several processes at once: they take their turn. A database made by a newer version is refused.
 
 ## Connect a connector
 

@@ -1,5 +1,6 @@
 // connector-core on a real PostgreSQL, where transactions run at the same time (on PGlite they
-// never do): two writes to one source account, the first slow to commit, and a sync between them.
+// never do): two writes to one source account, the first slow to commit, and a sync between them;
+// several processes migrating one empty schema at once.
 //
 // SAVESLOT_TEST_POSTGRES_URL names the server (scripts/test-postgres.ts runs this file with it);
 // the tables go in a schema of their own there, dropped at the end. Without the variable the file
@@ -170,6 +171,26 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
     });
     // The watch's write waited for the phone's to commit: one write at a time per source account.
     expect(watchDoneFirst).toBe(false);
+  });
+  it("migrates once when several processes start together on an empty schema", async () => {
+    const schema = `${SCHEMA}_m`;
+    await pool.query(`drop schema if exists ${schema} cascade`);
+    try {
+      const cores = Array.from({ length: 4 }, () =>
+        createConnectorCore({
+          database: pgPoolDatabase(pool),
+          schema,
+          key: KEY,
+          saveslot: { baseUrl: "http://saveslot.test/" },
+        }),
+      );
+      const results = await Promise.allSettled(cores.map((c) => c.migrate()));
+      expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+      const { rows } = await pool.query<{ version: number }>(`select version from ${schema}.meta`);
+      expect(rows).toEqual([{ version: 3 }]);
+    } finally {
+      await pool.query(`drop schema if exists ${schema} cascade`);
+    }
   });
   it("pages a table's records from its primary key, whatever the database's collation", async () => {
     // The order records() asks for, by the key's bytes, must be the primary key's: no Sort, even

@@ -13,6 +13,11 @@ const VERSION = 3;
 export async function migrate(db: CoreDatabase, schema: string): Promise<void> {
   const s = schema;
   await db.transaction(async (tx) => {
+    // One migration at a time per schema: two processes starting together on an empty one would
+    // otherwise both read no version and both create the tables, and the second would fail.
+    await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `connector-core:${s}`,
+    ]);
     await tx.query(`create schema if not exists ${s}`);
     await tx.query(`create table if not exists ${s}.meta (version integer not null)`);
     const { rows } = await tx.query<{ version: number }>(`select version from ${s}.meta`);
