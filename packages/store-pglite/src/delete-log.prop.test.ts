@@ -16,10 +16,15 @@
 //
 // Each write cites one source, its operation's number, in the store and in the reference alike
 // (the reference's sources are renamed `S<op>`), so deleting a source deletes one operation's
-// contributions on both sides. Indices are compared: no deletion is cancelled here.
+// contributions on both sides. Indices are compared.
 //
-// Not here: cancellations (no operation appends one yet), field groups (the compiled slot has
-// none). A shape this version refuses is skipped and counted by kind; the samples carried to the
+// After a deletion, in about half the samples, one deletion still pending is cancelled by the
+// cancellation's own entry (`cancelDeletion`, 03-deletion «撤回与宽限期»), and the reference given
+// the same cancellation: the same three ways agree again, the items held among them (an item a
+// cancellation put back is open to every later deletion and cancellation); sent again, the receipt
+// gives the same rows, and a row's `ver` is there exactly when the reference has the row.
+//
+// Not here: field groups (the compiled slot has none). A shape this version refuses is skipped and counted by kind; the samples carried to the
 // end and compared have a floor.
 
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -29,6 +34,7 @@ import {
   appendDeletion,
   appendOperation,
   applyEvents,
+  cancelDeletion,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -497,10 +503,14 @@ const SKIPPED: readonly { type: string; path: RegExp }[] = [
   { type: "source.recorded", path: /^(?:text|request)$/ },
   // A write's value sources, its acknowledgements (listed by their `deps`) and literal checks.
   { type: "write.base", path: /^(?:(?:sources|literal)\/f\d+|ack)\/\d+$/ },
-  // An earlier deletion's summary and its results.
+  // An earlier deletion's summary and its results, and an earlier cancellation's results.
   {
     type: "deletion.confirmed",
     path: /^(?:summary|results\/\d+\/(?:existence|fields\/f\d+\/\d+))$/,
+  },
+  {
+    type: "deletion.cancelled",
+    path: /^results\/\d+\/(?:existence|fields\/f\d+\/\d+)$/,
   },
   // An item's entries.
   {
@@ -548,7 +558,10 @@ async function listedOf(
       listed.add(`written ${p.seq}/${item[1]}/${item[2]}`);
     } else if (type === "write.base" && existence !== null) {
       listed.add(`written ${p.seq}/existence/${existence[1]}`);
-    } else if (type === "deletion.confirmed" && restated !== null) {
+    } else if (
+      (type === "deletion.confirmed" || type === "deletion.cancelled") &&
+      restated !== null
+    ) {
       const b = await tx.query<{ body: string }>(
         "SELECT body FROM content WHERE seq = $1 AND path = $2",
         [p.seq, p.path],
@@ -590,6 +603,7 @@ type Compare = (
   entries: readonly LogEntry[],
   model: InstanceType<typeof BlockModel>,
   done: readonly { id: string; seq: number }[],
+  confirmed?: readonly { id: string; seq: number }[],
 ) => Promise<void>;
 
 /** The three sides and the block model, after the deletions so far. */
@@ -600,6 +614,8 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
     entries: readonly LogEntry[],
     model: InstanceType<typeof BlockModel>,
     done: readonly { id: string; seq: number }[],
+    /** Every deletion confirmed, cancelled ones too: a list names an earlier one by its seq. */
+    confirmed: readonly { id: string; seq: number }[] = done,
   ) => {
     const id = isState ? ENTITY : ROW;
     const ids = ["f2", "f3"];
@@ -690,7 +706,7 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
       });
     }
     // Rule 1, apart from the delete operation's code: each deletion's list as the block model has it.
-    const idOfSeq = new Map(done.map((d) => [d.seq, d.id]));
+    const idOfSeq = new Map(confirmed.map((d) => [d.seq, d.id]));
     for (const d of done) {
       const { listed, unknown } = await store.read((tx) => listedOf(tx, d.seq, idOfSeq));
       for (const u of unknown) unknownPaths.add(u);
@@ -716,6 +732,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     /** Deletions of an interval's own source (a split write's, or a revoke's). */
     intervalSource: 0,
     revokeInterval: 0,
+    cancelled: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
@@ -840,62 +857,129 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const model = new BlockModel({ ...shape(schema), referable: false }, records);
     const entries: LogEntry[] = [...kept];
     const done: { id: string; seq: number }[] = [];
-    for (const [n, pick] of picks.entries()) {
-      const cited = (await citedOf(store, isState)).filter(
-        (s) => !entries.some((e) => e.kind === "deletion" && e.sources.includes(`S${s}`)),
-      );
-      if (cited.length === 0) break;
-      const src = cited[pick % cited.length] as number;
-      const id = DELETIONS[n] as string;
-      const out = await store.write(async (tx) => {
-        try {
-          const plan = await planDeletionOf(tx, { slot: SLOT, sources: [src as never] });
-          const { seq } = await appendDeletion(tx, plan, {
-            id,
-            dueAt: DUE,
-            newId: () => `pi_YY${String(++newItems).padStart(14, "0")}`,
-            actor: USER as never,
-            now: NOW_DELETE as never,
-          });
-          return { seq: seq as number };
-        } catch (e) {
-          if (e instanceof JudgeError) return { refused: `judge ${e.reason}` };
-          if (e instanceof WriteError && e.detail.reason === "not_implemented")
-            return { refused: String((e.detail as { kind?: unknown }).kind) };
-          throw e;
+    /** Every deletion confirmed, cancelled since or not: its seq names it in the lists. */
+    const confirmed: { id: string; seq: number }[] = [];
+    const anchorDir = mkdtempSync(join(tmpdir(), "saveslot-delete-log-anchor-"));
+    const anchor = openFileAnchorStore(join(anchorDir, "anchor.json"));
+    const cancelCtx = createOpsContext({
+      tenant: TENANT,
+      actor: USER,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_key_window: 86_400_000,
+      idempotency_window: 86_400_000,
+      now: NOW_DELETE,
+      confirmation: null,
+    });
+    try {
+      for (const [n, pick] of picks.entries()) {
+        const cited = (await citedOf(store, isState)).filter(
+          (s) => !entries.some((e) => e.kind === "deletion" && e.sources.includes(`S${s}`)),
+        );
+        if (cited.length === 0) break;
+        const src = cited[pick % cited.length] as number;
+        const id = DELETIONS[n] as string;
+        const out = await store.write(async (tx) => {
+          try {
+            const plan = await planDeletionOf(tx, { slot: SLOT, sources: [src as never] });
+            const { seq } = await appendDeletion(tx, plan, {
+              id,
+              dueAt: DUE,
+              newId: () => `pi_YY${String(++newItems).padStart(14, "0")}`,
+              actor: USER as never,
+              now: NOW_DELETE as never,
+            });
+            return { seq: seq as number };
+          } catch (e) {
+            if (e instanceof JudgeError) return { refused: `judge ${e.reason}` };
+            if (e instanceof WriteError && e.detail.reason === "not_implemented")
+              return { refused: String((e.detail as { kind?: unknown }).kind) };
+            throw e;
+          }
+        });
+        if ("refused" in out) {
+          refused[out.refused] = (refused[out.refused] ?? 0) + 1;
+          break;
         }
-      });
-      if ("refused" in out) {
-        refused[out.refused] = (refused[out.refused] ?? 0) + 1;
-        break;
-      }
-      try {
-        model.confirm(id, deletedContributions(kept, new Set([`S${src}`]), isState));
-      } catch (e) {
-        if (!(e instanceof JudgeError)) throw e;
-        refused[`model ${e.reason}: ${e.message}`] =
-          (refused[`model ${e.reason}: ${e.message}`] ?? 0) + 1;
-        break;
-      }
-      entries.push({ kind: "deletion", op: out.seq as never, id, sources: [`S${src}`] });
-      done.push({ id, seq: out.seq });
-      seen.deletions++;
-      // Whose interval the deleted source was: a split write's (its own source) or a revoke's.
-      const interval = kept.filter(
-        (o) => (o.kind === "write" || o.kind === "revoke") && o.validSources?.includes(`S${src}`),
-      );
-      if (
-        interval.some(
-          (o) =>
-            o.kind === "revoke" ||
-            !Object.values(
-              (o as unknown as { fields: Record<string, { sources?: string[] }> }).fields,
-            ).some((x) => x?.sources?.includes(`S${src}`)),
+        try {
+          model.confirm(id, deletedContributions(kept, new Set([`S${src}`]), isState));
+        } catch (e) {
+          if (!(e instanceof JudgeError)) throw e;
+          refused[`model ${e.reason}: ${e.message}`] =
+            (refused[`model ${e.reason}: ${e.message}`] ?? 0) + 1;
+          break;
+        }
+        entries.push({ kind: "deletion", op: out.seq as never, id, sources: [`S${src}`] });
+        done.push({ id, seq: out.seq });
+        confirmed.push({ id, seq: out.seq });
+        seen.deletions++;
+        // Whose interval the deleted source was: a split write's (its own source) or a revoke's.
+        const interval = kept.filter(
+          (o) => (o.kind === "write" || o.kind === "revoke") && o.validSources?.includes(`S${src}`),
+        );
+        if (
+          interval.some(
+            (o) =>
+              o.kind === "revoke" ||
+              !Object.values(
+                (o as unknown as { fields: Record<string, { sources?: string[] }> }).fields,
+              ).some((x) => x?.sources?.includes(`S${src}`)),
+          )
         )
-      )
-        seen.intervalSource++;
-      if (interval.some((o) => o.kind === "revoke")) seen.revokeInterval++;
-      await compare(store, entries, model, done);
+          seen.intervalSource++;
+        if (interval.some((o) => o.kind === "revoke")) seen.revokeInterval++;
+        await compare(store, entries, model, done, confirmed);
+        // A deletion still pending cancelled, in about half the samples.
+        if (((pick >> 4) & 1) === 1 && done.length > 0) {
+          const victim = done[(pick >> 5) % done.length] as { id: string; seq: number };
+          const request = { content: JSON.stringify({ id: victim.id, decision: "cancel" }) };
+          let receipt: Awaited<ReturnType<typeof cancelDeletion>>;
+          try {
+            receipt = await cancelDeletion(store, anchor, cancelCtx as never, {
+              id: victim.id,
+              request,
+            });
+          } catch (e) {
+            if (e instanceof JudgeError) {
+              refused[`cancel judge ${e.reason}`] = (refused[`cancel judge ${e.reason}`] ?? 0) + 1;
+              break;
+            }
+            if (e instanceof WriteError && e.detail.reason === "not_implemented") {
+              const k = `cancel ${String((e.detail as { kind?: unknown }).kind)}`;
+              refused[k] = (refused[k] ?? 0) + 1;
+              break;
+            }
+            throw e;
+          }
+          const cseq = Number(String(receipt.item_ver).split(".")[1]);
+          model.cancel(victim.id);
+          entries.push({ kind: "cancel", op: cseq as never, id: victim.id } as LogEntry);
+          done.splice(done.indexOf(victim), 1);
+          // Its restatements are named by the deletion it cancels, as the block model names them.
+          confirmed.push({ id: victim.id, seq: cseq });
+          seen.cancelled++;
+          // A row's version there exactly when the reference has the row after (04-contract-types
+          // `cancelled.rows`: absent for one that does not exist).
+          const ref = evaluateLog(schema, entries).final;
+          const row = receipt.cancelled.rows.find(
+            (r) => (r.target.row ?? r.target.entity) === (isState ? ENTITY : ROW),
+          );
+          if (row !== undefined)
+            expect({ ver: row.ver !== undefined }).toEqual({ ver: ref.exists });
+          // Sent again: replayed, the same rows and items put back.
+          const again = await cancelDeletion(store, anchor, cancelCtx as never, {
+            id: victim.id,
+            request,
+          });
+          expect(again.replayed).toBe(true);
+          expect(again.cancelled.rows).toEqual(receipt.cancelled.rows);
+          expect(again.cancelled.restored).toEqual(receipt.cancelled.restored);
+          await compare(store, entries, model, done, confirmed);
+        }
+      }
+    } finally {
+      rmSync(anchorDir, { recursive: true, force: true });
     }
     if (done.length > 0) seen.compared++;
   };
