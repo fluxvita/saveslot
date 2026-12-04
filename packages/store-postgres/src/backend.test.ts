@@ -920,7 +920,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
             });
             await other.run("COMMIT");
             if ((await expectedMode(db)).su) {
-              expect(await s.purgeResidue(["notes"])).not.toEqual({
+              expect(await doneSoon(s)).not.toEqual({
                 ok: false,
                 why: "snapshot_timeout",
               });
@@ -950,19 +950,11 @@ describe.skipIf(cell === undefined)("against a server", () => {
     }
 
     it(
-      "a snapshot from before the deletion, held while the tables are rewritten and let go before the end: not done",
+      "a snapshot from before the deletion, of a session that read no table the clean-up rewrites: not done until it is let go, then the text is not in the file",
       async (ctx) => {
         const other: { conn?: Connection } = {};
-        // Let go before ANALYZE: after the tables' rewrite, before any later wait or check.
-        const b = new PostgresBackend({
-          cells: { [CELL]: pg.cell },
-          purgeSnapshotWaitMs: 300,
-          purgeBeforeStep: async (step) => {
-            if (step === "analyze" && other.conn !== undefined) await other.conn.run("COMMIT");
-          },
-        });
         const db = pg.name();
-        const s = await b.open(pg.ref(db), { create: true });
+        const s = await quick.open(pg.ref(db), { create: true });
         try {
           const { su, off } = await expectedMode(db);
           if (!su || !off) ctx.skip();
@@ -976,10 +968,11 @@ describe.skipIf(cell === undefined)("against a server", () => {
           await other.conn.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
           await other.conn.run("SELECT count(*) FROM pg_class");
           await s.write((tx) => tx.exec("DELETE FROM notes"));
+          // Held: the first wait runs out, before any rewrite.
           expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
-          // Let go now (the first never reached ANALYZE): done, and the text is not in the file.
+          // Let go: done, and the text is not in the file.
           await other.conn.run("COMMIT");
-          expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
+          expect(await doneSoon(s)).toEqual({ ok: true });
           expect(await onDisk(db)).toBe(false);
         } finally {
           await other.conn?.run("ROLLBACK").catch(() => {});
@@ -997,10 +990,12 @@ describe.skipIf(cell === undefined)("against a server", () => {
         // One that began after the deletion, held through the tables' rewrite and let go before
         // ANALYZE (whose dead statistics rows it could still see); one that begins after the second
         // wait, held through the rewrite of pg_statistic and past the end.
+        // Neither holds a wait, so it is given time: the run's other files' transactions, of any
+        // database, may hold one for a moment.
         const after: { deletion?: Connection | undefined; analyze?: Connection | undefined } = {};
         const b = new PostgresBackend({
           cells: { [CELL]: pg.cell },
-          purgeSnapshotWaitMs: 300,
+          purgeSnapshotWaitMs: 30_000,
           purgeBeforeStep: async (step) => {
             if (step === "analyze" && after.deletion !== undefined) {
               await after.deletion.run("COMMIT");
@@ -1023,9 +1018,27 @@ describe.skipIf(cell === undefined)("against a server", () => {
             await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
           });
           await s.write((tx) => tx.exec("DELETE FROM notes"));
+          // After the deletion by its xmin, not only by when it began: a snapshot taken while
+          // another file's transaction from before the deletion still runs reaches back past it,
+          // and does hold the wait. Taken again until it does not.
+          const ref = (
+            await pg.sql(db, "SELECT xid(pg_snapshot_xmax(pg_current_snapshot()))::text AS x")
+          ).rows[0]?.["x"] as string;
           after.deletion = await Connection.connect(pg.cell, db);
-          await after.deletion.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
-          await after.deletion.run("SELECT count(*) FROM pg_class");
+          let later = false;
+          for (let i = 0; i < 100 && !later; i++) {
+            await after.deletion.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
+            const r = await after.deletion.run(
+              "SELECT age(xid(pg_snapshot_xmin(pg_current_snapshot()))) <= age($1::xid) AS later",
+              [ref],
+            );
+            later = r.rows[0]?.["later"] === true;
+            if (!later) {
+              await after.deletion.run("ROLLBACK");
+              await new Promise((f) => setTimeout(f, 100));
+            }
+          }
+          expect(later).toBe(true);
           expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
           expect(after.analyze).toBeDefined();
           expect(await onDisk(db)).toBe(false);
@@ -1109,51 +1122,107 @@ describe.skipIf(cell === undefined)("against a server", () => {
       skip();
     }
 
+    /**
+     * The clean-up of table `notes` until done, a few tries a second apart: the run's other files'
+     * short transactions, of any database, may hold a wait for a moment.
+     */
+    async function doneSoon(s: PostgresTenantStore) {
+      let r = await s.purgeResidue(["notes"]);
+      for (let i = 0; i < 10 && !r.ok && r.why === "snapshot_timeout"; i++) {
+        await new Promise((f) => setTimeout(f, 1000));
+        r = await s.purgeResidue(["notes"]);
+      }
+      return r;
+    }
+
+    // VACUUM FULL takes a snapshot of its own, whose xmin is the oldest transaction ID running on
+    // the whole instance: a transaction with an ID holds every database back, a snapshot alone only
+    // its own.
     it(
-      "a prepared transaction from before the deletion, which no session shows: not done (snapshot_timeout)",
+      "a transaction of another database with an ID, from before the deletion: not done (snapshot_timeout)",
       async (ctx) => {
-        await instanceRuns(() => ctx.skip(), "prepared");
-        const db = pg.name();
-        const gid = `sst_gid_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
-        let prepared = false;
-        const s = await quick.open(pg.ref(db), { create: true });
-        try {
+        await withNotes(quick, async (s, db) => {
           const { su, off } = await expectedMode(db);
           if (!su || !off) ctx.skip();
-          await s.write(async (tx) => {
-            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
-            await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
-          });
-          // A transaction of this database with an ID, holding no lock on `notes`, prepared: its
-          // session then ends, so only pg_prepared_xacts shows it.
-          const c = await Connection.connect(pg.cell, db);
+          const other = await Connection.connect(
+            pg.cell,
+            pg.cell.maintenanceDatabase ?? "postgres",
+          );
+          let open = false;
           try {
-            await c.run("BEGIN");
-            await c.run("SELECT pg_current_xact_id()");
-            await c.run(`PREPARE TRANSACTION '${gid}'`);
-            prepared = true;
+            // Begun before the deletion: withNotes deleted already, so the rows are written again
+            // and deleted after it took its ID.
+            await s.write((tx) =>
+              tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)"),
+            );
+            await other.run("BEGIN");
+            await other.run("SELECT pg_current_xact_id()");
+            open = true;
+            await s.write((tx) => tx.exec("DELETE FROM notes"));
+            expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+            await other.run("COMMIT");
+            open = false;
+            expect(await doneSoon(s)).toEqual({ ok: true });
+            expect(await onDisk(db)).toBe(false);
           } finally {
-            await c.end();
+            if (open) await other.run("ROLLBACK").catch(() => {});
+            await other.end();
           }
-          await s.write((tx) => tx.exec("DELETE FROM notes"));
-          expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
-          await pg.sql(db, `ROLLBACK PREPARED '${gid}'`);
-          prepared = false;
-          expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
-          expect(await onDisk(db)).toBe(false);
-        } finally {
-          // A database with a prepared transaction in it cannot be dropped.
-          if (prepared) await pg.sql(db, `ROLLBACK PREPARED '${gid}'`).catch(() => {});
-          await s.close();
-        }
+        });
       },
       TP,
     );
 
+    for (const of of ["this database", "another database"] as const) {
+      it(
+        `a prepared transaction of ${of} from before the deletion, which no session shows: not done (snapshot_timeout)`,
+        async (ctx) => {
+          await instanceRuns(() => ctx.skip(), "prepared");
+          const db = pg.name();
+          const on = of === "this database" ? db : (pg.cell.maintenanceDatabase ?? "postgres");
+          const gid = `sst_gid_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+          let prepared = false;
+          const s = await quick.open(pg.ref(db), { create: true });
+          try {
+            const { su, off } = await expectedMode(db);
+            if (!su || !off) ctx.skip();
+            await s.write(async (tx) => {
+              await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+              await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+            });
+            // A transaction with an ID, holding no lock on `notes`, prepared: its session then
+            // ends, so only pg_prepared_xacts shows it.
+            const c = await Connection.connect(pg.cell, on);
+            try {
+              await c.run("BEGIN");
+              await c.run("SELECT pg_current_xact_id()");
+              await c.run(`PREPARE TRANSACTION '${gid}'`);
+              prepared = true;
+            } finally {
+              await c.end();
+            }
+            await s.write((tx) => tx.exec("DELETE FROM notes"));
+            expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
+            await pg.sql(on, `ROLLBACK PREPARED '${gid}'`);
+            prepared = false;
+            expect(await doneSoon(s)).toEqual({ ok: true });
+            expect(await onDisk(db)).toBe(false);
+          } finally {
+            // Left, it would keep its database from being dropped and hold the whole instance.
+            if (prepared) await pg.sql(on, `ROLLBACK PREPARED '${gid}'`).catch(() => {});
+            await s.close();
+          }
+        },
+        TP,
+      );
+    }
+
     // A logical slot holds the catalogs of every database back to its catalog_xmin, pg_statistic
     // among them, whichever database it is of. Made after the tables' rewrite, it is the second
-    // wait (before pg_statistic's rewrite) that it holds. Making one waits for every transaction
-    // then running to end: never while a prepared transaction is held (the case above lets its go).
+    // wait (before pg_statistic's rewrite) that it holds. A temporary slot, on a connection of its
+    // own: when the connection ends, by the case or by a run killed, the slot goes with it. Making
+    // one waits for every transaction then running to end (never while a prepared transaction is
+    // held: the cases above let theirs go); a statement_timeout bounds that wait.
     for (const of of ["this database", "another database"] as const) {
       it(
         `a logical replication slot of ${of}, made before pg_statistic's rewrite: not done (snapshot_timeout)`,
@@ -1162,27 +1231,23 @@ describe.skipIf(cell === undefined)("against a server", () => {
           const db = pg.name();
           const slot = `sst_slot_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
           const on = of === "this database" ? db : (pg.cell.maintenanceDatabase ?? "postgres");
+          const holder: { conn?: Connection | undefined } = {};
           let made = false;
-          let held = false;
           const b = new PostgresBackend({
             cells: { [CELL]: pg.cell },
             purgeSnapshotWaitMs: 300,
             purgeBeforeStep: async (step) => {
               if (step === "analyze" && !made) {
                 made = true;
-                await pg.sql(
-                  on,
-                  "SELECT 1 FROM pg_create_logical_replication_slot($1, 'pgoutput')",
+                holder.conn = await Connection.connect(pg.cell, on);
+                await holder.conn.run("SET statement_timeout = '60s'");
+                await holder.conn.run(
+                  "SELECT 1 FROM pg_create_logical_replication_slot($1, 'pgoutput', true)",
                   [slot],
                 );
-                held = true;
               }
             },
           });
-          const drop = async () => {
-            if (held) await pg.sql(on, "SELECT pg_drop_replication_slot($1)", [slot]);
-            held = false;
-          };
           const s = await b.open(pg.ref(db), { create: true });
           try {
             const { su, off } = await expectedMode(db);
@@ -1193,12 +1258,16 @@ describe.skipIf(cell === undefined)("against a server", () => {
             });
             await s.write((tx) => tx.exec("DELETE FROM notes"));
             expect(await s.purgeResidue(["notes"])).toEqual({ ok: false, why: "snapshot_timeout" });
-            expect(held).toBe(true);
-            await drop();
-            expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
+            const slots = await pg.admin(
+              "SELECT count(*)::int AS n FROM pg_replication_slots WHERE slot_name = $1",
+              [slot],
+            );
+            expect(slots.rows[0]?.["n"]).toBe(1);
+            await holder.conn?.end();
+            holder.conn = undefined;
+            expect(await doneSoon(s)).toEqual({ ok: true });
           } finally {
-            // A database a slot is of cannot be dropped; a slot left would hold the instance.
-            await drop().catch(() => {});
+            await holder.conn?.end();
             await s.close();
           }
         },
