@@ -13,6 +13,8 @@ export class ReconnectingControlDatabase implements ControlDatabase {
   readonly #lost: (() => void)[] = [];
   #given = false;
   #closed = false;
+  #attached = 0;
+  #retired = false;
 
   constructor(first: ControlDatabase) {
     this.attach(first);
@@ -23,12 +25,31 @@ export class ReconnectingControlDatabase implements ControlDatabase {
     return this.#current !== undefined;
   }
 
+  /**
+   * Which connection is current: a number that changes each time one is attached, undefined while
+   * there is none. The server holds the lock `server restore` takes alone, shared, on its current
+   * connection: the same number at two moments means it was held throughout between them.
+   */
+  get connection(): number | undefined {
+    return this.#current === undefined || this.#retired ? undefined : this.#attached;
+  }
+
+  /**
+   * The lock is about to be let go (closing): `connection` is undefined from now on, so that nothing
+   * decided while it was held goes on as if it still were. Calls still go to the current
+   * connection, the release of the lock among them.
+   */
+  retire(): void {
+    this.#retired = true;
+  }
+
   /** Makes `c` the current connection; its loss is a break of this one. */
   attach(c: ControlDatabase): void {
     if (this.#given || this.#closed) {
       void c.close().catch(() => {});
       return;
     }
+    this.#attached++;
     this.#current = c;
     c.onLost(() => {
       if (this.#current !== c) return;
@@ -85,6 +106,7 @@ export class ReconnectingControlDatabase implements ControlDatabase {
    */
   async close(): Promise<void> {
     this.#closed = true;
+    this.#retired = true;
     await this.#current?.close();
   }
 

@@ -55,6 +55,11 @@ import {
 export interface ControlDb {
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>;
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /**
+   * Where the connection under it can be replaced (the server's, across a break): which one is
+   * current, changing each time it is, undefined while there is none. Absent: never replaced.
+   */
+  readonly connection?: number | undefined;
 }
 
 /**
@@ -428,6 +433,14 @@ export class ServerControlPlane implements ServerControl {
   /** @internal Over a control database whose format was checked. */
   static over(db: ControlDb): ServerControlPlane {
     return new ServerControlPlane(db);
+  }
+
+  /**
+   * Which control database connection is current (`ControlDb.connection`); 0 where it is never
+   * replaced. The same value at two moments: the server held its lock throughout between them.
+   */
+  connection(): number | undefined {
+    return "connection" in this.#db ? this.#db.connection : 0;
   }
 
   async tenant(id: TenantId): Promise<TenantEntry | undefined> {
