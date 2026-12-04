@@ -4512,7 +4512,12 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       const c = await controlDb();
       const cfg = config();
       await CursorKeys.createFile(cfg.handleKeyFile);
-      const gate = { mode: "pass" as "pass" | "fail" | "hang" | "hang_keepalive", opened: 0 };
+      const gate = {
+        mode: "pass" as "pass" | "fail" | "hang" | "hang_keepalive",
+        opened: 0,
+        /** The connection opened last: the server's own, once it took it on. */
+        last: undefined as ControlDatabase | undefined,
+      };
       const warned: [string, Readonly<Record<string, string>>][] = [];
       const t = tenants();
       const severed: string[] = [];
@@ -4577,6 +4582,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           if (gate.opened > 1 && gate.mode === "fail") throw new Error("not reachable now");
           if (gate.opened > 1 && gate.mode === "hang") return new Promise<never>(() => {});
           const conn = await secondConnection(c.dir);
+          gate.last = conn;
           if (gate.opened === 1 || gate.mode !== "hang_keepalive") return conn;
           // Opened, the lock and the generation read; its keepalive settings never answered.
           return new Proxy(conn, {
@@ -4680,6 +4686,16 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           b.gate.mode = "pass";
           await b.until(async () => (await send(b.s, { path: "/ready" })).status === 200);
           expect(await b.health()).not.toHaveProperty("reason");
+          // The reconnect bounded its own statements by the window left; taken on, the connection
+          // runs at the session's default again, as a new one does.
+          const timeout = (db: ControlDatabase | undefined) =>
+            db?.write((tx) =>
+              tx.query<{ v: string }>("SELECT current_setting('statement_timeout') AS v"),
+            );
+          expect(b.gate.opened).toBeGreaterThan(1);
+          expect((await timeout(b.gate.last))?.rows[0]?.v).toBe(
+            (await timeout(b.other))?.rows[0]?.v,
+          );
           // Served on a new connection, the tenant opened again: the credential looked up again.
           expect((await b.slots()).status).toBe(200);
           const events = b.warned.map(([e]) => e);
