@@ -67,6 +67,8 @@ export interface OAuthTexts {
     readonly scopes: string;
     readonly tooManyApps: string;
     readonly internal: string;
+    /** A sign-in's return refused: expired, used already, or begun in another browser. */
+    readonly signIn: string;
   };
   /** The device code's verification page (`saveslot login --device`). */
   readonly device: {
@@ -141,6 +143,8 @@ const EN: OAuthTexts = {
     tooManyApps:
       "50 self-registered apps are connected already. Revoke ones you don't use, then try again.",
     internal: "Something went wrong. Try again later.",
+    signIn:
+      "This sign-in can't be finished: it expired, was used already, or was started in another browser. Close this page and connect again from the app.",
   },
   device: {
     title: "Sign in the saveslot command line",
@@ -211,6 +215,8 @@ const ZH: OAuthTexts = {
     scopes: "提交的权限不在这次请求的范围内。",
     tooManyApps: "自己登记的应用已接入 50 个。先吊销不用的连接，再试一次。",
     internal: "出了点问题，请稍后再试。",
+    signIn:
+      "这次登录无法完成：已经过期、已经用过，或是在另一个浏览器里发起的。请关掉这个页面，回到应用里重新连接。",
   },
   device: {
     title: "登录 saveslot 命令行",

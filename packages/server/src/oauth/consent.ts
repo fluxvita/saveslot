@@ -348,7 +348,31 @@ export function handOff(
   );
 }
 
-export function identityResponse(res: ServerResponse, r: IdentityResponse): number {
+/**
+ * An identity provider's refusal, which comes with no page (what failed is not said), given one a
+ * person can read: the same for every refusal of its kind, with what to do next. Any other answer
+ * is as it was.
+ */
+export function withRefusalPage(r: IdentityResponse, t: OAuthTexts): IdentityResponse {
+  if (r.kind !== "page" || r.html !== "" || r.status < 400) return r;
+  const message =
+    r.status === 429
+      ? t.errors.clientLimited
+      : r.status >= 500
+        ? t.errors.internal
+        : t.errors.signIn;
+  return {
+    ...r,
+    html: page(t, `<h1>${escapeHtml(t.errorTitle)}</h1><p class="sub">${escapeHtml(message)}</p>`),
+  };
+}
+
+export function identityResponse(
+  res: ServerResponse,
+  answer: IdentityResponse,
+  t: OAuthTexts,
+): number {
+  const r = withRefusalPage(answer, t);
   if (r.kind === "redirect") return redirect(res, r.location, r.cookies);
   if (r.kind === "page") return sendPage(res, r.status, r.html, r.cookies, r.headers);
   // A status is answered only to the provider's own paths; a sign-in sent here has none.
@@ -565,7 +589,7 @@ export async function handleAuthorize(
   // A login that ends before a code could be redeemed would give a code that fails at the token
   // endpoint: sign in again first, on GET and on the answer alike.
   if (who === undefined || Date.parse(who.expiresAt) - Date.parse(now) < CODE_SECONDS * 1000) {
-    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo));
+    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo), t);
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
     return errorPage(res, t, 403, t.errors.user);
