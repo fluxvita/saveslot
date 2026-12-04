@@ -620,7 +620,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `saveslot_pending` | 列出待处理事项（冲突、待确认、〔P2 起〕已标记、schema 变更、〔P3 起〕可撤回的删除），或看一项的详情：当前值、提议或候选、会改掉什么、可选的处理方式与事项版本。回执或读取结果提到某个事项、或用户问有什么在等他处理时用它。〔有 saveslot.write、saveslot.schema 或 saveslot.delete〕处理由 `saveslot_resolve` 做。列表默认只列未决的；处理过的事项按 ID 仍查得到，详情写明怎么处理的、何时、由谁、在哪次操作；处理之后的值由 `saveslot_query` 读出 |
 | `saveslot_write` | 写入基础表的一条或多条记录（同一 slot，一个事务），四种意图各是什么（`insert`、`update`、`correct`〔P2 起：会找出之前读到错值的任务〕、`revoke`，撤销保留历史）。改已有的行带读到的 `ver` 与 `sv`；清空可选字段写 `null`；表名、字段名照 `saveslot_catalog` 里的名字写；派生表只读，写它的来源表；设备连续产生的读数记每次活动或每天的汇总，不逐点写。带时区的时刻怎么写、只带偏移的按 slot 时区记并有提醒、写成对象会被拒。`replayed: true` 表示重发、没有新的写入，确实又发生一笔相同的记录时带新的 `idempotency_key`。状态类表的区间不含终点；不传终点只改到下一个已记录的变化为止，`open` 会一直延续：盖掉之后已记录的变化时要等用户确认，之后没有已记录的变化时直接生效；按 `entity_key` 写入时实体不存在会新建，回执列出已有的键；不带区间的 `revoke` 撤销整个实体，带区间的让这段没有值；撤回一次写入用 `revert: {undo: #n}`，只撤回那次写入仍然生效的部分，别人后来改过的跳过并在回执里列出。〔P2 起〕来源键写入（`external_key`）与前提（`premises`）各自怎么用、什么时候带，读到"前提已变"之后能做什么（9.1 `premises`）。会覆盖已记录变化的写入不直接生效，回执列出会被覆盖的内容与待确认事项，确认之后才生效；不删除原文，〔有 saveslot.delete〕要删掉用户说过的话走预览再删除。返回已保存或待处理，以及受影响的派生值 |
 | `saveslot_resolve` | 处理一个待处理事项；可选的处理方式在详情与回执里给出，只列这个连接能用的（冲突、待确认、〔P2 起〕已标记要 `saveslot.write`，schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`），用了不能用的报 `insufficient_scope`。`confirm` 让提议生效，`reject` 不生效、当前值不变、提议留在历史里，schema 变更的 `reject` 放弃这份草稿。处理过的事项不会重开：改了主意就照常写入要的值。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`） |
-| `saveslot_schema_draft` | 用一份 schema 文档新建 slot，或改已有 slot 的 schema。**一条行为要求**：先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用（4.3「例外一」）。新 slot 编译通过即生效；按 slot 策略自动生效的改动（新增表、说明、别名、放宽约束）也当场生效，之后都没有确认这一步；其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。改已有 slot 时交 `saveslot_catalog` 以 `level: "schema"` 给出的文档，ID 与 `base_version` 原样保留。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。新建 slot 时写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot。带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`。返回编译后的各表与 schema 版本；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕写入时带上这个 `sv`。〔P4 起〕改已有 slot 全面开放后另说清：返回每项改动的类别与影响预览；不改动已有数据的小改动按 slot 策略自动生效、其余生成待确认事项；表还没写过数据时可以直接改它的时间类型、键与引用；新提交的草稿取代尚未确认的旧草稿 |
+| `saveslot_schema_draft` | 用一份 schema 文档新建 slot，或改已有 slot 的 schema。**一条行为要求**：先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用（4.3「例外一」）。新 slot 编译通过即生效；按 slot 策略自动生效的改动（新增表、说明、别名、放宽约束）也当场生效，之后都没有确认这一步；其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。改已有 slot 时交 `saveslot_catalog` 以 `level: "schema"` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。新建 slot 时写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot。带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`。返回编译后的各表与 schema 版本；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕写入时带上这个 `sv`。〔P4 起〕改已有 slot 全面开放后另说清：返回每项改动的类别与影响预览；不改动已有数据的小改动按 slot 策略自动生效、其余生成待确认事项；新提交的草稿取代尚未确认的旧草稿 |
 | `saveslot_delete` | 执行一次已预览的删除，参数是 `deletion_preview` 返回的 `dc_…`。删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算。**一条行为要求**：执行前让用户确认预览里的范围（4.3「例外二」）。预览与回执列出删除后仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除。确认后 24 小时内可撤回，回执给出撤回方法。〔有 saveslot.write〕记录不该存在而原话可以保留时，用 `saveslot_write` 的 `revoke` |
 
 **两道闸要保持比别的句子重**：新建 slot 与自动生效的改动没有待确认这一道。`instructions` 里「新建 slot」「改 slot 的结构」两段要求先给用户看、他同意后才提交，是收到 `instructions` 的宿主上的闸；`saveslot_schema_draft` 描述里的那条是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留它时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化，描述里的那条也不能换成只写事实。
@@ -639,22 +639,23 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 - **每个工具都有的**：`task` 是这次任务的短标签，同一任务里的读和写用同一个值，saveslot 用它把读到的版本与之后的写入对上；不放用户的话或数据。`cursor` 原样带回上一页的值，不自己构造，换了查询条件就不再带。`detail` 默认就够用，要完整的来源与标记明细时才用 `detailed`（〔P2 起〕）。`idempotency_key` 只在写工具上有，平时不用给（内容相同的重发自动认作同一次）；确实又发生一笔内容相同的记录时带一个新值；同一个值配不同的内容报错；`saveslot_schema_draft` 上另说清：同一任务里再交同一份文档得到第一次的回执，带了键时同一个键配另一份文档报错。
 - **`saveslot_catalog`**：`tables` 写名字，不写别名；表名在能看到的各 slot 里不重名时可以只写表名。`draft` 只对 `schema`，取那份草稿回填了 ID 的文档。
-- **`saveslot_query`**：一次只查一张表，关联多张表用 `saveslot_sql`。`valid_at` 是业务时间上的某一天或某一刻，**不是**"当时系统记的是什么"（那是 `saveslot_history` 的 `as_of`），只对状态类表；`valid_during` 不含止，与 `valid_at` 只能给一个。带单位的条件值写成值加单位；"或"的条件用 `in` 或改用 `saveslot_sql`。`coalesce` 默认合并相邻值相同的段，要看每一次变化的边界时关掉。
+- **`saveslot_query`**：一次只查一张表，关联多张表用 `saveslot_sql`。`valid_at` 是业务时间上的某一天或某一刻，**不是**"当时系统记的是什么"（那是 `saveslot_history` 的 `as_of`），只对状态类表；`valid_during` 不含止，与 `valid_at` 只能给一个。带单位的条件值写成值加单位；"或"的条件用 `in` 或改用 `saveslot_sql`。`coalesce` 默认合并相邻值相同的段，要看每一次变化的边界时关掉。不给 `order` 时按表的种类取默认顺序（事件类表按发生时间倒序）；已撤销的行默认不返回，要看带 `include_revoked`。
 - **`saveslot_sql`**：用户给的值一律走 `params`，不拼进 `sql` 文本；带单位的量传该列声明单位下的数。不能用 `NOW()`；状态类表按业务时间查用 `FOR VALID_TIME AS OF …`。结果不带 `ver`，要改某一行先用 `saveslot_query` 读它。超出 `max_rows` 时结果说明还有更多。
 - **`saveslot_history`**：`as_of` 是记录时间上的一点（操作号、时刻、某次读取或某个任务），**不是**业务日期。`since: "my_last_read"` 只认同一任务下的读取：整张表的调用只认读过这张表的读取（只看过其中一行不算，翻页读到最后一页才算读完）；按一行或一个实体调用时，读过那一行也算；没读过时报 `read_first`。
 - **`saveslot_sources`**：`from` / `to` 是 saveslot 记下它的时刻，不是这句话里提到的日期。`q` 是子串匹配：用原话里会出现的词，不写成问句。`deletion` 要删的源数据必须在同一个 slot；只想让一条记录失效而保留原话时不用它，〔有 saveslot.write〕用 `saveslot_write` 的 `revoke`。
-- **`saveslot_pending`**：给了 `id` 是看详情，处理之前先看详情。
+- **`saveslot_pending`**：给了 `id` 是看详情，处理之前先看详情。列表默认只列未决的；要列出处理过的，带 `status: "resolved"` 或 `"all"`。
 - **`saveslot_write`**：
   - `evidence`：用户说的话放原话，**不改写、不摘要**；工具结果、Agent 自己的推断、文件各用哪种段；`stated_at` 只在用户的话里带着这个时间、或确实知道时才填，不知道就不填。
   - `intent`：**"改了"与"记错了"分清**：情况变了用 `update`，原来记的本来就错用 `correct`。
-  - `row` / `entity` / `entity_key`：从读结果里取；`entity_key` 写错会建出一个新实体。
-  - `ver`：读这一行时拿到的原样带回，saveslot 靠它发现别人在读之后改过。
+  - `row` / `entity` / `entity_key`：从读结果里取；`entity_key` 写错会建出一个新实体（回执列出该表已有的键，〔P2 起〕并标出写法相近的）。
+  - `sv` 与 `ver`：读到的原样带回，saveslot 靠 `ver` 发现别人在读之后改过；没带时用这个连接在同一任务里上次读到的那一个，回执里有提醒（`sv_fallback`、`ver_fallback`），所以漏带不是错误。本请求里新建的行与按 `external_key` 写入时不带 `ver`。
+  - 〔P2 起〕`as`：给这次新插入的行起一个临时名（如 `p1`），同一请求里后面的 op 用 `"@p1"` 引用它，只在本请求内有效。
   - `set`：只写要改的字段；清空一个可选字段写 `null`。
   - `revert`：撤回那一次写入仍然生效的部分；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。
   - `valid_from` / `valid_to`：用户说了起始日期就要传；`valid_to` **不含**（"到 11-20（含）"传 11-21）；默认只改到下一个已记录的变化为止；`open` 会一直延续：之后有已记录的变化时会把它们盖掉，这样的写入要等用户确认；之后没有已记录的变化时直接生效。
-  - `evidence_refs`：不给时顶层的全部段都是这个 op 的证据。〔P2 起〕`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
-  - 〔P2 起〕`external_key`：只在表声明了来源键时用，不带 `ver` 与 `row`；已有的记录按上次交来的值判断要不要更新，这里有人改过时记为候选；用户撤销过的记录跳过。〔P2 起〕`premises`：**不是 `evidence`**，它指向 saveslot 里的记录；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带 `premises` 重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；前提在哪里变了用 `saveslot_history` 看；`[]` 清掉这一行的前提。
-- **`saveslot_resolve`**：`decision` 只能取详情里列出的；`item_ver` 原样带回，事项在看过之后变了会报错并附最新内容；`candidate` 只在多个候选时必填；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
+  - `evidence_refs`：不给（或给 `[]`）时顶层的全部段都是这个 op 的证据。〔P2 起〕`evidence_by_field`：重申一个没变的值、想让这句话也成为它的证据时必须用它指明。
+  - 〔P2 起〕`external_key`：只在表声明了来源键时用，不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键时例外，与 `row`、`ver` 一起给）；已有的记录按上次交来的值判断要不要更新，这里有人改过时记为候选；用户撤销过的记录跳过。〔P2 起〕`premises`：**不是 `evidence`**，它指向 saveslot 里的记录；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带 `premises` 重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；前提在哪里变了用 `saveslot_history` 看；`[]` 清掉这一行的前提。
+- **`saveslot_resolve`**：`decision` 只能取详情里列出的；`item_ver` 原样带回，事项在看过之后变了会报错并附最新内容（〔P3 起〕撤回删除不用带）；`candidate` 只在多个候选时必填；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
 - **`saveslot_schema_draft`**：`document` 是完整的文档。改已有 slot 时**在 `saveslot_catalog` `level: "schema"` 取回的文档上改**，ID 与 `base_version` 原样保留，saveslot 靠 ID 认出改名的字段与表；漏写一个字段不会被当成删除（报 `field_unmatched`），删除要列进 `drop_fields` / `drop_tables`。时区不知道就问用户，不按语言或这台机器猜。三种 `time` 各用在什么表上。表与字段的名字、说明与别名是这位用户所有 Agent 都会读到的，不写用户的隐私原话；别名只帮读目录的一方对上用户的说法，不能代替名字。
 - **`saveslot_delete`**：`confirm` 是预览返回的 `dc_…`，原样带回；它绑定那一份预览，之后数据有变报 `preview_outdated`，重新预览即可。
 
