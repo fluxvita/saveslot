@@ -79,7 +79,7 @@
 | 部署 | 怎么来 | 存在哪 | 失效 |
 |---|---|---|---|
 | 本地 | `saveslot init` 生成一个随机令牌；控制面只存它的哈希 | `~/.saveslot/credentials/session`，0600 | `saveslot init --rotate-session` 换新，旧令牌立即失效。要先 `saveslot stop`：它只换控制面里的哈希、不碰数据目录，saveslot 服务下次启动时读到新哈希；服务在运行时照样拒绝执行 |
-| 云服务 | `saveslot login`：默认打开浏览器走授权码 + PKCE（本机回环接收回调，只收带这次登录的 `state` 的那一个，别的回 400、接着等；打开了浏览器就在提示里写明已经打开，只在没打开时才去开那个地址，免得同一次登录被打开两次）；`--device` 用 OAuth 设备码（RFC 8628），适合 SSH 里没有浏览器的情形；没有终端时（标准输入或标准错误不是终端）不开浏览器，不给 `--device` 也用设备码，轮询间隔最长按 60 秒、设备码最多等一小时，服务器给得更长也一样；用户码是 8 个字母，取自 20 个辅音 `BCDFGHJKLMNPQRSTVWXZ`，响应里写成 `XXXX-XXXX`，输入时不分大小写、横线与空白忽略；CLI 只核形状 `[A-Z]{4}-[A-Z]{4}`、不核字母表，自部署的服务器也能用 | `~/.saveslot/credentials/<profile>.json`（访问令牌 + 刷新令牌，键见下），0600 | `saveslot logout` 吊销刷新令牌并删文件 |
+| 云服务 | `saveslot login`：默认打开浏览器走授权码 + PKCE（本机回环接收回调，只收带这次登录的 `state` 的那一个，别的回 400、接着等；去开了浏览器时，提示写明已经开了，请人只在浏览器其实没开出来时才自己去开那个地址，免得同一次登录开两次）；`--device` 用 OAuth 设备码（RFC 8628），适合 SSH 里没有浏览器的情形；没有终端时（标准输入或标准错误不是终端）不开浏览器，不给 `--device` 也用设备码，轮询间隔最长按 60 秒、设备码最多等一小时，服务器给得更长也一样；用户码是 8 个字母，取自 20 个辅音 `BCDFGHJKLMNPQRSTVWXZ`，响应里写成 `XXXX-XXXX`，输入时不分大小写、横线与空白忽略；CLI 只核形状 `[A-Z]{4}-[A-Z]{4}`、不核字母表，自部署的服务器也能用 | `~/.saveslot/credentials/<profile>.json`（访问令牌 + 刷新令牌，键见下），0600 | `saveslot logout` 吊销刷新令牌并删文件 |
 
 - CLI 发现凭证文件的权限比 0600 宽时拒绝使用并提示修正，与 ssh 处理私钥的做法一致。第一版凭证放文件；放进系统钥匙串（可要求人在场才取出）随桌面打包一起做。
 - **profile** 区分连接目标：`local`（默认）、`cloud`（我们的云服务，地址 `https://api.saveslot.ai`），以及 `saveslot login --server <URL> --profile <名字>` 时为自部署的服务器新建的 profile；`--profile` 或 `saveslot profile use` 切换。各目标互不相通（第一版没有同步）。
