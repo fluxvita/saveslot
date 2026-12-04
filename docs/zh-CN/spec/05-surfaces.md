@@ -27,7 +27,7 @@
 | `saveslot_query` | 读 | `query` | `saveslot.read` | 开 |
 | `saveslot_sql` | 读 | `sql`（不暴露 `cursor`） | `saveslot.read` | 开 |
 | `saveslot_history` | 读 | `history` | `saveslot.read` | 开 |
-| `saveslot_sources` | 读 | `sources`；`mode: "deletion_preview"` + 参数 `deletion` → `deletion_preview`（`deletion` 的形状是 `{kind, sources}`） | `saveslot.read` | 开 |
+| `saveslot_sources` | 读 | `sources`；`mode: "deletion_preview"` + 参数 `deletion` → `deletion_preview`（`deletion` 的形状是 `{kind, sources}`，或整个 slot 的 `{kind: "slot", slot_id}`） | `saveslot.read` | 开 |
 | `saveslot_pending` | 读 | `pending` | `saveslot.read` | 开 |
 | `saveslot_write` | 写 | `write` | `saveslot.write` | 开 |
 | `saveslot_resolve` | 写 | `resolve` | `saveslot.write`、`saveslot.schema`、`saveslot.delete` 任一 | 开 |
@@ -345,6 +345,8 @@ s_0 用户原话 · 2026-11-09 20:03 · MacBook · Codex · 待删除（pi_4K…
 
 要写哪些内容见 data-model「预览与回执要写明的内容」。
 
+**整个 slot 的删除的预览**（`kind: "slot"`）：MCP 上只有预览，确认（`delete`）与撤回只给用户会话，连接实例调 `saveslot_delete` 会得到 `insufficient_scope`。文本要讲清：要删的是哪个 slot（名字与 `slot_id`）与总量（表、行、源数据）；确认时将关闭的事项、各自照常到期的逐条删除、只限定到这个 slot 的连接实例（不吊销）；删除后留下的元数据与不会删除的东西；宽限期 7 天、期间这个 slot 对所有调用方不存在。**它必须写明这一步只能由用户自己在命令行（`saveslot slot delete <slot>`）或控制台里确认**，Agent 不能替他确认，所以不叫 Agent 去调 `saveslot_delete`，也不给 `dc_` 当作下一步；并提示用户删除之前先导出（导出是整个租户的）。按删除整个 slot 的规模，这段文字要让 Agent 把它转给用户、不自行往下做。
+
 **`saveslot_pending`**
 
 列表：每个事项一行，写 ID、类型、目标、原因、已挂多久；不带事项版本（列表不算读到）。没有目标行的事项（`schema_change`，关乎整个 slot）写它的 slot；原因只是重复类型时不再写。
@@ -625,7 +627,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **两道闸要保持比别的句子重**：新建 slot 与自动生效的改动没有待确认这一道。`instructions` 里「新建 slot」「改 slot 的结构」两段要求先给用户看、他同意后才提交，是收到 `instructions` 的宿主上的闸；`saveslot_schema_draft` 描述里的那条是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留它时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化，描述里的那条也不能换成只写事实。
 
-**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，这一版移除不了。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。默认策略下，带 `saveslot.schema` 的连接改一个 slot 的说明也当场生效，而工具描述让 Agent 靠它决定写进哪个 slot；与表的说明性质相同，放在同一道不可信边界里，不进 `instructions`。
+**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，用户可以连同记录整个删除（`saveslot slot delete`，宽限期 7 天，期间仍占名额；MCP 上只有它的预览）。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。默认策略下，带 `saveslot.schema` 的连接改一个 slot 的说明也当场生效，而工具描述让 Agent 靠它决定写进哪个 slot；与表的说明性质相同，放在同一道不可信边界里，不进 `instructions`。
 
 **后续**：`saveslot_extract_claim` 领取一批抽取工作（schema 变更需要重新抽取时：每项是一行上的若干条原写入及其原文，按目标 schema 翻译成新字段的值），领取后用 `saveslot_extract_submit` 交回，租约 15 分钟；`saveslot_extract_submit` 交回抽取结果（每条写入给出全部新字段的值，没有就给 null，判断不了与原文没有内容各有一种跳过）。
 
@@ -642,7 +644,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 - **`saveslot_query`**：一次只查一张表，关联多张表用 `saveslot_sql`。`valid_at` 是业务时间上的某一天或某一刻，**不是**"当时系统记的是什么"（那是 `saveslot_history` 的 `as_of`），只对状态类表；`valid_during` 不含止，与 `valid_at` 只能给一个。带单位的条件值写成值加单位；"或"的条件用 `in` 或改用 `saveslot_sql`。`coalesce` 默认合并相邻值相同的段，要看每一次变化的边界时关掉。不给 `order` 时按表的种类取默认顺序（事件类表按发生时间倒序）；已撤销的行默认不返回，要看带 `include_revoked`。
 - **`saveslot_sql`**：用户给的值一律走 `params`，不拼进 `sql` 文本；带单位的量传该列声明单位下的数。不能用 `NOW()`；状态类表按业务时间查用 `FOR VALID_TIME AS OF …`。结果不带 `ver`，要改某一行先用 `saveslot_query` 读它。超出 `max_rows` 时结果说明还有更多。
 - **`saveslot_history`**：`as_of` 是记录时间上的一点（操作号、时刻、某次读取或某个任务），**不是**业务日期。`since: "my_last_read"` 只认同一任务下的读取：整张表的调用只认读过这张表的读取（只看过其中一行不算，翻页读到最后一页才算读完）；按一行或一个实体调用时，读过那一行也算；没读过时报 `read_first`。
-- **`saveslot_sources`**：`from` / `to` 是 saveslot 记下它的时刻，不是这句话里提到的日期。`q` 是子串匹配：用原话里会出现的词，不写成问句。`deletion` 要删的源数据必须在同一个 slot；只想让一条记录失效而保留原话时不用它，〔有 saveslot.write〕用 `saveslot_write` 的 `revoke`。
+- **`saveslot_sources`**：`from` / `to` 是 saveslot 记下它的时刻，不是这句话里提到的日期。`q` 是子串匹配：用原话里会出现的词，不写成问句。`deletion` 要删的源数据必须在同一个 slot；只想让一条记录失效而保留原话时不用它，〔有 saveslot.write〕用 `saveslot_write` 的 `revoke`。〔有 saveslot.delete〕`deletion` 传 `{kind: "slot", slot_id: "sl_…"}` 是预览删除整个 slot（连同它的全部数据），只给预览，确认只能由用户在命令行或控制台里做；只在用户明确要删掉整个 slot 时用。
 - **`saveslot_pending`**：给了 `id` 是看详情，处理之前先看详情。列表默认只列未决的；要列出处理过的，带 `status: "resolved"` 或 `"all"`。
 - **`saveslot_write`**：
   - `evidence`：用户说的话放原话，**不改写、不摘要**；工具结果、Agent 自己的推断、文件各用哪种段；`stated_at` 只在用户的话里带着这个时间、或确实知道时才填，不知道就不填。
@@ -807,7 +809,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/history` | `history`（各模式，含表级 `changes`） | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources`（`list`；带 `q` 即 `search`） | `slot`、`kind`、`from`、`to`、`q`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources`（`get`） | — | `saveslot.read` | 200 |
-| `POST /v1/deletions/preview` | `deletion_preview` | 请求体：`{kind, sources}` 或 `{confirm}`；`limit`、`cursor` 在请求体里 | `saveslot.read` | 200 |
+| `POST /v1/deletions/preview` | `deletion_preview` | 请求体：`{kind, sources}`、`{kind: "slot", slot_id}` 或 `{confirm}`；`limit`、`cursor` 在请求体里。`slot_id` 给的是名字报 `invalid_argument`（`param: "slot_id"`）并指路 | `saveslot.read`；整个 slot 的要 `saveslot.delete` | 200 |
 | `GET /v1/pending` | `pending`（列表） | `slot`、`type`、`status`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending`（详情） | — | `saveslot.read` | 200 |
 | `GET /v1/deletions/{id}` | 同 `GET /v1/pending/{id}`：`id` 就是删除回执里的 `pi_…` | — | `saveslot.read` | 200 |
@@ -815,7 +817,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/writes` | `write` | 请求体 | `saveslot.write` | 200 |
 | `POST /v1/pending/{id}/resolution` | `resolve`（`id` 在路径里，请求体不重复） | 请求体 | 按处理方式 | 200 |
 | `POST /v1/drafts` | `schema_draft` | 请求体 | `saveslot.schema` | 200 |
-| `POST /v1/deletions` | `delete` | 请求体 `{confirm}` | `saveslot.delete` | 202（宽限期、物理删除、备份失效是后续状态） |
+| `POST /v1/deletions` | `delete` | 请求体 `{confirm}`；整个 slot 的删除可带 `immediate: true` | `saveslot.delete`；整个 slot 的删除只给用户会话 | 202（宽限期、物理删除、备份失效是后续状态） |
 | `POST /v1/claims`、`POST /v1/claims/{lease}/results`（后续） | `extract_claim`、`extract_submit`（`lease` 在路径里，请求体不重复） | 请求体 | `saveslot.read` + `saveslot.write` | 200 |
 | `GET /v1/jobs`、`GET /v1/jobs/{id}`（后续） | 作业 | — | `saveslot.read` | 200 |
 
@@ -855,6 +857,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `PATCH /v1/connections/{id}` | `connections.update` | 请求体 `{name}`（改名）或 `{slots}`（改 slot 范围：slot 名或 `slot_id` 的数组，或 `"all"`），一次只给一项 | 用户会话 |
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | 用户会话 |
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | —（路径里只收 `sl_…`；给名字报 `invalid_argument`） | 用户会话 |
+| `POST /v1/deletions/{id}/cancellation` | `slots.cancel_deletion`（`id` 是整个 slot 的删除的 `pi_…`） | — | 用户会话 |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
 | `PUT /v1/slots/{slot}/policy` | `policy.set` | 请求体 `{"auto_apply": [...]}`；路径里的 `{slot}` 是 slot 的名字，只按名字解析（04-contract `policy.set`） | 用户会话 |
 | `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor` | 用户会话 |

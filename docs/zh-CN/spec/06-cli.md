@@ -533,7 +533,9 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 |---|---|---|---|---|
 | `saveslot slot list` | `catalog`（`level: list`） | — | slot（有说明时接着写它的说明）→ 表名、一句话说明、派生表标"只读" | P1 |
 | `saveslot slot show <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、规则原文、数据概况（同 MCP `saveslot_catalog` 的文本） | P1 |
-| `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`） | P1 |
+| `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`），提示改用 `saveslot slot delete` | P1 |
+| `saveslot slot delete <slot 名或 sl_…>` | `deletion_preview`（`kind: slot`）→ 人确认 → `delete` | `--now`（不留宽限期，`immediate`）、`--preview`（只预览，输出预览与 `dc_…`，不提问） | 预览全文、确认提示、删除回执（撤回期限与方法）。名字的解析同 `slot remove`，解析出的 `slot_id` 显示在确认屏上，请求按 `slot_id` 发。见 5.3 | P3 |
+| `saveslot slot delete --cancel <pi_…>` | `slots.cancel_deletion` | `--yes` | 撤回的 slot 名与 ID、恢复为未决的事项 | P3 |
 | `saveslot schema templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |
 | `saveslot slot create <名字>` | `schema_draft`（`base_version: null`） | `--template` / `--file`、`--timezone` | slot 名、schema 版本（`schema v1`）、表名；没给 `--timezone` 时写明取的是本机时区；回填的表 / 字段 ID 在 `--json` 里；编译失败逐条列出位置 | P1 |
 | `saveslot schema get <slot>` | `catalog`（`level: schema`） | `-o <文件>` | 完整 schema 文档（已填 `base_version`），可直接改了提交 | P4 |
@@ -566,7 +568,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 |---|---|---|---|---|
 | `saveslot delete --source <s_…>…` | `deletion_preview`（`kind: privacy`）→ 人确认 → `delete` | 可重复 `--source` | 预览全文、确认提示、删除回执（撤回期限与方法） | P3 |
 | `saveslot delete preview --source <s_…>…` | `deletion_preview` | `--json` | 预览全文与 `dc_…`（10 分钟内有效） | P3 |
-| `saveslot delete apply <dc_…>` | `deletion_preview`（`{confirm}`：按这个 `dc_` 重出预览）→ 人确认 → `delete` | `--yes`（跳过展示与提问） | 预览全文、确认提示、删除回执 | P3 |
+| `saveslot delete apply <dc_…>` | `deletion_preview`（`{confirm}`：按这个 `dc_` 重出预览）→ 人确认 → `delete` | `--yes`（跳过展示与提问）、`--now`（只对整个 slot 的删除） | 预览全文、确认提示、删除回执；`dc_` 是整个 slot 的删除的，照 5.3 的整个 slot 一段展示 | P3 |
 | `saveslot delete cancel <pi_…>` | `resolve`（`deletion` · `cancel`） | `--yes` | 撤回结果：退回原状态的写入、恢复的事项、新 `ver`；（后续：被重新判定的候选及各自的结果，`rejudged`） | P3 |
 | `saveslot delete status <pi_…>` | `pending`（详情，`deletion`） | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 备份失效日期）；到期后仍可查 | P3 |
 
@@ -695,6 +697,28 @@ runs r_01JC… 整行删除：date 只来自这句话
 - 确认时用的就是刚展示的那份预览的 `dc_`。`preview_outdated` 时契约给出新预览：交互式重新展示、重新提问；非交互式退出码 3，输出新的 `dc_`。`handle_expired`（超过 10 分钟）同理，提示重新预览。
 - **`saveslot delete apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。带 `--yes` 时不展示、不提问，这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。
 - **预览很长时**：第一屏先写总量，逐行结果分页展示；确认提示里重复总量（"将删除 3 条源数据、影响 1,024 行"）。没翻完也能确认，但人至少看到了规模。"将会生效的写入"或"将转为待确认的写入"不为空时，确认提示里同样重复它们的条数。
+**删除整个 slot**（`saveslot slot delete`，[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「整个 slot 的删除」）：
+
+```
+$ saveslot slot delete ledger
+将删除 slot ledger（sl_4KTZ8M2Q9VHB3XCD）连同其中全部数据：4 张表、1,832 行、2,210 条源数据
+确认时将关闭 1 个未决事项：pi_7Q2W…（冲突）
+只限定到这个 slot 的连接实例不会被吊销，之后什么都做不了：iPhone · 记账助手
+删除后保留：每次操作的事件头与元数据（某时有过一个 slot、做过多少次什么类型的操作），看不出名字与内容
+不会删除：已经导出的文件；外部文件；连接实例的名称
+删除之前建议先导出：saveslot export -o <文件>
+确认后 7 天内可撤回，期间这个 slot 对所有 Agent 都不存在，名字仍被占用
+确认删除请输入 slot 的名字：ledger
+已删除，7 天内（至 12-08 10:00）可撤回：saveslot slot delete --cancel pi_8VQ3…
+```
+
+- 预览的各段按 data-model「整个 slot 的删除」里"预览与回执要写明的内容"渲染；"将关闭的事项"与"不会被吊销的连接实例"没有时也写"（无）"。
+- **确认要输入 slot 的名字**，不接受单键 `y`，也不接受 `delete`：删掉的是整个 slot，输入名字让人确认删的是哪一个。
+- `--now`：确认屏另写一句"不留宽限期，确认后立即执行，不能撤回"。回执写"已删除并执行完毕"，或"已确认，执行稍后由到期执行完成"（契约的 `execution`）。
+- 删除只能由用户会话确认：CLI 凭连接实例令牌运行（`SAVESLOT_TOKEN`）时契约报 `insufficient_scope`，照 6.3 展示。迁移进行中报 `migration_in_progress` 时写明等迁移做完或失败再删，退出码 5。
+- 撤回 `saveslot slot delete --cancel <pi_…>` 仍要一次 `y/N` 确认，确认屏写 slot 的名字与 ID。撤回之后一切回到确认之前，不重算任何东西。删除 ID 找不到时，新建同名 slot 的报错（`name_pending_deletion`）里有它。
+- 非交互式：`saveslot slot delete <slot> --preview --json` 取预览与 `dc_`，再 `saveslot delete apply <dc_…> --yes [--now]`；`saveslot slot delete <slot> --yes` 拒绝，同 `saveslot delete --source … --yes`。
+
 - 撤回 `saveslot delete cancel` 不核对事项版本（[`04-contract.md`](04-contract.md)「待处理事项」），换一个终端也能直接撤回；仍要一次 `y/N` 确认，因为撤回会让宽限期内基于删除后状态的写入重新计算。宽限期内受这项删除影响的行上不能处理事项、不能撤回写入：这类命令报错时写明是哪一项删除、何时到期，并给出两条路（等到期，或先撤回这项删除）。
 
 ### 5.4 交互式与非交互式的边界
@@ -703,7 +727,7 @@ runs r_01JC… 整行删除：date 只来自这句话
 |---|---|
 | 标准输入是终端，没给 `--yes` | 展示内容后提问 |
 | 标准输入不是终端，没给 `--yes` | 不提问、不执行，退出码 8，提示先用 `saveslot pending show --json` / `saveslot delete preview --json` 取内容与绑定令牌、再带 `--yes` 执行（提示里不打印令牌） |
-| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot delete apply <dc_…>`（`saveslot delete --source … --yes` 拒绝）；`saveslot delete cancel`、`saveslot connections revoke`、`saveslot connections slots` 只要 `--yes` |
+| 给了 `--yes` | 不提问；但改变数据的确认类命令必须同时给出绑定令牌：`saveslot pending resolve` 要 `--item-ver`，删除只能用 `saveslot delete apply <dc_…>`（`saveslot delete --source … --yes` 拒绝）；`saveslot delete cancel`、`saveslot slot delete --cancel`、`saveslot connections revoke`、`saveslot connections slots` 只要 `--yes` |
 
 **非交互式确认允许，理由**：saveslot 不区分确认出自人还是 Agent（[`02-architecture.md`](02-architecture.md) §3），交互式提问也挡不住能操作终端的程序，加一个"我真的确定"之类的额外标志不提供任何保证，只增加步骤。真正的保证是内容绑定：脚本必须先 `saveslot pending show --json` / `saveslot delete preview --json` 拿到令牌，执行的就是交付给它的那一份。CLI 保证不了脚本看了内容，只保证执行的版本与交付的一致、内容变了就不执行。
 
@@ -768,7 +792,7 @@ error validation_failed (「write」): 「the write falls where the entity has n
 | P0 | 无（只建 `cli` 包骨架，接上由契约生成的 `client`） | 契约初版类型此时才有 |
 | P1 | `setup`、`init`、`start` / `stop` / `status`、`mcp`、`config get`；`slot list` / `show` / `create`、`schema templates`；`connect`、`connections list` / `revoke`、`snippet`（文案初稿）；`pending list` / `show` / `resolve`（`awaiting_confirmation`、`conflict`）；`query`、`history`（`timeline` / `as_of`）；`verify`、`reads` | eval 1–4 要两个连接实例、用 CLI 喂 schema 建 slot，eval 4 的确认也要能由人处理；`setup` 只依赖本步已有的命令 |
 | P2 | `sql`、`sources`、`history changes`、`verify --replay` | 与 `saveslot_sql`、`saveslot_sources`、影响查询、双后端对拍同步出现 |
-| P3 | `delete`（交互式、`preview`、`apply`、`cancel`、`status`）、`export`（含 `--encrypt`）、`start --restored` | 隐私删除、导出与恢复流程在这一步实现 |
+| P3 | `delete`（交互式、`preview`、`apply`、`cancel`、`status`）、`slot delete`（含 `--cancel`）、`export`（含 `--encrypt`）、`start --restored` | 隐私删除、整个 slot 的删除、导出与恢复流程在这一步实现 |
 | P4 | `schema get` / `draft`、`pending resolve` 的 `schema_change` | schema 变更（不含抽取）在这一步 |
 | P5 | `login` / `logout`、`profile`、`connect --profile cloud`、`setup --profile`；`connect --slots` 与 `connections list` 的范围一列；`import`（含客户端一侧解密）；`server init` / `start` / `user` / `restore` | 服务器模式（云服务与自部署）、OAuth、凭证限定到 slot 与导入到空租户在这一步 |
 | P6 | `service install` / `uninstall`、`doctor`（含数据规模的提醒）、`connections rename`、`policy show`、`config set`；`snippet` 的文案定稿；按 eval 结果调文本 | 收尾：本地 daemon 的安装与自启、管理命令补齐 |
@@ -816,6 +840,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 |---|---|---|
 | `connections.issue` / `update` / `revoke` | `connect`、`connections …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；能改范围的 Agent 就能把自己扩到全部 slot，范围同样失去意义；吊销与收窄范围是人收回权限的手段 |
 | `slots.remove` | `slot remove` | 移除一个 slot 决定这个租户里有哪些 slot、名额给谁；Agent 建错的空 slot 由用户收拾 |
+| 整个 slot 的删除（`delete` 的 `kind: "slot"`）、`slots.cancel_deletion` | `slot delete`、`slot delete --cancel` | 逐条的隐私删除范围由引用的源数据限定，整个 slot 没有这个限定；它与 `slots.remove`、导入同一类。连接实例只能预览 |
 | `policy.set` | `policy set` | 策略决定哪些改动不经确认就生效，相当于改确认规则 |
 | `reads.list` | `reads` | 审计的对象正是各个连接实例；被审计方不该能读全部审计 |
 | `log.verify`、对拍 | `verify` | 面向运维，读日志全量；对 Agent 没有用处 |
@@ -823,7 +848,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 | `export` | `export` | 一次拿走全部数据与源数据原文，绕开"按需读、逐次留痕"；带走数据是用户的权利，不是 Agent 的 |
 | `import` | `import` | 用一份导出整个替换一个空租户的内容，并停用导入前登记的、仍有效的主体（已吊销的保持吊销）；它决定这个租户里有什么、谁的凭证还有效 |
 
-其余操作（读、`resolve` 各类型、`delete`、`schema_draft`）连接实例按 scope 也能做，用户会话全都能做。
+其余操作（读、`resolve` 各类型、`delete`（整个 slot 的删除除外）、`schema_draft`）连接实例按 scope 也能做，用户会话全都能做。
 
 **边界如实写明**：本地的用户会话凭证是本机文件，与当前系统用户同权限的程序——包括有 shell 的 Agent——能读到它，也能直接运行 `saveslot`；saveslot 防不住这一类程序，与它们能直接读写数据目录是同一个边界（[`02-architecture.md`](02-architecture.md) §10）。上表的限制挡住的是只经 MCP / HTTP 接入的 Agent。要让某个 Agent 碰不到这些操作，就不给它访问 `~/.saveslot/` 的 shell 权限。
 

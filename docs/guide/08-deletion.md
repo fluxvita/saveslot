@@ -12,7 +12,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 ## 1. First, tell them apart: three kinds of "deletion", and deletion is not correction
 
-When a user says "delete it", they may mean three different things:
+When a user says "delete it", they may mean three different things (one more is deleting a whole slot, see section 12):
 
 | Request | What the user wants | What saveslot does | First version |
 |---|---|---|---|
@@ -407,7 +407,7 @@ The preview explains these one by one.
 
 **Writing the same content again.** saveslot cannot recognize it. The tombstone stores no value computed from content, so there is no way to compare by content. This is the cost of "no way to compare after deletion".
 
-**Deleting a whole account.** The first version has no such operation, and no deletion of a whole slot either. Per-source privacy deletion cannot do this: event headers and metadata blocks stay forever by design. In local mode, deleting the data directory and the configuration directory is all there is; before the cloud service goes live it must be defined clearly, and the questions to answer are listed under "Deleting a whole tenant" in [`../spec/08-open-questions.md`](../spec/08-open-questions.md).
+**Deleting a whole account.** The first version has no such operation (deleting a whole slot it has, see section 12). Per-source privacy deletion cannot do this: event headers and metadata blocks stay forever by design. In local mode, deleting the data directory and the configuration directory is all there is; before the cloud service goes live it must be defined clearly, and the questions to answer are listed under "Deleting a whole tenant" in [`../spec/08-open-questions.md`](../spec/08-open-questions.md).
 
 ## 9. When restoring a backup, deleted things must not come back
 
@@ -499,7 +499,27 @@ Neither of these is in the first version; here we only say what they are.
 
 **Per-row privacy deletion.** The rows are named directly, and saveslot finds all the sources of those rows and deletes them together. When a sentence also served other rows and cannot be separated, the preview lists the rows drawn in separately.
 
-> In the first version, to forget a row completely, list all the source data that the row involves as deletion targets. Deleting a whole slot is not in the first version either.
+> In the first version, to forget a row completely, list all the source data that the row involves as deletion targets.
+
+## 12. Deleting a whole slot
+
+The user no longer wants a slot: the ledger is no longer kept, a project has ended. They can delete the slot together with all the data in it. Privacy deletion one piece at a time cannot do this: deleting all the source data of a slot does remove the content, but the text in the schema (table names, field names, descriptions, enum values) and the slot's name are not cleared, and the slot itself stays, taking its name and a place.
+
+**It is simpler than deleting piece by piece.** Privacy deletion is hard because of replay: once a sentence is removed, other writes may take effect, and derived values must be recomputed. A whole slot has none of this: one write touches only one slot, a piece of source data belongs to only one slot, and derivation rules and reference fields do not cross slots. So no value outside the slot comes from what is inside it, and deleting it needs nothing outside recomputed. It does not delete along sources; it clears everything that belongs to the slot: every original sentence, every value, the schema text, the slot's name, the task labels the Agents reported.
+
+**The flow is still preview, confirm, grace period, expiry**, with a few differences:
+
+- **Only the user can confirm**, with `saveslot slot delete <slot>` on the command line (typing the slot's name to confirm) or in the console. An Agent can preview but not confirm: a piece-by-piece deletion is bounded by the sentences it names, and a whole slot has no such bound.
+- **The grace period is 7 days**, not 24 hours: the consequences are much larger, so the window to change one's mind is longer. "Immediately", with no grace period, can also be chosen.
+- **From the moment of confirmation, the slot does not exist for any Agent**: it cannot be read or written and does not appear in the catalog. Its name stays taken, and it still takes a place, because it may be cancelled at any time; when the user creates a slot of the same name, saveslot tells them the name is waiting for a deletion and when it is due.
+- **Cancelling** (`saveslot slot delete --cancel pi_…`) brings everything back to how it was before the confirmation: the same slot, the same tables and data, and the open items closed at confirmation open again. Nothing was physically deleted in the grace period, so there is nothing to restore.
+- A migration in progress in the slot blocks the confirmation; wait for it to finish. Piece-by-piece deletions in it that are not yet due are executed at their own expiry as usual; connections limited to this slot are not revoked but can do nothing afterwards, and the preview lists them.
+
+**What is left after the deletion** is, as with piece-by-piece deletion, only event headers and metadata blocks: they show that there was a slot (only an internal ID) and when and how many operations of which types were done; they do not show its name, the names of its tables, or any value. The internal numbers it used are not given to anything else. A slot with the same name can be created afterwards; it is a new, empty slot.
+
+**Restoring a backup does not bring it back either**: the deletion register records the deletion, and the restore procedure adds its confirmation and tombstone to the log and clears the slot again. The preview suggests exporting first: an export covers the whole account, and after the deletion the data cannot be got back.
+
+Spec: [`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion.md) "Deleting a whole slot"; how it is written in the log: [`../spec/09-event-format.md`](../spec/09-event-format.md) 5.9 "Deleting a whole slot".
 
 ## Corresponding spec
 
@@ -509,6 +529,7 @@ Neither of these is in the first version; here we only say what they are.
 | What the preview and the receipt must state, cancelling and the grace period, content derived from source data, after deletion (including import), the deletion register | Same as above |
 | Deletion and premises: when to attach them, when to remove "premise changed" | [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md) "The premises of a write" |
 | Rows with an external key: what happens to the key on deletion, why it syncs in again | [`../spec/03-data-model/04-write-and-read.md`](../spec/03-data-model/04-write-and-read.md) "Writing by external key" |
+| Deleting a whole slot: the flow, the grace period, what is deleted and what is kept, the deletion register | [`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion.md) "Deleting a whole slot", "The deletion register" |
 | Deleting a whole tenant (undecided) | [`../spec/08-open-questions.md`](../spec/08-open-questions.md) "Deleting a whole tenant" |
 | References and "whether they block a deletion" | [`../spec/03-data-model/09-references-conflict-sync.md`](../spec/03-data-model/09-references-conflict-sync.md) "References: strong and weak" |
 | Content blocks, keeping no values computed from content | [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md) "Integrity and provenance" |
