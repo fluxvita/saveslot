@@ -49,7 +49,10 @@ const T = 120_000;
 const CELL = "main";
 const SESSION_ENDS = "2099-01-01T00:00:00.000Z";
 /** The newer process's step from format `from`: it only adds a table, which the older one never reads. */
-const step = (from: number) => ({ from, sql: "CREATE TABLE two_processes_added (x int);" });
+const step = (from: number) => ({
+  from,
+  statements: ["CREATE TABLE two_processes_added (x int)"],
+});
 
 const cell = testCell();
 // First: its removal runs after every other hook of the file. Made only when the file runs: a
