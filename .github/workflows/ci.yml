@@ -255,6 +255,9 @@ jobs:
   # fixed; the cluster is made with the encoding and the locale the backend gives each tenant's
   # database (§8). Nothing but this job can reach it, so it asks for no password.
   #
+  # The previous release is installed from the registry, pinned by version, for the test of it and
+  # this build on one control database and one cell; required here, as the server is.
+  #
   # The runner image ships PostgreSQL 16's client; `format-sample-server.test.ts` runs `pg_dump`
   # against the 18 server, which refuses a server newer than itself, so the 18 client is installed
   # from apt.postgresql.org (key pinned by SHA-256).
@@ -278,6 +281,12 @@ jobs:
           --health-retries 20
     env:
       SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
+      # The release before this line's, for packages/daemon/src/previous-release.test.ts. That
+      # test checks a stop-all upgrade from 0.3 (a control format change both ways, and the two
+      # event shapes 0.4.0 adds): raising this version means rewriting the test for the upgrade
+      # kind of the next minor (02-architecture §8), not only changing the number.
+      SAVESLOT_TEST_PREVIOUS_VERSION: 0.3.0
+      SAVESLOT_TEST_PREVIOUS_REQUIRED: "1"
       PGDG_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -315,6 +324,13 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The previous release as published, outside the repository: its own lockfile-free install,
+      # no install scripts run.
+      - name: previous release
+        run: |
+          npm install --prefix "$RUNNER_TEMP/previous" --no-save --no-audit --no-fund --ignore-scripts \
+            "@fluxvita/saveslot@${SAVESLOT_TEST_PREVIOUS_VERSION}"
+          echo "SAVESLOT_TEST_PREVIOUS=$RUNNER_TEMP/previous" >> "$GITHUB_ENV"
       - run: pnpm test:postgres
 
   # connector-core's tests on PostgreSQL, on a pull request that changes the package (or what its

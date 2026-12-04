@@ -49,6 +49,11 @@ export const TESTED = [
   // `saveslot server start`: the process, and the contract tests over it.
   "packages/daemon/src/run-server.test.ts",
   "packages/daemon/src/server-contract.test.ts",
+  // Two processes of one build on one tenant, the newer upgrading its storage format, over HTTP.
+  "packages/daemon/src/tenant-format-two-processes.test.ts",
+  // The previous release and this build on one control database and one cell (the previous
+  // release installed where SAVESLOT_TEST_PREVIOUS says; skipped without it, but in CI).
+  "packages/daemon/src/previous-release.test.ts",
   // The storage format's samples of the server mode: pg_dump scripts, restored and read.
   "packages/daemon/src/format-sample-server.test.ts",
   // `saveslot server restore`: the restore flow on a server tenant, from the service and the command.

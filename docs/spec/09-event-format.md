@@ -523,6 +523,8 @@ Both writings have the same block shape and the same `apply`, and both are `v` =
 
 Narrowing a range does not reach back: a request whose range was fixed at authentication and is being processed finishes with the old range (contract section 12), so after this event the log may still hold events in which this connection wrote into a slot that has just been taken out. `apply` and `verify` do not check `actor` against the range: the range check at write time is done in the service layer and in the operations, and is not an invariant of the log.
 
+This type exists from 0.4.0 on. 0.3.x does not know it and, under §1.6, stops at this event reporting an invalid event (`unknown event type`), an import `import_rejected` (`unrecognized`), not an unknown version: §1.6 takes only a higher `v` of a known type as written by a newer version.
+
 #### `principal.revoked`
 
 | path | kind | content |
@@ -626,7 +628,7 @@ Two `v`s (§1.6): an event that uses either of the following is at `v` = 2; one 
 - `description` at the top level of `compiled` (the slot's description, §7);
 - a slot-level `change_description` in `changes` (adding, changing or removing the slot's description).
 
-So both `compiler` values can occur in a `v` = 2 event: removing the slot's description gives a slot-level `change_description` while the definition has no `description`, and `compiler` is still 1. A kernel that knows only `v` = 1 stops when it reads this event at `v` = 2, and does not skip it (§1.6): a log in which a slot's description was written cannot be opened by an older version that does not know it. An older kernel without the last distinction of §1.6 (0.3.x) reports an invalid event on it (`header.v: unknown format version`), and the `import_rejected` of an import is not `newer_version` either: here it means a newer version is needed, not that the log is damaged. `apply` handles both `v`s the same way: the slot's description is only read, takes no part in any judgement and no part in the computation of a replay.
+So both `compiler` values can occur in a `v` = 2 event: removing the slot's description gives a slot-level `change_description` while the definition has no `description`, and `compiler` is still 1. A kernel that knows only `v` = 1 stops when it reads this event at `v` = 2, and does not skip it (§1.6): an older version that does not know it cannot replay, import or restore a log in which a slot's description was written. 0.3.x already has the last distinction of §1.6 and reports an unknown version on it (`unknown_version`), an import `newer_version`. An earlier kernel without that distinction (0.2.x and before) reports an invalid event on it (`header.v: unknown format version`), and the `import_rejected` of an import is not `newer_version` either: here it means a newer version is needed, not that the log is damaged. `apply` handles both `v`s the same way: the slot's description is only read, takes no part in any judgement and no part in the computation of a replay.
 
 `changes` is an array. The keys of each item are the same, one by one, as those of the contract's `SchemaChange` ([`04-contract-types.md`](04-contract-types.md) 5.3), with one difference: tables and fields in `target` are written by ID, not by name (a name is text written by the user and does not go into a metadata block).
 
