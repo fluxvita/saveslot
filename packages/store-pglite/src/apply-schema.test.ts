@@ -215,6 +215,8 @@ describe("creating a slot: its tables from its compiled definition", () => {
           current_sv: 1,
           policy_seq: op + 3,
           policy_version: 1,
+          // Not frozen by a whole slot's deletion.
+          frozen_by: null,
         },
       ]);
       expect(await rows(store, "SELECT * FROM schema_versions")).toEqual([
