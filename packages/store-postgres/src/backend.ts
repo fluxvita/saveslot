@@ -39,6 +39,7 @@ import {
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
+  type PurgeHolder,
   type PurgeOutcome,
   PurgePermissionError,
   type QueryResult,
@@ -738,20 +739,41 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
 const HORIZON_SOURCES = [
   {
     view: "pg_stat_activity",
-    sql: `SELECT count(*)::int AS n FROM pg_stat_activity,
+    sql: `SELECT 'session' AS kind, datname AS database, pid, NULL AS name, ${utc("xact_start")} AS since
+      FROM pg_stat_activity,
         LATERAL (VALUES (backend_xid, true), (backend_xmin, coalesce(datname, current_database()) = current_database())) h(x, here)
-      WHERE pid <> pg_backend_pid() AND here AND x IS NOT NULL AND age(x) > age($1::xid)`,
+      WHERE pid <> pg_backend_pid() AND here AND x IS NOT NULL AND age(x) > age($1::xid)
+      GROUP BY pid, datname, xact_start ORDER BY max(age(x)) DESC LIMIT 10`,
   },
   {
     view: "pg_prepared_xacts",
-    sql: `SELECT count(*)::int AS n FROM pg_prepared_xacts WHERE age(transaction) > age($1::xid)`,
+    sql: `SELECT 'prepared' AS kind, database, NULL::int AS pid, gid AS name, ${utc("prepared")} AS since
+      FROM pg_prepared_xacts WHERE age(transaction) > age($1::xid)
+      ORDER BY age(transaction) DESC LIMIT 10`,
   },
   {
     view: "pg_replication_slots",
-    sql: `SELECT count(*)::int AS n FROM pg_replication_slots, LATERAL (VALUES (xmin), (catalog_xmin)) h(x)
-      WHERE x IS NOT NULL AND age(x) > age($1::xid)`,
+    sql: `SELECT 'slot' AS kind, database, active_pid AS pid, slot_name::text AS name, NULL AS since
+      FROM pg_replication_slots, LATERAL (VALUES (xmin), (catalog_xmin)) h(x)
+      WHERE x IS NOT NULL AND age(x) > age($1::xid)
+      GROUP BY slot_name, database, active_pid ORDER BY max(age(x)) DESC LIMIT 10`,
   },
 ] as const;
+/** A timestamp column as ISO 8601 in UTC, whatever the session's time zone; NULL stays NULL. */
+function utc(column: string): string {
+  return `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
+/** A row of `HORIZON_SOURCES` as the port's `PurgeHolder`, the columns the server left NULL left out. */
+function holderOf(row: Record<string, unknown>): PurgeHolder {
+  const { kind, database, pid, name, since } = row;
+  return {
+    kind: kind as PurgeHolder["kind"],
+    ...(typeof database === "string" ? { database } : {}),
+    ...(typeof pid === "number" ? { pid } : {}),
+    ...(typeof name === "string" ? { name } : {}),
+    ...(typeof since === "string" ? { since } : {}),
+  };
+}
 /** The next transaction ID not yet given: every transaction committed before has a smaller one. */
 const REFERENCE_XID_SQL = "SELECT xid(pg_snapshot_xmax(pg_current_snapshot()))::text AS x";
 /** How long the residue clean-up waits for those snapshots, and how often it looks. */
@@ -910,7 +932,8 @@ export class PostgresTenantStore implements TenantStore {
 
   /**
    * Waits, at most `#purgeSnapshotWaitMs`, until nothing older than a reference taken now can still
-   * see rows (`HORIZON_SOURCES`): undefined then. Ran out: `snapshot_timeout`. A source that cannot
+   * see rows (`HORIZON_SOURCES`): undefined then. Ran out: `snapshot_timeout`, with those still
+   * holding it, for the operator to find (the last look's, each view's oldest first). A source that cannot
    * be read: `horizon_unreadable`, with the view and its SQLSTATE; a connection gone throws.
    */
   async #waitHorizon(step: string): Promise<PurgeOutcome | undefined> {
@@ -918,11 +941,11 @@ export class PostgresTenantStore implements TenantStore {
     if (typeof ref !== "string") throw new Error("the server gave no reference transaction ID");
     const until = performance.now() + this.#purgeSnapshotWaitMs;
     for (;;) {
-      let older = 0;
+      const holders: PurgeHolder[] = [];
       for (const { view, sql } of HORIZON_SOURCES) {
         try {
           const r = await this.#purgeStep(step, sql, [ref]);
-          older += Number(r.result.rows[0]?.["n"] ?? 0);
+          for (const row of r.result.rows) holders.push(holderOf(row));
         } catch (e) {
           // Refused (no privilege on the view, the view revoked or gone): not a connection gone,
           // which throws as any step's does.
@@ -941,8 +964,8 @@ export class PostgresTenantStore implements TenantStore {
           throw e;
         }
       }
-      if (older === 0) return undefined;
-      if (performance.now() >= until) return { ok: false, why: "snapshot_timeout" };
+      if (holders.length === 0) return undefined;
+      if (performance.now() >= until) return { ok: false, why: "snapshot_timeout", holders };
       await new Promise((f) => setTimeout(f, SNAPSHOT_POLL_MS));
     }
   }

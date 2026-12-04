@@ -50,6 +50,21 @@ export interface SnapshotRef {
   readonly id: string;
 }
 
+/**
+ * What held a wait of the residue clean-up (PostgreSQL), as the server shows it, for the operator to
+ * find: a session or a process (`pid`), a prepared transaction (`name` its GID), a replication slot
+ * (`name` its name, `pid` the process using it, if any). `database` absent: of no database.
+ * `since` (ISO 8601, UTC): when its transaction began, or it was prepared, where the role may read
+ * it.
+ */
+export interface PurgeHolder {
+  readonly kind: "session" | "prepared" | "slot";
+  readonly database?: string;
+  readonly pid?: number;
+  readonly name?: string;
+  readonly since?: string;
+}
+
 /** What an in-place residue clean-up came to (`TenantStore.purgeResidue`). */
 export type PurgeOutcome =
   | { readonly ok: true }
@@ -57,9 +72,12 @@ export type PurgeOutcome =
       readonly ok: false;
       /**
        * Something that could still see the deleted rows held on through a wait (PostgreSQL): a
-       * session's snapshot or transaction, a prepared transaction, a replication slot.
+       * session's snapshot or transaction, a prepared transaction, a replication slot, of this
+       * database or of another. `holders`: those still holding it when the wait ran out, the
+       * oldest first, at most ten of each kind.
        */
       readonly why: "snapshot_timeout";
+      readonly holders: readonly PurgeHolder[];
     }
   | {
       readonly ok: false;
