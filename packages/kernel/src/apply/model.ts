@@ -38,13 +38,27 @@ export type ApplyErrorReason =
   /** The event does not fit the state: an unknown principal, a principal registered twice. */
   | "inconsistent";
 
+/**
+ * The switch's event and operation number while it is not appended yet: an online build converts
+ * the rows before the switch (decision record `rebuild-a-table-online-in-batches.md` §5), writing
+ * this in their place (a constant's source, `src_event`; the cells it opens and closes,
+ * `rec_from` and `rec_to`), and the switch rewrites it to its own (`takeOverRebuilt` in
+ * ./apply.ts). Above any `seq` a log reaches, and exact as a JavaScript number; an error raised
+ * at it names the online build, not a sequence number.
+ */
+export const SWITCH_PLACEHOLDER = 2 ** 52;
+
 /** apply stopped. An internal error to the caller: the log is ahead of what this kernel can apply. */
 export class ApplyError extends Error {
   override readonly name = "ApplyError";
   readonly reason: ApplyErrorReason;
   readonly seq: Seq;
   constructor(reason: ApplyErrorReason, seq: Seq, message: string) {
-    super(`apply stopped at seq ${seq}: ${message}`);
+    super(
+      seq === SWITCH_PLACEHOLDER
+        ? `online build stopped: ${message}`
+        : `apply stopped at seq ${seq}: ${message}`,
+    );
     this.reason = reason;
     this.seq = seq;
   }

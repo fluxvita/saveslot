@@ -47,10 +47,9 @@ import {
   baseTableDdl,
   buildRebuiltOnline,
   eventsOf,
-  SWITCH_PLACEHOLDER,
 } from "../apply/apply.ts";
 import { tableMapOf, tightenedOf } from "../apply/convert.ts";
-import { RebuildFailed } from "../apply/model.ts";
+import { RebuildFailed, SWITCH_PLACEHOLDER } from "../apply/model.ts";
 import { tableChecksum } from "../apply/rebuild.ts";
 import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
