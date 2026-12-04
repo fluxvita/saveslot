@@ -43,7 +43,7 @@ This document writes out the complete design. Parameters, values and operations 
 | Hints | `job_failed`; `migration_progress` |
 | Operations | `extract_claim`, `extract_submit` |
 | Errors | `lease_expired`, `referenced` |
-| Slot policy | arbitration by source level during a conflict (the first version has only `keep_current`); extra high-impact tables / fields; the switch "a kind of handling accepts confirmation only from a user session" |
+| Slot policy | arbitration by source level during a conflict (the first version has only `keep_current`); extra high-impact tables / fields; the switch restricting whole kinds by item type and decision, "a kind of handling accepts confirmation only from a user session" (`user_session_only`; the kind derived from a judgement and given only to a user session is governed by `undo_revoke_others`, see contract §6) |
 | Profile | In the first version the table profile of `catalog` has only the row count, the valid-time range and the size hint `scale` (the `profile` at the `table` level); there is no "time of the most recent write". A field's value examples (`examples`, the latest K distinct values) and `described_by` are not provided in the first version |
 
 **Not provided in 0.2.0 yet (part of the first version)**: 0.2.0 is the current version released publicly and provides only a part of the first version ([`07-scope-v1.md`](07-scope-v1.md) section 7). The items below are within the design scope of the first version and are written out in this document as they are; calling them in 0.2.0 reports `not_in_this_version`. This is separate from the table above: the table above lists what the first version does not do, and the table below lists what the first version does and 0.2.0 does not provide yet.
@@ -915,6 +915,11 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   /** Writes whose conflict will disappear because of the deletion but which are still high-impact: they turn into awaiting confirmation and do not take effect directly. */
   now_awaiting: Array<{ seq: Seq; target: TargetRef; fields: Values; valid?: Interval; from_item: ItemId; impact: AwaitingImpact }>;
   now_awaiting_total: number;
+  /** What a connection did under undo_revoke_others = user_confirms that did not remove segments another principal wrote before and will after the deletion (contract §10 deletion_preview):
+   *  undos and revokes already in effect (seq is that write), or take_candidate, take_previous, revoke on a flagged item (seq is that resolve, with item and decision).
+   *  writers: the writers of the segments removed other than that connection, that is, the other principals the undo_revoke_others check speaks of (the writer in data-model "Undoing a write (`undo`)"); segments that connection wrote itself are not counted. They take effect as recorded; listed only so that the side confirming the deletion sees them first; computed, not in the deletion event. Not given when there are none; at most 50, with the total. */
+  now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
+  now_removes_others_total?: number;
   /** Items that will be superseded because of the deletion. */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
@@ -1045,7 +1050,9 @@ interface ItemBase {
   /** The target is affected by a deletion that is still waiting to be executed (items other than deletion and schema_change): decisions is empty then, and any way of handling it reports
    *  invalid_argument (pending_deletion_target). deletions is ordered by operation number; expires_at is the latest expiry time among them. */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
-  /** Ways of handling that require a user session (when the slot policy specifies it). @later */
+  /** Decisions accepted only from a user session: derived from the judgement when the slot policy undo_revoke_others is user_confirms (contract §6), not recorded on their own.
+   *  confirm of awaiting_confirmation; take_candidate and take_previous of conflict; revoke of flagged. reject, keep_effective and keep are never here.
+   *  Listed by the state when viewed and the current policy, for reference only: the judgement can change between viewing and resolve, and the judgement at resolve is what counts. It does not change with the viewer: take_candidate, take_previous and revoke are listed only when no connection instance can do them (contract §6). The decisions a connection sees do not list them, nor decisions only another connection instance can do. Not given when there are none. */
   user_session_only?: Decision[];
   resolution?: ItemResolution;                                        // status: resolved
   superseded?: { reason: SupersededReason; by?: Seq; at: Instant };   // status: superseded
@@ -1066,6 +1073,7 @@ type ItemReason =
   | "referenced_row"                // awaiting_confirmation: revokes a row that is still referenced
   | "undo_includes_later"           // awaiting_confirmation: the undo reverts later writes together with it
   | "undo_hides_later"              // awaiting_confirmation: the revoke that the undo writes back would hide later writes (when this and the previous one both hold, the previous one is recorded)
+  | "other_writer"                  // awaiting_confirmation: the slot policy undo_revoke_others is user_confirms, and a connection's undo or revoke would remove values another principal wrote that are still in effect; recorded instead of any other cause that also holds
   | "conflict_cleared_by_deletion"  // awaiting_confirmation: the deletion makes the conflict disappear, and the write is still high-impact
   | "policy_high_impact"            // awaiting_confirmation: tables / fields named by the slot policy @later
   | "duplicate_keys"                // flagged
@@ -1098,8 +1106,9 @@ type Decision =
 interface AwaitingDetail extends ItemBase {
   type: "awaiting_confirmation";
   target: ItemTarget;
-  /** The proposed content, one of three: set is field values; set: null is a revoke; when the proposal is a revert, set is not given and revert is given (cause undo_includes_later).
-   *  What a revert will write back is not listed here: the writes that will be reverted are in impact.reverted, and the values gone back to are in the receipt after execution. */
+  /** The proposed content, one of three: set is field values; set: null is a revoke; when the proposal is a revert, set is not given and revert is given (cause undo_includes_later, undo_hides_later or other_writer).
+   *  What a revert will write back is not listed here: the writes that will be reverted are in impact.reverted, and the values gone back to are in the receipt after execution.
+   *  actor is the proposer: under undo_revoke_others, whether confirm is only for a user session compares the writers of the segments removed with it, not with the caller confirming (contract §6). */
   proposal: { seq: Seq; actor: Actor; intent: Intent; set?: Values | null; revert?: { undo: Seq; include_later?: boolean }; valid?: Interval };
   current: { values?: Values; spans?: Span[]; partially_deleted?: true };   // this row read at the operation number of the item version, with the same range as ConflictDetail.effective; partially_deleted as on ConflictDetail.effective
   impact: AwaitingImpact;
@@ -1107,7 +1116,11 @@ interface AwaitingDetail extends ItemBase {
 
 /** What will be changed after execution. Within the range the item version is bound to. */
 interface AwaitingImpact {
-  /** valid on these two is given on state tables only: rows of event tables and timeless tables have no interval. */
+  /** valid on these two is given on state tables only: rows of event tables and timeless tables have no interval.
+   *  On an undo or revoke item whose write had undo_revoke_others = user_confirms in its policy and was proposed by a connection, whatever the cause, the segments the confirmation would remove are given:
+   *  undo of n: overwritten lists the segments of n still in effect now (when n is an undo, the entries with a value it wrote back that are still in effect); when n is a revoke, what it holds revoked now and would have a value again after the confirmation is in filled_gaps,
+   *  with revoked_by n: one per segment on state tables, one for the whole row without valid on event tables and timeless tables. Revoke: overwritten lists the segments in effect now within the revoke's range, on state tables only those within the revoked interval.
+   *  On other undo items overwritten does not list n's own segments; reverted alone lists the later writes. */
   overwritten?: Array<{ field: FieldName; valid?: Interval; value: Value; seq: Seq; actor: Actor }>;  // the segments that will be overwritten
   filled_gaps?: Array<{ valid?: Interval; revoked_by?: Seq }>;                                         // the intervals without a value that will be filled (listed here only)
   reverted?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;                        // later writes whose result as read will change after confirmation, whether or not they are in the revert record (write-and-read, "Undoing a write"); fields: the fields whose result will change, "*" is a revoke; one entry means at least part of it will change
@@ -1806,6 +1819,8 @@ interface DeleteResult extends CommonResult {
   now_effective_total: number;
   now_awaiting: Array<{ seq: Seq; target: TargetRef; item: { id: ItemId; item_ver: ItemVer }; impact: AwaitingImpact }>;
   now_awaiting_total: number;
+  now_removes_others?: DeletionPreviewResult["now_removes_others"];
+  now_removes_others_total?: number;
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];
@@ -2003,17 +2018,23 @@ interface SlotPolicy {
   /** Which schema changes take effect directly without confirmation, in the order 09 §5.4 lists them, none twice. The default policy has all eight on; a slot's policy is the full text of its current one in the log (written when the slot is created, changed by a user session with policy.set), and for a slot whose policy has no restructure_unused, this kind of change needs confirmation. */
   auto_apply: Array<"add_table" | "add_derived_table" | "add_optional_field" | "description"
                     | "rename_unused" | "loosen_constraint" | "duplicate_keys" | "restructure_unused">;
+  /** Whether a connection undoing or revoking values another principal wrote needs a user session to let it through (contract §6). Default apply: the same as without the key, anyone with the scope can confirm.
+   *  user_confirms: a connection's undo or revoke, and take_candidate, take_previous and revoke on a flagged item with the same effect, that would remove values another principal wrote and still in effect
+   *  are let through only by a user session. An ordinary update / correct changing another's value is not covered; neither is a connection's own privacy deletion (to prevent that, do not give it saveslot.delete). */
+  undo_revoke_others: "apply" | "user_confirms";
   /** Tables / fields additionally counted as high-impact. @later */
   high_impact?: Array<{ table: TableName; fields?: FieldName[] }>;
-  /** Decisions accepted only from a user session. @later */
+  /** Decisions accepted only from a user session, restricted as whole kinds by item type and decision. @later */
   user_session_only?: Array<{ type: ItemType; decision: Decision }>;
   set_by: Actor; set_at: Instant; seq: Seq;
 }
 
-/** Changes auto_apply only: the whole set after the change, not a delta (contract §17 policy.set). Another policy key reports not_in_this_version. */
+/** Changes auto_apply and undo_revoke_others (contract §17 policy.set): both keys optional, at least one given (neither reports invalid_argument (missing));
+ *  a key given is that key's whole new value, not a delta; a key not given stays as in the current policy. Another policy key reports not_in_this_version. */
 interface PolicySetParams {
   slot: SlotName;               // by name only
-  auto_apply: SlotPolicy["auto_apply"];
+  auto_apply?: SlotPolicy["auto_apply"];
+  undo_revoke_others?: SlotPolicy["undo_revoke_others"];
 }
 // Result: SlotPolicy (the current policy after the change; the current one when the set is the same)
 ```
@@ -2257,7 +2278,7 @@ The accompanying fields of each error code:
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) | `deletion?: ItemId` (the `dc_` that has already been executed) |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is earlier than a deletion confirmation or cancellation that gave its target a new `ver`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4) |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is earlier than a deletion confirmation or cancellation that gave its target a new `ver`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4); `item?: ItemId` (a deletion refused whole with `details.kind` `revoke_awaiting_now_effective`: the undecided revoke to decide first, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: only with `unsupported_format`, `newer_version` / `unrecognized` ([`04-contract.md`](04-contract.md)) |
@@ -2277,12 +2298,12 @@ Which operations return which error codes:
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |
 | `pending` | `not_found` (including `slot`), `handle_expired`, `too_large` (`result_budget`) |
 | `write` | `unknown_table`, `unknown_field`, `not_found` (including the row a premise points to), `revoked`, `derived_readonly`, `validation_failed`, `read_first`, `schema_incompatible`, `too_large` (including `premise_entries`, `premise_fan_in`) |
-| `resolve` | `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
+| `resolve` | `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `insufficient_scope` (`required_scope: "user_session"`: a decision only for a user session under the slot policy `undo_revoke_others`, contract §6), `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` |
 | `delete` | `handle_expired`, `preview_outdated` |
 | `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` or `connections.update` that does not exist: `slot`); `connections.update`: `invalid_argument` (`mutually_exclusive`, `missing`, `empty_slots`, `connection_inactive`, `duplicate_name`) |
 | `slots.remove` | `not_found` (`slot`) |
 | `policy.get` | `not_found` (`slot`) |
-| `policy.set` | `not_found` (`slot`), `invalid_argument` (`auto_apply`: an unknown or repeated category), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |
+| `policy.set` | `not_found` (`slot`), `invalid_argument` (`missing`: neither `auto_apply` nor `undo_revoke_others` given; `auto_apply`: an unknown or repeated category; `undo_revoke_others`: neither `apply` nor `user_confirms`), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |
 | `log.reconcile` | `rate_limited` (`busy`: the same tenant already has one running) |
 | `import` | `invalid_argument` (`tenant_not_empty`), `import_rejected`, `rate_limited` (`busy`: this tenant already has an import in progress), `too_large` (`import_line`) |

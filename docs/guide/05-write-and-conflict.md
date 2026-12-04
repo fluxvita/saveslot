@@ -314,7 +314,7 @@ The results of judgements such as "is it a conflict" and "is it high-impact" are
 
 So the head event of every write records two version numbers used at the time of judgement: the **rule version** (the semantics of all mechanical judgements in the kernel) and the **policy version** (the policy of this slot, chapter 3). When an old write is re-judged later, it is judged by the versions it recorded for itself. To make an old item use the new rules, an explicit "re-judge" event is needed, and its result is visible.
 
-> The first version has only one rule version; a slot policy can be changed (only which changes take effect automatically), which adds 1 to the policy version, and items already open are not judged again by the new policy. The first version does not produce re-judge events.
+> The first version has only one rule version; a slot policy can be changed (which changes take effect automatically, and whether undoing or revoking someone else's writes needs the user's own confirmation), which adds 1 to the policy version, and items already open are not judged again by the new policy; the item on undoing or revoking someone else's writes has an exception at confirmation time, see section 9. The first version does not produce re-judge events.
 
 ## 5. Evidence, and which fields it proves
 
@@ -586,6 +586,28 @@ A few rules:
 
 > The form that specifies the target version and fields explicitly (`revert: {to, fields}`) is advanced usage and is not in the first version.
 
+### Undoing or revoking someone else's writes: the user can require their own confirmation
+
+By default, an agent can undo another writer's write, and can revoke rows someone else wrote: an undo takes effect at once when nobody has changed things after that write, and a revoke waits for confirmation only while the row is still referenced. "Someone else wrote this" is not in itself a reason to wait.
+
+The user can turn on a policy for a slot so that this step asks them first:
+
+```sh
+saveslot policy set ledger --undo-revoke-others user-confirms
+```
+
+Once it is on (the policy key `undo_revoke_others` is `user_confirms`; the default is `apply`, which behaves as above), a connection's undo or revoke that would remove a value another principal wrote and that is still in effect goes to awaiting confirmation (cause `other_writer`), and **only a user session can confirm it**: in the command line, or in a client logged in as a user session. An agent that calls confirm itself is refused (`insufficient_scope`), and the item detail's `user_session_only` lists `confirm`. The four resolutions with the same effect (taking a revoke candidate, taking a modification candidate that brings a row back into existence past someone else's revoke, going back to the merge base, revoking on a flagged item) likewise accept only a user session. Anyone may reject or keep the value in effect: rejecting means not undoing, and the other's values stay. The item's impact lists the values the confirmation would remove and the principals who wrote them.
+
+There is no "confirmation required, but anyone may confirm": saveslot cannot tell whether a confirmation came from a person or from an agent, and an item anyone may confirm can be confirmed by the very agent that raised it, in its next step.
+
+What is judged is "which values in effect now would be gone after it runs, and who wrote them", not who created the row. A few points that can be surprising:
+
+- **Ordinary edits are not covered.** Changing someone else's value to another value with `update` or `correct` is still an ordinary write: it keeps its history, can be undone, and conflicts and high impact are judged as before. So an agent that first changes someone else's values to its own in one write and then revokes the row in another request is not stopped by this policy; doing both in the same request is. What it guards is the step "remove someone else's values without the user", not "someone else's values stay forever".
+- **The agent's privacy deletions are not covered either.** A connection holding the deletion permission can make someone else's values disappear by deleting the source data of their write. To guard against that, do not grant it `saveslot.delete` when authorizing it.
+- **"Someone else" is counted by principal, not by whether it is the same agent.** Re-issuing a credential, upgrading an authorization or importing gives a new principal, and the agent undoing its own earlier writes then waits for the user too; what `system` wrote counts as someone else's; once a pending write of an agent has been confirmed by the user or by another agent, the values in effect are recorded under the one who confirmed, and the agent undoing it waits for the user too. Two hosts sharing one token are one principal.
+- **Undo and revoke items already open before it is turned on are governed as well, at the time they are confirmed.** After switching back to `apply`, the ones written while it was on, and held back by it, can still be confirmed only by a user session.
+- **On the local machine, an agent that can run the command line can confirm with the user session** (chapter 11, "A boundary on the local machine"). What this policy guards against is an agent acting through MCP as a connection.
+
 ## Corresponding spec
 
 | Content | Specification |
@@ -596,6 +618,7 @@ A few rules:
 | No-op and corroboration | [`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion.md), "Provenance: value source and operation source" |
 | Conflict criteria, revoke and concurrent changes | [`../spec/03-data-model/09-references-conflict-sync.md`](../spec/03-data-model/09-references-conflict-sync.md), "Conflict handling" |
 | The target, merge base, superseding and refreshing, and the ways of resolving an item | [`../spec/03-data-model/01-objects.md`](../spec/03-data-model/01-objects.md), "Pending items: one unified object" |
+| Undoing or revoking someone else's writes needing the user's own confirmation (`undo_revoke_others`) | [`../spec/03-data-model/01-objects.md`](../spec/03-data-model/01-objects.md), "What a slot contains"; [`../spec/03-data-model/04-write-and-read.md`](../spec/03-data-model/04-write-and-read.md), "Undoing a write (`undo`)" |
 | Field types, the same-value criterion, units and precision, accepted spellings of units | [`../spec/03-data-model/10-types-and-units.md`](../spec/03-data-model/10-types-and-units.md) |
 | Parameters, receipt fields, error codes | [`../spec/04-contract.md`](../spec/04-contract.md); for types and examples see [`../spec/04-contract-types.md`](../spec/04-contract-types.md) |
 | The text the receipt is rendered into | [`../spec/05-surfaces.md`](../spec/05-surfaces.md), sections 4 and 6 |

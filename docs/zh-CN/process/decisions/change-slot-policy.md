@@ -7,6 +7,9 @@
 结论：
 
 1. **只改 `auto_apply`**：八个类别的任意子集，空集也可以。`effective_value_rule`、`rank`、`high_impact`、`user_session_only` 这次都不能改。
+
+   > 此后 `policy.set` 扩为两个键：另加 `undo_revoke_others`（`apply` / `user_confirms`），两个键都可选、至少给一个，见 [`undo-of-another-writer-by-policy.md`](undo-of-another-writer-by-policy.md) 第 5 条。下文保留原文，作为当时的记录。
+
 2. **不追溯**：已经开着的 `schema_change` 事项照旧待确认，记下的策略版本不变；改策略不取代、不自动确认任何草稿，也不撤回已经生效的改动。只有改完之后提交的草稿按新策略判。
 3. **只有用户会话能调用**：与其他管理类操作相同，连接实例调用报 `insufficient_scope`（`user_session`）。
 4. **HTTP** `PUT /v1/slots/{slot}/policy`；**CLI** `saveslot policy set <slot> --allow … --deny …`，先显示改前改后再确认；**MCP** 不提供修改，Agent 从草稿回执里每一项的 `auto` 看出哪些改动当场生效。
@@ -36,6 +39,8 @@
 
 - **待确认的 `schema_change` 事项**照旧待确认：它是按提交时的策略判的，`item.created` 记着那时的 `policy_version`。改策略不取代它、不替它确认。新策略下它本可以自动生效的，有两条路：用户（或有权确认的调用方）直接确认它，或者重新提交同一份草稿取代它（新草稿按新策略判，当场生效）。
 - **反方向**：收窄策略不撤回已经生效的改动，也不让已经开着的事项多出什么要求。
+
+  > 此后有一处例外：打开 `undo_revoke_others`（`user_confirms`）之后，确认打开之前就开着的撤回、撤销事项，以及对冲突、已标记事项的四种处理，按确认、处理时的策略判，会去掉别的主体的值的只接受用户会话。见 [`undo-of-another-writer-by-policy.md`](undo-of-another-writer-by-policy.md) 第 2.3 条。
 - **为什么不重判**：让旧事项改用新策略是 09 §10 的另一项后续，即"重判"（新事件类型 `judge.rejudged`，列出被重判的写入与事项、新的两个版本号）。改策略时顺手自动确认旧草稿，等于在没有人看过的情况下执行一份等确认的草稿，而这份草稿提交时的意图可能早就过时了；重新提交只要一次调用。
 - **其他事项**（冲突、待确认的写入、标记）不受影响：它们的判定不读 `auto_apply`，而生效值规则这次不能改。
 - **迁移进行中**：可以改。迁移的草稿已经确认，改策略不影响它。
