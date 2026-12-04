@@ -336,6 +336,22 @@ export class PgliteBackend implements StorageBackend {
           ms: Math.round(performance.now() - begun),
         });
         if (analyzed !== undefined) reportAnalyzed(this.#onEvent, "upgrade", analyzed);
+        // Opened again: PGlite's single connection is the store's, so whatever a step left on it (a
+        // setting, a session's lock, a temporary table, a cursor kept open) would stay; shut down
+        // and opened anew, the store is opened as any store of this format is, its session
+        // settings applied and checked as usual.
+        await worker.call({ kind: "close" });
+        await worker.terminate();
+        worker = new WorkerClient();
+        r = await worker.call<OpenResult>({ kind: "open", params: openParams });
+        writeOwner(dir, { token, startedAt, epoch: r.epoch });
+        if (r.upgrade !== undefined || r.formatVersion !== formatVersion) {
+          // Not possible under the lock held throughout.
+          throw new PgliteStoreError(
+            "upgrade_failed",
+            `the storage is of format ${r.formatVersion} when opened again after its upgrade to ${formatVersion}`,
+          );
+        }
       }
       return new PgliteTenantStore({
         dir,

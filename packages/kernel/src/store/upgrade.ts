@@ -63,6 +63,8 @@ export function sqlStep(s: SqlUpgradeStep): UpgradeStep {
  */
 export class UpgradeStepError extends Error {
   override readonly name = "UpgradeStepError";
+  /** Its own kind, not a SQLSTATE: a backend reports none for it. */
+  readonly code = "upgrade_step";
 }
 
 /**
@@ -75,17 +77,18 @@ export const OLDEST_UPGRADABLE_FORMAT = 5;
 export const UPGRADE_STEPS: readonly UpgradeStep[] = [];
 
 /**
- * The words a statement begins with, upper-cased: whitespace, `--` comments and block comments
- * (nested, as PostgreSQL reads them) before them skipped. Only the start of the one statement a
- * call carries is read: the database refuses a second statement after it.
+ * The words a statement begins with, upper-cased: whitespace, `;` (the grammar drops an empty
+ * statement, so `;COMMIT` is a COMMIT), `--` comments (ended by a carriage return or a line feed,
+ * as PostgreSQL's scanner ends them) and block comments (nested, as it reads them) before them
+ * skipped. Only the start of the one statement a call carries is read: the database refuses a
+ * second statement after it.
  */
 function leadingWords(sql: string, n: number): string[] {
   let i = 0;
   for (;;) {
-    while (i < sql.length && /\s/.test(sql[i] as string)) i++;
+    while (i < sql.length && /[\s;]/.test(sql[i] as string)) i++;
     if (sql.startsWith("--", i)) {
-      const end = sql.indexOf("\n", i);
-      i = end === -1 ? sql.length : end + 1;
+      while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i++;
     } else if (sql.startsWith("/*", i)) {
       let depth = 0;
       while (i < sql.length) {
@@ -108,13 +111,16 @@ function leadingWords(sql: string, n: number): string[] {
 }
 
 /**
- * Why a step's statement is refused before it is sent, or undefined: it controls the transaction
- * (it would end it, or leave part of the step committed when the rest fails), or it changes the
- * session (what it sets would last past the step, after the session settings were checked at
- * open). `SET LOCAL` and `SET CONSTRAINTS` last only for the transaction and are let through.
+ * Why a step's statement is refused before it is sent, or undefined. Refused: one whose first word
+ * cannot be read (nothing is let through on a start this check does not understand); one that
+ * controls the transaction (it would end it, or leave part of the step committed when the rest
+ * fails); one of the statements that change the session. `SET LOCAL` and `SET CONSTRAINTS` last
+ * only for the transaction and are let through. (What else a step leaves on its connection does
+ * not reach the opened store: after an upgrade, both backends open the store again.)
  */
 export function refusedStatement(sql: string): string | undefined {
   const [a = "", b = ""] = leadingWords(sql, 2);
+  if (a === "") return "its first word cannot be read";
   if (
     [
       "BEGIN",
@@ -137,17 +143,25 @@ export function refusedStatement(sql: string): string | undefined {
   return undefined;
 }
 
-/** The transaction a statement ran in: its ID once it has one, and when it began. */
+/** The transaction a statement ran in: its ID, and when it began. */
 interface Identity {
   readonly xid: string | null;
   readonly began: string;
 }
 
-const IDENTITY =
+/**
+ * At the step's start, its transaction is given an ID (`pg_current_xact_id`); after each statement
+ * the ID it has, if any, is read. A statement that ended the transaction leaves another one, with
+ * no ID or another: told apart whatever the clock (PGlite's counts milliseconds, and a
+ * transaction begun within the same millisecond has the same start time). The start time is read
+ * as well, a second way.
+ */
+const STARTED = "SELECT pg_current_xact_id()::text AS xid, transaction_timestamp()::text AS began";
+const NOW =
   "SELECT pg_current_xact_id_if_assigned()::text AS xid, transaction_timestamp()::text AS began";
 
-async function identity(tx: UpgradeTx): Promise<Identity> {
-  const r = await tx.query<{ xid: string | null; began: string }>(IDENTITY);
+async function identity(tx: UpgradeTx, sql: string): Promise<Identity> {
+  const r = await tx.query<{ xid: string | null; began: string }>(sql);
   const row = r.rows[0];
   if (row === undefined) throw new Error("no row from the transaction's identity");
   return { xid: row.xid, began: row.began };
@@ -156,21 +170,19 @@ async function identity(tx: UpgradeTx): Promise<Identity> {
 /**
  * `tx` for the step from `from`: each statement refused before it is sent when `refusedStatement`
  * says so, and after it is sent, the transaction checked to be still the one the step began in
- * (began at the same moment; its ID, once given, the same). A statement that ended it anyway is
+ * (the same ID, given at the start; the same start time). A statement that ended it anyway is
  * caught there and the step fails; what it committed stays, which is why the check before it runs.
  */
 export function guardedTx(tx: UpgradeTx, from: number, start: Identity): UpgradeTx {
-  let xid = start.xid;
   return {
     query: async (sql, params) => {
       const why = refusedStatement(sql);
       if (why !== undefined)
         throw new UpgradeStepError(`the step from format ${from} sent a refused statement: ${why}`);
       const r = await tx.query(sql, params);
-      const now = await identity(tx);
-      if (now.began !== start.began || (xid !== null && now.xid !== xid))
+      const now = await identity(tx, NOW);
+      if (now.xid !== start.xid || now.began !== start.began)
         throw new UpgradeStepError(`the step from format ${from} left its transaction`);
-      xid = now.xid;
       return r as never;
     },
   };
@@ -204,6 +216,6 @@ export async function runUpgradeStep(
   tx: UpgradeTx,
   ctx: UpgradeContext,
 ): Promise<void> {
-  const start = await identity(tx);
+  const start = await identity(tx, STARTED);
   await step.run(guardedTx(tx, step.from, start), ctx);
 }

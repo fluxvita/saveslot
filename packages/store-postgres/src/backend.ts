@@ -326,6 +326,11 @@ export class PostgresBackend implements StorageBackend {
           to: formatVersion,
           ms: Math.round(performance.now() - begun),
         });
+        // Opened again on a new connection: whatever a step left on this one (a setting, a
+        // session's lock, a temporary table, a cursor kept open) goes with it, and the store is
+        // opened as any store of this format is, its session settings checked as usual.
+        await conn.end();
+        return this.open(tenant, opts);
       }
       return new PostgresTenantStore({
         conn,

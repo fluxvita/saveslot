@@ -17,20 +17,31 @@ import {
 } from "./upgrade.ts";
 
 /**
- * A transaction that records the statements it is given and answers the identity query; `end`
- * makes the statement that matches it end the transaction (the next identity is another one).
+ * A transaction that records the statements it is given and answers the identity queries as
+ * PostgreSQL does: the first gives the transaction an ID. A statement matching `end` ends it: the
+ * next transaction has no ID, and begins later unless `sameClock` (PGlite's clock counts
+ * milliseconds: one begun within the same millisecond has the same start time).
  */
-function recording(end?: RegExp): { tx: UpgradeTx; seen: string[] } {
+function recording(end?: RegExp, sameClock = false): { tx: UpgradeTx; seen: string[] } {
   const seen: string[] = [];
   let began = 1;
+  let xid: string | null = null;
+  let next = 100;
   return {
     seen,
     tx: {
       query: async (sql: string, _params?: readonly SqlValue[]) => {
+        if (sql.startsWith("SELECT pg_current_xact_id()")) {
+          xid ??= String(next++);
+          return { rows: [{ xid, began: String(began) }] as never[] };
+        }
         if (sql.startsWith("SELECT pg_current_xact_id_if_assigned()"))
-          return { rows: [{ xid: null, began: String(began) }] as never[] };
+          return { rows: [{ xid, began: String(began) }] as never[] };
         seen.push(sql);
-        if (end?.test(sql)) began++;
+        if (end?.test(sql)) {
+          xid = null;
+          if (!sameClock) began++;
+        }
         return { rows: [] };
       },
     },
@@ -112,6 +123,14 @@ describe("what a step may not send", () => {
       "DISCARD ALL",
       "/* a /* nested */ comment */ COMMIT",
       "-- a comment\n  COMMIT",
+      "-- a comment\rCOMMIT",
+      ";COMMIT",
+      " ; COMMIT AND CHAIN",
+      ";PREPARE TRANSACTION 'x'",
+      ";;\n;END",
+      "(SELECT 1)",
+      "",
+      "   ",
     ]) {
       expect(refusedStatement(sql), sql).toBeDefined();
       const r = recording();
@@ -155,6 +174,18 @@ describe("what a step may not send", () => {
     expect(failed).toBeInstanceOf(UpgradeStepError);
     expect(String(failed)).toContain("the step from format 6 left its transaction");
     expect(r.seen).toEqual(["CREATE TABLE a (x int)", "CALL committing()"]);
+  });
+
+  it("a transaction ended within the same millisecond is told by its ID", async () => {
+    const r = recording(/^CALL committing/, true);
+    const step = sqlStep({
+      from: 6,
+      statements: ["SELECT 1", "CALL committing()", "CREATE TABLE b (x int)"],
+    });
+    await expect(runUpgradeStep(step, r.tx, { backend: "pglite" })).rejects.toThrow(
+      "the step from format 6 left its transaction",
+    );
+    expect(r.seen).toEqual(["SELECT 1", "CALL committing()"]);
   });
 
   it("a function step's statements are guarded too", async () => {

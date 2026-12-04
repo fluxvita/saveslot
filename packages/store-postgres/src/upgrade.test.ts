@@ -4,9 +4,17 @@
 // last statement sets the format. The kernel has no step yet (format 5 is the only one); these cases give
 // the backend a format and steps of their own (PostgresBackendOptions `formatUpgrade`).
 
-import { META_KEYS, type SqlUpgradeStep, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
+import {
+  META_KEYS,
+  runUpgradeStep,
+  type SqlUpgradeStep,
+  STORAGE_FORMAT_VERSION,
+  sqlStep,
+  type UpgradeTx,
+} from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import { PostgresBackend, type PostgresTenantStore } from "./backend.ts";
+import { Connection } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
 import { CELL, testCell, testPostgres } from "./testing/test-postgres.fixture.ts";
 
@@ -408,6 +416,70 @@ describe.skipIf(cell === undefined)("against a server", () => {
           }
         } finally {
           await second.close();
+        }
+      },
+      T,
+    );
+  });
+
+  describe("the guard against real transactions", () => {
+    it(
+      "a statement ending the step's transaction that the keyword check lets through is caught right after it, by the transaction's ID",
+      async () => {
+        const db = await made();
+        const c = await Connection.connect(pg.cell, db);
+        try {
+          for (let i = 0; i < 20; i++) {
+            await c.run("BEGIN");
+            // The transaction runs `COMMIT` where the step sent `SELECT 'slip'`.
+            const tx: UpgradeTx = {
+              query: async (sql, params) => {
+                const r = await c.run(sql === "SELECT 'slip'" ? "COMMIT" : sql, params ?? []);
+                return { rows: r.rows as never[] };
+              },
+            };
+            const step = sqlStep({
+              from: F,
+              statements: ["SELECT 1", "SELECT 'slip'", `CREATE TABLE up_ro_${i} (x int)`],
+            });
+            const failed = await runUpgradeStep(step, tx, { backend: "postgres" }).then(
+              () => undefined,
+              (e: unknown) => e,
+            );
+            await c.run("ROLLBACK").catch(() => {});
+            expect(String(failed), String(i)).toContain("left its transaction");
+          }
+        } finally {
+          await c.end();
+        }
+        expect(await tablesIn(db)).toEqual([]);
+      },
+      T,
+    );
+
+    it(
+      "what a step leaves on its connection (a setting, a session's lock) does not reach the store opened after the upgrade",
+      async () => {
+        const db = await made();
+        const s = await backend([], F + 1, [
+          step(
+            F,
+            "SELECT set_config('statement_timeout', '4321', false)",
+            "SELECT pg_advisory_lock(4242)",
+          ),
+        ]).open(pg.ref(db), {});
+        try {
+          const r = await s.read((tx) =>
+            tx.query<{ v: string; locks: string }>(
+              `SELECT current_setting('statement_timeout') AS v,
+                 (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4242)::text AS locks`,
+            ),
+          );
+          expect(r.rows[0]?.v).not.toBe("4321ms");
+          expect(r.rows[0]?.locks).toBe("0");
+          expect(await formatIn(db)).toBe(F + 1);
+        } finally {
+          await s.close();
         }
       },
       T,

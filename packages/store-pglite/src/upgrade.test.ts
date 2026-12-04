@@ -7,7 +7,15 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { META_KEYS, type SqlUpgradeStep, STORAGE_FORMAT_VERSION } from "@fluxvita/saveslot-kernel";
+import { PGlite } from "@electric-sql/pglite";
+import {
+  META_KEYS,
+  runUpgradeStep,
+  type SqlUpgradeStep,
+  STORAGE_FORMAT_VERSION,
+  sqlStep,
+  type UpgradeTx,
+} from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore, StoreEvent, UpgradeAhead } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
@@ -433,6 +441,71 @@ describe("what is refused: before any upgrade, or in a step", () => {
       expect(await codeOf(backend([], F + 1, [step(F - 1), step(F)]).open(ref(dir)))).toBe(
         "format_too_old",
       );
+    },
+    T,
+  );
+});
+
+describe("the guard against real transactions", () => {
+  it(
+    "a statement ending the step's transaction behind the guard's back is caught after it, every time, by the transaction's ID",
+    async () => {
+      // PGlite's clock counts milliseconds: a transaction begun within the same millisecond has
+      // the same start time, so the start time alone would let most of these through.
+      const pg = new PGlite();
+      try {
+        for (let i = 0; i < 100; i++) {
+          let failed: unknown;
+          try {
+            await pg.transaction(async (raw) => {
+              // A statement the keyword check lets through that ends the transaction anyway:
+              // the transaction runs `COMMIT` where the step sent `SELECT 'slip'`.
+              const tx: UpgradeTx = {
+                query: async (sql, params) =>
+                  (await raw.query(
+                    sql === "SELECT 'slip'" ? "COMMIT" : sql,
+                    params === undefined ? [] : [...params],
+                  )) as never,
+              };
+              const step = sqlStep({
+                from: 5,
+                statements: ["SELECT 1", "SELECT 'slip'", `CREATE TABLE up_ro_${i} (x int)`],
+              });
+              failed = await runUpgradeStep(step, tx, { backend: "pglite" }).then(
+                () => undefined,
+                (e: unknown) => e,
+              );
+            });
+          } catch {
+            // The transaction was ended under the wrapper: its own end may complain.
+          }
+          expect(String(failed), String(i)).toContain("left its transaction");
+          const t = await pg.query("SELECT to_regclass($1) AS t", [`up_ro_${i}`]);
+          expect((t.rows[0] as { t: unknown }).t, String(i)).toBeNull();
+        }
+      } finally {
+        await pg.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "what a step sets for the session does not reach the store opened after the upgrade",
+    async () => {
+      const dir = await made();
+      const s = await backend([], F + 1, [
+        step(F, "SELECT set_config('statement_timeout', '4321', false)"),
+      ]).open(ref(dir));
+      try {
+        const r = await s.read((tx) =>
+          tx.query<{ v: string }>("SELECT current_setting('statement_timeout') AS v"),
+        );
+        expect(r.rows[0]?.v).not.toBe("4321ms");
+        expect(await formatOf(s)).toBe(F + 1);
+      } finally {
+        await s.close();
+      }
     },
     T,
   );
