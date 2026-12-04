@@ -158,6 +158,8 @@ export interface DerivedWritten {
  * - the `key` holding it: "在分组因删除而变空、并且它自己的读集里有贡献被删除时列入" — the 03-deletion
  *   row's "持有它的那一次的来源被删除、且分组因删除变空时清除"; the contribution deleted "可以是这次
  *   删除的，也可以是更早一次未撤回的删除的" (`takenEarlier`);
+ *   judged by table and `read_pos`, not by group ("按表一级判断，可能多列"): a contribution in
+ *   another group still lists it;
  * - a dropped derived table's `key`, holding or not: "与 checksum 同时列入" (nothing registers its
  *   partitions again).
  *
