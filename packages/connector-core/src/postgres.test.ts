@@ -1,5 +1,6 @@
 // connector-core on a real PostgreSQL, where transactions run at the same time (on PGlite they
-// never do): two writes to one source account, the first slow to commit, and a sync between them.
+// never do): two writes to one source account, the first slow to commit, and a sync between them;
+// several processes migrating one empty schema at once.
 //
 // SAVESLOT_TEST_POSTGRES_URL names the server (scripts/test-postgres.ts runs this file with it);
 // the tables go in a schema of their own there, dropped at the end. Without the variable the file
@@ -170,6 +171,58 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
     });
     // The watch's write waited for the phone's to commit: one write at a time per source account.
     expect(watchDoneFirst).toBe(false);
+  });
+  it("migrates once when several processes start together on an empty schema", async () => {
+    const schema = `${SCHEMA}_m`;
+    // Four connections, each of which has looked for the schema and found it not there.
+    const own = new pg.Pool({ connectionString: url, max: 4 });
+    const clients = await Promise.all(Array.from({ length: 4 }, () => own.connect()));
+    for (const c of clients) await c.query(`drop schema if exists ${schema} cascade`);
+    for (const c of clients) c.release();
+    try {
+      const cores = Array.from({ length: 4 }, () =>
+        createConnectorCore({
+          database: pgPoolDatabase(own),
+          schema,
+          key: KEY,
+          saveslot: { baseUrl: "http://saveslot.test/" },
+        }),
+      );
+      // All four wait for the lock while the test holds it, so each waited for another's
+      // migration when it gets it.
+      const holder = await pool.connect();
+      let results: PromiseSettledResult<void>[];
+      try {
+        await holder.query("begin");
+        await holder.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          `connector-core:${schema}`,
+        ]);
+        const migrating = Promise.allSettled(cores.map((c) => c.migrate()));
+        // This lock's waiters only: another run on the server may wait for advisory locks too.
+        for (let waiting = 0, tries = 0; waiting < 4; tries++) {
+          if (tries > 500) throw new Error(`only ${waiting} of 4 migrations wait for the lock`);
+          await new Promise((r) => setTimeout(r, 20));
+          const { rows } = await pool.query<{ n: number }>(
+            `select count(*)::int as n from pg_locks
+             where locktype = 'advisory' and not granted and database = (
+               select oid from pg_database where datname = current_database())
+               and ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+            [`connector-core:${schema}`],
+          );
+          waiting = rows[0]?.n ?? 0;
+        }
+        await holder.query("commit");
+        results = await migrating;
+      } finally {
+        holder.release();
+      }
+      expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+      const { rows } = await own.query<{ version: number }>(`select version from ${schema}.meta`);
+      expect(rows).toEqual([{ version: 3 }]);
+    } finally {
+      await own.query(`drop schema if exists ${schema} cascade`);
+      await own.end();
+    }
   });
   it("pages a table's records from its primary key, whatever the database's collation", async () => {
     // The order records() asks for, by the key's bytes, must be the primary key's: no Sort, even

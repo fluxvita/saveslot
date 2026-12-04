@@ -20,7 +20,7 @@ import {
   recordContext,
   type TableDocument,
 } from "./model.ts";
-import { digest } from "./seal.ts";
+import { digest, newId } from "./seal.ts";
 
 /** Records in one write to the service. */
 const BATCH = 100;
@@ -270,6 +270,66 @@ async function sendOps(
   }
 }
 
+/** A result that says what it wrote to, rather than only its op's index. */
+function hasTarget(result: unknown): boolean {
+  return isObject(result) && isObject(result["target"]);
+}
+
+/** A result that names the row a record was written to, and its version. */
+function rowOf(result: unknown): { row: string; ver: string } | undefined {
+  if (!isObject(result) || !isObject(result["target"])) return undefined;
+  const row = result["target"]["row"];
+  const ver = result["ver"];
+  return typeof row === "string" && typeof ver === "string" ? { row, ver } : undefined;
+}
+
+/**
+ * Writes by source key the service took without naming their row: a batch sent again after its
+ * reply was lost is answered from its first receipt, which gives only `{ op_index }` for a write
+ * by key that changed nothing (04-contract-types §5.1 `unrecorded_ops`). Without its row, a
+ * record deleted at the source later could not be revoked. Those writes are sent again on their
+ * own, under a key of their own: a write that changes nothing is not deduplicated, so its receipt
+ * is a first one and names the row and its version. One still without a row is set aside, where
+ * the host sees it.
+ */
+async function askForRows(
+  sent: { taken: { key: string; result: unknown }[]; refused: Refused[] },
+  ops: readonly Record<string, unknown>[],
+  keys: readonly string[],
+  send: (ops: readonly Record<string, unknown>[]) => Promise<Record<string, unknown>>,
+): Promise<{ taken: { key: string; result: unknown }[]; refused: Refused[] }> {
+  const opOf = new Map(keys.map((k, i) => [k, ops[i] as Record<string, unknown>]));
+  const unnamed = sent.taken.filter(
+    (t) => opOf.get(t.key)?.["intent"] === "update" && !hasTarget(t.result),
+  );
+  if (unnamed.length === 0) return sent;
+  const again = await sendOps(
+    send,
+    unnamed.map((t) => opOf.get(t.key) as Record<string, unknown>),
+    unnamed.map((t) => t.key),
+  );
+  const answered = new Map(again.taken.map((t) => [t.key, t.result]));
+  const taken: { key: string; result: unknown }[] = [];
+  const refused = [...sent.refused, ...again.refused];
+  const refusedAgain = new Set(again.refused.map((r) => r.key));
+  for (const t of sent.taken) {
+    if (!unnamed.includes(t)) {
+      taken.push(t);
+      continue;
+    }
+    if (refusedAgain.has(t.key)) continue;
+    const result = answered.get(t.key);
+    if (hasTarget(result)) taken.push({ key: t.key, result });
+    else
+      refused.push({
+        key: t.key,
+        code: "no_row",
+        message: "the service took the record without naming its row",
+      });
+  }
+  return { taken, refused };
+}
+
 /** Syncs one subscription until it has caught up; returns the records it sent. */
 export async function syncSubscription(
   ctx: Context,
@@ -370,16 +430,26 @@ export async function syncSubscription(
         { sv, ops: batch },
         { "idempotency-key": `${sub.id}.${from}.${digest(canonical({ sv, ops: batch }))}` },
       );
-    const { taken, refused } =
-      ops.length > 0 ? await sendOps(send, ops, keys) : { taken: [], refused: [] };
+    const first = ops.length > 0 ? await sendOps(send, ops, keys) : { taken: [], refused: [] };
+    const { taken, refused } = await askForRows(first, ops, keys, (batch) =>
+      callService(
+        endpoint,
+        token,
+        "POST",
+        "v1/writes",
+        { sv, ops: batch },
+        // A key of its own each time: the first one's replay is what left the rows out.
+        { "idempotency-key": `${sub.id}.${from}.row.${newId("k")}` },
+      ),
+    );
     const refusedKeys = new Set(refused.map((r) => r.key));
     const now = ctx.now();
     await ctx.db.transaction(async (tx) => {
       for (const { key, result } of taken) {
-        if (!isObject(result) || !isObject(result["target"])) continue;
-        const row = result["target"]["row"];
-        const ver = result["ver"];
-        if (typeof row !== "string" || typeof ver !== "string") continue;
+        // A write by key skipped on a row the user revoked names no version: nothing to take back.
+        const named = rowOf(result);
+        if (!named) continue;
+        const { row, ver } = named;
         await tx.query(
           `insert into ${ctx.s}.row_map (subscription_id, record_key, row_id, ver) values ($1, $2, $3, $4)
            on conflict (subscription_id, record_key) do update set row_id = excluded.row_id, ver = excluded.ver`,

@@ -497,7 +497,9 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
         throw new CoreError(404, "not_found", "no such source table", { reason: "source_table" });
       const { slot, definition: table } = found;
       const after =
-        query.cursor === undefined ? undefined : readCursor(query.cursor, slot, table.name);
+        query.cursor === undefined
+          ? undefined
+          : readCursor(query.cursor, sourceAccount, slot, table.name);
       // By the key's bytes ("C"), not the database's collation: the order the cursor goes on in
       // does not change with the server, and a record changed between pages keeps its place. The
       // column is in "C" (layout version 3), so the primary key serves this order.
@@ -536,7 +538,10 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
             seq: Number(r.seq),
           };
         }),
-        next: rows.length > limit && last ? writeCursor(slot, table.name, last.record_key) : null,
+        next:
+          rows.length > limit && last
+            ? writeCursor(sourceAccount, slot, table.name, last.record_key)
+            : null,
       };
     },
 
@@ -564,6 +569,15 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           reason: "fields",
           fields: unknown,
         });
+      }
+      // Key fields only: the source key is always taken, and nothing else would be written.
+      if (req.fields.every((f) => source.external_key.includes(f))) {
+        throw new CoreError(
+          400,
+          "invalid_argument",
+          "fields must name at least one field outside the source key",
+          { reason: "fields", fields: [] },
+        );
       }
       const name = req.targetTable ?? source.name;
       await ensureTargetTable(
@@ -668,13 +682,21 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
 const DEFAULT_PAGE = 50;
 const MAX_PAGE = 200;
 
-/** A page's cursor: the table it is of and the last record key it gave, opaque to the host. */
-function writeCursor(slot: string, table: string, key: string): string {
-  return Buffer.from(JSON.stringify({ s: slot, t: table, k: key })).toString("base64url");
+/**
+ * A page's cursor: the table it is of (its source account's, by name) and the last record key it
+ * gave, opaque to the host.
+ */
+function writeCursor(sourceAccount: string, slot: string, table: string, key: string): string {
+  return Buffer.from(JSON.stringify({ a: sourceAccount, s: slot, t: table, k: key })).toString(
+    "base64url",
+  );
 }
 
-/** The last record key of the page before; refused when it is not a cursor of this table. */
-function readCursor(cursor: string, slot: string, table: string): string {
+/**
+ * The last record key of the page before; refused when it is not a cursor of this table, a table
+ * of the same name of another source account's included.
+ */
+function readCursor(cursor: string, sourceAccount: string, slot: string, table: string): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
@@ -683,6 +705,7 @@ function readCursor(cursor: string, slot: string, table: string): string {
   }
   if (
     !isObject(parsed) ||
+    parsed["a"] !== sourceAccount ||
     parsed["s"] !== slot ||
     parsed["t"] !== table ||
     typeof parsed["k"] !== "string"

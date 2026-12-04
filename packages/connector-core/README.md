@@ -86,7 +86,7 @@ setInterval(() => void core.catchUp(), 60_000);
 | `onSynced` | No | After a subscription took changes into its slot: `{ account, subscription, slot, records, skipped }` (`skipped`: records the slot refused, set aside). |
 | `onSyncError` | No | After a sync failed. It is tried again on the next change or catch-up. |
 
-`migrate()` creates the tables when they are not there and can run at every start. A database made by a newer version is refused.
+`migrate()` creates the tables when they are not there and can run at every start, also from several processes at once: they take their turn. A database made by a newer version is refused.
 
 ## Connect a connector
 
@@ -154,7 +154,7 @@ const page = await core.records(account, sources[0].id, {
 - Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), as if it were not there. A slot or table the layout does not have is `404 not_found` (`reason: source_table`); the slot and the table are found whatever their case.
 - `fields` are the values the connector wrote, opened with the host key, the source key's included.
 - Records the source deleted are included, with `deleted: true` and their source key as their only fields (their data is dropped when the source deletes them), so the page can show them as deleted.
-- Records come in the order of their source key (by its bytes). The cursor is opaque and belongs to the table it was given for; another one is `400 invalid_argument` (`reason: cursor`). Paging visits every record once, also when records change between pages: a record keeps its place, a changed one shows its new values when its page is read.
+- Records come in the order of their source key (by its bytes). The cursor is opaque and belongs to the table it was given for, of that source account; another one is `400 invalid_argument` (`reason: cursor`). Paging visits every record once, also when records change between pages: a record keeps its place, a changed one shows its new values when its page is read.
 - `limit` out of 1–200 is `400 invalid_argument` (`reason: limit`).
 - Nothing here changes a record: the records are the source's, only its connector changes them.
 
@@ -185,7 +185,7 @@ const subscription = await core.subscribe({
   sourceAccount: sources[0].id,
   sourceSlot: "health_connect",
   sourceTable: "weight",
-  fields: ["start_at", "kg"],   // the source key always comes along
+  fields: ["start_at", "kg"],   // the source key always comes along; at least one other field
   targetSlot: "fitness_log",
   targetTable: "weight",        // the source table's name when left out
   connection: { token, id },    // the service connection and its id (required): the host revokes it by that id
@@ -224,6 +224,7 @@ sequenceDiagram
 - **A record deleted at the source** revokes its row at the version the last sync wrote, never the current one. A row nobody changed is taken away; a row the user changed since is not: the revoke waits for the user, and the current value stays.
 - **A record the slot refuses** (a value outside the target field's bounds, a key the service will not give) is set aside with the service's reason, and the others go on: a write succeeds or fails as a whole, so it would otherwise hold back every later change of the table. When the service names the op, that record is left out and the rest sent again; when it does not, the batch is sent one record at a time. `subscriptions` counts them (`skipped`) and `skipped(account, id)` lists them; a record set aside is sent again when the source changes it.
 - **A sync that fails** for another reason (the service unreachable, the connection refused, the target table gone) keeps its position and records the error. It is tried again on the next change, and by `catchUp`.
+- **A write the service takes without naming its row** (a batch sent again after its reply was lost is answered from its first receipt, which names no row for a record that changed nothing) is sent again on its own, under a key of its own, to learn the row a later deletion revokes. One still without a row is set aside (`code: no_row`).
 - A batch sent again carries the same idempotency key, made from where the batch starts and the request's content, so a sync interrupted halfway never writes twice, and a batch whose content changed since (a record changed, the slot's schema moved on) goes under a new key rather than being refused as a reused one. Two processes syncing the same subscription do not undo each other: the position only moves on from where a run started.
 - **Revoking is not deleting**: a revoked row no longer shows, but its content stays in the slot's history. Do not tell people their data was deleted when a source was disconnected.
 
@@ -269,7 +270,7 @@ Gateway calls answer the service's error body, `{ "error": { "code", "message", 
 | 413 | `too_large` | More than 500 ops |
 | 501 | `not_in_this_version` | Changing a layout once made |
 
-The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's, a subscription's connection without its `id`, and a `limit` or `cursor` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
+The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's or only its source key, a subscription's connection without its `id`, and a `limit` or `cursor` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
 
 ## Security
 

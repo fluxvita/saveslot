@@ -9,10 +9,35 @@ export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 /** The layout version this build creates and reads. */
 const VERSION = 3;
 
+/** SQLSTATEs of creating what is already there: a schema, a table, an index or sequence, a type. */
+const ALREADY_THERE = new Set(["23505", "42P06", "42P07", "42710"]);
+
 /** Creates the tables when they are not there yet. */
 export async function migrate(db: CoreDatabase, schema: string): Promise<void> {
+  // Once more when another process made the tables meanwhile: see `migrateOnce`.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await migrateOnce(db, schema);
+      return;
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      if (attempt >= 3 || typeof code !== "string" || !ALREADY_THERE.has(code)) throw err;
+    }
+  }
+}
+
+async function migrateOnce(db: CoreDatabase, schema: string): Promise<void> {
   const s = schema;
   await db.transaction(async (tx) => {
+    // One migration at a time per schema: two processes starting together on an empty one would
+    // otherwise both read no version and both create the tables, and the second would fail. A
+    // process that waited here may still not see what the one before it created (an advisory lock
+    // does not make PostgreSQL read the catalog again, and a connection that looked for the schema
+    // before remembers it was not there): its `create … if not exists` then fails as a duplicate,
+    // and `migrate` runs it again in a new transaction, which sees it.
+    await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `connector-core:${s}`,
+    ]);
     await tx.query(`create schema if not exists ${s}`);
     await tx.query(`create table if not exists ${s}.meta (version integer not null)`);
     const { rows } = await tx.query<{ version: number }>(`select version from ${s}.meta`);

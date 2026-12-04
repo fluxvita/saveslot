@@ -259,6 +259,13 @@ describe("subscribing", () => {
       status: 400,
       extra: { reason: "fields", fields: [] },
     });
+    // The source key only: it is always taken, and the subscription would never write a row.
+    await expect(core.subscribe({ ...base, fields: ["record_id"] })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      extra: { reason: "fields", fields: [] },
+    });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
     expect(sent).toEqual([]);
   });
 
@@ -797,6 +804,67 @@ describe("syncs at the same time", () => {
 });
 
 describe("a batch sent again after its receipt was lost", () => {
+  it("asks again for the rows its replayed receipt does not name, so a deletion still reaches them", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    // A slot subscribed before keeps its rows: subscribed again, n1 is written unchanged.
+    const before = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    await core.unsubscribe("acc_ada", before.id);
+    await write(core, token, [nightOp("n2", { minutes: 300 })]);
+    let lose = true;
+    const keys: (string | null)[] = [];
+    const lossy = createConnectorCore({
+      database: pgliteDatabase(pg),
+      key: KEY,
+      saveslot: {
+        baseUrl: BASE,
+        fetch: async (input, init) => {
+          const response = await toService(input, init);
+          if (pathOf(input) === "/v1/writes") {
+            keys.push(new Headers(init?.headers).get("idempotency-key"));
+            if (lose) {
+              lose = false;
+              throw new Error("the answer was lost");
+            }
+          }
+          return response;
+        },
+      },
+    });
+    const connection = await issue();
+    const sub = await lossy.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["minutes"],
+      targetSlot: slot,
+      connection,
+    });
+    expect(sub.lastError).not.toBeNull();
+    // The batch again, under its key: n2 was created, n1 unchanged, so the receipt is replayed
+    // and names no row for n1; n1 alone goes once more, under a key of its own.
+    await lossy.catchUp();
+    await lossy.idle();
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    const { rows: mapped } = await pg.query<{ record_key: string }>(
+      "select record_key from connector_core.row_map where subscription_id = $1 order by record_key",
+      [sub.id],
+    );
+    expect(mapped.map((m) => m.record_key)).toEqual(['["n1"]', '["n2"]']);
+    expect((await lossy.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 0,
+      skipped: 0,
+      lastError: null,
+    });
+    await write(lossy, token, [revokeOp("n1")]);
+    await lossy.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n2: "300" });
+  });
+
   it("goes under another key once its content changed, and is not refused as a reused key", async () => {
     const { sourceAccount, token } = await source();
     const slot = await userSlot();
@@ -849,6 +917,42 @@ describe("a batch sent again after its receipt was lost", () => {
     expect((await lossy.subscriptions("acc_ada"))[0]).toMatchObject({ behind: 0, lastError: null });
     expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
     expect(await position(sub.id)).toBe(await lastSeq());
+  });
+});
+
+describe("a write the service takes without naming its row", () => {
+  it("sets the record aside when asking again names no row either, where the host sees it", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    // Every receipt gives the op's index only, as a replay does for a write by key that changed nothing.
+    const blind = createConnectorCore({
+      database: pgliteDatabase(pg),
+      key: KEY,
+      saveslot: {
+        baseUrl: BASE,
+        fetch: async (input, init) => {
+          const response = await toService(input, init);
+          if (pathOf(input) !== "/v1/writes" || !response.ok) return response;
+          const body = (await response.json()) as { ops: unknown[] };
+          return Response.json({ ...body, ops: body.ops.map((_, i) => ({ op_index: i })) });
+        },
+      },
+    });
+    const sub = await blind.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["minutes"],
+      targetSlot: slot,
+      connection: await issue(),
+    });
+    expect(sub).toMatchObject({ behind: 0, skipped: 1, lastError: null });
+    expect(await blind.skipped("acc_ada", sub.id)).toMatchObject([
+      { recordKey: '["n1"]', code: "no_row" },
+    ]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
   });
 });
 
