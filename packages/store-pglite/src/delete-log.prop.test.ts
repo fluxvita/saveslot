@@ -642,27 +642,75 @@ const revokeStarts = (store: PgliteTenantStore, op: number, entity: string): Pro
   });
 
 /**
- * The days operation `op` states itself in blocks still kept (listed by no deletion still pending):
- * the intervals of its own items (`span/…`) and, for a deletion or a cancellation, of the items it
- * restates (`restated/<k>`, other than `dropped`). An end `changes` takes from the side after the
- * operation is one of these; a day only removed content states is not. Read off the content table,
- * by the stated dates only.
+ * Whether a cell that gave the end `day` of an entry of operation `op` on `ENTITY` states that day
+ * itself in a block still kept (listed by no deletion still pending). The cells looked at are the
+ * entity's version-table cells in effect at `op` (the side after) and at `op - 1` (the side
+ * before) with an end at `day`, of the entry's field (`ids`, existence's cells with them; for `*`,
+ * every cell). Each cell's interval block is found as the version table's giver is: the latest
+ * restatement of its item (`restated/<k>` on a deletion or a cancellation, other than `dropped`)
+ * up to the cell, else the item's own `span/<target>/<k>`. A revoke cell whose block does not state
+ * the day has it from the existence it revoked: the cells in effect just before the revoke are
+ * looked at in turn. Read off the version table and the content table, by the stated dates only.
  */
-const ownDays = (store: PgliteTenantStore, op: number): Promise<Set<string>> =>
+const giverStates = (
+  store: PgliteTenantStore,
+  op: number,
+  ids: readonly string[] | "all",
+  day: string,
+): Promise<boolean> =>
   store.read(async (tx) => {
-    const r = await tx.query<{ body: string }>(
-      `SELECT v.body FROM events e JOIN content v ON v.seq = e.seq
-       WHERE e.op = $1 AND (v.path LIKE 'span/%' OR v.path LIKE 'restated/%') AND v.body IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = v.seq AND p.path = v.path)`,
-      [op],
-    );
-    const out = new Set<string>();
-    for (const x of r.rows) {
-      const b = JSON.parse(x.body) as Json;
-      if (b.status === "dropped") continue;
-      for (const d of [b.valid?.from, b.valid?.to]) if (typeof d === "string") out.add(d);
-    }
-    return out;
+    const visit = async (at: number): Promise<boolean> => {
+      const r = await tx.query<{
+        field_id: string;
+        src_event: unknown;
+        src_field: string | null;
+        src_k: number | null;
+        revoked: boolean | null;
+        rec_from: unknown;
+      }>(
+        `SELECT field_id, src_event, src_field, src_k, revoked, rec_from FROM t_t2_v1__ver
+         WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)
+           AND (valid_from::text = $3 OR valid_to::text = $3)`,
+        [ENTITY, at, day],
+      );
+      for (const c of r.rows) {
+        if (ids !== "all" && c.field_id !== "existence" && !ids.includes(c.field_id)) continue;
+        if (c.src_event === null || c.src_field === null) continue;
+        const b = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+          `SELECT g.seq, g.path, g.body FROM (
+             (SELECT rc.seq, rc.path, rc.body, 1 AS o FROM content rc JOIN events re ON re.seq = rc.seq
+              WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= $1
+                AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
+                AND (rc.body::jsonb ->> 'event')::bigint = $2 AND rc.body::jsonb ->> 'field' = $3
+                AND (rc.body::jsonb ->> 'k')::int = $4
+              ORDER BY rc.seq DESC LIMIT 1)
+             UNION ALL
+             (SELECT seq, path, body, 2 AS o FROM content
+              WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
+           ) g ORDER BY g.o LIMIT 1`,
+          [Number(c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
+        );
+        const g = b.rows[0];
+        const body =
+          g?.body === null || g?.body === undefined ? undefined : (JSON.parse(g.body) as Json);
+        const pending =
+          g !== undefined &&
+          (
+            await tx.query("SELECT 1 FROM pending_blocks WHERE seq = $1 AND path = $2", [
+              Number(g.seq),
+              g.path,
+            ])
+          ).rows.length > 0;
+        const v = body?.valid ?? body?.seen_valid;
+        const states = body?.status !== "dropped" && (v?.from === day || v?.to === day);
+        if (states && !pending) return true;
+        if (!states && c.field_id === "existence" && c.revoked === true) {
+          if (await visit(Number(c.rec_from) - 1)) return true;
+        }
+      }
+      return false;
+    };
+    return (await visit(op)) || (await visit(op - 1));
   });
 
 /**
@@ -677,13 +725,15 @@ const ownDays = (store: PgliteTenantStore, op: number): Promise<Set<string>> =>
  *   that revoke states in a block still kept (`revokeStarts`): a revoke kept states it itself,
  *   and `as_of` leaves it out where the stretch before has neither value nor start given and is
  *   not listed (the result is then marked `partially_deleted`, which is required here);
- * - a day the entry's operation states itself in a block still kept (`ownDays`): its item gives
- *   it after the operation, and `as_of` leaves it out where the stretches on both sides of it hold
- *   the same value after the operation (merged) and the side before is withheld.
+ * - a day a cell that gave that end states itself in a block still kept (`giverStates`): `as_of`
+ *   leaves such a day out where the stretches on both sides of it hold the same value after the
+ *   operation (merged) and the side before is withheld or not listed (revoked). A day only removed
+ *   content states has no such cell: the block of a kept item resolved from removed content has
+ *   it among its `deps` and is on that deletion's list of positions (09 §3.5 rule 1).
  */
 async function changesDaysInAsOf(
   store: PgliteTenantStore,
-  seen: { daysChecked: number; ownDays: number },
+  seen: { daysChecked: number; giverDays: number },
 ) {
   const ctx = READ_CTX();
   const ch: Json = await history(store, ctx, {
@@ -715,8 +765,9 @@ async function changesDaysInAsOf(
             end === "valid_from" &&
             at.partially_deleted === true &&
             (await revokeStarts(store, e.seq, ENTITY)).has(day);
-          if ((await ownDays(store, e.seq)).has(day)) {
-            seen.ownDays++;
+          const ids = name === "*" ? "all" : Object.keys(NAME).filter((f) => NAME[f] === name);
+          if (await giverStates(store, e.seq, ids, day)) {
+            seen.giverDays++;
             continue;
           }
           expect({
@@ -861,8 +912,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     revokeInterval: 0,
     /** Days of `changes` entries checked against `as_of` (state table). */
     daysChecked: 0,
-    /** Of those, days `as_of` leaves out that the entry's operation states itself (`ownDays`). */
-    ownDays: 0,
+    /** Of those, days `as_of` leaves out that a cell giving them states itself (`giverStates`). */
+    giverDays: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
