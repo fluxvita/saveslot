@@ -814,6 +814,32 @@ export class TenantPool {
    * For stopping: refuses uses and exclusives from now on, waits for the ones in progress, and
    * closes every tenant (writing its reads and moving its high water first); returns when all are.
    */
+  /**
+   * Carries out the deletions due by `now` in each of `tenants` (the server's scan, 02-architecture
+   * «后台任务»), opening each as a use does. Its opening carries them out already (step 5); a tenant
+   * open already gets them here. One not carried out stays pending (overdue) and is reported; the
+   * next scan tries again. Never throws: a tenant that fails to open is reported and the rest go on.
+   */
+  async runDue(tenants: readonly TenantId[], now: string): Promise<void> {
+    const report = (tenant: TenantId, deletion: string, reason: string) => {
+      try {
+        (this.options.onDeletionDeferred ?? reportDeletionToStderr)(tenant, deletion, reason);
+      } catch {
+        // A report that fails is not the pool's failure.
+      }
+    };
+    for (const tenant of tenants) {
+      try {
+        const r = await this.use(tenant, (t) =>
+          runDueDeletions(t.store, t.anchor, { tenant, now }),
+        );
+        for (const f of r.failed) report(tenant, f.id, f.reason);
+      } catch (e) {
+        report(tenant, "", (e as { code?: unknown } | null)?.code?.toString() ?? "error");
+      }
+    }
+  }
+
   async closeAll(): Promise<void> {
     this.#closed = true;
     // The uses in line get no place now.
