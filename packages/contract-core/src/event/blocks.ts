@@ -28,6 +28,7 @@ import type {
   ExistenceScope,
   FieldStatus,
   Intent,
+  ListedDeletionState,
   LiteralResult,
   MigrationFailureReason,
   PendingDeletionsMode,
@@ -998,13 +999,48 @@ export interface ConfirmationBlock {
 // =============================================================================================
 // §5.9 deletion
 
-/** `deletion.confirmed` `target` (meta). `kind: "evidence"` is reserved (§10). */
+/**
+ * `deletion.confirmed` `target` (meta). `kind: "evidence"` is reserved (§10). A whole slot's
+ * deletion (`kind: "slot"`, §5.9 «整个 slot 的删除») has no `sources` (an empty array) and has `upto`:
+ * its position is every block of every event of the header's `slot` with `seq <= upto`.
+ */
 export interface DeletionConfirmedTarget {
   readonly deletion: ItemId;
   readonly kind: DeletionKind;
   readonly due_at: Instant;
   readonly sources: readonly Seq[];
   readonly origin: DeletionOrigin;
+  readonly upto?: Seq;
+}
+
+/**
+ * `max_ids` (meta, a whole slot's deletion): the highest table and rule IDs the slot used, `null`
+ * for none (§5.9 «整个 slot 的删除»; §1.4).
+ */
+export interface MaxIdsBlock {
+  readonly table: TableId | null;
+  readonly rule: RuleId | null;
+}
+
+/** `deletions` (meta, a whole slot's confirmation): every other deletion of the slot. */
+export type DeletionRefsBlock = readonly {
+  readonly deletion: ItemId;
+  readonly kind: DeletionKind;
+}[];
+
+/** `confirmed` (meta, a whole slot's tombstone): its deletion's confirmation and due time. */
+export interface ConfirmedRefBlock {
+  readonly seq: Seq;
+  readonly due_at: Instant;
+}
+
+/** `deletions/<k>` (meta, a whole slot's tombstone): one deletion of the slot, as it ends. */
+export interface ListedDeletionBlock {
+  readonly deletion: ItemId;
+  readonly kind: DeletionKind;
+  readonly seq: Seq;
+  readonly due_at: Instant;
+  readonly state: ListedDeletionState;
 }
 
 /** `positions` (meta): content blocks to clear (confirmed) or cleared (executed). */
@@ -1111,10 +1147,11 @@ export interface KeptEffectiveBlock {
   readonly by_event: Seq;
 }
 
-/** `deletion.executed` `target` (meta). */
+/** `deletion.executed` `target` (meta). A whole slot's tombstone has `upto`, its confirmation's. */
 export interface DeletionExecutedTarget {
   readonly deletion: ItemId;
   readonly reason: TombstoneReason;
+  readonly upto?: Seq;
 }
 
 // =============================================================================================
@@ -1219,6 +1256,10 @@ export interface BlockShapes {
   ItemResolvedTarget: ItemResolvedTarget;
   Confirmation: ConfirmationBlock;
   DeletionConfirmedTarget: DeletionConfirmedTarget;
+  MaxIds: MaxIdsBlock;
+  DeletionRefs: DeletionRefsBlock;
+  ConfirmedRef: ConfirmedRefBlock;
+  ListedDeletion: ListedDeletionBlock;
   Positions: PositionsBlock;
   Summary: SummaryBlock;
   ResultTarget: ResultTargetBlock;
