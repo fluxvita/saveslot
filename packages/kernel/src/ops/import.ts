@@ -103,6 +103,7 @@ async function replay(store: TenantStore, events: readonly ExportedEvent[]): Pro
   try {
     await store.write(async (tx) => {
       for (const e of events) {
+        refuseUserConfirms(e);
         await appendExported(tx, e);
         await applyEvents(tx, [applyEventOf(e)]);
       }
@@ -122,6 +123,29 @@ async function replay(store: TenantStore, events: readonly ExportedEvent[]): Pro
     }
     if (err instanceof ImportRejected) throw err;
     throw new OpsError("internal", "the staging storage could not take an event");
+  }
+}
+
+/**
+ * A slot policy with `undo_revoke_others` at `user_confirms` (09 §5.4, `slot.policy_set` at
+ * `v` = 3) is refused as a newer version (undo-of-another-writer-by-policy.md, step 2): this version
+ * judges the key on writes and resolutions but not yet in a deletion's replay, so a store holding the
+ * setting would let a deletion put a connection's undo or revoke of another writer's values into
+ * effect without the user. `policy.set` does not take the key either; the step that judges it in
+ * the replay lifts both.
+ */
+function refuseUserConfirms(e: ExportedEvent): void {
+  if (e.header["type"] !== "slot.policy_set") return;
+  const policy = e.blocks.find((b) => b.path === "policy");
+  if (policy?.state !== "present") return;
+  const v = policy.value;
+  if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+    if ((v as Record<string, unknown>)["undo_revoke_others"] === "user_confirms") {
+      throw new ImportRejected("unsupported_format", "an event of a newer version", {
+        seq: e.seq,
+        kind: "newer_version",
+      });
+    }
   }
 }
 

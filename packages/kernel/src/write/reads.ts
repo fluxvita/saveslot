@@ -420,6 +420,20 @@ export async function openItems(tx: ReadTx, table: string, row: string): Promise
 }
 
 /**
+ * Whether any slot policy the slot `slot` has had set `undo_revoke_others` to `user_confirms` (09
+ * §5.4): if none did, no item on it was proposed under the key and none is confirmed by it now.
+ */
+export async function everConfirmsOthers(tx: ReadTx, slot: string): Promise<boolean> {
+  const r = await tx.query<{ n: unknown }>(
+    `SELECT count(*) AS n FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'policy'
+     WHERE e.type = 'slot.policy_set' AND e.slot = $1
+       AND (c.body::jsonb ->> 'undo_revoke_others') = 'user_confirms'`,
+    [slot],
+  );
+  return Number(r.rows[0]?.n ?? 0) > 0;
+}
+
+/**
  * For each proposing event in `origins`: the actor of its operation's head event, and whether the
  * slot policy that operation was judged by (`ctx.policy_version`) had `undo_revoke_others` at
  * `user_confirms` (decision record undo-of-another-writer-by-policy.md §2.3: an item goes by the

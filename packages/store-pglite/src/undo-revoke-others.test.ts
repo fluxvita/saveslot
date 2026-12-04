@@ -10,6 +10,8 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  ImportRejected,
+  importIntoStaging,
   pending,
   policyGet,
   resolve,
@@ -17,6 +19,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { COMPILED_V1, createSlotEvents, POLICY_V1, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bodyOf, exportLinesOf, segmentOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -97,32 +100,34 @@ const detail = (id: string, actor: string = USER): Promise<Any> =>
  * it, so the head event a user session's `policy.set` would write (09 §5.4, v = 3) is appended
  * directly: the whole policy as it is, the key added, its version one more.
  */
-const confirming = async () => {
+const confirming = (): Promise<number> => policyTo("user_confirms");
+/** The slot policy back at `apply`: the key left out, at v = 2 (09 §5.4), its version one more. */
+const applying = (): Promise<number> => policyTo("apply");
+/** Appends the policy with the key at `key`; gives the event's `seq`. */
+async function policyTo(key: "user_confirms" | "apply"): Promise<number> {
   const now = ctx().now;
   const current = await policyGet(s.store, ctx(), { slot: "ledger" });
-  await s.store.write(async (tx) => {
+  const policy = { ...POLICY_V1, policy_version: current.policy_version + 1 };
+  return s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,
       now: now as never,
       events: [
         {
           type: "slot.policy_set",
-          v: 3,
+          v: key === "apply" ? 2 : 3,
           slot: SLOT,
           blocks: {
             ctx: { now, ruleset_version: 1 },
-            policy: {
-              ...POLICY_V1,
-              policy_version: current.policy_version + 1,
-              undo_revoke_others: "user_confirms",
-            } as never,
+            policy: (key === "apply" ? policy : { ...policy, undo_revoke_others: key }) as never,
           },
         },
       ],
     });
     await applyEvents(tx, eventsOf(op));
+    return Number(op.op);
   });
-};
+}
 const ver = (r: Any) => r.ops[0]?.ver as string;
 /** A decision on the item the receipt `r` opened, by `actor`, bound to that receipt's item version. */
 const decide = (r: Any, decision: string, actor: string): Promise<Any> =>
@@ -694,6 +699,169 @@ describe("user_confirms: the four resolutions, judged against the caller, listed
     async () => {
       const c = await conflicted({ intent: "update", set: { c: "z" } });
       expect(await failure(take(c, "keep_effective", A))).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("user_confirms: an undo of another writer's revoke", () => {
+  it(
+    "a table without time: A undoes B's revoke of A's row: awaiting, other_writer, one existence entry revoked by B",
+    async () => {
+      const a = await w([{ intent: "insert", table: "rows", set: { b: "1", c: "x" } }], A);
+      const id = row(a);
+      const r = await w([{ intent: "revoke", table: "rows", row: id, ver: ver(a) }], B);
+      expect(itemOf(r)).toBeUndefined();
+      await confirming();
+      const u = await w([{ table: "rows", row: id, revert: { undo: r.seq } }], A);
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const d = await detail(itemOf(u) as string);
+      expect(d.impact.filled_gaps).toEqual([{ revoked_by: r.seq }]);
+      expect(await lastCreated()).toMatchObject({ v: 2, target: { reason: "other_writer" } });
+    },
+    T,
+  );
+
+  it(
+    "a state table: A undoes B's revoke of a stretch of A's entity: awaiting, other_writer, the stretch revoked by B",
+    async () => {
+      const e = await w(
+        [{ intent: "insert", table: "entities", valid_from: "2026-11-01", set: { b: "b0" } }],
+        A,
+      );
+      const entity = e.ops[0].target.entity as string;
+      const r = await w(
+        [
+          {
+            intent: "revoke",
+            table: "entities",
+            entity,
+            ver: ver(e),
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+          },
+        ],
+        B,
+      );
+      expect(itemOf(r)).toBeUndefined();
+      await confirming();
+      const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const d = await detail(itemOf(u) as string);
+      expect(d.impact.filled_gaps).toEqual([
+        {
+          valid: {
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+            valid_to_inclusive: "2026-11-09",
+          },
+          revoked_by: r.seq,
+        },
+      ]);
+    },
+    T,
+  );
+});
+
+describe("user_confirms: held once, kept", () => {
+  it(
+    "recorded on a refresh, then A's later write leaves nothing of B's in the impact: still only the user confirms",
+    async () => {
+      await confirming();
+      const a = await w([{ intent: "insert", table: "rows", set: { b: "1", c: "x" } }], A);
+      const id = row(a);
+      const a2 = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(a), set: { c: "y" } }],
+        A,
+      );
+      const a3 = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(a2), set: { c: "z" } }],
+        A,
+      );
+      const u = await w(
+        [{ table: "rows", row: id, ver: ver(a3), revert: { undo: a2.seq, include_later: true } }],
+        A,
+      );
+      const item = itemOf(u) as string;
+      const q = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(u), set: { c: "q" } }],
+        B,
+      );
+      expect(await lastOf("item.refreshed")).toMatchObject({
+        target: { item, other_writer: true },
+      });
+      // A writes over B's value: the judgement no longer holds, the mark does.
+      await w([{ intent: "update", table: "rows", row: id, ver: ver(q), set: { c: "r" } }], A);
+      const d = await detail(item);
+      const listed = [...(d.impact.overwritten ?? []), ...(d.impact.reverted ?? [])];
+      expect(listed.filter((x: Any) => x.actor?.id === B)).toEqual([]);
+      expect(d.user_session_only).toEqual(["confirm"]);
+      const e = await failure(
+        resolve(s.store, ctx(A), { id: item, decision: "confirm", item_ver: d.item_ver }),
+      );
+      expect(e?.code).toBe("insufficient_scope");
+      const ok = await failure(
+        resolve(s.store, ctx(USER), { id: item, decision: "confirm", item_ver: d.item_ver }),
+      );
+      expect(ok).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "the policy set back to apply: an item proposed under user_confirms stays the user's to confirm",
+    async () => {
+      const { b, id } = await aRowBChanged();
+      await confirming();
+      const u = await w([{ table: "rows", row: id, revert: { undo: b.seq } }], A);
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      await applying();
+      const d = await detail(itemOf(u) as string);
+      expect(d.user_session_only).toEqual(["confirm"]);
+      const e = await failure(decide(u, "confirm", A));
+      expect(e?.code).toBe("insufficient_scope");
+      // A new proposal under apply takes effect as before.
+      const again = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(u), set: { b: "2" } }],
+        USER,
+      );
+      const later = await w([{ table: "rows", row: id, revert: { undo: again.seq } }], A);
+      expect(itemOf(later)).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("import, until a deletion's replay judges the key", () => {
+  async function imported(): Promise<Any> {
+    const lines = await s.store.read((tx) => exportLinesOf(tx));
+    const staging = await openReusable("saveslot-undo-others-staging-");
+    try {
+      return await importIntoStaging({
+        staging: staging.store,
+        body: bodyOf(segmentOf(lines, { tenant: TENANT }), 999),
+      }).then(
+        () => "imported",
+        (e: unknown) => {
+          if (!(e instanceof ImportRejected)) throw e;
+          return { reason: e.reason, seq: e.seq, kind: e.kind };
+        },
+      );
+    } finally {
+      await staging.close();
+    }
+  }
+
+  it(
+    "a log whose slot policy has user_confirms is refused as a newer version; set back to apply, still refused",
+    async () => {
+      await aRowBChanged();
+      expect(await imported()).toBe("imported");
+      const at = await confirming();
+      const refused = { reason: "unsupported_format", seq: at, kind: "newer_version" };
+      expect(await imported()).toEqual(refused);
+      await applying();
+      expect(await imported()).toEqual(refused);
     },
     T,
   );

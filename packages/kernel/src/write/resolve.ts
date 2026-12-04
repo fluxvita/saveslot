@@ -87,6 +87,7 @@ import {
 } from "./pipeline.ts";
 import { tableShape, todayIn, writable } from "./plan.ts";
 import {
+  everConfirmsOthers,
   readSlots,
   readUnderAnotherTask,
   restoreCount,
@@ -1142,6 +1143,14 @@ export async function usersOnlyDecisions(
     | CompiledBaseTable
     | undefined;
   if (slot === undefined || table === undefined) return none;
+  // Only a slot whose policy has had the key loads the row (`apply`, the default, never does): a
+  // resolution is reserved under the current policy, a confirmation under the proposing write's too.
+  if (
+    item.type === "awaiting_confirmation"
+      ? !slot.confirmsOthers && !(await everConfirmsOthers(tx, slot.slot))
+      : !slot.confirmsOthers
+  )
+    return none;
   const shape = tableShape(table);
   const isState = shape.kind === "state";
   const ctx: RowContext = {
@@ -1159,7 +1168,6 @@ export async function usersOnlyDecisions(
       ? { only: ["confirm"], notCaller: [] }
       : none;
   }
-  if (!slot.confirmsOthers) return none;
   const connection = isId("connection", o.caller);
   const op = (tail + 1) as OpNumber;
   const base = {
