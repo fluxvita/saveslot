@@ -138,7 +138,9 @@ async function state(st: ReusableStore): Promise<Record<string, string[]>> {
   return out;
 }
 
-async function run(sc: fc.RecordValue<typeof scenario extends fc.Arbitrary<infer X> ? X : never>) {
+type Scenario = typeof scenario extends fc.Arbitrary<infer X> ? X : never;
+
+async function run(sc: Scenario) {
   await live.reset();
   await oracle.reset();
   await replay.reset();

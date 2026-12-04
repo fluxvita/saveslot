@@ -320,16 +320,16 @@ describe("a whole slot's deletion, applied", () => {
           const r = await tx.query<{ n: unknown }>(
             `INSERT INTO read_log (read_id, actor, at, pos, operation, slot_id, table_id)
              VALUES ($1, $2, '2026-11-05T03:00:00.000Z', 1, 'query', $3, $4) RETURNING n`,
-            [`rd_${slot.slice(3)}`, USER, slot, table],
+            [`rd_${slot.slice(3)}`, USER, slot, table as string],
           );
           await tx.query(
             "INSERT INTO possibly_affected (read_id, actor, since_op) VALUES ($1, $2, 1)",
-            [r.rows[0]?.n, USER],
+            [Number(r.rows[0]?.n), USER],
           );
           await tx.query(
             `INSERT INTO field_name_usage (actor, table_id, field_id, last_at, uses)
              VALUES ($1, $2, 'f1', '2026-11-05T03:00:00.000Z', 1)`,
-            [USER, table],
+            [USER, table as string],
           );
         }
       });
