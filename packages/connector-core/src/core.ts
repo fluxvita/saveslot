@@ -98,8 +98,8 @@ export interface RecordView {
   /** The source key's values, by field. */
   readonly key: Readonly<Record<string, unknown>>;
   /**
-   * Every field the source reported, the key's included. For a record the source deleted, the
-   * fields it had when it was deleted.
+   * Every field the source reported, the key's included. For a record the source deleted, only
+   * its key: what the source deleted is not kept.
    */
   readonly fields: Readonly<Record<string, unknown>>;
   /** The source deleted it. */
@@ -518,11 +518,18 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       return {
         records: page.map((r) => {
           const values = JSON.parse(r.record_key) as unknown[];
+          const key = Object.fromEntries(table.external_key.map((f, i) => [f, values[i]]));
           return {
-            key: Object.fromEntries(table.external_key.map((f, i) => [f, values[i]])),
-            fields: JSON.parse(
-              ctx.sealer.open(r.data, recordContext(sourceAccount, slot, table.name, r.record_key)),
-            ) as Record<string, unknown>,
+            key,
+            // A deleted record's data was dropped with its revoke: its key is all there is.
+            fields: r.deleted
+              ? { ...key }
+              : (JSON.parse(
+                  ctx.sealer.open(
+                    r.data,
+                    recordContext(sourceAccount, slot, table.name, r.record_key),
+                  ),
+                ) as Record<string, unknown>),
             deleted: r.deleted,
             updatedAt: new Date(r.updated_at).toISOString(),
             seq: Number(r.seq),

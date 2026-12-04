@@ -100,7 +100,7 @@ describe("records", () => {
     expect(rows.map((r) => r.data).join()).not.toContain("Sleep as Android");
   });
 
-  it("includes records the source deleted, marked, with the fields they had", async () => {
+  it("includes records the source deleted, marked, with their key only", async () => {
     const { token, sourceAccount } = await connected(core);
     await write(core, token, [nightOp("n1"), nightOp("n2", { minutes: 300 })]);
     time.advance(60_000);
@@ -111,8 +111,10 @@ describe("records", () => {
     });
     expect(records.map((r) => [r.key, r.deleted, r.fields["minutes"], r.updatedAt])).toEqual([
       [{ record_id: "n1" }, false, 420, "2026-12-01T08:00:00.000Z"],
-      [{ record_id: "n2" }, true, 300, "2026-12-01T08:01:00.000Z"],
+      [{ record_id: "n2" }, true, undefined, "2026-12-01T08:01:00.000Z"],
     ]);
+    // What the source deleted is not kept: only the key is left to show.
+    expect(records[1]?.fields).toEqual({ record_id: "n2" });
     const [n1, n2] = records;
     expect(n2?.seq).toBeGreaterThan(n1?.seq ?? Number.POSITIVE_INFINITY);
   });
