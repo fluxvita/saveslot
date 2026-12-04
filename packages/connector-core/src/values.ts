@@ -92,7 +92,10 @@ export function checkValue(field: FieldDocument, v: unknown): ValueCode | undefi
         return "type_mismatch";
       if (o["unit"] === undefined || o["unit"] === null) return "unit_missing";
       if (typeof o["unit"] !== "string") return "type_mismatch";
-      return decimalValue(o["value"]);
+      // Only that it is a decimal: the service judges a quantity's range after converting it to
+      // the field's unit (1e19 g into a kg field is taken), as it judges the unit.
+      const parsed = decimal(o["value"]);
+      return typeof parsed === "string" ? parsed : undefined;
     }
     default:
       // A type this version does not know: the service answers for it.

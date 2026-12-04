@@ -128,7 +128,7 @@ connector-core 接 SDK 调用的四个操作，形状和服务相同：
 | `POST /v1/writes` | 按来源键写入：`update` 保存记录（没发的字段保留原值），`revoke` 标记来源已删除，并丢掉它的数据。 |
 
 - 记录原样再报不写入（`unchanged`）；变了是 `updated`；撤销过的记录再写会恢复，按新记录算。
-- 值按服务的规则检查：每个值要符合字段声明的类型（`type_mismatch`、`malformed`、`out_of_range`、`enum_value`、`unit_missing`），新记录要给全必填字段，任何写入都不能清空必填字段（`required_missing`）。有一个不符合，整次写入被拒，返回 `422 validation_failed`，`details[]` 列出每一处，和服务一样。留给服务判断的：数量的单位词表、字段的 `min` / `max`。
+- 值按服务的规则检查：每个值要符合字段声明的类型（`type_mismatch`、`malformed`、`out_of_range`、`enum_value`、`unit_missing`），新记录要给全必填字段，任何写入都不能清空必填字段（`required_missing`）。有一个不符合，整次写入被拒，返回 `422 validation_failed`，`details[]` 列出每一处，和服务一样。留给服务判断的：数量的单位和范围（按字段的单位换算后判断）、字段的 `min` / `max`。
 - 每次变化都推进一个序号，和记录在同一个事务里写：订阅从这个序号接着同步。同一个来源账户的写入一次只处理一个，锁一直持有到提交，所以它的记录按序号顺序提交，同步不会越过一条还在提交中的记录。
 - 来源删掉的记录只留来源键，供订阅据此撤销对应的行；数据丢掉。
 - 带幂等键的写入，24 小时内重发会拿到第一次的回执；同一个键配别的请求返回 `400 invalid_argument`（`idempotency_key_reuse`），SDK 报为 `key_reused`。

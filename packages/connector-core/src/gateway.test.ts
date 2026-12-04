@@ -688,6 +688,21 @@ describe("a write's values", () => {
     expect(await seqs()).toEqual(before);
   });
 
+  it("leave a quantity's range to the service, which judges it in the field's unit", async () => {
+    const t = await typed();
+    // 1e19 g is 1e16 kg: the service takes it, so the gateway does not refuse it on its digits.
+    const r = await write(core, t, [thing({ weight: { value: "1e19", unit: "g" } })]);
+    expect(r["ops"]).toEqual([{ op_index: 0, outcome: "created" }]);
+    const bad = await call(core, "POST", "/v1/writes", {
+      token: t,
+      body: { ops: [thing({ weight: { value: "1e", unit: "g" } }, "t2")] },
+    });
+    expect(bad.status).toBe(422);
+    expect((bad.body["error"] as { details: unknown[] }).details).toEqual([
+      { op: 0, table: "kinds.things", field: "weight", code: "malformed" },
+    ]);
+  });
+
   it("must give a new record every required field, and cannot clear one", async () => {
     const t = await typed();
     const missing = await call(core, "POST", "/v1/writes", {
