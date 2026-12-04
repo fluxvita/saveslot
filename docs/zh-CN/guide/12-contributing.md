@@ -64,7 +64,8 @@
 | `client` | 契约的 HTTP 客户端 | `contract` |
 | `cli` | 命令行工具，一律经 `client` 走 HTTP | `client` |
 | `saveslot`（入口） | 可执行文件，只做分发：管进程的命令交给 `daemon`，其余交给 `cli` | `cli`、`daemon` |
-| `connector-ts` | 写连接器用的 TypeScript SDK，和脚本一样经 HTTP 调用服务；不发布 | 无（它的测试会起真的本机服务，用到 `daemon`、`service`、`store-pglite`） |
+| `connector-core` | 宿主服务器嵌入它，保存连接器上报的记录，并同步进订阅它们的 slot，经 HTTP 调用服务；单独一条版本线发布 | 无（它的测试还用到 `connector-ts`、`daemon`、`service`、`store-pglite`、`store-postgres`） |
+| `connector-ts` | 写连接器用的 TypeScript SDK，和脚本一样经 HTTP 调用服务；单独一条版本线发布 | 无（它的测试会起真的本机服务，用到 `daemon`、`service`、`store-pglite`） |
 | `reference` | 参考求值器（第 2 节），只给测试用 | `contract-core` |
 | `test-backend` | 测试打开存储用的后端：PGlite，按需换成 PostgreSQL；只给测试用 | `kernel`、两个后端 |
 

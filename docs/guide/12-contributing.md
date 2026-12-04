@@ -64,7 +64,8 @@ The whole project lives in one repository and is split into several packages (th
 | `client` | The contract's HTTP client | `contract` |
 | `cli` | The command-line tool, which always goes through `client` over HTTP | `client` |
 | `saveslot` (entry point) | The executable, which only dispatches: commands that manage the process go to `daemon`, the rest to `cli` | `cli`, `daemon` |
-| `connector-ts` | The TypeScript SDK for writing connectors, which calls the service over HTTP as a script does; not published | Nothing (its tests start the real local service, using `daemon`, `service`, `store-pglite`) |
+| `connector-core` | What a host server embeds to keep the records connectors report and sync them into the slots that subscribe to them, calling the service over HTTP; published on a version line of its own | Nothing (its tests also use `connector-ts`, `daemon`, `service`, `store-pglite` and `store-postgres`) |
+| `connector-ts` | The TypeScript SDK for writing connectors, which calls the service over HTTP as a script does; published on a version line of its own | Nothing (its tests start the real local service, using `daemon`, `service`, `store-pglite`) |
 | `reference` | The reference evaluator (section 2), for tests only | `contract-core` |
 | `test-backend` | The backend the tests open their stores with: PGlite, or PostgreSQL in its place when asked; for tests only | `kernel`, the two backends |
 
