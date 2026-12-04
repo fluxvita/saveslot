@@ -31,7 +31,9 @@ import {
   INIT_LOCK,
   initControlPlane,
   openControlPlane,
+  raiseServerGeneration,
   type ServerControlPlane,
+  serverGeneration,
 } from "./server-control-plane.ts";
 
 const T = 120_000;
@@ -146,7 +148,7 @@ describe("initControlPlane", () => {
 async function asFormat1(db: TenantStore): Promise<void> {
   await db.write((tx) =>
     tx.exec(
-      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
     ),
   );
 }
@@ -166,6 +168,48 @@ const hasHolder = async (db: TenantStore): Promise<boolean> =>
       ),
     )
   ).rows.length === 1;
+
+// The server generation (02-architecture §7 «控制面库断开»): a row of control_meta, from 0, raised by
+// one each time the "server is running" lock is taken alone; a server that reconnects after a break
+// compares it with the one it kept.
+describe("the server generation", () => {
+  it(
+    "starts at 0 in a control database made, and each raise adds one",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      expect(await serverGeneration(db)).toBe(0n);
+      expect(await raiseServerGeneration(db)).toBe(1n);
+      expect(await raiseServerGeneration(db)).toBe(2n);
+      expect(await serverGeneration(db)).toBe(2n);
+    },
+    T,
+  );
+
+  it(
+    "is 0 in a control database upgraded from format 3, by the step 3 -> 4",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      await db.write((tx) =>
+        tx.exec(
+          "DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '3' WHERE key = 'format'",
+        ),
+      );
+      const told: ControlUpgradeEvent[] = [];
+      await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
+      expect(told).toContainEqual({
+        event: "control_upgrade_step",
+        tables: "control",
+        step: "3->4",
+      });
+      expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
+      expect(await serverGeneration(db)).toBe(0n);
+      expect(await raiseServerGeneration(db)).toBe(1n);
+    },
+    T,
+  );
+});
 
 describe("the control database's upgrade (02-architecture §8 «控制面库的升级»)", () => {
   it(
@@ -187,10 +231,11 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 3 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 4 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
         { event: "control_upgrade_step", tables: "control", step: "2->3" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 3 },
+        { event: "control_upgrade_step", tables: "control", step: "3->4" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 4 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);

@@ -20,6 +20,7 @@ import {
   listLocalUsers,
   openControlPlane,
   RestoreError,
+  raiseServerGeneration,
   restoreTenantFromBackup,
   type ServerControlPlane,
   ServerRestoreError,
@@ -148,6 +149,10 @@ async function restoreHeld(
     }
     tenant = target.tenant as TenantId;
   }
+  // The lock is had alone: the server generation is raised, so that a server whose control
+  // database's connection broke meanwhile does not serve on over the restored tenant
+  // (02-architecture §7 «控制面库断开»).
+  await raiseServerGeneration(db);
   const backend = io.backend ?? cellBackend(config, logLine(io), io.formatUpgrade);
   try {
     const r = await restoreTenantFromBackup({

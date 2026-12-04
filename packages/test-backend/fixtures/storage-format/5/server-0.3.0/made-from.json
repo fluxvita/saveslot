@@ -1,0 +1,13 @@
+{
+  "tag": "v0.3.0-rc.0",
+  "tag_commit": "6881e33c69b9b5a2150491abe5830616905265ea",
+  "changed_since_tag": [],
+  "uncommitted": false,
+  "storage_format": 5,
+  "table_formats": {
+    "control": 3,
+    "oauth": 4,
+    "accounts": 1,
+    "external": 2
+  }
+}

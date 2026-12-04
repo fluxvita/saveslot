@@ -83,10 +83,12 @@ import {
   openControlPlane,
   openOAuthStore,
   REQUEST_ID_HEADER,
+  raiseServerGeneration,
   rememberRequestId,
   requestIdOf,
   requestSource,
   serverCallers,
+  serverGeneration,
   stagingDiscarder,
   TableFormatError,
   type TableFormatOverrides,
@@ -106,6 +108,7 @@ import {
   type PostgresBackendOptions,
 } from "@fluxvita/saveslot-store-postgres";
 import { identityRequest, readForm, sendIdentityResponse } from "./identity-http.ts";
+import { ReconnectingControlDatabase } from "./reconnecting-control.ts";
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
@@ -114,7 +117,9 @@ import {
   releaseServerLock,
   releaseSharedServerLock,
   shareServerLock,
+  tryShareServerLock,
 } from "./server-lock.ts";
+import { SeverableBackend } from "./severable-backend.ts";
 
 /** An upgrade's event as a log entry's fields: the group, the step or formats, and what it counted. */
 function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
@@ -131,6 +136,35 @@ function upgradeFields(e: ControlUpgradeEvent): Record<string, string> {
 
 /** How often the authorization server's expired rows are swept. */
 export const SWEEP_MS = 10 * 60 * 1000;
+
+/**
+ * How long a server whose control database's connection broke tries to get back to it before it
+ * gives up and stops (02-architecture §7 «控制面库断开»): a managed database's failover is measured
+ * in seconds; past this it is no short break, and the process manager starts the server anew. Each
+ * try is bounded by the time left, so it is a bound a hung try does not stretch.
+ */
+export const RECONNECT_MS = 30_000;
+/** The first wait between two tries, doubled each time up to RECONNECT_MOST_MS. */
+const RECONNECT_FIRST_MS = 250;
+const RECONNECT_MOST_MS = 2_000;
+
+/**
+ * `p`'s value, or undefined once `ms` has passed without one; a value that comes after that is
+ * given to `late` (a connection opened too late is closed), an error after it dropped.
+ */
+async function within<T>(p: Promise<T>, ms: number, late: (v: T) => void): Promise<T | undefined> {
+  const out = Symbol("out");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const r = await Promise.race([
+    p,
+    new Promise<typeof out>((resolve) => {
+      timer = setTimeout(() => resolve(out), Math.max(0, ms));
+    }),
+  ]).finally(() => clearTimeout(timer));
+  if (r !== out) return r as T;
+  p.then(late, () => {});
+  return undefined;
+}
 
 /** How long closing waits for the tenants to close (step 3) before it goes on without them. */
 export const TENANTS_CLOSE_MS = 10_000;
@@ -287,6 +321,8 @@ export interface RunServerOptions {
     readonly tableFormats?: TableFormatOverrides;
     /** How long a use waits for a place among the open tenants (OPEN_WAIT_MS otherwise). */
     readonly openWaitMs?: number;
+    /** How long a broken control database is tried again (RECONNECT_MS otherwise). */
+    readonly reconnectMs?: number;
     /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
     readonly sharedWaitMs?: number;
   };
@@ -398,11 +434,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   // The external login's settings read before anything is opened.
   const external = await readIdentity(config);
   const knownApps = await readKnownApps(config);
-  let db: ControlDatabase;
+  const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
+  // One object every part holds, over whichever connection is current (02-architecture §7
+  // «控制面库断开»).
+  let db: ReconnectingControlDatabase;
   try {
-    db = await (o.openControl ?? ((at) => openControlDatabase(at.cell, at.database)))(
-      config.control,
-    );
+    db = new ReconnectingControlDatabase(await openControl(config.control));
   } catch {
     throw new ControlUnreachable("the control database could not be reached");
   }
@@ -410,19 +447,118 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   // Whether requests are served: from ready until step 2 of closing, or the control database lost.
   // Apart from the state, which turns `stopping` at step 1 while requests are still served.
   let serving = false;
+  // The control database given up for good (`failed`), or its connection broken and being got back
+  // to (`broken`, 02-architecture §7 «控制面库断开»).
   let lost = false;
+  let broken = false;
+  // Whether the server was ready once: a break before then is a failed start, not reconnected.
+  let wasReady = false;
+  let closingStarted = false;
+  // The server generation this process raised (the lock had alone) or read (had shared) at start.
+  let generation: bigint | undefined;
   let fail!: () => void;
   const failed = new Promise<void>((resolve) => {
     fail = resolve;
   });
   db.onLost(() => {
     lost = true;
+    broken = false;
     serving = false;
     state = "failed";
-    warn("control_database_lost", {});
     fail();
   });
   let pool: TenantPool | undefined;
+  // Every tenant store this process has open, whoever opened it: cut at a break.
+  let stores: SeverableBackend | undefined;
+  /** Gives the control database up: the server stops, and its host exits 7 for it to be started anew. */
+  const giveUp = (why: "unreachable" | "lock_taken" | "generation" | "starting" | "closing") => {
+    warn("control_database_given_up", { why });
+    db.giveUp();
+  };
+  /**
+   * Gets back to the control database after a break (02-architecture §7 «控制面库断开»): tries at
+   * once, then every RECONNECT_FIRST_MS doubled up to RECONNECT_MOST_MS, for RECONNECT_MS at most,
+   * each try (opening, the lock, the generation) bounded by the time left. Connected, it takes the
+   * lock shared again (another session holding it alone: gives up) and reads the generation (not
+   * the one kept: someone held the lock alone meanwhile, and may have restored a tenant, upgraded
+   * the control database or rewritten the settings every process shares; gives up). Both in order,
+   * it serves on.
+   */
+  const reconnect = async () => {
+    const started = performance.now();
+    const until = started + (o.testing?.reconnectMs ?? RECONNECT_MS);
+    let wait = RECONNECT_FIRST_MS;
+    for (;;) {
+      if (closingStarted) return giveUp("closing");
+      let c: ControlDatabase | undefined;
+      let got: "ok" | "lock_taken" | "generation" | undefined;
+      try {
+        c = await within(openControl(config.control), until - performance.now(), (late) => {
+          void late.close().catch(() => {});
+        });
+        const conn = c;
+        if (conn !== undefined) {
+          got = await within(
+            (async () => {
+              // Each statement of the try ends on the server by the window's end: a try given up
+              // closes its connection, and a statement hung on the server (the generation's row
+              // locked) would keep the session, and its shared hold of the lock, alive past it.
+              const left = Math.max(1, Math.floor(until - performance.now()));
+              await conn.write((tx) => tx.query(`SET statement_timeout = ${left}`));
+              if (!(await tryShareServerLock(conn))) return "lock_taken" as const;
+              if ((await serverGeneration(conn)) !== generation) return "generation" as const;
+              // Best effort, as at start: a refusal leaves the server's own keepalive. Within the
+              // window too: a connection gone half-open here would hang on them past it.
+              for (const sql of HOLD_KEEPALIVE)
+                await conn.write((tx) => tx.query(sql)).catch(() => {});
+              await conn.write((tx) => tx.query("RESET statement_timeout"));
+              return "ok" as const;
+            })(),
+            until - performance.now(),
+            () => {},
+          );
+        }
+      } catch {
+        got = undefined;
+      }
+      // A connection not taken on is closed: its lock goes with it, and a statement hung on it ends.
+      if (got !== "ok") void c?.close().catch(() => {});
+      if (got === "lock_taken" || got === "generation") return giveUp(got);
+      if (got === undefined || c === undefined) {
+        if (performance.now() + wait >= until) return giveUp("unreachable");
+        await new Promise((r) => setTimeout(r, wait));
+        wait = Math.min(wait * 2, RECONNECT_MOST_MS);
+        continue;
+      }
+      // Nothing awaited from here to serving: a closing that began meanwhile is seen here.
+      if (closingStarted) {
+        void c.close().catch(() => {});
+        return giveUp("closing");
+      }
+      db.attach(c);
+      broken = false;
+      stores?.resume();
+      state = "ready";
+      serving = true;
+      warn("control_database_reconnected", { ms: String(Math.round(performance.now() - started)) });
+      return;
+    }
+  };
+  /**
+   * The control database's connection broke (02-architecture §7 «控制面库断开»): the lock is gone
+   * with it, so every tenant open is cut at once, and nothing new is taken (`starting`, `/ready`
+   * 503, `/v1` `unavailable`) while the server gets back to it. A break before the server was ready,
+   * or once it is closing, is given up at once.
+   */
+  db.onBreak(() => {
+    warn("control_database_lost", {});
+    serving = false;
+    stores?.severAll();
+    if (!wasReady || closingStarted) return giveUp(closingStarted ? "closing" : "starting");
+    broken = true;
+    state = "starting";
+    void reconnect();
+  });
   try {
     // "The server is running" (02-architecture §9): tried alone first, then shared, again and
     // again while a restore, an upgrade or another process's start holds it alone. Had alone, no
@@ -448,6 +584,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       throw new ServerStartStopped("told to stop while taking the server lock");
     }
     const alone = had === "alone";
+    // The server generation (02-architecture §7 «控制面库断开»): raised as soon as the lock is had
+    // alone, before anything is upgraded or recorded, so that a process whose connection broke
+    // meanwhile gives up even if this start fails after changing something; read when it is had
+    // shared. Kept, to be compared once connected again after a break.
+    if (alone) generation = await raiseServerGeneration(db);
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
     // and its shared hold released, within about a minute rather than the default two hours, so
     // that a restore is not held back that long (02-architecture §9). Best effort, each its own;
@@ -504,7 +645,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       },
     );
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
-    const backend = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
+    const cellStorage = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
+    // Every part of the server opens tenants through it, so that a break cuts them all.
+    stores = new SeverableBackend(cellStorage);
+    const backend = stores.backend;
     const cursors = await CursorKeys.fromFile(config.handleKeyFile);
     const identity = await openIdentity({
       db,
@@ -521,7 +665,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     // The settings every process must share, compared with the deployment's (06-cli §4.1
     // «各进程相同的配置»).
-    const cell = await cellIdentityOf(backend, config);
+    const cell = await cellIdentityOf(cellStorage, config);
     const fingerprint = fingerprintOf({
       trustedProxies: config.trustedProxies,
       publicUrl: config.publicUrl,
@@ -552,11 +696,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         items: checked.differences.map((d) => d.item).join(","),
       });
     }
+    // Had shared: the generation as recorded (had alone, raised above).
+    if (!alone) generation = await serverGeneration(db);
     // Upgraded and recorded: down to shared, so that other processes start beside this one.
     if (alone) await shareServerLock(db);
     // The imports' holders across processes (02-architecture §8 «格式版本、导出、导入与恢复»): a
     // connection of the control database of each import's own, its lock released with it.
-    const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
     const holders = controlImportHolders({
       db,
       open: () => openControl(config.control),
@@ -751,7 +896,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             version: o.version,
             pid: process.pid,
             since,
-            ...(lost ? { reason: "control_database_lost" } : {}),
+            ...(lost || broken ? { reason: "control_database_lost" } : {}),
           });
           res.writeHead(path === "/health" || state === "ready" ? 200 : 503, {
             "content-type": "application/json",
@@ -872,9 +1017,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     sweep.unref();
     const at = server.address() as AddressInfo;
     const lent = pool;
-    if (!lost) {
+    if (!lost && !broken) {
       state = "ready";
       serving = true;
+      wasReady = true;
     }
     const drainMs = o.testing?.drainMs ?? config.shutdown.drainSeconds * 1000;
     const timeoutMs = o.testing?.timeoutMs ?? config.shutdown.timeoutSeconds * 1000;
@@ -903,6 +1049,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // or roll back with its connection), its answer is lost, and the client's retry is recognised
     // by its idempotency key or request key (02-architecture §5), not written twice.
     const close = async () => {
+      closingStarted = true;
       // Each step told once done: how long it took, and the requests still open when it ended
       // (02-architecture §9 «服务日志»).
       let stepStarted = performance.now();
@@ -915,9 +1062,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         });
         stepStarted = now;
       };
-      // Step 1: out of the load balancer's rotation, still serving. A lost control database
-      // serves nothing already: no drain.
-      if (!lost) {
+      // Step 1: out of the load balancer's rotation, still serving. A lost control database, or
+      // one being got back to, serves nothing already: no drain.
+      if (!lost && !broken) {
         state = "stopping";
         await bounded(new Promise<never>(() => {}), drainMs, true);
       }
@@ -953,9 +1100,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // Call records dropped and not yet told: told now, not at a minute's end the process misses.
       callRecords?.flushDropped();
       // A lost connection took the lock with it: there is nothing to release, and none to close.
-      if (!lost) await releaseSharedServerLock(db);
+      if (!lost && db.connected) await releaseSharedServerLock(db);
       await db.close().catch((e: unknown) => {
-        if (!lost) throw e;
+        if (!lost && db.connected) throw e;
       });
       stepDone("close");
       return { tenantsLeft };

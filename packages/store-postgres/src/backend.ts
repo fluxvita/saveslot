@@ -948,6 +948,16 @@ export class PostgresTenantStore implements TenantStore {
     return this.#state === "open" && !this.#conn.gone;
   }
 
+  /**
+   * Ends the connection at once (TenantStore): the statement in flight fails as the connection
+   * ending under it does, the transactions in line as on a store whose connection is gone.
+   */
+  sever(): void {
+    if (this.#state !== "open") return;
+    this.#state = "failed";
+    void this.#conn.end();
+  }
+
   close(): Promise<void> {
     if (this.#closed) return this.#closed;
     if (this.#state === "open") this.#state = "closing";

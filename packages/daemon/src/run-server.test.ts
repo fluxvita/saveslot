@@ -27,6 +27,7 @@ import {
   OAUTH_FORMAT,
   openOAuthStore,
   type ServerControlPlane,
+  serverGeneration,
   stagingDatabaseOf,
   type TableFormatOverrides,
   type TenantId,
@@ -43,7 +44,7 @@ import {
   PostgresBackend,
   PostgresStoreError,
 } from "@fluxvita/saveslot-store-postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
 import {
   goodLogoutClaims,
@@ -109,6 +110,15 @@ const stores: Store[] = [];
 beforeAll(() => useScryptForTests({ N: 2 ** 10, r: 8, p: 1 }));
 afterAll(() => useScryptForTests(undefined));
 
+// A test's own control databases are closed once it ends, so that their connections do not add up
+// over the file; those a describe's beforeAll opened, shared by its tests, at the end of the file.
+let ownFrom = 0;
+beforeEach(() => {
+  ownFrom = stores.length;
+});
+afterEach(async () => {
+  for (const s of stores.splice(ownFrom)) await tmp.closeWarned("a control database", s);
+}, T);
 afterAll(async () => {
   for (const s of stores) await tmp.closeWarned("a control database", s);
 }, T);
@@ -600,7 +610,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -609,15 +619,16 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { tables: "control", from: "1", to: "3" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "4" }],
         ["control_upgrade_step", { tables: "control", step: "1->2" }],
         ["control_upgrade_step", { tables: "control", step: "2->3" }],
-        ["control_upgraded", { tables: "control", from: "1", to: "3" }],
+        ["control_upgrade_step", { tables: "control", step: "3->4" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "4" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
       );
-      expect(f.rows[0]?.value).toBe("3");
+      expect(f.rows[0]?.value).toBe("4");
     },
     T,
   );
@@ -3060,7 +3071,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server lock, shared
       try {
         const lock = sql.findIndex((q) => q.includes("pg_try_advisory_lock"));
         expect(lock).toBeGreaterThanOrEqual(0);
-        expect(sql.slice(lock + 1, lock + 1 + HOLD_KEEPALIVE.length)).toEqual([...HOLD_KEEPALIVE]);
+        // After the lock: the server generation raised (had alone), then the keepalive settings.
+        const keepalive = sql.slice(lock + 1).filter((q) => q.startsWith("SET tcp_keepalives"));
+        expect(keepalive).toEqual([...HOLD_KEEPALIVE]);
       } finally {
         await s.close();
       }
@@ -3255,6 +3268,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) =>
+          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
+        );
+        await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
         const readFormat = async () =>
@@ -3406,6 +3422,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) =>
+          tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
+        );
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -4389,81 +4408,527 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a use meets its connect
 
 // What `server start` stands on: the lock is its control database connection's. PostgreSQL only,
 // which can end a connection from outside.
-describe.skipIf(TEST_BACKEND !== "postgres")(
-  "runServer: the control database's connection lost",
-  () => {
-    const pg = testPostgres(cellFromEnv());
+describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation", () => {
+  const pg = testPostgres(cellFromEnv());
 
-    it(
-      "it fails at once: health failed, nothing else served, `failed` resolves; the lock is free",
-      async () => {
-        const name = pg.name();
-        const db = await openControlDatabase(pg.cell, name, { create: true });
-        const cp = await initControlPlane(db);
-        void cp;
-        await initOAuthTables(db);
-        await initLocalAccounts(db);
-        const cfg = config();
-        await CursorKeys.createFile(cfg.handleKeyFile);
-        const warned: string[] = [];
-        const s = await runServer({
+  it(
+    "the server generation: raised by a process that starts alone, left by one that starts beside it",
+    async () => {
+      const name = pg.name();
+      const db = await openControlDatabase(pg.cell, name, { create: true });
+      await initControlPlane(db);
+      await initOAuthTables(db);
+      await initLocalAccounts(db);
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const before = await serverGeneration(db);
+      const first = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => db,
+        backend: tenants().backend,
+      });
+      try {
+        const other = await openControlDatabase(pg.cell, name);
+        expect(await serverGeneration(other)).toBe(before + 1n);
+        const beside = await runServer({
+          config: cfg,
+          version: "0.0.0-test",
+          openControl: async () => other,
+          backend: tenants().backend,
+        });
+        try {
+          expect(await serverGeneration(db)).toBe(before + 1n);
+        } finally {
+          await beside.close();
+        }
+      } finally {
+        await first.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "raised before anything is upgraded: a start alone that upgrades the tables, then fails, has raised it",
+    async () => {
+      const name = pg.name();
+      const db = await openControlDatabase(pg.cell, name, { create: true });
+      await initControlPlane(db);
+      await initOAuthTables(db);
+      await initLocalAccounts(db);
+      // Back to format 3, which has no generation yet: the start upgrades it to 4.
+      await db.write(async (tx) => {
+        await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
+        await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
+      });
+      // No handle key file: the start fails after the upgrade.
+      const cfg = config();
+      await expect(
+        runServer({
           config: cfg,
           version: "0.0.0-test",
           openControl: async () => db,
           backend: tenants().backend,
-          warn: (event) => warned.push(event),
+        }),
+      ).rejects.toThrow();
+      const after = await openControlDatabase(pg.cell, name);
+      try {
+        const format = await after.read((tx) =>
+          tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
+        );
+        expect({
+          format: format.rows[0]?.value,
+          generation: await serverGeneration(after),
+        }).toEqual({
+          format: "4",
+          generation: 1n,
         });
-        const other = await openControlDatabase(pg.cell, name);
-        const tryLock = () =>
-          other.write(async (tx) => {
-            const r = await tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
-              SERVER_LOCK.toString(),
-            ]);
-            return r.rows[0]?.got === true;
+      } finally {
+        await after.close();
+      }
+    },
+    T,
+  );
+});
+
+// A break of the control database's connection (02-architecture §7 «控制面库断开»): the server cuts
+// its tenants and takes nothing new while it opens the database again, takes the lock shared again,
+// checks the server generation, and serves on; or gives up and stops (exit 7 by its host). The
+// connection is cut from another session (`pg_terminate_backend` on the one holding the lock);
+// opening it again is held back by the case until it lets it through. PostgreSQL only: PGlite has
+// one connection to a database.
+describe.skipIf(TEST_BACKEND !== "postgres")(
+  "runServer: the control database's connection breaks",
+  () => {
+    const LOCK_HI = (BigInt.asUintN(64, SERVER_LOCK) >> 32n).toString();
+    const LOCK_LO = (BigInt.asUintN(64, SERVER_LOCK) & 0xffff_ffffn).toString();
+
+    /**
+     * A server over real connections to the control database, its reopening gated by `mode`: let
+     * through, refused, or left unanswered. The tenants' stores record being severed.
+     */
+    async function broken(reconnectMs = 30_000) {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const gate = { mode: "pass" as "pass" | "fail" | "hang" | "hang_keepalive", opened: 0 };
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const t = tenants();
+      const severed: string[] = [];
+      // The next store opened holds its `nth` read until `release` (`holdOpen`): an opening caught
+      // between the backend's open and the pool's lending it.
+      let hold:
+        | { readonly nth: number; readonly reached: () => void; readonly release: Promise<void> }
+        | undefined;
+      const holdOpen = (nth: number) => {
+        let reached!: () => void;
+        let release!: () => void;
+        const at = new Promise<void>((r) => {
+          reached = r;
+        });
+        hold = { nth, reached, release: new Promise<void>((r) => (release = r)) };
+        return { at, release };
+      };
+      const backend: TenantPoolOptions["backend"] = {
+        open: async (ref, opts) => {
+          const held = hold;
+          hold = undefined;
+          const store = await t.backend.open(ref, opts);
+          let reads = 0;
+          return new Proxy(store, {
+            get(target, k) {
+              if (k === "read" && held !== undefined) {
+                return async <R>(fn: Parameters<typeof target.read<R>>[0]) => {
+                  if (++reads === held.nth) {
+                    held.reached();
+                    await held.release;
+                  }
+                  return target.read(fn);
+                };
+              }
+              if (k === "sever") {
+                return () => {
+                  severed.push(ref.kind === "postgres" ? ref.database : "");
+                  target.sever?.();
+                };
+              }
+              const v = Reflect.get(target, k);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
           });
+        },
+      };
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: c.cp as ServerControlPlane,
+        backend,
+        name: "drew",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const token = await sessionFor(c.store, user);
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => {
+          gate.opened++;
+          if (gate.opened > 1 && gate.mode === "fail") throw new Error("not reachable now");
+          if (gate.opened > 1 && gate.mode === "hang") return new Promise<never>(() => {});
+          const conn = await secondConnection(c.dir);
+          if (gate.opened === 1 || gate.mode !== "hang_keepalive") return conn;
+          // Opened, the lock and the generation read; its keepalive settings never answered.
+          return new Proxy(conn, {
+            get(target, k) {
+              if (k === "write") {
+                return <R>(fn: Parameters<typeof target.write<R>>[0]) =>
+                  target.write((tx) =>
+                    fn(
+                      new Proxy(tx, {
+                        get(t, q) {
+                          if (q === "query") {
+                            return (sql: string, ...rest: unknown[]) =>
+                              sql.startsWith("SET tcp_keepalives")
+                                ? new Promise<never>(() => {})
+                                : (t.query as (...a: unknown[]) => unknown)(sql, ...rest);
+                          }
+                          const v = Reflect.get(t, q);
+                          return typeof v === "function" ? v.bind(t) : v;
+                        },
+                      }),
+                    ),
+                  );
+              }
+              const v = Reflect.get(target, k);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
+          });
+        },
+        backend,
+        now: () => NOW,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing: { reconnectMs },
+      });
+      const other = await secondConnection(c.dir);
+      /** Cuts the server's control connection: the session holding the server lock. */
+      const cut = async () => {
+        const r = await other.write((tx) =>
+          tx.query<{ ok: boolean }>(
+            `SELECT pg_terminate_backend(pid) AS ok FROM pg_locks
+               WHERE locktype = 'advisory' AND granted AND classid = $1::oid AND objid = $2::oid
+                 AND objsubid = 1
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+            [LOCK_HI, LOCK_LO],
+          ),
+        );
+        expect(r.rows.map((x) => x.ok)).toEqual([true]);
+      };
+      const until = async (what: () => Promise<boolean>) => {
+        for (let i = 0; i < 1000; i++) {
+          if (await what()) return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error("never so");
+      };
+      const health = async () => JSON.parse((await send(s, { path: "/health" })).body);
+      const slots = () =>
+        send(s, { path: "/v1/slots", headers: { authorization: `Bearer ${token}` } });
+      const close = async () => {
+        await s.close();
+        await other.close();
+      };
+      return {
+        c,
+        s,
+        gate,
+        warned,
+        other,
+        cut,
+        until,
+        health,
+        slots,
+        severed,
+        close,
+        token,
+        holdOpen,
+      };
+    }
+
+    it(
+      "cut and opened again: its tenants cut, meanwhile starting, /ready 503, /v1 unavailable (starting); then ready, serving on",
+      async () => {
+        const b = await broken();
         try {
-          expect(await tryLock()).toBe(false);
-          let failed = false;
-          void s.failed.then(() => {
-            failed = true;
+          // A tenant opened by a request: open when the connection is cut.
+          expect((await b.slots()).status).toBe(200);
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          expect(b.severed).toHaveLength(1);
+          expect(await b.health()).toMatchObject({
+            state: "starting",
+            reason: "control_database_lost",
           });
-          await pg.admin(
-            `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-             WHERE datname = $1 AND pid <> pg_backend_pid()
-               AND pid IN (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted)`,
-            [name],
+          expect((await send(b.s, { path: "/ready" })).status).toBe(503);
+          const refused = await b.slots();
+          expect(refused.status).toBe(503);
+          expect(JSON.parse(refused.body)).toMatchObject({
+            error: { code: "unavailable", reason: "starting", retry_after: 1 },
+          });
+          expect((await send(b.s, { path: LOGIN_PAGE })).status).toBe(503);
+          b.gate.mode = "pass";
+          await b.until(async () => (await send(b.s, { path: "/ready" })).status === 200);
+          expect(await b.health()).not.toHaveProperty("reason");
+          // Served on a new connection, the tenant opened again: the credential looked up again.
+          expect((await b.slots()).status).toBe(200);
+          const events = b.warned.map(([e]) => e);
+          expect(events).toEqual(
+            expect.arrayContaining(["control_database_lost", "control_database_reconnected"]),
           );
-          await s.failed;
-          expect(failed).toBe(true);
-          expect(warned).toContain("control_database_lost");
-          const health = await send(s, { path: "/health" });
-          expect(JSON.parse(health.body)).toMatchObject({
+          expect(events).not.toContain("control_database_given_up");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a tenant being opened at the break is cut too: its use fails retryable, nothing written without the lock",
+      async () => {
+        const b = await broken();
+        try {
+          // The request's tenant is opened for the first time: held after the backend opened it,
+          // at the opening's third read (past the log's tail, before the pool lends it).
+          const held = b.holdOpen(3);
+          const w = send(b.s, {
+            method: "POST",
+            path: "/v1/drafts",
+            headers: { authorization: `Bearer ${b.token}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              document: {
+                slot: "ledger",
+                base_version: null,
+                timezone: "Asia/Shanghai",
+                tables: [
+                  {
+                    name: "expenses",
+                    kind: "base",
+                    description: "one row per expense",
+                    time: { type: "none" },
+                    fields: [{ name: "note", type: "text", description: "what for" }],
+                  },
+                ],
+              },
+            }),
+          });
+          await held.at;
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          // Another session has the lock alone meanwhile, as a restore would.
+          const alone = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(alone.rows[0]?.got).toBe(true);
+          held.release();
+          const r = await w;
+          await b.other.write((tx) =>
+            tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
+          );
+          expect({ status: r.status, error: JSON.parse(r.body).error?.code }).toEqual({
+            status: 503,
+            error: "unavailable",
+          });
+          expect(b.severed).toHaveLength(1);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "the lock taken alone by another meanwhile: gives up (lock_taken), the server stops",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          const got = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
+          );
+          expect(got.rows[0]?.got).toBe(true);
+          b.gate.mode = "pass";
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "lock_taken" }]);
+          expect((await b.health()).state).toBe("failed");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "another process holding the lock shared meanwhile: it takes it shared too, and serves on",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          await b.other.write((tx) =>
+            tx.query("SELECT pg_advisory_lock_shared($1)", [SERVER_LOCK.toString()]),
+          );
+          b.gate.mode = "pass";
+          await b.until(async () => (await send(b.s, { path: "/ready" })).status === 200);
+          expect(b.warned.map(([e]) => e)).not.toContain("control_database_given_up");
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "the server generation raised meanwhile (the lock had alone and let go, as a restore does): gives up (generation)",
+      async () => {
+        const b = await broken();
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.until(async () => (await b.health()).reason === "control_database_lost");
+          await b.other.write(async (tx) => {
+            await tx.query("SELECT pg_advisory_lock($1)", [SERVER_LOCK.toString()]);
+            await tx.query(
+              "UPDATE control_meta SET value = ((value)::bigint + 1)::text WHERE key = 'server_generation'",
+            );
+            await tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]);
+          });
+          b.gate.mode = "pass";
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "generation" }]);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "not reachable for the whole window: gives up (unreachable) and stops as before; the lock is free",
+      async () => {
+        const b = await broken(1_500);
+        try {
+          b.gate.mode = "fail";
+          await b.cut();
+          await b.s.failed;
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+          expect(await b.health()).toMatchObject({
             state: "failed",
             reason: "control_database_lost",
           });
-          expect((await send(s, { path: "/ready" })).status).toBe(503);
+          expect((await send(b.s, { path: "/ready" })).status).toBe(503);
           // On /v1/ the contract's error: the server is stopping (05-surfaces §13, §14).
-          const v1 = await send(s, { path: "/v1/slots" });
+          const v1 = await send(b.s, { path: "/v1/slots" });
           expect(v1.status).toBe(503);
-          expect(v1.headers["retry-after"]).toBe("1");
-          expect(JSON.parse(v1.body).error).toEqual({
+          expect(JSON.parse(v1.body).error).toMatchObject({
             code: "unavailable",
             reason: "stopping",
             retry_after: 1,
-            message: "the server is stopping",
           });
-          expect((await send(s, { path: LOGIN_PAGE })).status).toBe(503);
-          expect((await send(s, { path: "/.well-known/oauth-authorization-server" })).status).toBe(
-            503,
+          const got = await b.other.write((tx) =>
+            tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+              SERVER_LOCK.toString(),
+            ]),
           );
-          // The lock went with the connection: another server may take it now.
-          expect(await tryLock()).toBe(true);
-          await other.write((tx) =>
+          expect(got.rows[0]?.got).toBe(true);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "a try that hangs, opening or reading the generation, is bounded by the window: gives up (unreachable)",
+      async () => {
+        // Opening never answers.
+        const a = await broken(1_500);
+        try {
+          a.gate.mode = "hang";
+          const at = performance.now();
+          await a.cut();
+          await a.s.failed;
+          expect(performance.now() - at).toBeLessThan(10_000);
+          expect(a.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+        } finally {
+          await a.close();
+        }
+        // Opened, the generation's row held by another session's lock: its read waits.
+        const b = await broken(1_500);
+        const holder = await secondConnection(b.c.dir);
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let locked!: () => void;
+        const isLocked = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+        const holding = holder.write(async (tx) => {
+          await tx.query("LOCK TABLE control_meta IN ACCESS EXCLUSIVE MODE");
+          locked();
+          await held;
+        });
+        try {
+          await isLocked;
+          const at = performance.now();
+          await b.cut();
+          await b.s.failed;
+          expect(performance.now() - at).toBeLessThan(10_000);
+          expect(b.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+          // The try given up does not keep its shared hold while its read still hangs: a restore
+          // gets the lock alone within moments, the read's table still locked (its statement ends
+          // on the server at the window's end, then its connection closes).
+          let alone = false;
+          for (let i = 0; i < 100 && !alone; i++) {
+            const r = await b.other.write((tx) =>
+              tx.query<{ got: boolean }>("SELECT pg_try_advisory_lock($1) AS got", [
+                SERVER_LOCK.toString(),
+              ]),
+            );
+            alone = r.rows[0]?.got === true;
+            if (!alone) await new Promise((f) => setTimeout(f, 50));
+          }
+          expect(alone).toBe(true);
+          await b.other.write((tx) =>
             tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
           );
         } finally {
-          await s.close();
-          await other.close();
+          release();
+          await holding;
+          await holder.close();
+          await b.close();
+        }
+        // Opened, the lock and the generation read, then its keepalive settings never answered.
+        const k = await broken(1_500);
+        try {
+          k.gate.mode = "hang_keepalive";
+          const at = performance.now();
+          await k.cut();
+          await k.s.failed;
+          expect(performance.now() - at).toBeLessThan(10_000);
+          expect(k.warned).toContainEqual(["control_database_given_up", { why: "unreachable" }]);
+        } finally {
+          await k.close();
         }
       },
       T,

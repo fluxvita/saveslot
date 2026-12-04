@@ -158,6 +158,67 @@ describe("TenantPool", () => {
   );
 
   it(
+    "a tenant whose store was severed, in use or idle, is opened again at its next use (02-architecture §7 «控制面库断开»)",
+    async () => {
+      const severed: string[] = [];
+      // Every store opened, to be severed as a server severs them all at a break.
+      const stores: { sever?: () => void }[] = [];
+      const cutting: StorageBackend = {
+        open: async (ref, opts) => {
+          const s = await backend.open(ref, opts);
+          let cut = false;
+          const lent = new Proxy(s, {
+            get(target, k) {
+              if (k === "sever") {
+                return () => {
+                  cut = true;
+                  severed.push(ref.kind === "postgres" ? ref.database : "");
+                };
+              }
+              if (k === "usable") return !cut && target.usable !== false;
+              const v = Reflect.get(target, k);
+              return typeof v === "function" ? v.bind(target) : v;
+            },
+          });
+          stores.push(lent);
+          return lent;
+        },
+      };
+      const reopened: string[] = [];
+      const p = pool(60_000, {
+        backend: cutting,
+        onReopen: (tenant, why) => reopened.push(`${tenant} ${why}`),
+      });
+      const idle = await tenantOf(owner());
+      const busy = await tenantOf(owner());
+      await p.use(idle.id, (t) => t.store.read((tx) => tx.query("SELECT 1")));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let inUse!: () => void;
+      const using = new Promise<void>((resolve) => {
+        inUse = resolve;
+      });
+      const busyUse = p.use(busy.id, async () => {
+        inUse();
+        await held;
+      });
+      await using;
+      for (const s of stores) s.sever?.();
+      expect(severed.sort()).toEqual([databaseOf(idle.id), databaseOf(busy.id)].sort());
+      release();
+      await busyUse;
+      const before = opened.get(databaseOf(idle.id)) ?? 0;
+      await p.use(idle.id, (t) => t.store.read((tx) => tx.query("SELECT 1")));
+      expect((opened.get(databaseOf(idle.id)) ?? 0) - before).toBe(1);
+      expect(reopened).toContain(`${idle.id} connection`);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "does not close a tenant while a use runs, though its idle time passes",
     async () => {
       const e = await tenantOf(owner());

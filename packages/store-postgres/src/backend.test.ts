@@ -582,6 +582,36 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
+      "severed, the connection ends at once: the write in progress and the one queued fail, not committed",
+      async () => {
+        const db = pg.name();
+        await withStore(db, async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE t (n INT)"));
+          let inside!: () => void;
+          const started = new Promise<void>((resolve) => {
+            inside = resolve;
+          });
+          const writing = s.write(async (tx) => {
+            await tx.query("INSERT INTO t VALUES (1)");
+            inside();
+            await tx.query("SELECT pg_sleep(10)");
+          });
+          const queued = s.write((tx) => tx.query("INSERT INTO t VALUES (2)"));
+          await started;
+          const at = performance.now();
+          s.sever();
+          expect(await codeOf(writing)).toBe("connection_lost");
+          expect(await codeOf(queued)).toBe("connection_lost");
+          // Not the sleep's ten seconds: the connection was ended under it.
+          expect(performance.now() - at).toBeLessThan(5000);
+          expect(s.usable).toBe(false);
+        });
+        await withStore(db, async (s) => expect(await count(s, "t")).toBe(0));
+      },
+      T,
+    );
+
+    it(
       "reads and writes take turns in the order they were asked",
       async () => {
         await withStore(pg.name(), async (s) => {
