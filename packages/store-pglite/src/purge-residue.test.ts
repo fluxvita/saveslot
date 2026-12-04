@@ -116,7 +116,7 @@ describe("purgeResidue on PGlite", () => {
         // Closed: the same request runs.
         await expect(
           store._call({ kind: "maintain", step: { op: "checkpoint" } }),
-        ).resolves.toEqual({});
+        ).resolves.toBeNull();
       } finally {
         await store.close();
       }
