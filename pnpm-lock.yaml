@@ -231,6 +231,15 @@ importers:
         specifier: workspace:*
         version: link:../contract
 
+  packages/connector-core:
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.5.16
+        version: 0.5.16
+      '@fluxvita/saveslot-connector-ts':
+        specifier: workspace:*
+        version: link:../connector-ts
+
   packages/connector-ts: {}
 
   packages/contract:

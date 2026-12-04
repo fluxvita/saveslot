@@ -1,0 +1,24 @@
+// connector-core: keeps what connectors report, per account, in a database of its own, and syncs
+// the parts a slot subscribes to into that slot over the service's HTTP API. A host server creates
+// it with `createConnectorCore` and mounts `handle` where connectors reach it.
+
+export {
+  type ConnectionView,
+  type ConnectorCore,
+  type ConnectorCoreOptions,
+  createConnectorCore,
+  type SourceAccountView,
+  type SubscribeRequest,
+  type SubscriptionView,
+  type SyncedEvent,
+} from "./core.ts";
+export {
+  type CoreDatabase,
+  type PgliteLike,
+  type PgPoolLike,
+  pgliteDatabase,
+  pgPoolDatabase,
+  type Queryable,
+} from "./database.ts";
+export { CoreError, type FieldDocument, type TableDocument } from "./model.ts";
+export { ORIGIN_FIELD, type SaveslotEndpoint } from "./sync.ts";

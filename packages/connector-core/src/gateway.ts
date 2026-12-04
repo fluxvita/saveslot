@@ -1,0 +1,493 @@
+// The part a connector calls: the four operations of the service the connector SDKs use
+// (`GET /v1/slots/{slot}`, `GET /v1/slots/{slot}/tables`, `POST /v1/drafts`, `POST /v1/writes`),
+// with the same shapes, so a connector reaches connector-core by its base URL and credential
+// alone. What it declares and writes is kept here, per account, and not written to the service:
+// a slot it declares is the layout of its records, and its writes are what the source has.
+//
+// Writes are by source key only: every table must declare one, since a record is kept as the
+// mirror of the source's record with that key. `update` by key keeps the record as sent (fields
+// not sent keep their value); `revoke` by key marks the source's record deleted.
+
+import {
+  type Context,
+  CoreError,
+  canonical,
+  isObject,
+  recordContext,
+  recordKey,
+  type TableDocument,
+} from "./model.ts";
+import { digest, newId } from "./seal.ts";
+
+/** The layout version a connector reads and sends: there is one, the one it created. */
+const SV = 1;
+/** Ops in one write. */
+const MAX_OPS = 500;
+/** A write's receipt is kept this long for its idempotency key. */
+const IDEMPOTENCY_MS = 24 * 3600_000;
+
+interface Connection {
+  id: string;
+  sourceAccountId: string;
+}
+
+/** A source account's records changed: called after the change is committed. */
+export type OnChanged = (sourceAccountId: string) => void;
+
+export async function handleGateway(
+  ctx: Context,
+  request: Request,
+  onChanged: OnChanged,
+): Promise<Response> {
+  try {
+    const url = new URL(request.url);
+    const route = matchRoute(request.method, url.pathname);
+    if (!route) throw new CoreError(404, "not_found", "no such operation", { reason: "route" });
+    const connection = await authenticate(ctx, request);
+    switch (route.op) {
+      case "slot":
+        return Response.json(await readSlot(ctx, connection, route.slot));
+      case "tables":
+        return Response.json(
+          await readTables(ctx, connection, route.slot, url.searchParams.get("tables")),
+        );
+      case "draft":
+        return Response.json(await draft(ctx, connection, await body(request)));
+      case "write": {
+        const result = await write(
+          ctx,
+          connection,
+          request.headers.get("idempotency-key"),
+          await body(request),
+        );
+        if (result.changed) onChanged(connection.sourceAccountId);
+        return Response.json(result.receipt);
+      }
+    }
+  } catch (err) {
+    if (err instanceof CoreError) return err.toResponse();
+    throw err;
+  }
+}
+
+type Route = { op: "slot" | "tables"; slot: string } | { op: "draft" | "write" };
+
+/** The operation a path names; it ends with the service's path, after whatever prefix the host mounts it at. */
+function matchRoute(method: string, path: string): Route | undefined {
+  let m = /\/v1\/slots\/([^/]+)$/.exec(path);
+  if (m && method === "GET") return { op: "slot", slot: decodeURIComponent(m[1] as string) };
+  m = /\/v1\/slots\/([^/]+)\/tables$/.exec(path);
+  if (m && method === "GET") return { op: "tables", slot: decodeURIComponent(m[1] as string) };
+  if (/\/v1\/drafts$/.test(path) && method === "POST") return { op: "draft" };
+  if (/\/v1\/writes$/.test(path) && method === "POST") return { op: "write" };
+  return undefined;
+}
+
+async function body(request: Request): Promise<Record<string, unknown>> {
+  const parsed: unknown = await request.json().catch(() => undefined);
+  if (!isObject(parsed))
+    throw new CoreError(400, "invalid_argument", "expected a JSON object", { reason: "malformed" });
+  return parsed;
+}
+
+/** The connection a bearer token names; a missing, unknown or disconnected one is 401, whatever the reason. */
+async function authenticate(ctx: Context, request: Request): Promise<Connection> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
+  if (token !== undefined) {
+    const { rows } = await ctx.db.query<{ id: string; source_account_id: string }>(
+      `select id, source_account_id from ${ctx.s}.connections where token_digest = $1 and status = 'connected'`,
+      [digest(token)],
+    );
+    const row = rows[0];
+    if (row) return { id: row.id, sourceAccountId: row.source_account_id };
+  }
+  throw new CoreError(401, "unauthenticated", "the credential is missing, expired or revoked");
+}
+
+async function layout(ctx: Context, c: Connection, slot: string) {
+  const { rows } = await ctx.db.query<{ slot: string; timezone: string }>(
+    `select slot, timezone from ${ctx.s}.layouts where source_account_id = $1 and lower(slot) = lower($2)`,
+    [c.sourceAccountId, slot],
+  );
+  return rows[0];
+}
+
+async function tablesOf(ctx: Context, c: Connection, slot: string): Promise<TableDocument[]> {
+  const { rows } = await ctx.db.query<{ definition: TableDocument }>(
+    `select definition from ${ctx.s}.layout_tables where source_account_id = $1 and slot = $2 order by name`,
+    [c.sourceAccountId, slot],
+  );
+  return rows.map((r) => r.definition);
+}
+
+async function readSlot(ctx: Context, c: Connection, slot: string) {
+  const found = await layout(ctx, c, slot);
+  if (!found) throw new CoreError(404, "not_found", `no slot ${slot}`, { reason: "slot" });
+  const tables = await tablesOf(ctx, c, found.slot);
+  return {
+    slots: [
+      {
+        slot: found.slot,
+        slot_id: `${c.sourceAccountId}:${found.slot}`,
+        sv: SV,
+        timezone: found.timezone,
+        tables: tables.map((t) => ({ table: t.name, kind: "base" })),
+      },
+    ],
+  };
+}
+
+async function readTables(ctx: Context, c: Connection, slot: string, names: string | null) {
+  const found = await layout(ctx, c, slot);
+  if (!found) throw new CoreError(404, "not_found", `no slot ${slot}`, { reason: "slot" });
+  const wanted = new Set(
+    (names ?? "")
+      .split(",")
+      .filter(Boolean)
+      .map((n) => n.toLowerCase()),
+  );
+  const tables = (await tablesOf(ctx, c, found.slot)).filter(
+    (t) => wanted.size === 0 || wanted.has(t.name.toLowerCase()),
+  );
+  return {
+    tables: tables.map((t) => ({
+      slot: found.slot,
+      table: t.name,
+      sv: SV,
+      kind: "base",
+      fields: t.fields,
+      external_key: t.external_key,
+    })),
+  };
+}
+
+const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
+
+/** A schema draft that creates a connector's layout. A layout once made is not changed in this version. */
+async function draft(ctx: Context, c: Connection, request: Record<string, unknown>) {
+  const doc = request["document"];
+  if (!isObject(doc))
+    throw new CoreError(400, "invalid_argument", "a draft needs a document", { param: "document" });
+  const slot = doc["slot"];
+  const timezone = doc["timezone"];
+  if (typeof slot !== "string" || !NAME.test(slot)) throw invalid("document/slot", "a slot name");
+  if (typeof timezone !== "string" || timezone === "")
+    throw invalid("document/timezone", "a time zone");
+  if (doc["base_version"] !== null) {
+    throw new CoreError(
+      501,
+      "not_in_this_version",
+      "a connector's layout cannot be changed once made",
+      {
+        reason: "layout_change",
+      },
+    );
+  }
+  const tables = doc["tables"];
+  if (!Array.isArray(tables) || tables.length === 0)
+    throw invalid("document/tables", "at least one table");
+  const seen = new Set<string>();
+  const checked = tables.map((t, i) => {
+    const table = checkTable(t, `document/tables/${i}`);
+    if (seen.has(table.name.toLowerCase()))
+      throw invalid(`document/tables/${i}/name`, "a table name used once");
+    seen.add(table.name.toLowerCase());
+    return table;
+  });
+  const now = ctx.now();
+  await ctx.db.transaction(async (tx) => {
+    const { rows } = await tx.query(
+      `insert into ${ctx.s}.layouts (source_account_id, slot, timezone, created_at) values ($1, $2, $3, $4)
+       on conflict do nothing returning slot`,
+      [c.sourceAccountId, slot, timezone, now],
+    );
+    if (rows.length === 0) {
+      throw new CoreError(
+        501,
+        "not_in_this_version",
+        "a connector's layout cannot be changed once made",
+        {
+          reason: "layout_change",
+        },
+      );
+    }
+    for (const t of checked) {
+      await tx.query(
+        `insert into ${ctx.s}.layout_tables (source_account_id, slot, name, definition) values ($1, $2, $3, $4)`,
+        [c.sourceAccountId, slot, t.name, JSON.stringify(t)],
+      );
+    }
+  });
+  return {
+    draft: newId("dr"),
+    slot,
+    slot_id: `${c.sourceAccountId}:${slot}`,
+    target_sv: SV,
+    outcome: "applied",
+    sv: SV,
+  };
+}
+
+function checkTable(t: unknown, path: string): TableDocument {
+  if (!isObject(t)) throw invalid(path, "a table");
+  const name = t["name"];
+  if (typeof name !== "string" || !NAME.test(name)) throw invalid(`${path}/name`, "a table name");
+  if (t["kind"] !== "base") throw invalid(`${path}/kind`, "a base table");
+  if (!isObject(t["time"]) || typeof t["time"]["type"] !== "string")
+    throw invalid(`${path}/time`, "a time type");
+  const fields = t["fields"];
+  if (!Array.isArray(fields) || fields.length === 0)
+    throw invalid(`${path}/fields`, "at least one field");
+  const names = new Set<string>();
+  for (const [i, f] of fields.entries()) {
+    if (
+      !isObject(f) ||
+      typeof f["name"] !== "string" ||
+      !NAME.test(f["name"]) ||
+      typeof f["type"] !== "string"
+    ) {
+      throw invalid(`${path}/fields/${i}`, "a field with a name and a type");
+    }
+    names.add(f["name"]);
+  }
+  const key = t["external_key"];
+  // Records are kept as a mirror of the source's: each needs the ID the source gives it.
+  if (
+    !Array.isArray(key) ||
+    key.length === 0 ||
+    !key.every((k) => typeof k === "string" && names.has(k))
+  ) {
+    throw new CoreError(
+      422,
+      "validation_failed",
+      `the table ${name} needs a source key (external_key) of its own fields`,
+      {
+        reason: "external_key_required",
+        param: `${path}/external_key`,
+      },
+    );
+  }
+  return t as unknown as TableDocument;
+}
+
+function invalid(param: string, expected: string): CoreError {
+  return new CoreError(400, "invalid_argument", `expected ${expected} at ${param}`, {
+    reason: "malformed",
+    param,
+  });
+}
+
+type Outcome = "created" | "updated" | "unchanged" | "revoked" | "absent";
+
+/** Writes by source key into the connection's source account. */
+async function write(
+  ctx: Context,
+  c: Connection,
+  idempotencyKey: string | null,
+  request: Record<string, unknown>,
+): Promise<{ receipt: Record<string, unknown>; changed: boolean }> {
+  const ops = request["ops"];
+  if (!Array.isArray(ops) || ops.length === 0) throw invalid("ops", "at least one op");
+  if (ops.length > MAX_OPS)
+    throw new CoreError(413, "too_large", `at most ${MAX_OPS} ops in a write`, { reason: "ops" });
+  const requestDigest = digest(canonical(request));
+  const now = ctx.now();
+  return ctx.db.transaction(async (tx) => {
+    if (idempotencyKey !== null) {
+      const { rows } = await tx.query<{
+        request_digest: string;
+        response: Record<string, unknown>;
+      }>(
+        `select request_digest, response from ${ctx.s}.idempotency where connection_id = $1 and key = $2 and created_at > $3`,
+        [c.id, idempotencyKey, new Date(now.getTime() - IDEMPOTENCY_MS)],
+      );
+      const earlier = rows[0];
+      if (earlier) {
+        if (earlier.request_digest !== requestDigest) {
+          throw new CoreError(
+            400,
+            "invalid_argument",
+            "this idempotency key was used with another request",
+            {
+              reason: "idempotency_key_reuse",
+              param: "Idempotency-Key",
+            },
+          );
+        }
+        return { receipt: { ...earlier.response, replayed: true }, changed: false };
+      }
+    }
+    const { rows: tableRows } = await tx.query<{ slot: string; definition: TableDocument }>(
+      `select slot, definition from ${ctx.s}.layout_tables where source_account_id = $1`,
+      [c.sourceAccountId],
+    );
+    const outcomes: Outcome[] = [];
+    let seq: number | undefined;
+    for (const [i, op] of ops.entries()) {
+      if (!isObject(op)) throw invalid(`ops/${i}`, "an op");
+      const found = findTable(tableRows, op["table"]);
+      if (!found) {
+        throw new CoreError(404, "unknown_table", `no table ${String(op["table"])}`, {
+          param: `ops/${i}/table`,
+          op: i,
+        });
+      }
+      const { slot, definition: table } = found;
+      const keyValues = op["external_key"];
+      if (!isObject(keyValues) || !sameKeys(Object.keys(keyValues), table.external_key)) {
+        throw new CoreError(400, "invalid_argument", `ops/${i} must name the table's source key`, {
+          reason: "external_key",
+          param: `ops/${i}/external_key`,
+          op: i,
+        });
+      }
+      for (const f of table.external_key) {
+        if (keyValues[f] === null || keyValues[f] === undefined)
+          throw invalid(`ops/${i}/external_key/${f}`, "a value");
+      }
+      const key = recordKey(table.external_key, keyValues);
+      const { rows: existing } = await tx.query<{ data: string; digest: string; deleted: boolean }>(
+        `select data, digest, deleted from ${ctx.s}.records
+         where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4 for update`,
+        [c.sourceAccountId, slot, table.name, key],
+      );
+      const before = existing[0];
+      const context = recordContext(c.sourceAccountId, slot, table.name, key);
+      if (op["intent"] === "revoke") {
+        if (!before || before.deleted) {
+          outcomes.push("absent");
+          continue;
+        }
+        seq = await nextSeq(tx, ctx.s);
+        await tx.query(
+          `update ${ctx.s}.records set deleted = true, seq = $5, updated_at = $6
+           where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
+          [c.sourceAccountId, slot, table.name, key, seq, now],
+        );
+        outcomes.push("revoked");
+        continue;
+      }
+      if (op["intent"] !== "update") {
+        throw new CoreError(
+          400,
+          "invalid_argument",
+          "only update and revoke by source key are taken here",
+          {
+            reason: "intent",
+            param: `ops/${i}/intent`,
+            op: i,
+          },
+        );
+      }
+      const set = op["set"];
+      if (!isObject(set)) throw invalid(`ops/${i}/set`, "the fields to write");
+      const declared = new Set(table.fields.map((f) => f.name));
+      for (const f of Object.keys(set)) {
+        if (!declared.has(f)) {
+          throw new CoreError(
+            422,
+            "validation_failed",
+            `the table ${table.name} has no field ${f}`,
+            {
+              reason: "unknown_field",
+              param: `ops/${i}/set/${f}`,
+              op: i,
+            },
+          );
+        }
+      }
+      const previous =
+        before && !before.deleted
+          ? (JSON.parse(ctx.sealer.open(before.data, context)) as Record<string, unknown>)
+          : {};
+      const data = { ...previous, ...set, ...keyValues };
+      const dataDigest = digest(canonical(data));
+      if (before && !before.deleted && before.digest === dataDigest) {
+        outcomes.push("unchanged");
+        continue;
+      }
+      seq = await nextSeq(tx, ctx.s);
+      await tx.query(
+        `insert into ${ctx.s}.records (source_account_id, slot, table_name, record_key, data, digest, deleted, seq, updated_at)
+         values ($1, $2, $3, $4, $5, $6, false, $7, $8)
+         on conflict (source_account_id, slot, table_name, record_key)
+         do update set data = excluded.data, digest = excluded.digest, deleted = false, seq = excluded.seq, updated_at = excluded.updated_at`,
+        [
+          c.sourceAccountId,
+          slot,
+          table.name,
+          key,
+          ctx.sealer.seal(JSON.stringify(data), context),
+          dataDigest,
+          seq,
+          now,
+        ],
+      );
+      outcomes.push(before && !before.deleted ? "updated" : "created");
+    }
+    const count = (o: Outcome) => outcomes.filter((x) => x === o).length;
+    const receipt: Record<string, unknown> = {
+      status: "saved",
+      sv: SV,
+      ...(seq === undefined ? {} : { seq }),
+      ops: outcomes.map((outcome, op_index) => ({ op_index, outcome })),
+      derived: [],
+      derived_total: 0,
+      pending: [],
+      superseded: [],
+      external_key_summary: {
+        created: count("created"),
+        updated: count("updated"),
+        unchanged: count("unchanged") + count("absent"),
+        pending: 0,
+        skipped: 0,
+        revoked: count("revoked"),
+      },
+    };
+    await tx.query(`update ${ctx.s}.connections set last_report_at = $2 where id = $1`, [
+      c.id,
+      now,
+    ]);
+    if (idempotencyKey !== null) {
+      await tx.query(
+        `insert into ${ctx.s}.idempotency (connection_id, key, request_digest, response, created_at) values ($1, $2, $3, $4, $5)
+         on conflict (connection_id, key) do update set request_digest = excluded.request_digest, response = excluded.response, created_at = excluded.created_at`,
+        [c.id, idempotencyKey, requestDigest, JSON.stringify(receipt), now],
+      );
+    }
+    return { receipt, changed: seq !== undefined };
+  });
+}
+
+async function nextSeq(
+  tx: { query<R>(sql: string, p?: readonly unknown[]): Promise<{ rows: R[] }> },
+  s: string,
+): Promise<number> {
+  const { rows } = await tx.query<{ seq: string }>(
+    `select nextval('${s}.record_seq')::text as seq`,
+  );
+  return Number(rows[0]?.seq);
+}
+
+/** `slot.table`, or the table alone when only one slot of the connector has it. */
+function findTable(
+  tables: readonly { slot: string; definition: TableDocument }[],
+  name: unknown,
+): { slot: string; definition: TableDocument } | undefined {
+  if (typeof name !== "string") return undefined;
+  const dot = name.indexOf(".");
+  const [slot, table] = dot < 0 ? [undefined, name] : [name.slice(0, dot), name.slice(dot + 1)];
+  const matches = tables.filter(
+    (t) =>
+      t.definition.name.toLowerCase() === table.toLowerCase() &&
+      (slot === undefined || t.slot.toLowerCase() === slot.toLowerCase()),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  const x = [...a].sort();
+  const y = [...b].sort();
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}

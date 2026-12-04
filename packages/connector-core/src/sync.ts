@@ -1,0 +1,274 @@
+// Syncing a subscription: the records of its source table that changed after its position go into
+// its target table in the service, by source key, through the subscription's own connection.
+// A record deleted at the source revokes its row at the version the last sync wrote, so a row the
+// user changed since becomes an item for the user rather than disappearing (03-data-model
+// «按来源键写入»). The position moves on only after the service took a batch; a batch sent again
+// carries the same idempotency key and is applied once.
+
+import { type Context, CoreError, isObject, recordContext, type TableDocument } from "./model.ts";
+
+/** Records in one write to the service. */
+const BATCH = 100;
+
+export interface SaveslotEndpoint {
+  /** The service's base URL, e.g. `https://saveslot.example.com/`. */
+  readonly baseUrl: string;
+  readonly fetch?: typeof fetch;
+}
+
+export interface Subscription {
+  id: string;
+  account: string;
+  source_account_id: string;
+  source_slot: string;
+  source_table: string;
+  fields: string[];
+  target_slot: string;
+  target_table: string;
+  kernel_token: string;
+  position: string;
+}
+
+/** The field a target table names its source account by: part of its source key. */
+export const ORIGIN_FIELD = "origin";
+
+/** Calls the service with a subscription's connection. */
+export async function callService(
+  endpoint: SaveslotEndpoint,
+  token: string,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<Record<string, unknown>> {
+  const url = new URL(
+    path,
+    endpoint.baseUrl.endsWith("/") ? endpoint.baseUrl : `${endpoint.baseUrl}/`,
+  );
+  const response = await (endpoint.fetch ?? fetch)(url, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json",
+      "x-task-id": "connector-core",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...headers,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const parsed: unknown = await response.json().catch(() => undefined);
+  if (!response.ok || !isObject(parsed)) {
+    const error = isObject(parsed) && isObject(parsed["error"]) ? parsed["error"] : {};
+    throw new CoreError(
+      response.status === 401 ? 401 : 502,
+      typeof error["code"] === "string" ? error["code"] : "bad_reply",
+      `${method} ${url.pathname}: ${typeof error["message"] === "string" ? error["message"] : response.status}`,
+      { upstream_status: response.status },
+    );
+  }
+  return parsed;
+}
+
+/** The target table a subscription writes: the chosen fields, the source key and the origin. */
+export function targetTable(
+  source: TableDocument,
+  fields: readonly string[],
+  name: string,
+): Record<string, unknown> {
+  const keep = new Set([...source.external_key, ...fields]);
+  const chosen = source.fields.filter((f) => keep.has(f.name));
+  const time =
+    source.time.type === "event" && source.time.field !== undefined && keep.has(source.time.field)
+      ? source.time
+      : { type: "none" };
+  return {
+    name,
+    kind: "base",
+    description: source.description ?? name,
+    time,
+    fields: [
+      {
+        name: ORIGIN_FIELD,
+        type: "text",
+        required: true,
+        description: "The source account the record comes from",
+      },
+      ...chosen,
+    ],
+    external_key: [ORIGIN_FIELD, ...source.external_key],
+  };
+}
+
+/** Creates the target table in the slot when it is not there; one already there must have the same source key. */
+export async function ensureTargetTable(
+  endpoint: SaveslotEndpoint,
+  token: string,
+  slot: string,
+  table: Record<string, unknown>,
+): Promise<void> {
+  const current = await callService(
+    endpoint,
+    token,
+    "GET",
+    `v1/slots/${encodeURIComponent(slot)}/schema`,
+  );
+  const document = current["document"];
+  if (!isObject(document) || !Array.isArray(document["tables"])) {
+    throw new CoreError(502, "bad_reply", "the slot's schema is not readable");
+  }
+  const name = String(table["name"]).toLowerCase();
+  const existing = document["tables"].find(
+    (t) => isObject(t) && String(t["name"]).toLowerCase() === name,
+  );
+  if (isObject(existing)) {
+    const key = Array.isArray(existing["external_key"]) ? existing["external_key"].map(String) : [];
+    const want = (table["external_key"] as string[]).map(String);
+    if (key.join(",") !== want.join(",")) {
+      throw new CoreError(
+        409,
+        "conflict",
+        `the slot already has a table ${String(table["name"])} with another source key`,
+        {
+          reason: "target_table",
+        },
+      );
+    }
+    return;
+  }
+  const receipt = await callService(endpoint, token, "POST", "v1/drafts", {
+    document: {
+      slot,
+      base_version: current["sv"],
+      timezone: document["timezone"],
+      tables: [table],
+    },
+  });
+  if (receipt["outcome"] !== "applied") {
+    throw new CoreError(409, "conflict", "adding the table waits for the user's confirmation", {
+      reason: "schema_pending",
+    });
+  }
+}
+
+/** Syncs one subscription until it has caught up; returns the records it sent. */
+export async function syncSubscription(
+  ctx: Context,
+  endpoint: SaveslotEndpoint,
+  sub: Subscription,
+): Promise<number> {
+  const token = ctx.sealer.open(sub.kernel_token, `subscription:${sub.id}`);
+  const { rows: declared } = await ctx.db.query<{ definition: TableDocument }>(
+    `select definition from ${ctx.s}.layout_tables where source_account_id = $1 and slot = $2 and name = $3`,
+    [sub.source_account_id, sub.source_slot, sub.source_table],
+  );
+  const source = declared[0]?.definition;
+  if (!source)
+    throw new CoreError(404, "not_found", "the subscribed table is gone", {
+      reason: "source_table",
+    });
+  const keyFields = source.external_key;
+  const chosen = sub.fields.filter((f) => !keyFields.includes(f));
+  const target = `${sub.target_slot}.${sub.target_table}`;
+  // A write without `sv` is read at the version this connection last read (04-contract «sv»): read
+  // the target table first, so a table added since is seen.
+  const tables = await callService(
+    endpoint,
+    token,
+    "GET",
+    `v1/slots/${encodeURIComponent(sub.target_slot)}/tables?${new URLSearchParams({ tables: sub.target_table })}`,
+  );
+  const read = Array.isArray(tables["tables"]) ? tables["tables"][0] : undefined;
+  if (!isObject(read) || typeof read["sv"] !== "number") {
+    throw new CoreError(404, "not_found", `the slot has no table ${sub.target_table}`, {
+      reason: "target_table",
+    });
+  }
+  const sv = read["sv"];
+  let position = Number(sub.position);
+  let sent = 0;
+  for (;;) {
+    const { rows } = await ctx.db.query<{
+      record_key: string;
+      data: string;
+      deleted: boolean;
+      seq: string;
+    }>(
+      `select record_key, data, deleted, seq::text as seq from ${ctx.s}.records
+       where source_account_id = $1 and slot = $2 and table_name = $3 and seq > $4
+       order by seq limit ${BATCH}`,
+      [sub.source_account_id, sub.source_slot, sub.source_table, position],
+    );
+    if (rows.length === 0) return sent;
+    const last = Number(rows.at(-1)?.seq);
+    const { rows: mapped } = await ctx.db.query<{
+      record_key: string;
+      row_id: string;
+      ver: string;
+    }>(
+      `select record_key, row_id, ver from ${ctx.s}.row_map where subscription_id = $1 and record_key = any($2)`,
+      [sub.id, rows.map((r) => r.record_key)],
+    );
+    const map = new Map(mapped.map((m) => [m.record_key, m]));
+    const ops: Record<string, unknown>[] = [];
+    const keys: string[] = [];
+    for (const r of rows) {
+      if (r.deleted) {
+        const m = map.get(r.record_key);
+        // Never synced: nothing to take back.
+        if (!m) continue;
+        ops.push({ intent: "revoke", table: target, row: m.row_id, ver: m.ver });
+        keys.push(r.record_key);
+        continue;
+      }
+      const data = JSON.parse(
+        ctx.sealer.open(
+          r.data,
+          recordContext(sub.source_account_id, sub.source_slot, sub.source_table, r.record_key),
+        ),
+      ) as Record<string, unknown>;
+      const set: Record<string, unknown> = {};
+      for (const f of chosen) if (data[f] !== undefined) set[f] = data[f];
+      // A record with none of the chosen fields has nothing to write.
+      if (Object.keys(set).length === 0) continue;
+      const external_key: Record<string, unknown> = { [ORIGIN_FIELD]: sub.source_account_id };
+      for (const f of keyFields) external_key[f] = data[f];
+      ops.push({ intent: "update", table: target, external_key, set });
+      keys.push(r.record_key);
+    }
+    if (ops.length > 0) {
+      const receipt = await callService(
+        endpoint,
+        token,
+        "POST",
+        "v1/writes",
+        { sv, ops },
+        { "idempotency-key": `${sub.id}.${position}.${last}` },
+      );
+      const results = Array.isArray(receipt["ops"]) ? receipt["ops"] : [];
+      await ctx.db.transaction(async (tx) => {
+        for (const [i, result] of results.entries()) {
+          const key = keys[i];
+          if (key === undefined || !isObject(result) || !isObject(result["target"])) continue;
+          const row = result["target"]["row"];
+          const ver = result["ver"];
+          if (typeof row !== "string" || typeof ver !== "string") continue;
+          await tx.query(
+            `insert into ${ctx.s}.row_map (subscription_id, record_key, row_id, ver) values ($1, $2, $3, $4)
+             on conflict (subscription_id, record_key) do update set row_id = excluded.row_id, ver = excluded.ver`,
+            [sub.id, key, row, ver],
+          );
+        }
+      });
+      sent += ops.length;
+    }
+    // Moved on only from where this run started: another process that got there first is not undone.
+    const { rows: moved } = await ctx.db.query(
+      `update ${ctx.s}.subscriptions set position = $3, last_sync_at = $4, last_error = null
+       where id = $1 and position = $2 returning id`,
+      [sub.id, position, last, ctx.now()],
+    );
+    if (moved.length === 0) return sent;
+    position = last;
+  }
+}
