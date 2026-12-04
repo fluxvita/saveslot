@@ -811,3 +811,77 @@ describe("found in review", () => {
     T,
   );
 });
+
+describe("a request key used again past its window", () => {
+  const at = (iso: string) =>
+    createOpsContext({
+      tenant: TENANT,
+      actor: USER,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" } as never,
+      idempotency_window: 600_000,
+      idempotency_key_window: 86_400_000,
+      now: iso,
+      confirmation: null,
+    });
+  const keyed = (iso: string, table: string, what: string, key = "k1") =>
+    write(s.store, at(iso), {
+      sv: 1,
+      idempotency_key: key,
+      ops: [{ intent: "insert", table, set: { what } }],
+    }) as Promise<Any>;
+  // Rows of explicit idempotency keys: the only ones with a content fingerprint (one key here).
+  const keys = () =>
+    rows<{ key: string; op: unknown }>(
+      "SELECT key, op FROM request_keys WHERE fingerprint IS NOT NULL ORDER BY op",
+    );
+
+  it(
+    "within its window: sent again it gives the first receipt; with other content it is refused",
+    async () => {
+      const a = await keyed("2026-11-06T03:00:00.000Z", "ledger.spend", "tea");
+      const again = await keyed("2026-11-06T05:00:00.000Z", "ledger.spend", "tea");
+      expect(again.replayed).toBe(true);
+      expect(again.ops[0].target.row).toBe(a.ops[0].target.row);
+      await expect(keyed("2026-11-06T06:00:00.000Z", "ledger.spend", "milk")).rejects.toThrow(
+        /used for another request/,
+      );
+      expect((await keys()).length).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "past its window: a new operation takes it, the earlier one's row stays, and the latest is the one met",
+    async () => {
+      await keyed("2026-11-06T03:00:00.000Z", "ledger.spend", "tea");
+      const b = await keyed("2026-11-08T03:00:00.000Z", "ledger.spend", "milk");
+      expect(b.replayed).not.toBe(true);
+      expect((await keys()).length).toBe(2);
+      const again = await keyed("2026-11-08T04:00:00.000Z", "ledger.spend", "milk");
+      expect(again.replayed).toBe(true);
+      expect(again.ops[0].target.row).toBe(b.ops[0].target.row);
+    },
+    T,
+  );
+
+  it(
+    "taken by a slot that is then wholly deleted: the other slot's row stays, and the replay is the live state",
+    async () => {
+      const diary = await slotId("diary");
+      await keyed("2026-11-06T03:00:00.000Z", "ledger.spend", "tea");
+      await keyed("2026-11-08T03:00:00.000Z", "diary.notes", "rain");
+      const [first] = await keys();
+      // A later minute than the writes above for the deletion events.
+      minute = 60 * 24 * 5;
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      await tombstone(diary, { upto: c, confirmed: c });
+      expect(await keys()).toEqual([first]);
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+    },
+    T,
+  );
+});
