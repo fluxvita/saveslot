@@ -267,6 +267,25 @@ export async function clearSlotBlocks(
   return cleared;
 }
 
+/**
+ * The wholly deleted slots of the log (09 §3.2, §5.9 «整个 slot 的删除»): the header `slot` of each
+ * whole slot's tombstone (a `deletion.executed` whose `target` has `upto`). Read from the
+ * tombstones' headers and `target` metadata blocks only, before a replay applies any event: the
+ * events of these slots are not applied, but their tombstones.
+ */
+export async function wholeSlotTombstones(tx: ReadTx): Promise<ReadonlySet<string>> {
+  const r = await tx.query<{ slot: string; body: string | null }>(
+    `SELECT e.slot, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.type = 'deletion.executed' AND e.slot IS NOT NULL`,
+  );
+  const out = new Set<string>();
+  for (const x of r.rows) {
+    const t = x.body === null ? undefined : decodeCanonical(x.body);
+    if (t !== null && typeof t === "object" && !Array.isArray(t) && "upto" in t) out.add(x.slot);
+  }
+  return out;
+}
+
 /** `verify` over the whole log, read in batches. */
 export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResult> {
   const v = new LogVerifier();
