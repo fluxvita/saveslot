@@ -154,6 +154,7 @@ const subscription = await core.subscribe({
   targetSlot: "fitness_log",
   targetTable: "weight",        // 不填就用来源表的名字
   connection: { token, id },    // 服务连接；取消订阅时会把 id 还给宿主
+  labels: { table: "体重", fields: { kg: "体重（kg）" } }, // 可选：用用户的语言给表和字段起名
 });
 ```
 
@@ -162,7 +163,8 @@ const subscription = await core.subscribe({
 - 选中的字段，定义和连接器声明的一样；
 - 来源键，加一个标明来源账户的 `origin` 字段；
 - 用 `origin` 加来源键作这张表的来源键，两个来源不会互相覆盖；
-- 选了来源表的时间字段，就用它作事件时间，否则不带时间。
+- 选了来源表的时间字段，就用它作事件时间，否则不带时间；
+- 表和字段的说明，`labels` 里给了就用它，没给就用连接器自己的。
 
 同名的表已经存在时，来源键相同就沿用，不同就拒绝（`409`）。然后把来源已有的数据回填进去。
 
@@ -202,7 +204,7 @@ sequenceDiagram
 | `disconnect(account, id)` | 停用一个连接；不是这个账号的返回 `404`。已上报的数据保留。 |
 | `sources(account)` | 来源账户、记录数、结构、表和字段。 |
 | `subscribe(request)` | 建目标表并回填，返回订阅。 |
-| `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）。 |
+| `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）、`connection`（它写入用的服务连接，宿主据此把它和用户自己的 Agent、密钥区分开）。 |
 | `unsubscribe(account, id)` | 返回 `{ connection }`：要吊销的服务连接。 |
 | `catchUp()` | 同步所有落后的订阅；清掉过期的幂等键。 |
 | `idle()` | 等进行中的同步结束（测试、停机时用）。 |

@@ -74,6 +74,11 @@ export interface SubscriptionView {
   readonly lastError: string | null;
   /** Changes in the source after what was synced. */
   readonly behind: number;
+  /**
+   * The service connection the subscription writes with, when the host gave its ID: the host can
+   * tell it from the connections people made themselves (agents, keys).
+   */
+  readonly connection: string | null;
 }
 
 export interface SubscribeRequest {
@@ -91,6 +96,14 @@ export interface SubscribeRequest {
    * only, read and write, and schema when the target table is to be created.
    */
   readonly connection: { readonly token: string; readonly id?: string };
+  /**
+   * What the target table and its fields are called in the slot, in the person's language: its
+   * description and each field's. The connector's own descriptions when left out.
+   */
+  readonly labels?: {
+    readonly table?: string;
+    readonly fields?: Readonly<Record<string, string>>;
+  };
 }
 
 export interface ConnectorCore {
@@ -217,10 +230,11 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       target_table: string;
       last_sync_at: Date | null;
       last_error: string | null;
+      kernel_connection: string | null;
       behind: string;
     }>(
       `select s.id, s.source_account_id, a.source, s.source_slot, s.source_table, s.fields, s.target_slot,
-              s.target_table, s.last_sync_at, s.last_error,
+              s.target_table, s.last_sync_at, s.last_error, s.kernel_connection,
               (select count(*) from ${s}.records r where r.source_account_id = s.source_account_id
                  and r.slot = s.source_slot and r.table_name = s.source_table and r.seq > s.position)::text as behind
        from ${s}.subscriptions s join ${s}.source_accounts a on a.id = s.source_account_id
@@ -239,6 +253,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       lastSyncAt: r.last_sync_at ? new Date(r.last_sync_at).toISOString() : null,
       lastError: r.last_error,
       behind: Number(r.behind),
+      connection: r.kernel_connection,
     }));
   };
 
@@ -370,7 +385,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
         options.saveslot,
         req.connection.token,
         req.targetSlot,
-        targetTable(source, req.fields, name),
+        targetTable(source, req.fields, name, req.labels),
       );
       const id = newId("sb");
       await ctx.db.query(

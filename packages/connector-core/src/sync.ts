@@ -75,9 +75,15 @@ export function targetTable(
   source: TableDocument,
   fields: readonly string[],
   name: string,
+  labels: { readonly table?: string; readonly fields?: Readonly<Record<string, string>> } = {},
 ): Record<string, unknown> {
   const keep = new Set([...source.external_key, ...fields]);
-  const chosen = source.fields.filter((f) => keep.has(f.name));
+  const chosen = source.fields
+    .filter((f) => keep.has(f.name))
+    .map((f) => {
+      const label = labels.fields?.[f.name];
+      return label ? { ...f, description: label } : f;
+    });
   const time =
     source.time.type === "event" && source.time.field !== undefined && keep.has(source.time.field)
       ? source.time
@@ -85,14 +91,14 @@ export function targetTable(
   return {
     name,
     kind: "base",
-    description: source.description ?? name,
+    description: labels.table ?? source.description ?? name,
     time,
     fields: [
       {
         name: ORIGIN_FIELD,
         type: "text",
         required: true,
-        description: "The source account the record comes from",
+        description: labels.fields?.[ORIGIN_FIELD] ?? "The source account the record comes from",
       },
       ...chosen,
     ],

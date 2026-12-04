@@ -289,6 +289,37 @@ describe("subscribing", () => {
     expect(table["time"]).toMatchObject({ type: "event", field: "started_at" });
   });
 
+  it("names the target table and its fields as the host says, in the person's language", async () => {
+    const { sourceAccount } = await source();
+    const slot = await userSlot();
+    const connection = await issue();
+    const sub = await core.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: ["started_at", "minutes"],
+      targetSlot: slot,
+      targetTable: "nights",
+      connection,
+      labels: { table: "睡眠", fields: { minutes: "睡眠时长（分钟）", origin: "来源" } },
+    });
+    const table = await schemaTable(slot, "nights");
+    expect(table["description"]).toBe("睡眠");
+    const described = Object.fromEntries(
+      (table["fields"] as { name: string; description: string }[]).map((f) => [
+        f.name,
+        f.description,
+      ]),
+    );
+    expect(described).toMatchObject({ minutes: "睡眠时长（分钟）", origin: "来源" });
+    // A field the host gave no name keeps the connector's own description.
+    expect(described["started_at"]).toBe("When it started");
+    // The subscription's view names the service connection it writes with.
+    expect(sub.connection).toBe(connection.id);
+    expect((await core.subscriptions("acc_ada"))[0]?.connection).toBe(connection.id);
+  });
+
   it("makes a table without event time when the time field is not chosen", async () => {
     const { sourceAccount } = await source();
     const slot = await userSlot();

@@ -154,6 +154,7 @@ const subscription = await core.subscribe({
   targetSlot: "fitness_log",
   targetTable: "weight",        // the source table's name when left out
   connection: { token, id },    // the service connection; its id is given back on unsubscribe
+  labels: { table: "Weight", fields: { kg: "Weight (kg)" } }, // optional: names in the person's language
 });
 ```
 
@@ -162,7 +163,8 @@ const subscription = await core.subscribe({
 - the chosen fields, as the connector declared them;
 - the source key, and an `origin` field naming the source account;
 - `origin` and the source key as the table's source key, so two sources never collide;
-- the event time when the source table's time field is chosen, no time otherwise.
+- the event time when the source table's time field is chosen, no time otherwise;
+- the table's and fields' descriptions from `labels` where given, the connector's own otherwise.
 
 A table of that name already there is used when it has the same source key, refused otherwise (`409`). Then it fills the table with what the source has (the backfill).
 
@@ -202,7 +204,7 @@ sequenceDiagram
 | `disconnect(account, id)` | Stops a connection; `404` when it is not the account's. What it reported stays. |
 | `sources(account)` | Source accounts, their record counts, layouts, tables and fields. |
 | `subscribe(request)` | Creates the target table, fills it; the subscription. |
-| `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, and `behind` (changes not synced yet). |
+| `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, `behind` (changes not synced yet), and `connection` (the service connection it writes with, so the host can keep it out of the person's own agents and keys). |
 | `unsubscribe(account, id)` | `{ connection }`: the service connection to revoke. |
 | `catchUp()` | Syncs every subscription that is behind; clears expired idempotency keys. |
 | `idle()` | Waits for the syncs under way (tests, shutdown). |
