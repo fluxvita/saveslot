@@ -458,6 +458,15 @@ export function trackedItems(
       const gone = new Set(left.flatMap((k) => candRefs.get(`${t.item}/${k}`) ?? []));
       x.refs = x.refs.filter((r) => !gone.has(refKeyOf(r)));
     }
+    // 09 §5.8 item.refreshed `restored_candidates`: those candidates are the item's again, given
+    // again by index in the same event.
+    const back = (t as { restored_candidates?: number[] }).restored_candidates;
+    if (e.header.type === "item.refreshed" && back !== undefined && back.length > 0) {
+      x.dropped = new Set([...(x.dropped ?? [])].filter((k) => !back.includes(k)));
+      for (const [k, keys] of refsAt) candRefs.set(`${t.item}/${k}`, keys);
+      const have = new Set(x.refs.map(refKeyOf));
+      x.refs = [...x.refs, ...refs.filter((r) => !have.has(refKeyOf(r)))];
+    }
     // Candidates re-given by a refresh keep their indices: only the merge base may change.
     if (e.header.type !== "item.created" && t.merge_base_op !== undefined)
       x.mergeBase = t.merge_base_op as OpNumber;

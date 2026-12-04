@@ -1586,7 +1586,7 @@ interface ResolveResult extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** deletion 的 cancel。 */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver: Ver }>;                       // 受影响行 / 实体的新 ver
+    rows: Array<{ target: TargetRef; ver?: Ver }>;                      // 受影响行 / 实体的新 ver；撤回后不存在的不给
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // 退回原状态的写入
     restored: ItemId[];                                                 // 恢复的事项
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // 保持"已被取代"的事项及改过它的写入
@@ -1601,7 +1601,7 @@ interface ResolveResult extends CommonResult {
     premise_affected?: PremiseAffected;   // 撤回让前提的值变了或恢复了：新带上与撤掉标记的依赖行
   };
   replayed?: true;
-  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执。
+  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执；deletion 的 cancel 没有触发的写入，指的是 cancelled（重放时 lists 指 reverted，derived_values 指 derived）。
    *  重放时按日志重建不出的部分，或回执超出外化面的结果预算时截短的部分。操作号、目标、新 ver、生成的事项 ID 不截。 */
   omitted?: WriteResult["omitted"];
 }

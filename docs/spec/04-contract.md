@@ -609,7 +609,7 @@ Not provided in 0.2.0 yet: migrations that require rebuilding the physical table
 
 ### `delete`
 
-Not provided in 0.2.0 yet: `delete` and canceling a deletion (`resolve` with `deletion` · `cancel`) report `not_in_this_version`. `delete` is provided from 0.4.0 on, the cases this version refuses as a whole being in [`07-scope-v1.md`](07-scope-v1.md) section 7; canceling a deletion is not provided yet, and what this section says of it is the design.
+Not provided in 0.2.0 yet: `delete` and canceling a deletion (`resolve` with `deletion` · `cancel`) report `not_in_this_version`. `delete` and canceling a deletion are provided from 0.4.0 on, the cases this version refuses as a whole being in [`07-scope-v1.md`](07-scope-v1.md) section 7.
 
 - The only parameter is `confirm` (the `dc_` returned by `deletion_preview`). It only executes and does not preview.
 - **Order of judgement**: the caller does not see the slot this `dc_` is bound to whole now (section 12, including a range narrowed after the `dc_` was issued) → the same answer as for a `dc_` the service never issued, `invalid_argument` (`malformed`), before anything else, an already executed one not replayed either, the answer telling nothing of what it binds; this `dc_` has already been executed → returns the original result, `replayed: true`; the signature has expired or the restore count does not match → `handle_expired`; there is a write within the affected scope later than the preview → `preview_outdated` (with the new preview and a new `dc_`).
@@ -791,6 +791,7 @@ For the shape of the error object, the fields each error code carries, and which
   - a handle reports `handle_expired` (`restored`). After an import, handles are also invalidated because the signing key and tenant ID differ, and the same error is reported;
   - `pi_` reports `not_found` when it does not exist in the restored log (data-model "After deletion · The deletion register").
 - The confirming user and credential are recorded in the confirmation record, not in the handle; the hash of the impact summary bound by `dc_` is written into the content block of the "deletion confirmed" event and is deleted at expiry along with the deleted content.
+- **Signed handles are not encrypted** (`dc_`, `cur_`): the signature only ensures a handle was not altered, and its holder can read what it binds: in a `dc_` the deletion ID, the source data IDs, the slot ID, the seq and the restore count; in a `cur_` the query position. These IDs are opaque and hold no content; a caller holding someone else's handle can read them, but when it does not see every target, the answer it gets with the handle is the same as with a handle the service never gave (`deletion_preview`, `delete`).
 
 ## 16. Outer errors
 

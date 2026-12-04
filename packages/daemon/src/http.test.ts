@@ -332,6 +332,75 @@ describe("HTTP's own", () => {
     ]);
   });
 
+  it("a deletion cancelled: POST /v1/pending/{id}/resolution, with saveslot.delete; without it 403", async () => {
+    const w = await http({
+      method: "POST",
+      path: "/v1/writes",
+      token: session,
+      body: JSON.stringify({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a ferry ride the user wants forgotten" }],
+        ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-18" } }],
+      }),
+    });
+    expect(w.status).toBe(200);
+    const id = (
+      JSON.parse(
+        (
+          await http({
+            method: "GET",
+            path: `/v1/sources?q=${encodeURIComponent("ferry ride")}`,
+            token: session,
+          })
+        ).body,
+      ) as { sources: { id: string }[] }
+    ).sources[0]?.id as string;
+    const preview = await http({
+      method: "POST",
+      path: "/v1/deletions/preview",
+      token: session,
+      body: JSON.stringify({ kind: "privacy", sources: [id] }),
+    });
+    const confirm = (JSON.parse(preview.body) as { confirm: string }).confirm;
+    const done = await http({
+      method: "POST",
+      path: "/v1/deletions",
+      token: session,
+      body: JSON.stringify({ confirm }),
+    });
+    expect(done.status).toBe(202);
+    const deletion = (JSON.parse(done.body) as { deletion: { id: string } }).deletion.id;
+    const issued = await driver(session, "connections.issue", {
+      name: "cancel-writer",
+      scopes: ["saveslot.read", "saveslot.write"],
+    });
+    if (!("result" in issued)) throw new Error(JSON.stringify(issued.error));
+    const writer = String(issued.result["token"]);
+    const cancel = (token: string) =>
+      http({
+        method: "POST",
+        path: `/v1/pending/${deletion}/resolution`,
+        token,
+        body: JSON.stringify({ decision: "cancel" }),
+      });
+    const refused = await cancel(writer);
+    expect([refused.status, err(refused)["code"], err(refused)["required_scope"]]).toEqual([
+      403,
+      "insufficient_scope",
+      "saveslot.delete",
+    ]);
+    const ok = await cancel(session);
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toMatchObject({
+      id: deletion,
+      type: "deletion",
+      decision: "cancel",
+      cancelled: { restored: [], kept_effective: [] },
+    });
+    const again = await cancel(session);
+    expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([200, true]);
+  });
+
   it("an unknown route is 404 (route); a route of a later version is 501", async () => {
     const r = await http({ method: "GET", path: "/v1/nowhere", token: session });
     expect([r.status, err(r)["code"], err(r)["reason"]]).toEqual([404, "not_found", "route"]);

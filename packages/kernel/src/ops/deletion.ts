@@ -513,8 +513,8 @@ export async function repreviewDeletion(
   });
 }
 
-const verOf = (seq: Seq, rc: number) => `v${seq}.${rc}`;
-const itemVerOf = (id: string, seq: Seq, rc: number) => `iv_${id.slice(3)}.${seq}.${rc}`;
+export const verOf = (seq: Seq, rc: number) => `v${seq}.${rc}`;
+export const itemVerOf = (id: string, seq: Seq, rc: number) => `iv_${id.slice(3)}.${seq}.${rc}`;
 
 function receiptOf(
   preview: DeletionPreview,
@@ -755,7 +755,7 @@ function namingFor(
  * `ver`»: store/version-ops.ts): the deletion's own where it changed the row's cells, the row's
  * version as it was where it did not. By row or entity ID; one missing has no cell.
  */
-async function versionsAt(
+export async function versionsAt(
   tx: ReadTx,
   slot: string,
   rows: readonly { readonly table: string; readonly id: string }[],

@@ -1,5 +1,5 @@
 // How an item closed (04-contract-types §4.8 `ItemResolution`, the item's `superseded`): from its
-// latest item.resolved or item.superseded event. The item's details and resolve's item_closed
+// latest item.resolved or item.superseded event, unless a later cancellation put it back. The item's details and resolve's item_closed
 // refusal give the same shape from here; each names the principal its own way.
 
 import type { SupersededReason } from "@fluxvita/saveslot-contract-core";
@@ -47,7 +47,19 @@ export async function closingOf(tx: ReadTx, id: string) {
      ORDER BY e.seq DESC LIMIT 1`,
     [id],
   );
-  const x = r.rows[0];
+  // A supersession a later cancellation took back (its `restored_items`, 09 §5.9): the item is
+  // open again, and nothing closed it.
+  const back =
+    r.rows[0]?.type === "item.superseded"
+      ? await tx.query(
+          `SELECT 1 FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'restored_items'
+           WHERE e.type = 'deletion.cancelled' AND e.seq > $2 AND c.body IS NOT NULL
+             AND c.body::jsonb @> jsonb_build_array($1::text)
+           LIMIT 1`,
+          [id, Number(r.rows[0].seq)],
+        )
+      : undefined;
+  const x = back !== undefined && back.rows.length > 0 ? undefined : r.rows[0];
   const target = x === undefined ? undefined : (JSON.parse(x.body) as Blocks);
   let by: number | undefined;
   if (x?.type === "item.superseded" && typeof target?.["by_event"] === "number") {

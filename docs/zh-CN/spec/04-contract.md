@@ -609,7 +609,7 @@
 
 ### `delete`
 
-0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`。0.4.0 起提供 `delete`，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节；撤回删除尚未提供，本节讲它的部分是设计。
+0.2.0 尚未提供：`delete` 与撤回删除（`resolve` 的 `deletion` · `cancel`）报 `not_in_this_version`。0.4.0 起提供 `delete` 与撤回删除，这一版整次拒绝的情形见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节。
 
 - 参数只有 `confirm`（`deletion_preview` 返回的 `dc_`）。只执行，不预览。
 - **判定顺序**：调用方当前看不全这个 `dc_` 绑定的 slot（第 12 节，含签发 `dc_` 之后范围被收窄）→ 与本服务没签发过的 `dc_` 同样回答，`invalid_argument`（`malformed`），排在一切之前，已执行过的也不重放，回答不透露它绑定了什么；这个 `dc_` 已经执行过 → 返回原结果，`replayed: true`；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
@@ -791,6 +791,7 @@
   - 句柄报 `handle_expired`（`restored`）。导入后句柄另因签名密钥与租户 ID 不同而失效，报的是同一个错误；
   - `pi_` 在恢复出的日志里不存在时报 `not_found`（data-model「删除之后 · 删除登记」）。
 - 确认的用户与凭证记在确认记录里，不在句柄里；`dc_` 绑定的影响摘要哈希写进"删除已确认"事件的内容区，随被删内容到期删除。
+- **签名的句柄不加密**（`dc_`、`cur_`）：签名只保证它没被改过，持有者能读出它绑定的内容——`dc_` 里的删除 ID、源数据 ID、slot ID、操作号与恢复次数，`cur_` 里的查询位置。这些 ID 是不透明的，不含任何内容；拿到别人句柄的调用方能读出它们，但看不到全部目标时，拿它得到的回答与拿到一个服务从未给出的句柄相同（`deletion_preview`、`delete`）。
 
 ## 16. 外层错误
 

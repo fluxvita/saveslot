@@ -381,7 +381,8 @@ export interface ResolveResult extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** deletion `cancel`. */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver: Ver }>;
+    /** `ver`: the row's new version; absent when it does not exist after the cancellation. */
+    rows: Array<{ target: TargetRef; ver?: Ver }>;
     reverted: Array<{ seq: Seq; target: TargetRef }>;
     restored: ItemId[];
     kept_superseded: Array<{ item: ItemId; by: Seq }>;
