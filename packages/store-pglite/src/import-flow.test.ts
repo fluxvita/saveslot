@@ -794,39 +794,29 @@ describe("runImport checks before ④ that the staging log ends in what step ③
   );
 
   it(
-    "a tombstone of a placeholder after ③'s event passes: ④ and the swap run, and ⑥ refuses it as it refuses any deletion event today",
+    "a tombstone of a placeholder after ③'s event passes the check before ④: the import completes",
     async () => {
-      // ③ adds these after the import's event (09 §5.2); that step is not in this version, and
-      // finishImport refuses a log with deletion events until their registry is built. Once both
-      // are in, this import completes.
+      // ③ adds these after the import's event (09 §5.2); that step is not in this version (it
+      // refuses a placeholder export holding a pending deletion, ./import-deletions.test.ts), so
+      // one is appended here as it will be, without apply: the check before ④ lets it through.
       const t = await target();
       const staging = await staged();
       const three = stepThree.get(staging);
       if (three === undefined) throw new Error("not staged");
       await appendTombstone(staging, "import", "import_placeholder");
-      const importId = newImportId();
-      let swapped = false;
-      const e = await runImport({
+      const r = await runImport({
         target: t.dir.current,
         anchor: t.anchor,
         tenant: TARGET as never,
-        importId,
+        importId: newImportId(),
         ...stagedFor(staging),
         swap: async () => {
-          swapped = true;
           t.dir.current = staging;
           return staging;
         },
-      }).then(
-        (r) => r,
-        (x: unknown) => x,
-      );
-      expect(swapped).toBe(true);
-      expect((await t.anchor.read(TARGET)).importInProgress).toBe(importId);
-      expect(e).toBeInstanceOf(OpsError);
-      expect((e as OpsError).message).toBe(
-        "finishImport: the imported log holds deletion events; their registry is not built yet",
-      );
+      });
+      expect(r).toEqual({ finished: true, highWater: three.importSeq + 1, restoreCount: 1 });
+      expect((await t.anchor.read(TARGET)).importInProgress).toBeUndefined();
     },
     T,
   );
@@ -892,54 +882,6 @@ describe("finishImport refuses, the marker kept and the anchor unchanged", () =>
     expect(before.importInProgress).toBe(importId);
     return e instanceof OpsError ? e.code : e;
   };
-
-  it(
-    "a log holding a deletion event: its registry is not built yet (internal)",
-    async () => {
-      const t = await target();
-      const staging = await open("staging");
-      const s = await importIntoStaging({ staging, body: bodyOf(file) });
-      // Put in by hand: an import refuses a file holding one until apply knows deletions.
-      await staging.write((tx) =>
-        appendOperation(tx, {
-          actor: IMPORTER as never,
-          now: "2026-11-11T00:40:00.000Z" as never,
-          events: [
-            {
-              type: "deletion.confirmed",
-              slot: `sl_${"3".repeat(16)}`,
-              blocks: {
-                ctx: {
-                  now: "2026-11-11T00:40:00.000Z",
-                  today: "2026-11-11",
-                  ruleset_version: 1,
-                  policy_version: 1,
-                  literal_checker: "literal@1",
-                },
-                target: {
-                  deletion: `pi_${"5".repeat(16)}`,
-                  sources: [],
-                  due_at: "2026-11-12T00:00:00.000Z",
-                },
-                positions: [],
-              },
-            } as never,
-          ],
-        }),
-      );
-      await appendImportEvent(staging, {
-        user: IMPORTER as never,
-        tenant: TARGET as never,
-        // The file as it would end with the event in it.
-        manifest: { ...s.manifest, ...(await logEndOf(staging)) },
-        now: "2026-11-11T01:00:00.000Z" as never,
-      });
-      const importId = newImportId();
-      await steps(t, staging, importId, 5);
-      expect(await refused(t, staging, importId)).toBe("internal");
-    },
-    T,
-  );
 
   it(
     "a log that does not end in the import's event (internal)",

@@ -39,7 +39,7 @@ export type RegistryReconciled =
   | { readonly kind: "log_behind_registry"; readonly mismatches: readonly RegistryMismatch[] };
 
 /** A deletion as the log has it: the `deletions` table `apply` keeps from the log's events. */
-interface LoggedDeletion {
+export interface LoggedDeletion {
   readonly id: string;
   readonly kind: string;
   readonly state: Exclude<LogDeletionState, "none">;
@@ -47,7 +47,7 @@ interface LoggedDeletion {
   readonly confirmedSeq: Seq;
 }
 
-async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
+export async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
   const r = await tx.query<{
     id: string;
     kind: string;
@@ -65,10 +65,11 @@ async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
 }
 
 /**
- * A registry entry made from the log, for a deletion the registry lacks: its sources and positions
- * from its `deletion.confirmed` event (09 §5.9 `target`, `positions`: metadata, never removed).
+ * A registry entry made from the log, for a deletion the registry lacks (here, and at an import's
+ * step ⑥): its sources and positions from its `deletion.confirmed` event (09 §5.9 `target`,
+ * `positions`: metadata, never removed).
  */
-async function entryFromLog(
+export async function entryFromLog(
   tx: ReadTx,
   d: LoggedDeletion,
   state: DeletionEntry["state"],
