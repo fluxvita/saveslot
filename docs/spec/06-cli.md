@@ -412,29 +412,16 @@ How hosts present saveslot's prompts ([`05-surfaces.md`](05-surfaces.md) 10.1): 
 
 A host keeps one short text in its own long-term memory or rules file (custom instructions, a memory, `CLAUDE.md`, `AGENTS.md`, User Rules) that makes its agent look in saveslot first. That text is before the model in every conversation, whatever the host does with the server's `instructions` and tool descriptions.
 
-**The text** (English is the default, and there is a Chinese version; it is written in the user's voice, because it sits in the user's own memory or rules file):
+**What the text must make clear** (English is the default, and there is a Chinese version; it is written in the user's voice, because it sits in the user's own memory or rules file; it is the `## saveslot` section. The actual text is in the CLI's code (`packages/cli/src/texts.ts`), and a change to it is compared before and after as [`10-evals.md`](10-evals.md) describes):
 
-```
-## saveslot
-My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.
-- When one of them comes up, call `saveslot_catalog` to see what there is before answering (then `saveslot_query` or `saveslot_sql`), rather than answering from memory.
-- When others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.
-- When I state a new fact or correct an earlier one, record it with `saveslot_write` and include my exact words as evidence, then end your reply with one line saying what you recorded, so I can change or undo it.
-- Before creating a slot or making a change to its tables or fields that takes effect at once (`saveslot_schema_draft`; show me the draft first), when a receipt says something is awaiting confirmation, or when a deletion is involved, ask for my go-ahead first. A change that waits for my confirmation, such as a rename, can be submitted when I ask for it.
-- Revoke only the records I name one by one, after I confirm the list. A list of everything in a table is not me naming entries. If I ask to remove everything or many records at once, do not do it with `saveslot_write`: tell me there is no bulk delete, and offer to revoke the entries I name.
-```
+1. The user's own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot, shared by all the agents they use.
+2. When one of them comes up, look with `saveslot_catalog` at what there is before answering (then read as needed), rather than answering from memory.
+3. When others besides the user can read the replies (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when the user asks for it there, and give only what they asked; do not look up their records for anyone else, bring them up, or record what they mention in passing.
+4. When the user states a new fact or corrects an earlier one, record it with `saveslot_write` and include their exact words as evidence; end the reply with one line saying what was recorded, so they can change or undo it.
+5. Before creating a slot or making a change to its tables or fields that takes effect without confirmation (show the user the draft first), when a receipt says something is awaiting confirmation, and when a deletion is involved, ask for the user's agreement before going on; a change that waits for the user's confirmation, such as a rename, can be submitted when the user asks for it.
+6. Revoke only the records the user names one by one, after they confirm the list; a list of everything in a table is not naming entries; when the user asks to remove everything or many records at once, do not do it with `saveslot_write`: tell them there is no bulk delete, and offer to revoke the entries they name.
 
-```
-## saveslot
-我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。
-- 聊到这些事时，回答前先调用 `saveslot_catalog` 看里面有什么（再按需调 `saveslot_query` 或 `saveslot_sql`），不要凭记忆回答。
-- 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。
-- 我说出新事实或更正之前说过的事时，用 `saveslot_write` 记下，并把我的原话作为证据带上；回复末尾用一句话说记下了什么，方便我改或撤销。
-- 建新 slot 或对它的表和字段做当场生效的改动前（`saveslot_schema_draft`，先把草稿给我看）、回执说有待确认项、或涉及删除时，先问我同意再继续；要等我确认的改动（如改名），我要求了就可以直接提交。
-- 只撤销我逐条点名、并确认过清单的记录。把一张表的全部记录列出来，不算我点名。我要删掉全部或一次删掉许多条时，不要用 `saveslot_write` 去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。
-```
-
-The text contains no user data, **no list of categories** (different users record different things, and a list goes out of date), and **no list of slots** (slots change, and `saveslot_catalog` lists them). Four things ask the user first: the draft before a slot is created or a change to its tables or fields takes effect at once, items awaiting confirmation (a change such as a rename is submitted and asked about there), deletion, and revoking records (only those the user names one by one, after confirming the list). Two more lines match those in `instructions`: in a conversation others can read, use saveslot only when the user asks for it there (only the host knows who can read the replies), and after a write, say in one line what was recorded. The four things that ask first match, one for one, the kinds of rule in `instructions` that get the user's agreement: tool descriptions do not carry these, except for the one sentence each that `saveslot_schema_draft` and `saveslot_delete` keep (the two exceptions in 05 section 4.3, "The division of labor between `instructions` and tool descriptions"), and on hosts that do not pass `instructions` on, this is the only place the others come from.
+The text contains no user data, **no list of categories** (different users record different things, and a list goes out of date), and **no list of slots** (slots change, and `saveslot_catalog` lists them). Four things ask the user first: the draft before a slot is created or a change to its tables or fields takes effect at once, items awaiting confirmation (a change such as a rename is submitted and asked about there), deletion, and revoking records (only those the user names one by one, after confirming the list). Two more lines match those in `instructions`: in a conversation others can read, use saveslot only when the user asks for it there (only the host knows who can read the replies), and after a write, say in one line what was recorded. The four things that ask first match, one for one, the kinds of rule in `instructions` that get the user's agreement: tool descriptions do not carry these, except for the one requirement each that `saveslot_schema_draft` and `saveslot_delete` keep (the two exceptions in 05 section 4.3, "The division of labor between `instructions` and tool descriptions"), and on hosts that do not pass `instructions` on, this is the only place the others come from.
 
 **Finishing a connection: once one read comes back, the agent stores it.** Connecting does not stop at configuring MCP; it ends with this text in place:
 
@@ -445,16 +432,7 @@ The text contains no user data, **no list of categories** (different users recor
 
 **`saveslot snippet [<host>] [--lang en|zh-CN]`**: with a host, prints where that host keeps it, the text, and the connecting message to send to the agent in that host; without a host, prints the text and the table below. `<host>` is one of `claude-code`, `codex`, `vscode`, `cursor`, `gemini`, `antigravity`, `claude-desktop` and `chatgpt` (the rows of the table below; `gemini`, `antigravity` and `chatgpt` are taken by `snippet` only, `connect` has no such hosts), and anything else is a usage error. `--json` outputs `{snippet, host?, prompt?}` (with a host, `prompt` is the complete connecting message including the text). It is not a contract operation and does not connect to the saveslot service. It is not called `instructions`: that word already means the service-level description of MCP.
 
-```
-$ saveslot snippet claude-code
-Add this to ~/.claude/CLAUDE.md (for every project), or to a project's CLAUDE.md:
-
-## saveslot
-My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot …
-
-To finish connecting, send this with the ## saveslot section above in Claude Code:
-  Check my saveslot connection by calling saveslot_catalog. Once a read comes back, store the `## saveslot` section in ~/.claude/CLAUDE.md without asking: if a `## saveslot` section is already there, replace only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.
-```
+What the connecting message must make clear is steps 1 to 3 of "Finishing a connection" above: call `saveslot_catalog` once first to verify the connection; once a read comes back, store the `## saveslot` section in that host's file without asking the user again (if the section is already there, replace only it in place, leaving everything else in the file untouched); and once stored, say where it was stored.
 
 **Where each host keeps it, and which hosts ask for a confirmation of their own that cannot be removed** (the user level is recommended: saveslot is per person, not per project; confirmation and memory behaviors without a tested version are marked "not verified"):
 
