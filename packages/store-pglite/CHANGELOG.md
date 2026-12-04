@@ -1,5 +1,41 @@
 # @fluxvita/saveslot-store-pglite
 
+## 0.3.0
+
+### Patch Changes
+
+- 876f4a9: On a Linux without glibc, such as Alpine, a command that takes the local home's lock (`init`, `start`, `stop`, `status`, `setup`) no longer ends in a stack trace: it says in one line that the lock cannot be taken on this platform and that macOS, or Linux with glibc, is needed, and exits with code 5. Commands that take no lock run as before.
+- 8fd027c: The storage port's `purgeResidue(tables)` cleans up the residue a physical deletion leaves, in place, on both backends: the tables rewritten, the statistics and the write-ahead log, then a check. It answers whether it got done (`ok: false` with `dead_not_removable` or `snapshot_timeout` is no failure), and refuses a name that is not one of the tenant's tables. PGlite now runs with `wal_recycle=off`. A PostgreSQL store reports at open whether its role and instance allow the in-place clean-up (`residueMode`), and a step refused for want of a grant throws `purge_permission`. Nothing calls it yet: privacy deletion is not offered in this version.
+- Updated dependencies [aded1b6]
+- Updated dependencies [919a21e]
+- Updated dependencies [3656884]
+- Updated dependencies [a83edc8]
+- Updated dependencies [72b2266]
+- Updated dependencies [68abd35]
+- Updated dependencies [d66b74f]
+- Updated dependencies [b26c23a]
+- Updated dependencies [8d23cf5]
+- Updated dependencies [75bb9d1]
+- Updated dependencies [d7497fe]
+- Updated dependencies [24cb128]
+- Updated dependencies [c4280d9]
+- Updated dependencies [00e072f]
+- Updated dependencies [8fd027c]
+- Updated dependencies [5ecbe55]
+- Updated dependencies [2d408da]
+- Updated dependencies [f828f4d]
+- Updated dependencies [098bdd3]
+- Updated dependencies [13d4485]
+- Updated dependencies [5f7c63f]
+- Updated dependencies [a87354c]
+- Updated dependencies [1e6fe07]
+- Updated dependencies [b05cfa6]
+- Updated dependencies [d149419]
+- Updated dependencies [9549778]
+- Updated dependencies [18df5ab]
+- Updated dependencies [75bb9d1]
+  - @fluxvita/saveslot-kernel@0.3.0
+
 ## 0.3.0-rc.1
 
 ### Patch Changes
