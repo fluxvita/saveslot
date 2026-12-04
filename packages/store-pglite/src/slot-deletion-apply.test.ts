@@ -349,6 +349,71 @@ describe("a whole slot's deletion, applied", () => {
   );
 
   it(
+    "the tombstone removes the slot's read records: a read of it only whole, a read of both only its part",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      const sRow = ((await note("one")) as Any).ops[0].target.row as string;
+      const kRow = (
+        (await write(s.store, ctx(), {
+          sv: 1,
+          ops: [{ intent: "insert", table: "ledger.spend", set: { what: "tea" } }],
+        })) as Any
+      ).ops[0].target.row as string;
+      const [mine] = await tablesOf(diary);
+      const [theirs] = await tablesOf(ledger);
+      await s.store.write(async (tx) => {
+        const read = (id: string, slot: string | null, table: string | null, op: string) =>
+          tx.query(
+            `INSERT INTO read_log (read_id, actor, at, pos, operation, slot_id, table_id)
+             VALUES ($1, $2, '2026-11-05T03:00:00.000Z', 1, $5, $3, $4)`,
+            [id, USER, slot, table, op],
+          );
+        const row = (id: string, k: number, table: string, target: string) =>
+          tx.query(
+            "INSERT INTO read_log_rows (read_id, k, table_id, target, ver_op) VALUES ($1, $2, $3, $4, 1)",
+            [id, k, table, target],
+          );
+        const last = (target: string, kind: string, id: string) =>
+          tx.query(
+            `INSERT INTO last_read (actor, target, kind, op, restore_count, read_id)
+             VALUES ($1, $2, $3, 1, 0, $4)`,
+            [USER, target, kind, id],
+          );
+        await read("rd_a", diary, mine as string, "query");
+        await row("rd_a", 0, mine as string, sRow);
+        // One sql read of both slots.
+        await read("rd_b", null, null, "sql");
+        await row("rd_b", 0, mine as string, sRow);
+        await row("rd_b", 1, theirs as string, kRow);
+        await read("rd_c", ledger, theirs as string, "query");
+        await row("rd_c", 0, theirs as string, kRow);
+        await last(diary, "sv", "rd_a");
+        await last(sRow, "ver", "rd_b");
+        await last(kRow, "ver", "rd_c");
+        await last(ledger, "sv", "rd_c");
+      });
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      await tombstone(diary, { upto: c, confirmed: c });
+      expect(await rows("SELECT read_id FROM read_log ORDER BY read_id")).toEqual([
+        { read_id: "rd_b" },
+        { read_id: "rd_c" },
+      ]);
+      expect(
+        await rows("SELECT read_id, table_id, target FROM read_log_rows ORDER BY read_id, k"),
+      ).toEqual([
+        { read_id: "rd_b", table_id: theirs, target: kRow },
+        { read_id: "rd_c", table_id: theirs, target: kRow },
+      ]);
+      expect(await rows("SELECT target, kind FROM last_read ORDER BY kind, target")).toEqual([
+        { target: ledger, kind: "sv" },
+        { target: kRow, kind: "ver" },
+      ]);
+    },
+    T,
+  );
+
+  it(
     "the tombstone writes a row for each deletion it lists, closed by it, inserted or updated",
     async () => {
       const diary = await slotId("diary");

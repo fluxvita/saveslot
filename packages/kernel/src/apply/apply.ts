@@ -2572,12 +2572,49 @@ export async function applyEvents(
 }
 
 /**
+ * The read records of a wholly deleted slot (09 «整个 slot 的删除»; 03-data-model «读取记录»): a read of
+ * this slot only goes whole, with its rows, the last-read entries it gave and its possibly-affected
+ * mark; a read of other slots too keeps all but this slot's rows. Last-read entries naming the
+ * slot, its rows or entities, or its items go as well. Run first: the slot's rows and items are
+ * known from the materialized state still.
+ */
+async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
+  const only = (
+    await tx.query<{ read_id: string }>(
+      `SELECT r.read_id FROM read_log r WHERE r.slot_id = $1
+         OR (EXISTS (SELECT 1 FROM read_log_rows x WHERE x.read_id = r.read_id)
+           AND NOT EXISTS (SELECT 1 FROM read_log_rows x
+             WHERE x.read_id = r.read_id AND NOT (x.table_id = ANY($2))))`,
+      [slot, [...tables]] as never,
+    )
+  ).rows.map((x) => x.read_id);
+  const t = [...tables];
+  const steps: readonly [string, readonly unknown[]][] = [
+    [
+      "DELETE FROM possibly_affected WHERE read_id IN (SELECT n FROM read_log WHERE read_id = ANY($1))",
+      [only],
+    ],
+    [
+      `DELETE FROM last_read WHERE read_id = ANY($3)
+         OR (kind = 'sv' AND target = $1)
+         OR (kind = 'ver' AND target IN (SELECT row_id FROM row_origins WHERE table_id = ANY($2)))
+         OR (kind = 'item' AND target IN (SELECT id FROM pending_items WHERE slot_id = $1))`,
+      [slot, t, only],
+    ],
+    ["DELETE FROM read_log_rows WHERE read_id = ANY($1) OR table_id = ANY($2)", [only, t]],
+    ["DELETE FROM read_log WHERE read_id = ANY($1)", [only]],
+  ];
+  for (const [sql, args] of steps) await tx.query(sql, args as never);
+}
+
+/**
  * Deletes everything of a wholly deleted slot from the materialized state (09 §5.9 «整个 slot 的删除»):
  * the rows keyed by its slot ID, by one of its tables (`tables`, every version's, IDs unique in the
  * tenant), or by one of its events (`events.slot`). Its rows in `deletions` stay; the tombstone
  * sets them (`deletion_close`).
  */
 async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
+  await purgeReads(tx, slot, tables);
   const events = "SELECT seq FROM events WHERE slot = $1";
   const items = "SELECT id FROM pending_items WHERE slot_id = $1";
   const bySlot: readonly string[] = [
@@ -2591,8 +2628,6 @@ async function purgeSlot(tx: Tx, slot: string, tables: readonly string[]): Promi
     `DELETE FROM premise_decls WHERE op IN (${events})`,
     `DELETE FROM derived_reads WHERE derived_seq IN (${events})`,
     "DELETE FROM sources WHERE slot_id = $1",
-    // The local tables that name the slot's reads and fields (09 «整个 slot 的删除»).
-    "DELETE FROM possibly_affected WHERE read_id IN (SELECT n FROM read_log WHERE slot_id = $1)",
     "DELETE FROM catalog WHERE slot_id = $1",
     "DELETE FROM migrations WHERE slot_id = $1",
     "DELETE FROM schema_versions WHERE slot_id = $1",
