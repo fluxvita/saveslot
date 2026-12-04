@@ -33,7 +33,7 @@ A tenant has one append-only log. Each entry in the log is an **event**, which c
 | Valid intervals | Object `{"from": <point>, "to": <point>}`, closed on the left and open on the right; an omitted end is open: omitted `to` means it continues indefinitely, omitted `from` means the start is open, and `{}` with both ends omitted is the whole of time. An open start and the whole of time appear only on "existence" (the resolved interval of a contribution, §5.7 `span/existence/…`, and the entries of an item that concern "existence", §5.8 `current/<k>` and so on, such as the write-back entry that reverts a whole-entity revocation, or when a write-back over the whole of time is cut apart by other entries) and in the first segment of `scope_valid` (only the first segment may omit `from`; the whole of time is written as `[{}]`). Field intervals and intervals given by the caller always have `from`. The form of a point follows the granularity of the table: `date` granularity uses a date, `instant` granularity uses a time |
 | Booleans, enums | JSON booleans; enums use lower-case snake_case strings |
 | Field values | See §1.3 |
-| Hashes, checksums | 64-character lower-case hexadecimal strings |
+| Hashes, checksums | 64-character lower-case hexadecimal strings. This is how the event format and export files write them; how storage keeps them is not set here ([`02-architecture.md`](02-architecture.md) §8 "Storage format v1"), and what is read back and exported is still this text |
 
 ### 1.3 How field values are written
 
