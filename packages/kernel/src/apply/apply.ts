@@ -1827,11 +1827,12 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     }
     case "request_key":
-      // A key may be used again once its window has passed: the latest operation holds it.
+      // A key may be used again once its window has passed: each operation keeps its own row and
+      // the latest is the one a request meets. The earlier one's row stays, so that taking a later
+      // operation away (a whole slot's tombstone) leaves the key as a replay without it has it.
       await tx.query(
         `INSERT INTO request_keys (key, op, at, fingerprint) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (key) DO UPDATE SET op = EXCLUDED.op, at = EXCLUDED.at,
-           fingerprint = EXCLUDED.fingerprint`,
+         ON CONFLICT (key, op) DO UPDATE SET at = EXCLUDED.at, fingerprint = EXCLUDED.fingerprint`,
         [c.key, c.op, c.at, c.fingerprint],
       );
       return;

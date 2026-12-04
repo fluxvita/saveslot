@@ -373,10 +373,12 @@ CREATE INDEX pending_items_target ON pending_items (target_table, target_row);`,
     class: "materialized",
     reconciled: true,
     ddl: `CREATE TABLE request_keys (
-  key ${T} PRIMARY KEY,             -- request key or explicit idempotency key; content
+  key ${T} NOT NULL,                -- request key or explicit idempotency key; content
   op BIGINT NOT NULL,
   at ${T} NOT NULL,
-  fingerprint ${T}                  -- explicit idempotency keys: request content fingerprint
+  fingerprint ${T},                 -- explicit idempotency keys: request content fingerprint
+  -- A key used again past its window: a row for each operation, the latest the one in force
+  PRIMARY KEY (key, op)
 );
 CREATE INDEX request_keys_at ON request_keys (at);`,
   },

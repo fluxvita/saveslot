@@ -490,7 +490,8 @@ export async function requestKeyHit(
   since: string,
 ): Promise<{ op: OpNumber; fingerprint: string | null } | undefined> {
   const r = await tx.query<{ op: unknown; fingerprint: string | null }>(
-    "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2",
+    // The key's latest operation: one used again past its window keeps a row for each.
+    "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2 ORDER BY op DESC LIMIT 1",
     [key, since],
   );
   const x = r.rows[0];
