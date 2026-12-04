@@ -1,5 +1,4 @@
-// Import into an empty tenant, server mode (docs/zh-CN/spec/02-architecture.md §8 «格式版本、导出、导入
-// 与恢复» steps ①–⑥ and «Re-entry», §5 «The tenant directory»; 04-contract.md §17 `import`).
+// Import into an empty tenant, server mode (docs/zh-CN/spec/02-architecture.md §8 «Format versions, export, import and restore» steps ①–⑥ and «Re-entry», §5 «The tenant directory»; 04-contract.md §17 `import`).
 //
 // The import holds the tenant with the pool's `exclusive`, refusing (`importing`), from its first
 // step through ⑥: meanwhile the tenant's other requests get `unavailable` (`importing`) and a second
@@ -54,7 +53,12 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import type { ServerControl, TenantId, UserId } from "./control-plane.ts";
-import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
+import {
+  type ImportHold,
+  type ImportHolders,
+  ImportHoldLost,
+  ImportNotMarked,
+} from "./import-holders.ts";
 import { appendImportEventCounted } from "./import-result.ts";
 import { ControlPlaneError, setStagingIn, swapInStagingIn } from "./server-control-plane.ts";
 import { databaseOf } from "./server-tenant.ts";
@@ -296,7 +300,13 @@ async function holding<T>(
   }
   let succeeded = false;
   try {
-    await hold.mark(importId);
+    await hold.mark(importId).catch((e: unknown) => {
+      // A whole tenant's deletion started first (§8 «The hold across processes»): nothing done, busy.
+      if (e instanceof ImportNotMarked) {
+        throw new TenantPoolError("tenant_deleting", "the tenant is being deleted");
+      }
+      throw e;
+    });
     const r = await run(importId, hold);
     succeeded = true;
     return r;

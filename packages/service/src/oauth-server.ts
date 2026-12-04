@@ -21,12 +21,13 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import { SCOPES, type Scope } from "./auth.ts";
-import type {
-  ConnectionId,
-  ControlPlane,
-  CredentialEntry,
-  TenantId,
-  UserId,
+import {
+  type ConnectionId,
+  type ControlPlane,
+  type CredentialEntry,
+  isFrozen,
+  type TenantId,
+  type UserId,
 } from "./control-plane.ts";
 import { type IdentityProvider, UserSessionError } from "./identity.ts";
 import { audienceOf, pkceMatches } from "./oauth-authorize.ts";
@@ -425,7 +426,8 @@ export async function redeemCode(
   if (taken.grant.kind === "connection") {
     const tenant = await deps.control.tenant(c.tenant);
     const state = tenant === undefined ? "unknown" : await deps.identity.userState(tenant.owner);
-    if (state !== "active") {
+    // Frozen by a whole tenant's deletion: as a disabled account (02-architecture §9 «Deleting a whole tenant (server mode)»).
+    if (state !== "active" || isFrozen(tenant)) {
       await deps.store.voidGrant(id, now);
       throw new TokenError("invalid_grant", "the account is not active");
     }
