@@ -1,8 +1,9 @@
 // The DB Worker: owns the tenant's PGlite instance (02-architecture §7). Every read and write of
 // the tenant goes through this thread, one request at a time. See protocol.ts for the messages.
 //
-// This file must not import workspace packages at run time (only types): the worker is started
-// from the package's own files and resolves imports without the workspace's "source" condition.
+// At run time this file imports from no workspace package but the kernel (the upgrade steps and
+// their runner): the worker is started from the package's own files, and without the workspace's
+// "source" condition it resolves the kernel to its build (`dist`), which must then be current.
 
 import { parentPort } from "node:worker_threads";
 import { type Extension, PGlite } from "@electric-sql/pglite";

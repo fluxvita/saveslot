@@ -301,7 +301,7 @@ describe("before the upgrade, a caller's hook with PGlite shut down and the lock
   );
 });
 
-describe("what is refused before any upgrade", () => {
+describe("what is refused: before any upgrade, or in a step", () => {
   it(
     "a format older than any released version wrote: format_too_old; newer than the kernel's: format_too_new",
     async () => {
