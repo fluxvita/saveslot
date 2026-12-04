@@ -4,13 +4,53 @@
 
 按账号保存连接器上报的数据，放在它自己的库里；slot 订阅其中一部分时，把这部分同步进那个 slot。
 
-用连接器 SDK（`@fluxvita/saveslot-connector-ts`，或它的 Android、iOS、Flutter 版）写的连接器，访问 connector-core 的方式和访问服务一样：一个基础地址加一个凭证。它声明的结构、写入的记录都存在这里，作为来源的镜像，不写进服务。服务里的 slot 通过订阅取用其中一部分：选中的表和字段按来源键写进这个 slot 自己的一张表，之后跟着来源变化。
+**连接器**从某个外部系统（手机的健康库、邮箱、运动平台）采集一类记录，代用户上报。用连接器 SDK（[`@fluxvita/saveslot-connector-ts`](../connector-ts/README.zh-CN.md)，或它的 Android、iOS、Flutter 版）写的连接器，访问 connector-core 的方式和访问服务完全一样：一个基础地址加一个凭证。connector-core 把上报的数据当作**来源的镜像**保存，在 **slot 订阅**之前不往服务里写任何东西；订阅之后，slot 选中的表和字段按来源键写进这个 slot 自己的一张表，之后跟着来源的每一次变化。
 
-connector-core 是一个库，不是一个服务：宿主服务创建它，把它挂在连接器访问的路径上，并在自己的路由里替已登录的用户调用它。它只经 HTTP 调用服务，和其他调用方一样。
+```mermaid
+flowchart LR
+  C1[连接器<br/>connector-ts] -->|凭证| G
+  C2[手机上的连接器<br/>Android / iOS SDK] -->|凭证| G
+  subgraph H[宿主服务]
+    G[connector-core]
+    D[(它自己的库<br/>PostgreSQL 或 PGlite)]
+    G --- D
+  end
+  G -->|每个订阅一个连接<br/>按来源键写入| S[(saveslot<br/>slot)]
+```
+
+connector-core 是**库，不是服务**。宿主服务创建它，把它挂在连接器访问的路径上，在自己的路由里替已登录的用户调用它，并定时调用它的补齐。它只经 HTTP 调用服务，和其他调用方一样，不引用内核的任何代码。托管部署和自部署用法相同。
+
+## 目录
+
+- [概念](#概念)
+- [安装](#安装)
+- [在宿主里创建](#在宿主里创建)
+- [连接连接器](#连接连接器)
+- [连接器上报的数据](#连接器上报的数据)
+- [订阅](#订阅)
+- [变化怎么同步到 slot](#变化怎么同步到-slot)
+- [API](#api)
+- [错误](#错误)
+- [安全](#安全)
+- [当前限制](#当前限制)
+
+## 概念
+
+| 名词 | 含义 |
+|---|---|
+| **账号** | 宿主说是谁登录了，用宿主自己的标识。connector-core 不负责认证人，由宿主负责。 |
+| **来源** | 来源的种类，由宿主命名：`health-connect`、`gmail`。 |
+| **来源账户** | 每个账号每种来源一个。这个账号在这个来源上的所有设备、所有授权都报进同一个来源账户，记录只存一份。 |
+| **连接** | 报进来源账户的一次设备安装或一次厂商授权，有自己的凭证。同一次安装再连接一次，会换一个新凭证。 |
+| **结构** | 连接器用 `addSlot`、`addTable` 声明的内容：它的记录在 connector-core 里怎么存。不是服务里的 slot。 |
+| **记录** | 来源里的一条记录，按来源键保存，加密存放。 |
+| **订阅** | 服务里的一个 slot 取用某张来源表的部分字段，写进自己的一张表；带一个为它签发的服务连接。 |
 
 ## 安装
 
 还没发到 npm，目前是本仓库的私有包。需要 Node.js 24 或以上。
+
+数据库由宿主提供：一个 [`pg`](https://node-postgres.com) 连接池，或一个 [PGlite](https://pglite.dev) 实例，通过下面的适配器传入。connector-core 自己没有运行时依赖。
 
 ## 在宿主里创建
 
@@ -21,19 +61,31 @@ import { createConnectorCore, pgliteDatabase } from "@fluxvita/saveslot-connecto
 const core = createConnectorCore({
   database: pgliteDatabase(new PGlite("./connector-core")), // PostgreSQL 用 pgPoolDatabase(pool)
   schema: "connector_core",                                   // 它的表放在这个 schema 里
-  key: secretKey,                                             // 32 字节：记录和令牌加密保存
+  key: secretKey,                                             // 32 字节，从密钥管理里取
   saveslot: { baseUrl: "https://saveslot.example.com/" },     // 订阅写入的服务
+  onSynced: (e) => notifyClients(e.account, e.slot),          // 可选
+  onSyncError: (subscription, err) => log(err),               // 可选
 });
 await core.migrate();
 
 // 连接器访问的位置：任何以服务自己的路径结尾的路径。
 app.all("/connector/v1/*", (c) => core.handle(c.req.raw));
 
-// 定时调用：把同步失败而落后的订阅补上。
+// 定时调用，同一时间只在一个进程里：补上同步失败而落后的订阅。
 setInterval(() => void core.catchUp(), 60_000);
 ```
 
-宿主有多个进程时，同一时间只让其中一个调用 `catchUp`；connector-core 自己不开定时器。
+| 选项 | 必填 | |
+|---|---|---|
+| `database` | 是 | 一个 `CoreDatabase`：PostgreSQL 用 `pgPoolDatabase(pool)`，PGlite 用 `pgliteDatabase(db)`，也可以自己实现（`query` 和 `transaction`）。 |
+| `key` | 是 | 32 字节。用来加密记录和订阅令牌（AES-256-GCM）。放在库外面；丢了它，用它加密的内容就打不开了。 |
+| `saveslot` | 是 | `{ baseUrl, fetch? }`：订阅写入的服务；`fetch` 用于自定义传输（本地开发时走 unix socket）。 |
+| `schema` | 否 | 表所在的 PostgreSQL schema，默认 `connector_core`：小写字母、数字和下划线。 |
+| `now` | 否 | 时钟，测试用。 |
+| `onSynced` | 否 | 某个订阅把变化写进 slot 之后调用：`{ account, subscription, slot, records }`。 |
+| `onSyncError` | 否 | 同步失败后调用。下次有变化或补齐时会重试。 |
+
+`migrate()` 在表不存在时建表，每次启动都可以调用。由更新的版本建的库会被拒绝。
 
 ## 连接连接器
 
@@ -41,46 +93,155 @@ setInterval(() => void core.catchUp(), 60_000);
 
 ```ts
 const { connection, token } = await core.connect({
-  account,                  // 已登录的用户，按宿主自己的标识
-  source: "health-connect", // 来源的种类：每个账号每种来源一个来源账户
+  account,                  // 已登录的用户，用宿主自己的标识
+  source: "health-connect", // 每个账号每种来源一个来源账户
   installation,             // 一次设备安装，或一次厂商授权
-  label: "Pixel 9a",
+  label: "Pixel 9a",        // 给人看的名字
 });
 ```
 
-连接器的 SDK 用 `setBaseUrl("<宿主>/connector/")` 和 `setCredential(token)` 构建，照常调用 `init`、`write`。
+连接器用 connector-core 的地址和这个凭证构建 SDK，用法照旧：
 
-- 连接器声明的每张表都要有来源键（`externalKey`）：记录按来源给的 ID 保存。
-- `write` 同一条记录只存一次：原样再报是 `unchanged`，变了是 `updated`。
-- SDK 的 `revoke` 用来上报来源删掉的记录。
-- 凭证不认识、或它的连接已断开，每次调用都返回 `401 unauthenticated`，SDK 不重试：由宿主让用户重新登录，再连接一次拿新凭证。
-- 这一版里，连接器的结构建好后不能修改。
+```ts
+const sdk = ConnectorClient.builder()
+  .setManifest(manifest)
+  .setBaseUrl("https://host.example.com/connector/") // 宿主挂 handle 的位置
+  .setCredential(token)
+  .setProvider(new HealthProvider())
+  .build();
+await sdk.init();
+await sdk.write(records);
+await sdk.revoke(deletedRecords);
+```
+
+宿主调用 `disconnect`，或者同一次安装再连接一次，凭证就失效。无论哪种原因，之后每次调用都返回 **`401 unauthenticated`**，SDK 不重试：由宿主让用户重新登录，再连接一次拿新凭证。在后台同步的手机会停下，等用户下次打开 App 时提示。
+
+## 连接器上报的数据
+
+connector-core 接 SDK 调用的四个操作，形状和服务相同：
+
+| 操作 | connector-core 做什么 |
+|---|---|
+| `GET /v1/slots/{slot}` | 返回连接器声明的结构；还没声明时返回 `404 not_found`。 |
+| `GET /v1/slots/{slot}/tables?tables=…` | 返回声明的表、字段和来源键。 |
+| `POST /v1/drafts` | 建结构：每张表都要有来源键（`externalKey`），记录按来源给的 ID 保存。结构建好后不能修改。 |
+| `POST /v1/writes` | 按来源键写入：`update` 保存记录（没发的字段保留原值），`revoke` 标记来源已删除。 |
+
+- 记录原样再报不写入（`unchanged`）；变了是 `updated`；撤销过的记录再写会恢复。
+- 每次变化都推进一个序号，和记录在同一个事务里写：订阅从这个序号接着同步。
+- 带幂等键的写入，24 小时内重发会拿到第一次的回执；同一个键配别的请求返回 `400 invalid_argument`（`idempotency_key_reuse`），SDK 报为 `key_reused`。
+- 一次写入最多 500 个操作；请求体上限由宿主决定（2 MiB 够一百条带读数的记录）。
 
 ## 订阅
 
+宿主先列出账号的来源有哪些数据，让用户选：
+
 ```ts
-const [source] = await core.sources(account); // 来源账户、它们的表和字段
-await core.subscribe({
+const sources = await core.sources(account);
+// [{ id, source: "health-connect", records: 102,
+//    layouts: [{ slot: "health_connect", tables: [{ name: "weight", fields: [...], external_key: ["record_id"] }] }] }]
+```
+
+然后**在用户自己的会话里**签发一个服务连接，只给这个订阅用（只限这个 slot；`saveslot.read`、`saveslot.write`，要建表时加 `saveslot.schema`），再订阅：
+
+```ts
+const subscription = await core.subscribe({
   account,
-  sourceAccount: source.id,
-  sourceSlot: "health",
-  sourceTable: "sleep",
-  fields: ["started_at", "minutes"],
-  targetSlot: "sleep",
-  targetTable: "nights",
-  // 在用户会话里为这个订阅签发的服务连接，只用于这个订阅。
-  connection: { token, id },
+  sourceAccount: sources[0].id,
+  sourceSlot: "health_connect",
+  sourceTable: "weight",
+  fields: ["start_at", "kg"],   // 来源键总会带上
+  targetSlot: "fitness_log",
+  targetTable: "weight",        // 不填就用来源表的名字
+  connection: { token, id },    // 服务连接；取消订阅时会把 id 还给宿主
 });
 ```
 
-`subscribe` 在 slot 里建目标表（选中的字段、来源键，再加一个标明来源账户的 `origin` 字段，按 `origin` 和来源键作来源键），然后回填。之后连接器上报的每次变动都会同步过去：
+`subscribe` 在 slot 里建目标表，包括：
 
-- 新增和修改按来源键写入，遵守服务的规则：用户或 Agent 改过的字段保留，两边都改了生成冲突交给用户，用户撤销过的行不写回。
-- 来源删掉的记录，用上次同步写入时的版本撤销对应的行。用户之后改过的行不会被撤掉：这次撤销等用户决定。
-- 同步失败时不推进进度，下次有变动或调用 `catchUp` 时重试。
+- 选中的字段，定义和连接器声明的一样；
+- 来源键，加一个标明来源账户的 `origin` 字段；
+- 用 `origin` 加来源键作这张表的来源键，两个来源不会互相覆盖；
+- 选了来源表的时间字段，就用它作事件时间，否则不带时间。
 
-`unsubscribe` 停止订阅，并返回服务连接，由宿主吊销；已经同步进去的行保留。`subscriptions(account, slot)` 给出每个订阅的上次同步时间、错误和落后的变动数。
+同名的表已经存在时，来源键相同就沿用，不同就拒绝（`409`）。然后把来源已有的数据回填进去。
 
-## 删除账号
+`unsubscribe(account, id)` 停止订阅，并返回服务连接，由宿主吊销。已经同步进去的行保留在 slot 里。
 
-`forgetAccount(account)` 删掉为这个账号保存的一切：连接、记录、订阅。已经同步进 slot 的行属于服务。
+## 变化怎么同步到 slot
+
+```mermaid
+sequenceDiagram
+  participant C as 连接器
+  participant G as connector-core
+  participant S as saveslot
+  C->>G: write / revoke
+  G->>G: 保存记录，序号 +1（同一个事务）
+  G-->>C: 回执
+  G->>S: 每个订阅：读它进度之后的变化，按来源键写入
+  S-->>G: 行 ID 和版本
+  G->>G: 记行映射，推进进度
+```
+
+- **新增和修改**按来源键写入，遵守服务的规则：用户或 Agent 改过的字段保留；两边都改了生成冲突交给用户；用户撤销过的行不写回；判重字段的值相同时标成疑似重复。
+- **来源删掉的记录**，用上次同步写入时的版本撤销对应的行，不用当前版本。没人改过的行直接撤掉；用户之后改过的行不会被撤掉：这次撤销等用户决定，当前值保留。
+- **同步失败**（服务连不上、被拒绝）时不推进进度，记下错误。下次有变化时重试，`catchUp` 也会补。
+- 重发的一批带同样的幂等键，同步中途断开也不会重复写入。两个进程同步同一个订阅不会互相覆盖：进度只从本次开始的位置往前推。
+- **撤销不是删除**：撤销的行不再显示，但内容还在 slot 的历史里。断开数据源时，不要对用户说「数据已删除」。
+
+## API
+
+### `createConnectorCore(options): ConnectorCore`
+
+| 方法 | |
+|---|---|
+| `migrate()` | 表不存在时建表。 |
+| `handle(request)` | 应答连接器（传入 Fetch `Request`，返回 `Response`）。 |
+| `connect({ account, source, installation, label })` | 返回 `{ connection, token }`。 |
+| `connections(account)` | 账号的连接，新的在前：`id`、`sourceAccount`、`source`、`installation`、`label`、`status`、`createdAt`、`lastReportAt`。 |
+| `disconnect(account, id)` | 停用一个连接；不是这个账号的返回 `404`。已上报的数据保留。 |
+| `sources(account)` | 来源账户、记录数、结构、表和字段。 |
+| `subscribe(request)` | 建目标表并回填，返回订阅。 |
+| `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）。 |
+| `unsubscribe(account, id)` | 返回 `{ connection }`：要吊销的服务连接。 |
+| `catchUp()` | 同步所有落后的订阅；清掉过期的幂等键。 |
+| `idle()` | 等进行中的同步结束（测试、停机时用）。 |
+| `forgetAccount(account)` | 删除为这个账号保存的一切：连接、记录、订阅。 |
+
+### 数据库适配器
+
+| 函数 | |
+|---|---|
+| `pgPoolDatabase(pool)` | `pg` 连接池。事务从池里取一个连接。 |
+| `pgliteDatabase(db)` | PGlite 实例。 |
+
+## 错误
+
+网关的调用返回和服务相同的错误体 `{ "error": { "code", "message", … } }`，SDK 照读服务错误的方式读：
+
+| 状态 | `code` | 什么时候 |
+|---|---|---|
+| 401 | `unauthenticated` | 凭证没带、不认识、已被替换或连接已断开 |
+| 404 | `not_found` | 没有这个操作（`reason: route`），或结构还没建（`reason: slot`） |
+| 404 | `unknown_table` | 写入的表连接器没声明过 |
+| 400 | `invalid_argument` | 请求或路径格式不对（`param` 指出哪一处）、不是按来源键写入、`idempotency_key_reuse` |
+| 422 | `validation_failed` | 表没有来源键（`external_key_required`）、字段没声明过（`unknown_field`） |
+| 413 | `too_large` | 超过 500 个操作 |
+| 501 | `not_in_this_version` | 修改已建好的结构 |
+
+账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
+
+## 安全
+
+- connector-core 信任宿主说的登录者：请求没证明的账号，不要传进来。
+- 凭证只存 SHA-256 摘要；记录和订阅令牌用宿主的密钥加密，每一份都和它所在的行绑定。
+- 订阅用的服务连接只限它的 slot，在用户自己的会话里签发：connector-core 拿到的权限不会超过用户给的。
+- 第三方令牌（邮箱的、运动平台的）留在连接器里，不经过 connector-core。
+
+## 当前限制
+
+- 连接器的结构建好后不能修改（加表、加字段）。
+- 服务还不支持按来源键撤销、把来源键转移到手写的行：来源删除时按行和版本撤销。
+- 来源删掉、之后又出现的记录，不会回到已订阅的 slot 里：它的行已经撤销，服务不会把撤销过的行写回来。只有用户在 slot 里撤回那次撤销，它才会重新出现。
+- 用户之后改选字段时，订阅的目标表不会跟着改：先取消订阅，再订阅到另一张表。
+- 还没发到 npm。

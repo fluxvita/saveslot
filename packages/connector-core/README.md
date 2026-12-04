@@ -4,13 +4,53 @@
 
 Keeps what connectors report, per account, in a database of its own, and syncs the parts a slot subscribes to into that slot.
 
-A connector written with the connector SDK (`@fluxvita/saveslot-connector-ts`, or its Android, iOS and Flutter translations) reaches connector-core the way it reaches the service: by a base URL and a credential. What it declares and writes is kept here, as a mirror of its source, and is not written to the service. A slot of the service takes part of it by subscribing: the tables and fields it wants go into a table of its own, by source key, and follow the source's changes.
+A **connector** collects one kind of record from an external system (a phone's health store, a mailbox, a fitness service) and reports it on the user's behalf. Written with the connector SDK ([`@fluxvita/saveslot-connector-ts`](../connector-ts/README.md), or its Android, iOS and Flutter translations), it reaches connector-core exactly as it would reach the service: by a base URL and a credential. connector-core keeps what it reports as a **mirror of the source**, and writes nothing to the service until a **slot subscribes**: then the tables and fields the slot chose go into a table of that slot, by source key, and follow every change of the source.
 
-connector-core is a library, not a service: a host server creates it, mounts it where connectors reach it, and calls it from its own routes for the signed-in user. It calls the service over HTTP only, like any other caller.
+```mermaid
+flowchart LR
+  C1[Connector<br/>connector-ts] -->|credential| G
+  C2[Connector on a phone<br/>Android / iOS SDK] -->|credential| G
+  subgraph H[Host server]
+    G[connector-core]
+    D[(its own database<br/>PostgreSQL or PGlite)]
+    G --- D
+  end
+  G -->|a connection per subscription<br/>writes by source key| S[(saveslot<br/>slots)]
+```
+
+connector-core is a **library, not a service**. A host server creates it, mounts it where connectors reach it, calls it from its own routes for the signed-in user, and calls its catch-up on a timer. It reaches the service over HTTP only, like any other caller, and imports nothing from the kernel. A hosted deployment and a self-hosted one use it the same way.
+
+## Contents
+
+- [Concepts](#concepts)
+- [Install](#install)
+- [Set it up in a host](#set-it-up-in-a-host)
+- [Connect a connector](#connect-a-connector)
+- [What a connector reports](#what-a-connector-reports)
+- [Subscribe a slot](#subscribe-a-slot)
+- [How changes reach a slot](#how-changes-reach-a-slot)
+- [API](#api)
+- [Errors](#errors)
+- [Security](#security)
+- [Current limits](#current-limits)
+
+## Concepts
+
+| Term | What it is |
+|---|---|
+| **Account** | Whoever the host says is signed in, by the host's own identifier. connector-core never authenticates people: the host does. |
+| **Source** | A kind of source, named by the host: `health-connect`, `gmail`. |
+| **Source account** | One per account and source. Every device or authorization of that account for that source reports into it, so records are kept once. |
+| **Connection** | One device installation or one vendor authorization reporting into a source account, with its own credential. Connecting the same installation again replaces its credential. |
+| **Layout** | What a connector declares with `addSlot` / `addTable`: how its records are laid out in connector-core. It is not a slot of the service. |
+| **Record** | One record of the source, kept by its source key, sealed at rest. |
+| **Subscription** | A slot of the service taking chosen fields of one source table into a table of its own, with a service connection issued for it. |
 
 ## Install
 
 Not on npm yet: a private package of this repository for now. Node.js 24 or later.
+
+The database is the host's: a [`pg`](https://node-postgres.com) pool or a [PGlite](https://pglite.dev) instance, passed in through the adapters below. connector-core has no runtime dependency of its own.
 
 ## Set it up in a host
 
@@ -19,21 +59,33 @@ import { PGlite } from "@electric-sql/pglite";
 import { createConnectorCore, pgliteDatabase } from "@fluxvita/saveslot-connector-core";
 
 const core = createConnectorCore({
-  database: pgliteDatabase(new PGlite("./connector-core")), // or pgPoolDatabase(pool) for PostgreSQL
+  database: pgliteDatabase(new PGlite("./connector-core")), // or pgPoolDatabase(pool)
   schema: "connector_core",                                   // its tables go in this schema
-  key: secretKey,                                             // 32 bytes: seals records and tokens at rest
-  saveslot: { baseUrl: "https://saveslot.example.com/" },     // the service the subscriptions write to
+  key: secretKey,                                             // 32 bytes, from your secret store
+  saveslot: { baseUrl: "https://saveslot.example.com/" },     // where subscriptions write
+  onSynced: (e) => notifyClients(e.account, e.slot),          // optional
+  onSyncError: (subscription, err) => log(err),               // optional
 });
 await core.migrate();
 
-// Where connectors reach it: any path that ends with the service's own path.
+// Where connectors reach it: any path ending with the service's own path.
 app.all("/connector/v1/*", (c) => core.handle(c.req.raw));
 
-// On a timer: brings up to date any subscription a failed sync left behind.
+// On a timer, from one process at a time: subscriptions a failed sync left behind.
 setInterval(() => void core.catchUp(), 60_000);
 ```
 
-A host that runs more than one process should call `catchUp` from one of them at a time; connector-core starts no timers of its own.
+| Option | Required | |
+|---|---|---|
+| `database` | Yes | A `CoreDatabase`: `pgPoolDatabase(pool)` for PostgreSQL, `pgliteDatabase(db)` for PGlite, or your own (`query` and `transaction`). |
+| `key` | Yes | 32 bytes. Seals records and subscription tokens (AES-256-GCM). Keep it outside the database; losing it loses what is sealed with it. |
+| `saveslot` | Yes | `{ baseUrl, fetch? }`: the service the subscriptions write to; `fetch` for a transport of your own (a unix socket in local development). |
+| `schema` | No | The PostgreSQL schema of its tables, `connector_core` by default: lower-case letters, digits and underscores. |
+| `now` | No | The clock, for tests. |
+| `onSynced` | No | After a subscription took changes into its slot: `{ account, subscription, slot, records }`. |
+| `onSyncError` | No | After a sync failed. It is tried again on the next change or catch-up. |
+
+`migrate()` creates the tables when they are not there and can run at every start. A database made by a newer version is refused.
 
 ## Connect a connector
 
@@ -41,46 +93,155 @@ The host calls this for its signed-in user, and hands the credential to the conn
 
 ```ts
 const { connection, token } = await core.connect({
-  account,                  // who is signed in, as the host knows them
-  source: "health-connect", // the kind of source: one source account per account and kind
+  account,                  // who is signed in, by the host's identifier
+  source: "health-connect", // one source account per account and source
   installation,             // a device installation or a vendor authorization
-  label: "Pixel 9a",
+  label: "Pixel 9a",        // shown to the person
 });
 ```
 
-The connector then builds its SDK with `setBaseUrl("<host>/connector/")` and `setCredential(token)`, and calls `init` and `write` as usual.
+The connector builds its SDK with connector-core's address and that credential, and works as usual:
 
-- Every table a connector declares must have a source key (`externalKey`): records are kept by the ID the source gives them.
-- `write` keeps a record once: the same record again is `unchanged`; a changed one is `updated`.
-- `revoke` (in the SDK) tells that the source deleted records.
-- A credential that is unknown, or whose connection was disconnected, is `401 unauthenticated` on every call, and the SDK does not retry it: the host signs the user in again and connects again for a new one.
-- A connector's layout cannot be changed once made, in this version.
+```ts
+const sdk = ConnectorClient.builder()
+  .setManifest(manifest)
+  .setBaseUrl("https://host.example.com/connector/") // where the host mounted handle
+  .setCredential(token)
+  .setProvider(new HealthProvider())
+  .build();
+await sdk.init();
+await sdk.write(records);
+await sdk.revoke(deletedRecords);
+```
+
+The credential stops working when the host calls `disconnect`, or connects the same installation again. Either way every call answers **`401 unauthenticated`**, whatever the reason, and the SDK does not retry it: the host signs the person in again and connects again for a new credential. A phone that syncs in the background stops and tells the person the next time the app is open.
+
+## What a connector reports
+
+connector-core answers the four operations the connector SDK calls, in the service's shapes:
+
+| Operation | What connector-core does |
+|---|---|
+| `GET /v1/slots/{slot}` | The layout the connector declared, or `404 not_found` before it declared one. |
+| `GET /v1/slots/{slot}/tables?tables=…` | The declared tables, their fields and source keys. |
+| `POST /v1/drafts` | Creates the layout: every table needs a source key (`externalKey`); records are kept by the ID the source gives them. A layout once made is not changed. |
+| `POST /v1/writes` | Writes by source key: `update` keeps the record (fields not sent keep their value), `revoke` marks it deleted at the source. |
+
+- A record sent again as it is kept writes nothing (`unchanged`); a changed one is `updated`; a revoked one written again comes back.
+- Each change moves a sequence number on, in the same transaction as the record: subscriptions go on from it.
+- An idempotency key makes a write sent again within 24 hours replay its first receipt; the same key with another request is `400 invalid_argument` (`idempotency_key_reuse`), which the SDK reports as `key_reused`.
+- At most 500 ops in a write; the host decides the body limit (2 MiB is enough for a hundred records with readings).
 
 ## Subscribe a slot
 
+The host lists what an account's sources have, so the person can choose:
+
 ```ts
-const [source] = await core.sources(account); // source accounts, their tables and fields
-await core.subscribe({
+const sources = await core.sources(account);
+// [{ id, source: "health-connect", records: 102,
+//    layouts: [{ slot: "health_connect", tables: [{ name: "weight", fields: [...], external_key: ["record_id"] }] }] }]
+```
+
+Then it issues a connection of the service **in the person's own session**, for this subscription only (that slot; `saveslot.read`, `saveslot.write`, and `saveslot.schema` to create the table), and subscribes:
+
+```ts
+const subscription = await core.subscribe({
   account,
-  sourceAccount: source.id,
-  sourceSlot: "health",
-  sourceTable: "sleep",
-  fields: ["started_at", "minutes"],
-  targetSlot: "sleep",
-  targetTable: "nights",
-  // A connection of the service issued in the user's session for this subscription only.
-  connection: { token, id },
+  sourceAccount: sources[0].id,
+  sourceSlot: "health_connect",
+  sourceTable: "weight",
+  fields: ["start_at", "kg"],   // the source key always comes along
+  targetSlot: "fitness_log",
+  targetTable: "weight",        // the source table's name when left out
+  connection: { token, id },    // the service connection; its id is given back on unsubscribe
 });
 ```
 
-`subscribe` creates the target table in the slot (the chosen fields, the source key and an `origin` field naming the source account, keyed by `origin` and the source key) and fills it. After that, every change the connector reports reaches it:
+`subscribe` creates the target table in the slot, with:
 
-- New and changed records are written by source key. The service's rules apply: a field the user or an agent changed is kept, both sides changed is a conflict for the user, a row the user revoked is not written back.
-- A record deleted at the source revokes its row at the version the last sync wrote. A row the user changed since is not taken away: the revoke waits for the user.
-- A sync that fails keeps its position and is tried again on the next change or `catchUp`.
+- the chosen fields, as the connector declared them;
+- the source key, and an `origin` field naming the source account;
+- `origin` and the source key as the table's source key, so two sources never collide;
+- the event time when the source table's time field is chosen, no time otherwise.
 
-`unsubscribe` stops it and returns the service connection for the host to revoke; the rows already synced stay. `subscriptions(account, slot)` gives each one's last sync, error and how many changes it is behind.
+A table of that name already there is used when it has the same source key, refused otherwise (`409`). Then it fills the table with what the source has (the backfill).
 
-## Remove an account
+`unsubscribe(account, id)` stops it and returns the service connection for the host to revoke. Rows already synced stay in the slot.
 
-`forgetAccount(account)` deletes everything kept for it: connections, records and subscriptions. Rows synced into slots are the service's.
+## How changes reach a slot
+
+```mermaid
+sequenceDiagram
+  participant C as Connector
+  participant G as connector-core
+  participant S as saveslot
+  C->>G: write / revoke
+  G->>G: keep the record, sequence +1 (one transaction)
+  G-->>C: receipt
+  G->>S: for each subscription: changes after its position, by source key
+  S-->>G: row IDs and versions
+  G->>G: keep the row map, move the position on
+```
+
+- **New and changed records** are written by source key. The service's rules apply: a field the user or an agent changed since is kept; both sides changed is a conflict for the user; a row the user revoked is not written back; equal values on the table's duplicate keys flag a suspected duplicate.
+- **A record deleted at the source** revokes its row at the version the last sync wrote, never the current one. A row nobody changed is taken away; a row the user changed since is not: the revoke waits for the user, and the current value stays.
+- **A sync that fails** (the service unreachable, a refusal) keeps its position and records the error. It is tried again on the next change, and by `catchUp`.
+- A batch sent again carries the same idempotency key, so a sync interrupted halfway never writes twice. Two processes syncing the same subscription do not undo each other: the position only moves on from where a run started.
+- **Revoking is not deleting**: a revoked row no longer shows, but its content stays in the slot's history. Do not tell people their data was deleted when a source was disconnected.
+
+## API
+
+### `createConnectorCore(options): ConnectorCore`
+
+| Method | |
+|---|---|
+| `migrate()` | Creates the tables when they are not there. |
+| `handle(request)` | Answers a connector (a Fetch `Request`, a `Response` back). |
+| `connect({ account, source, installation, label })` | `{ connection, token }`. |
+| `connections(account)` | The account's connections, newest first: `id`, `sourceAccount`, `source`, `installation`, `label`, `status`, `createdAt`, `lastReportAt`. |
+| `disconnect(account, id)` | Stops a connection; `404` when it is not the account's. What it reported stays. |
+| `sources(account)` | Source accounts, their record counts, layouts, tables and fields. |
+| `subscribe(request)` | Creates the target table, fills it; the subscription. |
+| `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, and `behind` (changes not synced yet). |
+| `unsubscribe(account, id)` | `{ connection }`: the service connection to revoke. |
+| `catchUp()` | Syncs every subscription that is behind; clears expired idempotency keys. |
+| `idle()` | Waits for the syncs under way (tests, shutdown). |
+| `forgetAccount(account)` | Deletes everything kept for the account: connections, records, subscriptions. |
+
+### Database adapters
+
+| Function | |
+|---|---|
+| `pgPoolDatabase(pool)` | A `pg` pool. Transactions take a client from the pool. |
+| `pgliteDatabase(db)` | A PGlite instance. |
+
+## Errors
+
+Gateway calls answer the service's error body, `{ "error": { "code", "message", … } }`, so the SDKs read them as they read the service's:
+
+| Status | `code` | When |
+|---|---|---|
+| 401 | `unauthenticated` | The credential is missing, unknown, replaced or disconnected |
+| 404 | `not_found` | No such operation (`reason: route`), or the layout is not made yet (`reason: slot`) |
+| 404 | `unknown_table` | A write names a table the connector did not declare |
+| 400 | `invalid_argument` | A malformed request or path (`param` names the part), a write not by source key, `idempotency_key_reuse` |
+| 422 | `validation_failed` | A table without a source key (`external_key_required`), a field not declared (`unknown_field`) |
+| 413 | `too_large` | More than 500 ops |
+| 501 | `not_in_this_version` | Changing a layout once made |
+
+The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source table or subscription; `400` for fields that are not the table's; `409` for a target table with another source key or one waiting for the user's confirmation.
+
+## Security
+
+- connector-core trusts the host to say who is signed in: never pass an account the request did not prove.
+- A credential is stored only as its SHA-256 digest; records and subscription tokens are sealed with the host's key, each bound to its row.
+- A subscription writes with a service connection limited to its slot, issued in the person's own session: connector-core never holds more than the person granted.
+- Third-party tokens (a mailbox's, a fitness service's) stay with the connector; they never pass through connector-core.
+
+## Current limits
+
+- A connector's layout cannot be changed once made (adding a table or a field).
+- Revoking by source key, and transferring a source key to a hand-written row, are not offered by the service yet: a source deletion is revoked by row and version.
+- A record deleted at the source and later made again does not come back in a subscribed slot: its row was revoked, and the service does not write a revoked row back. It shows again only if the person undoes that revoke in the slot.
+- A subscription's target table is not changed when the person chooses other fields later: unsubscribe and subscribe again into another table.
+- Not published to npm yet.
