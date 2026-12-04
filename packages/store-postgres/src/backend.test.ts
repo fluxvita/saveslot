@@ -14,6 +14,7 @@ import {
   BUILTIN_LOCALE,
   DATABASE_NAME,
   PostgresBackend,
+  type PostgresBackendOptions,
   type PostgresTenantStore,
   SERVER_MAJOR,
   serverMajor,
@@ -990,6 +991,102 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
+      "snapshots that began after what each wait is for (the deletion, ANALYZE) do not hold it: done",
+      async (ctx) => {
+        const db = pg.name();
+        // One that began after the deletion, held through the tables' rewrite and let go before
+        // ANALYZE (whose dead statistics rows it could still see); one that begins after the second
+        // wait, held through the rewrite of pg_statistic and past the end.
+        const after: { deletion?: Connection | undefined; analyze?: Connection | undefined } = {};
+        const b = new PostgresBackend({
+          cells: { [CELL]: pg.cell },
+          purgeSnapshotWaitMs: 300,
+          purgeBeforeStep: async (step) => {
+            if (step === "analyze" && after.deletion !== undefined) {
+              await after.deletion.run("COMMIT");
+              await after.deletion.end();
+              after.deletion = undefined;
+            }
+            if (step === "rewrite_statistics" && after.analyze === undefined) {
+              after.analyze = await Connection.connect(pg.cell, db);
+              await after.analyze.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
+              await after.analyze.run("SELECT count(*) FROM pg_class");
+            }
+          },
+        });
+        const s = await b.open(pg.ref(db), { create: true });
+        try {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          await s.write(async (tx) => {
+            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+            await tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)");
+          });
+          await s.write((tx) => tx.exec("DELETE FROM notes"));
+          after.deletion = await Connection.connect(pg.cell, db);
+          await after.deletion.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
+          await after.deletion.run("SELECT count(*) FROM pg_class");
+          expect(await s.purgeResidue(["notes"])).toEqual({ ok: true });
+          expect(after.analyze).toBeDefined();
+          expect(await onDisk(db)).toBe(false);
+        } finally {
+          for (const c of [after.deletion, after.analyze]) {
+            await c?.run("ROLLBACK").catch(() => {});
+            await c?.end();
+          }
+          await s.close();
+        }
+      },
+      TP,
+    );
+
+    it(
+      "a view the wait reads that cannot be read: not done (horizon_unreadable), naming it",
+      async (ctx) => {
+        await withNotes(quick, async (s, db) => {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          // pg_catalog's views are each database's own: this one's only.
+          await pg.sql(db, "REVOKE SELECT ON pg_catalog.pg_replication_slots FROM PUBLIC");
+          const as = `sst_slots_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+          try {
+            // The store's role is a superuser, which no revocation stops: a role that is not.
+            await pg.admin(`CREATE ROLE ${as} LOGIN`);
+            await pg.admin(`GRANT CONNECT ON DATABASE ${db} TO ${as}`);
+            await pg.sql(
+              db,
+              `GRANT USAGE ON SCHEMA public TO ${as};
+               GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${as};
+               GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${as}`,
+            );
+            await pg.sql(db, `ALTER TABLE notes OWNER TO ${as}`);
+            await pg.admin(`GRANT pg_maintain, pg_checkpoint TO ${as}`);
+            await pg.sql(db, `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${as}`);
+            const t = await new PostgresBackend({
+              cells: { [CELL]: { ...pg.cell, user: as } },
+              purgeSnapshotWaitMs: 300,
+            }).open(pg.ref(db), {});
+            try {
+              expect(await t.purgeResidue(["notes"])).toEqual({
+                ok: false,
+                why: "horizon_unreadable",
+                view: "pg_replication_slots",
+                sqlState: "42501",
+              });
+            } finally {
+              await t.close();
+            }
+          } finally {
+            await pg.sql(db, `REASSIGN OWNED BY ${as} TO CURRENT_USER`).catch(() => {});
+            await pg.sql(db, `DROP OWNED BY ${as}`).catch(() => {});
+            await pg.admin(`DROP ROLE IF EXISTS ${as}`).catch(() => {});
+          }
+        });
+      },
+      TP,
+    );
+
+    it(
       "a role without the grants: residueMode names them, and a step it may not run is purge_permission",
       async (ctx) => {
         const role = `sst_purge_${process.pid}_${Date.now() % 100000}`;
@@ -1056,6 +1153,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
       skip: () => void,
       g: Grants,
       f: (s: PostgresTenantStore, db: string, as: PostgresCell) => Promise<void>,
+      /** The store's backend's other options, given the role's name. */
+      more: (role: string) => Omit<PostgresBackendOptions, "cells"> = () => ({}),
     ): Promise<void> {
       const role = `sst_purge_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
       const db = pg.name();
@@ -1092,7 +1191,10 @@ describe.skipIf(cell === undefined)("against a server", () => {
         // A function's grant is kept in the database it is made in: the store's.
         if (g.switchWal) await pg.sql(db, `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO ${role}`);
         const as = { ...pg.cell, user: role };
-        const s = await new PostgresBackend({ cells: { [CELL]: as } }).open(pg.ref(db), {});
+        const s = await new PostgresBackend({ cells: { [CELL]: as }, ...more(role) }).open(
+          pg.ref(db),
+          {},
+        );
         try {
           await f(s, db, as);
         } finally {
@@ -1276,6 +1378,76 @@ describe.skipIf(cell === undefined)("against a server", () => {
       },
       TP,
     );
+
+    it(
+      "a role without pg_read_all_stats sees another role's snapshot from before the deletion: not done",
+      async (ctx) => {
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: true },
+          async (s, db, as) => {
+            if ((await walMissing(db)).length > 0) ctx.skip();
+            const r = await pg.admin(
+              `SELECT pg_has_role($1, 'pg_read_all_stats', 'member') AS stats,
+                 (SELECT rolsuper FROM pg_roles WHERE rolname = $1) AS su`,
+              [as.user],
+            );
+            expect(r.rows[0]).toEqual({ stats: false, su: false });
+            // The test's own role holds a snapshot that began before the deletion: the role under
+            // test is neither a superuser nor pg_read_all_stats, and sees its backend_xmin.
+            const other = await Connection.connect(pg.cell, db);
+            try {
+              await other.run("BEGIN ISOLATION LEVEL REPEATABLE READ");
+              await other.run("SELECT count(*) FROM pg_class");
+              expect(await s.purgeResidue(["notes"])).toEqual({
+                ok: false,
+                why: "snapshot_timeout",
+              });
+            } finally {
+              await other.run("ROLLBACK").catch(() => {});
+              await other.end();
+            }
+          },
+          () => ({ purgeSnapshotWaitMs: 300 }),
+        );
+      },
+      TP,
+    );
+
+    for (const [step, owns] of [
+      ["rewrite", false],
+      ["rewrite_statistics", true],
+    ] as const) {
+      it(
+        `pg_maintain revoked during the clean-up, before ${step}: the step is skipped, purge_permission`,
+        async (ctx) => {
+          let revoked = false;
+          await asRole(
+            () => ctx.skip(),
+            // Owning `notes`, the role rewrites and analyzes it without pg_maintain: only
+            // pg_statistic's rewrite is left to be skipped.
+            { maintain: true, checkpoint: true, switchWal: true, ownsNotes: owns },
+            async (s, db) => {
+              if ((await walMissing(db)).length > 0) ctx.skip();
+              const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+              expect({ revoked, outcome: stepOf(e) }).toEqual({
+                revoked: true,
+                outcome: ["purge_permission", step],
+              });
+            },
+            (role) => ({
+              purgeBeforeStep: async (at) => {
+                if (at === step && !revoked) {
+                  revoked = true;
+                  await pg.admin(`REVOKE pg_maintain FROM ${role}`);
+                }
+              },
+            }),
+          );
+        },
+        TP,
+      );
+    }
 
     it(
       "wal_recycle turned on by a reload after the store opened: the clean-up reads it, purge_permission",
