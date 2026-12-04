@@ -154,7 +154,7 @@ describe("reconcileDeletions", () => {
     }
   });
 
-  it("a mark does not excuse a pending or intent entry, nor a log that has the deletion otherwise", () => {
+  it("a mark does not excuse a log that holds the deletion, nor a marked pending entry with nothing in the log", () => {
     expect(
       reconcileDeletions(
         [marked(1, "executed", 1)],
@@ -169,5 +169,6 @@ describe("reconcileDeletions", () => {
         new Set([1]),
       ).needsRestore,
     ).toBe(true);
+    expect(reconcileDeletions([marked(1, "pending", 1)], [], new Set([1])).needsRestore).toBe(true);
   });
 });
