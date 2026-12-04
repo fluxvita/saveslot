@@ -106,7 +106,7 @@ CI runs `pnpm check`, split into three jobs (`check:static`, `test:unit`, `test:
 | `pnpm mr-title "<title>"` | The pull request title is a Conventional Commit |
 | `pnpm terms` | Code and the spec cite spec sections, not internal ruling numbers. The project's term list is not in the repository, so a local run prints a warning and skips that part |
 
-CI also scans the commits for secrets with gitleaks. After a merge it also runs `pnpm test:postgres`, and `pnpm check` on Node 26.
+CI also scans the commits for secrets with gitleaks. On a pull request that changes connector-core or connector-ts it runs connector-core's tests on PostgreSQL (`pnpm test:postgres:connector-core`). After a merge it also runs `pnpm test:postgres`, and `pnpm check` on Node 26.
 
 ## Run one test
 

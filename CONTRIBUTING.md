@@ -40,7 +40,7 @@ Each version has a GitHub milestone. What is on it is what that version promises
   SAVESLOT_TEST_POSTGRES_URL=postgres://user[:password]@host[:port]/postgres pnpm test:postgres
   ```
 
-  It fails at once when the variable is not set. Arguments after the script's name go to Vitest (a file, `-t <name>`).
+  It fails at once when the variable is not set. Arguments after the script's name go to Vitest (a file, `-t <name>`). It also runs connector-core's tests, on a database of the run there; `pnpm test:postgres:connector-core` runs those alone, as CI does on a pull request that changes connector-core or connector-ts.
 - **Preparing a local PostgreSQL.** The server must be PostgreSQL 18, and the user in the URL must be allowed to create databases. Any installation does, for example Homebrew (`brew install postgresql@18 && brew services start postgresql@18`, then `postgres://$USER@localhost/postgres`) or a container (`docker run -d -e POSTGRES_PASSWORD=test -p 5432:5432 postgres:18`, then `postgres://postgres:test@localhost/postgres`). Each store a test opens is a database of its own, named `sst_h<machine>_r<run>_…`; a run drops its databases when it ends, and those a killed run left on the same machine are dropped by the next run. `<machine>` is a mark made the first time the tests run on a machine and kept in `~/.local/state/saveslot-tests/machine` (under `$XDG_STATE_HOME` when that is set); it is what tells two machines' databases apart on a shared server, so do not copy that file to another machine. Use a server you can afford to fill with such databases, not one that holds data.
 
 ## Where to talk

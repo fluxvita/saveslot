@@ -5,21 +5,27 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { socketFetch } from "../../connector-ts/src/testing/socket-fetch.fixture.ts";
 import { type RunningService, runService, socketFile } from "../../daemon/src/service.ts";
 import { initLocalHome, sessionFile } from "../../service/src/index.ts";
 import { osFileLock } from "../../store-pglite/src/index.ts";
-import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import {
   type ConnectorCore,
   createConnectorCore,
-  pgliteDatabase,
   type SubscriptionView,
   type SyncedEvent,
 } from "./index.ts";
-import { connected, KEY, nightOp, revokeOp, write } from "./testing/core.fixture.ts";
+import {
+  connected,
+  KEY,
+  nightOp,
+  revokeOp,
+  serviceBackend,
+  type TestDatabase,
+  testDb,
+  write,
+} from "./testing/core.fixture.ts";
 
 const T = 60_000;
 const root = mkdtempSync(join(tmpdir(), "saveslot-connector-core-sync-"));
@@ -33,7 +39,7 @@ const viaSocket = () => socketFetch(socketFile(home));
 beforeAll(async () => {
   await initLocalHome({
     home,
-    backend: testBackend(),
+    backend: serviceBackend(),
     lock: osFileLock,
     now: new Date().toISOString(),
   });
@@ -143,14 +149,14 @@ function pathOf(input: string | URL | Request): string {
   return new URL(input instanceof Request ? input.url : String(input)).pathname;
 }
 
-let pg: PGlite;
+let pg: TestDatabase;
 let core: ConnectorCore;
 let synced: SyncedEvent[];
 let errors: { subscription: string; error: unknown }[];
 
-function coreOn(db: PGlite): ConnectorCore {
+function coreOn(db: TestDatabase): ConnectorCore {
   return createConnectorCore({
-    database: pgliteDatabase(db),
+    database: db.database,
     key: KEY,
     saveslot: { baseUrl: BASE, fetch: toService },
     onSynced: (e) => synced.push(e),
@@ -163,10 +169,12 @@ beforeEach(async () => {
   sent.length = 0;
   synced = [];
   errors = [];
-  pg = new PGlite();
+  pg = await testDb();
   core = coreOn(pg);
   await core.migrate();
 });
+// No sync a write started outlives its test: on PostgreSQL the next test empties the same database.
+afterEach(() => core.idle());
 
 /** A source account of acc_ada with a connector that declared the health layout. */
 async function source(account = "acc_ada") {
@@ -652,7 +660,7 @@ describe("a sync that fails", () => {
     const connection = await issue();
     let reads = 0;
     const flaky = createConnectorCore({
-      database: pgliteDatabase(pg),
+      database: pg.database,
       key: KEY,
       saveslot: {
         baseUrl: BASE,
@@ -771,7 +779,7 @@ describe("syncs at the same time", () => {
     let lose = true;
     const keys: (string | null)[] = [];
     const lossy = createConnectorCore({
-      database: pgliteDatabase(pg),
+      database: pg.database,
       key: KEY,
       saveslot: {
         baseUrl: BASE,
@@ -815,7 +823,7 @@ describe("a batch sent again after its receipt was lost", () => {
     let lose = true;
     const keys: (string | null)[] = [];
     const lossy = createConnectorCore({
-      database: pgliteDatabase(pg),
+      database: pg.database,
       key: KEY,
       saveslot: {
         baseUrl: BASE,
@@ -872,7 +880,7 @@ describe("a batch sent again after its receipt was lost", () => {
     let lose = true;
     const keys: (string | null)[] = [];
     const lossy = createConnectorCore({
-      database: pgliteDatabase(pg),
+      database: pg.database,
       key: KEY,
       saveslot: {
         baseUrl: BASE,
@@ -927,7 +935,7 @@ describe("a write the service takes without naming its row", () => {
     const slot = await userSlot();
     // Every receipt gives the op's index only, as a replay does for a write by key that changed nothing.
     const blind = createConnectorCore({
-      database: pgliteDatabase(pg),
+      database: pg.database,
       key: KEY,
       saveslot: {
         baseUrl: BASE,
@@ -1026,7 +1034,7 @@ describe("a record the slot refuses", () => {
     const slot = await userSlot();
     const batches: number[] = [];
     const picky = createConnectorCore({
-      database: pgliteDatabase(pg),
+      database: pg.database,
       key: KEY,
       saveslot: {
         baseUrl: BASE,

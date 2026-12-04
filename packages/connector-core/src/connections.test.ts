@@ -1,7 +1,6 @@
 // Connections and accounts: who a credential reports for, what stops it, and that one account
 // never reaches another's sources, connections or subscriptions.
 
-import type { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ConnectorCore } from "./index.ts";
 import {
@@ -12,11 +11,12 @@ import {
   layoutDocument,
   newCore,
   nightOp,
+  type TestDatabase,
   write,
 } from "./testing/core.fixture.ts";
 
 let core: ConnectorCore;
-let pg: PGlite;
+let pg: TestDatabase;
 let time: Clock;
 
 beforeEach(async () => {

@@ -1,13 +1,80 @@
-// What the tests of connector-core share: a core on a fresh PGlite, raw calls to its gateway as a
-// connector makes them, and a connector's layout of a phone's sleep records.
+// What the tests of connector-core share: a core on a fresh database, raw calls to its gateway as
+// a connector makes them, and a connector's layout of a phone's sleep records.
+//
+// The database is a new in-memory PGlite, or, in a run on PostgreSQL (SAVESLOT_TEST_BACKEND=postgres,
+// as scripts/test-postgres.ts runs them), a database on the server SAVESLOT_TEST_POSTGRES_URL
+// names (`testDb`).
 
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
+import pg from "pg";
+import { PgliteBackend } from "../../../store-pglite/src/index.ts";
+import { testBackend } from "../../../store-pglite/src/testing/test-backend.fixture.ts";
+import { testDatabase } from "../../../store-postgres/src/testing/server.fixture.ts";
 import {
   type ConnectorCore,
   type ConnectorCoreOptions,
+  type CoreDatabase,
   createConnectorCore,
   pgliteDatabase,
+  pgPoolDatabase,
 } from "../index.ts";
+
+/** The tests run on PostgreSQL rather than PGlite. */
+export const ON_POSTGRES = process.env["SAVESLOT_TEST_BACKEND"] === "postgres";
+
+/** A fresh database for a core, and statements on it for the test to look with. */
+export interface TestDatabase {
+  readonly database: CoreDatabase;
+  query<R = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: R[] }>;
+}
+
+/**
+ * A new, empty database: PGlite in memory, or on PostgreSQL the test file's own database (one of
+ * the run's), emptied. A database is made once per file there, not per test: making one takes
+ * seconds on a busy server.
+ */
+export async function testDb(): Promise<TestDatabase> {
+  if (!ON_POSTGRES) {
+    const lite = new PGlite();
+    return { database: pgliteDatabase(lite), query: (sql, params) => lite.query(sql, params) };
+  }
+  serverDatabase ??= makeServerDatabase();
+  const pool = await serverDatabase;
+  await pool.query("drop schema if exists connector_core cascade");
+  return {
+    database: pgPoolDatabase(pool),
+    query: (sql, params) => pool.query(sql, params) as never,
+  };
+}
+
+let serverDatabase: Promise<pg.Pool> | undefined;
+
+async function makeServerDatabase(): Promise<pg.Pool> {
+  const url = process.env["SAVESLOT_TEST_POSTGRES_URL"] ?? "";
+  // A run asked to be on PostgreSQL does not pass by running on something else.
+  if (url === "") {
+    throw new Error("SAVESLOT_TEST_BACKEND=postgres, but SAVESLOT_TEST_POSTGRES_URL is not set");
+  }
+  const name = testDatabase(`cc_${randomBytes(8).toString("hex")}`);
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  try {
+    await admin.query(`create database "${name}"`);
+  } finally {
+    await admin.end();
+  }
+  const at = new URL(url);
+  at.pathname = `/${name}`;
+  // Idle connections close on their own, so nothing has to end the pool for the run to finish;
+  // the database is dropped at the run's end (packages/test-backend/src/databases.fixture.ts).
+  return new pg.Pool({
+    connectionString: at.toString(),
+    max: 8,
+    idleTimeoutMillis: 1_000,
+    allowExitOnIdle: true,
+  });
+}
 
 /** The key the tests seal with. */
 export const KEY = new Uint8Array(32).fill(7);
@@ -28,13 +95,22 @@ export function clock(start = "2026-12-01T08:00:00Z"): Clock {
   return c;
 }
 
-/** A core on a new in-memory PGlite, migrated. Its service is unreachable unless given. */
+/**
+ * The backend of the local service the tests sync into. It is not what is tested here, and the
+ * service opens its home on PGlite whatever the run: on PostgreSQL, the test backend would make
+ * the home somewhere the service does not look.
+ */
+export function serviceBackend(): PgliteBackend {
+  return ON_POSTGRES ? new PgliteBackend() : testBackend();
+}
+
+/** A core on a new database (`testDb`), migrated. Its service is unreachable unless given. */
 export async function newCore(
   options: Partial<ConnectorCoreOptions> = {},
-): Promise<{ core: ConnectorCore; pg: PGlite }> {
-  const pg = new PGlite();
+): Promise<{ core: ConnectorCore; pg: TestDatabase }> {
+  const pg = await testDb();
   const core = createConnectorCore({
-    database: pgliteDatabase(pg),
+    database: pg.database,
     key: KEY,
     saveslot: {
       baseUrl: "http://saveslot.invalid/",

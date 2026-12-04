@@ -4,6 +4,12 @@
 // connector-core's tests that need a server.
 //
 // Usage: SAVESLOT_TEST_POSTGRES_URL=postgres://… node scripts/test-postgres.ts [vitest arguments…]
+//        SAVESLOT_TEST_POSTGRES_URL=postgres://… node scripts/test-postgres.ts --connector-core [vitest arguments…]
+//
+// With --connector-core it runs connector-core's tests only (`CONNECTOR_CORE`), as CI does on a
+// pull request that touches the package. Its tests open connector-core on a database of the run
+// on the server (packages/connector-core/src/testing/core.fixture.ts), and those that need
+// transactions running at the same time, which PGlite never has, run there only.
 //
 // The tests are those of packages/store-pglite/src: they hold the kernel's tests on a real store,
 // and with SAVESLOT_TEST_BACKEND=postgres the test backend gives them PostgreSQL where they ask for
@@ -11,7 +17,9 @@
 // reason, are the files that test PGlite's backend itself.
 //
 // Three files there start PGlite themselves, in memory, and are the same on any run:
-// format-v1.test.ts, derived-eval.prop.test.ts and rsql-exec.prop.test.ts.
+// format-v1.test.ts, derived-eval.prop.test.ts and rsql-exec.prop.test.ts. Of connector-core's,
+// database.test.ts tests the adapters themselves (PGlite in memory, and a `pg` pool stood in for)
+// and is the same on any run; the local service its syncs write to keeps its store on PGlite.
 
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -53,8 +61,11 @@ export const TESTED = [
   // log.reconcile's scratch database in that mode.
   "packages/service/src/reconcile.test.ts",
   // connector-core on PostgreSQL, where its writes run at the same time.
-  "packages/connector-core/src/postgres.test.ts",
+  "packages/connector-core/src",
 ];
+
+/** connector-core's tests: what `--connector-core` runs. */
+export const CONNECTOR_CORE = "packages/connector-core/src";
 
 /** Files not run on PostgreSQL, each with why. */
 export const EXCLUDED: readonly { readonly file: string; readonly why: string }[] = [
@@ -84,16 +95,20 @@ if (import.meta.main) {
     );
     process.exit(2);
   }
-  for (const x of EXCLUDED) console.error(`not run on PostgreSQL: ${x.file}\n  ${x.why}`);
+  const onlyConnectorCore = process.argv[2] === "--connector-core";
+  const args = process.argv.slice(onlyConnectorCore ? 3 : 2);
+  const tested = onlyConnectorCore ? [CONNECTOR_CORE] : TESTED;
+  const excluded = EXCLUDED.filter((x) => tested.some((dir) => x.file.startsWith(`${dir}/`)));
+  for (const x of excluded) console.error(`not run on PostgreSQL: ${x.file}\n  ${x.why}`);
   const repo = resolve(import.meta.dirname, "..");
   const r = spawnSync(
     process.execPath,
     [
       resolve(repo, "node_modules/vitest/vitest.mjs"),
       "run",
-      ...TESTED,
-      ...EXCLUDED.flatMap((x) => ["--exclude", x.file]),
-      ...process.argv.slice(2),
+      ...tested,
+      ...excluded.flatMap((x) => ["--exclude", x.file]),
+      ...args,
     ],
     {
       cwd: repo,

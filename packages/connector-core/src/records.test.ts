@@ -2,7 +2,6 @@
 // own source account at a time, opened with the host key, deleted records marked, in pages that
 // visit every record once.
 
-import type { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type ConnectorCore, CoreError, type RecordView } from "./index.ts";
 import {
@@ -15,11 +14,12 @@ import {
   nightOp,
   revokeOp,
   sleepTable,
+  type TestDatabase,
   write,
 } from "./testing/core.fixture.ts";
 
 let core: ConnectorCore;
-let pg: PGlite;
+let pg: TestDatabase;
 let time: Clock;
 
 beforeEach(async () => {

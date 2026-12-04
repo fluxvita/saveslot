@@ -32,8 +32,9 @@ const PACKAGE_DEPS = {
  */
 const TEST_DEPS = {
   "connector-ts": ["daemon", "service", "store-pglite"],
-  // connector-core's tests run the connector SDK against it, and its syncs against the real local service.
-  "connector-core": ["connector-ts", "daemon", "service", "store-pglite"],
+  // connector-core's tests run the connector SDK against it, and its syncs against the real local
+  // service; on PostgreSQL, they name their database as the run's others (store-postgres's fixture).
+  "connector-core": ["connector-ts", "daemon", "service", "store-pglite", "store-postgres"],
 };
 
 /** Test-only packages: any test file may import them, no other file may. */
