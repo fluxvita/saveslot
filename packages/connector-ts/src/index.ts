@@ -17,6 +17,7 @@ export {
   ConnectorClient,
   type ConnectorClientBuilder,
   RECORDS_PER_WRITE,
+  type RevokeResult,
   SDK_VERSION,
   type WriteCallOptions,
 } from "./sdk/connector-client.ts";

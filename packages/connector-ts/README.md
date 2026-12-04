@@ -322,6 +322,14 @@ A retry with the same `key` must send the same records in the same order (see th
 | `replayed` | Records in writes the service had already applied under the same key: not written again |
 | `pending` | Items left for the user to resolve (suspected duplicates, conflicts) |
 
+### `revoke(records, { key?, task? })`
+
+Tells that the source deleted records: one revoke by source key for each record, grouped by table, at most 100 to a write. Each record names its table and its source key's values; other fields are ignored. Only tables that declare a source key can be revoked from. `key` makes a retry safe, as for `write`.
+
+The result counts each record once: `revoked` (taken away), `absent` (not there, or already revoked) or `replayed`.
+
+[`@fluxvita/saveslot-connector-core`](../connector-core/README.md) takes revokes by source key; the service does not yet, and refuses them.
+
 ### Request headers
 
 | Header | Set by |
