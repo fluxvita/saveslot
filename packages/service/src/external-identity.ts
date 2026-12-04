@@ -5,7 +5,8 @@
 // - `beginLogin` keeps a random state (its hash, the path to return to, ten minutes), binds it to
 //   the browser with a `__Host-` cookie holding another random secret (its hash kept with the
 //   state: the state itself is in the platform's addresses, the secret only in this browser), and
-//   sends the browser to the configured login address with the state and nothing else: the
+//   named for that state (a prefix of its hash), so that two logins begun in one browser at once
+//   (two tabs, two agents connecting) each keep their own; and sends the browser to the configured login address with the state and nothing else: the
 //   platform returns to the address it is configured with.
 // - `/oauth/identity/callback` takes the state back with an assertion of purpose `authorize` whose
 //   `nonce` is that state; the state must be unexpired and this browser's (its cookie's secret
@@ -162,6 +163,8 @@ export const LOGOUT_PATH = "/oauth/identity/logout";
  */
 export const ENDED_KEPT_MS = (LIFETIME_MAX_S + SKEW_S) * 1000;
 const STATE_COOKIE = "saveslot_identity_state";
+/** How many hex digits of a state's hash its cookie's name carries. */
+const STATE_COOKIE_TAG = 16;
 const LOGIN_COOKIE = "saveslot_identity_login";
 
 const DDL = `
@@ -347,7 +350,7 @@ export class ExternalIdentity implements IdentityProvider {
   readonly #keys: AssertionKeys;
   readonly #now: () => number;
   readonly #secure: boolean;
-  readonly #stateCookie: string;
+  readonly #stateCookiePrefix: string;
   readonly #loginCookie: string;
   readonly #newUsers: Counts;
   readonly #newUsersWide: Counts;
@@ -382,7 +385,7 @@ export class ExternalIdentity implements IdentityProvider {
     this.#now = o.now ?? Date.now;
     this.#log = o.log ?? (() => {});
     this.#secure = o.config.audience.startsWith("https://");
-    this.#stateCookie = this.#secure ? `__Host-${STATE_COOKIE}` : STATE_COOKIE;
+    this.#stateCookiePrefix = this.#secure ? `__Host-${STATE_COOKIE}` : STATE_COOKIE;
     this.#loginCookie = this.#secure ? `__Host-${LOGIN_COOKIE}` : LOGIN_COOKIE;
     this.#makeTenant =
       o.makeTenantForTests ??
@@ -446,7 +449,7 @@ export class ExternalIdentity implements IdentityProvider {
       kind: "redirect",
       location: url.toString(),
       headers: [["cache-control", "no-store"]],
-      cookies: [this.#cookie(this.#stateCookie, secret, STATE_MS)],
+      cookies: [this.#cookie(this.#stateCookie(state), secret, STATE_MS)],
     };
   }
 
@@ -636,10 +639,10 @@ export class ExternalIdentity implements IdentityProvider {
   async #callback(req: IdentityRequest): Promise<IdentityResponse> {
     const state = req.query.get("state");
     const assertion = req.query.get("assertion");
-    const secret = req.cookies.get(this.#stateCookie);
-    if (state === undefined || assertion === undefined || secret === undefined) {
-      return this.#failed(400);
-    }
+    if (state === undefined) return this.#failed(400);
+    const stateCookie = this.#stateCookie(state);
+    const secret = req.cookies.get(stateCookie);
+    if (assertion === undefined || secret === undefined) return this.#failed(400, stateCookie);
     const now = this.#now();
     // The state is used once, taken whatever its secret and the assertion turn out to be.
     const taken = await this.#db.write((tx) =>
@@ -650,16 +653,17 @@ export class ExternalIdentity implements IdentityProvider {
       ),
     );
     const row = taken.rows[0];
-    if (row === undefined || !sameHash(hashOf(secret), row.secret_hash)) return this.#failed(400);
+    if (row === undefined || !sameHash(hashOf(secret), row.secret_hash))
+      return this.#failed(400, stateCookie);
     const to = row.return_to;
     const a = verifyAssertion(assertion, { ...this.#verifying("authorize"), nonce: state });
-    if ("refused" in a) return this.#failed(400);
+    if ("refused" in a) return this.#failed(400, stateCookie);
     const claimed = await this.#claim(a, req.remote);
-    if (claimed === "limited") return this.#failed(429);
+    if (claimed === "limited") return this.#failed(429, stateCookie);
     // Its tenant waited past its turn among this process's creations (02-architecture §7 «连接»):
     // the sign-in is answered as busy, to try again in a moment; signing in again finishes it.
-    if (claimed === "busy") return this.#failed(503, [["retry-after", "1"]]);
-    if (typeof claimed === "string") return this.#failed(400);
+    if (claimed === "busy") return this.#failed(503, stateCookie, [["retry-after", "1"]]);
+    if (typeof claimed === "string") return this.#failed(400, stateCookie);
     const cookie = random();
     const issuer = this.#config.issuer;
     const written = await this.#db.write(async (tx) => {
@@ -680,13 +684,13 @@ export class ExternalIdentity implements IdentityProvider {
       );
       return true;
     });
-    if (!written) return this.#failed(400);
+    if (!written) return this.#failed(400, stateCookie);
     return {
       kind: "redirect",
       location: to,
       headers: this.#callbackHeaders(),
       cookies: [
-        this.#cookie(this.#stateCookie, "", 0),
+        this.#cookie(stateCookie, "", 0),
         this.#cookie(this.#loginCookie, cookie, LOGIN_MS),
       ],
     };
@@ -795,14 +799,24 @@ export class ExternalIdentity implements IdentityProvider {
     return PAGE_HEADERS;
   }
 
-  #failed(status: number, more: readonly (readonly [string, string])[] = []): IdentityResponse {
+  /** A refusal; it clears the state's cookie when there is a state to name it by. */
+  #failed(
+    status: number,
+    stateCookie?: string,
+    more: readonly (readonly [string, string])[] = [],
+  ): IdentityResponse {
     return {
       kind: "page",
       status,
       html: "",
       headers: [...this.#callbackHeaders(), ...more],
-      cookies: [this.#cookie(this.#stateCookie, "", 0)],
+      ...(stateCookie === undefined ? {} : { cookies: [this.#cookie(stateCookie, "", 0)] }),
     };
+  }
+
+  /** The cookie a state's secret is kept in: named for that state, one per login begun. */
+  #stateCookie(state: string): string {
+    return `${this.#stateCookiePrefix}_${hashOf(state).slice(0, STATE_COOKIE_TAG)}`;
   }
 
   #cookie(name: string, value: string, ms: number): SetCookie {
