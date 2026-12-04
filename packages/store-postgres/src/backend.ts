@@ -741,25 +741,27 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
 /**
  * What can still see rows a deletion made dead, each read apart (02-architecture §7 «残留清理的做法»),
  * by whether it is older than a reference transaction ID `$1`: such a holder makes VACUUM FULL copy
- * those rows into the new file. Another session of this database or a process of no database (a
- * walsender a standby's feedback holds back) by `backend_xmin` / `backend_xid`; a prepared
- * transaction of this database; any replication slot's `xmin` and `catalog_xmin`, of whichever
- * database: the server holds the catalogs of every database (pg_statistic among them) back to the
- * oldest `catalog_xmin` of all its slots, not of those of the database alone. Only what every role
- * sees: those columns of pg_stat_activity are shown whatever the role's privileges. XIDs wrap: older
- * is by `age`, not by `<`.
+ * those rows into the new file. A running transaction's ID (`backend_xid`) and a prepared
+ * transaction, of whichever database: VACUUM FULL takes a snapshot of its own, whose xmin is the
+ * oldest transaction ID running on the whole instance. A snapshot (`backend_xmin`) of a session of
+ * this database or of a process of no database (a walsender a standby's feedback holds back); one of
+ * another database does not count here. Any replication slot's `xmin` and `catalog_xmin`, of
+ * whichever database: the server holds the catalogs of every database (pg_statistic among them)
+ * back to the oldest `catalog_xmin` of all its slots. More than PostgreSQL itself counts (a plain
+ * VACUUM's xmin, `catalog_xmin` before a user table's rewrite): at worst a longer wait, never a row
+ * kept. Only what every role sees: those columns of pg_stat_activity are shown whatever the role's
+ * privileges. XIDs wrap: older is by `age`, not by `<`.
  */
 const HORIZON_SOURCES = [
   {
     view: "pg_stat_activity",
-    sql: `SELECT count(*)::int AS n FROM pg_stat_activity, LATERAL (VALUES (backend_xmin), (backend_xid)) h(x)
-      WHERE pid <> pg_backend_pid() AND coalesce(datname, current_database()) = current_database()
-        AND x IS NOT NULL AND age(x) > age($1::xid)`,
+    sql: `SELECT count(*)::int AS n FROM pg_stat_activity,
+        LATERAL (VALUES (backend_xid, true), (backend_xmin, coalesce(datname, current_database()) = current_database())) h(x, here)
+      WHERE pid <> pg_backend_pid() AND here AND x IS NOT NULL AND age(x) > age($1::xid)`,
   },
   {
     view: "pg_prepared_xacts",
-    sql: `SELECT count(*)::int AS n FROM pg_prepared_xacts
-      WHERE database = current_database() AND age(transaction) > age($1::xid)`,
+    sql: `SELECT count(*)::int AS n FROM pg_prepared_xacts WHERE age(transaction) > age($1::xid)`,
   },
   {
     view: "pg_replication_slots",
@@ -874,14 +876,16 @@ export class PostgresTenantStore implements TenantStore {
    * `purgeResidue`), each statement on the store's connection between the tenant's transactions.
    * Nothing the server says in words is read: whether a step was done is told by the files and the
    * privileges, whether it could keep deleted rows by transaction IDs.
+   * The spec's steps:
    * 1. A reference transaction ID, after the deletion committed; a wait, at most a minute, until
-   *    nothing older can still see rows (`HORIZON_SOURCES`); then each of `tables` rewritten, its
-   *    file changed, or the step was skipped for want of a grant.
-   * 2. ANALYZE (autovacuum gathers statistics on the content columns too, so the old ones are
+   *    nothing older can still see rows (`HORIZON_SOURCES`).
+   * 2. Each of `tables` rewritten, its file changed, or the step was skipped for want of a grant.
+   * 3. ANALYZE (autovacuum gathers statistics on the content columns too, so the old ones are
    *    replaced), the role first checked to hold MAINTAIN on each table and on pg_statistic.
-   * 3. Another reference, after ANALYZE made the old statistics rows dead, and the same wait.
-   * 4. pg_statistic rewritten, its file changed.
-   * 5. The write-ahead log.
+   * 4. Another reference, after ANALYZE made the old statistics rows dead, and the same wait.
+   * 5. pg_statistic rewritten, its file changed.
+   * 6. The write-ahead log.
+   * 7. `wal_recycle` read before step 1 and after step 6.
    * Both waits done in time: done. A wait that runs out: `snapshot_timeout`; a source that cannot be
    * read: `horizon_unreadable`, never done without it. A name that is not one of this database's
    * tables is refused before any step runs; a step refused for want of a grant, or skipped for want
