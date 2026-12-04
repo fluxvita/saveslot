@@ -15,6 +15,7 @@ import {
   reconcileLog,
   resolve,
   resumeMigrations,
+  SWITCH_PLACEHOLDER,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -633,6 +634,86 @@ describe("each kind of change on a written table, confirmed: the new table as wo
           ["2026-11-01", null, "95"],
         ],
       );
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a timeless and a state table tightened with a constant in one migration: no placeholder left, replayed the same",
+    async () => {
+      await twoRuns();
+      const b = await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "100" },
+      });
+      await w({
+        table: "budget",
+        intent: "update",
+        entity: b.ops[0].target.entity,
+        ver: b.ops[0].ver,
+        valid_from: "2026-11-01",
+        set: { amount: "90.5" },
+      });
+      const r = await confirmed([
+        {
+          ...RUNS,
+          fields: [
+            { ...RUNS.fields[0], min: 6, backfill: { const: { value: "6", unit: "km" } } },
+            RUNS.fields[1],
+          ],
+        },
+        {
+          ...BUDGET,
+          fields: [{ ...BUDGET.fields[0], min: 95, backfill: { const: "95" } }, BUDGET.fields[1]],
+        },
+      ]);
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      // The run of 5.123 km breaks the bound: its carried cell is closed at the switch.
+      expect((await runRows()).map((x: Any) => x.distance)).toEqual([
+        { value: "6", unit: "km" },
+        { value: "10", unit: "km" },
+      ]);
+      expect((await budget()).map((x: Any) => [x.valid_from, x.valid_to, x.values.amount])).toEqual(
+        [
+          ["2026-10-01", "2026-11-01", "100"],
+          ["2026-11-01", null, "95"],
+        ],
+      );
+      // Every numeric column of every table of version 2, the placeholder nowhere.
+      const cols = await one<{ t: string; c: string }>(
+        `SELECT table_name AS t, column_name AS c FROM information_schema.columns
+         WHERE table_name LIKE 't\\_t%\\_v2%' AND data_type IN ('bigint', 'integer', 'numeric')
+         ORDER BY 1, 2`,
+      );
+      expect(new Set(cols.map((x) => x.t))).toEqual(
+        new Set(["t_t1_v2", "t_t1_v2__ver", "t_t2_v2", "t_t2_v2__ver"]),
+      );
+      expect(cols.map((x) => `${x.t}.${x.c}`)).toEqual(
+        expect.arrayContaining(["t_t1_v2__ver.rec_to", "t_t2_v2__ver.rec_to"]),
+      );
+      const left = await one<{ n: number }>(
+        cols
+          .map(
+            (x) => `SELECT count(*)::int AS n FROM "${x.t}" WHERE "${x.c}" = ${SWITCH_PLACEHOLDER}`,
+          )
+          .join(" UNION ALL "),
+      );
+      expect(left.reduce((a, x) => a + x.n, 0)).toBe(0);
+      // The closed cells of both tables name the switch's operation.
+      const [op] = await one<{ op: number }>(
+        "SELECT max(op)::int AS op FROM events WHERE type = 'schema.switched'",
+      );
+      for (const t of ["t_t1_v2__ver", "t_t2_v2__ver"])
+        expect(
+          (
+            await one<{ rec_to: number }>(
+              `SELECT DISTINCT rec_to::int AS rec_to FROM "${t}" WHERE rec_to >= $1`,
+              [op?.op],
+            )
+          ).map((x) => x.rec_to),
+        ).toEqual([op?.op]);
       await replaysTheSame();
     },
     T,

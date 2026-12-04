@@ -50,15 +50,6 @@ import {
   sourceRows,
 } from "./write-base.ts";
 
-/**
- * The switch's event and operation number while it is not appended yet: an online build converts
- * the rows before the switch (decision record `rebuild-a-table-online-in-batches.md` §5), writing
- * this in their place (a constant's source, `src_event`; the cells it opens and closes,
- * `rec_from` and `rec_to`), and the switch rewrites it to its own (`takeOverRebuilt` in
- * ./apply.ts). Above any `seq` a log reaches, and exact as a JavaScript number.
- */
-export const SWITCH_PLACEHOLDER = 2 ** 52;
-
 /** A table rebuilt at a switch. */
 export interface RebuildSpec {
   /** The table as the version switched from defines it (its physical tables are the old ones). */

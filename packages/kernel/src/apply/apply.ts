@@ -66,6 +66,7 @@ import {
   type Change,
   type PrincipalRow,
   RebuildFailed,
+  SWITCH_PLACEHOLDER,
 } from "./model.ts";
 import {
   type CoveredEvent,
@@ -81,7 +82,6 @@ import {
   RebuildError,
   type RebuildSpec,
   rebuildRows,
-  SWITCH_PLACEHOLDER,
   tableChecksum,
 } from "./rebuild.ts";
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
@@ -105,7 +105,6 @@ import {
 
 export type { ItemInput } from "./items.ts";
 export * from "./model.ts";
-export { SWITCH_PLACEHOLDER } from "./rebuild.ts";
 export {
   backfillOf,
   baseTableDdl,

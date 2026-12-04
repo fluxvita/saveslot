@@ -1,7 +1,15 @@
 import type { JsonValue } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import { type BlockState, buildOperation, type NewOperation } from "../log/index.ts";
-import { ApplyError, type ApplyEvent, eventsOf, internalDetailOf, planEvent } from "./apply.ts";
+import {
+  ApplyError,
+  type ApplyEvent,
+  eventsOf,
+  internalDetailOf,
+  planEvent,
+  RebuildFailed,
+  SWITCH_PLACEHOLDER,
+} from "./apply.ts";
 
 const TENANT = `tn_${"8".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}` as const;
@@ -129,6 +137,13 @@ describe("planEvent", () => {
 });
 
 describe("apply stops, never skips", () => {
+  it("in an online build: named as such, not by the placeholder's number", () => {
+    const e = new RebuildFailed("build", SWITCH_PLACEHOLDER as never, "row r1: does not convert");
+    expect(e.message).toBe("online build stopped: row r1: does not convert");
+    expect(e.seq).toBe(SWITCH_PLACEHOLDER);
+    expect(new ApplyError("invalid", 7 as never, "x").message).toBe("apply stopped at seq 7: x");
+  });
+
   it("on an invalid event", () => {
     const ev = event("principal.revoked", { ctx, principal: { principal: CONN, extra: 1 } });
     expect(reason(ev)).toBe(

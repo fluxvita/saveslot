@@ -14,9 +14,9 @@ import type { ReadTx } from "../store/ports.ts";
 
 /**
  * Seconds a rebuild takes per version-table cell. Measured on a local store (PGlite, an
- * Apple M4 with 16 GB, the machine under other load): 0.377 ms a cell a pass over 10,000 cells, 0.373
- * ms over 100,000, linear. Taken a third slower than measured, so that the estimate is on the long
- * side; the capacity experiment for schema rebuilds is to set it again.
+ * Apple M4 with 16 GB, the machine under other load): 0.377 ms a cell over 10,000 cells, 0.373 ms
+ * over 100,000, linear; each cell is built once. Taken a third slower than measured, so that the
+ * estimate is on the long side; the capacity experiment for schema rebuilds is to set it again.
  */
 export const REBUILD_SECONDS_PER_CELL = 0.0005;
 
