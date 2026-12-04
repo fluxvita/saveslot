@@ -44,16 +44,20 @@ import {
   type QueryResult,
   type ReadTx,
   readTail,
+  runUpgradeStep,
   SESSION_SETTINGS,
   type SnapshotRef,
+  type SqlUpgradeStep,
   type SqlValue,
   STORAGE_FORMAT_VERSION,
   type StorageBackend,
+  sqlStep,
   type TenantRef,
   type TenantStore,
   type Tx,
   UPGRADE_STEPS,
   type UpgradeStep,
+  type UpgradeTx,
   upgradePath,
 } from "@fluxvita/saveslot-kernel";
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
@@ -67,9 +71,9 @@ export interface PostgresBackendOptions {
   readonly cells: Readonly<Record<string, PostgresCell>>;
   /**
    * Tests only: the format this backend takes for the kernel's, and the upgrade steps to it, in
-   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS.
+   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (each made a step by the kernel's `sqlStep`).
    */
-  readonly formatUpgrade?: { readonly format: number; readonly steps: readonly UpgradeStep[] };
+  readonly formatUpgrade?: { readonly format: number; readonly steps: readonly SqlUpgradeStep[] };
   /** Tests only: how long the residue clean-up waits for other sessions' snapshots (default a minute). */
   readonly purgeSnapshotWaitMs?: number;
   /**
@@ -188,7 +192,7 @@ export class PostgresBackend implements StorageBackend {
     this.#cells = opts.cells;
     this.#make = make;
     this.#format = opts.formatUpgrade?.format ?? STORAGE_FORMAT_VERSION;
-    this.#upgradeSteps = opts.formatUpgrade?.steps ?? UPGRADE_STEPS;
+    this.#upgradeSteps = opts.formatUpgrade?.steps.map(sqlStep) ?? UPGRADE_STEPS;
     this.#onEvent = opts.onEvent;
     this.#purgeSnapshotWaitMs = opts.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
   }
@@ -322,6 +326,11 @@ export class PostgresBackend implements StorageBackend {
           to: formatVersion,
           ms: Math.round(performance.now() - begun),
         });
+        // Opened again on a new connection: whatever a step left on this one (a setting, a
+        // session's lock, a temporary table, a cursor kept open) goes with it, and the store is
+        // opened as any store of this format is, its session settings checked as usual.
+        await conn.end();
+        return this.open(tenant, opts);
       }
       return new PostgresTenantStore({
         conn,
@@ -543,8 +552,9 @@ async function checkFormat(conn: Connection, format: number): Promise<number> {
 /**
  * The upgrade of a store of format `from` to `to` (02-architecture §8 «格式版本、导出、导入与恢复»):
  * each step a write transaction under the tenant's lock: the format read again under the lock (a
- * step another opener did already is skipped), the step's statements, the format set last. A
- * store stopped half way is of the format of its last step done. Returns the format.
+ * step another opener did already is skipped), the step (the kernel's function, given this
+ * transaction), the format set last. A store stopped half way is of the format of its last step
+ * done. Returns the format.
  */
 async function upgrade(
   conn: Connection,
@@ -560,7 +570,14 @@ async function upgrade(
       const now = Number(await metaValue(conn, META_KEYS.storageFormat));
       if (now > step.from) return;
       try {
-        if (step.sql.trim() !== "") await conn.run(step.sql);
+        const tx: UpgradeTx = {
+          // With parameters (none, here), `run` uses the extended protocol: one statement.
+          query: async (sql, params) => {
+            const r = await conn.run(sql, params ?? []);
+            return { rows: r.rows as never[], affectedRows: affectedRows(r.command, r.rowCount) };
+          },
+        };
+        await runUpgradeStep(step, tx, { backend: "postgres" });
         await conn.run("UPDATE meta SET value = $1 WHERE key = $2", [
           String(step.from + 1),
           META_KEYS.storageFormat,

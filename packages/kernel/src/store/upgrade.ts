@@ -4,11 +4,67 @@
 // in the kernel; the backends run them when they open a store, each step in a transaction of its
 // own whose last statement sets the format, so that a store is never between two formats.
 
-/** One step: what turns a store of format `from` into one of format `from + 1`. */
+import type { Tx } from "./ports.ts";
+
+/** The backend a step runs on: a step may differ by it (02-architecture §8 «升级机制»). */
+export type UpgradeBackend = "pglite" | "postgres";
+
+/** What a step is given besides its transaction. */
+export interface UpgradeContext {
+  readonly backend: UpgradeBackend;
+}
+
+/**
+ * The transaction a step runs in. Each `query` sends one statement, by the extended query
+ * protocol, so the database itself refuses a second statement in the same text; the backends give
+ * no way to send a script.
+ */
+export type UpgradeTx = Pick<Tx, "query">;
+
+/**
+ * One step: a kernel function that turns a store of format `from` into one of format `from + 1`,
+ * given the step's transaction. The backend runs it (`runUpgradeStep`), then sets the format, then
+ * commits; when it throws, the whole step rolls back (`upgrade_failed`). It must not end the
+ * transaction or change the session (`refusedStatement`, `runUpgradeStep`).
+ */
 export interface UpgradeStep {
   readonly from: number;
-  /** The statements, run in one transaction before the format is set to `from + 1`. */
-  readonly sql: string;
+  readonly run: (tx: UpgradeTx, ctx: UpgradeContext) => Promise<void>;
+}
+
+/**
+ * A step of fixed statements, as data: what a test gives a backend in place of the kernel's steps
+ * (it crosses to the local mode's DB worker, where a function cannot). `sqlStep` makes it a step;
+ * with `backend`, the step throws on another backend.
+ */
+export interface SqlUpgradeStep {
+  readonly from: number;
+  readonly statements: readonly string[];
+  readonly backend?: UpgradeBackend;
+}
+
+/** The step that sends `s.statements` one by one. */
+export function sqlStep(s: SqlUpgradeStep): UpgradeStep {
+  return {
+    from: s.from,
+    run: async (tx, ctx) => {
+      if (s.backend !== undefined && s.backend !== ctx.backend)
+        throw new UpgradeStepError(
+          `the step from format ${s.from} is for ${s.backend}, given ${ctx.backend}`,
+        );
+      for (const st of s.statements) await tx.query(st);
+    },
+  };
+}
+
+/**
+ * A step refused by the guard, or one that found itself on the wrong backend: a fault of this
+ * version, not the database's. It carries no SQLSTATE (02-architecture §8 «失败»).
+ */
+export class UpgradeStepError extends Error {
+  override readonly name = "UpgradeStepError";
+  /** Its own kind, not a SQLSTATE: a backend reports none for it. */
+  readonly code = "upgrade_step";
 }
 
 /**
@@ -21,71 +77,126 @@ export const OLDEST_UPGRADABLE_FORMAT = 5;
 export const UPGRADE_STEPS: readonly UpgradeStep[] = [];
 
 /**
- * The statements of `sql` that control the transaction (BEGIN, COMMIT, ROLLBACK, SAVEPOINT, …), by
- * their first words, comments, quoted literals and identifiers and dollar-quoted bodies left out.
- * A step runs as one script in the transaction that sets the format last: a COMMIT in it would
- * make what comes before it stay when the rest fails, a store neither of the old format nor of the
- * new.
+ * The words a statement begins with, upper-cased: whitespace, `;` (the grammar drops an empty
+ * statement, so `;COMMIT` is a COMMIT), `--` comments (ended by a carriage return or a line feed,
+ * as PostgreSQL's scanner ends them) and block comments (nested, as it reads them) before them
+ * skipped. Only the start of the one statement a call carries is read: the database refuses a
+ * second statement after it.
  */
-export function transactionControl(sql: string): readonly string[] {
-  let bare = "";
-  for (let i = 0; i < sql.length; ) {
-    const rest = sql.slice(i);
-    const dollar = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(rest);
-    if (rest.startsWith("--")) {
-      const end = sql.indexOf("\n", i);
-      i = end === -1 ? sql.length : end + 1;
-      bare += " ";
-    } else if (rest.startsWith("/*")) {
-      const end = sql.indexOf("*/", i + 2);
-      i = end === -1 ? sql.length : end + 2;
-      bare += " ";
-    } else if (rest[0] === "'" || rest[0] === '"') {
-      const q = rest[0];
-      let j = i + 1;
-      while (j < sql.length) {
-        if (sql[j] === q && sql[j + 1] === q) j += 2;
-        else if (sql[j] === q) break;
-        else j++;
+function leadingWords(sql: string, n: number): string[] {
+  let i = 0;
+  for (;;) {
+    while (i < sql.length && /[\s;]/.test(sql[i] as string)) i++;
+    if (sql.startsWith("--", i)) {
+      while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i++;
+    } else if (sql.startsWith("/*", i)) {
+      let depth = 0;
+      while (i < sql.length) {
+        if (sql.startsWith("/*", i)) {
+          depth++;
+          i += 2;
+        } else if (sql.startsWith("*/", i)) {
+          depth--;
+          i += 2;
+          if (depth === 0) break;
+        } else i++;
       }
-      i = j + 1;
-      bare += " x ";
-    } else if (dollar !== null) {
-      const end = sql.indexOf(dollar[0], i + dollar[0].length);
-      i = end === -1 ? sql.length : end + dollar[0].length;
-      bare += " x ";
-    } else {
-      bare += sql[i];
-      i++;
-    }
+    } else break;
   }
-  return bare
-    .split(";")
-    .map((st) => st.trim())
-    .filter((st) =>
-      /^(BEGIN|START\s+TRANSACTION|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|PREPARE\s+TRANSACTION|SET\s+TRANSACTION|SET\s+SESSION\s+CHARACTERISTICS)\b/i.test(
-        st,
-      ),
-    );
+  return (sql.slice(i).match(/^[A-Za-z_]+(?:\s+[A-Za-z_]+)*/)?.[0] ?? "")
+    .split(/\s+/)
+    .filter((w) => w !== "")
+    .slice(0, n)
+    .map((w) => w.toUpperCase());
+}
+
+/**
+ * Why a step's statement is refused before it is sent, or undefined. Refused: one whose first word
+ * cannot be read (nothing is let through on a start this check does not understand); one that
+ * controls the transaction (it would end it, or leave part of the step committed when the rest
+ * fails); one of the statements that change the session. `SET LOCAL` and `SET CONSTRAINTS` last
+ * only for the transaction and are let through. (What else a step leaves on its connection does
+ * not reach the opened store: after an upgrade, both backends open the store again.)
+ */
+export function refusedStatement(sql: string): string | undefined {
+  const [a = "", b = ""] = leadingWords(sql, 2);
+  if (a === "") return "its first word cannot be read";
+  if (
+    [
+      "BEGIN",
+      "START",
+      "COMMIT",
+      "END",
+      "ROLLBACK",
+      "ABORT",
+      "SAVEPOINT",
+      "RELEASE",
+      "PREPARE",
+    ].includes(a)
+  )
+    return `${a} controls the transaction`;
+  if (a === "SET" && b !== "LOCAL" && b !== "CONSTRAINTS")
+    return b === "TRANSACTION" || b === "SESSION"
+      ? `SET ${b} controls the transaction or the session`
+      : "SET changes the session";
+  if (["RESET", "DISCARD"].includes(a)) return `${a} changes the session`;
+  return undefined;
+}
+
+/** The transaction a statement ran in: its ID, and when it began. */
+interface Identity {
+  readonly xid: string | null;
+  readonly began: string;
+}
+
+/**
+ * At the step's start, its transaction is given an ID (`pg_current_xact_id`); after each statement
+ * the ID it has, if any, is read. A statement that ended the transaction leaves another one, with
+ * no ID or another: told apart whatever the clock (PGlite's counts milliseconds, and a
+ * transaction begun within the same millisecond has the same start time). The start time is read
+ * as well, a second way.
+ */
+const STARTED = "SELECT pg_current_xact_id()::text AS xid, transaction_timestamp()::text AS began";
+const NOW =
+  "SELECT pg_current_xact_id_if_assigned()::text AS xid, transaction_timestamp()::text AS began";
+
+async function identity(tx: UpgradeTx, sql: string): Promise<Identity> {
+  const r = await tx.query<{ xid: string | null; began: string }>(sql);
+  const row = r.rows[0];
+  if (row === undefined) throw new Error("no row from the transaction's identity");
+  return { xid: row.xid, began: row.began };
+}
+
+/**
+ * `tx` for the step from `from`: each statement refused before it is sent when `refusedStatement`
+ * says so, and after it is sent, the transaction checked to be still the one the step began in
+ * (the same ID, given at the start; the same start time). A statement that ended it anyway is
+ * caught there and the step fails; what it committed stays, which is why the check before it runs.
+ */
+export function guardedTx(tx: UpgradeTx, from: number, start: Identity): UpgradeTx {
+  return {
+    query: async (sql, params) => {
+      const why = refusedStatement(sql);
+      if (why !== undefined)
+        throw new UpgradeStepError(`the step from format ${from} sent a refused statement: ${why}`);
+      const r = await tx.query(sql, params);
+      const now = await identity(tx, NOW);
+      if (now.xid !== start.xid || now.began !== start.began)
+        throw new UpgradeStepError(`the step from format ${from} left its transaction`);
+      return r as never;
+    },
+  };
 }
 
 /**
  * The steps that take a store of format `from` to format `to`, one after another; an error when a
- * step is missing or given twice, or when a step of the list controls the transaction it runs in
- * (`transactionControl`): the kernel's own list, so it is a fault of this version.
+ * step is missing or given twice: the kernel's own list, so it is a fault of this version.
  */
 export function upgradePath(
   from: number,
   to: number,
   steps: readonly UpgradeStep[] = UPGRADE_STEPS,
 ): readonly UpgradeStep[] {
-  for (const s of steps) {
-    const found = transactionControl(s.sql);
-    if (found.length > 0)
-      throw new Error(
-        `upgrade steps: the step from format ${s.from} controls its transaction (${found.join("; ")})`,
-      );
-  }
   const path: UpgradeStep[] = [];
   for (let f = from; f < to; f++) {
     const step = steps.filter((s) => s.from === f);
@@ -94,4 +205,17 @@ export function upgradePath(
     path.push(step[0] as UpgradeStep);
   }
   return path;
+}
+
+/**
+ * Runs `step` in `tx`, its statements guarded (`guardedTx`) against the transaction as it is when
+ * the step begins. The backend sets the format after it, in the same transaction, and commits.
+ */
+export async function runUpgradeStep(
+  step: UpgradeStep,
+  tx: UpgradeTx,
+  ctx: UpgradeContext,
+): Promise<void> {
+  const start = await identity(tx, STARTED);
+  await step.run(guardedTx(tx, step.from, start), ctx);
 }

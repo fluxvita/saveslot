@@ -1,12 +1,19 @@
 // The DB Worker: owns the tenant's PGlite instance (02-architecture §7). Every read and write of
 // the tenant goes through this thread, one request at a time. See protocol.ts for the messages.
 //
-// This file must not import workspace packages at run time (only types): the worker is started
-// from the package's own files and resolves imports without the workspace's "source" condition.
+// At run time this file imports from no workspace package but the kernel (the upgrade steps and
+// their runner): the worker is started from the package's own files, and without the workspace's
+// "source" condition it resolves the kernel to its build (`dist`), which must then be current.
 
 import { parentPort } from "node:worker_threads";
 import { type Extension, PGlite } from "@electric-sql/pglite";
-import { type UpgradeStep, upgradePath } from "@fluxvita/saveslot-kernel";
+import {
+  runUpgradeStep,
+  sqlStep,
+  UPGRADE_STEPS,
+  type UpgradeStep,
+  upgradePath,
+} from "@fluxvita/saveslot-kernel";
 import { expectedSettings, hostSyncStats, nodeFs, startParams } from "./durability.ts";
 import type {
   AnalyzeMode,
@@ -175,7 +182,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
     checkpointAfterBytes = p.checkpointAfterBytes;
     analyzeMode = p.analyze;
     upgradeTo = p.supportedFormat;
-    upgradeSteps = p.upgradeSteps;
+    upgradeSteps = p.upgradeSteps === "kernel" ? UPGRADE_STEPS : p.upgradeSteps.map(sqlStep);
     formatKey = p.metaKeys.storageFormat;
     // An older format: upgraded by the `upgrade` request that follows, then analyzed.
     if (formatVersion < p.supportedFormat) {
@@ -309,18 +316,33 @@ async function upgrade(): Promise<UpgradeReply> {
   if (step !== undefined) {
     try {
       await pg.transaction(async (tx) => {
-        if (step.sql.trim() !== "") await tx.exec(step.sql);
+        await runUpgradeStep(
+          step,
+          {
+            // PGlite's `query` uses the extended protocol: one statement.
+            query: async (sql, params) => {
+              const q = await tx.query(sql, params === undefined ? [] : [...params]);
+              return q.affectedRows === undefined
+                ? { rows: q.rows as never[] }
+                : { rows: q.rows as never[], affectedRows: q.affectedRows };
+            },
+          },
+          { backend: "pglite" },
+        );
         await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
           String(step.from + 1),
           formatKey,
         ]);
       });
     } catch (e) {
+      // A SQLSTATE only for the database's own error: a step is kernel code, and what it throws
+      // (its guard's refusal, or any error with a `code` of its own) has none (02-architecture §8
+      // «失败»).
       const w = toWire(e);
       throw new WorkerError(
         "upgrade_failed",
         `upgrading storage format ${step.from} to ${step.from + 1}: ${w.message}`,
-        w.sqlState,
+        isDatabaseError(e) ? w.sqlState : undefined,
       );
     }
     current = step.from + 1;
@@ -532,6 +554,17 @@ async function handle(req: Request): Promise<unknown> {
     case "close":
       return close();
   }
+}
+
+/** An error PGlite's database raised: it carries the server's severity beside its SQLSTATE. */
+function isDatabaseError(e: unknown): boolean {
+  const x = e as { code?: unknown; severity?: unknown } | null;
+  return (
+    e instanceof Error &&
+    typeof x?.severity === "string" &&
+    typeof x.code === "string" &&
+    /^[0-9A-Z]{5}$/.test(x.code)
+  );
 }
 
 function toWire(e: unknown): WireError {

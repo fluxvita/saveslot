@@ -10,7 +10,7 @@
 // issued. Only one session is open at a time (the main thread queues transactions; the worker
 // refuses a second `begin`).
 
-import type { SqlValue, UpgradeStep } from "@fluxvita/saveslot-kernel";
+import type { SqlUpgradeStep, SqlValue } from "@fluxvita/saveslot-kernel";
 
 /** How PGlite is configured to reach stable storage. See durability.ts. */
 export type Durability = "host-fsync" | "pglite-default";
@@ -25,8 +25,11 @@ export interface OpenParams {
   readonly supportedFormat: number;
   /** The oldest format upgraded to `supportedFormat`; older ones are refused (format_too_old). */
   readonly oldestFormat: number;
-  /** The steps of the upgrade (kernel `UPGRADE_STEPS`, or a test's). */
-  readonly upgradeSteps: readonly UpgradeStep[];
+  /**
+   * The steps of the upgrade: the kernel's (`UPGRADE_STEPS`, functions the worker takes from the
+   * kernel itself: a function does not cross to it), or a test's, as statements.
+   */
+  readonly upgradeSteps: "kernel" | readonly SqlUpgradeStep[];
   readonly metaKeys: {
     readonly storageFormat: string;
     readonly ownershipEpoch: string;

@@ -3827,7 +3827,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         const b = cellBackend(
           config({ cell: pg.cell, cellName: pg.ref(db).cell }),
           (event, fields) => logged.push({ event, fields }),
-          { format: F + 1, steps: [{ from: F, sql: "SELECT 'MARK-8b2f-stored'::int;" }] },
+          { format: F + 1, steps: [{ from: F, statements: ["SELECT 'MARK-8b2f-stored'::int"] }] },
         );
         await expect(b.open(pg.ref(db), {})).rejects.toMatchObject({ code: "upgrade_failed" });
         expect(logged.map((l) => l.event)).toEqual(["upgrading", "upgrade_step", "upgrade_failed"]);

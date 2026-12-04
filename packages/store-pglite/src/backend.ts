@@ -24,14 +24,13 @@ import {
   type ReadTx,
   SESSION_SETTINGS,
   type SnapshotRef,
+  type SqlUpgradeStep,
   type SqlValue,
   STORAGE_FORMAT_VERSION,
   type StorageBackend,
   type TenantRef,
   type TenantStore,
   type Tx,
-  UPGRADE_STEPS,
-  type UpgradeStep,
 } from "@fluxvita/saveslot-kernel";
 import { PgliteStoreError } from "./errors.ts";
 import { fsyncPath, fsyncTree } from "./fsutil.ts";
@@ -85,11 +84,12 @@ export interface PgliteBackendOptions {
   readonly purgeSteps?: (steps: readonly MaintainStep[]) => readonly MaintainStep[];
   /**
    * Tests only: the format this backend takes for the kernel's, and the upgrade steps to it, in
-   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (a test's own format, steps and failures).
+   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (a test's own format, steps and failures; each
+   * step its statements, made a step by the kernel's `sqlStep` in the DB worker).
    */
   readonly formatUpgrade?: {
     readonly format: number;
-    readonly steps: readonly UpgradeStep[];
+    readonly steps: readonly SqlUpgradeStep[];
     /** Awaited before each step, once `upgrade_step` is told: holds a step where a test wants it. */
     readonly beforeStep?: (from: number) => Promise<void>;
   };
@@ -218,7 +218,7 @@ export class PgliteBackend implements StorageBackend {
   readonly #checkpointAfterBytes: number;
   readonly #analyze: AnalyzeMode;
   readonly #format: number;
-  readonly #upgradeSteps: readonly UpgradeStep[];
+  readonly #upgradeSteps: "kernel" | readonly SqlUpgradeStep[];
   readonly #beforeStep: ((from: number) => Promise<void>) | undefined;
   readonly #onEvent: PgliteBackendOptions["onEvent"];
   readonly #purgeSteps: PgliteBackendOptions["purgeSteps"];
@@ -230,7 +230,7 @@ export class PgliteBackend implements StorageBackend {
     this.#checkpointAfterBytes = opts.checkpointAfterBytes ?? CHECKPOINT_AFTER_BYTES;
     this.#analyze = opts.analyze ?? "stale";
     this.#format = opts.formatUpgrade?.format ?? STORAGE_FORMAT_VERSION;
-    this.#upgradeSteps = opts.formatUpgrade?.steps ?? UPGRADE_STEPS;
+    this.#upgradeSteps = opts.formatUpgrade?.steps ?? "kernel";
     this.#beforeStep = opts.formatUpgrade?.beforeStep;
     this.#onEvent = opts.onEvent;
     this.#purgeSteps = opts.purgeSteps;
@@ -336,6 +336,22 @@ export class PgliteBackend implements StorageBackend {
           ms: Math.round(performance.now() - begun),
         });
         if (analyzed !== undefined) reportAnalyzed(this.#onEvent, "upgrade", analyzed);
+        // Opened again: PGlite's single connection is the store's, so whatever a step left on it (a
+        // setting, a session's lock, a temporary table, a cursor kept open) would stay; shut down
+        // and opened anew, the store is opened as any store of this format is, its session
+        // settings applied and checked as usual.
+        await worker.call({ kind: "close" });
+        await worker.terminate();
+        worker = new WorkerClient();
+        r = await worker.call<OpenResult>({ kind: "open", params: openParams });
+        writeOwner(dir, { token, startedAt, epoch: r.epoch });
+        if (r.upgrade !== undefined || r.formatVersion !== formatVersion) {
+          // Not possible under the lock held throughout.
+          throw new PgliteStoreError(
+            "upgrade_failed",
+            `the storage is of format ${r.formatVersion} when opened again after its upgrade to ${formatVersion}`,
+          );
+        }
       }
       return new PgliteTenantStore({
         dir,
