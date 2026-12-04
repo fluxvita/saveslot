@@ -6,7 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   ConnectorClient,
   type ConnectorManifest,
@@ -148,6 +148,8 @@ beforeEach(async () => {
   });
   await core.migrate();
 });
+// No sync a write started outlives its test: on PostgreSQL the next test empties the same database.
+afterEach(() => core.idle());
 
 describe("what a connector reports", () => {
   it("is kept by source key, once; a changed record is updated", async () => {

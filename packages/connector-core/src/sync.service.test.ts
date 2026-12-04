@@ -5,7 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { socketFetch } from "../../connector-ts/src/testing/socket-fetch.fixture.ts";
 import { type RunningService, runService, socketFile } from "../../daemon/src/service.ts";
 import { initLocalHome, sessionFile } from "../../service/src/index.ts";
@@ -173,6 +173,8 @@ beforeEach(async () => {
   core = coreOn(pg);
   await core.migrate();
 });
+// No sync a write started outlives its test: on PostgreSQL the next test empties the same database.
+afterEach(() => core.idle());
 
 /** A source account of acc_ada with a connector that declared the health layout. */
 async function source(account = "acc_ada") {
