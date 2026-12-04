@@ -150,7 +150,7 @@ describe("migrating", () => {
       { id: "sa_1" },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 2 },
+      { version: 3 },
     ]);
   });
 
@@ -180,7 +180,7 @@ describe("migrating", () => {
       { n: 0 },
     ]);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 2 },
+      { version: 3 },
     ]);
   });
 
@@ -188,10 +188,10 @@ describe("migrating", () => {
     const pg = new PGlite();
     const db = pgliteDatabase(pg);
     await migrate(db, "connector_core");
-    await db.query("update connector_core.meta set version = 3");
-    await expect(migrate(db, "connector_core")).rejects.toThrow(/newer version \(3\)/);
+    await db.query("update connector_core.meta set version = 4");
+    await expect(migrate(db, "connector_core")).rejects.toThrow(/newer version \(4\)/);
     expect((await db.query("select version from connector_core.meta")).rows).toEqual([
-      { version: 3 },
+      { version: 4 },
     ]);
   });
 

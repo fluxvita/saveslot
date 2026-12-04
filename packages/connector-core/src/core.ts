@@ -499,7 +499,8 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       const after =
         query.cursor === undefined ? undefined : readCursor(query.cursor, slot, table.name);
       // By the key's bytes ("C"), not the database's collation: the order the cursor goes on in
-      // does not change with the server, and a record changed between pages keeps its place.
+      // does not change with the server, and a record changed between pages keeps its place. The
+      // column is in "C" (layout version 3), so the primary key serves this order.
       const { rows } = await ctx.db.query<{
         record_key: string;
         data: string;
