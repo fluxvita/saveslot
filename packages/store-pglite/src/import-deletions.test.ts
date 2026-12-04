@@ -1,0 +1,249 @@
+// Importing an export whose log holds a deletion (02-architecture §8 «格式版本、导出、导入与恢复»
+// steps ③ and ⑥; 03-data-model/03-deletion «删除之后», 导入到空租户; 09-event-format §5.2
+// `tenant.imported`). A source tenant confirms a privacy deletion; its export is imported into an
+// empty tenant with the file anchor store.
+//
+// - The export that includes the pending content: the import completes, the deletion still pending
+//   with its due time; step ⑥ writes its registry entry as the source's confirmation wrote it, the
+//   next opening's reconciliation has nothing to correct, and replaying the imported log from empty
+//   gives the same state.
+// - The default export, its pending content as placeholders: the file passes step ① (the
+//   confirmation holds its own impact summary as a placeholder of itself), and step ③ refuses it
+//   (`replay_failed` at the confirmation) until it can add the tombstones; the target stays empty.
+//
+// Withdrawn and executed deletions are not here: no operation makes either yet. Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  appendImportEvent,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  ImportRejected,
+  importIntoStaging,
+  newImportId,
+  previewDeletion,
+  readTail,
+  reconcileDeletionRegistry,
+  reconcileLog,
+  runImport,
+  schemaDraft,
+  type TenantStore,
+  write,
+  writeExport,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bodyOf } from "./testing/export-file.fixture.ts";
+import { testBackend } from "./testing/test-backend.fixture.ts";
+
+const T = 120_000;
+const SOURCE = `tn_${"5".repeat(26)}`;
+const TARGET = `tn_${"9".repeat(26)}`;
+const USER = `u_${"6".repeat(26)}`;
+const NOW = "2026-11-10T08:00:00.000Z";
+
+const roots: string[] = [];
+const stores: TenantStore[] = [];
+const fresh = (name: string) => {
+  const root = mkdtempSync(join(tmpdir(), `saveslot-import-deletions-${name}-`));
+  roots.push(root);
+  return root;
+};
+async function open(name: string): Promise<TenantStore> {
+  const s = await testBackend().open(
+    { kind: "pglite", dir: join(fresh(name), "tenant") },
+    { create: true },
+  );
+  stores.push(s);
+  return s;
+}
+const anchorStore = (): AnchorStore => openFileAnchorStore(join(fresh("anchor"), "anchor.json"));
+
+const ctx = (tenant: string) =>
+  createOpsContext({
+    tenant,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: NOW,
+    confirmation: null,
+  });
+
+let source: TenantStore;
+let sourceAnchor: AnchorStore;
+
+beforeAll(async () => {
+  source = await open("source");
+  sourceAnchor = anchorStore();
+  await createTenant(source, ctx(SOURCE));
+  await schemaDraft(source, ctx(SOURCE), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "lunches",
+          kind: "base",
+          description: "one row per lunch",
+          time: { type: "none" },
+          fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+        },
+      ],
+    },
+  });
+  for (const text of ["lunch was 45", "lunch was 30"]) {
+    await write(source, ctx(SOURCE), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text }],
+      ops: [{ table: "lunches", intent: "insert", set: { amount: text } }],
+    });
+  }
+  const said = await source.read(
+    async (tx) =>
+      (
+        await tx.query<{ source_id: string }>(
+          `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+           WHERE c.path = 'text' AND c.body LIKE '%lunch was 45%'`,
+        )
+      ).rows[0]?.source_id as string,
+  );
+  const { binding } = await previewDeletion(source, { sources: [said] });
+  await confirmDeletion(source, sourceAnchor, ctx(SOURCE), { binding, handle: "dc_lunch" });
+}, T);
+
+afterAll(async () => {
+  await Promise.allSettled(stores.map((s) => s.close()));
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+}, T);
+
+async function exportOf(includePendingDeletion: boolean): Promise<string[]> {
+  const lines: string[] = [];
+  await source.read((tx) =>
+    writeExport(
+      tx,
+      { exportedAt: "2026-11-10T09:00:00.000Z" as never, includePendingDeletion },
+      async (l) => {
+        lines.push(l.replace(/\n$/, ""));
+      },
+    ),
+  );
+  return lines;
+}
+
+/** An empty target: its genesis, an anchor store of its own serving it, the directory's pointer. */
+async function target() {
+  const store = await open("target");
+  await createTenant(store, ctx(TARGET));
+  const anchor = anchorStore();
+  await anchor.advanceHighWater(TARGET as never, 1);
+  return { dir: { current: store }, anchor };
+}
+
+const deletionsOf = (store: TenantStore) =>
+  store.read(
+    async (tx) =>
+      (
+        await tx.query<{ id: string; state: string; due_at: string; confirmed_seq: unknown }>(
+          "SELECT id, state, due_at, confirmed_seq FROM deletions ORDER BY id",
+        )
+      ).rows,
+  );
+
+describe("an export holding a pending deletion, imported into an empty tenant", () => {
+  it(
+    "including the pending content: the deletion stays pending, its registry entry rebuilt at ⑥, replay from empty gives the same state",
+    async () => {
+      const t = await target();
+      const staging = await open("staging");
+      const staged = await importIntoStaging({ staging, body: bodyOf(await exportOf(true), 999) });
+      const ev = await appendImportEvent(staging, {
+        user: USER as never,
+        tenant: TARGET as never,
+        manifest: staged.manifest,
+        now: "2026-11-10T10:00:00.000Z" as never,
+      });
+      const r = await runImport({
+        target: t.dir.current,
+        anchor: t.anchor,
+        tenant: TARGET as never,
+        importId: newImportId(),
+        staging,
+        importSeq: ev.seq,
+        importedUpto: ev.importedUpto,
+        swap: async () => {
+          t.dir.current = staging;
+          return staging;
+        },
+      });
+      expect(r).toMatchObject({ finished: true, highWater: ev.seq, restoreCount: 1 });
+
+      // The log has the deletion pending, with the source's due time and confirmation.
+      const logged = await deletionsOf(t.dir.current);
+      expect(logged).toEqual(await deletionsOf(source));
+      expect(logged.map((d) => d.state)).toEqual(["pending"]);
+
+      // ⑥ wrote its entry as the source's confirmation did: same ID, kind, due time, confirmation
+      // seq, sources and positions; nothing else in the anchor.
+      const a = await t.anchor.read(TARGET as never);
+      expect(a.importInProgress).toBeUndefined();
+      expect(a.deletions).toEqual((await sourceAnchor.read(SOURCE as never)).deletions);
+      expect(a.deletions.map((e) => e.state)).toEqual(["pending"]);
+
+      // The next opening's reconciliation agrees: nothing to correct.
+      expect(
+        await reconcileDeletionRegistry({
+          store: t.dir.current,
+          anchor: t.anchor,
+          tenant: TARGET as never,
+        }),
+      ).toMatchObject({ kind: "agrees", corrected: [] });
+
+      // Replaying the imported log from empty gives the state the import left.
+      const scratch = await open("scratch");
+      const compared = await reconcileLog({ live: t.dir.current, scratch });
+      expect(compared.mismatches).toEqual([]);
+      expect(compared.compared_to).toBe(ev.seq);
+    },
+    T,
+  );
+
+  it(
+    "as placeholders (the default): read through ①, refused at ③ (replay_failed at the confirmation) until the tombstones come; the target stays empty",
+    async () => {
+      const t = await target();
+      const staging = await open("staging");
+      const file = await exportOf(false);
+      expect(JSON.parse(file[0] as string)).toMatchObject({ pending_deletions: "placeholder" });
+      const staged = await importIntoStaging({ staging, body: bodyOf(file, 999) });
+      const [confirmed] = await deletionsOf(staging);
+      const refused = await appendImportEvent(staging, {
+        user: USER as never,
+        tenant: TARGET as never,
+        manifest: staged.manifest,
+        now: "2026-11-10T10:00:00.000Z" as never,
+      }).catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(ImportRejected);
+      expect(refused).toMatchObject({
+        reason: "replay_failed",
+        seq: Number(confirmed?.confirmed_seq),
+      });
+      // Nothing appended to the staging log; the target untouched.
+      expect((await staging.read(readTail))?.seq).toBe(staged.manifest.upto);
+      expect((await t.dir.current.read(readTail))?.seq).toBe(1);
+      expect(await t.anchor.read(TARGET as never)).toMatchObject({
+        deletions: [],
+        restoreCount: 0,
+        highWater: 1,
+      });
+    },
+    T,
+  );
+});

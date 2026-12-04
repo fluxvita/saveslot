@@ -391,7 +391,9 @@ export class ExportFileReader {
         add(this.awaitingTombstone, b.by, at);
         return;
       case "placeholder":
-        if (b.of <= seq) throw this.atBlock(at, "a placeholder of a deletion before it");
+        // A deletion lists blocks of its own (the impact summary, 03-deletion «由源数据派生出的内容»):
+        // a placeholder may name the event it is in, settled by `resolves` below.
+        if (b.of < seq) throw this.atBlock(at, "a placeholder of a deletion before it");
         add(this.awaitingConfirmation, b.of, at);
         return;
     }

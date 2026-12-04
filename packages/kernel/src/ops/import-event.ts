@@ -10,6 +10,14 @@
 // stored as a 32-bit integer) and equal to the imported log's own current restore count, or the
 // manifest does not describe the log it came with and nothing is appended. The import ID is not
 // in the event.
+//
+// Not here yet: the tombstones ③ adds after the event for a placeholder export's pending deletions
+// (`deletion.executed`, trigger `import`, reason `import_placeholder`; 03-deletion «删除之后»). They
+// need apply of `deletion.executed`, which the due execution brings. Until then a placeholder export
+// holding a pending deletion is refused here (`replay_failed`, at its `deletion.confirmed`), before
+// ④, the tenant left empty: imported without its tombstones, the deletion would stay pending and
+// could be withdrawn, though its content never came. An export that includes the pending content
+// imports, its deletions still pending.
 
 import type {
   ExportManifest,
@@ -20,7 +28,7 @@ import type {
   UserId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
+import { appendOperation, forgetRestores, ImportRejected, readTail } from "../log/index.ts";
 import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
@@ -112,6 +120,19 @@ export async function appendImportEvent(
         "manifest_restore_count",
         `the manifest's restore count is not the imported log's own (${latest.restoreCount})`,
       );
+    }
+    if (o.manifest.pending_deletions === "placeholder") {
+      const pending = await tx.query<{ confirmed_seq: unknown }>(
+        "SELECT confirmed_seq FROM deletions WHERE state = 'pending' ORDER BY confirmed_seq LIMIT 1",
+      );
+      const at = pending.rows[0];
+      if (at !== undefined) {
+        throw new ImportRejected(
+          "replay_failed",
+          "the tombstones of a placeholder export's pending deletions are not in this version",
+          { seq: Number(at.confirmed_seq) as Seq },
+        );
+      }
     }
     const op = await appendOperation(tx, {
       actor: o.user,

@@ -17,18 +17,19 @@
 // its middle. A staging storage left by a crash before ④ has no marker; the host clears it when it
 // opens the tenant.
 //
-// Deletion entries: until apply knows the deletion events, an import refuses any file holding one
-// (`replay_failed`), so an imported log has no deletion and its registry is empty. `finishImport`
-// checks that rather than assume it: a deletion event in the log is an internal error, the marker
-// left in place. With the deletion line's apply, the entries come from the deletions the log still
-// has pending.
+// Deletion entries (03-deletion «删除之后», 导入到空租户): the registry is made from the imported log,
+// one `pending` entry for each deletion the log still has pending, as the `deletions` table apply
+// keeps has it (its sources and positions from its `deletion.confirmed`). Deletions the log has
+// cancelled or executed get no entry here; the reconciliation on the next opening adds them from the
+// log («没有登记项» rows), as for any tenant whose anchor lacks them.
 
 import type { Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { ImportRejected, readTail } from "../log/index.ts";
-import type { AnchorStore, ImportId } from "../store/anchor.ts";
+import type { AnchorStore, DeletionEntry, ImportId } from "../store/anchor.ts";
 import { AnchorStoreError } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
+import { entryFromLog, loggedDeletions } from "./deletion-registry.ts";
 import { OpsError } from "./errors.ts";
 import { ImportLineTooLarge } from "./import.ts";
 import { ImportEventError } from "./import-event.ts";
@@ -70,10 +71,11 @@ export interface FinishImportResult {
 }
 
 /**
- * Step ⑥: rebuilds the anchor from the log of `store` (the target's, swapped in) and clears the
- * marker. Nothing when no import is in progress. Refuses (internal), writing nothing, when the log
- * does not end in an import (its latest restore or import event is not `tenant.imported`), holds a
- * deletion event, or ends below the anchor's high water mark.
+ * Step ⑥: rebuilds the anchor from the log of `store` (the target's, swapped in): the deletion
+ * entries of the deletions it still has pending, its end as the high water mark, its import event's
+ * restore count; and clears the marker. Nothing when no import is in progress. Refuses (internal),
+ * writing nothing, when the log does not end in an import (its latest restore or import event is
+ * not `tenant.imported`) or ends below the anchor's high water mark.
  */
 export async function finishImport(o: {
   readonly store: TenantStore;
@@ -92,19 +94,14 @@ export async function finishImport(o: {
     const tail = await readTail(tx);
     const latest = await restorePoint(tx);
     const imported = await importEventInLog(tx);
-    const deletions = await tx.query<{ n: unknown }>(
-      "SELECT count(*) AS n FROM events WHERE type LIKE 'deletion.%'",
-    );
-    return { tail, latest, imported, deletions: Number(deletions.rows[0]?.n ?? 0) };
+    const deletions: DeletionEntry[] = [];
+    for (const d of await loggedDeletions(tx)) {
+      if (d.state === "pending") deletions.push(await entryFromLog(tx, d, "pending"));
+    }
+    return { tail, latest, imported, deletions };
   });
   if (log.tail === undefined || !log.imported) {
     throw new OpsError("internal", "finishImport: the log does not hold the import's event");
-  }
-  if (log.deletions > 0) {
-    throw new OpsError(
-      "internal",
-      "finishImport: the imported log holds deletion events; their registry is not built yet",
-    );
   }
   // The high water never passes the log's end (§8); `endImport` keeps the larger of the two, so
   // a stored mark above the end would leave the log behind it.
@@ -113,7 +110,11 @@ export async function finishImport(o: {
   }
   const highWater = log.tail.seq;
   const restoreCount = log.latest.restoreCount;
-  await o.anchor.endImport(o.tenant, o.importId, { deletions: [], highWater, restoreCount });
+  await o.anchor.endImport(o.tenant, o.importId, {
+    deletions: log.deletions,
+    highWater,
+    restoreCount,
+  });
   return { finished: true, highWater, restoreCount };
 }
 
