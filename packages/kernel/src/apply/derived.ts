@@ -117,14 +117,20 @@ export function planDerived(
   if (!(readPos >= op && readPos < seq)) {
     throw inconsistent(`read_pos ${readPos} is not within operation ${op} before ${seq}`);
   }
-  if (removed.has("key")) {
-    throw new ApplyError("not_implemented", seq, "a derived write whose key was deleted");
-  }
+  // A `key` block a tombstone removed (09 §3.2: read as not there): the partition is registered
+  // with no key value, as the tombstone leaves it (09 §5.9 `deletion.executed`: the mapping its
+  // holding key gave is cleared); a later write registering it again gives the value back.
+  const keyRemoved = removed.has("key");
 
   // The partition's registration and key.
   const keyBlock = present["key"] as Obj | undefined;
   const changes: Change[] = [];
-  if (input.registered === undefined) {
+  if (input.registered === undefined && keyRemoved) {
+    if (input.idTakenBy !== undefined) {
+      throw inconsistent(`partition ${partition} is registered for table ${input.idTakenBy}`);
+    }
+    changes.push({ kind: "partition_insert", table_id: tableId, partition, group_key: null });
+  } else if (input.registered === undefined) {
     if (keyBlock === undefined) throw inconsistent(`partition ${partition} is not registered`);
     if (input.keyTakenBy !== undefined) {
       throw inconsistent(`its key is registered for partition ${input.keyTakenBy}`);
@@ -139,13 +145,22 @@ export function planDerived(
       group_key: canonicalize(keyBlock["values"] as JsonValue),
     });
   } else {
-    // A key cleared by a deletion is registered again by a later write: deletion's to apply.
+    // A key cleared by a tombstone, registered again by a later write with a key: the value back.
     if (input.registered.groupKey === null) {
-      throw new ApplyError("not_implemented", seq, `partition ${partition}: its key was cleared`);
+      if (keyBlock !== undefined) {
+        changes.push({
+          kind: "partition_rekey",
+          table_id: tableId,
+          partition,
+          group_key: canonicalize(keyBlock["values"] as JsonValue),
+        });
+      }
+    } else if (keyRemoved) {
+      // Registered already: a removed key of a write that did not hold the mapping changes nothing.
     }
     // Registered again, under the same key, once the block holding the mapping is pending
     // deletion (09 §5.7 "key 只在三种情况下有"): the mapping is the same; the new block holds it.
-    if (
+    else if (
       keyBlock !== undefined &&
       !(
         input.heldPending === true &&

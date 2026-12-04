@@ -369,7 +369,7 @@ export type Change =
   | {
       readonly kind: "sources_state";
       readonly seqs: readonly Seq[];
-      readonly state: "present" | "pending_deletion";
+      readonly state: "present" | "pending_deletion" | "removed";
     }
   /** A deletion confirmed, pending (`deletions`). */
   | {
@@ -381,6 +381,23 @@ export type Change =
     }
   /** A deletion cancelled (`deletions`). */
   | { readonly kind: "deletion_cancel"; readonly id: string }
+  /** A deletion carried out (`deletions`): its tombstone applied. */
+  | { readonly kind: "deletion_execute"; readonly id: string }
+  /** Content blocks cleared by a tombstone (log.ts `clearBlocks`; 09 §3.2): idempotent. */
+  | {
+      readonly kind: "blocks_clear";
+      readonly tombstone: Seq;
+      readonly positions: readonly { readonly seq: Seq; readonly path: string }[];
+    }
+  /** The pending items' entries whose blocks a tombstone cleared (`pending_entries`). */
+  | {
+      readonly kind: "entries_at_drop";
+      readonly positions: readonly { readonly seq: Seq; readonly path: string }[];
+    }
+  /** The request keys of operations whose key block a tombstone cleared (`request_keys`). */
+  | { readonly kind: "request_keys_drop"; readonly ops: readonly Seq[] }
+  /** Partitions whose mapping's holding `key` block a tombstone cleared (`partitions.group_key`). */
+  | { readonly kind: "group_key_clear"; readonly partitions: readonly string[] }
   /** The blocks a deletion listed, readable again but where another pending deletion lists them. */
   | { readonly kind: "pending_release"; readonly deletion_seq: Seq }
   /** The blocks a pending deletion lists, read no more (`pending_blocks`). */
@@ -477,9 +494,19 @@ export type Change =
    * nothing but what may rest on deleted content (K11).
    */
   | { readonly kind: "derived_rows_clear"; readonly tables: readonly string[] }
-  /** A derived partition registered: its group key as JCS (`partitions`). */
+  /**
+   * A derived partition registered: its group key as JCS (`partitions`); none when the `key` block
+   * a tombstone removed registered it (`partition_insert`); a key given back to a partition whose
+   * key was cleared (`partition_rekey`).
+   */
   | {
       readonly kind: "partition_insert";
+      readonly table_id: string;
+      readonly partition: string;
+      readonly group_key: string | null;
+    }
+  | {
+      readonly kind: "partition_rekey";
       readonly table_id: string;
       readonly partition: string;
       readonly group_key: string;

@@ -7,6 +7,7 @@ export {
 export * from "./context.ts";
 export * from "./deletion.ts";
 export * from "./deletion-cancel.ts";
+export * from "./deletion-execute.ts";
 export * from "./deletion-plan.ts";
 export * from "./deletion-registry.ts";
 export * from "./errors.ts";
