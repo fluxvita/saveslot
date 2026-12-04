@@ -73,34 +73,62 @@ export async function continueOperation(
   return prepared;
 }
 
+/**
+ * Rows a single INSERT of `insertEvents` carries at most. A write's events and blocks go in a few
+ * statements rather than one each (a row of a write has about thirty blocks, and each statement
+ * costs a round trip to the database); the bound keeps one statement's parameters to a size every
+ * driver takes, for an operation with very many events (a derived refresh, an import).
+ */
+export const LOG_INSERT_ROWS = 5000;
+
+/** `rows` in slices of at most LOG_INSERT_ROWS. */
+function* slices<T>(rows: readonly T[]): Generator<readonly T[]> {
+  for (let i = 0; i < rows.length; i += LOG_INSERT_ROWS) yield rows.slice(i, i + LOG_INSERT_ROWS);
+}
+
+/**
+ * Inserts the events of `prepared` and their content blocks: each table's rows as arrays, one
+ * column an array, unnested into rows. The rows are those one INSERT per event and per block would
+ * store; only the number of statements differs.
+ */
 async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> {
-  for (const e of prepared.events) {
+  const col = <T, V extends SqlValue>(rows: readonly T[], f: (r: T) => V): V[] => rows.map(f);
+  for (const es of slices(prepared.events)) {
     await tx.query(
       `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot,
          target_table, target_row, target_event)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+       SELECT * FROM unnest(CAST($1 AS bigint[]), CAST($2 AS text[]), CAST($3 AS text[]),
+         CAST($4 AS text[]), CAST($5 AS text[]), CAST($6 AS text[]), CAST($7 AS bigint[]),
+         CAST($8 AS text[]), CAST($9 AS text[]), CAST($10 AS text[]), CAST($11 AS bigint[]))`,
+      // Arrays as parameters, as the reads that pass `seq` lists do (both drivers take them).
       [
-        e.seq,
-        e.header,
-        e.hash,
-        e.type,
-        e.actor,
-        e.at,
-        e.op,
-        e.slot,
-        e.target.table,
-        e.target.row,
-        e.target.event,
-      ] satisfies SqlValue[],
+        col(es, (e) => e.seq),
+        col(es, (e) => e.header),
+        col(es, (e) => e.hash),
+        col(es, (e) => e.type),
+        col(es, (e) => e.actor),
+        col(es, (e) => e.at),
+        col(es, (e) => e.op),
+        col(es, (e) => e.slot),
+        col(es, (e) => e.target.table),
+        col(es, (e) => e.target.row),
+        col(es, (e) => e.target.event),
+      ] as never,
     );
-    for (const b of e.blocks) {
-      await tx.query("INSERT INTO content (seq, path, body, checksum) VALUES ($1, $2, $3, $4)", [
-        e.seq,
-        b.path,
-        b.body,
-        b.checksum,
-      ]);
-    }
+  }
+  const blocks = prepared.events.flatMap((e) => e.blocks.map((b) => ({ seq: e.seq, ...b })));
+  for (const bs of slices(blocks)) {
+    await tx.query(
+      `INSERT INTO content (seq, path, body, checksum)
+       SELECT * FROM unnest(CAST($1 AS bigint[]), CAST($2 AS text[]), CAST($3 AS text[]),
+         CAST($4 AS text[]))`,
+      [
+        col(bs, (b) => b.seq),
+        col(bs, (b) => b.path),
+        col(bs, (b) => b.body),
+        col(bs, (b) => b.checksum),
+      ] as never,
+    );
   }
 }
 
