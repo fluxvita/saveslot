@@ -1,0 +1,374 @@
+// A whole slot's deletion in the log, as apply takes it (09-event-format «整个 slot 的删除»; 02-architecture
+// «物理删除后的事件»): the confirmation freezes the slot, the cancellation unfreezes it, the tombstone
+// clears the slot's data blocks and takes everything of it out of the materialized state, leaving
+// the tenant-level four: the deletions' rows, the slot ID as used and the numbering floor. No
+// operation writes these events yet, so the tests append them by hand. Fictional IDs and data.
+
+import {
+  appendOperation,
+  applyEvents,
+  createOpsContext,
+  createTenant,
+  eventsOf,
+  isMetaBlock,
+  type NewEvent,
+  query,
+  schemaDraft,
+  verifyLog,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"8".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+const DEL = `pi_${"A".repeat(16)}`;
+const DEL_OTHER = `pi_${"B".repeat(16)}`;
+// biome-ignore lint/suspicious/noExplicitAny: receipts read loosely in a test
+type Any = any;
+
+const table = (name: string) => ({
+  name,
+  kind: "base",
+  description: `the ${name}`,
+  time: { type: "none" },
+  fields: [{ name: "what", type: "text", required: true, description: "what it was" }],
+});
+const doc = (slot: string, ...tables: string[]) => ({
+  slot,
+  base_version: null,
+  timezone: "Asia/Shanghai",
+  tables: tables.map(table),
+});
+
+let s: ReusableStore;
+let minute = 0;
+const now = () => `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" } as never,
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-slot-deletion-apply-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), { document: doc("diary", "notes", "moods") });
+  await schemaDraft(s.store, ctx(), { document: doc("ledger", "spend") });
+}, T);
+
+const rows = <R>(sql: string, params: unknown[] = []) =>
+  s.store.read(async (tx) => (await tx.query<R>(sql, params as never)).rows);
+const slotId = async (name: string) =>
+  (await rows<{ id: string }>("SELECT id FROM slots WHERE name = $1", [name]))[0]?.id as string;
+const tablesOf = async (slot: string) =>
+  (
+    await rows<{ table_id: string }>(
+      "SELECT DISTINCT table_id FROM catalog WHERE slot_id = $1 ORDER BY table_id",
+      [slot],
+    )
+  ).map((x) => x.table_id);
+const note = (what: string) =>
+  write(s.store, ctx(), {
+    sv: 1,
+    ops: [{ intent: "insert", table: "diary.notes", set: { what } }],
+  });
+
+/** Appends one operation and applies it, as an operation would. */
+const appendApply = (events: NewEvent[]) =>
+  s.store.write(async (tx) => {
+    const op = await appendOperation(tx, { actor: USER as never, now: now() as never, events });
+    await applyEvents(tx, eventsOf(op));
+    return op;
+  });
+const lastSeq = async () =>
+  Number((await rows<{ seq: unknown }>("SELECT max(seq) AS seq FROM events"))[0]?.seq);
+
+const confirm = async (slot: string, deletion = DEL, maxIds = { table: "t2", rule: null }) => {
+  const seq = (await lastSeq()) + 1;
+  const t = now();
+  return appendApply([
+    {
+      type: "deletion.confirmed",
+      v: 2,
+      slot: slot as never,
+      blocks: {
+        ctx: { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+        target: {
+          deletion,
+          kind: "slot",
+          due_at: "2026-11-12T03:00:00.000Z",
+          sources: [],
+          origin: "request",
+          upto: seq,
+        },
+        positions: [],
+        max_ids: maxIds,
+        deletions: [],
+      },
+    },
+  ]);
+};
+const cancel = (slot: string, deletion = DEL) => {
+  const t = now();
+  return appendApply([
+    {
+      type: "deletion.cancelled",
+      slot: slot as never,
+      blocks: {
+        ctx: { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+        target: { deletion, origin: "request" },
+      },
+    },
+  ]);
+};
+const tombstone = (
+  slot: string,
+  o: { upto: number; confirmed: number; deletion?: string; maxIds?: object; listed?: object[] },
+) =>
+  s.store.write(async (tx) => {
+    const op = await appendOperation(tx, {
+      actor: "system" as never,
+      now: now() as never,
+      events: [
+        {
+          type: "deletion.executed",
+          v: 2,
+          slot: slot as never,
+          trigger: "deletion_expiry",
+          blocks: {
+            target: { deletion: o.deletion ?? DEL, reason: "expiry", upto: o.upto },
+            positions: [],
+            confirmed: { seq: o.confirmed, due_at: "2026-11-12T03:00:00.000Z" },
+            max_ids: (o.maxIds ?? { table: "t2", rule: null }) as never,
+            ...Object.fromEntries((o.listed ?? []).map((d, k) => [`deletions/${k}`, d])),
+          },
+        },
+      ],
+    });
+    await applyEvents(tx, eventsOf(op));
+    return op;
+  });
+
+describe("a whole slot's deletion, applied", () => {
+  it(
+    "the confirmation freezes the slot and records the deletion with its slot; the cancellation unfreezes it",
+    async () => {
+      const diary = await slotId("diary");
+      await confirm(diary);
+      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: DEL },
+      ]);
+      expect(
+        await rows("SELECT kind, state, slot_id, closed_by FROM deletions WHERE id = $1", [DEL]),
+      ).toEqual([{ kind: "slot", state: "pending", slot_id: diary, closed_by: null }]);
+      await cancel(diary);
+      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: null },
+      ]);
+      expect(await rows("SELECT state FROM deletions WHERE id = $1", [DEL])).toEqual([
+        { state: "cancelled" },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a second confirmation on a frozen slot, and a tombstone of another deletion, stop apply",
+    async () => {
+      const diary = await slotId("diary");
+      await confirm(diary);
+      await expect(confirm(diary, DEL_OTHER)).rejects.toThrow(/frozen by/);
+      const c = await lastSeq();
+      await expect(
+        tombstone(diary, { upto: c, confirmed: c, deletion: DEL_OTHER }),
+      ).rejects.toThrow(/not frozen by/);
+    },
+    T,
+  );
+
+  it(
+    "the tombstone clears the slot's data blocks, keeps its headers and metadata, and the log verifies",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      const r = (await note("a quiet morning")) as Any;
+      expect(r.status).toBe("saved");
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "ledger.spend", set: { what: "coffee" } }],
+      });
+      const events = await lastSeq();
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      const tb = (await tombstone(diary, { upto: c, confirmed: c })).events[0]?.seq as number;
+
+      const left = await rows<{ type: string; path: string; removed_by: unknown; held: boolean }>(
+        `SELECT e.type, c.path, c.removed_by, (c.body IS NOT NULL) AS held FROM content c
+         JOIN events e ON e.seq = c.seq WHERE e.slot = $1 AND e.seq <= $2 ORDER BY c.seq, c.path`,
+        [diary, c],
+      );
+      // Every data block of the slot cleared by the tombstone; metadata kept (target, ctx, ...).
+      // Data and metadata as the spec's vocabulary has them (09 §1.1).
+      const data = left.filter((b) => !isMetaBlock(b.type, b.path));
+      const meta = left.filter((b) => isMetaBlock(b.type, b.path));
+      expect(data.some((b) => b.type === "write.base" && b.path.startsWith("fields/"))).toBe(true);
+      expect(data.some((b) => b.type === "schema.compiled" && b.path === "compiled")).toBe(true);
+      for (const b of meta) expect(b).toMatchObject({ held: true, removed_by: null });
+      expect(data.length).toBeGreaterThan(0);
+      for (const b of data)
+        expect({ ...b, removed_by: Number(b.removed_by) }).toMatchObject({
+          held: false,
+          removed_by: tb,
+        });
+      expect(left.some((b) => b.path === "target" && b.held)).toBe(true);
+      // The other slot's blocks are as they were.
+      const other = await rows<{ n: unknown }>(
+        `SELECT count(*) AS n FROM content c JOIN events e ON e.seq = c.seq
+         WHERE e.slot = $1 AND c.removed_by IS NOT NULL`,
+        [ledger],
+      );
+      expect(Number(other[0]?.n)).toBe(0);
+      expect(events).toBeLessThan(c);
+
+      const v = await s.store.read((tx) => verifyLog(tx));
+      expect(v.chain).toEqual({ intact: true });
+      expect(v.checksum_mismatch).toEqual([]);
+      expect(v.removed).toBe(data.length);
+    },
+    T,
+  );
+
+  it(
+    "the tombstone takes the slot and its tables out of the materialized state, the other slot unchanged",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      await note("rain");
+      const tables = await tablesOf(diary);
+      expect(tables.length).toBe(2);
+      const before = await query(s.store, ctx(), { table: "ledger.spend" });
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      await tombstone(diary, {
+        upto: c,
+        confirmed: c,
+        maxIds: { table: tables.at(-1), rule: null },
+      });
+
+      expect(await rows("SELECT 1 FROM slots WHERE id = $1", [diary])).toEqual([]);
+      for (const t of ["schema_versions", "catalog", "sources", "migrations"])
+        expect(await rows(`SELECT 1 FROM ${t} WHERE slot_id = $1`, [diary])).toEqual([]);
+      for (const t of ["counts", "row_origins", "flags", "external_keys"])
+        expect(await rows(`SELECT 1 FROM ${t} WHERE table_id = ANY($1)`, [tables])).toEqual([]);
+      const physical = await rows<{ name: string }>(
+        `SELECT tablename AS name FROM pg_tables WHERE tablename LIKE ANY($1)`,
+        [tables.map((t) => `t\\_${t}\\_v%`)],
+      );
+      expect(physical).toEqual([]);
+      expect(await rows("SELECT slot_id, max_table, max_rule FROM deleted_slot_ids")).toEqual([
+        { slot_id: diary, max_table: tables.at(-1), max_rule: null },
+      ]);
+      expect(
+        await rows(
+          "SELECT id, kind, state, slot_id, closed_by, confirmed_seq FROM deletions WHERE id = $1",
+          [DEL],
+        ),
+      ).toMatchObject([
+        { id: DEL, kind: "slot", state: "executed", slot_id: diary, closed_by: null },
+      ]);
+      expect(await query(s.store, ctx(), { table: "ledger.spend" })).toEqual(before);
+      expect(await slotId("ledger")).toBe(ledger);
+    },
+    T,
+  );
+
+  it(
+    "the tombstone writes a row for each deletion it lists, closed by it, inserted or updated",
+    async () => {
+      const diary = await slotId("diary");
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      const listed = [
+        {
+          deletion: DEL_OTHER,
+          kind: "privacy",
+          seq: 3,
+          due_at: "2026-11-06T03:00:00.000Z",
+          state: "executed",
+        },
+        {
+          deletion: `pi_${"C".repeat(16)}`,
+          kind: "slot",
+          seq: 2,
+          due_at: "2026-11-04T03:00:00.000Z",
+          state: "cancelled",
+        },
+      ];
+      await tombstone(diary, { upto: c, confirmed: c, listed });
+      expect(
+        await rows(
+          "SELECT id, kind, state, due_at, slot_id, closed_by FROM deletions WHERE closed_by IS NOT NULL ORDER BY id",
+        ),
+      ).toEqual([
+        {
+          id: DEL_OTHER,
+          kind: "privacy",
+          state: "executed",
+          due_at: "2026-11-06T03:00:00.000Z",
+          slot_id: diary,
+          closed_by: DEL,
+        },
+        {
+          id: `pi_${"C".repeat(16)}`,
+          kind: "slot",
+          state: "cancelled",
+          due_at: "2026-11-04T03:00:00.000Z",
+          slot_id: diary,
+          closed_by: DEL,
+        },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "after it, new table numbers are above the highest the slot used, compared by their number",
+    async () => {
+      const diary = await slotId("diary");
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      // The floor above every number in use: t12 is above t9 by its number, not by its text.
+      await tombstone(diary, { upto: c, confirmed: c, maxIds: { table: "t12", rule: "r7" } });
+      await schemaDraft(s.store, ctx(), { document: doc("garden", "plants") });
+      const garden = await slotId("garden");
+      expect(await tablesOf(garden)).toEqual(["t13"]);
+    },
+    T,
+  );
+
+  it(
+    "a tombstone of a slot not in the materialized state leaves the deletions' rows and the floor, and does not stop",
+    async () => {
+      const gone = `sl_${"9".repeat(16)}`;
+      const c = await lastSeq();
+      await tombstone(gone, { upto: c, confirmed: c });
+      expect(await rows("SELECT slot_id FROM deleted_slot_ids")).toEqual([{ slot_id: gone }]);
+      expect(await rows("SELECT state, slot_id FROM deletions WHERE id = $1", [DEL])).toEqual([
+        { state: "executed", slot_id: gone },
+      ]);
+    },
+    T,
+  );
+});
