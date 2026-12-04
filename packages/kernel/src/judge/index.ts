@@ -21,6 +21,13 @@ export {
 } from "./judge.ts";
 export type * from "./model.ts";
 export { seenOf } from "./model.ts";
+export {
+  removedBy,
+  removedByChange,
+  removedByRevoke,
+  removedByUndo,
+  writersOf,
+} from "./others.ts";
 export { resolve as resolveInterval, uniqueRefs } from "./resolve.ts";
 export { EVERYTHING, type Limit, type RowState, valueToken } from "./state.ts";
 export { type SyncOutcome, syncOutcome, syncValues } from "./sync.ts";

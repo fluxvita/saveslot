@@ -564,7 +564,7 @@ export function intervalOut(v: Span, byDate: boolean): Interval {
 export { itemVer };
 
 /** The actors of operations. */
-async function actorsOf(tx: ReadTx, ops: readonly number[]): Promise<Map<number, string>> {
+export async function actorsOf(tx: ReadTx, ops: readonly number[]): Promise<Map<number, string>> {
   if (ops.length === 0) return new Map();
   const r = await tx.query<{ seq: unknown; actor: string }>(
     "SELECT seq, actor FROM events WHERE seq = ANY($1)",

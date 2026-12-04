@@ -141,8 +141,19 @@ export interface ItemBase {
   reason: ItemReason;
   opened_at: Instant;
   opened_by: Actor;
-  /** Decisions the current credential may use; empty when closed, or when `blocked`. */
+  /**
+   * Decisions the current credential may use; empty when closed, or when `blocked`. A connection's
+   * do not list those in `user_session_only`.
+   */
   decisions: Decision[];
+  /**
+   * Decisions accepted only from a user session, derived from the judgement when the slot policy
+   * `undo_revoke_others` is `user_confirms` (04-contract §6): `confirm` of an awaiting undo or revoke
+   * a connection proposed that would remove what another principal wrote; `take_candidate`,
+   * `take_previous` and a flagged item's `revoke` that would. As the item is when viewed, under the
+   * current policy: for reference only, `resolve` judges again. Not given when there are none.
+   */
+  user_session_only?: Decision[];
   /**
    * The target is affected by a deletion still pending (items other than `deletion` and
    * `schema_change`): `decisions` is empty and any decision is `invalid_argument`

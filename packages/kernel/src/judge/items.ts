@@ -51,7 +51,8 @@ export type UnitEntry =
 export type ImpactEntry =
   | {
       readonly kind: "overwritten_segment";
-      readonly field: FieldId;
+      /** `existence`: a whole row a revoke keeps revoked, on an event table or one without time. */
+      readonly field: FieldId | "existence";
       readonly valid?: Interval;
       readonly value: FieldValue;
       /**

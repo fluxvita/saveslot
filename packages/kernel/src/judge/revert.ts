@@ -450,6 +450,8 @@ export function judgeRevertOf(
     seenExplicit?: boolean;
     seenCurrent?: true;
     acknowledge?: boolean;
+    /** `other_writer` (UndoInput): awaits whatever else holds; `acknowledge` does not skip it. */
+    hold?: true;
   },
   entries: readonly RevertEntry[],
   pos: Position,
@@ -546,7 +548,7 @@ export function judgeRevertOf(
   let overwritten: Overwritten[] = [];
   let acknowledged = false;
   if (judged) {
-    if (takesBack.length > 0 || hides.length > 0) status = "awaiting";
+    if (o.hold === true || takesBack.length > 0 || hides.length > 0) status = "awaiting";
     else {
       const ack =
         o.acknowledge === true &&

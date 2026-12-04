@@ -27,7 +27,8 @@ import {
   sqlInTx,
   type TimelineResult,
 } from "../read/index.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { usersOnlyDecisions } from "../write/index.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId } from "./ids.ts";
@@ -254,6 +255,9 @@ export async function pending(
         visibility: ctx.visibility,
         params: p,
         read: newReadId(),
+        // The judging reads only: a read transaction serves it.
+        usersOnly: (rtx, item) =>
+          usersOnlyDecisions(rtx as Tx, item, { caller: ctx.actor, now: ctx.now }),
       }),
     // The list is a page of items; an item's detail is no page.
     (r) => ("items" in r ? length(r["items"]) : undefined),
