@@ -709,6 +709,8 @@ interface TimelineResult extends CommonResult, PageResult {
   entries: TimelineEntry[];      // 新的在前
   /** 读过各版本的读取（任何连接实例的）；seq 是读到的版本。不给查询条件。只在首页给。 */
   reads?: Array<{ read: ReadId; seq: Seq; at: Instant; actor: Actor; task?: string }>;
+  /** 目标有一段记录时间被已执行的删除抹掉（data-model 03-deletion「删除执行时的版本表」）：每一页都带。那段时间里的操作，这一行的 before 不给。 */
+  partially_deleted?: true;
 }
 
 interface TimelineEntry {
@@ -767,7 +769,7 @@ interface AsOfResult extends CommonResult, PageResult {
   sv: Sv;                        // 当时的 schema 版本，值按它解释
   timezone: string;              // slot 现在的时区（同 catalog 的 timezone）：结果里的时刻按它显示
   rows: Row[];                   // ver 是 HistoricalVer，historical: true；目标当时不存在则为空
-  /** 有内容因仍待执行的删除没有给出：有行带 partially_deleted，或有一段没列出（值与起点都不给；或带 valid_at 时只有不给的那一端才定得了它命中没有）。
+  /** 有内容因删除没有给出：有行带 partially_deleted，或有一段没列出（值与起点都不给；或带 valid_at 时只有不给的那一端才定得了它命中没有），这几样出自仍待执行的删除；或有行或实体在这个时刻落在已执行的删除抹掉的一段里，不列出。
    *  结果为空时也给：那不等于目标当时不存在。 */
   partially_deleted?: true;
   other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // as_of: {task} 时：同一任务对这个目标的其余读取
@@ -786,13 +788,16 @@ interface ChangesResult extends CommonResult, PageResult {
   /** 新的在前。一条是一次操作对一行 / 实体的改动。 */
   changes: Array<{
     seq: Seq; recorded_at: Instant; actor: Actor;
-    intent: VersionIntent;       // 含 deletion、deletion_cancelled：由删除确认或撤回产生的版本
+    intent: VersionIntent;       // 含 deletion、deletion_cancelled：由删除确认或撤回产生的版本；deletion 也用于已执行的删除抹掉的一段的起点 o 那一条，此时 seq、actor、recorded_at 是操作 o 的
     target: TargetRef;
-    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体开始存在的操作总有条目，fields 可以为空（只在后来被删的字段上写过值），为空的只会是新增。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给。 */
+    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体开始存在的操作总有条目，fields 可以为空（只在后来被删的字段上写过值），为空的只会是新增。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给：事件类表、无时间表上是两侧都给的单个对象，状态类表上是按段的数组、每段都带 before。
+     *  已执行的删除抹掉的一段的两头各一条（04-contract「`history`」）：起点 o 那条只有 "*"，是只带 before 的单个对象；确认 c 那条的 "*" 是只带 after 的单个对象（状态类表上也不按段），另给每个有值字段的 after。读方靠 "*" 的这两种形状认出它们。 */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
-    /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）。 */
+    /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）。也用于已执行的删除抹掉的一段的两头（o、c 两条）。 */
     partially_deleted?: true;
   }>;
+  /** 结果的目标里有行或实体有一段被已执行的删除抹掉的记录时间 [o, c) 与窗口有公共的操作号（since < c − 1 且 until ≥ o）：那段时间不是没有变化，而是读不到。条目一条都没有时也带。 */
+  partially_deleted?: true;
 }
 ```
 
@@ -934,6 +939,11 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   orphaned_sources_total: number;
   /** 预告：以将被改动的值为前提的行，删除后带 premise_changed（reason: deleted）；它们自己不被删除。rows 最多 50 行，count 是总数。没有时不给。 */
   premise_affected?: PremiseAffected;
+  /** 执行时将失去一段记录历史的行（data-model 03-deletion「删除执行时的版本表」）：从这一行最早一次被删的写入起、到确认这次删除为止。
+   *  from 是段的起点；values_unchanged：值不会因这次删除而变，只是历史没了；变没变说不准的行不带（data-model 03-deletion「预览与回执要写明的内容」）。最多 50 条，另给总数与逐表行数。没有这样的行时三项都不给。 */
+  history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: Array<{ table: TableName; count: number }>;
   /** 本机模式：到期时若 saveslot 没在运行，物理删除在下次启动时执行。 */
   local_deferred?: true;
   reextract?: Array<{ target: TargetRef; fields: FieldName[] }>;   // @later
@@ -1819,6 +1829,10 @@ interface DeleteResult extends CommonResult {
   orphaned_sources: DeletionPreviewResult["orphaned_sources"];
   orphaned_sources_total: number;
   premise_affected?: PremiseAffected;   // 删除让前提的值变了的依赖行：已带上 premise_changed（reason: deleted）
+  /** 同预览；每行另带 to：段的终点，就是本回执的 seq。执行时这些行的 ver 至少变成 seq，rows 里给的 ver 仍被接受。 */
+  history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: DeletionPreviewResult["history_erased_tables"];
   local_deferred?: true;
   derived: DerivedChange[];
   derived_total: number;
@@ -2260,7 +2274,7 @@ type ValidationDetailCode =
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，0.4.0 起所有位置多了调用方的范围；从首页重读，范围没变也一样） | `deletion?: ItemId`（已执行过的 `dc_`） |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本早于给了目标新 `ver` 的删除确认或撤回删除时：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4） |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有算目标改动的删除确认或撤回删除时，即逐行结果列了目标、结局不是 `sources_changed` 的：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：只在 `unsupported_format` 时有，`newer_version` / `unrecognized`（[`04-contract.md`](04-contract.md)） |
