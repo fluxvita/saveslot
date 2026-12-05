@@ -779,7 +779,14 @@ const giverStates = (
         )
           return true;
         if (!states && c.field_id === "existence" && c.revoked === true) {
-          if (await visit(Number(c.rec_from) - 1)) return true;
+          // Just before the revoke's own operation, not a later one that recorded its cell again
+          // (03-deletion «版本表»: "the cells that gave that end just before the revoke").
+          const own = (
+            await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
+              Number(c.src_event),
+            ])
+          ).rows[0]?.op;
+          if (await visit(Number(own ?? c.rec_from) - 1)) return true;
         }
       }
       return false;

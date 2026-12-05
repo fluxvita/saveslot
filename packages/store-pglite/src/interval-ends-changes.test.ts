@@ -13,7 +13,9 @@ import {
   createOpsContext,
   createTenant,
   history,
+  pending,
   previewDeletion,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -140,6 +142,36 @@ const stretches = (r: Any) =>
       e.partially_deleted === true,
     ]),
   );
+
+/** Takes the one open conflict item's candidate: the operation of the write it makes. */
+async function takeTheCandidate(): Promise<number> {
+  const list = (await pending(s.store, ctx(), {})) as Any;
+  const id = list.items[0]?.id as string;
+  const detail = (await pending(s.store, ctx(), { id })) as Any;
+  const r = (await resolve(s.store, ctx(), {
+    id,
+    item_ver: detail.item_ver,
+    decision: "take_candidate",
+  })) as Any;
+  return r.write.seq as number;
+}
+
+/** The revoke cells of `entity` given by the write of operation `op`: where and when recorded. */
+const revokeCells = (entity: string, op: number) =>
+  s.store.read(async (tx) => {
+    const t = (
+      await tx.query<{ t: string }>(
+        "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
+      )
+    ).rows[0]?.t;
+    const r = await tx.query<{ rec_from: number; vf: string; vt: string | null }>(
+      `SELECT v.rec_from::int AS rec_from, v.valid_from::text AS vf, v.valid_to::text AS vt
+       FROM "${t}" v JOIN events e ON e.seq = v.src_event
+       WHERE v.row_id = $1 AND v.field_id = 'existence' AND v.revoked AND e.op = $2`,
+      [entity, op],
+    );
+    return r.rows;
+  });
 
 async function deleteSources(...words: string[]): Promise<Any> {
   const ids = [];
@@ -624,7 +656,14 @@ const giverStates = (
         )
           return true;
         if (!states && c.field_id === "existence" && c.revoked === true) {
-          if (await visit(Number(c.rec_from) - 1)) return true;
+          // Just before the revoke's own operation, not a later one that recorded its cell again
+          // (03-deletion «版本表»: "the cells that gave that end just before the revoke").
+          const own = (
+            await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
+              Number(c.src_event),
+            ])
+          ).rows[0]?.op;
+          if (await visit(Number(own ?? c.rec_from) - 1)) return true;
         }
       }
       return false;
@@ -1140,6 +1179,149 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
         false,
       );
       await daysInAsOf(entity);
+    },
+    T,
+  );
+  it(
+    "a revoke's cell recorded again by a deletion: its cut-short start goes with the existence just before the revoke",
+    async () => {
+      const a = await w("DELETED-A2 1 from 11-05", {
+        intent: "insert",
+        valid_from: "2026-11-05",
+        set: { amount: "1", note: "a" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("gone 11-01 to 11-07", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+      });
+      // From the insert's ver: a candidate against the revoke, then taken.
+      await w("DELETED-W2 2 for 11-01 to 11-07", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+        set: { amount: "2" },
+      });
+      await takeTheCandidate();
+      const d1 = await deleteSources("DELETED-W2 2 for 11-01 to 11-07");
+      const d2 = await deleteSources("DELETED-A2 1 from 11-05");
+      // The revoke's cell over [11-05, 11-07) is recorded again by d1, after the revoke's own
+      // operation: the case is about which moment is "just before the revoke".
+      expect(await revokeCells(entity, r.seq)).toContainEqual({
+        rec_from: d1.seq,
+        vf: "2026-11-05",
+        vt: "2026-11-07",
+      });
+      // By the spec, worked out by hand: the cell's start 11-05 is not one the revoke states (it
+      // states 11-01); just before the revoke the cells giving 11-05 are the insert's, a start it
+      // stated, taken away by d2 confirmed after their record. Not given in d1's entry nor d2's.
+      const days = await changesSince(0);
+      for (const e of (days.changes as Any[]).filter((x) => x.seq === d1.seq || x.seq === d2.seq)) {
+        expect([e.seq, daysOf(e)]).toEqual([e.seq, daysOf(e).filter((d) => d !== "2026-11-05")]);
+        expect([e.seq, e.partially_deleted]).toEqual([e.seq, true]);
+      }
+      expect(text(days)).not.toContain("2026-11-05");
+    },
+    T,
+  );
+  it(
+    "a whole-entity revoke's cell recorded again by a deletion: its end goes with the existence just before the revoke",
+    async () => {
+      const a = await w("DELETED-A3 1 from 10-01", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "1" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const forty = await w("DELETED-F 1 for 11-01 to 11-03", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+        set: { amount: "2" },
+      });
+      const gone = await w("gone", { intent: "revoke", entity, ver: forty.ops[0].ver });
+      const taken = gone.seq as number;
+      // From F's ver, after the revoke: a candidate against it.
+      await w("1 for 11-01 to 11-05", {
+        intent: "update",
+        entity,
+        ver: forty.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-05",
+        set: { amount: "1" },
+        acknowledge: ["overwrite"],
+      });
+      const d1 = await deleteSources("DELETED-A3 1 from 10-01");
+      const d2 = await deleteSources("DELETED-F 1 for 11-01 to 11-03");
+      // The revoke (at `taken`) has its cell over [11-01, 11-03) recorded
+      // again by d1, after the revoke's own operation.
+      expect(await revokeCells(entity, taken)).toContainEqual({
+        rec_from: d1.seq,
+        vf: "2026-11-01",
+        vt: "2026-11-03",
+      });
+      // By the spec, worked out by hand: a whole-entity revoke states no end; 11-03 goes with the
+      // existence it revoked, just before its operation: there the only cell with an end at 11-03
+      // is the amount F wrote, an end F stated, taken away by d2 confirmed after its record (the
+      // insert's item has no end there, its cell is only cut by F's; the revoke's own cell then
+      // runs from 10-01). So d2's entry gives no 11-03 for `*`; its start 11-01 is
+      // stated by the kept write after it, and is given.
+      const days = await changesSince(0);
+      const e = (days.changes as Any[]).find((x) => x.seq === d2.seq);
+      expect(e?.fields["*"]?.map((x: Any) => x.valid.valid_to ?? "—")).toEqual(["—"]);
+      expect(e?.fields["*"]?.map((x: Any) => x.valid.valid_from ?? "—")).toEqual(["2026-11-01"]);
+      expect(e?.partially_deleted).toBe(true);
+      // 11-03 is F's alone, and F is deleted: no entry gives it (d1's included).
+      expect(daysOf(days.changes)).not.toContain("2026-11-03");
+      // The same from a window that starts after the revoke's operation: the cells just before
+      // it lie outside the window, and are read all the same.
+      const late = (await changesSince(d1.seq)).changes as Any[];
+      expect(late.map((x) => x.seq)).toEqual([d2.seq]);
+      expect(late[0]?.fields["*"]?.map((x: Any) => x.valid.valid_to ?? "—")).toEqual(["—"]);
+      expect(late[0]?.partially_deleted).toBe(true);
+    },
+    T,
+  );
+  it(
+    "the check: a kept end a revoke's cell recorded again borrows is the giver's from just before the revoke",
+    async () => {
+      const a = await w("DELETED-A4 1 from 10-01", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "1" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const f = await w("2 for 11-01 to 11-03", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+        set: { amount: "2" },
+      });
+      const gone = await w("gone", { intent: "revoke", entity, ver: f.ops[0].ver });
+      const d1 = await deleteSources("DELETED-A4 1 from 10-01");
+      expect(await revokeCells(entity, gone.seq)).toContainEqual({
+        rec_from: d1.seq,
+        vf: "2026-11-01",
+        vt: "2026-11-03",
+      });
+      // By the spec, worked out by hand: the revoke's cell, recorded again by d1, ends at 11-03, an
+      // end it does not state; just before the revoke's operation the cell with an end there is the
+      // amount F wrote, an end F stated, and F is kept: given, in d1's entry. The check takes it
+      // from the cells just before the revoke (just before d1, where the cell was recorded again,
+      // no cell has an end at 11-03).
+      const days = await daysInAsOf(entity);
+      const e = (days.changes as Any[]).find((x) => x.seq === d1.seq);
+      expect(daysOf(e)).toContain("2026-11-03");
+      expect(await giverStates(entity, d1.seq, "all", "2026-11-03")).toBe(true);
     },
     T,
   );

@@ -79,6 +79,8 @@ type Cell = RowCell & {
   rec_to: unknown;
   intent: string;
   src_event: unknown;
+  /** The operation of the event that gave it (`src_event`): a revoke's own, however often recorded. */
+  src_op: unknown;
   /** Where its ends came from (`cellEnds`): null when nothing is withheld, or not a state table. */
   ends: CellEnds | null;
   /** The block that gave its value (`cellGiver`): null when nothing is withheld. */
@@ -284,7 +286,8 @@ export async function changesInTx(
   const columns = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
 
   // The rows an operation of the window opened or closed a cell of, and their cells in effect at
-  // any point of it.
+  // any point of it (on a state table, and before it: a revoke's end is read just before the
+  // revoke's own operation, which may lie before the window).
   const byRow = new Map<string, Cell[]>();
   if (until > since) {
     const withholding = await withholdingIn(tx);
@@ -296,11 +299,12 @@ export async function changesInTx(
     );
     if (touched.rows.length > 0) {
       const r = await tx.query<Cell>(
-        `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event, revoked, no_value,
+        `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event,
+           (SELECT e.op FROM events e WHERE e.seq = v.src_event) AS src_op, revoked, no_value,
            ${cellWithheld("v", withholding)} AS withheld, ${cellGiver("v", withholding)} AS giver,
            ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
          FROM ${versions} v
-         WHERE row_id = ANY($3) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $1)`,
+         WHERE row_id = ANY($3) AND rec_from <= $2 AND (${state ? "TRUE" : "rec_to IS NULL"} OR rec_to > $1)`,
         [since, until, touched.rows.map((x) => x.row_id)] as never,
       );
       for (const c of r.rows.map(withheldAsPlaceholder))
@@ -376,8 +380,10 @@ export async function changesInTx(
       partial = false;
       const asOf = (s: number) => cells.filter((c) => effective(c, s));
       const [before, after] = [asOf(op - 1), asOf(op)];
-      // A revoke of the whole entity: the cells as they stood just before it (read/ends.ts).
-      const prior = (c: EndCell) => asOf(Number((c as Cell).rec_from) - 1);
+      // A revoke's end it does not state: the cells as they stood just before the revoke's own
+      // operation (read/ends.ts; 03-deletion «版本表»), not before a later operation that recorded its
+      // cell again. On a state table the rows' earlier cells are loaded above for this.
+      const prior = (c: EndCell) => asOf(Number((c as Cell).src_op ?? (c as Cell).rec_from) - 1);
       const options = { decode: decodeOrPlaceholder } as const;
       // `delta` counts existence (a revoke, or its taking back) and the fields apart.
       const delta = new Map(
