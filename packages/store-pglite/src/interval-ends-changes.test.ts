@@ -492,32 +492,6 @@ describe("changes: the existence entry, a revocation, an insert and an open end 
   );
 });
 
-/**
- * The starts the revoke(s) of operation `op` on `entity` state themselves (`given` or `now` in
- * the head's `ops/<i>/valid`), from blocks still kept: not cleared, and listed by no deletion
- * still pending. Read off the content table, by identity and the stated date only.
- */
-const revokeStarts = (op: number, entity: string): Promise<Set<string>> =>
-  s.store.read(async (tx) => {
-    const r = await tx.query<{ body: string }>(
-      `SELECT v.body FROM events e
-       JOIN content t ON t.seq = e.seq AND t.path LIKE 'ops/%/target'
-       JOIN content v ON v.seq = e.seq AND v.path = replace(t.path, '/target', '/valid')
-       WHERE e.type = 'write.head' AND e.op = $1
-         AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'entity' = $2
-         AND v.body IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = v.seq AND p.path = v.path)`,
-      [op, entity],
-    );
-    const out = new Set<string>();
-    for (const x of r.rows) {
-      const from = (JSON.parse(x.body) as Any).from;
-      if ((from?.mode === "given" || from?.mode === "now") && typeof from.value === "string")
-        out.add(from.value);
-    }
-    return out;
-  });
-
 /** The IDs of the base-table fields named `name`, in the slot's current definition. */
 const fieldIds = (name: string): Promise<string[]> =>
   s.store.read(async (tx) => {
@@ -761,8 +735,6 @@ const giverStates = (
  * operation or just before it: a day `as_of` leaves out would be removed content's. Accepted, as
  * in delete-log.prop.test.ts:
  * - `valid_to_inclusive`, not checked: it is `valid_to` less a day, and `valid_to` is;
- * - on a revoke's entry, its start, where it is the very start that revoke states in a block still
- *   kept and `as_of` does not list the stretch before it (marked `partially_deleted`);
  * - a day a cell that gave that end states itself in a block still kept (`giverStates`).
  */
 async function checkDays(r: Any, entity: string): Promise<void> {
@@ -778,14 +750,9 @@ async function checkDays(r: Any, entity: string): Promise<void> {
         for (const end of ["valid_from", "valid_to"] as const) {
           const day = p.valid[end];
           if (typeof day !== "string" || known.has(day)) continue;
-          const accepted =
-            e.intent === "revoke" &&
-            end === "valid_from" &&
-            at.partially_deleted === true &&
-            (await revokeStarts(e.seq, entity)).has(day);
           const ids = name === "*" ? "all" : await fieldIds(name);
-          if (!accepted && (await giverStates(entity, e.seq, ids, day))) continue;
-          expect({ seq: e.seq, field: name, end, day, accepted }).toEqual({
+          if (await giverStates(entity, e.seq, ids, day)) continue;
+          expect({ seq: e.seq, field: name, end, day, accepted: false }).toEqual({
             seq: e.seq,
             field: name,
             end,
