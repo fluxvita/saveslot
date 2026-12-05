@@ -181,12 +181,14 @@ function sideVote(
   const all = cells.filter((c) => c.field_id === "existence" && c.revoked === true);
   const revokes = all.filter((c) => !unspanned(c));
   if (target !== "existence") {
-    return vote(
-      cells.filter((c) => c.field_id === target),
-      revokes,
-      p,
-      start,
-    );
+    const mine = cells.filter((c) => c.field_id === target);
+    const v = vote(mine, revokes, p, start);
+    if (v !== undefined) return v;
+    // A cell of the field meeting P where no item of it ends: cut short by the row's existence
+    // (the field's item runs on, the row does not exist past P). That end is existence's: as the
+    // row's end is judged, by every field with an end at P and a revoke there.
+    const cut = mine.some((c) => (p === null ? c.vt === null : c.vf === p || c.vt === p));
+    return cut ? sideVote(cells, "existence", p, start, prior) : undefined;
   }
   // Existence changes where the fields that make it exist start or stop, or a revoke does: as a
   // row's end (`rowEndWithheld`), withheld only when every one with an end at P has it withheld.

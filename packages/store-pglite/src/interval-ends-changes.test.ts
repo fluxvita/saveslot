@@ -936,6 +936,40 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     T,
   );
   it(
+    "a field's cell cut short where a deleted insert made the entity exist: that end is existence's",
+    async () => {
+      const a = await w("DELETED-A 1000 from 11-05", {
+        intent: "insert",
+        valid_from: "2026-11-05",
+        set: { amount: "SECRET-1000" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      await w("DELETED-R gone 11-01 to 11-07", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+      });
+      // From the insert's ver: a candidate against the revoke, which its deletion makes effective,
+      // its note cut short at 11-05 where the insert made the entity exist.
+      await w("a note for 11-01 to 11-07", {
+        intent: "update",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+        set: { note: "lunch" },
+      });
+      await deleteSources("DELETED-R gone 11-01 to 11-07");
+      await deleteSources("DELETED-A 1000 from 11-05");
+      const days = await daysInAsOf(entity);
+      expect(daysOf(days.changes)).not.toContain("2026-11-05");
+      expect(text(days)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
     "a revoke of the whole entity over a kept insert: its start is given",
     async () => {
       const a = await w("5000 from october", {
