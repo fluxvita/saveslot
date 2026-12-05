@@ -5,7 +5,11 @@
 // 0. the kernel's functions (`saveslot_text_sha256`);
 // 1. every physical base table's definition;
 // 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 3. the kernel's indexes on every base table and its version table;
+// 4. `pending_items.other_writer` (whether an item has held for another principal's stretch).
+//
+// Part 4 comes after the whole-slot deletion and build-state tables other changes add to this
+// step, and before local mode's drop of the old tables, which stays last.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -64,6 +68,12 @@ async function run(tx: UpgradeTx): Promise<void> {
   }
   // Part 3.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // Part 4: last in the table, as a store created in format 6 has it, so the two compare equal by
+  // column order. No item held for another principal's stretch before format 6 (no version before
+  // it has the slot policy key `undo_revoke_others`), so every existing row reads false.
+  await tx.query(
+    "ALTER TABLE pending_items ADD COLUMN other_writer BOOLEAN NOT NULL DEFAULT FALSE",
+  );
 }
 
 export const STEP_5_TO_6: UpgradeStep = { from: 5, run };
