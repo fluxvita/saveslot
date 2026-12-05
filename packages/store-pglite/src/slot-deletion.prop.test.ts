@@ -1,13 +1,20 @@
 // A whole slot's deletion against an oracle that does not use it (09-event-format «整个 slot 的删除»;
 // 02-architecture «物理删除后的事件», K12): two slots, S and K, written in a random interleaving
-// (inserts, updates, revocations, sometimes a schema change of S), then S confirmed and executed,
-// K written before and after. The oracle is the same log without any event of S, copied into an
-// empty store and given to apply as it is (no skipped slots, no tombstone of S), with the numbering
-// floor S left added by hand. Checked:
-// - every materialized table but the two the tombstone writes (deletions, deleted_slot_ids), and
-//   every business and derived table, row for row the same live and in the oracle;
+// (inserts, updates, revocations, sometimes a schema change of S), sometimes an earlier whole-slot
+// deletion of S confirmed and cancelled in between (S written on after it), sometimes a deletion by
+// source in S pending when S is confirmed; then S confirmed and executed, K written before and
+// after, and sometimes a slot of S's name created and written after the tombstone. The oracle is the
+// same log without any event of S, copied into an empty store and given to apply as it is (no
+// skipped slots, no tombstone of S), with the numbering floor S left added by hand. Checked:
+// - in the grace period, an export holds every data block of S as a placeholder, its metadata as
+//   it is;
+// - every materialized table but `deletions`, and every business and derived table, row for row
+//   the same live and in the oracle; `deletions` holds exactly the rows the tombstone's metadata
+//   names (this deletion executed, each one it lists in the state listed, closed by it);
 // - the catalog lists no S; a slot created next gets the same table numbers in both, above S's;
 // - the log replayed from an empty store gives the live state (log.reconcile).
+// Not generated here: reads (read records), rules and derived tables in S; a deletion by source
+// in S executed before S's (its tombstone is applied by a later step).
 // Fictional IDs and data.
 
 import {
@@ -17,6 +24,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  isMetaBlock,
   KERNEL_TABLES,
   type NewEvent,
   readEvents,
@@ -24,10 +32,12 @@ import {
   reconcileLog,
   schemaDraft,
   write,
+  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { confirmDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
@@ -36,6 +46,13 @@ const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process
 const TENANT = `tn_${"8".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 const DEL = `pi_${"A".repeat(16)}`;
+/** An earlier whole-slot deletion of S, cancelled. */
+const DEL_EARLIER = `pi_${"C".repeat(16)}`;
+/** A deletion by source in S, pending when S is confirmed. */
+const DEL_SOURCE = `pi_${"D".repeat(16)}`;
+const DUE = "2026-11-12T03:00:00.000Z";
+/** The due time the deletion fixture gives a deletion by source. */
+const SOURCE_DUE = "2026-12-31T00:00:00.000Z";
 // biome-ignore lint/suspicious/noExplicitAny: receipts read loosely in a test
 type Any = any;
 
@@ -102,6 +119,12 @@ const scenario = fc.record({
   /** K's writes in S's grace period and after its tombstone. */
   grace: fc.nat(2),
   after: fc.nat(2),
+  /** Before which step an earlier whole-slot deletion of S is confirmed and cancelled, if one is. */
+  cancelled: fc.option(fc.nat(12), { nil: undefined }),
+  /** Whether a deletion by source in S is pending when S is confirmed. */
+  bySource: fc.boolean(),
+  /** Whether a slot of S's name is created and written after the tombstone. */
+  sameName: fc.boolean(),
 });
 
 const rowsOf = async <R>(st: ReusableStore, sql: string, params: unknown[] = []) =>
@@ -115,7 +138,7 @@ async function state(st: ReusableStore): Promise<Record<string, string[]>> {
       t.class === "materialized" &&
       t.reconciled !== undefined &&
       t.reconciled !== false &&
-      !["deletions", "deleted_slot_ids"].includes(t.name),
+      t.name !== "deletions",
   ).map((t) => t.name);
   const business = (
     await rowsOf<{ name: string }>(
@@ -153,19 +176,25 @@ async function run(sc: Scenario) {
       ?.id as string;
   const S = await id("diary");
   const tables: Record<"S" | "K", string> = { S: "diary.notes", K: "ledger.spend" };
-  const held: Record<"S" | "K", { row: string; ver: string }[]> = { S: [], K: [] };
+  const held: Record<"S" | "K", { row: string; ver: string; said: string }[]> = { S: [], K: [] };
+  let said = 0;
   const w = (params: unknown): Promise<Any> => write(live.store, ctx(), params);
+  const evidence = (slot: string, n: number) => {
+    const text = `${slot} said ${n} (${++said})`;
+    return { text, evidence: [{ kind: "user_message", text }] };
+  };
   const apply = async (slot: "S" | "K", kind: Step["kind"], n: number) => {
     const rows = held[slot];
-    const pick =
-      rows.length === 0 ? undefined : (rows[n % rows.length] as { row: string; ver: string });
+    const pick = rows.length === 0 ? undefined : rows[n % rows.length];
     if (kind === "insert" || pick === undefined) {
+      const e = evidence(slot, n);
       const r = await w({
         sv: 1,
+        evidence: e.evidence,
         ops: [{ intent: "insert", table: tables[slot], set: { what: `w${n}` } }],
       });
       if (r.status === "saved") {
-        rows.push({ row: r.ops[0].target.row, ver: r.ops[0].ver });
+        rows.push({ row: r.ops[0].target.row, ver: r.ops[0].ver, said: e.text });
         if (slot === "S") sRows++;
       }
       return;
@@ -173,6 +202,7 @@ async function run(sc: Scenario) {
     if (kind === "update") {
       const r = await w({
         sv: 1,
+        evidence: evidence(slot, n).evidence,
         ops: [
           {
             intent: "update",
@@ -194,7 +224,60 @@ async function run(sc: Scenario) {
   };
   let changed = false;
   let sRows = 0;
+  const append = (events: NewEvent[], actor = USER) =>
+    live.store.write(async (tx) => {
+      const op = await appendOperation(tx, { actor: actor as never, now: now() as never, events });
+      await applyEvents(tx, eventsOf(op));
+      return op.events[0]?.seq as number;
+    });
+  const ctxBlock = () => {
+    const t = now();
+    return { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 };
+  };
+  /** The other deletions of S, in the order confirmed, as S's tombstone lists them. */
+  const listed: { deletion: string; kind: string; seq: number; due_at: string; state: string }[] =
+    [];
   for (const [i, x] of sc.steps.entries()) {
+    if (sc.cancelled === i) {
+      // An earlier whole-slot deletion of S, confirmed and cancelled: S is written on after it.
+      const next = ((await live.store.read((tx) => readTail(tx)))?.seq ?? 0) + 1;
+      const seq = await append([
+        {
+          type: "deletion.confirmed",
+          v: 2,
+          slot: S as never,
+          blocks: {
+            ctx: ctxBlock(),
+            target: {
+              deletion: DEL_EARLIER,
+              kind: "slot",
+              due_at: DUE,
+              sources: [],
+              origin: "request",
+              upto: next,
+            },
+            positions: [],
+            max_ids: { table: null, rule: null },
+            deletions: [],
+          },
+        },
+      ]);
+      await append([
+        {
+          type: "deletion.cancelled",
+          slot: S as never,
+          blocks: { ctx: ctxBlock(), target: { deletion: DEL_EARLIER, origin: "request" } },
+        },
+      ]);
+      listed.push({
+        deletion: DEL_EARLIER,
+        kind: "slot",
+        seq,
+        due_at: DUE,
+        state: "cancelled",
+      });
+      cancelled++;
+    }
     if (sc.change === i && !changed) {
       await schemaDraft(live.store, ctx(), { document: doc("diary", 1, "notes", "moods") });
       changed = true;
@@ -215,36 +298,88 @@ async function run(sc: Scenario) {
     .map((x) => x.table_id)
     .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const maxTable = used.at(-1) ?? null;
-  const append = (events: NewEvent[], actor = USER) =>
-    live.store.write(async (tx) => {
-      const op = await appendOperation(tx, { actor: actor as never, now: now() as never, events });
-      await applyEvents(tx, eventsOf(op));
-      return op.events[0]?.seq as number;
+  const first = held.S[0];
+  if (sc.bySource && first !== undefined) {
+    // A deletion by source of the words that inserted one of S's rows, pending when S is
+    // confirmed: S's tombstone executes it with S and lists it as executed.
+    const source = (
+      await rowsOf<{ seq: unknown }>(
+        live,
+        `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+         WHERE e.type = 'source.recorded' AND c.path = 'text' AND position($1 in c.body) > 0`,
+        [first.said],
+      )
+    ).map((x) => Number(x.seq));
+    const compiled = (
+      await rowsOf<{ body: string }>(
+        live,
+        `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+         WHERE v.state = 'current' AND v.slot_id = $1`,
+        [S],
+      )
+    ).map((x) => (JSON.parse(x.body).tables as Any[]).find((t) => t.name === "notes"))[0];
+    expect(source).toHaveLength(1);
+    const made = await confirmDeletion(live.store, {
+      slot: S,
+      table: compiled,
+      row: first.row,
+      sources: source,
+      id: DEL_SOURCE,
+      actor: USER,
+      now: now(),
     });
+    listed.push({
+      deletion: DEL_SOURCE,
+      kind: "privacy",
+      seq: made.self,
+      due_at: SOURCE_DUE,
+      state: "executed",
+    });
+    bySource++;
+  }
   const next = ((await live.store.read((tx) => readTail(tx)))?.seq ?? 0) + 1;
-  const t = now();
   const confirmed = await append([
     {
       type: "deletion.confirmed",
       v: 2,
       slot: S as never,
       blocks: {
-        ctx: { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+        ctx: ctxBlock(),
         target: {
           deletion: DEL,
           kind: "slot",
-          due_at: "2026-11-12T03:00:00.000Z",
+          due_at: DUE,
           sources: [],
           origin: "request",
           upto: next,
         },
         positions: [],
         max_ids: { table: maxTable, rule: null },
-        deletions: [],
+        deletions: listed.map((d) => ({ deletion: d.deletion, kind: d.kind })),
       },
     },
   ]);
   for (let i = 0; i < sc.grace; i++) await apply("K", "insert", 500 + i);
+  // In the grace period an export holds none of S's content: every data block of its events up to
+  // the confirmation a placeholder, its metadata as it is.
+  const lines: string[] = [];
+  await live.store.read((tx) =>
+    writeExport(tx, { exportedAt: now() as never }, async (l) => {
+      lines.push(l);
+    }),
+  );
+  const ofS = lines
+    .slice(1)
+    .map((l) => JSON.parse(l) as Any)
+    .filter((x) => x.h.slot === S);
+  expect(ofS.length).toBeGreaterThan(0);
+  for (const x of ofS)
+    for (const [path, b] of Object.entries((x.c ?? {}) as Record<string, object>))
+      expect({ seq: x.h.seq, path, placeholder: "pending_deletion" in b }).toEqual({
+        seq: x.h.seq,
+        path,
+        placeholder: !isMetaBlock(x.h.type, path),
+      });
   await append(
     [
       {
@@ -255,14 +390,27 @@ async function run(sc: Scenario) {
         blocks: {
           target: { deletion: DEL, reason: "expiry", upto: confirmed },
           positions: [],
-          confirmed: { seq: confirmed, due_at: "2026-11-12T03:00:00.000Z" },
+          confirmed: { seq: confirmed, due_at: DUE },
           max_ids: { table: maxTable, rule: null },
+          ...Object.fromEntries(listed.map((d, k) => [`deletions/${k}`, d])),
         },
       },
     ],
     "system",
   );
   for (let i = 0; i < sc.after; i++) await apply("K", "update", 700 + i);
+  if (sc.sameName) {
+    // A slot of S's name: another slot, written as any; the oracle has its events too.
+    await schemaDraft(live.store, ctx(), { document: doc("diary", null, "notes") });
+    const again = await w({
+      sv: 1,
+      ops: [{ intent: "insert", table: "diary.notes", set: { what: "again" } }],
+    });
+    expect(again.status).toBe("saved");
+    const ids = await rowsOf<{ id: string }>(live, "SELECT id FROM slots WHERE name = 'diary'");
+    expect(ids.map((x) => x.id)).not.toContain(S);
+    expect(ids).toHaveLength(1);
+  }
 
   // The oracle: the log without S's events, into an empty store, applied as it is; the floor.
   const logRows = await live.store.read(async (tx) => ({
@@ -300,6 +448,27 @@ async function run(sc: Scenario) {
   });
 
   expect(await state(live)).toEqual(await state(oracle));
+  // The deletions: exactly the rows the tombstone's metadata names.
+  expect(
+    await rowsOf(
+      live,
+      "SELECT id, kind, state, confirmed_seq::int AS seq, due_at, slot_id, closed_by FROM deletions ORDER BY id",
+    ),
+  ).toEqual(
+    [
+      { id: DEL, kind: "slot", state: "executed", seq: confirmed, due_at: DUE, closed_by: null },
+      ...listed.map((d) => ({
+        id: d.deletion,
+        kind: d.kind,
+        state: d.state,
+        seq: d.seq,
+        due_at: d.due_at,
+        closed_by: DEL,
+      })),
+    ]
+      .map((d) => ({ ...d, slot_id: S }))
+      .sort((a, b) => (a.id < b.id ? -1 : 1)),
+  );
   expect(JSON.stringify(await catalog(live.store, ctx(), {}))).not.toContain(S);
   expect((await reconcileLog({ live: live.store, scratch: replay.store })).mismatches).toEqual([]);
 
@@ -324,6 +493,8 @@ async function run(sc: Scenario) {
 
 let samples = 0;
 let withData = 0;
+let cancelled = 0;
+let bySource = 0;
 
 describe("a whole slot's deletion against the log without the slot (oracle)", () => {
   it(
@@ -341,6 +512,7 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
       expect({
         share: withData / samples >= 0.5 ? "at least 0.5" : withData / samples,
       }).toEqual({ share: "at least 0.5" });
+      console.log(`samples ${samples}: ${cancelled} cancelled first, ${bySource} by source`);
     },
     T,
   );
