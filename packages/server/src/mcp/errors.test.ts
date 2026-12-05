@@ -131,6 +131,26 @@ describe("refusals as text: what the samples do not show", () => {
     expect(x).toContain("    it names a row of another table than the one the field refers to");
   });
 
+  it("a write refused while a migration builds: why, by its reason, and to write again by the new version", () => {
+    const x = text({
+      code: "validation_failed",
+      reason: "write",
+      details: [
+        { path: "ops/0/set/km", code: "migrate_failed", reason: "out_of_range" },
+        { path: "ops/1/set/km", code: "migrate_failed", reason: "unit_dimension" },
+        { path: "ops/2/set/km", code: "migrate_failed", reason: "constraint" },
+        { path: "ops/3", code: "migrate_failed", reason: "table_written" },
+      ],
+      migration: { target_sv: 2, state: "building" },
+    });
+    const then =
+      "once the new version is in effect, read the row again and write it by the new version";
+    expect(x).toContain(`    the value is out of the range the new version allows; ${then}`);
+    expect(x).toContain(`    the value's unit does not convert to the new version's; ${then}`);
+    expect(x).toContain(`    the value breaks a constraint the new version tightens; ${then}`);
+    expect(x).toContain(`    this table cannot be written while the new version is built; ${then}`);
+  });
+
   it("names that are not names, and numbers that are not numbers, go inside the boundary", () => {
     const x = text({ code: "derived_readonly", table: "a b", base_tables: ["c-d"] });
     expect(x).toContain(

@@ -18,6 +18,7 @@ import {
   SUPERSEDED_REASONS,
   VERSION_INTENTS,
 } from "@fluxvita/saveslot-client";
+import { MIGRATION_CAUSES } from "./reminders.ts";
 import { warningsAndNotices } from "./results.ts";
 import { code, handle, join, type Line, name, num, type Part, t, time, untrusted } from "./text.ts";
 import {
@@ -50,6 +51,12 @@ const CAUSES: ReadonlySet<string> = new Set<string>(CANDIDATE_CAUSES);
 const SUPERSEDED: ReadonlySet<string> = new Set<string>(SUPERSEDED_REASONS);
 const codeOf = (x: unknown, set: ReadonlySet<string>): Part => code(String(x ?? ""), set);
 /** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */
+/** `the migration to schema vN failed[: cause]; the slot stays as it is` (08 «失败与崩溃» `cause`). */
+function failedBuild(m: Record<string, unknown>): Part[] {
+  const why = typeof m["cause"] === "string" ? MIGRATION_CAUSES[m["cause"]] : undefined;
+  return t`the migration to schema v${count(m["target_sv"])} failed${why !== undefined ? t`: ${why}` : []}; the slot stays as it is`;
+}
+
 const CONVERT_FAILURES: ReadonlySet<string> = new Set(["out_of_range", "unit_dimension"]);
 
 /** How long since `opened` (06 §5.1 "opened 3 h ago"): minutes, hours or days, whole. */
@@ -260,8 +267,8 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       const f = obj(m["failure"]);
       out.push(
         f["table"] === undefined
-          ? t`  the migration to schema v${count(m["target_sv"])} failed; the slot stays as it is`
-          : t`  the migration to schema v${count(m["target_sv"])} failed; the slot stays as it is: ${name(String(f["table"]))}.${name(String(f["field"]))} in row ${idOf(f["row"])} does not convert (${codeOf(f["reason"], CONVERT_FAILURES)}; the first such value as of now)`,
+          ? t`  ${failedBuild(m)}`
+          : t`  ${failedBuild(m)}: ${name(String(f["table"]))}.${name(String(f["field"]))} in row ${idOf(f["row"])} does not convert (${codeOf(f["reason"], CONVERT_FAILURES)}; the first such value as of now)`,
       );
     }
   }
@@ -405,9 +412,7 @@ export function resolveResult(r: ResolveResult): Line[] {
       out.push(t`  switched to schema v${count(sc["sv"])}`);
       if (sc["slot"] !== undefined) out.push(t`  slot renamed to ${name(String(sc["slot"]))}`);
     } else if (obj(sc["migration"])["state"] === "failed")
-      out.push(
-        t`  not switched: the migration to schema v${count(obj(sc["migration"])["target_sv"])} failed; the slot stays as it is`,
-      );
+      out.push(t`  not switched: ${failedBuild(obj(sc["migration"]))}`);
     else if (obj(sc["migration"])["state"] === "building")
       out.push(
         t`  not switched yet: the migration to schema v${count(obj(sc["migration"])["target_sv"])} is building`,

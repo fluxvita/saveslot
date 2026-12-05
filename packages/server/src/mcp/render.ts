@@ -2489,12 +2489,12 @@ function migrationLines(x: unknown): Line[] {
   const m = obj(x);
   if (m["state"] !== "failed") return [];
   const f = obj(m["failure"]);
-  if (f["table"] === undefined)
-    return [
-      t`  The migration to schema v${count(m["target_sv"])} failed; the slot stays as it is.`,
-    ];
+  // Its cause (08 «失败与崩溃» `cause`), as the notice words it.
+  const cause = typeof m["cause"] === "string" ? MIGRATION_CAUSES[m["cause"]] : undefined;
+  const failed = t`  The migration to schema v${count(m["target_sv"])} failed${cause !== undefined ? t`: ${cause}` : []}; the slot stays as it is.`;
+  if (f["table"] === undefined) return [failed];
   return [
-    t`  The migration to schema v${count(m["target_sv"])} failed; the slot stays as it is. ${tableOf(f["table"])}.${fieldOf(f["field"])} in row ${idOf(f["row"])} does not convert: ${failureWhy(f["reason"])} (the first such value as of now).`,
+    t`${failed} ${tableOf(f["table"])}.${fieldOf(f["field"])} in row ${idOf(f["row"])} does not convert: ${failureWhy(f["reason"])} (the first such value as of now).`,
   ];
 }
 
@@ -2818,6 +2818,14 @@ const ALIAS_RULES: ReadonlyMap<string, Part[]> = new Map([
   ],
 ]);
 
+/** Why a write was refused while a migration builds (04-contract-types §9 `migrate_failed` `reason`). */
+const MIGRATE_WRITE_REASONS: ReadonlyMap<string, () => Part[]> = new Map([
+  ["out_of_range", () => t`the value is out of the range the new version allows`],
+  ["unit_dimension", () => t`the value's unit does not convert to the new version's`],
+  ["constraint", () => t`the value breaks a constraint the new version tightens`],
+  ["table_written", () => t`this table cannot be written while the new version is built`],
+]);
+
 /**
  * What a schema draft's detail says of how to put it right, beyond its code (04-contract
  * «schema_draft»): the values the service allows, a time field that is not required; and, in our
@@ -2847,6 +2855,13 @@ function detailGuide(x: R): Line[] {
   }
   if (x["code"] === "ref_wrong_table") {
     lines.push(t`    it names a row of another table than the one the field refers to`);
+  }
+  // A write refused while a migration builds (05 §7 `validation_failed`): why, by its reason.
+  if (x["code"] === "migrate_failed" && x["sql_reason"] === undefined) {
+    const why = MIGRATE_WRITE_REASONS.get(String(x["reason"]));
+    lines.push(
+      t`    ${why === undefined ? [] : t`${why()}; `}once the new version is in effect, read the row again and write it by the new version`,
+    );
   }
   const path = String(x["path"] ?? "");
   if (x["code"] === "key_not_applicable" && /^tables\/[0-9]+\/fields\/[0-9]+\/type$/.test(path)) {

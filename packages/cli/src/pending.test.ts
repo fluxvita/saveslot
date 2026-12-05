@@ -369,6 +369,9 @@ describe("pending (06 §5.1)", () => {
     expect(detail({ target_sv: 2, state: "failed" })).toContain(
       "  the migration to schema v2 failed; the slot stays as it is",
     );
+    expect(detail({ target_sv: 2, state: "failed", cause: "no_progress" })).toContain(
+      "  the migration to schema v2 failed: the build made no progress 3 times in a row; the slot stays as it is",
+    );
     expect(detail({ target_sv: 2, state: "building" }).join("\n")).not.toContain("failed");
   });
 
@@ -400,6 +403,14 @@ describe("pending (06 §5.1)", () => {
         migration: { target_sv: 3, state: "failed", item: "pi_8VEZWJ3J7BMKMXTV" },
       }).slice(1),
     ).toEqual(["  not switched: the migration to schema v3 failed; the slot stays as it is"]);
+    expect(
+      schema({
+        switched: false,
+        migration: { target_sv: 3, state: "failed", cause: "conversion" },
+      }).slice(1),
+    ).toEqual([
+      "  not switched: the migration to schema v3 failed: a recorded value does not convert to the new version; the slot stays as it is",
+    ]);
     expect(
       schema({ switched: false, migration: { target_sv: 3, state: "building" } }).slice(1),
     ).toEqual(["  not switched yet: the migration to schema v3 is building"]);

@@ -370,6 +370,15 @@ describe("reads as text: what the samples do not show", () => {
     expect(
       text("saveslot_pending", { ...item, migration: { target_sv: 2, state: "failed" } }),
     ).toContain("  The migration to schema v2 failed; the slot stays as it is.");
+    // Its cause, worded as the notice words it.
+    expect(
+      text("saveslot_pending", {
+        ...item,
+        migration: { target_sv: 2, state: "failed", cause: "rule_eval_failed" },
+      }),
+    ).toContain(
+      "  The migration to schema v2 failed: a derived table's new rule failed to evaluate; the slot stays as it is.",
+    );
     expect(text("saveslot_pending", item)).not.toContain("migration to schema");
   });
 
