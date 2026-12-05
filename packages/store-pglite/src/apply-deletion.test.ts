@@ -900,7 +900,7 @@ describe("a write with a ver read before a deletion that changed the row: refuse
   );
 
   it(
-    "a row revoked before and after a deletion: listed by no result, its cell opened all the same; undo waits",
+    "a row revoked before and after a deletion: listed by no result, a cell opened; an update with an old ver is answered revoked, undo waits",
     async () => {
       const first = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "7" } }],
@@ -946,6 +946,27 @@ describe("a write with a ver read before a deletion that changed the row: refuse
         refused = e;
       }
       expect(refused?.detail?.reason).toBe("pending_deletion_target");
+      // An ordinary write with the revoke's ver: no deletion missed (the confirmation is no change
+      // of the row), so it is answered as the revoked row it is, as without a ver; main refused it
+      // as missing the deletion (`not_implemented`).
+      let update: Any;
+      try {
+        await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: revoke.ops[0].ver,
+              set: { amount: "8" },
+            },
+          ],
+          "lunch was 8",
+        );
+      } catch (e) {
+        update = e;
+      }
+      expect(update?.code).toBe("revoked");
     },
     T,
   );
