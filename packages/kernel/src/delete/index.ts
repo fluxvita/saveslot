@@ -9,6 +9,13 @@ export {
   restatementOut,
 } from "./encode.ts";
 export {
+  type ErasedStretch,
+  erasedStretches,
+  inErasedStretch,
+  type TouchedRow,
+  touchedByDeletion,
+} from "./erased.ts";
+export {
   type DepHit,
   type HeadBlocks,
   type PositionIndex,
