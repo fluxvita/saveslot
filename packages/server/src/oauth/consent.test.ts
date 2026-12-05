@@ -347,6 +347,45 @@ describe("signed in", () => {
   );
 
   it(
+    "a known app with its operator and notice: both shown in the page's language, the link the only markup",
+    async () => {
+      const icon = "data:image/png;base64,iVBORw0KGgo=";
+      const entry = {
+        name: "Listed Client",
+        icon,
+        operator: "Example <Data> Ltd.",
+        notice: {
+          en: "Reads your records <b>to answer</b>; withdraw under Connections. See https://client.example/privacy?a=1&b=2.",
+          "zh-CN": "读取你的记录用于回答；在“连接”里撤回。详见 https://client.example/privacy。",
+        },
+      };
+      known = parseKnownApps(JSON.stringify([{ ...entry, hosts: ["client.example"] }]));
+      const en = (await shown(await get(query(), "s-user", "en"))).html;
+      expect(en).toContain(
+        "<span><strong>Listed Client</strong>, run by <strong>Example &lt;Data&gt; Ltd.</strong>, wants access to your saveslot.</span>",
+      );
+      expect(en).toContain(
+        '<p class="note notice">Reads your records &lt;b&gt;to answer&lt;/b&gt;; withdraw under Connections. See <a href="https://client.example/privacy?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">https://client.example/privacy?a=1&amp;b=2</a>.</p>',
+      );
+      const zh = (await shown(await get(query(), "s-user", "zh-CN"))).html;
+      expect(zh).toContain(
+        "<span><strong>Example &lt;Data&gt; Ltd.</strong>运营的 <strong>Listed Client</strong> 请求访问你的 saveslot。</span>",
+      );
+      expect(zh).toContain(
+        '<p class="note notice">读取你的记录用于回答；在“连接”里撤回。详见 <a href="https://client.example/privacy" target="_blank" rel="noopener noreferrer">https://client.example/privacy</a>。</p>',
+      );
+
+      // A client the list does not have: no operator, no notice, the page as before.
+      known = parseKnownApps(JSON.stringify([{ ...entry, hosts: ["other.example"] }]));
+      const other = (await shown(await get(query(), "s-user", "en"))).html;
+      expect(other).not.toContain("Example &lt;Data&gt; Ltd.");
+      expect(other).not.toContain('class="note notice"');
+      expect(other).toContain("<strong>client.example</strong>");
+    },
+    T,
+  );
+
+  it(
     "the client's host is shown as plainly as its name: both in bold",
     async () => {
       for (const lang of ["en", "zh-CN"]) {

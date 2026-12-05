@@ -3,7 +3,7 @@
 
 import type { OAuthClient } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
-import { KnownAppsInvalid, knownApp, parseKnownApps } from "./known-apps.ts";
+import { KnownAppsInvalid, knownApp, noticeFor, parseKnownApps } from "./known-apps.ts";
 
 const ICON = "data:image/svg+xml;base64,PHN2Zy8+";
 const list = (apps: unknown) => parseKnownApps(JSON.stringify(apps));
@@ -77,6 +77,79 @@ describe("the file", () => {
       "app 2 (B): host a.example is on the list twice",
     ],
   ])("%s: refused, %s", (text, what) => {
+    expect(() => parseKnownApps(text)).toThrow(KnownAppsInvalid);
+    expect(() => parseKnownApps(text)).toThrow(what);
+  });
+});
+
+describe("the operator and the notice", () => {
+  const app = (more: object) => ({ name: "A", icon: ICON, hosts: ["a.example"], ...more });
+
+  it("both optional; trimmed; the notice's one https link found, the sentence's end left out", () => {
+    expect(list([app({})]).get("a.example")).toEqual({ name: "A", icon: ICON });
+    const a = list([
+      app({
+        operator: " Example Data Ltd. ",
+        notice: {
+          en: " Reads your records to answer you. Withdraw under Connections; see https://a.example/privacy. ",
+          "zh-CN": "读取你的记录用于回答。在“连接”里撤回，详见 https://a.example/隐私。",
+        },
+      }),
+    ]).get("a.example");
+    expect(a?.operator).toBe("Example Data Ltd.");
+    const en =
+      "Reads your records to answer you. Withdraw under Connections; see https://a.example/privacy.";
+    expect(a?.notice?.en).toEqual({
+      text: en,
+      link: { at: en.indexOf("https:"), url: "https://a.example/privacy" },
+    });
+    expect(a?.notice?.["zh-CN"]?.link?.url).toBe("https://a.example/隐私");
+    expect(list([app({ notice: { en: "No link here." } })]).get("a.example")?.notice).toEqual({
+      en: { text: "No link here." },
+    });
+  });
+
+  it("in the page's language, else English, else the one it has", () => {
+    const both = list([app({ notice: { en: "E", "zh-CN": "Z" } })]).get("a.example");
+    const en = list([app({ notice: { en: "E" } })]).get("a.example");
+    const zh = list([app({ notice: { "zh-CN": "Z" } })]).get("a.example");
+    const none = list([app({})]).get("a.example");
+    if (both === undefined || en === undefined || zh === undefined || none === undefined)
+      throw new Error("not listed");
+    expect([noticeFor(both, "zh")?.text, noticeFor(both, "en")?.text]).toEqual(["Z", "E"]);
+    expect(noticeFor(en, "zh")?.text).toBe("E");
+    expect(noticeFor(zh, "en")?.text).toBe("Z");
+    expect(noticeFor(none, "en")).toBeUndefined();
+  });
+
+  it.each([
+    [{ operator: "" }, "app 1 (A): operator must be 1 to 120 characters"],
+    [{ operator: "x".repeat(121) }, "app 1 (A): operator must be 1 to 120 characters"],
+    [{ operator: "A\nB" }, "app 1 (A): operator must be 1 to 120 characters"],
+    [{ operator: 7 }, "app 1 (A): operator must be 1 to 120 characters"],
+    [{ notice: "text" }, "app 1 (A): notice must be an object of texts by language"],
+    [{ notice: ["text"] }, "app 1 (A): notice must be an object of texts by language"],
+    [{ notice: {} }, "app 1 (A): notice has no language"],
+    [{ notice: { fr: "Texte" } }, 'app 1 (A): notice language "fr" is not one of en, zh-CN'],
+    [{ notice: { zh: "文字" } }, 'app 1 (A): notice language "zh" is not one of en, zh-CN'],
+    [{ notice: { en: "" } }, "app 1 (A): notice en must be 1 to 1000 characters on one line"],
+    [{ notice: { en: "x".repeat(1001) } }, "app 1 (A): notice en must be 1 to 1000 characters"],
+    [{ notice: { en: "one\ntwo" } }, "app 1 (A): notice en must be 1 to 1000 characters"],
+    [
+      { notice: { en: "See http://a.example/privacy" } },
+      "app 1 (A): notice en link must be an https URL",
+    ],
+    [{ notice: { en: "See ftp://a.example/p" } }, "app 1 (A): notice en link must be an https URL"],
+    [
+      { notice: { en: "See https://u:p@a.example/p" } },
+      "app 1 (A): notice en link must be an https URL",
+    ],
+    [
+      { notice: { en: "See https://a.example/p and https://a.example/q" } },
+      "app 1 (A): notice en has more than one link",
+    ],
+  ])("%j: refused, %s", (more, what) => {
+    const text = JSON.stringify([app(more)]);
     expect(() => parseKnownApps(text)).toThrow(KnownAppsInvalid);
     expect(() => parseKnownApps(text)).toThrow(what);
   });

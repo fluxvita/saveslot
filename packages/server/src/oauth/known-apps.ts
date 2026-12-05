@@ -1,5 +1,6 @@
 // The apps the deployment knows (`SAVESLOT_KNOWN_APPS`; 05-surfaces §15 «认得出的应用»): a name and an
-// icon for each, and the hosts that are that app. The authorization page shows them in place of
+// icon for each, the hosts that are that app, and optionally the company that runs it and the
+// deployment's notice to the person authorizing it. The authorization page shows them in place of
 // what a client says about itself, only where a host the page can vouch for is on the list: a CIMD
 // client's ID, or a dynamically registered client's `https` redirect URI, where the code goes. A
 // loopback or app-scheme redirect, a name or an icon a client sends: never.
@@ -12,12 +13,31 @@ export interface KnownApp {
   readonly name: string;
   /** A `data:image/…;base64,` URL, shown beside the name. */
   readonly icon: string;
+  /** The legal name of the company that runs the app, shown with its name. */
+  readonly operator?: string;
+  /** The deployment's notice by language, shown under the name: plain text, at most one link. */
+  readonly notice?: Readonly<Partial<Record<NoticeLang, KnownAppNotice>>>;
+}
+
+/** The languages of the authorization page a notice can be written in. */
+export const NOTICE_LANGS = ["en", "zh-CN"] as const;
+export type NoticeLang = (typeof NOTICE_LANGS)[number];
+
+/** A notice's text, and its one `https` link where the text has one (`at` is where it starts). */
+export interface KnownAppNotice {
+  readonly text: string;
+  readonly link?: { readonly at: number; readonly url: string };
 }
 
 /** The list by host: each host is one app's. */
 export type KnownApps = ReadonlyMap<string, KnownApp>;
 
 const NAME_MAX = 60;
+const OPERATOR_MAX = 120;
+const NOTICE_MAX = 1000;
+/** A URL in a notice: from its scheme to the next space, less the punctuation that ends a sentence. */
+const URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+const SENTENCE_END = /[.,;:!?)\]。，；：！？）」』]+$/u;
 const ICON_MAX = 64 * 1024;
 const ICON = /^data:image\/(?:png|webp|jpeg|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -44,7 +64,7 @@ export function parseKnownApps(text: string): KnownApps {
     const at = `app ${i + 1}`;
     if (typeof entry !== "object" || entry === null)
       throw new KnownAppsInvalid(`${at}: not an object`);
-    const { name, icon, hosts } = entry as Record<string, unknown>;
+    const { name, icon, hosts, operator, notice } = entry as Record<string, unknown>;
     if (
       typeof name !== "string" ||
       name.trim() === "" ||
@@ -58,6 +78,12 @@ export function parseKnownApps(text: string): KnownApps {
         `${at} (${name}): icon must be a base64 data:image URL of PNG, WebP, JPEG or SVG, at most 64 KB`,
       );
     }
+    const app: KnownApp = {
+      name: name.trim(),
+      icon,
+      ...(operator === undefined ? {} : { operator: checkOperator(`${at} (${name})`, operator) }),
+      ...(notice === undefined ? {} : { notice: checkNotice(`${at} (${name})`, notice) }),
+    };
     if (!Array.isArray(hosts) || hosts.length === 0) {
       throw new KnownAppsInvalid(`${at} (${name}): hosts must list at least one host`);
     }
@@ -69,10 +95,75 @@ export function parseKnownApps(text: string): KnownApps {
       }
       if (apps.has(host))
         throw new KnownAppsInvalid(`${at} (${name}): host ${host} is on the list twice`);
-      apps.set(host, { name: name.trim(), icon });
+      apps.set(host, app);
     }
   });
   return apps;
+}
+
+function checkOperator(at: string, operator: unknown): string {
+  if (
+    typeof operator !== "string" ||
+    operator.trim() === "" ||
+    operator.length > OPERATOR_MAX ||
+    /\p{Cc}/u.test(operator)
+  ) {
+    throw new KnownAppsInvalid(`${at}: operator must be 1 to ${OPERATOR_MAX} characters`);
+  }
+  return operator.trim();
+}
+
+function checkNotice(at: string, notice: unknown): Partial<Record<NoticeLang, KnownAppNotice>> {
+  if (typeof notice !== "object" || notice === null || Array.isArray(notice)) {
+    throw new KnownAppsInvalid(`${at}: notice must be an object of texts by language`);
+  }
+  const out: Partial<Record<NoticeLang, KnownAppNotice>> = {};
+  const langs = Object.keys(notice);
+  if (langs.length === 0) throw new KnownAppsInvalid(`${at}: notice has no language`);
+  for (const lang of langs) {
+    if (!(NOTICE_LANGS as readonly string[]).includes(lang)) {
+      throw new KnownAppsInvalid(
+        `${at}: notice language "${lang}" is not one of ${NOTICE_LANGS.join(", ")}`,
+      );
+    }
+    const text = (notice as Record<string, unknown>)[lang];
+    if (
+      typeof text !== "string" ||
+      text.trim() === "" ||
+      text.length > NOTICE_MAX ||
+      /\p{Cc}/u.test(text)
+    ) {
+      throw new KnownAppsInvalid(
+        `${at}: notice ${lang} must be 1 to ${NOTICE_MAX} characters on one line`,
+      );
+    }
+    const trimmed = text.trim();
+    const urls = [...trimmed.matchAll(URL_IN_TEXT)];
+    if (urls.length > 1) throw new KnownAppsInvalid(`${at}: notice ${lang} has more than one link`);
+    const m = urls[0];
+    if (m === undefined) {
+      out[lang as NoticeLang] = { text: trimmed };
+      continue;
+    }
+    const url = m[0].replace(SENTENCE_END, "");
+    let ok = false;
+    try {
+      const u = new URL(url);
+      ok = u.protocol === "https:" && u.username === "" && u.password === "";
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new KnownAppsInvalid(`${at}: notice ${lang} link must be an https URL`);
+    out[lang as NoticeLang] = { text: trimmed, link: { at: m.index, url } };
+  }
+  return out;
+}
+
+/** The notice in the page's language, else in English, else in the one language it has. */
+export function noticeFor(app: KnownApp, lang: "en" | "zh"): KnownAppNotice | undefined {
+  const n = app.notice;
+  if (n === undefined) return undefined;
+  return (lang === "zh" ? n["zh-CN"] : n.en) ?? n.en ?? n["zh-CN"];
 }
 
 /**
