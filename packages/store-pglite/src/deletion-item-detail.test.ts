@@ -1,7 +1,8 @@
 // A `deletion` item's detail by its ID (04-contract «pending»; 04-contract-types §4.8
 // `DeletionDetail`): open with `cancel` in its grace period; past it, no decision and `overdue`;
 // resolved by `cancel`, or carried out (`resolution` `executed`); its version moving with what
-// closed it; its states as the receipt's; not found outside the visible range. Fictional names.
+// closed it; its states as the receipt's; not found outside the visible range. And in the list,
+// with the other items, by when it was confirmed. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,6 @@ import {
   pending,
   previewDeletion,
   type ReadTx,
-  repreviewDeletion,
   resolve,
   schemaDraft,
   type TenantStore,
@@ -245,6 +245,150 @@ describe("a deletion item's detail", () => {
       });
       const whole = { kind: "scoped", slots: [{ slot }] };
       expect((await detail(receipt.deletion.id, { visibility: whole })).id).toBe(
+        receipt.deletion.id,
+      );
+    },
+    T,
+  );
+});
+
+/** A conflict on a snack (a table the deletions here do not touch), opened at `at`; its item ID. */
+async function snackConflict(at: string): Promise<string> {
+  const was = clock;
+  clock = at;
+  const a: Any = await write(s.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "snack was 5" }],
+    ops: [{ intent: "insert", table: "snacks", set: { amount: "5" } }],
+  });
+  const row = a.ops[0].target.row;
+  const ver = a.ops[0].ver;
+  for (const amount of ["6", "7"])
+    await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: `snack was ${amount}` }],
+      ops: [{ intent: "update", table: "snacks", row, ver, set: { amount } }],
+    });
+  clock = was;
+  const items: Any = await pending(s.store, ctx(), { type: "conflict" });
+  return items.items.at(-1).id;
+}
+const list = (params: Record<string, unknown>, visibility?: unknown): Promise<Any> =>
+  pending(
+    s.store,
+    visibility !== undefined ? { ...ctx(), visibility: visibility as never } : ctx(),
+    params,
+  );
+
+describe("deletion items in the list", () => {
+  it(
+    "listed with the other items, longest pending first; open by default, by type, slot and status",
+    async () => {
+      // A conflict opened before the deletion is confirmed, another after it.
+      const early = await snackConflict("2026-11-10T08:10:00.000Z");
+      clock = "2026-11-10T08:20:00.000Z";
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      const late = await snackConflict("2026-11-10T12:00:00.000Z");
+      const id = receipt.deletion.id;
+      const all = await list({});
+      expect(all.items.map((x: Any) => x.id)).toEqual([early, id, late]);
+      expect(all.total).toBe(3);
+      expect(all.items[1]).toEqual({
+        id,
+        type: "deletion",
+        status: "open",
+        slot: "home",
+        sv: 1,
+        reason: "request",
+        opened_at: "2026-11-10T08:20:00.000Z",
+        opened_by: expect.objectContaining({ id: USER }),
+      });
+      expect((await list({ type: "deletion" })).items.map((x: Any) => x.id)).toEqual([id]);
+      expect((await list({ type: "conflict" })).items.map((x: Any) => x.id)).toEqual([early, late]);
+      expect((await list({ slot: "home", type: "deletion" })).total).toBe(1);
+      expect((await list({ status: "resolved", type: "deletion" })).total).toBe(0);
+      // Cancelled: resolved, listed by that status and by `all`, no longer by the default.
+      clock = "2026-11-10T13:00:00.000Z";
+      await resolve(s.store, ctx(), { id, decision: "cancel" }, { anchor });
+      expect((await list({ type: "deletion" })).total).toBe(0);
+      const resolved = await list({ status: "resolved", type: "deletion" });
+      expect(resolved.items).toEqual([expect.objectContaining({ id, status: "resolved" })]);
+      expect((await list({ status: "all" })).items.map((x: Any) => x.id)).toEqual([
+        early,
+        id,
+        late,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "past its expiry and not carried out: overdue in the list too; carried out: resolved",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      expect((await list({})).items[0]).not.toHaveProperty("overdue");
+      clock = "2026-11-11T08:00:00.000Z";
+      expect((await list({})).items[0]).toMatchObject({ id: receipt.deletion.id, overdue: true });
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: receipt.deletion.id,
+        now: "2026-11-11T09:00:00.000Z",
+      });
+      clock = "2026-11-11T10:00:00.000Z";
+      expect((await list({})).total).toBe(0);
+      const done = (await list({ status: "resolved" })).items[0];
+      expect(done).toMatchObject({ id: receipt.deletion.id, status: "resolved" });
+      expect(done).not.toHaveProperty("overdue");
+    },
+    T,
+  );
+
+  it(
+    "paged with the other items by when they were opened",
+    async () => {
+      const early = await snackConflict("2026-11-10T08:10:00.000Z");
+      clock = "2026-11-10T08:20:00.000Z";
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      const late = await snackConflict("2026-11-10T12:00:00.000Z");
+      const seen: string[] = [];
+      let position: string | undefined;
+      do {
+        const page = await list({ limit: 1, ...(position !== undefined ? { position } : {}) });
+        expect(page.total).toBe(3);
+        seen.push(...page.items.map((x: Any) => x.id));
+        position = page.next_position;
+      } while (position !== undefined);
+      expect(seen).toEqual([early, receipt.deletion.id, late]);
+    },
+    T,
+  );
+
+  it(
+    "only with every table of its slot in the visible range",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      const slot = await s.store.read(
+        async (tx: ReadTx) =>
+          (
+            await tx.query<{ slot: string }>("SELECT slot FROM events WHERE seq = $1", [
+              receipt.seq,
+            ])
+          ).rows[0]?.slot as string,
+      );
+      const some = { kind: "scoped", slots: [{ slot, tables: [{ table: "t1" }] }] };
+      expect((await list({}, some)).total).toBe(0);
+      // Another slot's filter does not list it.
+      await schemaDraft(s.store, ctx(), {
+        document: { slot: "garden", base_version: null, timezone: "UTC", tables: [SNACK] },
+      });
+      expect((await list({ slot: "garden" })).total).toBe(0);
+      expect((await list({ slot: "home" })).total).toBe(1);
+      expect((await list({}, { kind: "scoped", slots: [] })).total).toBe(0);
+      expect((await list({}, { kind: "scoped", slots: [{ slot }] })).items[0].id).toBe(
         receipt.deletion.id,
       );
     },

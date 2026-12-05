@@ -6,9 +6,11 @@
 // - The detail (`id`): the item's contents from its latest entries (../pending/detail.ts), its
 //   version, the decisions open to it, and how it closed. Reading an open item's detail counts as
 //   reading its version (04-contract §2 «什么算读到 item_ver»); a closed one's is given, not counted.
-// In this version the detail is of `conflict`, `awaiting_confirmation`, `flagged` and
-// `schema_change` items; `deletion` items and
-// migration jobs come later. The decisions are those of the item's type: which of them the
+// - `deletion` items (./deletion-item.ts) are the deletions', listed with the others by their
+//   confirmation, `overdue` past their expiry and not carried out; within the range only with
+//   every table of their slot in it.
+// In this version the detail is of `conflict`, `awaiting_confirmation`, `flagged`,
+// `schema_change` and `deletion` items; migration jobs come later. The decisions are those of the item's type: which of them the
 // caller's credential may take is the service layer's to say (it filters them by scope).
 
 import type {
@@ -62,13 +64,13 @@ import {
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
-import { type DeletionStates, deletionItemOf } from "./deletion-item.ts";
+import { type DeletionItemOut, type DeletionStates, deletionItemOf } from "./deletion-item.ts";
 import { taskOf } from "./history.ts";
 import { type Piece, piecesOver, rowCellsAsOf, rowOf } from "./item-state.ts";
 import { closedItemVersion } from "./item-version.ts";
 import { rebuildEstimate } from "./migration-estimate.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import { type KeySpec, rangeOf } from "./rows.ts";
+import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
 import { seesWhole } from "./sources.ts";
@@ -378,6 +380,9 @@ export async function pendingInTx(
     : listOf(tx, params, slots, restore, latest, input.now, base, input.visibility);
 }
 
+/** A listed item: a row of `pending_items` where it is, or a `deletion` item by its ID. */
+type Listed = { x: ItemRow; place: Place } | { deletion: string };
+
 type Base = Pick<ReadEntry, "read" | "actor" | "task" | "at" | "operation">;
 
 async function listOf(
@@ -428,7 +433,7 @@ async function listOf(
   });
   const upTo = position?.seq ?? latest;
   const r = await tx.query<ItemRow>(`${ITEMS} WHERE e.op <= $1 ORDER BY h.at, p.id`, [upTo]);
-  const kept = r.rows.flatMap((x) => {
+  const kept: { item: Listed; keys: (string | null)[] }[] = r.rows.flatMap((x) => {
     const place = placeOf(x, slots);
     if (place === undefined) return [];
     if (only !== undefined && place.slot.slot !== only.slot) return [];
@@ -436,7 +441,26 @@ async function listOf(
     if (status !== "all" && x.state !== status) return [];
     return [{ item: { x, place }, keys: [x.opened_at, x.id] as (string | null)[] }];
   });
-  const { page, next } = pageAfter(kept, {
+  // The `deletion` items (./deletion-item.ts): the deletions confirmed up to the first page's
+  // operation, in their state now; open while pending, resolved once cancelled or carried out.
+  // About the slot as a whole: listed only with every table of it in the range.
+  if (type === undefined || type === "deletion") {
+    const d = await tx.query<{ id: string; state: string; at: string; slot: string }>(
+      `SELECT d.id, d.state, e.at, e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+         WHERE d.kind = 'privacy' AND e.op <= $1`,
+      [upTo],
+    );
+    for (const x of d.rows) {
+      const slot = slots.find((v) => v.slot === x.slot);
+      if (slot === undefined || !wholeSlot(slot)) continue;
+      if (only !== undefined && slot.slot !== only.slot) continue;
+      const state = x.state === "pending" ? "open" : "resolved";
+      if (status !== "all" && state !== status) continue;
+      kept.push({ item: { deletion: x.id }, keys: [x.at, x.id] });
+    }
+    kept.sort((a, b) => cmpKeys(specs, a.keys, b.keys));
+  }
+  const { page: listed, next } = pageAfter(kept, {
     specs,
     identity,
     position,
@@ -446,6 +470,7 @@ async function listOf(
     range: rangeOf(visibility),
     limit,
   });
+  const page = listed.flatMap((p) => ("x" in p ? [p] : []));
   const entries = await itemEntries(
     tx,
     page.map((p) => p.x.id),
@@ -467,7 +492,39 @@ async function listOf(
   const placed = new Map<string, { place: Place; sv: number }>();
   for (const p of page)
     placed.set(p.x.id, await itemPlace(tx, p.x, p.place, versions, visibility, resolved));
-  const items = page.map(({ x }) => {
+  const deletions = new Map<string, DeletionItemOut>();
+  for (const p of listed) {
+    if ("x" in p) continue;
+    const d = await deletionItemOf(tx, {
+      id: p.deletion,
+      slots,
+      restore,
+      now,
+      // A list gives no states.
+      states: async () => [],
+    });
+    if (d === undefined)
+      throw new ReadError("internal", `deletion ${p.deletion} listed but not found`, {
+        reason: "inconsistent",
+      });
+    deletions.set(p.deletion, d.out);
+  }
+  const items = listed.map((p) => {
+    if (!("x" in p)) {
+      const d = deletions.get(p.deletion) as DeletionItemOut;
+      return {
+        id: d.id,
+        type: d.type,
+        status: d.status,
+        slot: d.slot,
+        sv: d.sv,
+        reason: d.reason,
+        opened_at: d.opened_at,
+        opened_by: d.opened_by,
+        ...(d.overdue !== undefined ? { overdue: d.overdue } : {}),
+      };
+    }
+    const x = p.x;
     const { place, sv } = placed.get(x.id) as { place: Place; sv: number };
     const n = namingOf(place.table, who, place.slot);
     const e = entries.get(x.id);
