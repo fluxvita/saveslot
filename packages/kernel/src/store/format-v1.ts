@@ -68,6 +68,10 @@ export const ERASED_STRETCHES_DDL = `CREATE TABLE erased_stretches (
   PRIMARY KEY (table_id, row_id, rec_to)
 );`;
 
+/** Whether a cell closed at o is at a stretch's start, by row (./version-ops.ts). One statement. */
+export const ERASED_STRETCHES_INDEX =
+  "CREATE INDEX erased_stretches_start ON erased_stretches (row_id, rec_from);";
+
 export const KERNEL_TABLES: readonly KernelTable[] = [
   // ---- (a) facts ----
   {
@@ -437,7 +441,7 @@ CREATE INDEX premise_edges_target ON premise_edges (target);`,
     name: "erased_stretches",
     class: "materialized",
     reconciled: true,
-    ddl: ERASED_STRETCHES_DDL,
+    ddl: `${ERASED_STRETCHES_DDL}\n${ERASED_STRETCHES_INDEX}`,
   },
   // fts (full-text index) is listed in §8 but not built in v1.
 
