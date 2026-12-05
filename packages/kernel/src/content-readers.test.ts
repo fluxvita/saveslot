@@ -235,6 +235,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "whether a deletion confirmation or cancellation at an erased stretch's start changed the row: its `results/*/target` (the row and its outcome), metadata no deletion lists",
       readers: { closedByDeletion: 1 },
     },
+    "write/erased-versions.ts": {
+      why: "whether each contribution block of a write.base in a row's erased stretch was removed (block paths and removed_by only, never a body): a removed block must read as removed, not as absent",
+      readers: { changesIn: 1 },
+    },
     "ops/deletion-row.ts": {
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
       readers: { priorDeletions: 1 },
