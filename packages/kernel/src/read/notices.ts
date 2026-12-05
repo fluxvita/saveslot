@@ -35,7 +35,7 @@ export interface NoticeRefs {
 }
 
 /** The visible slots a call's references name; a reference that names none is left out. */
-async function involved(
+export async function involvedSlots(
   tx: ReadTx,
   slots: readonly VisibleSlot[],
   refs: NoticeRefs,
@@ -84,7 +84,7 @@ export async function pendingItemsNotices(
 ): Promise<PendingItemsNotice[]> {
   return store.read(async (tx) => {
     const slots = await visibleSlots(tx, visibility);
-    const ids = await involved(tx, slots, refs);
+    const ids = await involvedSlots(tx, slots, refs);
     if (ids.size === 0) return [];
     const r = await tx.query<ItemRow>(`${ITEMS} WHERE p.state = 'open' AND p.slot_id = ANY($1)`, [
       [...ids],
@@ -171,7 +171,7 @@ export async function schemaUpdatedNoticesWith(
 ): Promise<SchemaUpdatedNotice[]> {
   return store.read(async (tx) => {
     const slots = await visibleSlots(tx, visibility);
-    const ids = await involved(tx, slots, refs);
+    const ids = await involvedSlots(tx, slots, refs);
     const out: SchemaUpdatedNotice[] = [];
     for (const s of slots) {
       if (!ids.has(s.slot)) continue;

@@ -7,8 +7,8 @@
 //   (./documents.ts), and the slot's policy in effect; with `draft`, the document the slot would
 //   have once switched to that draft, on the version it holds on (./documents.ts). Either only
 //   with every table of the slot in range.
-// Not in this version: the value examples of the fields and `described_by` (P2), migration status
-// (no migrations yet). A table has its profile (./profile.ts). Aliases
+// Not in this version: the value examples of the fields and `described_by` (P2). `list` gives a
+// slot's migration in progress, or its last one failed with no draft compiled since. A table has its profile (./profile.ts). Aliases
 // (07 «schema 文档格式 · 别名») are given where a table or field has them: `list` the tables',
 // `table` the tables' and the fields', `schema` in the document as submitted. They are not names.
 // The read is recorded (`operation: catalog`), counting as reading the `sv` of each slot it shows
@@ -32,9 +32,11 @@ import type {
 import { canonicalize, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadId } from "../audit/index.ts";
 import { fold, get, has, isDenseArray, isObj, keysOf, type Obj } from "../request/index.ts";
+import { slotMigration } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { draftDocument, ruleTextsOf, slotDocument } from "./documents.ts";
 import { taskOf } from "./history.ts";
+import { type MigrationStatusOut, migrationOut } from "./migrations.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
 import { type KeySpec, rangeOf } from "./rows.ts";
@@ -72,6 +74,8 @@ export interface CatalogListResult {
     readonly timezone: string;
     /** The slot's description (04-contract-types `CatalogList`); absent when it has none. */
     readonly description?: string;
+    /** A migration in progress, or the last one failed with no draft compiled since (no `failure`). */
+    readonly migration?: MigrationStatusOut;
     readonly tables: readonly {
       readonly table: string;
       readonly kind: "base" | "derived";
@@ -370,24 +374,33 @@ export async function catalogInTx(
     const bySlot = new Map<VisibleSlot, CompiledTable[]>();
     for (const { s, t } of page) bySlot.set(s, [...(bySlot.get(s) ?? []), t]);
     shown = [...bySlot.keys()];
+    const migrations = new Map<VisibleSlot, MigrationStatusOut>();
+    for (const s of shown) {
+      const m = await slotMigration(tx, s.slot);
+      if (m !== undefined) migrations.set(s, migrationOut(m, s));
+    }
     tableIds = page.map((x) => x.t.id as TableId);
     result = {
       level,
       total: items.length,
       ...(next !== undefined ? { next_position: next } : {}),
-      slots: [...bySlot].map(([s, ts]) => ({
-        slot: s.name,
-        slot_id: s.slot,
-        sv: s.sv,
-        timezone: s.timezone,
-        ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
-        tables: ts.map((t) => ({
-          table: t.name,
-          kind: t.kind,
-          description: t.description,
-          ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
-        })),
-      })),
+      slots: [...bySlot].map(([s, ts]) => {
+        const migration = migrations.get(s);
+        return {
+          slot: s.name,
+          slot_id: s.slot,
+          sv: s.sv,
+          timezone: s.timezone,
+          ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
+          ...(migration !== undefined ? { migration } : {}),
+          tables: ts.map((t) => ({
+            table: t.name,
+            kind: t.kind,
+            description: t.description,
+            ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
+          })),
+        };
+      }),
     };
   } else if (level === "table") {
     if (!has(params, "tables")) throw invalid("missing", "tables");

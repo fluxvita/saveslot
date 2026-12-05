@@ -18,6 +18,7 @@ import {
   listConnections,
   logEnd,
   logVerify,
+  migrationFailedNotices,
   NothingKept,
   type NoticeRefs,
   type OpsContext,
@@ -38,6 +39,7 @@ import {
   sources,
   sql,
   sqlStateOf,
+  unknownNameMigration,
   write,
 } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
@@ -126,10 +128,12 @@ function noticeRefs(operation: Operation, params: Obj, result: unknown): NoticeR
 const arr = (xs: unknown): unknown[] => (Array.isArray(xs) ? xs : []);
 
 /**
- * The order notices come in, and are cut to three by (04-contract §13): what is overdue first, then
- * a migration under way, a schema changed since the caller read it, items waiting.
+ * The order notices come in, and are cut to three by (04-contract §13): a migration that failed
+ * first, then what is overdue, a migration under way, a schema changed since the caller read it,
+ * items waiting.
  */
 const NOTICE_ORDER: readonly string[] = [
+  "migration_failed",
   "deletion_overdue",
   "migration_progress",
   "schema_updated",
@@ -150,7 +154,8 @@ export function orderedNotices(notices: readonly unknown[]): unknown[] {
 }
 
 /**
- * A result with its `schema_updated` and `pending_items` notices (04-contract-types §7), computed
+ * A result with its `migration_failed`, `schema_updated` and `pending_items` notices
+ * (04-contract-types §7), computed
  * now: a replayed receipt's too. None when there are none; at most three with any the result has,
  * in the order of `NOTICE_ORDER` (each kind's own order kept).
  */
@@ -163,7 +168,10 @@ async function withNotices(
 ): Promise<unknown> {
   const refs = noticeRefs(operation, params, result);
   if (refs === undefined || result === null || typeof result !== "object") return result;
+  // The list level of catalog gives each slot's failed migration in its result already.
+  const listed = operation === "catalog" && field(result, "level") === "list";
   const found = [
+    ...(listed ? [] : await migrationFailedNotices(t.store, ctx.visibility, refs, ctx.now)),
     // The task as the call's `sv` fallback takes it: the surface's, in the parameters (calls.ts).
     ...(await schemaUpdatedNotices(
       t.store,
@@ -713,7 +721,12 @@ export async function runOperation(o: {
       else o.warn("tenant_table_gone", { tenant: o.tenant.tenant });
       throw new RetryOnLostConnection();
     }
-    const c = contractError(e, o.warn, { tenant: o.tenant.tenant });
+    const c = await withMigration(
+      o.tenant,
+      ctx,
+      contractError(e, o.warn, { tenant: o.tenant.tenant }),
+      e,
+    );
     // The item as it is now, with the decisions this credential may take.
     if (c.code === "confirmation_mismatch" && c.detail["current"] !== undefined)
       throw new ContractError(c.code, c.message, {
@@ -746,3 +759,28 @@ export async function runExport(o: {
 
 /** How long an export waits for its reader before it gives the export up (the kernel's). */
 export { EXPORT_STALL_MS } from "@fluxvita/saveslot-kernel";
+
+/**
+ * An `unknown_table` / `unknown_field` with the `migration` of the slot whose migration's target
+ * version has the name (04-contract-types §9), by what the kernel refused (`e`: its name, and for a
+ * field the table's ID, which `contractError` leaves out of `c`).
+ */
+async function withMigration(
+  t: Pick<ServedTenant, "store">,
+  ctx: KernelCall["ctx"],
+  c: ContractError,
+  e: unknown,
+): Promise<ContractError> {
+  if (c.code !== "unknown_table" && c.code !== "unknown_field") return c;
+  const name = c.detail["name"];
+  const tableId = (e as { detail?: Record<string, unknown> } | null)?.detail?.["table_id"];
+  if (typeof name !== "string") return c;
+  const migration = await unknownNameMigration(t.store, ctx.visibility, {
+    code: c.code,
+    name,
+    ...(typeof tableId === "string" ? { table_id: tableId } : {}),
+  });
+  return migration === undefined
+    ? c
+    : new ContractError(c.code, c.message, { ...c.detail, migration } as never);
+}

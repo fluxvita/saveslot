@@ -284,7 +284,7 @@ export const TEXTS = {
   slotHead: s("slot"),
   schemaVersion: s("schema v"),
   derived: s("derived, read-only"),
-  migrating: s("migrating"),
+  migratingTo: s("migrating to schema v"),
   more: s("more:"),
   shownOf: (shown: number, total: number) => s(`${shown} of ${total} shown`),
 

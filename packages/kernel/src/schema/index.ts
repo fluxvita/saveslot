@@ -19,7 +19,14 @@ export * from "./compile.ts";
 export { compileChange } from "./compile-change.ts";
 export { derivedTableDocument, documentOf } from "./document-of.ts";
 export { filledDocument } from "./fill.ts";
-export { migrationCause, migrationFailure, migrationItem } from "./migration-failure.ts";
+export {
+  migrationCause,
+  migrationFailure,
+  migrationItem,
+  type SlotMigration,
+  slotMigration,
+  versionOf,
+} from "./migration-failure.ts";
 export type * from "./model.ts";
 export { DEFAULT_SLOT_POLICY } from "./policy.ts";
 // One folding of names (apply/names.ts), for the modules below `apply` in reach only through here.

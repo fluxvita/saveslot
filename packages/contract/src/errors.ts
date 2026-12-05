@@ -155,7 +155,11 @@ export interface ErrorDetails {
   elapsed_ms?: number;
 
   // draft_outdated; validation_failed
-  /** `draft_outdated` `migrating`; `validation_failed` with a write's `migrate_failed` (a migration building). */
+  /**
+   * `draft_outdated` `migrating`; `validation_failed` with a write's `migrate_failed` (a migration
+   * building); `unknown_table` / `unknown_field` when the name resolves only in the target version of
+   * the slot's migration, building or failed.
+   */
   migration?: MigrationStatus;
 
   // field_unmatched

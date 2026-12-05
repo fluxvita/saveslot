@@ -336,6 +336,11 @@ export type RequestError =
       readonly code: "unknown_table" | "unknown_field";
       readonly param: string;
       readonly name: string;
+      /**
+       * `unknown_field`: the table's ID, for the service to tell a field only the slot's migration has
+       * (04-contract-types §9 `migration`); never given to the caller.
+       */
+      readonly table_id?: string;
       readonly nearest: readonly string[];
     }
   | {

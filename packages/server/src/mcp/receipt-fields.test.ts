@@ -167,6 +167,28 @@ describe("notices (05 §4.3)", () => {
     }
   });
 
+  it("migration_failed: the version, the cause in one sentence, the old version current, where to look", () => {
+    const s = sample(RECEIPTS, "write-clock-behind");
+    s.result["notices"] = [
+      {
+        code: "migration_failed",
+        slot: "plan",
+        target_sv: 3,
+        cause: "no_progress",
+        item: "pi_0000000000000001",
+      },
+    ];
+    expect(plain(text(s))).toContain(
+      "Notice: plan: migrating to schema v3 failed: the build made no progress 3 times in a row; the old version stays current (saveslot_pending pi_0000000000000001 shows it)",
+    );
+    s.result["notices"] = [{ code: "migration_failed", slot: "plan", target_sv: 3 }];
+    expect(plain(text(s))).toContain(
+      "Notice: plan: migrating to schema v3 failed; the old version stays current (saveslot_catalog shows it)",
+    );
+    s.result["notices"] = [{ code: "migration_failed", slot: INJECTED, target_sv: 3 }];
+    held(text(s));
+  });
+
   it("schema_updated: ten targets named, the rest counted; none, no list", () => {
     const s = sample(RECEIPTS, "write-clock-behind");
     s.result["notices"] = [

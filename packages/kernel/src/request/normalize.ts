@@ -381,6 +381,7 @@ function namedFields(
         code: "unknown_field",
         param: `${at}/${k}`,
         name: k,
+        table_id: t.id,
         nearest: nearest(k, t.fields),
       });
     }
@@ -1119,7 +1120,13 @@ function readOp(
       }
       const f = byName.get(fold(k));
       if (f === undefined) {
-        refuse({ code: "unknown_field", param: p, name: k, nearest: nearest(k, table.fields) });
+        refuse({
+          code: "unknown_field",
+          param: p,
+          name: k,
+          table_id: table.id,
+          nearest: nearest(k, table.fields),
+        });
         continue;
       }
       // A field this op gives no value (a revoke gives none): nothing to point at. The same field
@@ -1279,6 +1286,7 @@ function readPremises(
             code: "unknown_field",
             param: `${pat}/fields/${k}`,
             name: x,
+            table_id: table.id,
             nearest: nearest(x, table.fields),
           });
         if (fields.includes(f.id)) return invalid("malformed", `${pat}/fields/${k}`);

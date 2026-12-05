@@ -143,6 +143,7 @@ export function fieldNamed(t: CompiledBaseTable, name: unknown, param: string): 
     throw new ReadError("unknown_field", `unknown field ${JSON.stringify(name)}`, {
       param,
       name,
+      table_id: t.id,
       nearest: nearest(
         name,
         t.fields.map((x) => ({ name: x.name, aliases: x.aliases ?? [] })),

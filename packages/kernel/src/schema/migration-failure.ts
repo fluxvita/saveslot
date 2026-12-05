@@ -189,8 +189,11 @@ export async function migrationFailure(
  * the item created by the operation that submitted the draft. None for a draft that took effect
  * by the policy, whose build started without one.
  */
-export async function migrationItem(tx: ReadTx, draft: string): Promise<string | undefined> {
-  const r = await tx.query<{ item: string | null }>(
+export async function migrationItem(
+  tx: ReadTx,
+  draft: string,
+): Promise<`pi_${string}` | undefined> {
+  const r = await tx.query<{ item: `pi_${string}` | null }>(
     `SELECT (ci.body::jsonb ->> 'item') AS item FROM events s
      JOIN ${READABLE_CONTENT} cs ON cs.seq = s.seq AND cs.path = 'target'
      JOIN events i ON i.op = s.op AND i.type = 'item.created'
@@ -218,4 +221,56 @@ export async function migrationCause(
   );
   const cause = r.rows[0]?.cause;
   return cause == null ? undefined : (cause as MigrationFailureCause);
+}
+
+/** A slot's migration as callers are told of it (04-contract-types `MigrationStatus`, no `failure`). */
+export interface SlotMigration {
+  readonly target_sv: number;
+  readonly state: "building" | "failed";
+  /** The `schema_change` item; none for a build the policy started. */
+  readonly item?: `pi_${string}`;
+  readonly cause?: MigrationFailureCause;
+  /** A failed one: its `schema.migration_failed` event's recorded instant. */
+  readonly failedAt?: string;
+}
+
+/**
+ * A slot's migration in progress, or its last one failed with no draft compiled since (04-contract-types
+ * `CatalogList.slots[].migration`); none otherwise. The slot's latest migration by target version:
+ * a later version (a draft compiled, a switch) leaves a failed one untold.
+ */
+export async function slotMigration(tx: ReadTx, slot: string): Promise<SlotMigration | undefined> {
+  const m = (
+    await tx.query<{ id: string; draft_id: string; target_sv: unknown; state: string }>(
+      `SELECT m.id, m.draft_id, m.target_sv, m.state FROM migrations m WHERE m.slot_id = $1
+       ORDER BY m.target_sv DESC LIMIT 1`,
+      [slot],
+    )
+  ).rows[0];
+  if (m === undefined || m.state === "switched") return undefined;
+  const target = Number(m.target_sv);
+  const item = await migrationItem(tx, m.draft_id);
+  const of = item !== undefined ? { item } : {};
+  if (m.state !== "failed") return { target_sv: target, state: "building", ...of };
+  const later = await tx.query(
+    "SELECT 1 FROM schema_versions WHERE slot_id = $1 AND sv > $2 LIMIT 1",
+    [slot, target],
+  );
+  if (later.rows.length > 0) return undefined;
+  const f = (
+    await tx.query<{ cause: string | null; at: string }>(
+      `SELECT (c.body::jsonb ->> 'cause') AS cause, e.at FROM events e
+       JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
+         AND (c.body::jsonb ->> 'migration_id') = $1
+       WHERE e.type = 'schema.migration_failed'`,
+      [m.id],
+    )
+  ).rows[0];
+  return {
+    target_sv: target,
+    state: "failed",
+    ...of,
+    ...(f?.cause != null ? { cause: f.cause as MigrationFailureCause } : {}),
+    ...(f !== undefined ? { failedAt: f.at } : {}),
+  };
 }

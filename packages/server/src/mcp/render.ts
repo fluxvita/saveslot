@@ -646,6 +646,26 @@ const CHANGED_NAMED = 10;
  * does not give are shown as written, inside the boundary. A schema_updated notice's slot and
  * targets (`table` or `table.field`, 04-contract-types §7) stay inside the boundary.
  */
+/**
+ * A failed migration's cause, one neutral sentence each (05 §4.3 `migration_failed`): what happened,
+ * no guess; `other` points to the service log.
+ */
+const MIGRATION_CAUSES: Readonly<Record<string, Line>> = {
+  conversion: t`a recorded value does not convert to the new version`,
+  constraint: t`an undo, revert, restore or deletion broke a constraint the new version tightens`,
+  table_written: t`a table the change counted as never written was written`,
+  rule_eval_failed: t`a derived table's new rule failed to evaluate`,
+  no_progress: t`the build made no progress 3 times in a row`,
+  switch_failed: t`the switch to the new version failed to commit 3 times in a row`,
+  other: t`an internal error; the service log has it`,
+};
+
+/** `migrating to schema vN failed[: cause]; the old version stays current` (05 §4.3). */
+function migrationFailed(targetSv: unknown, cause: unknown): Line {
+  const why = typeof cause === "string" ? MIGRATION_CAUSES[cause] : undefined;
+  return t`migrating to schema v${count(targetSv)} failed${why !== undefined ? t`: ${why}` : []}; the old version stays current`;
+}
+
 function noticeLine(n: R, now: Date): Line {
   if (n["code"] === "pending_items") {
     const items = int(n["count"]) === 1 ? t`1 pending item` : t`${count(n["count"])} pending items`;
@@ -658,6 +678,13 @@ function noticeLine(n: R, now: Date): Line {
       changed.length > CHANGED_NAMED ? t` and ${num(changed.length - CHANGED_NAMED)} more` : [];
     const what = changed.length > 0 ? t`; changed: ${join(named, t`, `)}${more}` : [];
     return t`Notice: the schema of ${untrusted(String(n["slot"] ?? ""))} was updated from v${count(n["from"])} to v${count(n["to"])}${what} (saveslot_catalog shows it)`;
+  }
+  if (n["code"] === "migration_failed") {
+    const where =
+      n["item"] !== undefined
+        ? t`saveslot_pending ${idOf(n["item"])} shows it`
+        : t`saveslot_catalog shows it`;
+    return t`Notice: ${tableOf(n["slot"])}: ${migrationFailed(n["target_sv"], n["cause"])} (${where})`;
   }
   return t`Notice: ${untrusted(JSON.stringify(n))}`;
 }
@@ -911,8 +938,16 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     // The slot's description after its time zone, inside the boundary (05 §6 `saveslot_catalog`).
     const described =
       typeof slot["description"] === "string" ? t` · ${stored(slot["description"])}` : [];
+    // Its migration (05 §6 `saveslot_catalog`): the version it is migrating to, or failed to, and why.
+    const m = slot["migration"] === undefined ? undefined : obj(slot["migration"]);
+    const migrating =
+      m === undefined
+        ? []
+        : m["state"] === "failed"
+          ? t` · ${migrationFailed(m["target_sv"], m["cause"])}`
+          : t` · migrating to schema v${count(m["target_sv"])}`;
     out.push(
-      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
+      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}${migrating}`,
     );
     for (const x of arr(slot["tables"])) {
       const tb = obj(x);

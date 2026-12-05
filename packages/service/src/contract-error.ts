@@ -339,6 +339,8 @@ export function contractError(
   }
   if (isKernelError(e)) {
     const detail: Record<string, unknown> = { ...(e.detail ?? {}) };
+    // The table of an unknown field, by ID: the service's, to find a migration by; not the caller's.
+    delete detail["table_id"];
     // The kernel's page position is the caller's `cursor`.
     if (detail["param"] === "position") detail["param"] = "cursor";
     if (e.code === "internal" && detail["reason"] === "not_implemented") {

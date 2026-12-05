@@ -92,6 +92,21 @@ describe("slot list (06 §4.3)", () => {
     expect(text).toContain(`saveslot slot list --cursor ${cursor}`);
   });
 
+  it("a slot's migration: the version it is migrating to, or failed to and why (06 §4.3)", () => {
+    const slot = { ...LIST.slots[1], tables: [] } as (typeof LIST.slots)[number];
+    const line = (migration: unknown) =>
+      render(
+        catalogList({ level: "list", total: 0, slots: [{ ...slot, migration } as never] }),
+        plain,
+      ).split("\n")[0];
+    expect(line({ target_sv: 3, state: "building" })).toBe(
+      "ledger · schema v2 · UTC · migrating to schema v3",
+    );
+    expect(line({ target_sv: 3, state: "failed", cause: "table_written" })).toBe(
+      "ledger · schema v2 · UTC · migrating to schema v3 failed: a table the change counted as never written was written; the old version stays current",
+    );
+  });
+
   it("no slots: how to make one", () => {
     expect(render(catalogList({ level: "list", total: 0, slots: [] }), plain)).toBe(TEXTS.noSlots);
   });

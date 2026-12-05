@@ -113,6 +113,13 @@ const NOTICES: Record<Notice["code"], Notice> = {
     item: ID("pi"),
   } as Notice,
   deletion_overdue: { code: "deletion_overdue", slot: "health", item: ID("pi") } as Notice,
+  migration_failed: {
+    code: "migration_failed",
+    slot: "health",
+    target_sv: 3,
+    cause: "conversion",
+    item: ID("pi"),
+  } as Notice,
 };
 
 describe("warnings and notices (06 §6.1)", () => {
@@ -148,6 +155,24 @@ describe("warnings and notices (06 §6.1)", () => {
     expect(text(noItem as Notice)).toContain("40 of 100 done: saveslot pending list --slot health");
     expect(text(NOTICES.deletion_overdue)).toBe(
       `${TEXTS.notice}: a deletion in health (${ID("pi")}) is past its time and not carried out yet: saveslot pending show ${ID("pi")}`,
+    );
+    expect(text(NOTICES.migration_failed)).toBe(
+      `${TEXTS.notice}: health: migrating to schema v3 failed: a recorded value does not convert to the new version; the old version stays current: saveslot pending show ${ID("pi")}`,
+    );
+    // Started by the policy: no item, the slot list; no cause: the failure alone, no guess.
+    const {
+      item: _i,
+      cause: _c,
+      ...bare
+    } = NOTICES.migration_failed as Notice & {
+      item?: string;
+      cause?: string;
+    };
+    expect(text(bare as Notice)).toBe(
+      `${TEXTS.notice}: health: migrating to schema v3 failed; the old version stays current: saveslot slot list`,
+    );
+    expect(text({ ...(bare as Notice), cause: "other" } as Notice)).toContain(
+      "failed: an internal error; the service log has it;",
     );
   });
 

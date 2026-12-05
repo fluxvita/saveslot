@@ -1,4 +1,5 @@
-// The order notices come in and are cut by (04-contract §13): deletion_overdue, migration_progress,
+// The order notices come in and are cut by (04-contract §13): migration_failed, deletion_overdue,
+// migration_progress,
 // schema_updated, pending_items; each kind's own order kept; at most three.
 
 import { describe, expect, it } from "vitest";
@@ -24,6 +25,13 @@ describe("orderedNotices", () => {
         n("schema_updated", "a"),
       ]),
     ).toEqual([n("migration_progress", "a"), n("schema_updated", "a"), n("pending_items", "a")]);
+    expect(
+      orderedNotices([
+        n("pending_items", "a"),
+        n("deletion_overdue", "a"),
+        n("migration_failed", "a"),
+      ]),
+    ).toEqual([n("migration_failed", "a"), n("deletion_overdue", "a"), n("pending_items", "a")]);
     expect(orderedNotices([])).toEqual([]);
   });
 });

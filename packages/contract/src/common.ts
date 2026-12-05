@@ -15,6 +15,7 @@ import type {
   DraftId,
   EntityId,
   ItemId,
+  MigrationFailureCause,
   PrincipalKind,
   RowId,
   Seq,
@@ -267,7 +268,15 @@ export type Notice =
       total: number;
       item?: ItemId;
     }
-  | { code: "deletion_overdue"; slot: SlotName; item: ItemId };
+  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }
+  | {
+      /** The slot's last migration failed, within 7 days, no draft compiled since; item: started by a confirmation. */
+      code: "migration_failed";
+      slot: SlotName;
+      target_sv: Sv;
+      cause?: MigrationFailureCause;
+      item?: ItemId;
+    };
 
 /** 04-contract-types §7 the `Notice` codes. */
 export const NOTICE_CODES = [
@@ -275,4 +284,5 @@ export const NOTICE_CODES = [
   "schema_updated",
   "migration_progress",
   "deletion_overdue",
+  "migration_failed",
 ] as const satisfies readonly Notice["code"][];

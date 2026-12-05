@@ -350,6 +350,31 @@ describe("what 05 §6 asks for", () => {
       ],
     } as never);
     expect(bare).toMatch(new RegExp(`^ledger · schema v1 · ${B}Asia/Shanghai${E}$`, "m"));
+    // Its migration after the time zone: building, or failed with the cause (05 §6).
+    const migrating = (migration: unknown) =>
+      renderResult("saveslot_catalog", {
+        level: "list",
+        total: 1,
+        slots: [
+          {
+            slot: "ledger",
+            slot_id: "sl_MPG1CD4R15VDJKYT",
+            sv: 1,
+            timezone: "Asia/Shanghai",
+            migration,
+            tables: [],
+          },
+        ],
+      } as never);
+    expect(migrating({ target_sv: 2, state: "building" })).toMatch(
+      new RegExp(`^ledger · schema v1 · ${B}Asia/Shanghai${E} · migrating to schema v2$`, "m"),
+    );
+    expect(migrating({ target_sv: 2, state: "failed", cause: "switch_failed" })).toMatch(
+      new RegExp(
+        `^ledger · schema v1 · ${B}Asia/Shanghai${E} · migrating to schema v2 failed: the switch to the new version failed to commit 3 times in a row; the old version stays current$`,
+        "m",
+      ),
+    );
     expect(x).toMatch(new RegExp(`expenses \\(base\\) ${B}one row per expense${E}`));
   });
 

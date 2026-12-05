@@ -132,6 +132,26 @@ const WARNINGS = {
     t`${int(w["line"]) !== undefined ? t`line ${count(w["line"])}: ` : []}${untrusted(String(w["from"] ?? ""))} was read as ${untrusted(String(w["to"] ?? ""))}`,
 } satisfies Record<Warning["code"], (w: R) => Part[]>;
 
+/**
+ * A failed migration's cause, one neutral sentence each (05 §4.3 `migration_failed`): what happened,
+ * no guess; `other` points to the service log. Written as MCP writes it.
+ */
+export const MIGRATION_CAUSES: Readonly<Record<string, Part[]>> = {
+  conversion: t`a recorded value does not convert to the new version`,
+  constraint: t`an undo, revert, restore or deletion broke a constraint the new version tightens`,
+  table_written: t`a table the change counted as never written was written`,
+  rule_eval_failed: t`a derived table's new rule failed to evaluate`,
+  no_progress: t`the build made no progress 3 times in a row`,
+  switch_failed: t`the switch to the new version failed to commit 3 times in a row`,
+  other: t`an internal error; the service log has it`,
+};
+
+/** `migrating to schema vN failed[: cause]; the old version stays current`. */
+export function migrationFailed(targetSv: unknown, cause: unknown): Part[] {
+  const why = typeof cause === "string" ? MIGRATION_CAUSES[cause] : undefined;
+  return t`migrating to schema v${count(targetSv)} failed${why !== undefined ? t`: ${why}` : []}; the old version stays current`;
+}
+
 /** Each notice's sentence and the command that shows more (05 §4.3; here a CLI command). */
 const NOTICES = {
   pending_items: (n) =>
@@ -146,6 +166,8 @@ const NOTICES = {
     t`${slotOf(n["slot"])} is moving to schema v${count(n["target_sv"])}: ${count(n["done"])} of ${count(n["total"])} done: ${n["item"] !== undefined ? t`saveslot pending show ${idOf(n["item"])}` : t`saveslot pending list --slot ${slotOf(n["slot"])}`}`,
   deletion_overdue: (n) =>
     t`a deletion in ${slotOf(n["slot"])} (${idOf(n["item"])}) is past its time and not carried out yet: saveslot pending show ${idOf(n["item"])}`,
+  migration_failed: (n) =>
+    t`${slotOf(n["slot"])}: ${migrationFailed(n["target_sv"], n["cause"])}: ${n["item"] !== undefined ? t`saveslot pending show ${idOf(n["item"])}` : t`saveslot slot list`}`,
 } satisfies Record<Notice["code"], (n: R) => Part[]>;
 
 /**
@@ -178,6 +200,7 @@ const NEEDS: Readonly<Record<Warning["code"] | Notice["code"], readonly string[]
   schema_updated: ["slot", "from", "to", "changed"],
   migration_progress: ["slot", "target_sv", "done", "total"],
   deletion_overdue: ["slot", "item"],
+  migration_failed: ["slot", "target_sv"],
 };
 
 /** A warning's sentence; undefined for a code the contract does not have, or a field missing. */

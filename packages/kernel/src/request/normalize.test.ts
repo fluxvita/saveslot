@@ -1091,6 +1091,8 @@ describe("refusals of the request's shape", () => {
       param: "ops/0/set/amout",
       name: "amout",
       nearest: ["amount", "account", "at"],
+      // Internal: for the migration an unknown field may carry; the service leaves it out.
+      table_id: "t1",
     });
     expect(
       errorOf(

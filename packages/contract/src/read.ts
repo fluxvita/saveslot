@@ -178,7 +178,7 @@ export interface CatalogList extends CommonResult, PageResult {
     timezone: string;
     /** The slot's description (the schema document's slot-level `description`); absent when it has none. */
     description?: UntrustedText;
-    /** While a migration runs. */
+    /** While a migration runs, or when the last one failed and no draft has compiled since (no `failure`). */
     migration?: MigrationStatus;
     tables: Array<{
       table: TableName;

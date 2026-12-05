@@ -22,6 +22,14 @@ export {
 } from "./history.ts";
 export { historyInTx } from "./history-op.ts";
 export {
+  MIGRATION_FAILED_NOTICE_MS,
+  type MigrationFailedNotice,
+  type MigrationStatusOut,
+  migrationFailedNotices,
+  type UnknownName,
+  unknownNameMigration,
+} from "./migrations.ts";
+export {
   type LastSv,
   lastReadSv,
   MAX_NOTICES,

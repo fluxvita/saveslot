@@ -15,7 +15,7 @@ import {
 } from "@fluxvita/saveslot-client";
 import { TEMPLATES } from "../templates.ts";
 import { gap, type Static, TEXTS } from "../texts.ts";
-import { noticeText, warningText } from "./reminders.ts";
+import { migrationFailed, noticeText, warningText } from "./reminders.ts";
 import {
   bizTime,
   code,
@@ -103,7 +103,14 @@ export function catalogList(r: CatalogList): Line[] {
   if (r.slots.length === 0) out.push([words(TEXTS.noSlots)]);
   let shown = 0;
   for (const s of r.slots) {
-    const migrating = s.migration !== undefined ? t` · ${words(TEXTS.migrating)}` : [];
+    // Its migration (06 §4.3): the version it is migrating to, or failed to, and why.
+    const m = s.migration;
+    const migrating =
+      m === undefined
+        ? []
+        : m.state === "failed"
+          ? t` · ${migrationFailed(m.target_sv, m.cause)}`
+          : t` · ${words(TEXTS.migratingTo)}${num(m.target_sv)}`;
     // The slot's description after its time zone (06 §4.3 `saveslot slot list`).
     const described = s.description !== undefined ? t` · ${untrusted(s.description)}` : [];
     out.push(
