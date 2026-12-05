@@ -717,7 +717,7 @@
 |---|---|---|
 | `target` | 元 | `{"migration_id": "m_…", "reason": "build_failed" \| "verify_failed", "cause": "conversion"}`。`cause` 可缺，只随 `reason: "build_failed"`：失败的粗略原因，取值见 §6.8（各取值对应哪条失败的路，见 [`03-data-model/08-schema-migration.md`](03-data-model/08-schema-migration.md)「失败与崩溃」） |
 
-两个 `v`（§1.6）：带 `cause` 的事件是 `v` = 2；不带的照旧是 `v` = 1，字节与以前相同。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）；没有 §1.6 最后一条区分的旧内核（0.3.x）报的是「事件不合法」，导入报的 `import_rejected` 也不是 `newer_version`，与 `v` = 2 的 `schema.compiled` 相同（§5.5），意思同样是要换更新的版本。
+两个 `v`（§1.6）：带 `cause` 的事件是 `v` = 2；不带的照旧是 `v` = 1，字节与以前相同。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）。0.3.x 已有 §1.6 最后一条的区分，在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`。没有这条区分的更早内核（0.2.x 及以前）报的是「事件不合法」（`header.v: unknown format version`），导入报的 `import_rejected` 也不是 `newer_version`，与 `v` = 2 的 `schema.compiled` 相同（§5.5）：这里它的意思同样是要换更新的版本，不是日志坏了。
 
 `apply`：迁移状态置为失败，旧版仍是当前；两个 `v` 的处理相同，`cause` 只供读取（`catalog` 的 `migration`、提示 `migration_failed`），不参与重放的计算。
 
