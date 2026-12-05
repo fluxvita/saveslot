@@ -1,5 +1,5 @@
-// A tombstone's stretch of a row's record time, erased from its version cells (the decision record
-// on the version table after erasure, step 3; draft): for a row or entity the deletion touched, the
+// A tombstone's stretch of a row's record time, erased from its version cells (03-deletion
+// «删除执行时的版本表», "applying it"): for a row or entity the deletion touched, the
 // cells recorded in [o, c) go, o being the operation of the earliest write of the row whose blocks
 // the deletion clears, c the deletion's confirmation. What is before o stays as it was; what was in
 // effect at c is counted from c, intent `deletion`. Pure: the caller reads the row's cells of one
@@ -91,10 +91,14 @@ export async function eraseStretchIn(
     [row, o, c],
   );
   // Across o and alive after c: a copy from c on, intent `deletion` (before closing them at o).
+  // The catalog read with this statement's snapshot, not `to_regclass` (the connection's cache).
   const cols = await tx.query<{ attname: string }>(
-    `SELECT attname FROM pg_attribute
-     WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped ORDER BY attnum`,
-    [t],
+    `SELECT a.attname FROM pg_catalog.pg_attribute a
+     JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+     JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+     WHERE s.nspname = 'public' AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped
+     ORDER BY a.attnum`,
+    [versions],
   );
   const names = cols.rows.map((x) => x.attname);
   if (!names.includes("rec_from") || !names.includes("intent")) {
