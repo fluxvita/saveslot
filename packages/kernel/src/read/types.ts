@@ -251,6 +251,11 @@ export interface QueryReadResult {
   /** The next page's position, unsigned (the service layer wraps it as `next_cursor`). */
   readonly next_position?: string;
   readonly rows: readonly Row[];
+  /**
+   * Read at a moment (a later page reads at its first page's), and a row of the table lies then in
+   * a stretch an executed deletion erased: such a row is not listed (03-deletion «删除执行时的版本表»).
+   */
+  readonly partially_deleted?: true;
   readonly warnings?: readonly ReadWarning[];
 }
 

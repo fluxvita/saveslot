@@ -312,6 +312,11 @@ export interface QueryResult extends CommonResult, PageResult {
   slot: SlotName;
   sv: Sv;
   rows: Row[];
+  /**
+   * Read at a moment (a later page reads at its first page's), and a row of the table lies then in
+   * a stretch an executed deletion erased: such a row is not listed.
+   */
+  partially_deleted?: true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -461,7 +466,8 @@ export interface TimelineResult extends CommonResult, PageResult {
   entries: TimelineEntry[];
   /**
    * The target has a stretch of record time an executed deletion erased (data-model 03-deletion):
-   * on every page. The operations in that stretch have no `before` for the target.
+   * on every page. For the operations numbered in (o, c] of a stretch [o, c), the target's `before`
+   * is not given; o keeps its own.
    */
   partially_deleted?: true;
   /** Reads of the versions; first page only. */

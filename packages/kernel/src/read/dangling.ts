@@ -43,12 +43,15 @@ function namedTargets(
 export async function erasedTargets(
   tx: ReadTx,
   table: CompiledBaseTable,
+  tables: readonly CompiledTable[],
   rows: readonly ReadRow[],
   asOf?: number,
 ): Promise<Set<string>> {
   const out = new Set<string>();
   if (asOf === undefined) return out;
   for (const [id, set] of namedTargets(table, rows)) {
+    // A target out of range says nothing of itself, as with `revokedTargets`.
+    if (tables.find((x) => x.id === id)?.kind !== "base") continue;
     const stretches = await erasedStretches(tx, id, [...set]);
     for (const [row, s] of stretches) if (inErasedStretch(s, asOf)) out.add(row);
   }
@@ -67,7 +70,7 @@ export async function revokedTargets(
   asOf?: number,
 ): Promise<Set<string>> {
   const named = namedTargets(table, rows);
-  const erased = await erasedTargets(tx, table, rows, asOf);
+  const erased = await erasedTargets(tx, table, tables, rows, asOf);
   const out = new Set<string>();
   for (const [id, set] of named) {
     const t = tables.find((x) => x.id === id);

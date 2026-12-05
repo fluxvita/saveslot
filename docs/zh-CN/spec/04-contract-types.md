@@ -580,6 +580,8 @@ type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_nu
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
+  /** 按某一时刻读（后面的页按第一页的时刻读），而这时表里有一行落在一项已执行的删除抹掉的段里：这一行不列出（data-model 03-deletion「按某一时刻读」）。 */
+  partially_deleted?: true;
 }
 ```
 
@@ -709,7 +711,7 @@ interface TimelineResult extends CommonResult, PageResult {
   entries: TimelineEntry[];      // 新的在前
   /** 读过各版本的读取（任何连接实例的）；seq 是读到的版本。不给查询条件。只在首页给。 */
   reads?: Array<{ read: ReadId; seq: Seq; at: Instant; actor: Actor; task?: string }>;
-  /** 目标有一段记录时间被已执行的删除抹掉（data-model 03-deletion「删除执行时的版本表」）：每一页都带。那段时间里的操作，这一行的 before 不给。 */
+  /** 目标有一段记录时间被已执行的删除抹掉（data-model 03-deletion「删除执行时的版本表」）：每一页都带。操作号在一段 [o, c) 的 (o, c] 里的操作，这一行的 before 不给；o 自己的照给。 */
   partially_deleted?: true;
 }
 
