@@ -935,7 +935,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 预告：以将被改动的值为前提的行，删除后带 premise_changed（reason: deleted）；它们自己不被删除。rows 最多 50 行，count 是总数。没有时不给。 */
   premise_affected?: PremiseAffected;
   /** 执行时将失去一段记录历史的行（data-model 03-deletion「删除执行时的版本表」）：从这一行最早一次被删的写入起、到确认这次删除为止。
-   *  from 是段的起点；values_unchanged：值不会因这次删除而变，只是历史没了。最多 50 条，另给总数与逐表行数。没有这样的行时三项都不给。 */
+   *  from 是段的起点；values_unchanged：值不会因这次删除而变，只是历史没了；变没变说不准的行不带（data-model 03-deletion「预览与回执要写明的内容」）。最多 50 条，另给总数与逐表行数。没有这样的行时三项都不给。 */
   history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
   history_erased_total?: number;
   history_erased_tables?: Array<{ table: TableName; count: number }>;
