@@ -43,6 +43,7 @@ import {
   RuleEvaluationError,
 } from "../rules/index.ts";
 import { isKnownLiteralChecker, isKnownRulesetVersion } from "../rules/version.ts";
+import { touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
@@ -61,6 +62,7 @@ import {
   type StoredItem,
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
+import { eraseStretchIn } from "./erase.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
@@ -1093,7 +1095,47 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
         .map((x) => x.seq),
     ),
   ];
-  return { id, confirmed, sources, holders: holders.sort(), requestOps };
+  const { rows: touchedRows } = await touchedByDeletion(tx, confirmed);
+  const physical = await physicalTablesOf(tx, new Set(touchedRows.map((x) => x.table)));
+  const touched = touchedRows.map((x) => ({ ...x, physical: physical.get(x.table) ?? [] }));
+  return { id, confirmed, sources, holders: holders.sort(), requestOps, touched };
+}
+
+/**
+ * The physical tables of base tables `ids` that are still there (03-deletion «删除执行时的版本表»:
+ * every physical version table of the table, retired ones included): each table's `physical.table`
+ * in every version of its slot current or retired, whose tables exist. By table ID, sorted.
+ */
+async function physicalTablesOf(
+  tx: ReadTx,
+  ids: ReadonlySet<string>,
+): Promise<Map<string, { name: string; timeless: boolean }[]>> {
+  const out = new Map<string, { name: string; timeless: boolean }[]>();
+  if (ids.size === 0) return out;
+  const r = await tx.query<{ body: string | null }>(
+    `SELECT c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+     WHERE s.state IN ('current', 'retired')
+       AND s.slot_id IN (SELECT slot_id FROM catalog WHERE table_id = ANY($1))`,
+    [[...ids]] as never,
+  );
+  const found = new Map<string, { id: string; timeless: boolean }>();
+  for (const x of r.rows) {
+    if (x.body == null) continue;
+    for (const t of (JSON.parse(x.body) as CompiledSchema).tables) {
+      if (t.kind !== "base" || !ids.has(t.id)) continue;
+      found.set(t.physical.table, { id: t.id, timeless: t.time.type === "none" });
+    }
+  }
+  const names = [...found.keys()];
+  const there = await tx.query<{ n: string }>(
+    `SELECT n FROM unnest($1::text[]) AS n WHERE to_regclass('"' || n || '__ver"') IS NOT NULL`,
+    [names] as never,
+  );
+  for (const n of there.rows.map((x) => x.n).sort()) {
+    const t = found.get(n) as { id: string; timeless: boolean };
+    out.set(t.id, [...(out.get(t.id) ?? []), { name: n, timeless: t.timeless }]);
+  }
+  return out;
 }
 
 /**
@@ -1668,6 +1710,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
     case "slot_remove":
       for (const t of c.tables) {
         await tx.query("DELETE FROM counts WHERE table_id = $1", [t]);
+        await tx.query("DELETE FROM erased_stretches WHERE table_id = $1", [t]);
       }
       await tx.query("DELETE FROM catalog WHERE slot_id = $1", [c.slot]);
       await one(tx, seq, "DELETE FROM slots WHERE id = $1", [c.slot], `no slot ${c.slot}`);
@@ -1907,6 +1950,16 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         // A cleared block's dependencies: a replay finds the block removed and records none.
         await tx.query("DELETE FROM block_deps WHERE seq = $1 AND path = $2", [p.seq, p.path]);
       }
+      return;
+    case "stretch_erase":
+      for (const t of c.physical) {
+        await eraseStretchIn(tx, `${t.name}__ver`, c.row_id, c.o, c.c);
+        if (t.timeless) await tx.query(lastVerSql(t.name), [c.row_id]);
+      }
+      await tx.query(
+        "INSERT INTO erased_stretches (table_id, row_id, rec_from, rec_to) VALUES ($1, $2, $3, $4)",
+        [c.table_id, c.row_id, c.o, c.c],
+      );
       return;
     case "request_keys_drop":
       await tx.query("DELETE FROM request_keys WHERE op = ANY($1)", [[...c.ops]] as never);

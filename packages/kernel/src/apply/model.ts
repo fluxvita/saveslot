@@ -398,6 +398,20 @@ export type Change =
   | { readonly kind: "request_keys_drop"; readonly ops: readonly Seq[] }
   /** Partitions whose mapping's holding `key` block a tombstone cleared (`partitions.group_key`). */
   | { readonly kind: "group_key_clear"; readonly partitions: readonly string[] }
+  /**
+   * A row or entity a tombstone touches: its cells of record time [o, c) erased on each physical
+   * version table of its table (retired ones included), the stretch recorded, a timeless table's
+   * `last_ver` set again (03-deletion «删除执行时的版本表»).
+   */
+  | {
+      readonly kind: "stretch_erase";
+      readonly table_id: string;
+      readonly row_id: string;
+      readonly o: Seq;
+      readonly c: Seq;
+      /** The physical tables (business table names), each with whether it is timeless. */
+      readonly physical: readonly { readonly name: string; readonly timeless: boolean }[];
+    }
   /** The blocks a deletion listed, readable again but where another pending deletion lists them. */
   | { readonly kind: "pending_release"; readonly deletion_seq: Seq }
   /** The blocks a pending deletion lists, read no more (`pending_blocks`). */

@@ -475,13 +475,24 @@ export interface ExecutionInput {
   readonly holders: readonly string[];
   /** The operations whose `request_key` or `idempotency` block the tombstone lists. */
   readonly requestOps: readonly Seq[];
+  /**
+   * The rows and entities the deletion touches, each with o (../store/erased.ts
+   * `touchedByDeletion`) and its table's physical tables that are still there.
+   */
+  readonly touched: readonly {
+    readonly table: string;
+    readonly row: string;
+    readonly o: Seq;
+    readonly physical: readonly { readonly name: string; readonly timeless: boolean }[];
+  }[];
 }
 
 /**
  * The changes of a `deletion.executed` (09 §5.9 «`deletion.executed`（墓碑）»; 03-deletion «删除之后»):
  * the blocks it lists cleared and its `seq` recorded (a block cleared already is skipped); what
  * the materialized state derived from them cleared with them: the pending items' entries, the
- * request keys, a partition's mapping whose holding `key` it clears; its sources removed; its
+ * request keys, a partition's mapping whose holding `key` it clears; on the version tables, each
+ * touched row's cells over its stretch [o, c) (03-deletion «删除执行时的版本表»); its sources removed; its
  * blocks pending no more; the deletion carried out. The current business state does not change.
  * Pure; throws {@link ApplyError}.
  */
@@ -503,6 +514,17 @@ export function planDeletionExecuted(seq: Seq, present: Obj, input: ExecutionInp
       ? [{ kind: "group_key_clear", partitions: [...input.holders] } as Change]
       : []),
     { kind: "blocks_clear", tombstone: seq, positions },
+    // The version tables: a touched row's stretch of record time, not cell by cell.
+    ...input.touched.map(
+      (x): Change => ({
+        kind: "stretch_erase",
+        table_id: x.table,
+        row_id: x.row,
+        o: x.o,
+        c: input.confirmed,
+        physical: x.physical,
+      }),
+    ),
     { kind: "pending_release", deletion_seq: input.confirmed },
     { kind: "sources_state", seqs: [...input.sources], state: "removed" },
     { kind: "deletion_execute", id: input.id },
