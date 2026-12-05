@@ -392,7 +392,7 @@
   | 表 | 存什么 |
   |---|---|
   | `control_meta` | 控制面库各组表的格式版本，一组一行：控制面自己的（`format`，现为 4）、远程授权的（`oauth_format`，现为 4）、本地账户的（`accounts_format`，现为 1）、外部登录的（`external_format`，现为 3）。旧的由 §8「控制面库的升级」升上来，这个版本不认识的拒绝使用。打开控制面库时库里有内核的表，就是把控制面指到了租户库上，同样拒绝。另有一行服务器代数（`server_generation`，从 0 起；每次有会话独占地取得「服务器在运行」的锁时加 1，用来认出断开期间有没有人独占过，§7「控制面库断开」），一行配置指纹：各进程必须相同的那组配置，每一项一个哈希（[`06-cli.md`](06-cli.md) §4.1「各进程相同的配置」），不存配置的值 |
-  | `tenants` | 租户目录与路由：租户 ID、属主用户（第一版一个用户一个租户）、所在 cell、租户存储所在的 database、状态、导入的暂存 database。同一个 cell 里，所有租户的 database 与暂存 database 合起来两两不重名（一个库不能既是一个租户的又是另一个租户的暂存）；不同 cell 是不同的 PostgreSQL，可以同名。库名合 PostgreSQL 库名的形状，不是服务器自带的库（`postgres`、`template0`、`template1`），也不以 `_reconcile` 结尾（留给对拍的临时库，§3），登记与设暂存时就核，不合即拒绝。状态 `creating` 是已登记、存储里还没有创世事件，`active` 才对外服务。§8 导入第 ⑤ 步的换入，就是在一次更新里把两者对调：暂存 database 成为租户的 database，被换下的那个（只有创世事件）记在暂存的位置，删掉之后才清掉这一项。另有一项「正在导入」的占有标记：记着占有这个租户的那次导入，没有就为空（§8 导入「跨进程的占有」；与锚点存储里第 ④ 步才写下的「导入进行中」标记分开）。它与一把占有锁一起用：控制面库上以这个租户为键的会话级 advisory lock，键是租户 ID 的 SHA-256 的前 8 个字节（作有符号的 bigint）；代码里另有几把固定的 advisory lock，键是常量。两个租户的键撞上时，后果只是一个租户的导入被误判为 `busy`，或另一个租户的占有者被误判为还活着，不丢数据 |
+  | `tenants` | 租户目录与路由：租户 ID、属主用户（第一版一个用户一个租户）、所在 cell、租户存储所在的 database、状态、导入的暂存 database。同一个 cell 里，所有租户的 database 与暂存 database 合起来两两不重名（一个库不能既是一个租户的又是另一个租户的暂存）；不同 cell 是不同的 PostgreSQL，可以同名。库名合 PostgreSQL 库名的形状，不是服务器自带的库（`postgres`、`template0`、`template1`），也不以 `_reconcile` 结尾（留给对拍的临时库，§3），登记与设暂存时就核，不合即拒绝。状态 `creating` 是已登记、存储里还没有创世事件，`active` 才对外服务。§8 导入第 ⑤ 步的换入，就是在一次更新里把两者对调：暂存 database 成为租户的 database，被换下的那个（只有创世事件）记在暂存的位置，删掉之后才清掉这一项。另有一项「正在导入」的占有标记：记着占有这个租户的那次导入，没有就为空（§8 导入「跨进程的占有」；与锚点存储里第 ④ 步才写下的「导入进行中」标记分开）。它与一把占有锁一起用：控制面库上以这个租户为键的会话级 advisory lock，键是租户 ID 的 SHA-256 的前 8 个字节（作有符号的 bigint）；代码里另有几把固定的 advisory lock，键是常量。残留清理另有一把以租户为键的会话级 advisory lock，键是两个整数（一个固定的类别常量，加租户 ID 的 `hashtext`），与上面这些一个 bigint 的键不在同一个空间：清理之前不等待地取，取不到就把这一轮让给持有它的进程、按退避再试（§7「物理删除按时执行」）；本机模式一个租户同时只有一个进程打开，不用这把锁。两个租户的键撞上时，后果只是一个租户的导入被误判为 `busy`，或另一个租户的占有者被误判为还活着，或一个租户的残留清理晚一轮，不丢数据 |
   | `credentials` | 令牌哈希 → 凭证种类（用户会话 / 连接实例）、主体、租户、过期时刻（只有会过期的凭证有）、来自哪次授权（来自 OAuth 授权的凭证记它属于哪次授权，退出一次授权不动同一主体别的授权）。只用来由凭证找到租户与主体：scope、slot 范围与主体状态以租户日志为准，主体已吊销而哈希仍在时照样拒绝。来自授权的凭证（访问令牌、带授权的用户会话）过期满一天后由授权服务器的定期清理删掉；静态令牌与不带授权的会话不清。按来自哪次授权建索引：作废一次授权时按它删凭证 |
   | `anchors`、`anchor_deletions` | 锚点存储（§8）：每个租户的高水位、恢复次数、"恢复进行中"与"导入进行中"标记，删除登记按登记的先后逐项存，每项连同它的全部字段（含恢复流程记下的"恢复时不在日志里"标记）存在一起，仍待执行的项另按到期时刻建索引，供跨租户的到期扫描。每次写入是控制面库自己的一个事务，提交后才返回，不与任何租户存储的事务合在一起 |
   | `accounts`、`web_logins` | 只有用内置本地账户（§12「身份提供者」）的部署才有，由本地账户自己的初始化建表，格式版本记作 `control_meta` 的 `accounts_format`。`accounts`：用户 ID、账户名（唯一）、口令哈希、状态（启用 / 停用）、会话最后一次被结束的时刻（改口令时记下，只往后不往前；从没有过就是空）。`web_logins`：网页登录态，一行一次登录：登录的 ID（即 `currentUser` 给出的 `session`）、登录 cookie 的哈希（不存 cookie 本身）、用户、过期时刻 |
@@ -548,7 +548,7 @@
   | 到期的物理删除失败（磁盘满、锁超时、后端报错） | 读不到：确认时就已逻辑删除 | 照常对外服务；按退避重试；这项删除在 `saveslot status`、`saveslot doctor`、事项详情里标"逾期未物理删除"；服务器模式同时告警 |
   | 要清的内容块校验和不符 | 读不到 | 照删；在 `verify` 里如实报告 |
   | 残留清理的语句报错（权限类除外） | 读不到 | 照常对外服务；PGlite 上按 worker 故障处理（结束 worker、存储进入 `worker_failed`，与其他 worker 故障同一条路）；进度不推进，重开后从头重做 |
-  | 原地清理遇到权限类的报错（PostgreSQL） | 读不到 | 不反复重试原地那一串：这个租户的残留不清，留在库的文件里；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`，下文「拿不到下一节的权限时」）；同一次打开里不再试，补齐之后，下次打开再清 |
+  | 原地清理遇到权限类的报错（PostgreSQL） | 读不到 | 不反复重试原地那一串：这个租户的残留不清，留在库的文件里；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`，下文「拿不到下一节的权限时」），本机模式的 `saveslot status` 与 `saveslot doctor` 也写明（经 `/health` 的 `residue`，[`06-cli.md`](06-cli.md)）；同一次打开里不再试，补齐之后，下次打开再清 |
   | 残留清理没成：等待超时（`snapshot_timeout`），等待要读的视图读不到（`horizon_unreadable`），或一条语句等锁超时（`lock_timeout`，PostgreSQL） | 读不到 | 不是故障：照常对外服务，worker 照常；进度不推进，按退避重试（初值 1 分钟、每次加倍、上限 1 小时，内核常量），下次打开时也重试；`saveslot doctor` 与 `saveslot status` 有一行"残留清理未完成"（自哪条墓碑起、最近一次没成的原因与时刻；等待超时时还有挡着它的持有者，等锁超时时还有是哪一步，见「残留清理的做法」的成功判据），是提醒，不是不通过；服务日志每次记一条 `residue_cleanup_not_done`（§9「服务日志」） |
   | 恢复流程里的补删没做完 | **读得到**：恢复出的数据里没有这次删除 | 不对外服务，直到补删完成 |
 
@@ -580,7 +580,7 @@ PGlite 是单用户模式，没有别的会话，没有第 1、4 步。
 - **被跳过的步骤**：PostgreSQL 对角色没有权限的 `VACUUM`、`ANALYZE` 只给警告、跳过那张表，不报错。所以 `VACUUM FULL` 前后各读一次 `pg_relation_filenode`，没变就是被跳过了；清统计与 `ANALYZE` 之前用 `has_table_privilege(…, 'MAINTAIN')` 查每张表与 `pg_statistic`。两者都按缺授权处理（上表权限类一行），在 PostgreSQL 上报 `purge_permission`。
 - 语句清单固定在存储后端里，不接受外部 SQL；全部语句幂等，中途崩溃或没成都从头重做。两条语句之间插进来的写入不影响：进度按墓碑位置记，新写入里没有已删的原文。
 - 代价（10 万行的租户，macOS）：PostgreSQL 约 0.3 s、PGlite 约 0.5 s；清理期间一条写入最长等 PostgreSQL 约 10 ms、PGlite 约 50 ms（PGlite 上写入与清理同一个队列，最多等一条语句）。
-- **拿不到下一节的权限时**（典型是托管的 PostgreSQL 服务）：不做原地清理，这个租户的残留留在库的文件里（预写日志、空闲页、旧的统计行），直到授权补齐之后的下一次清理。清理一开头就拒绝（`purge_permission`，在任何一步之前，一张表也不重写），拒绝与服务日志的 `residue_cleanup_not_done` 带着缺的每一项（`missing`），不报成功；同一次打开里不再试。另一种做法是重建（同实例新库重放日志，能保证到哪一步、代价与回执的说法见决定稿 [`residue-cleanup-managed-postgres.md`](../process/decisions/residue-cleanup-managed-postgres.md)），不在本节的做法之内（[`07-scope-v1.md`](07-scope-v1.md) 风险 7）。
+- **拿不到下一节的权限时**（典型是托管的 PostgreSQL 服务）：不做原地清理，这个租户的残留留在库的文件里（预写日志、空闲页、旧的统计行），直到授权补齐之后的下一次清理。清理一开头就拒绝（`purge_permission`，在任何一步之前，一张表也不重写），拒绝与服务日志的 `residue_cleanup_not_done` 带着缺的每一项（`missing`），不报成功；同一次打开里不再试。删除回执与删除事项详情的 `states` 里，`residue` 这一处由确认时（打开时核对的结果）就给出：`retained`、不带 `due`、带 `missing`（[`04-contract-types.md`](04-contract-types.md) §4.8 `DeletionState`）；能原地清理的，给 `retained` 与到期时刻，清完转为 `expired`。本机模式的 `saveslot status` 与 `saveslot doctor` 经 `/health` 的 `residue` 写明没清、缺的是哪一项（[`06-cli.md`](06-cli.md)）。另一种做法是重建（同实例新库重放日志，能保证到哪一步、代价与回执的说法见决定稿 [`residue-cleanup-managed-postgres.md`](../process/decisions/residue-cleanup-managed-postgres.md)），不在本节的做法之内（[`07-scope-v1.md`](07-scope-v1.md) 风险 7）。
 - **启动时核对**（PostgreSQL）：打开时核对连接角色有没有下一节的各项授权、实例的 `wal_recycle` 是不是 `off`；都具备才做原地清理，缺任何一项就不做；核对的结果（`residueMode`：原地，或者不是、缺的是哪几项）由存储端口给出，宿主读得到。PGlite 上总是原地清理。
 - 不处理的：文件删除后留在文件系统空闲块或固态硬盘上的旧数据，删除回执如实说明。
 
@@ -1044,6 +1044,7 @@ interface AnchorStore {
   | `tenant_seal_lifted` | 打开租户时解除了一个没有导入为它负责的封存（§8「跨进程的占有」） |
   | `tenant_close_failed` | 关闭一个租户的某一步失败（`step`），租户留着、下次再试 |
   | `tenant_staging_left` | 导入留下的暂存库在打开租户时没能删掉，下次打开再试 |
+  | `residue_cleanup_failed` | 一次残留清理出错（一条语句、打开租户或取锁出错；§7「物理删除按时执行」表里语句报错那一行：不算没成，同一次打开里不再试）：`tenant`、`code`（存储的错误码）、`sql_state`（有的话）；不写数据库的报错原文 |
   | `residue_cleanup_not_done` | 一次残留清理没成（§7「物理删除按时执行」）：`tenant`、`why`（`snapshot_timeout`、`horizon_unreadable`、`lock_timeout` 或 `purge_permission`）、`from`（自哪条墓碑起）、`next_at`（下次什么时候试，缺授权时没有）；等待超时另有 `holders`（挡着它的持有者：会话的库与 pid、两阶段事务的库与 GID、复制槽的名字与库，读得到时带开始时刻），视图读不到另有 `view` 与 `sql_state`，等锁超时另有 `step`（超时的语句是哪一步的），缺授权另有 `step`（一开头就拒绝时是 `grants`）与 `missing`（缺的各项，逗号隔开） |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
   | `upgrading` | 打开租户时开始升级它的存储格式（§8） |

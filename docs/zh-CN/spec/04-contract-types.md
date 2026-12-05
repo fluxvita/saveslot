@@ -1226,14 +1226,18 @@ interface DeletionDetail extends ItemBase {
 }
 
 interface DeletionState {
-  place: "store" | "backups";
-  /** store：logically_deleted → physically_deleted。backups：retained → expired。 */
+  place: "store" | "backups" | "residue";
+  /** store：logically_deleted → physically_deleted。backups：retained → expired。
+   *  residue（物理删除之后留在库文件里的副本，architecture §7「残留清理的做法」）：retained → expired。
+   *  retained：确认起就在，到期执行之后由残留清理清掉，due 为到期时刻；执行之后清理还没成的，带 overdue。
+   *  这个部署做不了原地清理时，retained 不带 due，带 missing，一直留到补齐。expired：进度已过它的墓碑，清掉了。 */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
-  since: Instant;
+  since?: Instant;                     // 都给，只有 residue 的 expired 不给：残留进度只记清到哪条墓碑，不记每项删除清掉的时刻
   due?: Instant;                       // 下一状态预计的时刻；backups 没有托管备份时不给
-  overdue?: true;                      // 已到期但尚未物理删除
+  overdue?: true;                      // 已到期但尚未物理删除；residue：已执行、残留清理还没成
   deferred_to_next_start?: true;       // 本机模式：服务没在运行时推迟到下次启动
   managed?: boolean;                   // backups：false = 不由 saveslot 管理（如系统级备份）
+  missing?: Array<"pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle">;  // residue：这个部署做原地清理缺的各项（architecture §7「残留清理在 PostgreSQL 上需要的权限」）
 }
 ```
 

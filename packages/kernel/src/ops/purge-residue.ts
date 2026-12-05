@@ -28,6 +28,7 @@ import {
   PurgeRunningError,
   type ReadTx,
   type ResidueGrant,
+  type ResidueMode,
   type TenantStore,
 } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
@@ -118,6 +119,8 @@ export type ResidueWhy =
 export interface ResidueNotDone {
   /** The first tombstone whose residue is not cleaned up. */
   readonly fromSeq: number;
+  /** The last tombstone the run was for: it is about `fromSeq` to `upTo`. */
+  readonly upTo: number;
   readonly why: ResidueWhy;
   /** `snapshot_timeout`: what still held the wait when it ran out, for the operator to find. */
   readonly holders?: readonly PurgeHolder[];
@@ -245,6 +248,7 @@ export async function runResidueCleanUp(
       why === "purge_permission" ? null : nextRetryDelay(state.notDone?.delayMs ?? null);
     const notDone: ResidueNotDone = {
       fromSeq: plan.fromSeq,
+      upTo: plan.upTo,
       why,
       ...detail,
       at: ctx.now,
@@ -346,4 +350,77 @@ export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
 /** The ID of the slot table a physical table is of (`t_<id>_v<n>`, its `__ver`, `d_<id>_v<n>`). */
 export function slotTableOf(physicalName: string): string | undefined {
   return PHYSICAL.exec(physicalName)?.[1];
+}
+
+/**
+ * The residue of one privacy deletion, as the place `residue` of its states
+ * (04-contract-types §4.8 `DeletionState`, 02-architecture §7 «物理删除按时执行»):
+ * - `retained`, since the confirmation, until the clean-up after the physical deletion (`due`, the
+ *   deletion's expiry); `overdue` once executed with a clean-up not done covering it since;
+ * - `retained` with `missing` and no `due` where it cannot be cleaned up in place (the store's
+ *   `residueMode`, or a clean-up refused for want of a grant): it stays until the grants are given;
+ * - `expired` once the progress has passed its tombstone, with no `since`: the progress records up
+ *   to which tombstone, not when each deletion's was cleaned up.
+ */
+export interface ResiduePlaceState {
+  readonly place: "residue";
+  readonly state: "retained" | "expired";
+  readonly since?: Instant;
+  readonly due?: Instant;
+  readonly overdue?: true;
+  readonly missing?: readonly ResidueGrant[];
+}
+
+/** The residue's state of one deletion, from what is known of it and of the store. */
+export function residueStateOf(o: {
+  /** When the deletion was confirmed. */
+  readonly confirmedAt: Instant;
+  /** When it is due (the end of its grace period). */
+  readonly dueAt: Instant;
+  /** Its tombstone, once executed; null before. */
+  readonly tombstoneSeq: number | null;
+  /** The residue progress (`residueProgressOf`): the last tombstone cleaned up after, 0 for none. */
+  readonly progress: number;
+  readonly residueMode?: ResidueMode;
+  /** The last clean-up on this store not done (`residueStatus`), if it was. */
+  readonly notDone?: ResidueNotDone;
+}): ResiduePlaceState {
+  if (o.tombstoneSeq !== null && o.progress >= o.tombstoneSeq) {
+    return { place: "residue", state: "expired" };
+  }
+  const refused =
+    o.residueMode !== undefined && o.residueMode !== "in_place"
+      ? o.residueMode.missing
+      : o.notDone?.why === "purge_permission"
+        ? (o.notDone.missing ?? [])
+        : undefined;
+  if (refused !== undefined) {
+    return {
+      place: "residue",
+      state: "retained",
+      since: o.confirmedAt,
+      ...(refused.length > 0 ? { missing: refused } : {}),
+    };
+  }
+  // Overdue: a clean-up not done was for this tombstone (its plan from `fromSeq` to `upTo`).
+  const overdue =
+    o.tombstoneSeq !== null &&
+    o.notDone !== undefined &&
+    o.notDone.fromSeq <= o.tombstoneSeq &&
+    o.tombstoneSeq <= o.notDone.upTo;
+  return {
+    place: "residue",
+    state: "retained",
+    since: o.confirmedAt,
+    due: o.dueAt,
+    ...(overdue ? { overdue: true as const } : {}),
+  };
+}
+
+/** The residue progress: the last tombstone the clean-up was done after, 0 when none was. */
+export async function residueProgressOf(tx: ReadTx): Promise<number> {
+  const r = await tx.query<{ seq: string | number }>(
+    "SELECT tombstone_seq AS seq FROM residue_progress WHERE id = 1",
+  );
+  return r.rows[0] === undefined ? 0 : Number(r.rows[0].seq);
 }

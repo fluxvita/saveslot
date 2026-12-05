@@ -94,6 +94,8 @@ export type ServiceState = "starting" | "ready" | "stopping" | "stopped" | "fail
 export interface RunServiceOptions {
   /** The service's home (`~/.saveslot` by default in `main`). */
   readonly home: string;
+  /** The last residue clean-up not done, while it is so, for `/health` (`residue`). */
+  readonly residue?: () => HealthBody["residue"] | undefined;
   readonly version: string;
   /** Stop on SIGTERM and SIGINT (default true). */
   readonly signals?: boolean;
@@ -643,6 +645,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       writer_lock: "held",
       // As this process was started, whatever config.toml says now (./low-memory.ts).
       low_memory: runsLowMemory(),
+      ...((r) => (r !== undefined ? { residue: r } : {}))(o.residue?.()),
       ...(evalStart !== undefined
         ? {
             eval_clock: {
