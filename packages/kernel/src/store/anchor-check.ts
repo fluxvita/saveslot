@@ -8,6 +8,8 @@ import {
   DELETION_ENTRY_STATES,
   DELETION_KINDS,
   type DeletionEntry,
+  PRINCIPAL_STATES,
+  type PrincipalEntry,
 } from "./anchor.ts";
 
 type Obj = Record<string, unknown>;
@@ -95,17 +97,56 @@ export function entriesProblem(v: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * The first problem of a connection state entry, as `<key>: <what>`; undefined when it is of the
+ * port's shape. `scopes` and `slots` are lists of distinct names, `slots` ascending.
+ */
+export function principalEntryProblem(v: unknown): string | undefined {
+  if (!isObject(v)) return "not an object";
+  const k = keysProblem(v, ["principal", "state", "scopes"], ["slots"]);
+  if (k !== undefined) return k;
+  if (!isName(v["principal"])) return "principal";
+  if (!(PRINCIPAL_STATES as readonly unknown[]).includes(v["state"])) return "state";
+  for (const key of ["scopes", "slots"]) {
+    if (key === "slots" && !Object.hasOwn(v, key)) continue;
+    const list = v[key];
+    if (!Array.isArray(list)) return key;
+    for (const [i, x] of list.entries()) {
+      if (!isName(x)) return `${key}[${i}]`;
+      if (list.indexOf(x) !== i) return `${key}[${i}]: listed twice`;
+      if (key === "slots" && i > 0 && !(list[i - 1] < x)) return `${key}[${i}]: not ascending`;
+    }
+  }
+  return undefined;
+}
+
+/** The first problem of a list of connection state entries, including two of one connection. */
+export function principalEntriesProblem(v: unknown): string | undefined {
+  if (!Array.isArray(v)) return "not an array";
+  const ids = new Set<unknown>();
+  for (const [i, e] of v.entries()) {
+    const p = principalEntryProblem(e);
+    if (p !== undefined) return `[${i}]: ${p}`;
+    const id = (e as Obj)["principal"];
+    if (ids.has(id)) return `[${i}]: principal listed twice`;
+    ids.add(id);
+  }
+  return undefined;
+}
+
 /** The first problem of a stored anchor. */
 export function anchorProblem(v: unknown): string | undefined {
   if (!isObject(v)) return "not an object";
   const k = keysProblem(
     v,
-    ["deletions", "highWater", "restoreCount"],
+    ["deletions", "principals", "highWater", "restoreCount"],
     ["restoreInProgress", "importInProgress"],
   );
   if (k !== undefined) return k;
   const d = entriesProblem(v["deletions"]);
   if (d !== undefined) return `deletions${d.startsWith("[") ? "" : ": "}${d}`;
+  const c = principalEntriesProblem(v["principals"]);
+  if (c !== undefined) return `principals${c.startsWith("[") ? "" : ": "}${c}`;
   if (!isCount(v["highWater"])) return "highWater";
   if (!isCount(v["restoreCount"])) return "restoreCount";
   for (const m of ["restoreInProgress", "importInProgress"]) {
@@ -128,10 +169,21 @@ export function copyEntry(e: DeletionEntry): DeletionEntry {
   };
 }
 
+/** A deep copy of a connection state entry with exactly the port's keys. */
+export function copyPrincipalEntry(e: PrincipalEntry): PrincipalEntry {
+  return {
+    principal: e.principal,
+    state: e.state,
+    scopes: [...e.scopes],
+    ...(e.slots !== undefined ? { slots: [...e.slots] } : {}),
+  };
+}
+
 /** A deep copy of an anchor with exactly the port's keys. */
 export function copyAnchor(a: Anchor): Anchor {
   return {
     deletions: a.deletions.map(copyEntry),
+    principals: a.principals.map(copyPrincipalEntry),
     highWater: a.highWater,
     restoreCount: a.restoreCount,
     ...(a.restoreInProgress !== undefined ? { restoreInProgress: a.restoreInProgress } : {}),
@@ -142,6 +194,7 @@ export function copyAnchor(a: Anchor): Anchor {
 /** The anchor of a tenant never written. */
 export const EMPTY_ANCHOR: Anchor = Object.freeze({
   deletions: Object.freeze([]) as readonly DeletionEntry[],
+  principals: Object.freeze([]) as readonly PrincipalEntry[],
   highWater: 0,
   restoreCount: 0,
 });

@@ -14,11 +14,17 @@
 // an account that is not there; 5 for a configuration or a control database refused, `--user` with
 // the external login configured, an account whose tenant is not made yet, or a tenant the flow
 // cannot run on; 7 when the control database cannot be reached or a server is running on it.
+//
+// The output lists the connections the flow revoked again and those whose range it put back
+// (03-deletion «连接状态：恢复备份不让吊销与范围变化失效»), by name and ID; nothing when none.
 
 import { parseArgs } from "node:util";
 import {
+  ConnectionStateError,
   listLocalUsers,
+  type OAuthStore,
   openControlPlane,
+  openOAuthStore,
   RestoreError,
   raiseServerGeneration,
   restoreTenantFromBackup,
@@ -153,6 +159,15 @@ async function restoreHeld(
   // database's connection broke meanwhile does not serve on over the restored tenant
   // (02-architecture §7 «控制面库断开»).
   await raiseServerGeneration(db);
+
+  // The OAuth tables, when there are any: the flow drops a revoked connection's refresh tokens.
+  // Their format was checked with every group's above.
+  const oauth: OAuthStore | undefined = await openOAuthStore(db, { format: formats.oauth }).catch(
+    (e: unknown) => {
+      if (isCode(e, "oauth_not_initialized")) return undefined;
+      throw e;
+    },
+  );
   const backend = io.backend ?? cellBackend(config, logLine(io), io.formatUpgrade);
   try {
     const r = await restoreTenantFromBackup({
@@ -160,6 +175,7 @@ async function restoreHeld(
       backend,
       tenant,
       now: (io.now ?? (() => new Date().toISOString()))(),
+      ...(oauth === undefined ? {} : { oauth }),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));
     io.out(TEXTS.server.restored(tenant, r));
@@ -171,6 +187,10 @@ async function restoreHeld(
     }
     if (e instanceof RestoreError) {
       io.err(TEXTS.server.restoreFlowRefused(e.code));
+      return 5;
+    }
+    if (e instanceof ConnectionStateError) {
+      io.err(TEXTS.server.restoreConnectionStateImpossible(e.connections));
       return 5;
     }
     throw e;

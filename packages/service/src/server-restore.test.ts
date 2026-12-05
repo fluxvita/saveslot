@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createOpsContext,
+  issueConnection,
   RestoreError,
   readTail,
   type StorageBackend,
@@ -60,6 +62,8 @@ afterAll(async () => {
 }, T);
 
 let users = 0;
+/** The tenants made here, with their owners. */
+const owners = new Map<TenantId, string>();
 async function tenant(): Promise<TenantId> {
   const owner = `u_${String(++users).padStart(26, "0")}` as const;
   const e = await createServerTenant({
@@ -70,7 +74,30 @@ async function tenant(): Promise<TenantId> {
     cells: new Set([CELL]),
     now: NOW,
   });
+  owners.set(e.id, owner);
   return e.id;
+}
+
+/** A connection the tenant's owner issues in its log; its ID. */
+async function connection(id: TenantId, name: string): Promise<string> {
+  const e = await cp.tenant(id);
+  const s = await backend.open((e as NonNullable<typeof e>).ref, { create: false });
+  try {
+    const ctx = createOpsContext({
+      tenant: id,
+      actor: owners.get(id),
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_key_window: 86_400_000,
+      idempotency_window: 86_400_000,
+      now: NOW,
+      confirmation: null,
+    } as never);
+    return (await issueConnection(s, ctx, { name, via: "token" })).id;
+  } finally {
+    await s.close();
+  }
 }
 
 /** The tenant's log's end. */
@@ -123,6 +150,40 @@ describe("restoreTenantFromBackup", () => {
       const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
       expect(r).toMatchObject({ restore: "rs_0000000000000001", resumed: true });
       expect((await cp.anchors.read(id)).restoreInProgress).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a connection revoked after the backup: revoked again, listed, and its refresh tokens dropped",
+    async () => {
+      const id = await tenant();
+      const phone = await connection(id, "phone");
+      const laptop = await connection(id, "laptop");
+      // The control database kept the revocation; the put-back log has the connection active.
+      await cp.anchors.putPrincipal(id, {
+        principal: phone,
+        state: "revoked",
+        scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+      });
+      await putBack(id, 2);
+      const dropped: [string, string][] = [];
+      const oauth = {
+        dropRefreshTokens: async (t: string, c: string) => {
+          dropped.push([t, c]);
+          return 1;
+        },
+      };
+      const r = await restoreTenantFromBackup({
+        control: cp,
+        backend,
+        tenant: id,
+        now: NOW,
+        oauth,
+      });
+      expect(r.reapplied).toEqual({ revoked: [{ id: phone, name: "phone" }], ranges: [] });
+      expect(dropped).toEqual([[id, phone]]);
+      expect(laptop).not.toBe(phone);
     },
     T,
   );

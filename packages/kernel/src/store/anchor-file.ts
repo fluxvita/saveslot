@@ -5,8 +5,10 @@
 // Exported from the subpath `@fluxvita/saveslot-kernel/anchor-file`, not from the package entry, so
 // that importing the kernel does not load `node:fs`.
 //
-// Format: one JSON object, `{"format": 1, "generation": <n>, "tenants": {<tenant>: <Anchor>}}`.
-// Each tenant's value has exactly the keys of the port's `Anchor`. The file holds no user content:
+// Format: one JSON object, `{"format": 2, "generation": <n>, "tenants": {<tenant>: <Anchor>}}`.
+// Each tenant's value has exactly the keys of the port's `Anchor`. Format 1 (0.1.0 to 0.3.x) has
+// no `principals`: it is read as having none, and the next write stores format 2 (the opening's
+// correction then makes the connection state from the log; 03-deletion «连接状态»). The file holds no user content:
 // IDs, states, instants, seqs and opaque block positions only (03-deletion «删除登记»).
 //
 // Durability: every write goes to a temporary file in the same directory, which is fsynced, renamed
@@ -43,6 +45,7 @@ import {
   type DeletionEntry,
   type DeletionId,
   type ImportId,
+  type PrincipalEntry,
   type RestoreId,
   type Seq,
   type TenantId,
@@ -51,11 +54,13 @@ import {
   anchorProblem,
   copyAnchor,
   copyEntry,
+  copyPrincipalEntry,
   EMPTY_ANCHOR,
   entriesProblem,
   entryProblem,
   isCount,
   isName,
+  principalEntryProblem,
 } from "./anchor-check.ts";
 
 /** The file operations this store uses. Replaceable in tests, to fail a step on purpose. */
@@ -82,7 +87,9 @@ const NODE_OPS: AnchorFileOps = {
   unlinkSync: (p) => fs.unlinkSync(p),
 };
 
-const FORMAT = 1;
+const FORMAT = 2;
+/** The formats this version reads: 1 is upgraded as it is read. */
+const READ_FORMATS: readonly unknown[] = [1, 2];
 
 interface FileContent {
   readonly generation: number;
@@ -154,7 +161,8 @@ class FileAnchorStore implements AnchorStore {
     for (const k of Object.keys(o)) {
       if (!["format", "generation", "tenants"].includes(k)) throw corrupt("an unknown key");
     }
-    if (o["format"] !== FORMAT) throw corrupt("format is not 1");
+    if (!READ_FORMATS.includes(o["format"])) throw corrupt(`format is not ${FORMAT}`);
+    const upgrade = o["format"] === 1;
     if (!isCount(o["generation"])) throw corrupt("generation");
     const tenants = o["tenants"];
     if (tenants === null || typeof tenants !== "object" || Array.isArray(tenants)) {
@@ -163,9 +171,15 @@ class FileAnchorStore implements AnchorStore {
     const out = new Map<TenantId, Anchor>();
     for (const [t, a] of Object.entries(tenants)) {
       if (!isName(t)) throw corrupt("a tenant ID");
-      const p = anchorProblem(a);
+      // Format 1 has no connection state; a format 1 anchor that has the key is not format 1.
+      if (upgrade && a !== null && typeof a === "object" && Object.hasOwn(a, "principals")) {
+        throw corrupt("a tenant's anchor: an unknown key");
+      }
+      const p = anchorProblem(
+        upgrade && a !== null && typeof a === "object" ? { ...a, principals: [] } : a,
+      );
       if (p !== undefined) throw corrupt(`a tenant's anchor: ${p}`);
-      out.set(t, copyAnchor(a as Anchor));
+      out.set(t, copyAnchor(upgrade ? { ...(a as Anchor), principals: [] } : (a as Anchor)));
     }
     this.#generation ??= o["generation"];
     return { generation: o["generation"], tenants: out };
@@ -247,6 +261,17 @@ class FileAnchorStore implements AnchorStore {
     });
   }
 
+  putPrincipal(tenant: TenantId, entry: PrincipalEntry): Promise<void> {
+    const p = principalEntryProblem(entry);
+    if (p !== undefined) return reject("invalid_entry", `connection state: ${p}`);
+    const e = copyPrincipalEntry(entry);
+    return this.#update(tenant, (a) => {
+      const i = a.principals.findIndex((x) => x.principal === e.principal);
+      const principals = i < 0 ? [...a.principals, e] : a.principals.with(i, e);
+      return { anchor: { ...a, principals }, result: undefined };
+    });
+  }
+
   removeDeletion(tenant: TenantId, deletion: DeletionId): Promise<void> {
     return this.#update(tenant, (a) =>
       a.deletions.some((x) => x.deletion === deletion)
@@ -293,6 +318,7 @@ class FileAnchorStore implements AnchorStore {
     return this.#update(tenant, (a) => {
       if (
         a.deletions.length > 0 ||
+        a.principals.length > 0 ||
         a.restoreCount !== 0 ||
         a.restoreInProgress !== undefined ||
         a.importInProgress !== undefined

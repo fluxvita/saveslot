@@ -41,6 +41,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bodyOf, exportFileOf } from "./testing/export-file.fixture.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
@@ -129,7 +130,10 @@ const connection = async (id: string) =>
     (c) => c.id === id,
   ) as ConnectionRecord;
 const change = (id: string, slots: readonly string[] | "all") =>
-  changeConnectionSlots(store, ctx(USER), { id: id as never, slots: slots as never });
+  changeConnectionSlots(store, scratchAnchorStore(), ctx(USER), {
+    id: id as never,
+    slots: slots as never,
+  });
 /** A new slot `name` with one table `notes`, drafted as `c`. */
 const draftAs = (c: ConnectionRecord, name: string) =>
   schemaDraft(store, as(c), {
@@ -192,7 +196,7 @@ describe("connections.update with slots: what is refused, in order, and appends 
     ],
     [
       "a connection changing its own range",
-      () => changeConnectionSlots(store, as(x), { id: x.id, slots: "all" }),
+      () => changeConnectionSlots(store, scratchAnchorStore(), as(x), { id: x.id, slots: "all" }),
       { code: "insufficient_scope", required_scope: "user_session" },
     ],
   ])("%s", async (_, run, expected) => {
@@ -256,7 +260,7 @@ describe("the range changes, and principal.scope_changed records the whole new s
 
   it("a revoked connection is refused (connection_inactive); its name still changes", async () => {
     const y = await issueConnection(store, ctx(USER), { name: "old tablet", via: "token" });
-    await revokeConnection(store, ctx(USER), { id: y.id });
+    await revokeConnection(store, scratchAnchorStore(), ctx(USER), { id: y.id });
     const before = await tail(store);
     expect(await refusal(change(y.id, [health]))).toEqual({
       code: "invalid_argument",
@@ -499,7 +503,7 @@ describe("apply stops on a principal.scope_changed the kernel never writes (09 Â
 
   it("a revoked connection", async () => {
     const z = await issueConnection(store, ctx(USER), { name: "gone", via: "token" });
-    await revokeConnection(store, ctx(USER), { id: z.id });
+    await revokeConnection(store, scratchAnchorStore(), ctx(USER), { id: z.id });
     await expect(appendChange({ principal: z.id, scopes: z.scopes })).rejects.toThrow(/revoked/);
   });
 

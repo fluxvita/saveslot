@@ -64,6 +64,7 @@ export { decodeColumns } from "./request/index.ts";
 // `keymatch@1`, for models that work out the keys written alike on their own.
 export { matchKey } from "./request/keymatch/index.ts";
 export * from "./store/anchor-conformance.fixture.ts";
+export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
 // An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test).
 export {
   READABLE_CONTENT,

@@ -59,7 +59,7 @@ export async function revokeLocalConnection(o: {
   readonly ctx: OpsContext;
   readonly id: `ci_${string}`;
 }): Promise<ConnectionRecord> {
-  return revokeConnection(o.tenant.store, o.ctx, { id: o.id });
+  return revokeConnection(o.tenant.store, o.tenant.anchor, o.ctx, { id: o.id });
 }
 
 /**

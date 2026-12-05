@@ -2,6 +2,11 @@
 // (docs/zh-CN/spec/04-contract.md §12, §17; docs/zh-CN/spec/04-contract-types.md §8.1;
 // docs/zh-CN/spec/09-event-format.md §5.3).
 //
+// A revocation and a change of range write the connection's state to the anchor store first, under
+// the tenant's write lock and before their transaction commits, as a confirmation writes its
+// `intent` entry: the anchor is never wider than the committed log, and a restore puts the change
+// back (03-data-model/03-deletion.md «连接状态»).
+//
 // Management operations are for user sessions only; a revocation is also made by the connection
 // itself (its OAuth client revoked its grant) or by `system` (a refresh token replayed; 09 §5.3).
 // Each entry opens one write transaction,
@@ -31,6 +36,7 @@ import {
   restoreCount,
 } from "../read/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
+import type { AnchorStore, PrincipalEntry, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
@@ -289,6 +295,7 @@ export async function renameConnection(
  */
 export async function changeConnectionSlots(
   store: TenantStore,
+  anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
 ): Promise<ConnectionRecord> {
@@ -311,20 +318,40 @@ export async function changeConnectionSlots(
         ? kept === slots
         : kept.length === slots.length && kept.every((s, i) => s === slots[i]);
     if (same) return noteEffect(record(row), { effect: "none" });
+    // At `v` = 1 the scopes stay: the current ones, written in full (09 §5.3).
+    const scopes = JSON.parse(row.scopes ?? "[]") as Scope[];
+    await anchor.putPrincipal(
+      ctx.tenant as TenantId,
+      stateEntry(params.id, "active", scopes, slots),
+    );
     const seq = await commit(tx, ctx, actor, {
       type: "principal.scope_changed",
       blocks: {
         ctx: ctxBlock(ctx),
         principal: {
           principal: params.id,
-          // At `v` = 1 the scopes stay: the current ones, written in full (09 §5.3).
-          scopes: JSON.parse(row.scopes ?? "[]") as Scope[],
+          scopes,
           ...(slots === undefined ? {} : { slots }),
         },
       },
     });
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
+}
+
+/** A connection's state as the anchor store keeps it (`slots` ascending; absent: all). */
+export function stateEntry(
+  id: string,
+  state: PrincipalEntry["state"],
+  scopes: readonly string[],
+  slots: readonly string[] | undefined,
+): PrincipalEntry {
+  return {
+    principal: id,
+    state,
+    scopes: [...scopes],
+    ...(slots === undefined ? {} : { slots: [...new Set(slots)].sort() }),
+  };
 }
 
 /** The slots of `ids` that are not removed, ascending. */
@@ -372,6 +399,7 @@ async function revoker(tx: ReadTx, ctx: OpsContext, id: ConnectionId): Promise<P
  */
 export async function revokeConnection(
   store: TenantStore,
+  anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId },
 ): Promise<ConnectionRecord> {
@@ -380,6 +408,15 @@ export async function revokeConnection(
     const row = await connection(tx, params.id);
     // Revoked or disabled already: nothing appended.
     if (row.state !== "active") return noteEffect(record(row), { effect: "none" });
+    await anchor.putPrincipal(
+      ctx.tenant as TenantId,
+      stateEntry(
+        params.id,
+        "revoked",
+        JSON.parse(row.scopes ?? "[]") as Scope[],
+        row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]),
+      ),
+    );
     const seq = await commit(tx, ctx, actor, {
       type: "principal.revoked",
       ...(actor === "system" ? { trigger: "oauth_refresh_replay" as const } : {}),

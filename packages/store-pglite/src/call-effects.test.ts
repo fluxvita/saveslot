@@ -21,6 +21,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -197,9 +198,9 @@ describe("an operation's effect, beside its result", () => {
       expect(effectOf(renamed)).toEqual({ effect: "appended", seq: await lastOp(), restores: 0 });
       const same = await renameConnection(s.store, ctx(), { id, name: "hall tablet" } as never);
       expect(effectOf(same)).toEqual({ effect: "none" });
-      const revoked = await revokeConnection(s.store, ctx(), { id } as never);
+      const revoked = await revokeConnection(s.store, scratchAnchorStore(), ctx(), { id } as never);
       expect(effectOf(revoked)).toEqual({ effect: "appended", seq: await lastOp(), restores: 0 });
-      const again = await revokeConnection(s.store, ctx(), { id } as never);
+      const again = await revokeConnection(s.store, scratchAnchorStore(), ctx(), { id } as never);
       expect(effectOf(again)).toEqual({ effect: "none" });
     },
     T,
