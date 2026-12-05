@@ -489,7 +489,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
   | 要清的内容块校验和不符 | 读不到 | 照删；在 `verify` 里如实报告 |
   | 残留清理的语句报错（权限类除外） | 读不到 | 照常对外服务；PGlite 上按 worker 故障处理（结束 worker、存储进入 `worker_failed`，与其他 worker 故障同一条路）；进度不推进，重开后从头重做 |
   | 原地清理遇到权限类的报错（PostgreSQL） | 读不到 | 不反复重试原地那一串：这个租户的残留不清，留在库的文件里；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`，下文「拿不到下一节的权限时」）；同一次打开里不再试，补齐之后，下次打开再清 |
-  | 残留清理没成：等待超时（`snapshot_timeout`），或等待要读的视图读不到（`horizon_unreadable`） | 读不到 | 不是故障：照常对外服务，worker 照常；进度不推进，按退避重试（初值 1 分钟、每次加倍、上限 1 小时，内核常量），下次打开时也重试；`saveslot doctor` 与 `saveslot status` 有一行"残留清理未完成"（自哪条墓碑起、最近一次没成的原因与时刻；等待超时时还有挡着它的持有者，见「残留清理的做法」的成功判据），是提醒，不是不通过；服务日志每次记一条 `residue_cleanup_not_done`（§9「服务日志」） |
+  | 残留清理没成：等待超时（`snapshot_timeout`），等待要读的视图读不到（`horizon_unreadable`），或一条语句等锁超时（`lock_timeout`，PostgreSQL） | 读不到 | 不是故障：照常对外服务，worker 照常；进度不推进，按退避重试（初值 1 分钟、每次加倍、上限 1 小时，内核常量），下次打开时也重试；`saveslot doctor` 与 `saveslot status` 有一行"残留清理未完成"（自哪条墓碑起、最近一次没成的原因与时刻；等待超时时还有挡着它的持有者，等锁超时时还有是哪一步，见「残留清理的做法」的成功判据），是提醒，不是不通过；服务日志每次记一条 `residue_cleanup_not_done`（§9「服务日志」） |
   | 恢复流程里的补删没做完 | **读得到**：恢复出的数据里没有这次删除 | 不对外服务，直到补删完成 |
 
 ### 残留清理的做法
@@ -514,7 +514,8 @@ PGlite 是单用户模式，没有别的会话，没有第 1、4 步。
   - `pg_replication_slots`：**所有**复制槽的 `xmin` 与 `catalog_xmin`，不论槽属于哪个库：物理槽的 `xmin`（备库开了 `hot_standby_feedback` 时由备库推着走）挡所有表；逻辑槽的 `catalog_xmin` 挡每个库的系统表，`pg_statistic` 在内（实测：别的库里的逻辑槽同样让本库 `pg_statistic` 的旧统计行留在新文件里）。
 
   比较用 `age()`：事务号会回绕，不能直接比大小。事务号与快照都不比参照旧的，看不到这些死行，不挡。这样数是保守的：PostgreSQL 自己不算的也算进去（普通 `VACUUM` 与 autovacuum 的快照，第一次等待时逻辑槽的 `catalog_xmin`），最多多等，不会漏。用例覆盖本库会话的快照、别的库里有事务号的事务、本库与别的库的两阶段事务、本库与别的库的逻辑复制槽；物理槽与备库反馈没有实测，查询照样把它们算进去。
-- **成功判据**：两次等待都在时限内等到、其余步骤都做完，才算成功；不事后检查。等待超时：没成，原因 `snapshot_timeout`，并点名到时仍挡着的持有者，供运维找到它：会话给库与 pid，两阶段事务给库与 GID，复制槽给槽名、所属的库与在用它的 pid；角色读得到时还给开始时刻（会话的事务开始时刻、两阶段事务的准备时刻）；每类给最旧的至多十个。三个视图有一个读不到：没成，原因 `horizon_unreadable`，带视图名与 SQLSTATE，不把读不到当作没有持有者。两者都是上表"没成"一行：这次不算，进度不推进。
+- **成功判据**：两次等待都在时限内等到、每条语句都在等锁上限内拿到锁、其余步骤都做完，才算成功；不事后检查。等待超时：没成，原因 `snapshot_timeout`，并点名到时仍挡着的持有者，供运维找到它：会话给库与 pid，两阶段事务给库与 GID，复制槽给槽名、所属的库与在用它的 pid；角色读得到时还给开始时刻（会话的事务开始时刻、两阶段事务的准备时刻）；每类给最旧的至多十个。三个视图有一个读不到：没成，原因 `horizon_unreadable`，带视图名与 SQLSTATE，不把读不到当作没有持有者。一条语句等锁超时：没成，原因 `lock_timeout`，带那一步的名字（与缺授权时点名的步骤同一套名字）。三者都是上表"没成"一行：这次不算，进度不推进。
+- **等锁有上限**（PostgreSQL）：清理的每条语句执行前把会话的 `lock_timeout` 设为 5 秒，执行完就复位，所以两条语句之间插进来的这个租户的事务照常等锁，不受它影响；与移除 slot 删表的等待上限（§7「删表有等待上限」）同一个数。`lock_timeout` 管的是每一次等锁，一条语句要等几把锁时各等至多 5 秒。要有这个上限，是因为清理的语句和这个租户的事务排在同一条队里：`VACUUM FULL` 要表上的 `ACCESS EXCLUSIVE` 锁，别的进程里读过这张表、还没结束的事务一直持着 `ACCESS SHARE`，没有上限时它等多久，这个进程对这个租户的读写就跟着排多久，别的进程新来用这张表的也排在这把等着的锁后面；而别处的读事务多长，规格不设上限。等锁超时（SQLSTATE `55P03`）不是语句报错，按上表"没成"一行处理：原因 `lock_timeout`，带超时的那一步，进度不推进，退避重试，下次从头重做。等锁的请求一旦排上，后来的锁请求都排在它后面，它只等此刻已持锁的；所以只有持锁超过 5 秒的事务才会让清理没成，短读一个接一个不会。
 - **不读服务器的文字**：判断一步做没做、能不能算成功，只用事务号、系统视图、文件节点、权限函数与 SQLSTATE，不读服务器返回的提示与报告（`lc_messages` 只有超级用户能在会话里改，托管与用户的实例可能是任何语言）。
 - **被跳过的步骤**：PostgreSQL 对角色没有权限的 `VACUUM`、`ANALYZE` 只给警告、跳过那张表，不报错。所以 `VACUUM FULL` 前后各读一次 `pg_relation_filenode`，没变就是被跳过了；清统计与 `ANALYZE` 之前用 `has_table_privilege(…, 'MAINTAIN')` 查每张表与 `pg_statistic`。两者都按缺授权处理（上表权限类一行），在 PostgreSQL 上报 `purge_permission`。
 - 语句清单固定在存储后端里，不接受外部 SQL；全部语句幂等，中途崩溃或没成都从头重做。两条语句之间插进来的写入不影响：进度按墓碑位置记，新写入里没有已删的原文。
@@ -557,7 +558,7 @@ interface StorageBackend {
 interface TenantStore {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>     // 串行写事务；本机模式开头核对 epoch（格式只在打开时读），服务器模式开头取锁、核对格式与封存
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>  // PGlite 上与写同一队列
-  purgeResidue(tables: string[], opts?: { signal?: AbortSignal }): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；做法与判据见 §7「残留清理的做法」。signal 中止（宿主下线）时，正在执行的那一步做完，之后的不做，回 { ok: false, why: "stopped" }。residueMode（打开时核对）不是原地时，一开头就抛 purge_permission（step 为 grants，missing 列出缺的各项），一步也不做；同一个存储上已有一次在跑时抛 purge_running。residueMode?: "in_place" | { inPlace: false, missing: ("pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle")[] }，没有这个属性就是总能原地（PGlite）。PurgeOutcome = { ok: true } | { ok: false, why: "stopped" } | { ok: false, why: "snapshot_timeout", holders: PurgeHolder[] } | { ok: false, why: "horizon_unreadable", view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots", sqlState?: string }，PurgeHolder = { kind: "session" | "prepared" | "slot", database?, pid?, name?, since? }（name 是 GID 或槽名，since 是 UTC 的 ISO 8601）；没成不是故障；语句报错照抛，缺授权或步骤因缺授权被跳过（PostgreSQL）抛 purge_permission
+  purgeResidue(tables: string[], opts?: { signal?: AbortSignal }): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；做法与判据见 §7「残留清理的做法」。signal 中止（宿主下线）时，正在执行的那一步做完，之后的不做，回 { ok: false, why: "stopped" }。residueMode（打开时核对）不是原地时，一开头就抛 purge_permission（step 为 grants，missing 列出缺的各项），一步也不做；同一个存储上已有一次在跑时抛 purge_running。residueMode?: "in_place" | { inPlace: false, missing: ("pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle")[] }，没有这个属性就是总能原地（PGlite）。PurgeOutcome = { ok: true } | { ok: false, why: "stopped" } | { ok: false, why: "snapshot_timeout", holders: PurgeHolder[] } | { ok: false, why: "horizon_unreadable", view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots", sqlState?: string } | { ok: false, why: "lock_timeout", step: string }（PostgreSQL：一条语句等锁超时，step 是那一步），PurgeHolder = { kind: "session" | "prepared" | "slot", database?, pid?, name?, since? }（name 是 GID 或槽名，since 是 UTC 的 ISO 8601）；没成不是故障；语句报错照抛，缺授权或步骤因缺授权被跳过（PostgreSQL）抛 purge_permission
   snapshot(): Promise<SnapshotRef>                     // 物理快照，只用来加速；按备份对待（第一版不做）
   formatVersion: number
   close(): Promise<void>

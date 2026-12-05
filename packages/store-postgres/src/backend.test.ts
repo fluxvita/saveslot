@@ -1002,6 +1002,75 @@ describe.skipIf(cell === undefined)("against a server", () => {
       TP,
     );
 
+    it(
+      "another session holding a lock on a table it rewrites: not done (lock_timeout) within the bound, a write queued meanwhile not held",
+      async (ctx) => {
+        const LOCK_WAIT_MS = 500;
+        const bounded = new PostgresBackend({
+          cells: { [CELL]: pg.cell },
+          purgeSnapshotWaitMs: 300,
+          purgeLockWaitMs: LOCK_WAIT_MS,
+        });
+        await withNotes(bounded, async (s, db) => {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          // A read in READ COMMITTED that has read the table: its lock held to its end, and no
+          // snapshot between its statements, so nothing for the clean-up's wait to wait for.
+          const other = await Connection.connect(pg.cell, db);
+          try {
+            await other.run("BEGIN");
+            await other.run("LOCK TABLE notes IN ACCESS SHARE MODE");
+            /** The clean-up's VACUUM FULL waiting for that lock, as the server shows it. */
+            const waiting = async () =>
+              (
+                await pg.sql(
+                  db,
+                  `SELECT count(*)::int AS n FROM pg_locks
+                   WHERE relation = 'notes'::regclass AND mode = 'AccessExclusiveLock' AND NOT granted`,
+                )
+              ).rows[0]?.["n"] === 1;
+            // Sessions of the run's other files may keep the first wait from ending: tried again.
+            for (let attempt = 1; ; attempt++) {
+              const at = performance.now();
+              let settled = false;
+              const purge = s.purgeResidue(["notes"]).finally(() => {
+                settled = true;
+              });
+              while (!settled && !(await waiting())) await new Promise((f) => setTimeout(f, 20));
+              if (settled) {
+                const r = await purge;
+                expect(outcomeOf(r)).toBe("snapshot_timeout");
+                if (attempt >= 5)
+                  throw new Error(`the first wait held in 5 attempts: ${JSON.stringify(r)}`);
+                continue;
+              }
+              // Queued behind the waiting VACUUM FULL: done once it gave up, the lock still held,
+              // and with the session's lock_timeout as it was.
+              const write = s.write(async (tx) => {
+                await tx.exec("INSERT INTO notes (body) VALUES ('kept')");
+                return (
+                  await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v")
+                ).rows[0]?.v;
+              });
+              // Without the bound it waits for the other session, which only ends after this.
+              const r = await Promise.race([
+                purge,
+                new Promise((f) => setTimeout(() => f("still waiting"), 20_000)),
+              ]);
+              expect(r).toEqual({ ok: false, why: "lock_timeout", step: "rewrite" });
+              expect(performance.now() - at).toBeLessThan(15_000);
+              expect(await write).toBe("0");
+              break;
+            }
+          } finally {
+            await other.run("COMMIT").catch(() => {});
+            await other.end();
+          }
+        });
+      },
+      TP,
+    );
+
     /**
      * Whether the deleted rows' text is in table `notes`' file as the server has it on disk: read
      * through the server, which takes a superuser (undefined otherwise). VACUUM FULL writes the new
