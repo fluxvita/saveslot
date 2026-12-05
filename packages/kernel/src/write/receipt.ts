@@ -80,7 +80,7 @@ import { decodeRecords, type StoredEvent } from "./record.ts";
 import { recordsInShape } from "./switched.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER_AT = versionOps("v", "$2");
+const VER_AT = (physical: string) => versionOps("v", physical, "$2");
 
 export type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop";
 
@@ -779,8 +779,8 @@ async function verAsOf(
   restoreCount: number,
 ): Promise<string | undefined> {
   const r = await tx.query<{ v: unknown }>(
-    `SELECT max(${VER_AT.op}) AS v FROM "${table.physical.table}__ver" v
-     WHERE v.row_id = $1 AND ${VER_AT.where}`,
+    `SELECT max(${VER_AT(table.physical.table).op}) AS v FROM "${table.physical.table}__ver" v
+     WHERE v.row_id = $1 AND ${VER_AT(table.physical.table).where}`,
     [row, op],
   );
   const v = r.rows[0]?.v;

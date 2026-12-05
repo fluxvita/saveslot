@@ -79,7 +79,7 @@ import {
 import { readableCell, segmentsOf } from "./versions.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER_AT = versionOps("v", "$2");
+const VER_AT = (physical: string) => versionOps("v", physical, "$2");
 
 export interface HistoryInput {
   readonly actor: PrincipalId;
@@ -497,8 +497,8 @@ async function versionAsOf(
 ): Promise<{ op: number; corrected: boolean } | undefined> {
   const { versions } = physical(t);
   const r = await tx.query<{ v: unknown; c: boolean | null }>(
-    `SELECT max(${VER_AT.op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
-     WHERE v.row_id = $1 AND ${VER_AT.where}`,
+    `SELECT max(${VER_AT(versions).op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+     WHERE v.row_id = $1 AND ${VER_AT(versions).where}`,
     [id, s],
   );
   const x = r.rows[0];

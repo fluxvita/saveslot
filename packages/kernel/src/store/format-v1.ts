@@ -68,9 +68,9 @@ export const ERASED_STRETCHES_DDL = `CREATE TABLE erased_stretches (
   PRIMARY KEY (table_id, row_id, rec_to)
 );`;
 
-/** Whether a cell closed at o is at a stretch's start, by row (./version-ops.ts). One statement. */
+/** Whether a cell closed at o is at a stretch's start, by table and row (./version-ops.ts). One statement. */
 export const ERASED_STRETCHES_INDEX =
-  "CREATE INDEX erased_stretches_start ON erased_stretches (row_id, rec_from);";
+  "CREATE INDEX erased_stretches_start ON erased_stretches (table_id, row_id, rec_from);";
 
 export const KERNEL_TABLES: readonly KernelTable[] = [
   // ---- (a) facts ----
