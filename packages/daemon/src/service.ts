@@ -909,6 +909,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
               else if (r.outcome === "failed")
                 say("migration_failed", {
                   migration: r.migration,
+                  reason: r.reason,
+                  ...(r.cause !== undefined ? { cause: r.cause } : {}),
                   ...(r.detail !== undefined ? { detail: r.detail } : {}),
                 });
             }

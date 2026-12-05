@@ -73,7 +73,7 @@ export interface BuildSchedulerOptions {
     fn: (t: { readonly store: TenantStore }) => Promise<T>,
   ) => Promise<T>;
   readonly now: () => string;
-  /** Who begins a step's mark: this process and its control connection's number (08 «重试的上限»). */
+  /** Who begins a step's mark: this process and its control connection's number (08 «重试的上限计的是没有进展的次数»). */
   readonly owner: () => MarkOwner;
   /** Between two turns, in milliseconds; well under the pool's idle time, so a build's tenant is not idle-closed. */
   readonly scanMs: number;

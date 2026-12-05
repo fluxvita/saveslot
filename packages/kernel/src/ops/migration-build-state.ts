@@ -149,7 +149,7 @@ export async function dropBuildState(tx: Tx, id: string): Promise<void> {
 }
 
 /**
- * How a recorded build stands against this process (08 «按转换的语义重来»): `same`, carried on;
+ * How a recorded build stands against this process (08 «按转换的语义重来，不按程序版本»): `same`, carried on;
  * `older`, thrown away and built again; `newer`, left as it is for a newer process. A newer
  * semantics or time zone database on either side wins over an older one on the other: this process
  * cannot build what a newer one would.
@@ -325,7 +325,7 @@ export async function beginMark(
 }
 
 /**
- * What to do with a mark found uncleared (08 «重试的上限»), pure:
+ * What to do with a mark found uncleared (08 «重试的上限计的是没有进展的次数»), pure:
  * - under this process's current connection, it knows how its batch ended (`ended`): `count` it, or
  *   `withdraw` it (the store's own errors, the connection cut);
  * - under another connection: `note` when first seen, `wait` while seen less than

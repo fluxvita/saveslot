@@ -55,6 +55,7 @@ import {
 } from "../request/index.ts";
 import {
   changesByName,
+  migrationCause,
   migrationFailure,
   type SlotVersion,
   slotVersions,
@@ -882,7 +883,13 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
   ).rows[0]?.state;
   // A failed build: the value it fails on, worked out again now (08 «失败与崩溃»), named as the
   // version migrated from has it.
-  const failed = m === "failed" ? await migrationFailure(tx, submitted.draft_id) : undefined;
+  // Its cause, as the failed event recorded it; the value worked out only for a value that does
+  // not convert (04-contract-types `MigrationStatus.failure`), or a failure recorded without one.
+  const cause = m === "failed" ? await migrationCause(tx, submitted.draft_id) : undefined;
+  const failed =
+    m === "failed" && (cause === undefined || cause === "conversion")
+      ? await migrationFailure(tx, submitted.draft_id)
+      : undefined;
   const failedTable = earlier.tables.find((t) => t.id === failed?.table);
   const failure =
     failed !== undefined && failedTable?.kind === "base"
@@ -908,6 +915,7 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
             target_sv: compiled.sv,
             state: m === "failed" ? ("failed" as const) : ("building" as const),
             item: item as never,
+            ...(cause !== undefined ? { cause } : {}),
             ...(failure !== undefined ? { failure } : {}),
           },
         }

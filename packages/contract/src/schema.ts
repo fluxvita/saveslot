@@ -47,8 +47,20 @@ export interface MigrationStatus {
   target_sv: Sv;
   state: "building" | "failed";
   progress?: { done: number; total: number };
-  /** The `schema_change` item. */
+  /** The `schema_change` item; none for a build started by the policy. */
   item?: ItemId;
+  /**
+   * With `failed`, when the failed event recorded it: the rough cause (08 «失败与崩溃»). None for a
+   * verification failure.
+   */
+  cause?:
+    | "conversion"
+    | "constraint"
+    | "table_written"
+    | "rule_eval_failed"
+    | "no_progress"
+    | "switch_failed"
+    | "other";
   /**
    * A failed build, in an item's detail: the first recorded value that does not convert, worked out
    * again as the item is read (it may be another one, or none, after a deletion). Where it is and

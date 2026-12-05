@@ -355,7 +355,7 @@ export const SWITCH_PENDING_CELLS = BATCH_CELLS;
  */
 export const CATCH_UP_ROUNDS = 10;
 
-/** This process, as it signs the marks it begins (08 «重试的上限»). Local mode: no connection. */
+/** This process, as it signs the marks it begins (08 «重试的上限计的是没有进展的次数»). Local mode: no connection. */
 const THIS_PROCESS: MarkOwner = { process: randomUUID() };
 
 /** The time zone database this process converts with (08 «不经 `apply` 的物理改动»). */
@@ -598,6 +598,25 @@ async function nextUnit(tx: ReadTx, p: Plan, s: BuildState): Promise<Unit> {
   )
     return "catch_up";
   return "switch";
+}
+
+/**
+ * The build state a migration no longer started still has, with its new tables, dropped: what a
+ * crash before the transaction recording its failure would leave (08 «失败与崩溃»). Done on
+ * opening, under the tenant's lock. The migrations whose builds went.
+ */
+export function clearEndedBuilds(store: TenantStore): Promise<string[]> {
+  return store.write(async (tx) => {
+    const gone: string[] = [];
+    for (const id of await buildStates(tx)) {
+      const m = await migrationOf(tx, id);
+      if (m !== undefined && m.state === "started") continue;
+      if (m === undefined) await dropBuildState(tx, id);
+      else await dropBuild(tx, await planOf(tx, m));
+      gone.push(id);
+    }
+    return gone;
+  });
 }
 
 /**
@@ -870,8 +889,8 @@ async function runUnit(
 }
 
 /**
- * What a step does before its batch, in a small write transaction of its own (08 «重试的上限»,
- * «按转换的语义重来»): the migration and its build state read; no state, the build is started; one
+ * What a step does before its batch, in a small write transaction of its own (08 «重试的上限计的是没有进展的次数»,
+ * «按转换的语义重来，不按程序版本»): the migration and its build state read; no state, the build is started; one
  * built with a newer conversion semantics or time zone database left to a newer process, one built
  * with an older one started again; the marks a step left uncleared dealt with (counted, noted, or
  * waited on); then the next step's mark begun. Over: how it stands, and nothing more to do now.
@@ -965,7 +984,7 @@ async function recordFailure(
  * The store's own errors after which a step's mark is given back, not counted: the connection, a
  * newer storage format, or the tenant sealed by an import. The service stopping counts: local mode
  * has no statement timeout, so a step that looks hung is stopped by the user, and not counting that
- * would never reach the limit (08 «重试的上限»).
+ * would never reach the limit (08 «重试的上限计的是没有进展的次数»).
  */
 const GIVEN_BACK = new Set([
   "connection_failed",

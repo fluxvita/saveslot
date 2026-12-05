@@ -24,6 +24,7 @@ import type {
 import {
   abortImportOnOpen,
   advanceMigrations,
+  clearEndedBuilds,
   createOpsContext,
   finishImport,
   flushReads,
@@ -226,8 +227,10 @@ export async function openLocalTenant(o: {
         mismatches: registry.mismatches,
       };
     }
-    // A migration left started is not built first: the tenant serves, and the service goes on with
-    // it (`advanceLocalMigrations`; 02-architecture §4 `openTenant`).
+    // The build state a failed migration left, cleared (08 «失败与崩溃»). A migration left started
+    // is not built first: the tenant serves, and the service goes on with it
+    // (`advanceLocalMigrations`; 02-architecture §4 `openTenant`).
+    await clearEndedBuilds(store);
     const point = await store.read((tx) => restorePoint(tx));
     return {
       ok: true,

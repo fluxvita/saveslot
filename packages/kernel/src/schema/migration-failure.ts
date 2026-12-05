@@ -7,6 +7,7 @@ import type {
   CompiledSchema,
   FieldId,
   FieldValue,
+  MigrationFailureCause,
   RowId,
   Seq,
 } from "@fluxvita/saveslot-contract-core";
@@ -191,11 +192,30 @@ export async function migrationFailure(
 export async function migrationItem(tx: ReadTx, draft: string): Promise<string | undefined> {
   const r = await tx.query<{ item: string | null }>(
     `SELECT (ci.body::jsonb ->> 'item') AS item FROM events s
-     JOIN content cs ON cs.seq = s.seq AND cs.path = 'target'
+     JOIN ${READABLE_CONTENT} cs ON cs.seq = s.seq AND cs.path = 'target'
      JOIN events i ON i.op = s.op AND i.type = 'item.created'
-     JOIN content ci ON ci.seq = i.seq AND ci.path = 'target'
+     JOIN ${READABLE_CONTENT} ci ON ci.seq = i.seq AND ci.path = 'target'
      WHERE s.type = 'schema.draft_submitted' AND (cs.body::jsonb ->> 'draft_id') = $1`,
     [draft],
   );
   return r.rows[0]?.item ?? undefined;
+}
+
+/**
+ * The cause a failed migration's event recorded (09 §5.5 `schema.migration_failed`, v = 2), by the
+ * migration's draft; none for one that failed without it.
+ */
+export async function migrationCause(
+  tx: ReadTx,
+  draft: string,
+): Promise<MigrationFailureCause | undefined> {
+  const r = await tx.query<{ cause: string | null }>(
+    `SELECT (c.body::jsonb ->> 'cause') AS cause FROM migrations m
+     JOIN events e ON e.type = 'schema.migration_failed'
+     JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target' AND (c.body::jsonb ->> 'migration_id') = m.id
+     WHERE m.draft_id = $1`,
+    [draft],
+  );
+  const cause = r.rows[0]?.cause;
+  return cause == null ? undefined : (cause as MigrationFailureCause);
 }

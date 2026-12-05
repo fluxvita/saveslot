@@ -88,6 +88,7 @@
 import {
   type AnchorStore,
   abortImportOnOpen,
+  clearEndedBuilds,
   finishImport,
   importEventInLog,
   META_KEYS,
@@ -1126,6 +1127,8 @@ export class TenantPool {
           `the tenant does not serve: its deletion registry has what its log cannot have reached: ${what}`,
         );
       }
+      // The build state a failed migration left, cleared (08 «失败与崩溃»), under the tenant's lock.
+      await clearEndedBuilds(store);
       // A migration left started is not built first: the tenant serves, and the scheduler goes on
       // with it. The tenant directory's migrations building set by the log, under the tenant's write
       // lock (02-architecture §4 `openTenant`, §5 `tenants` «对上»), for the scheduler to find.

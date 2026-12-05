@@ -440,11 +440,12 @@ async function runSample(steps: readonly Step[], seen: Record<string, number>): 
       if (d.outcome === "pending") {
         const r = await send(
           () =>
-            resolve(s.store, ctx(), {
-              id: d.item.id,
-              decision: "confirm",
-              item_ver: d.item.item_ver,
-            }) as Promise<Any>,
+            resolve(
+              s.store,
+              ctx(),
+              { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver },
+              { toEnd: true },
+            ) as Promise<Any>,
         );
         if (!("ok" in r)) {
           count(`switch_${refusalOf(r)}`);

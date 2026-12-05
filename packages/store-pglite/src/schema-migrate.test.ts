@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   advanceMigrations,
+  clearEndedBuilds,
   createOpsContext,
   createTenant,
   migrationStep,
@@ -293,23 +294,25 @@ describe("confirmed through resolve: built and switched at once", () => {
       const d: Any = await schemaDraft(s.store, ctx(), {
         document: { slot: "home", base_version: 1, timezone: "UTC", tables: [RUNS_M, BUDGET] },
       });
-      const told: [string, string][] = [];
+      const told: [string, { reason: string; cause?: string; detail?: string }][] = [];
       const done: Any = await resolve(
         s.store,
         ctx(),
         { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
-        { onMigrationFailed: (m, detail) => told.push([m, detail]), toEnd: true },
+        { onMigrationFailed: (m, failed) => told.push([m, failed]), toEnd: true },
       );
       expect(done.schema).toEqual({
         switched: false,
-        migration: { target_sv: 2, state: "failed", item: d.item.id },
+        migration: { target_sv: 2, state: "failed", item: d.item.id, cause: "conversion" },
       });
-      // The host is told what failed: the table, row, field and kind, not the value.
+      // The host is told what failed: its reason and cause, the table, row, field and kind, not
+      // the value.
       expect(told).toHaveLength(1);
-      expect(told[0]?.[1]).toMatch(
+      expect(told[0]?.[1]).toMatchObject({ reason: "build_failed", cause: "conversion" });
+      expect(told[0]?.[1].detail).toMatch(
         new RegExp(`table t1, row ${row}: field f1 .*\\(out_of_range\\)`),
       );
-      expect(told[0]?.[1]).not.toContain("1000000000000000");
+      expect(JSON.stringify(told)).not.toContain("1000000000000000");
       // The item's detail says it too, worked out again as it is read (04-contract-types
       // `MigrationStatus`): by name, with the row and the kind, not the value.
       const detail: Any = await pending(s.store, ctx(), { id: d.item.id });
@@ -317,6 +320,7 @@ describe("confirmed through resolve: built and switched at once", () => {
         target_sv: 2,
         state: "failed",
         item: d.item.id,
+        cause: "conversion",
         failure: { table: "runs", field: "distance", row, reason: "out_of_range" },
       });
       expect(JSON.stringify(detail)).not.toContain("1000000000000000");
@@ -506,7 +510,7 @@ describe("confirmed through resolve: built and switched at once", () => {
         ) as Promise<Any>;
       const failed = {
         switched: false,
-        migration: { target_sv: 2, state: "failed", item: d.item.id },
+        migration: { target_sv: 2, state: "failed", item: d.item.id, cause: "conversion" },
       };
       expect((await confirm()).schema).toEqual(failed);
       expect((await confirm()).schema).toEqual(failed);
@@ -603,7 +607,7 @@ describe("confirmed through resolve, the host going on with the build (08 «由�
   );
 });
 
-describe("a build made by a newer process (08 «按转换的语义重来»)", () => {
+describe("a build made by a newer process (08 «按转换的语义重来，不按程序版本»)", () => {
   it(
     "its conversion semantics newer than this process's: deferred as newer, nothing done or counted",
     async () => {
@@ -1240,6 +1244,29 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
       expect(await one("SELECT migration_id FROM migration_builds")).toEqual([]);
       await leftAsItWas(slot);
       await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "opening clears the build state a migration no longer started left (a crash before its failure was recorded), and keeps a started one's",
+    async () => {
+      const id = `m_${"C".repeat(16)}`;
+      const slot = await startMetres(id);
+      expect((await migrationStep(s.store, { id, now: now() })).outcome).toBe("building");
+      expect(await clearEndedBuilds(s.store)).toEqual([]);
+      expect(await one("SELECT migration_id FROM migration_builds")).toEqual([
+        { migration_id: id },
+      ]);
+      // Its failure recorded with the build state left, as a crash in between would leave it.
+      await s.store.write((tx) =>
+        tx.exec(`UPDATE migrations SET state = 'failed' WHERE id = '${id}'`),
+      );
+      await s.store.write((tx) =>
+        tx.exec(`UPDATE schema_versions SET state = 'failed' WHERE slot_id = '${slot}' AND sv = 2`),
+      );
+      expect(await clearEndedBuilds(s.store)).toEqual([id]);
+      expect(await one("SELECT migration_id FROM migration_builds")).toEqual([]);
+      expect(await one("SELECT migration_id FROM migration_build_rows")).toEqual([]);
     },
     T,
   );

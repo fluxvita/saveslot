@@ -1,4 +1,4 @@
-// The pure judgements on a migration's build state (08-schema-migration «按转换的语义重来»,
+// The pure judgements on a migration's build state (08-schema-migration «按转换的语义重来，不按程序版本»,
 // «重试的上限计的是没有进展的次数»).
 
 import { describe, expect, it } from "vitest";

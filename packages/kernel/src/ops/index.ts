@@ -19,6 +19,7 @@ export * from "./log.ts";
 export {
   advanceMigration,
   advanceMigrations,
+  clearEndedBuilds,
   type MigrationStepResult,
   type MigrationStepTesting,
   migrationStanding,

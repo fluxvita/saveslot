@@ -524,8 +524,8 @@ export async function runOperation(o: {
           await checkDecisionScope({ store, call: o.call });
           return noted(
             await resolve(store, ctx, params, {
-              onMigrationFailed: (migration, detail) =>
-                o.warn("migration_failed", { migration, detail }),
+              onMigrationFailed: (migration, failed) =>
+                o.warn("migration_failed", { migration, ...failed }),
               anchor: o.tenant.anchor,
               ...(o.tenant.building !== undefined
                 ? {

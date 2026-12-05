@@ -38,7 +38,13 @@
 // `source_ref` the source it names), then the request itself as an `api_call` when it has a note.
 // A schema decision triggers no write, so without a note and evidence it has no source.
 
-import type { CompiledSchema, ItemId, JsonValue, OpNumber } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompiledSchema,
+  ItemId,
+  JsonValue,
+  MigrationFailureCause,
+  OpNumber,
+} from "@fluxvita/saveslot-contract-core";
 import {
   ApplyError,
   applyEvents,
@@ -59,7 +65,7 @@ import { itemVer } from "../pending/index.ts";
 import { type VisibleSlot, visibleSlots, wholeSlot } from "../read/index.ts";
 import { restoreCount } from "../read/select.ts";
 import { RULESET_VERSION } from "../rules/index.ts";
-import { tightenedWithout } from "../schema/index.ts";
+import { migrationCause, tightenedWithout } from "../schema/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import {
   boundItemVer,
@@ -344,18 +350,34 @@ async function readSchemaResolution(
   // A confirmation that started a migration: the switch is the migration's, in a later operation;
   // the receipt says how it stands now (switched, building or failed), a repeat included.
   const started = r.rows.find((x) => x.type === "schema.migration_started");
-  let migrating: { readonly target_sv: number; readonly state: "building" | "failed" } | undefined;
+  let migrating:
+    | {
+        readonly target_sv: number;
+        readonly state: "building" | "failed";
+        readonly cause?: MigrationFailureCause;
+      }
+    | undefined;
   let to =
     switched?.body == null ? undefined : (JSON.parse(switched.body) as { to_version: number });
   if (to === undefined && started?.body != null) {
     const m = JSON.parse(started.body) as { migration_id: string; to_version: number };
-    const st = (
-      await tx.query<{ state: string }>("SELECT state FROM migrations WHERE id = $1", [
-        m.migration_id,
-      ])
-    ).rows[0]?.state;
+    const row = (
+      await tx.query<{ state: string; draft_id: string }>(
+        "SELECT state, draft_id FROM migrations WHERE id = $1",
+        [m.migration_id],
+      )
+    ).rows[0];
+    const st = row?.state;
     if (st === "switched") to = { to_version: m.to_version };
-    else migrating = { target_sv: m.to_version, state: st === "failed" ? "failed" : "building" };
+    else if (st === "failed") {
+      // Its cause as the failed event recorded it, the same as the receipt that failed it.
+      const cause = row === undefined ? undefined : await migrationCause(tx, row.draft_id);
+      migrating = {
+        target_sv: m.to_version,
+        state: "failed",
+        ...(cause !== undefined ? { cause } : {}),
+      };
+    } else migrating = { target_sv: m.to_version, state: "building" };
   }
   // A switch renaming the slot: its name in the version switched to, as compiled; never the slot's
   // name now, which a later rename changes (a repeat gives the original receipt).

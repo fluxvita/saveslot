@@ -474,7 +474,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   let closingStarted = false;
   // The server generation this process raised (the lock had alone) or read (had shared) at start.
   let generation: bigint | undefined;
-  // Who begins a build step's mark (08-schema-migration «重试的上限»): this process, and the number
+  // Who begins a build step's mark (08-schema-migration «重试的上限计的是没有进展的次数»): this process, and the number
   // of its control database connection, 1 at start and one more after each break.
   const processId = randomUUID();
   let controlConnection = 1;
@@ -814,6 +814,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           warn("migration_failed", {
             tenant,
             migration: r.migration,
+            reason: r.reason,
+            ...(r.cause !== undefined ? { cause: r.cause } : {}),
             ...(r.detail !== undefined ? { detail: r.detail } : {}),
           });
       },

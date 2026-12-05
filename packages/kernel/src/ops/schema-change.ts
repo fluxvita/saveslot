@@ -383,7 +383,7 @@ export async function draftChangeInTx(
       details: broken,
     });
   // A change that rebuilds a written table is never applied at once, whatever the policy: its
-  // migration holds the tenant (08 «构建与切换（一个写事务）»), which only a confirmation may set off
+  // migration holds the tenant (08 «分批构建»), which only a confirmation may set off
   // (07 «什么自动、什么不自动»). Each change on such a table is not `auto`, and the draft waits.
   // By item (04-contract-types `SchemaChange.auto`): a rename or a description on the same table
   // needs no rebuild and stays `auto`.

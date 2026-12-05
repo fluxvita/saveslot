@@ -47,7 +47,10 @@ const LENGTH = { row: 26, entity: 26, source: 16, item: 16, partition: 16 } as c
  */
 export interface ResolveHooks {
   /** The build's first step after the confirmation failed it: what failed, IDs and the kind, no value. */
-  readonly onMigrationFailed?: (migration: string, detail: string) => void;
+  readonly onMigrationFailed?: (
+    migration: string,
+    failed: { readonly reason: string; readonly cause?: string; readonly detail?: string },
+  ) => void;
   /**
    * The tenant's anchor store: a `deletion` item's `cancel` updates the deletion registry
    * (./deletion-cancel.ts). Without it, resolving a `deletion` item is `internal`.
@@ -65,7 +68,7 @@ export interface ResolveHooks {
    * the server mode takes it off the tenant directory. Not told for a step that left it building.
    */
   readonly onMigrationEnded?: (migration: string) => Promise<void>;
-  /** Who begins the first step's mark (08 «重试的上限»): the scheduler's owner in server mode. */
+  /** Who begins the first step's mark (08 «重试的上限计的是没有进展的次数»): the scheduler's owner in server mode. */
   readonly owner?: MarkOwner;
 }
 
@@ -235,8 +238,12 @@ async function afterConfirmation(
       now: ctx.now,
       ...(hooks.owner !== undefined ? { owner: hooks.owner } : {}),
     });
-    if (built.outcome === "failed" && built.detail !== undefined)
-      hooks.onMigrationFailed?.(id, built.detail);
+    if (built.outcome === "failed")
+      hooks.onMigrationFailed?.(id, {
+        reason: built.reason,
+        ...(built.cause !== undefined ? { cause: built.cause } : {}),
+        ...(built.detail !== undefined ? { detail: built.detail } : {}),
+      });
   } catch (e) {
     if (hooks.toEnd === true || migrationErrorClass(e) !== "retry") throw e;
     return result;
@@ -249,7 +256,12 @@ async function afterConfirmation(
       ...result,
       schema: {
         switched: false,
-        migration: { target_sv: step.to, state: "failed", item: result.id },
+        migration: {
+          target_sv: step.to,
+          state: "failed",
+          item: result.id,
+          ...(step.cause !== undefined ? { cause: step.cause } : {}),
+        },
       },
     };
   return result;

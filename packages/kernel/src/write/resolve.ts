@@ -24,6 +24,7 @@ import type {
   EntityId,
   ItemId,
   JsonValue,
+  MigrationFailureCause,
   OpNumber,
   PartitionId,
   RowId,
@@ -131,6 +132,7 @@ export interface ResolveReceipt {
       readonly target_sv: number;
       readonly state: "building" | "failed";
       readonly item?: ItemId;
+      readonly cause?: MigrationFailureCause;
     };
   };
   readonly replayed?: true;
