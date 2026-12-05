@@ -19,7 +19,9 @@ import {
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
+  type PurgeOptions,
   type PurgeOutcome,
+  PurgeRunningError,
   type QueryResult,
   type ReadTx,
   SESSION_SETTINGS,
@@ -43,7 +45,6 @@ import type {
   Durability,
   Envelope,
   HostSyncStats,
-  MaintainReply,
   MaintainStep,
   OpenResult,
   QueryReply,
@@ -488,6 +489,8 @@ export class PgliteTenantStore implements TenantStore {
   readonly #lock: DirLockHandle;
   readonly #onEvent: PgliteBackendOptions["onEvent"];
   readonly #purgeSteps: PgliteBackendOptions["purgeSteps"];
+  /** Whether a clean-up is running on this store: a second is refused while it does. */
+  #purging = false;
   #state: State = "open";
   #tail: Promise<unknown> = Promise.resolve();
   #closed: Promise<void> | undefined;
@@ -533,15 +536,27 @@ export class PgliteTenantStore implements TenantStore {
 
   /**
    * The in-place residue clean-up (02-architecture §7 «残留清理的做法»; the kernel port's
-   * `purgeResidue`): each of `tables` rewritten, ANALYZE, the statistics rewritten, then the
-   * write-ahead log (two checkpoints around a segment switch, and one more), and the check. Each
+   * `purgeResidue`): each of `tables` rewritten, its statistics cleared, ANALYZE, the statistics
+   * rewritten, then the
+   * write-ahead log (two checkpoints around a segment switch, and one more). Each
    * step is one request through the store's queue, so writes may come between two of them (what
    * they write holds no deleted text); before each, the owner is checked, as before a checkpoint.
    * There is no other session to wait for here (single-user mode). A name that is not one of the
    * store's tables is refused before any step runs. A step that fails ends the worker
    * (`worker_failed`): the instance may be broken, as after a failed checkpoint.
    */
-  async purgeResidue(tables: readonly string[]): Promise<PurgeOutcome> {
+  async purgeResidue(tables: readonly string[], opts: PurgeOptions = {}): Promise<PurgeOutcome> {
+    if (this.#purging) throw new PurgeRunningError();
+    this.#purging = true;
+    try {
+      return await this.#purgeResidue(tables, opts);
+    } finally {
+      this.#purging = false;
+    }
+  }
+
+  /** `purgeResidue`, one at a time on this store. */
+  async #purgeResidue(tables: readonly string[], opts: PurgeOptions): Promise<PurgeOutcome> {
     const names = [...new Set(tables)].sort();
     const known = new Set(
       await this.read(async (tx) =>
@@ -558,18 +573,23 @@ export class PgliteTenantStore implements TenantStore {
     }
     const steps: MaintainStep[] = [
       ...names.map((table) => ({ op: "rewrite" as const, table })),
+      // Cleared before ANALYZE gathers them again: a table a deletion emptied gets none, and its
+      // old ones would stay live (02-architecture §7 «残留清理的做法», step 3).
+      ...names.map((table) => ({ op: "clear_statistics" as const, table })),
       { op: "analyze" },
       { op: "rewrite_statistics" },
       { op: "checkpoint" },
       { op: "switch_wal" },
       { op: "checkpoint" },
       { op: "checkpoint" },
-      { op: "check" },
     ];
-    let last: MaintainReply = {};
-    for (const step of this.#purgeSteps?.(steps) ?? steps)
-      last = await this.#enqueue(() => this.#maintain(step));
-    return last.notRemovable === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
+    for (const step of this.#purgeSteps?.(steps) ?? steps) {
+      // Stopped between two steps: the one that ran finished, none after it runs.
+      if (opts.signal?.aborted === true) return { ok: false, why: "stopped" };
+      await this.#enqueue(() => this.#maintain(step));
+    }
+    // No other session to wait for (single-user mode): every step done is done.
+    return { ok: true };
   }
 
   async snapshot(): Promise<SnapshotRef> {
@@ -696,11 +716,11 @@ export class PgliteTenantStore implements TenantStore {
   }
 
   /** One step of `purgeResidue`, the owner checked first; one that fails ends the worker. */
-  async #maintain(step: MaintainStep): Promise<MaintainReply> {
+  async #maintain(step: MaintainStep): Promise<null> {
     this.#ensureUsable();
     this.#checkOwner();
     try {
-      return await this.#worker.call<MaintainReply>({ kind: "maintain", step });
+      return await this.#worker.call<null>({ kind: "maintain", step });
     } catch (e) {
       const code = e instanceof PgliteStoreError ? (e.sqlState ?? e.code) : "unknown";
       this.#onEvent?.("purge_failed", { step: step.op, code });

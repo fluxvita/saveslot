@@ -22,7 +22,6 @@ import type {
   Durability,
   Envelope,
   ErrorCode,
-  MaintainReply,
   MaintainStep,
   OpenParams,
   OpenResult,
@@ -32,7 +31,6 @@ import type {
   UpgradeReply,
   WireError,
 } from "./protocol.ts";
-import { deadNotRemovable } from "./residue-check.ts";
 
 class WorkerError extends Error {
   readonly code: ErrorCode;
@@ -436,15 +434,17 @@ async function analyzeTables(pg: PGlite): Promise<void> {
  * statement that fails is thrown, and the main thread ends this worker (`worker_failed`): the
  * instance may be broken, as after a failed checkpoint.
  * - `rewrite`: `VACUUM FULL` of one of the store's tables, named, checked to be one.
+ * - `clear_statistics`: the statistics of one of the store's tables and of each of its indexes,
+ *   every column, cleared (`pg_clear_attribute_stats`): ANALYZE of a table a deletion emptied
+ *   writes none and would leave the old ones live; cleared, they are dead rows.
  * - `analyze`: ANALYZE as after a write (`analyzeTables`): it replaces the statistics of the data
  *   before the deletion, and leaves the old statistics rows dead.
  * - `rewrite_statistics`: `VACUUM FULL pg_statistic`, after ANALYZE, which leaves those rows dead.
  *   No other session holds a snapshot here (PostgreSQL in single-user mode): nothing to wait for.
  * - `checkpoint`, `switch_wal`: the log written so far is no longer needed, and with
  *   `wal_recycle = off` (durability.ts) the segments holding it are removed, not reused.
- * - `check`: `VACUUM (VERBOSE) pg_statistic`, its count of rows dead but not yet removable.
  */
-async function maintain(step: MaintainStep): Promise<MaintainReply> {
+async function maintain(step: MaintainStep): Promise<null> {
   const pg = requireDb();
   if (session) throw new Error("a transaction is open in the DB Worker");
   switch (step.op) {
@@ -457,30 +457,37 @@ async function maintain(step: MaintainStep): Promise<MaintainReply> {
       const name = r.rows[0]?.name;
       if (name === undefined) throw new Error(`not a table of the store: ${step.table}`);
       await pg.exec(`VACUUM FULL public.${name}`);
-      return {};
+      return null;
+    }
+    case "clear_statistics": {
+      const r = await pg.query<{ id: number }>(
+        `SELECT oid::int AS id FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname = $1`,
+        [step.table],
+      );
+      const id = r.rows[0]?.id;
+      if (id === undefined) throw new Error(`not a table of the store: ${step.table}`);
+      await pg.query(
+        `SELECT count(pg_clear_attribute_stats(n.nspname::text, c.relname::text, a.attname::text, false))
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
+         WHERE a.attnum > 0 AND NOT a.attisdropped
+           AND (c.oid = $1::oid OR c.oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = $1::oid))`,
+        [id],
+      );
+      return null;
     }
     case "analyze":
       await analyzeTables(pg);
-      return {};
+      return null;
     case "rewrite_statistics":
       await pg.exec("VACUUM FULL pg_statistic");
-      return {};
+      return null;
     case "checkpoint":
       await pg.exec("CHECKPOINT");
-      return {};
+      return null;
     case "switch_wal":
       await pg.query("SELECT pg_switch_wal()");
-      return {};
-    case "check": {
-      const lines: string[] = [];
-      await pg.query("VACUUM (VERBOSE) pg_statistic", [], {
-        onNotice: (n) => lines.push(n.message ?? ""),
-      });
-      const n = deadNotRemovable(lines);
-      if (n === undefined)
-        throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
-      return { notRemovable: n };
-    }
+      return null;
   }
 }
 

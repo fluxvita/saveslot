@@ -258,6 +258,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/principals.ts": { why: META, readers: { PRINCIPALS: 1 } },
     // The slot's current policy block, written again whole with a new auto_apply.
     "ops/policy.ts": { why: META, readers: { policyBlock: 1 } },
+    // A tombstone's `positions` block: where the blocks it cleared were, not what they held.
+    "ops/purge-residue.ts": { why: META, readers: { planOf: 1 } },
     "ops/schema-change.ts": {
       why: META,
       readers: { compiledOf: 1, receiptOf: 1, draftChangeInTx: 2 },

@@ -48,7 +48,7 @@ const WAL_SIZE = { max_wal_size: "64", min_wal_size: "32" } as const; // MB, as 
 /**
  * Old log segments are removed at a checkpoint, not renamed for reuse with their content: a reused
  * segment keeps a deleted text until it is written over (02-architecture §7 «残留清理的做法», step
- * 6). The WAL stays bounded all the same (experiment 7's report).
+ * 7). The WAL stays bounded all the same (experiment 7's report).
  */
 const WAL_RECYCLE = { wal_recycle: "off" } as const;
 const walParams = [
