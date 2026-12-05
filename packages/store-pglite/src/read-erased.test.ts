@@ -4,16 +4,26 @@
 //
 // The executed state is made here by the step 3 rules of the decision record on the version table
 // after erasure, applied to the version table by hand (`erase`), and the stretch recorded in
-// `erased_stretches`: what the tombstone's apply leaves. Fictional IDs and data.
+// `erased_stretches`: what the tombstone's apply leaves; and, in the last group, by a deletion
+// confirmed and carried out (`executeDeletion`), its tombstone applied. Fictional IDs and data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
+  confirmDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   history,
   pending,
+  previewDeletion,
+  query,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -432,6 +442,80 @@ describe("changes across an erased stretch", () => {
       for (const x of atC.fields.name) {
         expect(x.before).toBeUndefined();
         expect(x.valid).toBeDefined();
+      }
+    },
+    T,
+  );
+});
+
+describe("reads after a deletion carried out by its tombstone", () => {
+  it(
+    "as_of, changes and the query of a row whose correction was deleted and executed: the stretch the tombstone recorded, read as above",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-read-erased-anchor-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const said = (text: string) => [{ kind: "user_message", text }];
+        const a = await w({
+          evidence: said("the first note says one"),
+          ops: [{ intent: "insert", table: "notes", set: { what: "one" } }],
+        });
+        const row = a.ops[0].target.row as string;
+        const b = await w({
+          evidence: said("no, it says two"),
+          ops: [{ intent: "correct", table: "notes", row, set: { what: "two" } }],
+        });
+        const other = await w({
+          evidence: said("another note"),
+          ops: [{ intent: "insert", table: "notes", set: { what: "else" } }],
+        });
+        const [source] = (
+          await rows<{ source_id: string }>(
+            `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+             WHERE c.path = 'text' AND position('no, it says two' in c.body) > 0`,
+          )
+        ).map((x) => x.source_id);
+        const { binding } = await previewDeletion(s.store, { sources: [source as string] });
+        const d = (await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: "dc_read_erased",
+        })) as Any;
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: d.deletion.id,
+          now: "2026-11-05T04:00:00.000Z",
+        } as never);
+        const [o, c] = [opOf(b), Number(d.seq)];
+        expect(
+          await rows("SELECT row_id, rec_from::int AS o, rec_to::int AS c FROM erased_stretches"),
+        ).toEqual([{ row_id: row, o, c }]);
+
+        const at = (seq: number) => h({ table: "notes", row, mode: "as_of", as_of: seq });
+        expect((await at(opOf(a))).rows.map((r: Any) => r.values.what)).toEqual(["one"]);
+        for (const x of [o, opOf(other), c - 1]) {
+          const inside = await at(x);
+          expect({ x, rows: inside.rows, mark: inside.partially_deleted }).toEqual({
+            x,
+            rows: [],
+            mark: true,
+          });
+        }
+        const after = await at(c);
+        expect(after.rows.map((r: Any) => r.values.what)).toEqual(["one"]);
+        expect(after.partially_deleted).toBeUndefined();
+
+        const all = await h({ table: "notes", row, mode: "changes", since: 0 });
+        expect(all.partially_deleted).toBe(true);
+        const seqs = all.changes
+          .filter((e: Any) => e.target.row === row)
+          .map((e: Any) => Number(e.seq));
+        expect(seqs).toContain(o);
+        expect(seqs).toContain(c);
+        expect(JSON.stringify(all)).not.toContain('"two"');
+        const now = (await query(s.store, ctx(), { table: "notes" })).rows as Any[];
+        expect(now.map((r) => r.values.what).sort()).toEqual(["else", "one"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
     },
     T,
