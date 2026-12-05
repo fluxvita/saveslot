@@ -1528,7 +1528,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - `positions` 一般等于对应 `deletion.confirmed` 的 `positions`；块已被更早的墓碑清空的跳过，不重复列。
 - **导入时补的墓碑**（`reason: "import_placeholder"`）：导出默认把宽限期内待删除的块换成占位（§8），这些内容不在文件里。导入紧接着 `tenant.imported` 为每一项这样的删除补一条墓碑，排在它之后；这些删除在目标处不可撤回，对应的 `deletion` 事项按到期关闭。这样存储里只有"在"与"已移除"两种真实状态，不留表现成可撤回却撤回不了的占位。
 - 墓碑永不过期。
-- `apply`：把 `positions` 列出的每个块清空并记 `removed_by` = 本事件的 `seq`；清掉各版本物理表（含退役表）、版本表、`pending_entries`、`partitions`、请求键索引、全文索引、`premise_decls` 里的业务时间中由这些块得出的内容；对 `positions` 涉及的每个键，从冻结集合里去掉这项删除的 ID，再按[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「持有者怎么定」重算持有者（去掉的是补键那次写入的键贡献时，条目指回 `key_from` 那一行，前提是它的键贡献仍在；否则去掉条目）；集合里还有别的删除 ID 时仍是冻结；`deletions` 置为已执行。当前业务状态不变。
+- `apply`：把 `positions` 列出的每个块清空并记 `removed_by` = 本事件的 `seq`；清掉各版本物理表（含退役表）、`pending_entries`、`partitions`、请求键索引、全文索引、`premise_decls` 里的业务时间中由这些块得出的内容；版本表不逐格清值，按 [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除执行时的版本表」：对这项删除碰到的每一行或实体（按对应 `deletion.confirmed` 的 `positions` 认，不按本事件的），在它所在表的每一张物理版本表（含退役表）上去掉它在一段记录时间里的格、往 `erased_stretches` 写一行，并重算无时间表这一行的 `last_ver`；对 `positions` 涉及的每个键，从冻结集合里去掉这项删除的 ID，再按[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「持有者怎么定」重算持有者（去掉的是补键那次写入的键贡献时，条目指回 `key_from` 那一行，前提是它的键贡献仍在；否则去掉条目）；集合里还有别的删除 ID 时仍是冻结；`deletions` 置为已执行。当前业务状态不变。
 
 ### 5.10 前提
 
@@ -1588,7 +1588,8 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 当前租户 ID | 最近一条 `tenant.genesis` 或 `tenant.imported` 的 `tenant` |
 | slot、当前版本指针、当前策略 | `schema.compiled` 的 `compiled`；`schema.switched` 的 `target`；`slot.policy_set`；`slot.removed`（删去） |
 | schema 版本表、迁移状态、数据目录的结构部分 | `schema.*`；`slot.removed`（删去它的数据目录，schema 版本表保留） |
-| 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空）；`slot.removed`（删去物理表与计数） |
+| 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空；版本表上去掉被碰到的行在一段记录时间里的格，见下一行）；`slot.removed`（删去物理表与计数） |
+| 抹掉的记录时间段 `erased_stretches` | `deletion.executed`，连同对应 `deletion.confirmed` 的 `positions`、各 `write.base` 的 `target`，以及被列入的 `restated/*` 所在的删除确认或撤回事件的 `results/*/target`（[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除执行时的版本表」）；`slot.removed`（删去这个 slot 的表的行） |
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
 | 派生表、分组映射、派生读集 | `write.derived`（含切换里填表的那些）；`schema.switched`（规则版本变了的派生表换空的新物理表，原有的映射不再被持有） |
