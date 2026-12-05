@@ -28,6 +28,19 @@ export interface CellEnds {
   readonly listed: boolean;
   /** Whether a block holds the item's interval: false for a revoke of the whole entity. */
   readonly spanned?: boolean;
+  /** A cell a deletion's results gave, no contribution: its ends are its own bounds. */
+  readonly own?: boolean;
+  /**
+   * Not a cell: existence a write-back restored, which has none (store/readable-content.ts
+   * `restoredExistence`). Its ends are its interval, resolved; it votes only where a revoke cell
+   * meets P with an end it does not state (`restoreVotes`).
+   */
+  readonly restored?: boolean;
+  /**
+   * Not a cell: a field item in effect, which may lie under a revoke with no cell there
+   * (store/readable-content.ts `underItems`); it votes only where nothing else does (`underVotes`).
+   */
+  readonly under?: boolean;
 }
 
 /** A cell as the ends are worked out from: its field, its business interval, where its ends came from. */
@@ -57,6 +70,7 @@ function withheld(c: EndCell, side: "from" | "to"): boolean {
 function endsAt(c: EndCell, side: "from" | "to", p: string | null): boolean {
   const e = c.ends;
   if (e === null || e === undefined) return false;
+  if (e.own === true) return side === "to" ? c.vt === p : p !== null && c.vf === p;
   if (side === "to") return p === null ? (e.to ?? null) === null : e.to === p;
   return p !== null && e.from === p;
 }
@@ -112,11 +126,15 @@ function rowEndWithheld(
     const v = vote(mine, revokes, p, start);
     if (v !== undefined) votes.push(v);
   }
-  // Existence: a revoke's own end, where the stretch meets its gap.
+  // Existence: a revoke's own end, where the stretch meets its gap; where the gap's end there is not
+  // the revoke's own, the existence a write-back restored up to it (`restoreVotes`).
   if (p !== null) {
     const gap = revokes.find((c) => (start ? c.vt === p : c.vf === p));
     if (gap !== undefined && endsAt(gap, start ? "to" : "from", p))
       votes.push(withheld(gap, start ? "to" : "from"));
+    else if (gap !== undefined) votes.push(...restoreVotes(cells, p));
+    if (votes.length === 0 && gap !== undefined && !endsAt(gap, start ? "to" : "from", p))
+      votes.push(...underVotes(cells, p, start ? "to" : "from"));
   }
   return votes.length > 0 && votes.every((x) => x);
 }
@@ -150,8 +168,21 @@ const meets = (c: EndCell, p: string | null): boolean =>
   p === null ? c.vt === null : c.vf === p || c.vt === p;
 
 /**
+ * Whether a revoke cell `c` meets P with an end the revoke does not state itself there: a revoke
+ * of the whole entity has no interval of its own (`unspanned`), and a revoke of an interval holds
+ * cells only where there was existence to revoke, so a cell of it cut short of its interval ends
+ * where that existence did. Such an end is resolved from the existence it revoked.
+ */
+const borrowedEnd = (c: EndCell, p: string | null): boolean => {
+  if (!meets(c, p)) return false;
+  if (unspanned(c)) return true;
+  if (p === null) return !endsAt(c, "to", null);
+  return (c.vf === p && !endsAt(c, "from", p)) || (c.vt === p && !endsAt(c, "to", p));
+};
+
+/**
  * One side's vote on `target`'s end at P (`targetEndWithheld`); undefined when nothing there gives
- * it. The walk back through revokes of the whole entity needs no bound: `prior` gives the cells in
+ * it. The walk back through revokes (`borrowedEnd`) needs no bound: `prior` gives the cells in
  * effect just before the revoke's operation, so a revoke found there was recorded earlier, and
  * each step goes to an earlier operation.
  */
@@ -165,12 +196,14 @@ function sideVote(
   const all = cells.filter((c) => c.field_id === "existence" && c.revoked === true);
   const revokes = all.filter((c) => !unspanned(c));
   if (target !== "existence") {
-    return vote(
-      cells.filter((c) => c.field_id === target),
-      revokes,
-      p,
-      start,
-    );
+    const mine = cells.filter((c) => c.field_id === target);
+    const v = vote(mine, revokes, p, start);
+    if (v !== undefined) return v;
+    // A cell of the field meeting P where no item of it ends: cut short by the row's existence
+    // (the field's item runs on, the row does not exist past P). That end is existence's: as the
+    // row's end is judged, by every field with an end at P and a revoke there.
+    const cut = mine.some((c) => (p === null ? c.vt === null : c.vf === p || c.vt === p));
+    return cut ? sideVote(cells, "existence", p, start, prior) : undefined;
   }
   // Existence changes where the fields that make it exist start or stop, or a revoke does: as a
   // row's end (`rowEndWithheld`), withheld only when every one with an end at P has it withheld.
@@ -187,14 +220,51 @@ function sideVote(
   }
   const r = vote(revokes, revokes, p, start);
   if (r !== undefined) votes.push(r);
-  // A revoke of the whole entity meeting P: the existence it revoked votes, as it stood then.
+  // A revoke meeting P with an end it does not state there (`borrowedEnd`): existence a write-back
+  // restored up to P votes (`restoreVotes`), and the existence it revoked, as it stood then.
+  const lent = all.filter((x) => borrowedEnd(x, p));
+  if (lent.length > 0) votes.push(...restoreVotes(cells, p));
   if (prior !== undefined)
-    for (const c of all.filter((x) => unspanned(x) && meets(x, p))) {
+    for (const c of lent) {
       const v = sideVote(prior(c), "existence", p, start, prior);
       if (v !== undefined) votes.push(v);
     }
+  // Nothing else gives the revoke cell's end there: the field items lying under it (`underVotes`).
+  if (votes.length === 0 && p !== null)
+    for (const c of lent) votes.push(...underVotes(cells, p, c.vf === p ? "from" : "to"));
   if (votes.length > 0) return votes.every((x) => x);
   return undefined;
+}
+
+/**
+ * The votes of existence a write-back restored (`restored`) with an end at P: called only where a
+ * revoke cell meets P with an end it does not state, the cut the revoke shows again past the
+ * write-back. A write-back's interval is a resolved end: withheld when the block recording it is
+ * listed (03-deletion «版本表»).
+ */
+function restoreVotes(cells: readonly EndCell[], p: string | null): boolean[] {
+  if (p === null) return [];
+  const out: boolean[] = [];
+  for (const w of cells) {
+    if (w.field_id !== "existence" || w.ends?.restored !== true) continue;
+    if (endsAt(w, "to", p)) out.push(withheld(w, "to"));
+    else if (endsAt(w, "from", p)) out.push(withheld(w, "from"));
+  }
+  return out;
+}
+
+/**
+ * The votes of the field items in effect (`under`) with an end at P on `side`: the side of the
+ * revoke cell's own end there, so that each lies under the cell next to P (a revoke cell is given
+ * where a field item lies under it, apply/settle.ts). A fallback: called only where nothing else
+ * votes, as any in-effect item with that end does (a superseded one too).
+ */
+function underVotes(cells: readonly EndCell[], p: string, side: "from" | "to"): boolean[] {
+  const out: boolean[] = [];
+  for (const w of cells)
+    if (w.field_id === "existence" && w.ends?.under === true && endsAt(w, side, p))
+      out.push(withheld(w, side));
+  return out;
 }
 
 /** For each stretch, whether its start and its end are withheld. */
