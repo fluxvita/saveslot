@@ -937,6 +937,11 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   orphaned_sources_total: number;
   /** Advance notice: rows whose premise is the values that will be changed carry premise_changed (reason: deleted) after the deletion; they are not deleted themselves. rows has at most 50 rows, and count is the total. Not given when there are none. */
   premise_affected?: PremiseAffected;
+  /** Rows that will lose a stretch of record history at the execution (data-model 03-deletion "The version table when a deletion is executed"): from the earliest deleted write of the row until this deletion is confirmed.
+   *  from is the start of the stretch; values_unchanged: the values do not change because of this deletion, only the history goes. At most 50 entries, with the total and the count per table. None of the three is given when there is no such row. */
+  history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: Array<{ table: TableName; count: number }>;
   /** Local mode: if saveslot is not running at expiry, the physical erasure is carried out at the next start. */
   local_deferred?: true;
   reextract?: Array<{ target: TargetRef; fields: FieldName[] }>;   // @later
@@ -1820,6 +1825,10 @@ interface DeleteResult extends CommonResult {
   orphaned_sources: DeletionPreviewResult["orphaned_sources"];
   orphaned_sources_total: number;
   premise_affected?: PremiseAffected;   // dependent rows whose premise value the deletion changed: premise_changed (reason: deleted) is already attached
+  /** As in the preview; each row also carries to: the end of the stretch, which is this receipt's seq. At the execution these rows' ver becomes at least seq, and the ver given in rows is still accepted. */
+  history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: DeletionPreviewResult["history_erased_tables"];
   local_deferred?: true;
   derived: DerivedChange[];
   derived_total: number;
