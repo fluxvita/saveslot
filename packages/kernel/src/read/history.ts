@@ -44,6 +44,7 @@ import {
   parseDateTime,
 } from "../request/index.ts";
 import { computedAtRead } from "../rules/index.ts";
+import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
 import { versionOps } from "../store/version-ops.ts";
@@ -751,7 +752,14 @@ export async function asOfInTx(
     from?: string;
     to?: string | null;
   }[] = [];
-  if (recorded !== undefined) {
+  // A row inside a stretch an executed deletion erased (o ≤ X < c) has no cell at X: it is not
+  // listed, and the result says something was left out (data-model 03-deletion «删除执行时的版本表»).
+  const erased = inErasedStretch(
+    (await erasedStretches(tx, src.id, [target.id])).get(target.id) ?? [],
+    point.seq,
+  );
+  if (erased) partial = true;
+  if (recorded !== undefined && !erased) {
     const cells = await cellsAsOf(tx, src, target.id, point.seq);
     const ver = `h${recorded.op}.${restore}`;
     // Ref values naming a target revoked then (`dangling_ref`), in tables the caller can see.
