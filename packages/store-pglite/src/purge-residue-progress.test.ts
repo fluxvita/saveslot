@@ -381,7 +381,7 @@ describe("the progress", () => {
       const ledger = await slotId("ledger");
       const t1 = await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
       await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
-      // Each reason kept with what tells the operator more: the holders, the view.
+      // Each reason kept with what tells the operator more: the holders, the view, the step.
       const holders = [{ kind: "session", database: "elsewhere", pid: 7 }] as const;
       for (const [outcome, detail] of [
         [{ ok: false, why: "snapshot_timeout", holders }, { holders }],
@@ -389,6 +389,7 @@ describe("the progress", () => {
           { ok: false, why: "horizon_unreadable", view: "pg_prepared_xacts", sqlState: "42501" },
           { view: "pg_prepared_xacts", sqlState: "42501" },
         ],
+        [{ ok: false, why: "lock_timeout", step: "rewrite" }, { step: "rewrite" }],
       ] as const) {
         const { store } = answering(outcome);
         const at = now();
