@@ -487,6 +487,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
   | 情形 | 被删内容经接口读得到吗 | 策略 |
   |---|---|---|
   | 到期的物理删除失败（磁盘满、锁超时、后端报错） | 读不到：确认时就已逻辑删除 | 照常对外服务；按退避重试；这项删除在 `saveslot status`、`saveslot doctor`、事项详情里标"逾期未物理删除"；服务器模式同时告警 |
+  | 落账之前的核对不过：落账之后仍有格的给出者在这项删除的位置列表里（data-model 03-deletion「删除执行时的版本表」） | 读不到：墓碑事务回滚，读仍按宽限期的规则 | 照常对外服务；按上一行的退避重试，每次打开租户也试一次；`saveslot doctor` 列为不通过（删除 ID、表与行数，不写值），`saveslot status` 与事项详情标"逾期未物理删除"；服务日志记 `deletion_execution_inconsistent`，服务器模式同时告警 |
   | 要清的内容块校验和不符 | 读不到 | 照删；在 `verify` 里如实报告 |
   | 残留清理的语句报错（权限类除外） | 读不到 | 照常对外服务；PGlite 上按 worker 故障处理（结束 worker、存储进入 `worker_failed`，与其他 worker 故障同一条路）；进度不推进，重开后从头重做 |
   | 原地清理遇到权限类的报错（PostgreSQL） | 读不到 | 不反复重试原地那一串：这个租户的残留不清，留在库的文件里；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`，下文「拿不到下一节的权限时」）；同一次打开里不再试，补齐之后，下次打开再清 |
@@ -980,6 +981,7 @@ interface AnchorStore {
   | `keepalive_refused` | 一条控制面库连接设不了 TCP keepalive（`connection`），退回服务器自己的 |
   | `config_fingerprint_changed` | 独占地启动时，各进程相同的配置变了（只带变了的项名，[`06-cli.md`](06-cli.md) §4.1） |
   | `call_record_failed` | 这一分钟丢掉了调用记录（上一节「调用记录」） |
+  | `deletion_execution_inconsistent` | 一项到期的物理删除在落账之前的核对不过，墓碑事务回滚（删除 ID、表 ID、行数，§7「物理删除按时执行」） |
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |

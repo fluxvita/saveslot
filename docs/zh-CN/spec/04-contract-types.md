@@ -934,6 +934,11 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   orphaned_sources_total: number;
   /** 预告：以将被改动的值为前提的行，删除后带 premise_changed（reason: deleted）；它们自己不被删除。rows 最多 50 行，count 是总数。没有时不给。 */
   premise_affected?: PremiseAffected;
+  /** 执行时将失去一段记录历史的行（data-model 03-deletion「删除执行时的版本表」）：从这一行最早一次被删的写入起、到确认这次删除为止。
+   *  from 是段的起点；values_unchanged：值不会因这次删除而变，只是历史没了。最多 50 条，另给总数与逐表行数。没有这样的行时三项都不给。 */
+  history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: Array<{ table: TableName; count: number }>;
   /** 本机模式：到期时若 saveslot 没在运行，物理删除在下次启动时执行。 */
   local_deferred?: true;
   reextract?: Array<{ target: TargetRef; fields: FieldName[] }>;   // @later
@@ -1819,6 +1824,10 @@ interface DeleteResult extends CommonResult {
   orphaned_sources: DeletionPreviewResult["orphaned_sources"];
   orphaned_sources_total: number;
   premise_affected?: PremiseAffected;   // 删除让前提的值变了的依赖行：已带上 premise_changed（reason: deleted）
+  /** 同预览；每行另带 to：段的终点，就是本回执的 seq。执行时这些行的 ver 至少变成 seq，rows 里给的 ver 仍被接受。 */
+  history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: DeletionPreviewResult["history_erased_tables"];
   local_deferred?: true;
   derived: DerivedChange[];
   derived_total: number;
