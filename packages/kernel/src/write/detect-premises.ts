@@ -24,8 +24,10 @@ import type {
 import { type PremiseScope, premiseDelta, stateAt } from "../delta/index.ts";
 import type { NewEvent } from "../log/index.ts";
 import { decodeColumns } from "../request/index.ts";
+import { inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
+import { stretchesOf } from "./erased-versions.ts";
 import { reasonOf } from "./premises.ts";
 
 /** A declaration as `premise_decls` has it. */
@@ -143,6 +145,7 @@ export async function detectPremises(
     const decls = (await inForce(tx, id)).filter((d) => !(d.op === op && d.seen_op === op));
     if (decls.length === 0) continue;
     const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });
+    const stretches = await stretchesOf(tx, t.id, id);
     const before = await read(op - 1);
     const after = await read(op);
     const changed: { op: number; i: number; j: number; reason: string }[] = [];
@@ -156,7 +159,13 @@ export async function detectPremises(
         // this one reads no history.
         if (premiseDelta(before, after, scope).length > 0)
           changed.push({ ...ref, reason: await reasonOf(tx, t, id, op, before, after, scope) });
-      } else if (premiseDelta(await read(seenAt(d)), after, scope).length === 0) {
+      } else if (
+        // Seen in one of the row's erased stretches: the value seen is not readable to compare,
+        // so a changed one is not taken back (the decision on the version table after erasure, §7,
+        // fifth point), even where that value itself was not deleted.
+        !inErasedStretch(stretches, seenAt(d)) &&
+        premiseDelta(await read(seenAt(d)), after, scope).length === 0
+      ) {
         matched.push(ref);
       }
     }

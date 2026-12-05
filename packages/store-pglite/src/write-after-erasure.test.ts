@@ -1,0 +1,775 @@
+// The write side after a deletion is carried out (03-deletion «删除执行时的版本表»; the decision
+// record version-table-after-erasure.md §7): a `ver` that was the row's before the deletion ran gets
+// the same answer after it, though the row's cells over [o, c) are gone; where the answer may
+// differ (exception one, the fallback, a premise) it is written in each case. Each case is run
+// twice from an empty storage, once without carrying out the deletion and once carrying it out,
+// and the two answers compared. Fictional names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  previewDeletion,
+  query,
+  type ReadTx,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 240_000;
+const TENANT = `tn_${"7".repeat(26)}`;
+const U = `u_${"1".repeat(26)}`;
+const O = `u_${"2".repeat(26)}`;
+
+const LUNCH = {
+  name: "lunches",
+  kind: "base",
+  description: "one row per lunch",
+  time: { type: "none" },
+  fields: [
+    { name: "amount", type: "text", required: true, description: "what it cost" },
+    { name: "place", type: "text", description: "where" },
+  ],
+};
+
+let s: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+const now = () => `2026-11-10T08:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
+const ctx = (actor = U) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const w = (ops: unknown[], evidence: string, actor = U): Promise<Any> =>
+  write(s.store, ctx(actor), { sv: 1, evidence: [{ kind: "user_message", text: evidence }], ops });
+const rows = async (q: string, params: unknown[] = []) =>
+  (await s.store.read((tx: ReadTx) => tx.query(q, params as never))).rows as Record<
+    string,
+    unknown
+  >[];
+const sourceId = async (text: string) =>
+  (
+    await rows(
+      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%${JSON.stringify(text)}%`],
+    )
+  )[0]?.["source_id"] as string;
+let handles = 0;
+const deleteSaid = async (text: string, by = U): Promise<Any> => {
+  const { binding } = await previewDeletion(s.store, { sources: [await sourceId(text)] });
+  return confirmDeletion(s.store, anchor, ctx(by), { binding, handle: `dc_${++handles}` });
+};
+const execute = (id: string) =>
+  executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
+
+/** An empty storage with the slot. */
+async function fresh() {
+  await s.reset();
+  minute = 0;
+  handles = 0;
+  rmSync(dir, { recursive: true, force: true });
+  dir = mkdtempSync(join(tmpdir(), "saveslot-write-after-erasure-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCH] },
+  });
+}
+
+/** What a write answered, for comparing: its fields' results (with `merged`), or its error. */
+async function answer(p: () => Promise<Any>): Promise<unknown> {
+  try {
+    const r = await p();
+    return {
+      ops: (r.ops as Any[]).map((o) => ({
+        // A field merged from an older version (04-contract §5.4) as "applied+merged".
+        fields: Object.fromEntries(
+          Object.entries(o.fields ?? {}).map(([k, v]) => [
+            k,
+            `${(v as Any).result}${(v as Any).merged === true ? "+merged" : ""}`,
+          ]),
+        ),
+      })),
+    };
+  } catch (e) {
+    const x = e as Any;
+    return { error: x.code, reason: x.detail?.reason };
+  }
+}
+
+/**
+ * The answers to `probe` after `build`, without carrying out the deletion `build` confirms and
+ * carrying it out: `[before, after]`, each from an empty storage. `build` returns the deletion's
+ * receipt (and those of others to carry out first, `also`) and whatever `probe` needs.
+ */
+async function twice<X>(
+  build: () => Promise<{ deletion: Any; also?: readonly Any[]; x: X }>,
+  probe: (x: X) => Promise<unknown>,
+): Promise<[unknown, unknown, { after: X; erased: Record<string, unknown>[] }]> {
+  await fresh();
+  const one = await build();
+  const before = await probe(one.x);
+  await fresh();
+  const two = await build();
+  for (const d of [...(two.also ?? []), two.deletion]) await execute(d.deletion.id);
+  const erased = await rows(
+    "SELECT row_id, rec_from::int AS o, rec_to::int AS c FROM erased_stretches",
+  );
+  const after = await probe(two.x);
+  return [before, after, { after: two.x, erased }];
+}
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-write-after-erasure-");
+  dir = mkdtempSync(join(tmpdir(), "saveslot-write-after-erasure-anchor-"));
+}, T);
+afterAll(async () => {
+  await s?.close();
+  rmSync(dir, { recursive: true, force: true });
+}, T);
+
+/**
+ * #7 a lunch at home; #10 the place changed to the cafe (evidence S); #13 another writer, having seen
+ * #10, changes it to the park; then S deleted (the value as it was: the park). The row's stretch is
+ * [10, c).
+ */
+async function cafeThenPark() {
+  const r7 = await w(
+    [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+    "lunch at home",
+  );
+  const row = r7.ops[0].target.row as string;
+  const r10 = await w(
+    [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+    "it was the cafe, said by S",
+  );
+  const r13 = await w(
+    [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "park" } }],
+    "no, the park",
+    O,
+  );
+  const deletion = await deleteSaid("it was the cafe, said by S");
+  return { deletion, x: { row, r7, r10, r13 } };
+}
+
+describe("a ver in a row's erased stretch: the same answer before and after the deletion runs", () => {
+  it(
+    "a ver before a later change missed it; the ver of the last change is current",
+    async () => {
+      type X = Awaited<ReturnType<typeof cafeThenPark>>["x"];
+      const missed = (x: X) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: x.r10.ops[0].ver,
+                set: { place: "zoo" },
+              },
+            ],
+            "the zoo",
+          ),
+        );
+      const [b1, a1, { erased }] = await twice(cafeThenPark, missed);
+      expect(erased.length).toBe(1);
+      expect(a1).toEqual(b1);
+      expect(b1).toEqual({ ops: [{ fields: { place: "candidate" } }] });
+      const current = (x: X) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: x.r13.ops[0].ver,
+                set: { amount: "15" },
+              },
+            ],
+            "it cost 15",
+          ),
+        );
+      const [b2, a2] = await twice(cafeThenPark, current);
+      expect(a2).toEqual(b2);
+      expect(b2).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+      // After it runs, the ver a read gives (c) is current as well.
+      const read = (x: X) =>
+        answer(async () => {
+          const r = await query(s.store, ctx(), { table: "lunches" });
+          const ver = (r.rows as Any[]).find((y) => y.row === x.row).ver;
+          return w(
+            [{ intent: "update", table: "lunches", row: x.row, ver, set: { amount: "16" } }],
+            "it cost 16",
+          );
+        });
+      const [, a3] = await twice(cafeThenPark, read);
+      expect(a3).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+    },
+    T,
+  );
+
+  it(
+    "exception one: a candidate's operation in the stretch is not the row's version before, is after",
+    async () => {
+      // #13 another writer from #7's ver: a candidate, no cell.
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+          "it was the cafe, said by S",
+        );
+        const r13 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "park" } }],
+          "no, the park",
+          O,
+        );
+        expect(r13.ops[0].fields.place.result).toBe("candidate");
+        const deletion = await deleteSaid("it was the cafe, said by S");
+        return { deletion, x: { row, r13 } };
+      };
+      const probe = (x: { row: string; r13: Any }) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: `v${x.r13.seq}.0`,
+                set: { amount: "15" },
+              },
+            ],
+            "it cost 15",
+          ),
+        );
+      const [before, after] = await twice(build, probe);
+      expect(before).toEqual({ error: "invalid_argument", reason: "not_this_target" });
+      // After: the row's version. The deletion after it changed the row (the cafe taken away, home
+      // again), so it is missed, and a write missing a deletion is refused in this version.
+      expect(after).toEqual({ error: "internal", reason: "not_implemented" });
+    },
+    T,
+  );
+});
+
+describe("exception one, with nothing after it in the stretch", () => {
+  it(
+    "a candidate whose own evidence is deleted: its ver not the row's before, current after",
+    async () => {
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+          "it was the cafe",
+        );
+        const r13 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "park" } }],
+          "the park, said by S",
+          O,
+        );
+        expect(r13.ops[0].fields.place.result).toBe("candidate");
+        const deletion = await deleteSaid("the park, said by S");
+        return { deletion, x: { row, r13 } };
+      };
+      const probe = (x: { row: string; r13: Any }) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: `v${x.r13.seq}.0`,
+                set: { amount: "15" },
+              },
+            ],
+            "it cost 15",
+          ),
+        );
+      const [before, after, { erased }] = await twice(build, probe);
+      expect(erased.length).toBe(1);
+      expect(before).toEqual({ error: "invalid_argument", reason: "not_this_target" });
+      // After: its blocks all removed, the write is no change; the deletion took only a
+      // candidate, no change either: nothing after it, current.
+      expect(after).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+    },
+    T,
+  );
+});
+
+describe("the fallback after a deletion runs (§7, fourth point)", () => {
+  it(
+    "the caller's own write in the stretch, later than what it read: read_first, nothing written",
+    async () => {
+      // #7 U adds; #10 U changes the place to the cafe (S); #13 O, having seen #10, the park; #16 U
+      // from #10's ver: the zoo, a candidate; S deleted (the row not changed by it).
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+          "it was the cafe, said by S",
+        );
+        await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "park" },
+            },
+          ],
+          "no, the park",
+          O,
+        );
+        const r16 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "zoo" } }],
+          "the zoo",
+        );
+        expect(r16.ops[0].fields.place.result).toBe("candidate");
+        const deletion = await deleteSaid("it was the cafe, said by S");
+        return { deletion, x: { row } };
+      };
+      const probe = async (x: { row: string }) => {
+        const a = await answer(() =>
+          w([{ intent: "update", table: "lunches", row: x.row, set: { place: "sea" } }], "the sea"),
+        );
+        const r = await query(s.store, ctx(), { table: "lunches" });
+        return { a, place: (r.rows as Any[]).find((y) => y.row === x.row).values.place };
+      };
+      const [before, after] = await twice(build, probe);
+      expect(before).toEqual({ a: { ops: [{ fields: { place: "candidate" } }] }, place: "park" });
+      expect(after).toEqual({ a: { error: "read_first", reason: "no_read" }, place: "park" });
+    },
+    T,
+  );
+});
+
+describe("exception two, and a deletion in the stretch as a change (§7, second and third points)", () => {
+  it(
+    "a candidate between the last change and the deletion: current before, an older version after",
+    async () => {
+      // As above, with #14: a third writer from #10's ver, the zoo, a candidate.
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+          "it was the cafe, said by S",
+        );
+        const r13 = await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "park" },
+            },
+          ],
+          "no, the park",
+          O,
+        );
+        const r14 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "zoo" } }],
+          "the zoo",
+        );
+        expect(r14.ops[0].fields.place.result).toBe("candidate");
+        const deletion = await deleteSaid("it was the cafe, said by S");
+        return { deletion, x: { row, r13, r14 } };
+      };
+      type X = { row: string; r13: Any; r14: Any };
+      const withB = (x: X) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: x.r13.ops[0].ver,
+                set: { amount: "15" },
+              },
+            ],
+            "it cost 15",
+          ),
+        );
+      const [b1, a1] = await twice(build, withB);
+      expect(b1).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+      expect(a1).toEqual({ ops: [{ fields: { amount: "applied+merged" } }] });
+      const with14 = (x: X) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: `v${x.r14.seq}.0`,
+                set: { amount: "15" },
+              },
+            ],
+            "it cost 15",
+          ),
+        );
+      const [b2, a2] = await twice(build, with14);
+      expect(b2).toEqual({ error: "invalid_argument", reason: "not_this_target" });
+      expect(a2).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+    },
+    T,
+  );
+
+  it(
+    "another deletion E in the stretch, a change of the row: missed before it, current at it, both runs",
+    async () => {
+      // #7 adds; #10 the cafe (S1); #11 another writer, the park; #13 the amount 15 (S2); E deletes
+      // S2 (the amount back to 12: a change); D deletes S1 (the place still the park: no change). D's
+      // stretch starts at #10, so E is in it.
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+          "it was the cafe, said by S1",
+        );
+        const r11 = await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "park" },
+            },
+          ],
+          "no, the park",
+          O,
+        );
+        await w(
+          [{ intent: "update", table: "lunches", row, ver: r11.ops[0].ver, set: { amount: "15" } }],
+          "it cost 15, said by S2",
+        );
+        const e = await deleteSaid("it cost 15, said by S2");
+        const deletion = await deleteSaid("it was the cafe, said by S1");
+        return { deletion, also: [e], x: { row, r11, e } };
+      };
+      type X = { row: string; r11: Any; e: Any };
+      const beforeE = (x: X) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: x.r11.ops[0].ver,
+                set: { place: "zoo" },
+              },
+            ],
+            "the zoo",
+          ),
+        );
+      const [b1, a1, { erased }] = await twice(build, beforeE);
+      expect(erased.length).toBeGreaterThan(0);
+      expect(a1).toEqual(b1);
+      expect(b1).toEqual({ error: "internal", reason: "not_implemented" });
+      const atE = (x: X) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: `v${x.e.seq}.0`,
+                set: { place: "zoo" },
+              },
+            ],
+            "the zoo",
+          ),
+        );
+      const [b2, a2] = await twice(build, atE);
+      expect(a2).toEqual(b2);
+      expect(b2).toEqual({ ops: [{ fields: { place: "applied" } }] });
+    },
+    T,
+  );
+});
+
+describe("a row revoked before and after the deletion, once it runs", () => {
+  it(
+    "the undo of the revoke with the revoke's ver: the row's version, not not_this_target",
+    async () => {
+      await fresh();
+      const r7 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+        "lunch at home",
+      );
+      const row = r7.ops[0].target.row as string;
+      const r10 = await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+        "it was the cafe, said by S",
+      );
+      const revoke = await w(
+        [{ intent: "revoke", table: "lunches", row, ver: r10.ops[0].ver }],
+        "no lunch after all",
+      );
+      const d = await deleteSaid("it was the cafe, said by S");
+      await execute(d.deletion.id);
+      const undo = await answer(() =>
+        w(
+          [{ table: "lunches", row, ver: revoke.ops[0].ver, revert: { undo: revoke.seq } }],
+          "lunch after all",
+        ),
+      );
+      expect((undo as Any).reason).not.toBe("not_this_target");
+      expect((undo as Any).error).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("a premise seen in the stretch (§7, fifth point)", () => {
+  const premiseOf = async (x: { row: string }, ver: string) => {
+    let premise: Any;
+    let error: Any;
+    try {
+      const other = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "9" } }],
+        "a snack of 9",
+      );
+      const r = await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row: other.ops[0].target.row,
+            ver: other.ops[0].ver,
+            set: { amount: "10" },
+            premises: [{ table: "lunches", row: x.row, ver }],
+          },
+        ],
+        "10, as the lunch still stands",
+      );
+      premise = r.ops[0].premises?.[0];
+    } catch (e) {
+      error = { error: (e as Any).code, reason: (e as Any).detail?.reason };
+    }
+    return error ?? { state: premise?.state, since: premise?.since };
+  };
+
+  it(
+    "the current version: current before and after",
+    async () => {
+      const [before, after] = await twice(cafeThenPark, (x) => premiseOf(x, x.r13.ops[0].ver));
+      expect(before).toEqual({ state: "current", since: undefined });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "an older version, changed since: changed before and after, from c after it runs",
+    async () => {
+      const [before, after] = await twice(
+        async () => {
+          const b = await cafeThenPark();
+          return { ...b, x: { ...b.x, c: b.deletion.seq as number } };
+        },
+        (x) => premiseOf(x, x.r10.ops[0].ver),
+      );
+      expect(before).toEqual({ state: "changed", since: 13 });
+      expect((after as Any).state).toBe("changed");
+      expect((after as Any).since).toBeGreaterThan(13);
+    },
+    T,
+  );
+
+  it(
+    "a historical version (h…): premise_historical_ver before and after",
+    async () => {
+      const [before, after] = await twice(cafeThenPark, (x) => premiseOf(x, "h10.0"));
+      expect(before).toEqual({ error: "invalid_argument", reason: "premise_historical_ver" });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+});
+
+describe("the confirmer's fallback (§7, fourth point)", () => {
+  const C = `u_${"3".repeat(26)}`;
+  const sea = (x: { row: string }) =>
+    answer(() =>
+      w([{ intent: "update", table: "lunches", row: x.row, set: { place: "sea" } }], "the sea", C),
+    );
+  it(
+    "a deletion that changed the row: the fallback takes c, before and after it runs",
+    async () => {
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+          "it was the cafe, said by S",
+        );
+        const deletion = await deleteSaid("it was the cafe, said by S", C);
+        return { deletion, x: { row } };
+      };
+      const [before, after] = await twice(build, sea);
+      expect(before).toEqual({ ops: [{ fields: { place: "applied" } }] });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+  it(
+    "a deletion that only swapped the giver (sources_changed): not c, though it opened a cell there",
+    async () => {
+      // S gives both fields; the amount is then changed by another write, and the place
+      // corroborated from T: deleting S leaves the amount as it was and swaps the place's giver
+      // to T, the same value.
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home for 12, said by S",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "13" } }],
+          "it was 13",
+        );
+        await write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "at home indeed, said by T" }],
+          ops: [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "home" },
+              evidence_by_field: { place: [0] },
+            },
+          ],
+        } as never);
+        const deletion = await deleteSaid("lunch at home for 12, said by S", C);
+        const outcome = (
+          await rows(`SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`, [
+            deletion.seq,
+          ])
+        ).map((x) => JSON.parse(x["body"] as string).outcome);
+        expect(outcome).toEqual(["sources_changed"]);
+        return { deletion, x: { row } };
+      };
+      const [before, after, { erased }] = await twice(build, sea);
+      expect(erased.length).toBeGreaterThan(0);
+      expect(before).toEqual({ error: "read_first", reason: "no_read" });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+  it(
+    "a deletion that did not change the row: not c, before and after it runs, a cell there or not",
+    async () => {
+      const confirmedBy = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+          "it was the cafe, said by S",
+        );
+        await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "park" },
+            },
+          ],
+          "no, the park",
+          O,
+        );
+        const deletion = await deleteSaid("it was the cafe, said by S", C);
+        return { deletion, x: { row } };
+      };
+      const [before, after] = await twice(confirmedBy, sea);
+      expect(before).toEqual({ error: "read_first", reason: "no_read" });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+});
+
+describe("same value and conflicts read the log, not the cells", () => {
+  it(
+    "an older ver in the stretch: the value seen again is no change, an untouched field merges",
+    async () => {
+      const probe = (x: { row: string; r10: Any }) =>
+        answer(() =>
+          w(
+            [
+              {
+                intent: "update",
+                table: "lunches",
+                row: x.row,
+                ver: x.r10.ops[0].ver,
+                set: { place: "cafe", amount: "15" },
+              },
+            ],
+            "the cafe, 15",
+          ),
+        );
+      const [before, after] = await twice(cafeThenPark, probe);
+      expect(after).toEqual(before);
+      expect((before as Any).ops[0].fields.amount).toBe("applied+merged");
+    },
+    T,
+  );
+});
