@@ -671,8 +671,10 @@ describe("a request reads a table's keys once; one entity's key alone", () => {
           for (const n of [0, 3, 10, 100]) {
             expect(await existingKeys(tx, t, n, cache)).toEqual(await existingKeysWhole(tx, t, n));
           }
-          // Read once: the cache holds the table's keys after the first lookup.
-          expect(cache.keys.get(id as never)?.byEntity.size).toBe(stored.size);
+          // Read once: the cache holds each key looked up.
+          expect([...cache.holders.keys()].filter((k) => k.startsWith(`${id} `))).toHaveLength(
+            keys.length,
+          );
         }
       });
     },

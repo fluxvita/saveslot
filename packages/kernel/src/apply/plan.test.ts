@@ -321,11 +321,12 @@ describe("planEvent: what this phase stops on, never skips", () => {
       slot,
     });
     // Its new physical table, built as a new table's; every table's catalog row; no counts row
-    // made again (t4 has one); the pointer moves.
+    // made again (t4 has one); the pointer moves; the entity key index of t2 follows it.
     expect(changes.map((c) => c.kind)).toEqual([
       "ddl",
       ...v2.tables.map(() => "catalog_insert"),
       "version_switch",
+      "entity_keys_switch",
     ]);
     expect((changes[0] as { sql: string }).sql).toBe(
       baseTableDdl(v2.tables[3] as CompiledBaseTable),
@@ -1011,6 +1012,11 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
         name: "ledger",
         timezone: "Asia/Shanghai",
       },
+      // t2 has an `entity_key`: where its entities were last written set again, its keys kept.
+      {
+        kind: "entity_keys_switch",
+        tables: [{ table: withT5.tables.find((t) => t.id === "t2"), rebuilt: false }],
+      },
     ]);
     // The catalog keeps the definition as compiled, without its physical tables.
     const t1 = changes.find((c) => c.kind === "catalog_insert") as { structure: string };
@@ -1083,7 +1089,10 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
     expect(changes.findIndex((c) => c.kind === "table_rebuild")).toBeLessThan(
       changes.findIndex((c) => c.kind === "version_switch"),
     );
-    expect(changes.at(-1)).toMatchObject({ kind: "version_switch", migration: MIGRATION });
+    expect(changes.find((c) => c.kind === "version_switch")).toMatchObject({
+      migration: MIGRATION,
+    });
+    expect(changes.at(-1)).toMatchObject({ kind: "entity_keys_switch" });
     // The log at odds with itself: positions of a table not rebuilt, or of a field with no
     // constant in this switch.
     expect(
@@ -1121,7 +1130,10 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
       switched(),
       inputs(renamed, { changes: [{ change: "rename_slot", target: { slot: true } }] }),
     );
-    expect(changes.at(-1)).toMatchObject({ kind: "version_switch", sv: 2, name: "budget" });
+    expect(changes.find((c) => c.kind === "version_switch")).toMatchObject({
+      sv: 2,
+      name: "budget",
+    });
   });
 
   it("a slot renamed to another slot's name, case aside: inconsistent (07 «确认时重新判断»)", () => {
@@ -1132,8 +1144,10 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
     );
     // Its own name in another case is no other slot's.
     expect(
-      planEvent(switched(), inputs(renamed, { changes, otherNames: ["books"] })).at(-1),
-    ).toMatchObject({ kind: "version_switch", name: "budget" });
+      planEvent(switched(), inputs(renamed, { changes, otherNames: ["books"] })).find(
+        (c) => c.kind === "version_switch",
+      ),
+    ).toMatchObject({ name: "budget" });
   });
 
   it("stops on a kept table not as the earlier version has it, physically", () => {

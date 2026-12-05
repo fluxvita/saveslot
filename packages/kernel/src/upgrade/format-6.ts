@@ -5,7 +5,8 @@
 // 0. the kernel's functions (`saveslot_text_sha256`);
 // 1. every physical base table's definition;
 // 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 3. the kernel's indexes on every base table and its version table;
+// 4. the entity key index `entity_keys`, its rows for every state table with `entity_key`.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -13,8 +14,10 @@
 // well (an exception to K3, 02-architecture §2): `log.reconcile` compares it.
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
+import { setEntityKeys, versionsOfTable } from "../apply/entity-keys.ts";
 import { indexSet } from "../apply/indexes.ts";
-import { KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
+import { keyedTable } from "../apply/key-fields.ts";
+import { ENTITY_KEYS_DDL, KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
@@ -64,6 +67,23 @@ async function run(tx: UpgradeTx): Promise<void> {
   }
   // Part 3.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // Part 4: the table, then a row an entity of each keyed table, as `apply` sets it (one function,
+  // ../apply/entity-keys.ts): its key from the stored blocks of its creating event, its latest
+  // write from the version table of the table's latest physical table (the current one, or the one
+  // it was retired with).
+  for (const s of ENTITY_KEYS_DDL) await tx.query(s);
+  const keyed = new Map<string, CompiledBaseTable>();
+  for (const t of defs.values()) {
+    if (!keyedTable(t)) continue;
+    const had = keyed.get(t.id);
+    if (had === undefined || builtIn(t) > builtIn(had)) keyed.set(t.id, t);
+  }
+  for (const t of keyed.values())
+    await setEntityKeys(tx, t, t.physical.table, await versionsOfTable(tx, t.id));
 }
+
+/** The version a physical base table was built in: its name's `_v<n>`. */
+const builtIn = (t: CompiledBaseTable): number =>
+  Number(/_v([1-9][0-9]*)$/.exec(t.physical.table)?.[1] ?? 0);
 
 export const STEP_5_TO_6: UpgradeStep = { from: 5, run };
