@@ -422,14 +422,22 @@ describe("the restore flow", () => {
       await expect(
         restoreTenant({
           store: restored,
-          anchor,
+          // Stopped at the last step: the marker is not cleared.
+          anchor: new Proxy(anchor, {
+            get(target, key) {
+              if (key === "endRestore") {
+                return async () => {
+                  throw new Error("stopped before the marker was cleared");
+                };
+              }
+              const v = Reflect.get(target, key) as unknown;
+              return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+            },
+          }),
           tenant: TENANT,
           now: NOW,
           revokedCleanup: async () => {
             calls++;
-          },
-          backfill: async () => {
-            throw new Error("stopped before the marker was cleared");
           },
         }),
       ).rejects.toThrow("stopped before the marker was cleared");

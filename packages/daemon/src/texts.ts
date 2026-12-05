@@ -5,7 +5,7 @@
 // sentence, "the saveslot service", and "saveslot service:" only as the label of a status line.
 
 import type { HealthBody } from "@fluxvita/saveslot-server";
-import type { HandleKeyFileError } from "@fluxvita/saveslot-service";
+import type { HandleKeyFileError, RestoreErrorCode } from "@fluxvita/saveslot-service";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
 
@@ -504,12 +504,11 @@ export const TEXTS = {
       code === "unknown_tenant"
         ? "error: the tenant directory has no such tenant; nothing was done"
         : "error: the tenant's creation has not finished: there is nothing to restore; nothing was done",
-    restoreFlowRefused: (
-      code: "deletion_backfill_not_implemented" | "import_in_progress" | "log_empty",
-    ) =>
+    restoreFlowRefused: (code: RestoreErrorCode, deletions: readonly string[]) =>
       ({
-        deletion_backfill_not_implemented:
-          "error: the deletion registry has entries for this tenant, and this saveslot cannot yet make up deletions a restored database lacks; nothing was done",
+        deletion_backfill_not_implemented: `error: the deletion registry has deletions this tenant had already carried out that the restored database has not: ${deletions.join(", ")}. This saveslot cannot yet carry them out again; nothing was done`,
+        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. The restore stopped there and the tenant does not serve; report it`,
+        positions_not_cleared: `error: content of these executed deletions is still in the restored database after the deletions were made up: ${deletions.join(", ")}. The restore stopped there and the tenant does not serve; report it`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
         log_empty:
@@ -526,6 +525,11 @@ export const TEXTS = {
         readonly reapplied: {
           readonly revoked: readonly { readonly id: string; readonly name: string }[];
           readonly ranges: readonly { readonly id: string; readonly name: string }[];
+        };
+
+        readonly deletions: {
+          readonly confirmed: readonly string[];
+          readonly cancelled: readonly string[];
         };
       },
     ) =>
@@ -544,6 +548,18 @@ export const TEXTS = {
           : [
               "Slot range put back (the control database has another range than the restored database):",
               ...r.reapplied.ranges.map((c) => `  ${c.name} (${c.id})`),
+            ]),
+        ...(r.deletions.confirmed.length === 0
+          ? []
+          : [
+              "Deletions confirmed again (confirmed after the backup was taken):",
+              ...r.deletions.confirmed.map((d) => `  ${d}`),
+            ]),
+        ...(r.deletions.cancelled.length === 0
+          ? []
+          : [
+              "Deletions withdrawn again (withdrawn after the backup was taken):",
+              ...r.deletions.cancelled.map((d) => `  ${d}`),
             ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,
       ].join("\n"),

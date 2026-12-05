@@ -198,7 +198,6 @@ describe('the "absent at restore" mark (03-deletion «恢复时不在日志里»
       anchor,
       tenant: TENANT,
       now: NOW as never,
-      backfill: async () => {},
     });
     return r.restoreCount;
   }
