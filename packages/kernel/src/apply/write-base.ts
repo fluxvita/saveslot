@@ -32,6 +32,7 @@ import {
   type ValidParam,
   WHOLE,
 } from "../time/index.ts";
+import { keyedTable } from "./key-fields.ts";
 import { ApplyError, type Change } from "./model.ts";
 import {
   type Cell,
@@ -444,6 +445,10 @@ export function settleRowChanges(
   });
 
   if (t.time.type === "none") changes.push({ kind: "last_ver", table: physical, row_id: rowId });
+  // An entity's latest write, as `existing_keys` orders by it: set again by its definition, not
+  // raised, for the same reason as `last_ver`.
+  if (keyedTable(t))
+    changes.push({ kind: "entity_key_last", table_id: t.id, table: physical, entity: rowId });
 
   const counted = isState ? settled.rows.length : settled.rows.filter((r) => !r.revoked).length;
   if (counted !== count)
@@ -543,6 +548,8 @@ export function planWriteBase(seq: Seq, op: Seq, present: Obj, input: WriteBaseI
   // The first creation (09 §5.7 `target.created`): the latest one given wins.
   if (target["created"] === true) {
     changes.push({ kind: "row_origin", row_id: rowId, table_id: t.id, seq });
+    // Its key from this write's key field blocks (02-architecture §8 «存储格式 v1»).
+    if (keyedTable(t)) changes.push({ kind: "entity_key", table: t, entity: rowId });
   }
 
   // The row settled from all its items.

@@ -7,6 +7,9 @@
 // checks on a real log.
 export { matchPath } from "@fluxvita/saveslot-contract-core";
 export { withConfirmations } from "./apply/confirmation.fixture.ts";
+// What the applying of a tombstone does to the entity key index after it clears blocks (store-pglite
+// entity-keys.test): `deletion.executed` is not applied in this version.
+export { entityKeysAfterClear } from "./apply/entity-keys.ts";
 // The kernel's index set of a base table, for checks of an upgrade and a switch on a store
 // (store-pglite format-6-upgrade.test).
 export { indexSet } from "./apply/indexes.ts";
@@ -76,9 +79,15 @@ export {
   entitiesByKey,
   existingKeys,
   keyOf,
-  tableKeys,
+  similarKeys,
 } from "./write/keys.ts";
-export { entitiesByKeyWhole, existingKeysWhole, keyOfWhole } from "./write/keys-whole.fixture.ts";
+export {
+  entitiesByKeyWhole,
+  existingKeysWhole,
+  keyOfWhole,
+  similarKeysWhole,
+  tableKeys,
+} from "./write/keys-whole.fixture.ts";
 // The literal checker, for tests holding a write's literal blocks to it.
 export { checkLiteral, indexEvidence } from "./write/literal.ts";
 export {

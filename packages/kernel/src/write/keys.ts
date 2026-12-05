@@ -1,42 +1,40 @@
 // Entities of a state table by their natural key (03-data-model/05-time «按 entity_key 写入»;
 // 04-contract §5.1). An entity's key is what the `write.base` that created it gave its key fields:
 // every entity of a table with `entity_key` is created by key (an insert is refused there), key
-// fields cannot change, and `row_origins` names the creating event. Values are read from its content
-// blocks, as apply reads values. This is the one source of keys: the version table is not one (an
-// entity created and revoked by one request lays no key cell, the cells being those of the
-// operation's end).
+// fields cannot change, and `row_origins` names the creating event. The version table is not a
+// source of keys (an entity created and revoked by one request lays no key cell, the cells being
+// those of the operation's end).
 //
 // Keys compare by their values' tokens: the values are normalized (10 «同值判据»), so equal tokens
 // are the same value (decimals rounded to the field's scale, quantities in the field's unit, text in
 // NFC, a zoned date-time as its instant and zone).
 //
-// A table's keys are read from the creating events of the whole table, once a request when the
-// request passes a `KeyCache` (the store does not change while a request is judged); one entity's
-// key is read from its own creating event. An index table of keys, so that a lookup does not grow
-// with the table, comes with storage format 6 (decisions/table-indexes-format-6.md).
+// Keys are read from the entity key index `entity_keys` (02-architecture §8 «存储格式 v1»), which
+// `apply` keeps from the blocks of each creating event as the store holds them: locating by a key
+// goes by the hash of its token, the latest written by `last_rec_from`, so neither grows with the
+// table. A deletion still pending is judged here, as the blocks are read everywhere else
+// (`READABLE_CONTENT`): a key field whose block a pending deletion lists has no value, so its
+// entity holds no key a lookup gives, and one with no key field readable is left out of the keys
+// listed, taking no place. A request reads each answer once when it passes a `KeyCache` (the store
+// does not change while a request is judged).
 
 import {
-  type CompiledBaseField,
   type CompiledBaseTable,
   canonicalize,
   type EntityId,
   type FieldId,
   type FieldValue,
   type JcsValue,
-  type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { mapsBetween, type SlotVersion, slotVersions, versionAt } from "../apply/shapes.ts";
+import { keyFields, keyToken } from "../apply/key-fields.ts";
 import type { NormalizedField } from "../request/index.ts";
 import { foldKey, type Match, matchKey } from "../request/keymatch/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { readableContentOf } from "../store/readable-content.ts";
 import { zonedText } from "../time/index.ts";
-import { convertedOrInconsistent } from "./switched.ts";
 
-/** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER = versionOps("v");
+export { keyFields, keyToken };
 
 export type EntityKey = Readonly<Record<FieldId, NormalizedField>>;
 export type KeyValues = Readonly<Record<FieldId, FieldValue>>;
@@ -44,89 +42,58 @@ export type KeyValues = Readonly<Record<FieldId, FieldValue>>;
 /** A key as shown to the caller (04-contract-types `EntityKeyText`): one field's text, or by name. */
 export type EntityKeyText = string | Readonly<Record<string, string>>;
 
-/** The table's key fields, in the order `entity_key` lists them. */
-export function keyFields(t: CompiledBaseTable): CompiledBaseField[] {
-  const ids = ("entity_key" in t ? t.entity_key : undefined) ?? [];
-  return ids.map((id) => t.fields.find((f) => f.id === id) as CompiledBaseField);
+/** A row of `entity_keys` as read. */
+interface IndexRow {
+  readonly entity_id: string;
+  readonly origin_seq: unknown;
+  readonly key_values: string;
+  readonly last_rec_from: unknown;
 }
 
-/** A key as a token comparable for equality. */
-export function keyToken(t: CompiledBaseTable, key: KeyValues): string {
-  return canonicalize(keyFields(t).map((f) => (key[f.id] ?? null) as JcsValue));
-}
-
-/** The key of each entity of the table (or of `only`), from the event that created it. */
-export async function tableKeys(
+/**
+ * The readable keys of index rows: each one's stored values but those of a key field no block of
+ * its creating event is readable for (a pending deletion lists it). An entity with no key field
+ * readable has none (absent from the map).
+ */
+async function readableKeys(
   tx: ReadTx,
   t: CompiledBaseTable,
-  only?: EntityId,
+  rows: readonly IndexRow[],
 ): Promise<Map<EntityId, KeyValues>> {
+  const out = new Map<EntityId, KeyValues>();
+  if (rows.length === 0) return out;
   const ids = new Set<string>(keyFields(t).map((f) => f.id));
-  const r = await tx.query<{ row_id: string; path: string; body: string; origin_seq: unknown }>(
-    `SELECT o.row_id, c.path, c.body, o.origin_seq FROM row_origins o
-     JOIN ${READABLE_CONTENT} c ON c.seq = o.origin_seq AND c.body IS NOT NULL AND c.path LIKE 'fields/%'
-     WHERE o.table_id = $1 ${only === undefined ? "" : "AND o.row_id = $2"} ORDER BY o.row_id, c.path`,
-    only === undefined ? [t.id] : [t.id, only],
+  const bySeq = new Map(rows.map((x) => [Number(x.origin_seq), x]));
+  const r = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT c.seq, c.path FROM ${readableContentOf("$1", "x.path LIKE 'fields/%'")} c
+     WHERE c.body IS NOT NULL`,
+    [[...bySeq.keys()]] as never,
   );
-  // A key written before a schema switch is in the shape of its version: converted to the current
-  // one (07 «确定性转换怎么重放»), as every read of an item's value.
-  const versions = r.rows.length === 0 ? [] : await versionsOfTable(tx, t.id);
-  const now = versions.at(-1)?.sv;
-  const shaped = (seq: number, f: FieldId, v: FieldValue): FieldValue => {
-    if (now === undefined || v === null) return v;
-    const c = convertedOrInconsistent(
-      mapsBetween(versions, t.id, versionAt(versions, seq as Seq), now),
-      f,
-      { kind: "value", value: v },
-      `a key of ${f} from event ${seq} to version ${now}`,
-    );
-    return c !== null && c.kind === "value" ? c.value : v;
-  };
-
-  const out = new Map<EntityId, Record<FieldId, FieldValue>>();
+  const readable = new Map<string, Set<string>>();
   for (const x of r.rows) {
+    const row = bySeq.get(Number(x.seq));
     const [, f] = x.path.split("/");
-    if (f === undefined || !ids.has(f)) continue;
-    const key = out.get(x.row_id as EntityId) ?? {};
-    // A key field has one value over the entity's time: the first item gives it.
-    if (!Object.hasOwn(key, f)) {
-      const block = JSON.parse(x.body) as { value?: FieldValue };
-      key[f as FieldId] = shaped(Number(x.origin_seq), f as FieldId, block.value ?? null);
-    }
-    out.set(x.row_id as EntityId, key);
+    if (row === undefined || f === undefined || !ids.has(f)) continue;
+    const set = readable.get(row.entity_id) ?? new Set<string>();
+    set.add(f);
+    readable.set(row.entity_id, set);
   }
-  return out;
-}
-
-/** A table's stored keys, by entity and by key token (`keyToken`), in entity ID order. */
-interface StoredKeys {
-  readonly byEntity: ReadonlyMap<EntityId, KeyValues>;
-  readonly byToken: ReadonlyMap<string, readonly EntityId[]>;
-}
-
-/** The table's stored keys: read once a request when given a cache, else read now. */
-async function storedKeys(
-  tx: ReadTx,
-  t: CompiledBaseTable,
-  cache: KeyCache | undefined,
-): Promise<StoredKeys> {
-  const had = cache?.keys.get(t.id);
-  if (had !== undefined) return had;
-  const byEntity = await tableKeys(tx, t);
-  const byToken = new Map<string, EntityId[]>();
-  for (const [e, k] of byEntity) {
-    const token = keyToken(t, k);
-    byToken.set(token, [...(byToken.get(token) ?? []), e]);
+  for (const x of rows) {
+    const fields = readable.get(x.entity_id);
+    if (fields === undefined) continue;
+    const stored = JSON.parse(x.key_values) as Record<FieldId, FieldValue>;
+    const key = Object.fromEntries(
+      Object.entries(stored).filter(([f]) => fields.has(f)),
+    ) as KeyValues;
+    if (Object.keys(key).length > 0) out.set(x.entity_id as EntityId, key);
   }
-  const out = { byEntity, byToken };
-  cache?.keys.set(t.id, out);
   return out;
 }
 
 /**
  * The entities holding this key: one at most, unless the store breaks the key's uniqueness. With a
- * cache, as the store was when the request first read the table's keys: entities the request
- * creates are the caller's to look up.
+ * cache, as the store was when the request first looked the key up: entities the request creates
+ * are the caller's to look up.
  */
 export async function entitiesByKey(
   tx: ReadTx,
@@ -134,16 +101,51 @@ export async function entitiesByKey(
   key: KeyValues,
   cache?: KeyCache,
 ): Promise<EntityId[]> {
-  return [...((await storedKeys(tx, t, cache)).byToken.get(keyToken(t, key)) ?? [])];
+  const token = keyToken(t, key);
+  const had = cache?.holders.get(`${t.id} ${token}`);
+  if (had !== undefined) return [...had];
+  // The hash first, for the index; the token itself, so a collision misjudges nothing.
+  const r = await tx.query<IndexRow>(
+    `SELECT entity_id, origin_seq, key_values, last_rec_from FROM entity_keys
+     WHERE table_id = $1 AND saveslot_text_sha256(key_token) = saveslot_text_sha256($2)
+       AND key_token = $2
+     ORDER BY entity_id`,
+    [t.id, token],
+  );
+  // A holder has every key field readable: one a pending deletion lists holds no key.
+  const keys = await readableKeys(tx, t, r.rows);
+  const held = r.rows
+    .map((x) => x.entity_id as EntityId)
+    .filter((e) => {
+      const k = keys.get(e);
+      return k !== undefined && keyToken(t, k) === token;
+    });
+  cache?.holders.set(`${t.id} ${token}`, held);
+  return [...held];
 }
 
-/** An entity's key, from the event that created it (the entity's own row of `row_origins`). */
+/** An entity's key, as readable (none when no key field is, or it is no entity of the table). */
 export async function keyOf(
   tx: ReadTx,
   t: CompiledBaseTable,
   entity: EntityId,
 ): Promise<KeyValues | undefined> {
-  return (await tableKeys(tx, t, entity)).get(entity);
+  return (await keysOf(tx, t, [entity])).get(entity);
+}
+
+/** The readable keys of `entities` of the table. */
+async function keysOf(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  entities: readonly string[],
+): Promise<Map<EntityId, KeyValues>> {
+  if (entities.length === 0) return new Map();
+  const r = await tx.query<IndexRow>(
+    `SELECT entity_id, origin_seq, key_values, last_rec_from FROM entity_keys
+     WHERE table_id = $1 AND entity_id = ANY($2)`,
+    [t.id, [...entities]] as never,
+  );
+  return readableKeys(tx, t, r.rows);
 }
 
 /** A key value as text a caller can write back. */
@@ -166,8 +168,8 @@ export function keyText(t: CompiledBaseTable, key: KeyValues): EntityKeyText {
 
 /**
  * The table's entity keys, at most `limit`, the latest written first (by the latest operation that
- * gave the entity a cell), then by entity ID; entities revoked as a whole included (05-time: the
- * entity and its key stay).
+ * gave the entity a version, 0 for one with no cell), then by entity ID; entities revoked as a
+ * whole included (05-time: the entity and its key stay).
  */
 export async function existingKeys(
   tx: ReadTx,
@@ -175,7 +177,7 @@ export async function existingKeys(
   limit: number,
   cache: KeyCache = createKeyCache(),
 ): Promise<EntityKeyText[]> {
-  return (await snapshotOf(tx, t, cache)).byRecency.slice(0, limit).map((x) => keyText(t, x.key));
+  return (await recent(tx, t, limit, cache)).map((x) => keyText(t, x.key));
 }
 
 /**
@@ -193,65 +195,109 @@ export interface SimilarKey {
   readonly revoked?: true;
 }
 
-/** What `similarKeys` and `existingKeys` read of a table once a request (`createKeyCache`). */
-interface TableSnapshot {
-  /** The stored entities with their keys, the most recently written first, then by entity ID. */
-  readonly byRecency: readonly {
-    readonly entity: EntityId;
-    readonly key: KeyValues;
-    readonly at: number;
-  }[];
-  /** The stored entities' keys, by entity. */
-  readonly keyOf: ReadonlyMap<EntityId, KeyValues>;
-  /** The stored entities with a value over some stretch (a row in the business table). */
-  readonly valued: ReadonlySet<string>;
+/** A stored entity with its readable key, and its latest write. */
+interface Recent {
+  readonly entity: EntityId;
+  readonly key: KeyValues;
+  readonly at: number;
+}
+
+/** What a request has read of a table's latest written keys. */
+interface RecentRead {
+  /** The first of them in order, every one with a key field readable. */
+  readonly list: readonly Recent[];
+  /** There are no more. */
+  readonly all: boolean;
 }
 
 /**
  * What a request reads of the store's keys once and keeps (the store does not change while a
- * request is judged: its own writes come in apart, as `here` or the caller's own map): each
- * table's stored keys (`keys`), their latest write and whether they have a value (`tables`), and
- * each text folded (`foldKey`).
+ * request is judged: its own writes come in apart, as `here` or the caller's own map): the holders
+ * of each key looked up (`holders`), each table's latest written keys as far as read (`recent`),
+ * whether an entity has a value (`valued`), and each text folded (`foldKey`).
  */
 export interface KeyCache {
-  readonly keys: Map<TableId, StoredKeys>;
-  readonly tables: Map<TableId, TableSnapshot>;
+  readonly holders: Map<string, readonly EntityId[]>;
+  readonly recent: Map<TableId, RecentRead>;
+  readonly valued: Map<string, boolean>;
   readonly folded: Map<string, readonly number[]>;
 }
 
 export const createKeyCache = (): KeyCache => ({
-  keys: new Map(),
-  tables: new Map(),
+  holders: new Map(),
+  recent: new Map(),
+  valued: new Map(),
   folded: new Map(),
 });
 
-async function snapshotOf(
+/**
+ * The table's first `n` stored entities by their latest write (`last_rec_from DESC`, then entity
+ * ID), each with its readable key; one with no key field readable (a pending deletion lists them
+ * all, or a tombstone cleared them all) is passed over and the next one taken in its place. Read
+ * by pages of the index `(table_id, last_rec_from DESC, entity_id)`.
+ */
+async function recent(
   tx: ReadTx,
   t: CompiledBaseTable,
+  n: number,
   cache: KeyCache,
-): Promise<TableSnapshot> {
-  const had = cache.tables.get(t.id);
-  if (had !== undefined) return had;
+): Promise<readonly Recent[]> {
+  const had = cache.recent.get(t.id);
+  if (had !== undefined && (had.all || had.list.length >= n)) return had.list.slice(0, n);
+  const list: Recent[] = [];
+  let after: { at: number; entity: string } | undefined;
+  let all = false;
+  while (list.length < n) {
+    const page = n - list.length + 16;
+    const r = await tx.query<IndexRow>(
+      `SELECT entity_id, origin_seq, key_values, last_rec_from FROM entity_keys
+       WHERE table_id = $1 AND key_values <> '{}'
+         ${after === undefined ? "" : "AND (last_rec_from < $3 OR (last_rec_from = $3 AND entity_id > $4))"}
+       ORDER BY last_rec_from DESC, entity_id LIMIT $2`,
+      after === undefined ? [t.id, page] : [t.id, page, after.at, after.entity],
+    );
+    const keys = await readableKeys(tx, t, r.rows);
+    for (const x of r.rows) {
+      const key = keys.get(x.entity_id as EntityId);
+      if (key !== undefined)
+        list.push({ entity: x.entity_id as EntityId, key, at: Number(x.last_rec_from) });
+    }
+    const last = r.rows.at(-1);
+    if (r.rows.length < page || last === undefined) {
+      all = true;
+      break;
+    }
+    after = { at: Number(last.last_rec_from), entity: last.entity_id };
+  }
+  const read = { list, all };
+  cache.recent.set(t.id, read);
+  return list.slice(0, n);
+}
+
+/**
+ * Whether each of `entities` (of the table) has a value over some stretch: a row in the business
+ * table. One that has none is revoked as a whole, or over every stretch it had a value.
+ */
+async function valuedOf(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  entities: readonly string[],
+  cache: KeyCache,
+): Promise<ReadonlySet<string>> {
   const name = t.physical.table;
   if (!/^t[1-9][0-9]{0,8}$/.test(t.id) || !new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name)) {
     throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
   }
-  const stored = (await storedKeys(tx, t, cache)).byEntity;
-  const latest = await tx.query<{ row_id: string; at: unknown }>(
-    `SELECT v.row_id, max(${VER.op}) AS at FROM "${name}__ver" v WHERE ${VER.where} GROUP BY v.row_id`,
-  );
-  const at = new Map(latest.rows.map((x) => [x.row_id, Number(x.at)]));
-  const valued = new Set(
-    (await tx.query<{ id: string }>(`SELECT DISTINCT entity_id AS id FROM "${name}"`)).rows.map(
-      (x) => x.id,
-    ),
-  );
-  const byRecency = [...stored]
-    .map(([entity, key]) => ({ entity, key, at: at.get(entity) ?? 0 }))
-    .sort((a, b) => b.at - a.at || (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0));
-  const snap = { byRecency, keyOf: stored, valued };
-  cache.tables.set(t.id, snap);
-  return snap;
+  const unknown = entities.filter((e) => !cache.valued.has(`${t.id} ${e}`));
+  if (unknown.length > 0) {
+    const r = await tx.query<{ id: string }>(
+      `SELECT DISTINCT entity_id AS id FROM "${name}" WHERE entity_id = ANY($1)`,
+      [unknown] as never,
+    );
+    const yes = new Set(r.rows.map((x) => x.id));
+    for (const e of unknown) cache.valued.set(`${t.id} ${e}`, yes.has(e));
+  }
+  return new Set(entities.filter((e) => cache.valued.get(`${t.id} ${e}`) === true));
 }
 
 function foldedOf(s: string, cache: KeyCache): readonly number[] {
@@ -289,18 +335,31 @@ export async function similarKeys(
 ): Promise<SimilarKey[]> {
   const fields = keyFields(t);
   if (!fields.some((f) => f.type === "text")) return [];
-  const snap = await snapshotOf(tx, t, cache);
   const mine = new Set(here.map((x) => x.entity as string));
+  const stored = await keysOf(
+    tx,
+    t,
+    here.filter((x) => x.key === undefined).map((x) => x.entity),
+  );
   const all: { entity: EntityId; key: KeyValues; at: number; revoked: boolean }[] = [];
   here.forEach((x, i) => {
-    const k = x.key ?? snap.keyOf.get(x.entity);
+    const k = x.key ?? stored.get(x.entity);
     if (k !== undefined)
       all.push({ entity: x.entity, key: k, at: Number.MAX_SAFE_INTEGER - i, revoked: x.revoked });
   });
-  for (const x of snap.byRecency) {
-    if (all.length >= SIMILAR_SCOPE) break;
-    if (mine.has(x.entity)) continue;
-    all.push({ ...x, revoked: !snap.valued.has(x.entity) });
+  // The stored entities after them, but this request's own, up to the scope.
+  const room = SIMILAR_SCOPE - all.length;
+  if (room > 0) {
+    const others = (await recent(tx, t, room + mine.size, cache))
+      .filter((x) => !mine.has(x.entity))
+      .slice(0, room);
+    const valued = await valuedOf(
+      tx,
+      t,
+      others.map((x) => x.entity),
+      cache,
+    );
+    for (const x of others) all.push({ ...x, revoked: !valued.has(x.entity) });
   }
   all.splice(SIMILAR_SCOPE);
   const LEVEL: Record<Match, number> = { fold: 0, affix: 1, edit: 2 };
@@ -333,14 +392,4 @@ export async function similarKeys(
       match: x.match,
       ...(x.revoked ? { revoked: true as const } : {}),
     }));
-}
-
-/** The versions that took effect of the slot table `table` is in. */
-async function versionsOfTable(tx: ReadTx, table: string): Promise<SlotVersion[]> {
-  const r = await tx.query<{ slot_id: string }>(
-    "SELECT slot_id FROM catalog WHERE table_id = $1 LIMIT 1",
-    [table],
-  );
-  const slot = r.rows[0]?.slot_id;
-  return slot === undefined ? [] : slotVersions(tx, slot);
 }

@@ -8,7 +8,9 @@
 // confirmation, premises (one changed since), rows by source key, a reference field, a derived
 // table, evidence, and reads of what was written. The switch variant goes on with a schema switch
 // confirmed by the user: a timeless table that was written dropped (kept as a retired table) and
-// another table's `duplicate_keys` changed, then a write the new keys flag.
+// another table's `duplicate_keys` changed, then a write the new keys flag. The revoked variant goes
+// on with a budget made by its key, then revoked whole (a state table with `entity_key` holding an
+// entity revoked as a whole).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -115,11 +117,14 @@ export interface SampleExpected {
   readonly reads_at_least: number;
   /** The switch variant: the rides table dropped (no rides read), the expenses' keys changed. */
   readonly switched?: true;
+  /** The revoked variant: a second budget, made by its key, revoked whole. */
+  readonly revoked?: true;
 }
 
 /** Which history: the plain one, or the one that goes on with a schema switch. */
 export interface SampleHistoryOptions {
   readonly switched?: boolean;
+  readonly revoked?: boolean;
 }
 
 export class SampleError extends Error {}
@@ -287,6 +292,27 @@ export async function writeSampleHistory(
   }
   await call(at, other, "POST", "/v1/history", { table: "household.expenses", row: rowOf(lunch) });
 
+  if (opts.revoked === true) {
+    // A state table with an entity key holding an entity revoked whole: the travel budget, made
+    // by its key, then revoked. The food budget stays as it was.
+    const travel = await first(agent, {
+      intent: "update",
+      table: "household.budgets",
+      entity_key: { kind: "travel" },
+      set: { amount: 800 },
+      valid_from: "2026-10-01",
+    });
+    const entity = travel.target.entity ?? travel.target.row;
+    if (entity === undefined) throw new SampleError("a receipt without an entity");
+    await first(agent, {
+      intent: "revoke",
+      table: "household.budgets",
+      entity,
+      ...(travel.ver !== undefined ? { ver: travel.ver } : {}),
+    });
+    await call(at, agent, "POST", "/v1/query", { table: "household.budgets" });
+  }
+
   if (opts.switched === true) {
     // The switch, one draft: the written rides table dropped, and the expenses (as the first
     // draft came back, with its IDs) flagged when a day and a note come twice; the tables not
@@ -375,6 +401,7 @@ export async function expectedOf(
     open_items: open,
     reads_at_least: reads.length,
     ...(opts.switched === true ? { switched: true as const } : {}),
+    ...(opts.revoked === true ? { revoked: true as const } : {}),
   };
 }
 
@@ -401,13 +428,13 @@ export function unpackLocalSample(sample: string, to: string): SampleExpected {
   return JSON.parse(readFileSync(join(sample, "expected.json"), "utf8")) as SampleExpected;
 }
 
-/** The variants of a sample: the plain history, and the one with a schema switch. */
-export const SAMPLE_VARIANTS = ["", "-switch"] as const;
+/** The variants of a sample: the plain history, the one with a schema switch, the revoked one. */
+export const SAMPLE_VARIANTS = ["", "-switch", "-revoked"] as const;
 
 /**
  * The samples of `mode` in the repository, with each one's storage format and its directory under
- * SAMPLES_DIR: `<format>/local` or `<format>/local-switch`; a server sample `<format>/server-<version>`
- * (the release it was made from) or `…-switch`, with the formats of the control database's groups
+ * SAMPLES_DIR: `<format>/local`, `<format>/local-switch` or `<format>/local-revoked`; a server sample
+ * `<format>/server-<version>` (the release it was made from), `…-switch` or `…-revoked`, with the formats of the control database's groups
  * of tables it holds, as its `expected.json` records them.
  */
 export function sampledFormats(mode: "local" | "server"): {
@@ -445,6 +472,8 @@ export function sampledFormats(mode: "local" | "server"): {
 
 /** The history a test file writes: the switch variant when the script asks for it. */
 export const SAMPLE_SWITCHED = process.env["SAVESLOT_FORMAT_SAMPLE_SWITCH"] === "1";
+/** The revoked variant when the script asks for it. */
+export const SAMPLE_REVOKED = process.env["SAVESLOT_FORMAT_SAMPLE_REVOKED"] === "1";
 
 /** What a server sample holds beside its dumps: each tenant's user, credentials and values. */
 export interface ServerSampleExpected {

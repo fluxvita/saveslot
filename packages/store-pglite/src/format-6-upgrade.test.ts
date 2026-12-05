@@ -20,7 +20,17 @@ import {
   type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { indexSet } from "@fluxvita/saveslot-kernel/testing";
+import {
+  createKeyCache,
+  entitiesByKey,
+  entitiesByKeyWhole,
+  existingKeys,
+  existingKeysWhole,
+  indexSet,
+  similarKeys,
+  similarKeysWhole,
+  tableKeys,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
@@ -122,7 +132,8 @@ const meal = (set: Record<string, unknown>) => ({ intent: "insert", table: "meal
 /**
  * Takes a store of format 6 back to the shape of format 5: format 5's DDL is format 6's minus
  * exactly the kernel's indexes on the base tables and their version tables (`<table>__i_…`), the
- * column `last_ver` of timeless tables and the function `saveslot_text_sha256`. There is no code of
+ * column `last_ver` of timeless tables, the table `entity_keys` (its indexes with it) and the
+ * function `saveslot_text_sha256`. There is no code of
  * format 5 left to make such a store, so it is made of one of format 6. Closes the store.
  */
 async function toFormat5(s: PgliteTenantStore): Promise<void> {
@@ -137,6 +148,7 @@ async function toFormat5(s: PgliteTenantStore): Promise<void> {
         WHERE table_schema = 'public' AND table_name LIKE 't\\_%' AND column_name = 'last_ver'`,
     );
     for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
+    await tx.query("DROP TABLE entity_keys");
     await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
     await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
   });
@@ -170,6 +182,11 @@ const added = (s: PgliteTenantStore) =>
         "SELECT proname AS f FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'saveslot_text_sha256'",
       )
     ).rows.map((r) => r.f),
+    entityKeys: (
+      await tx.query<{ t: string }>(
+        "SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' AND tablename = 'entity_keys'",
+      )
+    ).rows.map((r) => r.t),
   }));
 
 /** The kernel's index set of every physical base table, as the step builds it, in its order. */
@@ -260,6 +277,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           indexes: [{ i: name, d: expect.stringContaining("(row_id)") }],
           lastVer: [],
           functions: [],
+          entityKeys: [],
         });
         await after.write((tx) => tx.query(`DROP INDEX "${name}"`));
       } finally {
@@ -273,6 +291,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.indexes.map((x) => x.i)).toEqual(expected.map(([n]) => n).sort());
         expect(now.lastVer).toHaveLength(1);
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
+        expect(now.entityKeys).toEqual(["entity_keys"]);
       } finally {
         await t.close();
       }
@@ -409,6 +428,179 @@ describe("last_ver", () => {
         await check(t, "upgraded");
       } finally {
         await t.close();
+      }
+    },
+    T,
+  );
+});
+
+describe("entity_keys", () => {
+  it(
+    "filled by the upgrade from row_origins and the stored key blocks: as a replay builds it; lookups as the whole-table reading",
+    async () => {
+      const BUDGETS = {
+        name: "budgets",
+        kind: "base",
+        description: "a budget by category over time",
+        time: { type: "state", granularity: "date" },
+        fields: [
+          { name: "category", type: "text", required: true, description: "the category" },
+          { name: "amount", type: "text", description: "how much" },
+        ],
+        entity_key: ["category"],
+      };
+      const { dir, s } = await made([BUDGETS]);
+      const budget = (category: string, amount: string, more: Record<string, unknown> = {}) => ({
+        intent: "update",
+        table: "budgets",
+        entity_key: { category },
+        set: { amount },
+        valid_from: "2026-10-01",
+        ...more,
+      });
+      const food = await w(s, [budget("food", "1")]);
+      const travel = await w(s, [budget("travel", "2")]);
+      await w(s, [budget("Food Supplies", "3")]);
+      // Created and revoked by one request: no key cell, a version all the same.
+      await w(s, [
+        budget("zz", "4"),
+        { intent: "revoke", table: "budgets", entity_key: { category: "zz" } },
+      ]);
+      await w(s, [budget("food", "5", { ver: food.ops[0].ver })]);
+      const gone = await w(s, [
+        {
+          intent: "revoke",
+          table: "budgets",
+          entity: travel.ops[0].target.entity,
+          ver: travel.ops[0].ver,
+        },
+      ]);
+      expect(gone.status).toBe("saved");
+      await toFormat5(s);
+
+      const t = await current().open(ref(dir));
+      const scratch = await current().open(ref(tenantDir()), { create: true });
+      try {
+        const rows = await t.read(
+          async (tx) =>
+            (await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM entity_keys")).rows[0]?.n,
+        );
+        expect(Number(rows)).toBe(4);
+        const r = await reconcileLog({ live: t, scratch });
+        expect(r.mismatches).toEqual([]);
+        expect(r.tables.find((x) => x.name === "entity_keys")?.rows).toBe(4);
+        const defs = await t.read((tx) => physicalDefinitions(tx));
+        const table = [...defs.values()][0] as Any;
+        await t.read(async (tx) => {
+          const stored = await tableKeys(tx, table);
+          for (const k of stored.values()) {
+            expect(await entitiesByKey(tx, table, k)).toEqual(
+              await entitiesByKeyWhole(tx, table, k),
+            );
+            expect(await similarKeys(tx, table, k, [], createKeyCache())).toEqual(
+              await similarKeysWhole(tx, table, k),
+            );
+          }
+          expect(await existingKeys(tx, table, 10)).toEqual(await existingKeysWhole(tx, table, 10));
+          expect(await existingKeys(tx, table, 10)).toEqual([
+            "travel",
+            "food",
+            "zz",
+            "Food Supplies",
+          ]);
+        });
+      } finally {
+        await t.close();
+        await scratch.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a table rebuilt by a switch and a keyed table it retired: each row from the latest physical table of its table; as a replay and the whole-table reading",
+    async () => {
+      const state = { type: "state", granularity: "date" };
+      const keyed = (name: string) => ({
+        name,
+        kind: "base",
+        description: name,
+        time: state,
+        fields: [
+          { name: "name", type: "text", required: true, description: "the name" },
+          { name: "amount", type: "text", description: "how much" },
+        ],
+        entity_key: ["name"],
+      });
+      const { dir, s } = await made([keyed("budgets"), keyed("trips")]);
+      const by = (table: string, name: string, amount: string, more: object = {}) => ({
+        intent: "update",
+        table,
+        entity_key: { name },
+        set: { amount },
+        valid_from: "2026-10-01",
+        ...more,
+      });
+      const food = await w(s, [by("budgets", "food", "1")]);
+      await w(s, [by("budgets", "rent", "2")]);
+      await w(s, [by("trips", "paris", "3")]);
+      await w(s, [by("trips", "rome", "4")]);
+      // Version 2: budgets rebuilt (a required field with a constant), trips dropped (retired).
+      const defs = await s.read((tx) => physicalDefinitions(tx));
+      const budgets = [...defs.values()].find((t) => t.name === "budgets") as Any;
+      await draft(s, {
+        slot: "food",
+        base_version: 1,
+        timezone: "Asia/Shanghai",
+        tables: [
+          {
+            ...keyed("budgets"),
+            id: budgets.id,
+            fields: [
+              ...budgets.fields,
+              {
+                name: "tier",
+                type: "integer",
+                required: true,
+                description: "tier",
+                backfill: { const: 0 },
+              },
+            ],
+          },
+        ],
+        drop_tables: ["trips"],
+      });
+      const now = await s.read((tx) => physicalDefinitions(tx));
+      expect([...now.keys()].sort()).toEqual(["t_t1_v1", "t_t1_v2", "t_t2_v1"]);
+      // Written after the switch: only the new physical table has it, so a row taken from the
+      // retired one would put food behind rent.
+      const later = (await write(s, ctx("w"), {
+        sv: 2,
+        ops: [by("budgets", "food", "5", { ver: food.ops[0].ver })],
+      })) as Any;
+      expect(later.status, JSON.stringify(later)).toBe("saved");
+      await toFormat5(s);
+
+      const t = await current().open(ref(dir));
+      const scratch = await current().open(ref(tenantDir()), { create: true });
+      try {
+        const r = await reconcileLog({ live: t, scratch });
+        expect(r.mismatches).toEqual([]);
+        expect(r.tables.find((x) => x.name === "entity_keys")?.rows).toBe(4);
+        const all = await t.read((tx) => physicalDefinitions(tx));
+        await t.read(async (tx) => {
+          for (const name of ["t_t1_v2", "t_t2_v1"]) {
+            const def = all.get(name) as Any;
+            for (const k of (await tableKeys(tx, def)).values())
+              expect(await entitiesByKey(tx, def, k)).toEqual(await entitiesByKeyWhole(tx, def, k));
+            expect(await existingKeys(tx, def, 10)).toEqual(await existingKeysWhole(tx, def, 10));
+          }
+          expect(await existingKeys(tx, all.get("t_t1_v2") as Any, 10)).toEqual(["food", "rent"]);
+          expect(await existingKeys(tx, all.get("t_t2_v1") as Any, 10)).toEqual(["rome", "paris"]);
+        });
+      } finally {
+        await t.close();
+        await scratch.close();
       }
     },
     T,

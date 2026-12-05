@@ -27,8 +27,9 @@
  * moment) and its state `failed` (a migration that failed). 5: `base_sources.given_seq` and
  * `given_path` (where an item's latest judgement and content are, once a deletion restated it) and
  * `pending_blocks` (the blocks a pending deletion lists). 6: the kernel's indexes on base and version
- * tables from the compiled definition (../apply/indexes.ts) and timeless tables' `last_ver`. A store
- * of format 5 or later is upgraded in place (../upgrade); an older one is refused, not migrated.
+ * tables from the compiled definition (../apply/indexes.ts), timeless tables' `last_ver` and the
+ * entity key index `entity_keys`. A store of format 5 or later is upgraded in place (../upgrade);
+ * an older one is refused, not migrated.
  */
 export const STORAGE_FORMAT_VERSION = 6;
 
@@ -58,6 +59,25 @@ export const SESSION_SETTINGS = [
   // String literals printed into restricted SQL keep backslashes as they are (11 «处理步骤» 8).
   "SET standard_conforming_strings = on",
 ] as const;
+
+/**
+ * The entity key index (format 6 on), one statement an item: the upgrade to format 6 sends them one
+ * by one. Locating by key goes by the SHA-256 of `key_token` (a key may hold several texts of up to
+ * 8 KB, past what a B-tree entry holds), compared with the token itself; the latest written by
+ * `last_rec_from DESC, entity_id`.
+ */
+export const ENTITY_KEYS_DDL: readonly string[] = [
+  `CREATE TABLE entity_keys (
+  entity_id ${T} PRIMARY KEY,
+  table_id ${T} NOT NULL,
+  key_token ${T},                   -- JCS array of the key values; NULL once a key block is cleared; content
+  key_values ${T} NOT NULL,         -- JCS object of the stored key values by field ID; content
+  origin_seq BIGINT NOT NULL,       -- row_origins.origin_seq: the write.base giving the key
+  last_rec_from BIGINT NOT NULL     -- the operation of its ver in the current version table; 0: none
+);`,
+  "CREATE INDEX entity_keys_token ON entity_keys (table_id, saveslot_text_sha256(key_token));",
+  "CREATE INDEX entity_keys_recent ON entity_keys (table_id, last_rec_from DESC, entity_id);",
+];
 
 export const KERNEL_TABLES: readonly KernelTable[] = [
   // ---- (a) facts ----
@@ -378,6 +398,14 @@ CREATE INDEX deletions_due ON deletions (state, due_at);`,
   PRIMARY KEY (table_id, key_values)
 );
 CREATE INDEX external_keys_holder ON external_keys (holder_row);`,
+  },
+  {
+    // decisions/table-indexes-format-6.md §3: one row an entity of a state table with
+    // `entity_key`, by `row_origins`; built from the stored blocks of its creating event.
+    name: "entity_keys",
+    class: "materialized",
+    reconciled: true,
+    ddl: ENTITY_KEYS_DDL.join("\n"),
   },
   {
     name: "premise_decls",

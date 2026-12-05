@@ -34,6 +34,7 @@ import { isKnownRsqlVersion } from "../rules/version.ts";
 import { type TableMap, tableMapOf, tightenedOf } from "./convert.ts";
 import { derivedTableDdl } from "./derived.ts";
 import { indexAlignment, indexSet } from "./indexes.ts";
+import { keyedTable } from "./key-fields.ts";
 import { ApplyError, type Backfill, type Change } from "./model.ts";
 import { fold } from "./names.ts";
 
@@ -634,6 +635,9 @@ function planSwitchFrom(
       : [];
   });
   const listed = new Set(rebuilt);
+  const keyed = c.tables.flatMap((x) =>
+    x.kind === "base" && keyedTable(x) ? [{ table: x, rebuilt: listed.has(x.id) }] : [],
+  );
   for (const path of Object.keys(present)) {
     const m = /^(?:backfill_rows|backfill|tables)\/(t[0-9]+)(?:\/|$)/.exec(path);
     if (m !== null && !listed.has(m[1] as string))
@@ -668,6 +672,9 @@ function planSwitchFrom(
       timezone: c.timezone,
       ...(typeof t["migration_id"] === "string" ? { migration: t["migration_id"] } : {}),
     },
+    // The entity key index after the version took effect (02-architecture §8 «存储格式 v1»):
+    // the tables of the new version with `entity_key`; a retired table's rows stay as they are.
+    ...(keyed.length > 0 ? [{ kind: "entity_keys_switch", tables: keyed } as Change] : []),
   ];
 }
 
