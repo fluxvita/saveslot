@@ -6,16 +6,17 @@
 //
 // One operation (§4.5): `schema.draft_submitted`; when the slot has a draft still awaiting
 // confirmation, `schema.superseded` with that draft's item's `item.superseded` (`draft_replaced`);
-// `schema.compiled`; then, applied at once, `schema.confirmed` (`auto`), `schema.switched` (no
+// `schema.compiled`; then, applied by the policy, `schema.confirmed` (`auto`), `schema.switched` (no
 // table rebuilt) and the `write.derived` filling the derived tables new in the version (§4.5,
 // ./schema-common.ts `switchFill`), else `item.created` (`schema_change`). An automatic change never drops a field,
 // so the switch here never brings a `premise.changed` (§5.10).
 //
 // Before anything is logged: a constraint tightened without a `backfill` is counted on the current
 // version's table (07 «收紧约束»), any position in effect breaking it refusing the draft
-// (`validation_failed`, `backfill_required`). A change that rebuilds a written table is not `auto`
-// whatever the slot's policy (07 «什么自动、什么不自动»): its migration holds the tenant, which
-// only a confirmation sets off, so such a draft always waits.
+// (`validation_failed`, `backfill_required`). A draft applied by the policy that rebuilds a written
+// table starts its build at once (07 «批准»): `schema.confirmed` (`auto`) then
+// `schema.migration_started` in place of the switch, with no item; the build and switch follow in
+// write transactions of their own (./migration-build.ts), the receipt giving the build as it stands.
 //
 // The version number is the slot's next one not used by any version in the log (09 §5.5: a number
 // taken by a draft is not used again, rejected and superseded ones included), so `sv` may skip.
@@ -28,6 +29,7 @@ import type {
   CompiledSchema,
   DraftId,
   JsonValue,
+  MigrationFailureCause,
   SchemaChangeRecord,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
@@ -45,6 +47,7 @@ import {
   compileChange,
   compiledWarnings,
   filledDocument,
+  migrationCause,
   migrationItem,
   type TightenedCheck,
 } from "../schema/index.ts";
@@ -84,8 +87,17 @@ export interface SchemaChangeReceipt {
     readonly estimated_seconds?: number;
   };
   readonly outcome: "applied" | "pending";
-  /** `applied`: the version switched to. */
+  /** `applied` and switched: the version switched to. */
   readonly sv?: number;
+  /**
+   * `applied` rebuilding a written table: its build as it stands now (04-contract-types
+   * `SchemaDraftResult.migration`, no `item`); once switched, `sv` instead.
+   */
+  readonly migration?: {
+    readonly target_sv: number;
+    readonly state: "building" | "failed";
+    readonly cause?: MigrationFailureCause;
+  };
   /** `pending`: the item; this receipt counts as reading it. */
   readonly item?: { readonly id: `pi_${string}`; readonly item_ver: string };
   readonly superseded_draft?: DraftId;
@@ -95,26 +107,6 @@ export interface SchemaChangeReceipt {
 }
 
 const newItemId = (): `pi_${string}` => `pi_${randomCrockford(16)}`;
-
-/**
- * The changes that make a table's physical table anew (schema/compile-change.ts `rebuilt`): fields
- * added or dropped, a unit or a precision changed, a constraint tightened, the external key
- * changed. The others (renames, descriptions, aliases, key groups, a constraint loosened) touch the
- * catalog only.
- */
-const REBUILDING = new Set<string>([
-  "add_optional_field",
-  "add_required_field",
-  "drop_field",
-  "change_type",
-  "change_dimension",
-  "change_unit",
-  "change_precision",
-  "tighten_constraint",
-  "add_external_key",
-  "drop_external_key",
-  "change_external_key",
-]);
 
 async function compiledOf(tx: ReadTx, slot: string, sv: number): Promise<CompiledSchema> {
   const r = await tx.query<{ body: string | null }>(
@@ -141,7 +133,7 @@ async function receiptOf(
 ): Promise<SchemaChangeReceipt> {
   const r = await tx.query<{ type: string; path: string; body: string | null }>(
     `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
-     WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created', 'write.derived')
+     WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created', 'schema.migration_started', 'write.derived')
      ORDER BY e.seq`,
     [op],
   );
@@ -159,6 +151,9 @@ async function receiptOf(
     | undefined;
   const item = block("item.created", "target") as { item: `pi_${string}` } | undefined;
   const superseded = block("schema.superseded", "target") as { draft_id: DraftId } | undefined;
+  const started = block("schema.migration_started", "target") as
+    | { migration_id: string }
+    | undefined;
   if (
     submitted === undefined ||
     document === undefined ||
@@ -180,9 +175,10 @@ async function receiptOf(
     tables: compiled.tables.filter((t) => added.has(t.id)),
   });
   // Applied: the switch's `write.derived`, one per partition and so one row each (06 «schema
-  // 切换时怎么填»), counted from the log so a replay gives the same; pending: as tried.
+  // 切换时怎么填»), counted from the log so a replay gives the same; pending, or a build started
+  // (filled in its switch, on the data as it is then): as tried.
   let rows: ReadonlyMap<string, number> | undefined = tried;
-  if (item === undefined) {
+  if (item === undefined && started === undefined) {
     const filled = new Map<string, number>();
     for (const x of r.rows)
       if (x.type === "write.derived" && x.path === "target" && x.body != null) {
@@ -213,7 +209,12 @@ async function receiptOf(
           outcome: "pending" as const,
           item: { id: item.item, item_ver: itemVer(item.item, op, await restoreCount(tx)) },
         }
-      : { outcome: "applied" as const, sv: compiled.sv }),
+      : started !== undefined
+        ? {
+            outcome: "applied" as const,
+            ...(await buildStanding(tx, started.migration_id, compiled)),
+          }
+        : { outcome: "applied" as const, sv: compiled.sv }),
     ...(superseded !== undefined ? { superseded_draft: superseded.draft_id } : {}),
     ...(replayed ? { replayed: true as const } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
@@ -221,6 +222,35 @@ async function receiptOf(
 }
 
 export { receiptOf as replayChange };
+
+/**
+ * A build a draft started by the policy, as its receipt gives it now (04-contract-types
+ * `SchemaDraftResult.migration`): building; failed, with its cause; switched, `sv` in its place.
+ */
+async function buildStanding(
+  tx: ReadTx,
+  migration: string,
+  compiled: CompiledSchema,
+): Promise<Pick<SchemaChangeReceipt, "sv" | "migration">> {
+  const row = (
+    await tx.query<{ state: string; draft_id: string }>(
+      "SELECT state, draft_id FROM migrations WHERE id = $1",
+      [migration],
+    )
+  ).rows[0];
+  if (row?.state === "switched") return { sv: compiled.sv };
+  if (row?.state === "failed") {
+    const cause = await migrationCause(tx, row.draft_id);
+    return {
+      migration: {
+        target_sv: compiled.sv,
+        state: "failed",
+        ...(cause !== undefined ? { cause } : {}),
+      },
+    };
+  }
+  return { migration: { target_sv: compiled.sv, state: "building" } };
+}
 
 /**
  * The draft changing an existing slot, in the caller's write transaction: `document` is an object
@@ -235,6 +265,8 @@ export async function draftChangeInTx(
     readonly key: Readonly<Record<string, JsonValue>>;
     /** Where its effect is handed back (log/effect.ts; the restore count is the caller's). */
     readonly effect?: EffectSlot;
+    /** A draft about to start a migration, in its transaction (`WriteInput.onMigrationStarting`). */
+    readonly onMigrationStarting?: (migration: string) => Promise<void>;
   },
 ): Promise<SchemaChangeReceipt> {
   const { document } = input;
@@ -382,38 +414,17 @@ export async function draftChangeInTx(
       reason: "schema",
       details: broken,
     });
-  // A change that rebuilds a written table is never applied at once, whatever the policy: its
-  // migration holds the tenant (08 «分批构建»), which only a confirmation may set off
-  // (07 «什么自动、什么不自动»). Each change on such a table is not `auto`, and the draft waits.
-  // By item (04-contract-types `SchemaChange.auto`): a rename or a description on the same table
-  // needs no rebuild and stays `auto`.
+  // A draft every change of which the policy makes automatic takes effect without a confirmation
+  // (07 «什么自动、什么不自动»). One that rebuilds a written table starts its build at once: the
+  // new version takes effect at its switch, reads and writes going on meanwhile (07 «批准»; 09 §4.5:
+  // `schema.confirmed` then `schema.migration_started`, no item).
   const rebuilt = new Set<string>(tablesToBuild(current, result.compiled, written));
-  const changes =
-    rebuilt.size === 0
-      ? result.changes
-      : result.changes.map((c) =>
-          "table" in c.target &&
-          rebuilt.has(c.target.table as string) &&
-          REBUILDING.has(c.change) &&
-          c.auto
-            ? { ...c, auto: false }
-            : c,
-        );
   const decided = {
     ...result,
-    changes,
-    outcome: changes.every((c) => c.auto) ? ("applied" as const) : ("pending" as const),
+    outcome: result.changes.every((c) => c.auto) ? ("applied" as const) : ("pending" as const),
   };
-  // Applied at once yet rebuilding a written table: a change that rebuilds missing from
-  // `REBUILDING`. Never switched in the draft's own transaction, with no migration and no pause.
-  if (decided.outcome === "applied" && rebuilt.size > 0)
-    throw new SchemaDraftError(
-      "internal",
-      "a draft applied at once would rebuild a written table",
-      {
-        reason: "inconsistent",
-      },
-    );
+  const migration =
+    decided.outcome === "applied" && rebuilt.size > 0 ? `m_${randomCrockford(16)}` : undefined;
 
   // The slot's draft still awaiting confirmation, if any: its item.
   const open = await tx.query<{ id: string; body: string | null }>(
@@ -521,7 +532,29 @@ export async function draftChangeInTx(
       changes: decided.changes as unknown as JsonValue,
     },
   });
-  if (decided.outcome === "applied")
+  if (migration !== undefined)
+    events.push(
+      {
+        type: "schema.confirmed",
+        slot: slot.slot,
+        blocks: {
+          target: { draft_id: draft, target_version: result.targetVersion, by: "auto" },
+        },
+      },
+      {
+        type: "schema.migration_started",
+        slot: slot.slot,
+        blocks: {
+          target: {
+            migration_id: migration,
+            draft_id: draft,
+            from_version: current.sv,
+            to_version: result.targetVersion,
+          },
+        },
+      },
+    );
+  else if (decided.outcome === "applied")
     events.push(
       {
         type: "schema.confirmed",
@@ -559,14 +592,20 @@ export async function draftChangeInTx(
         },
       },
     });
+  if (migration !== undefined) await input.onMigrationStarting?.(migration);
   const op = await appendOperation(tx, {
     actor: ctx.actor as never,
     now: ctx.now as never,
     events,
   });
   try {
-    // The partitions the fill computed are taken, not evaluated again (./schema-common.ts).
-    await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed });
+    // The partitions the fill computed are taken, not evaluated again (./schema-common.ts); a
+    // build started fills in its switch.
+    await applyEvents(
+      tx,
+      eventsOf(op),
+      migration === undefined ? { recomputed: fill.recomputed } : {},
+    );
   } catch (e) {
     if (e instanceof ApplyError)
       throw new SchemaDraftError("internal", "the draft could not be applied", internalDetailOf(e));

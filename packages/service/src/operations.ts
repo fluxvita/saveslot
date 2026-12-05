@@ -445,6 +445,30 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "log.end",
 ]);
 
+/**
+ * What the host does around a migration a call starts (a confirmation, or a draft applied by the
+ * policy): its first step's failure in the service log, the tenant directory's "migrations being
+ * built" in server mode, and the step's owner.
+ */
+function migrationHooks(o: {
+  readonly tenant: ServedTenant;
+  readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+}) {
+  return {
+    onMigrationFailed: (
+      migration: string,
+      failed: { readonly reason: string; readonly cause?: string; readonly detail?: string },
+    ) => o.warn("migration_failed", { migration, ...failed }),
+    ...(o.tenant.building !== undefined
+      ? {
+          onMigrationStarting: o.tenant.building.started,
+          onMigrationEnded: o.tenant.building.ended,
+        }
+      : {}),
+    ...(o.tenant.owner !== undefined ? { owner: o.tenant.owner() } : {}),
+  };
+}
+
 export async function runOperation(o: {
   /** The caller's tenant, lent for this call. */
   readonly tenant: ServedTenant;
@@ -531,21 +555,12 @@ export async function runOperation(o: {
         case "resolve":
           await checkDecisionScope({ store, call: o.call });
           return noted(
-            await resolve(store, ctx, params, {
-              onMigrationFailed: (migration, failed) =>
-                o.warn("migration_failed", { migration, ...failed }),
-              anchor: o.tenant.anchor,
-              ...(o.tenant.building !== undefined
-                ? {
-                    onMigrationStarting: o.tenant.building.started,
-                    onMigrationEnded: o.tenant.building.ended,
-                  }
-                : {}),
-              ...(o.tenant.owner !== undefined ? { owner: o.tenant.owner() } : {}),
-            }),
+            await resolve(store, ctx, params, { ...migrationHooks(o), anchor: o.tenant.anchor }),
           );
         case "schema_draft":
-          return noted(await schemaDraft(store, ctx, params));
+          // A draft applied by the policy that rebuilds a written table starts its build, as a
+          // confirmation does.
+          return noted(await schemaDraft(store, ctx, params, migrationHooks(o)));
         case "reads.list":
           return readsList(store, ctx, params);
         case "log.verify":

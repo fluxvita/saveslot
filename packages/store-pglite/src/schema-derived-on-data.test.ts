@@ -17,6 +17,7 @@ import {
   readTail,
   reconcileLog,
   resolve,
+  resumeMigrations,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -109,6 +110,9 @@ const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ??
 const w = (params: unknown): Promise<Any> => write(s.store, ctx("w"), params);
 const draft = (document: unknown): Promise<Any> =>
   answer(() => schemaDraft(s.store, ctx("schema"), { document }));
+/** A draft automatic by the default policy, its build run to the end (or its failure recorded). */
+const applied = (document: unknown): Promise<Any> =>
+  answer(() => schemaDraft(s.store, ctx("schema"), { document }, { toEnd: true }));
 const confirm = (d: Any): Promise<Any> =>
   answer(() =>
     resolve(
@@ -358,8 +362,9 @@ describe("a derived table reading a base table the same draft adds", () => {
 });
 
 describe("a derived table added by a draft that rebuilds a written table", () => {
-  // A field added to `runs`, which has rows: the confirmation starts a migration, and the derived
-  // table is filled in the migration's switch, on the rebuilt table (08 «切换事务»).
+  // A field added to `runs`, which has rows: a migration, started on submission when the draft is
+  // automatic (on confirmation otherwise), and the derived table is filled in the migration's
+  // switch, on the rebuilt table (08 «切换事务»).
   const withNote = {
     ...RUNS,
     fields: [...RUNS.fields, { name: "note", type: "text", description: "a note" }],
@@ -370,14 +375,13 @@ describe("a derived table added by a draft that rebuilds a written table", () =>
     async () => {
       await run(1, "2026-11-01", 5);
       await run(1, "2026-11-02", 7);
-      const d = await draft(adding(withNote, daily("daily")));
-      expect(d).toMatchObject({
-        outcome: "pending",
-        impact: { derived_changed: [{ table: "daily", rows: 2 }] },
-      });
       const before = await tail();
       const taken = recomputedTaken();
-      expect(await confirm(d)).toMatchObject({ schema: { switched: true, sv: 2 } });
+      expect(await applied(adding(withNote, daily("daily")))).toMatchObject({
+        outcome: "applied",
+        sv: 2,
+        impact: { derived_changed: [{ table: "daily", rows: 2 }] },
+      });
       const events = await eventsAfter(before);
       const switched = events.find((e) => e.type === "schema.switched");
       expect(switched?.target).toMatchObject({ rebuilt_tables: [await tableId("runs")] });
@@ -475,10 +479,15 @@ describe("a derived table added by a draft that rebuilds a written table", () =>
     async () => {
       await run(1, "2026-11-01", 5);
       const d = await draft(adding(withNote, squared("daily")));
-      expect(d).toMatchObject({ outcome: "pending" });
+      // Automatic: its build started on submission, one step done, not switched.
+      expect(d).toMatchObject({
+        outcome: "applied",
+        migration: { target_sv: 2, state: "building" },
+      });
       await run(1, "2026-11-02", BIG);
-      const r = await confirm(d);
-      expect(r).toMatchObject({ schema: { switched: false } });
+      expect(
+        (await resumeMigrations(s.store, { now: ctx("schema").now })).map((x) => x.outcome),
+      ).toEqual(["failed"]);
       expect(await rows("SELECT sv, state FROM schema_versions ORDER BY sv")).toEqual([
         { sv: 1, state: "current" },
         { sv: 2, state: "failed" },

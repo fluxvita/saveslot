@@ -40,6 +40,30 @@ describe("receipts as text (golden)", () => {
   });
 });
 
+describe("a schema confirmation whose build has not switched (05 §6 `saveslot_resolve`)", () => {
+  const confirm = (SAMPLES["resolve-schema-confirm"] as { result: Record<string, unknown> }).result;
+  const as = (schema: unknown) => renderStrict("saveslot_resolve", { ...confirm, schema }, NOW);
+
+  it("building: not switched yet, in effect at its switch; failed: why; neither says rejected", () => {
+    const building = as({
+      switched: false,
+      migration: { target_sv: 3, state: "building", item: confirm["id"] },
+    });
+    expect(building).toContain(
+      "Not switched yet: the build of schema v3 has started; it takes effect at its switch, reads and writes going on meanwhile.",
+    );
+    expect(building).not.toContain("rejected");
+    const failed = as({
+      switched: false,
+      migration: { target_sv: 3, state: "failed", item: confirm["id"], cause: "no_progress" },
+    });
+    expect(failed).toContain(
+      "Not switched: migrating to schema v3 failed: the build made no progress 3 times in a row; the old version stays current.",
+    );
+    expect(failed).not.toContain("rejected");
+  });
+});
+
 describe("premise_affected in a receipt (05 §6)", () => {
   it("one row each way: the verbs agree; a row under two declarations is listed once", () => {
     const actor = { kind: "user", id: "u_1", name: "u_1" };

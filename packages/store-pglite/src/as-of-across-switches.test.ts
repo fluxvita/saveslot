@@ -11,7 +11,6 @@ import {
   history,
   ReadError,
   readTail,
-  resolve,
   schemaDraft,
   type Visibility,
   write,
@@ -64,18 +63,17 @@ const physical = () =>
     ).rows.map((r) => r.t),
   );
 
-/** A draft of `tables` on version `base`, confirmed: the switch it made. */
-async function switchTo(base: number, tables: unknown[]): Promise<Any> {
-  const d = (await schemaDraft(s.store, ctx(), {
-    document: { slot: "home", base_version: base, timezone: "UTC", tables },
-  })) as Any;
-  return resolve(
+/**
+ * A draft of `tables` on version `base`: adding fields and tables is automatic by the default
+ * policy, so it is built and switched with no confirmation.
+ */
+const switchTo = (base: number, tables: unknown[]): Promise<Any> =>
+  schemaDraft(
     s.store,
     ctx(),
-    { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver } as never,
+    { document: { slot: "home", base_version: base, timezone: "UTC", tables } },
     { toEnd: true },
   );
-}
 
 const asOf = (at: number, target: Record<string, unknown>, visibility?: Visibility) =>
   history(s.store, ctx(visibility), {
@@ -117,14 +115,17 @@ describe("as_of across switches that rebuild the table", () => {
       })) as Any;
       const row = w1.ops[0].target.row as string;
       const atV1 = await tail();
-      expect((await switchTo(1, [notes("text", "tag")])).schema).toEqual({ switched: true, sv: 2 });
+      expect(await switchTo(1, [notes("text", "tag")])).toMatchObject({
+        outcome: "applied",
+        sv: 2,
+      });
       await write(s.store, ctx(), {
         sv: 2,
         ops: [{ intent: "update", table: "notes", row, ver: w1.ops[0].ver, set: { tag: "two" } }],
       });
       const atV2 = await tail();
-      expect((await switchTo(2, [notes("text", "tag", "mood")])).schema).toEqual({
-        switched: true,
+      expect(await switchTo(2, [notes("text", "tag", "mood")])).toMatchObject({
+        outcome: "applied",
         sv: 3,
       });
       const atV3 = await tail();
@@ -162,8 +163,8 @@ describe("as_of across switches that rebuild the table", () => {
       const row = w1.ops[0].target.row as string;
       const secret = w1.ops[1].target.row as string;
       const before = await tail();
-      expect((await switchTo(1, [notes("text", "aside", "tag"), SECRETS])).schema).toEqual({
-        switched: true,
+      expect(await switchTo(1, [notes("text", "aside", "tag"), SECRETS])).toMatchObject({
+        outcome: "applied",
         sv: 2,
       });
       const c = (await catalog(s.store, ctx(), { level: "schema", slot: "home" })) as Any;

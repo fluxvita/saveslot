@@ -8,6 +8,7 @@ import {
   createOpsContext,
   createTenant,
   resolve,
+  resumeMigrations,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -204,51 +205,83 @@ describe("a constraint tightened without a backfill (07 «收紧约束»)", () =
 
 describe("building and switching come later", () => {
   it(
-    "adding an optional field to a written table waits for confirmation, whatever the policy; confirmed, it is built and switched",
+    "adding an optional field to a written table, automatic by the default policy: its build starts on submission, with no item, and the receipt says how it stands",
     async () => {
       await write(s.store, ctx(), {
         sv: 1,
         ops: [{ intent: "insert", table: "items", set: { kind: "a" } }],
       });
-      const d = await draft(
-        items(1, (f) => f.push({ name: "tip", type: "integer", description: "a tip" })),
+      const doc = items(1, (f) => f.push({ name: "tip", type: "integer", description: "a tip" }));
+      const started: string[] = [];
+      const d: Any = await schemaDraft(
+        s.store,
+        ctx(),
+        { document: doc },
+        { onMigrationStarting: async (m) => void started.push(m) },
       );
-      // An automatic class by the default policy, but it rebuilds a written table: not `auto`.
-      expect(d).toMatchObject({ outcome: "pending" });
-      expect(d.changes.map((c: Any) => [c.change, c.auto])).toEqual([
-        ["add_optional_field", false],
+      expect(d).toMatchObject({ outcome: "applied", target_sv: 2 });
+      expect(d.item).toBeUndefined();
+      expect(d.changes.map((c: Any) => [c.change, c.auto])).toEqual([["add_optional_field", true]]);
+      // One step done after the submission committed: still building, the version not in effect.
+      expect(d.migration).toEqual({ target_sv: 2, state: "building" });
+      expect(d.sv).toBeUndefined();
+      expect(started).toHaveLength(1);
+      const events = await s.store.read(async (tx) =>
+        (
+          await tx.query<{ type: string }>(
+            "SELECT type FROM events WHERE op = (SELECT op FROM events WHERE type = 'schema.draft_submitted' ORDER BY seq DESC LIMIT 1) ORDER BY seq",
+          )
+        ).rows.map((x) => x.type),
+      );
+      expect(events).toEqual([
+        "schema.draft_submitted",
+        "schema.compiled",
+        "schema.confirmed",
+        "schema.migration_started",
       ]);
-      expect(
-        await resolve(
-          s.store,
-          ctx(),
-          { id: d.item.id, decision: "confirm", item_ver: d.item.item_ver },
-          { toEnd: true },
+      const items_ = await s.store.read(async (tx) =>
+        Number(
+          (await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM pending_items")).rows[0]?.n,
         ),
-      ).toMatchObject({ status: "resolved", schema: { switched: true, sv: 2 } });
+      );
+      expect(items_).toBe(0);
+      expect((await resumeMigrations(s.store, { now: ctx().now })).length).toBeGreaterThan(0);
+      // Sent again once switched: the version it took effect at, as the receipt gives it now.
+      expect(await draft(doc)).toMatchObject({ outcome: "applied", sv: 2, replayed: true });
+      expect((await draft(doc)).migration).toBeUndefined();
     },
     T,
   );
 
   it(
-    "on a written table, a field added and the description changed: only the field is not auto",
+    "on a written table, a field added and the description changed: both automatic, built and switched",
     async () => {
       await write(s.store, ctx(), {
         sv: 1,
         ops: [{ intent: "insert", table: "items", set: { kind: "a" } }],
       });
-      const d = await draft(
-        items(1, (f) => f.push({ name: "tip", type: "integer", description: "a tip" }), {
-          description: "things bought, by kind",
-        }),
+      const d: Any = await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: items(
+            1,
+            (f) => f.push({ name: "tip", type: "integer", description: "a tip" }),
+            {
+              description: "things bought, by kind",
+            },
+          ),
+        },
+        { toEnd: true },
       );
-      expect(d).toMatchObject({ outcome: "pending" });
+      expect(d).toMatchObject({ outcome: "applied", sv: 2 });
+      expect(d.migration).toBeUndefined();
       expect(
         d.changes
           .map((c: Any) => [c.change, c.auto])
           .sort((a: Any, b: Any) => (a[0] < b[0] ? -1 : 1)),
       ).toEqual([
-        ["add_optional_field", false],
+        ["add_optional_field", true],
         ["change_description", true],
       ]);
     },

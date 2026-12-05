@@ -10,6 +10,7 @@ import { ApplyError, applyEvents, eventsOf, internalDetailOf } from "../apply/in
 import {
   appendOperation,
   type EffectSlot,
+  effectOf,
   type NewEvent,
   noteEffect,
   restoresAt,
@@ -26,6 +27,7 @@ import {
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { todayIn } from "../write/index.ts";
 import type { OpsContext, Visibility } from "./context.ts";
+import { firstMigrationStep, type MigrationHooks } from "./resolve.ts";
 import { draftChangeInTx, replayChange, type SchemaChangeReceipt } from "./schema-change.ts";
 import {
   invalid,
@@ -124,10 +126,52 @@ async function replay(tx: ReadTx, op: number): Promise<SchemaDraftReceipt> {
   return receiptOf(target.draft_id, document, compiled, changes, true);
 }
 
+/**
+ * `schema_draft` (04-contract §10). A draft applied by the policy that rebuilds a written table
+ * started its build: its first step runs once the draft committed (the same request sent again
+ * included), as a confirmation's does (./resolve.ts `firstMigrationStep`), and the receipt gives
+ * the build as it stands then.
+ */
 export async function schemaDraft(
   store: TenantStore,
   ctx: OpsContext,
   params: unknown,
+  hooks: MigrationHooks = {},
+): Promise<SchemaDraftReceipt | SchemaChangeReceipt> {
+  const receipt = await submitDraft(store, ctx, params, hooks);
+  if (!("migration" in receipt) || receipt.migration?.state !== "building") return receipt;
+  const draft = receipt.draft;
+  const id = await store.read(async (tx) => {
+    const r = await tx.query<{ id: string }>("SELECT id FROM migrations WHERE draft_id = $1", [
+      draft,
+    ]);
+    return r.rows[0]?.id;
+  });
+  if (id === undefined) return receipt;
+  const step = await firstMigrationStep(store, ctx, id, hooks);
+  if (step.outcome === "building") return receipt;
+  const { migration: _, ...rest } = receipt;
+  const after: SchemaChangeReceipt =
+    step.outcome === "switched"
+      ? { ...rest, sv: step.to }
+      : {
+          ...rest,
+          migration: {
+            target_sv: step.to,
+            state: "failed",
+            ...(step.cause !== undefined ? { cause: step.cause } : {}),
+          },
+        };
+  // The call's effect is the draft's, noted on the receipt it returns.
+  const effect = effectOf(receipt);
+  return effect !== undefined ? noteEffect(after, effect) : after;
+}
+
+async function submitDraft(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: unknown,
+  hooks: MigrationHooks,
 ): Promise<SchemaDraftReceipt | SchemaChangeReceipt> {
   if (!isObject(params)) throw invalid("malformed", "");
   for (const k of Object.keys(params)) if (!PARAM_KEYS.has(k)) throw invalid("malformed", k);
@@ -199,6 +243,9 @@ export async function schemaDraft(
       const slot: EffectSlot = {};
       const changed = await draftChangeInTx(tx, ctx, {
         effect: slot,
+        ...(hooks.onMigrationStarting !== undefined
+          ? { onMigrationStarting: hooks.onMigrationStarting }
+          : {}),
         document: document as Record<string, unknown>,
         task: task ?? null,
         key:

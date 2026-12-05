@@ -799,7 +799,7 @@ const budget = (): Promise<Any[]> =>
     (r: Any) => r.rows,
   );
 
-describe("each kind of change on a written table, confirmed: the new table as worked out by hand, and replayed the same", () => {
+describe("each kind of change on a written table, confirmed (or automatic): the new table as worked out by hand, and replayed the same", () => {
   /** Two runs: 5.123 km "easy", 10 km with no note. */
   async function twoRuns() {
     await w({
@@ -818,13 +818,26 @@ describe("each kind of change on a written table, confirmed: the new table as wo
     "an optional field added: every row has it empty",
     async () => {
       await twoRuns();
-      const r = await confirmed([
+      // Automatic by the default policy: built and switched with no confirmation.
+      const d: Any = await schemaDraft(
+        s.store,
+        ctx(),
         {
-          ...RUNS,
-          fields: [...RUNS.fields, { name: "shoe", type: "text", description: "which shoe" }],
+          document: {
+            slot: "home",
+            base_version: 1,
+            timezone: "UTC",
+            tables: [
+              {
+                ...RUNS,
+                fields: [...RUNS.fields, { name: "shoe", type: "text", description: "which shoe" }],
+              },
+            ],
+          },
         },
-      ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2 });
+        { toEnd: true },
+      );
+      expect(d).toMatchObject({ outcome: "applied", sv: 2 });
       expect(await runRows()).toEqual([
         { distance: { value: "5.123", unit: "km" }, note: "easy", shoe: null },
         { distance: { value: "10", unit: "km" }, note: null, shoe: null },

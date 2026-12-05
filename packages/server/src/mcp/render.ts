@@ -2404,7 +2404,15 @@ function resolve(r: R, now: Date): Line[] {
             ? [t`Slot renamed to ${tableOf(sc["slot"])}: name it so from now on.`]
             : []),
         ]
-      : [t`Not switched: the draft is rejected, the slot stays as it is.`];
+      : obj(sc["migration"])["state"] === "building"
+        ? [
+            t`Not switched yet: the build of schema v${count(obj(sc["migration"])["target_sv"])} has started; it takes effect at its switch, reads and writes going on meanwhile.`,
+          ]
+        : obj(sc["migration"])["state"] === "failed"
+          ? [
+              t`Not switched: ${migrationFailed(obj(sc["migration"])["target_sv"], obj(sc["migration"])["cause"])}.`,
+            ]
+          : [t`Not switched: the draft is rejected, the slot stays as it is.`];
   return [head, ...replayed, ...undid, ...schema, ...receipt, ...remindersOf(r, now)];
 }
 
@@ -2449,7 +2457,7 @@ function changeLines(changes: unknown, waiting: boolean, pad: "  " | "    "): Li
 }
 
 /** A draft's impact (04-contract-types §5.3 `SchemaImpact`): rows to change, derived values. */
-function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
+function schemaImpactLine(x: unknown, pad: "" | "  ", building = false): Line {
   const impact = obj(x);
   const derived = arr(impact["derived_changed"]).map((y) => {
     const d = obj(y);
@@ -2458,7 +2466,8 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
   // How long until the new version takes effect (04-contract-types `SchemaImpact`), built in batches
   // with reads and writes going on (08 «分批构建»).
   const pause =
-    typeof impact["estimated_seconds"] === "number"
+    // A build already started says when it takes effect on a line of its own.
+    typeof impact["estimated_seconds"] === "number" && !building
       ? t`; once confirmed, the new version takes effect in about ${count(impact["estimated_seconds"])} s, reads and writes going on meanwhile (estimated on the data as of the draft)`
       : [];
   return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
@@ -2529,6 +2538,10 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
   const base = obj(r["document"])["base_version"];
   const from = int(base) !== undefined ? t`v${count(base)} → ` : [];
   const head = t`slot ${tableOf(r["slot"])} · schema ${from}v${count(r["target_sv"])} · draft ${idOf(r["draft"])}`;
+  // Applied by the policy, rebuilding a written table (05 §6, the third kind): its build started,
+  // the new version in effect at its switch; or the build failed.
+  if (applied && isObj(r["migration"]))
+    return schemaBuild(r, now, out, omitted, head, obj(r["migration"]));
   if (applied) out.push(t`In effect · ${head}`);
   else {
     const item = obj(r["item"]);
@@ -2544,6 +2557,39 @@ function schemaChange(r: R, now: Date, out: Line[], omitted: readonly unknown[])
   } else {
     out.push(
       t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: saveslot_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
+    );
+  }
+  const shortened =
+    omitted.length > 0
+      ? [t`The receipt was shortened to fit; the draft was submitted all the same.`]
+      : [];
+  return [...out, ...remindersOf(r, now), ...shortened];
+}
+
+/**
+ * A draft applied by the policy whose version rebuilds a written table (05 §6
+ * `saveslot_schema_draft`, the third kind): the build of which version started, that it takes effect
+ * at its switch, in about how long, reads and writes going on meanwhile, the fields it adds not
+ * written until then; or that the build failed and why.
+ */
+function schemaBuild(
+  r: R,
+  now: Date,
+  out: Line[],
+  omitted: readonly unknown[],
+  head: Line,
+  m: R,
+): Line[] {
+  const failed = m["state"] === "failed";
+  out.push(failed ? t`Not in effect · ${head}` : t`Building · ${head}`);
+  out.push(...changeLines(r["changes"], false, "  "), schemaImpactLine(r["impact"], "", true));
+  if (failed) {
+    out.push(t`Not in effect: ${migrationFailed(m["target_sv"], m["cause"])}.`);
+  } else {
+    const seconds = obj(r["impact"])["estimated_seconds"];
+    const when = typeof seconds === "number" ? t`, in about ${count(seconds)} s` : [];
+    out.push(
+      t`The build of schema v${count(m["target_sv"])} has started; it takes effect at its switch${when}. Reads and writes go on meanwhile; the fields it adds cannot be written until then. saveslot_catalog shows how it stands.`,
     );
   }
   const shortened =

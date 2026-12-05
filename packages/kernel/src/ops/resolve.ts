@@ -10,6 +10,7 @@
 // found in). It counts as reading the item (04-contract §2 «什么算读到 item_ver»): the read is
 // recorded after the transaction rolled back, as any read is (`keepRead`), before the error goes up.
 
+import type { MigrationFailureCause } from "@fluxvita/saveslot-contract-core";
 import { type ReadEntry, readBufferOf } from "../audit/index.ts";
 import { type EffectSlot, noteEffect } from "../log/index.ts";
 import { pendingInTx } from "../read/index.ts";
@@ -210,11 +211,62 @@ async function resolveDeletion(
 }
 
 /**
+ * What the host is told of a migration a call starts (a confirmation, or a draft applied by the
+ * policy), and how its first step runs.
+ */
+export type MigrationHooks = Pick<
+  ResolveHooks,
+  "onMigrationFailed" | "toEnd" | "onMigrationStarting" | "onMigrationEnded" | "owner"
+>;
+
+/**
+ * The first step of a migration a call started, in write transactions of its own after the call
+ * committed (08-schema-migration «分批构建»); the host's scheduler goes on with the rest
+ * (02-architecture §7 «推进迁移»). How it stands then: switched to its version, failed (with its
+ * cause), or still building; an error of that step that is to be retried leaves it building, for
+ * the scheduler to take up.
+ */
+export async function firstMigrationStep(
+  store: TenantStore,
+  ctx: Pick<OpsContext, "now">,
+  id: string,
+  hooks: MigrationHooks,
+): Promise<
+  | { readonly outcome: "switched"; readonly to: number }
+  | { readonly outcome: "failed"; readonly to: number; readonly cause?: MigrationFailureCause }
+  | { readonly outcome: "building" }
+> {
+  try {
+    const built = await (hooks.toEnd === true ? runMigration : migrationStep)(store, {
+      id,
+      now: ctx.now,
+      ...(hooks.owner !== undefined ? { owner: hooks.owner } : {}),
+    });
+    if (built.outcome === "failed")
+      hooks.onMigrationFailed?.(id, {
+        reason: built.reason,
+        ...(built.cause !== undefined ? { cause: built.cause } : {}),
+        ...(built.detail !== undefined ? { detail: built.detail } : {}),
+      });
+  } catch (e) {
+    if (hooks.toEnd === true || migrationErrorClass(e) !== "retry") throw e;
+    return { outcome: "building" };
+  }
+  const step = await migrationStanding(store, id);
+  if (step.outcome === "switched" || step.outcome === "failed") await hooks.onMigrationEnded?.(id);
+  if (step.outcome === "switched") return { outcome: "switched", to: step.to };
+  if (step.outcome === "failed")
+    return {
+      outcome: "failed",
+      to: step.to,
+      ...(step.cause !== undefined ? { cause: step.cause } : {}),
+    };
+  return { outcome: "building" };
+}
+
+/**
  * A confirmation whose migration builds (it started one, the same request sent again included): its
- * first step, in write transactions of its own after the confirmation committed (08-schema-migration
- * «分批构建»); the host's scheduler goes on with the rest (02-architecture §7 «推进迁移»). An error of
- * that step that is to be retried leaves the receipt as it is, the migration started, for the
- * scheduler to take up. The receipt as the migration's row has it then (04-contract-types
+ * first step (`firstMigrationStep`). The receipt as the migration stands then (04-contract-types
  * `ResolveReceipt.schema`: still building, switched to the version, or the migration failed). Any
  * other result is returned as it is.
  */
@@ -232,24 +284,7 @@ async function afterConfirmation(
     return result;
   const id = await store.read((tx) => migrationOfItem(tx, result.id));
   if (id === undefined) return result;
-  try {
-    const built = await (hooks.toEnd === true ? runMigration : migrationStep)(store, {
-      id,
-      now: ctx.now,
-      ...(hooks.owner !== undefined ? { owner: hooks.owner } : {}),
-    });
-    if (built.outcome === "failed")
-      hooks.onMigrationFailed?.(id, {
-        reason: built.reason,
-        ...(built.cause !== undefined ? { cause: built.cause } : {}),
-        ...(built.detail !== undefined ? { detail: built.detail } : {}),
-      });
-  } catch (e) {
-    if (hooks.toEnd === true || migrationErrorClass(e) !== "retry") throw e;
-    return result;
-  }
-  const step = await migrationStanding(store, id);
-  if (step.outcome === "switched" || step.outcome === "failed") await hooks.onMigrationEnded?.(id);
+  const step = await firstMigrationStep(store, ctx, id, hooks);
   if (step.outcome === "switched") return { ...result, schema: { switched: true, sv: step.to } };
   if (step.outcome === "failed")
     return {

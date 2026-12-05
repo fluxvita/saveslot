@@ -49,6 +49,32 @@ describe("schema drafts as text: what the samples do not show", () => {
     );
   });
 
+  it("a change applied by the policy that rebuilds a written table: the build started, in effect at its switch, in about how long, reads and writes going on; or the build failed and why", () => {
+    const applied = (SAMPLES["schema-draft-change-applied"] as { result: R }).result;
+    const { sv: _, ...rest } = applied;
+    const impact = { ...(applied["impact"] as R), estimated_seconds: 12 };
+    const building = text({
+      tool: "saveslot_schema_draft",
+      result: { ...rest, impact, migration: { target_sv: 2, state: "building" } },
+    });
+    expect(building).toContain("Building · slot diet · schema v1 → v2");
+    expect(building).toContain(
+      "The build of schema v2 has started; it takes effect at its switch, in about 12 s. Reads and writes go on meanwhile; the fields it adds cannot be written until then.",
+    );
+    expect(building).not.toContain("In effect");
+    expect(building).not.toContain("Write with sv");
+    expect(building).not.toContain("once confirmed");
+    const failed = text({
+      tool: "saveslot_schema_draft",
+      result: { ...rest, migration: { target_sv: 2, state: "failed", cause: "conversion" } },
+    });
+    expect(failed).toContain("Not in effect · slot diet · schema v1 → v2");
+    expect(failed).toContain(
+      "Not in effect: migrating to schema v2 failed: a recorded value does not convert to the new version; the old version stays current.",
+    );
+    expect(failed).not.toContain("Write with sv");
+  });
+
   it("a change this version does not make is shown as written, inside the boundary", () => {
     const changes = [{ target: { table: "meals" }, change: "drop_field", class: "destructive" }];
     expect(text({ tool: "saveslot_schema_draft", result: { ...created, changes } })).toContain(
