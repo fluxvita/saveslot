@@ -9,28 +9,49 @@
 //   3. the revocations and changes of range the anchor's connection state has and the restored log
 //      lacks are appended, in one transaction (`reapplyConnectionState`; 03-deletion «连接状态»),
 //      then the host's clean-up of revoked connections runs (`revokedCleanup`);
-//   4. the deletions the registry holds and the restored log lacks are made up (`backfill`);
+//   4. the deletion registry is made up in the log: confirmations and withdrawals the restored log
+//      lacks are appended, entries with nothing of theirs in it marked (`reapplyDeletions`,
+//      ./restore-deletions.ts; 03-deletion «恢复流程里以登记为准，补日志»);
 //   5. the marker is cleared and the high water mark advanced to the log's end (`endRestore`).
 //
 // The anchor store and the tenant storage share no transaction, so the flow re-enters on the
 // marker: any step done is found done (step 2 by the marker's restore ID in a `tenant.restored`
-// header, step 3 by comparing again and finding nothing to append) and not done again. Step 4 is
-// the deletion flow's; until it exists, a registry with
-// entries is refused (`deletion_backfill_not_implemented`) before anything is changed, never
-// restored over: a restore that skipped it would let a deleted thing come back.
+// header, steps 3 and 4 by comparing again and finding nothing to append) and not done again.
+//
+// This version does not run a deletion at its due time, which two rows of step 4 need (an
+// `executed` entry the restored log has not executed). A registry holding one, or a combination no
+// timeline leaves, is refused before anything is changed (`deletion_backfill_not_implemented`,
+// `registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
+// thing come back.
 
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
-import type { Anchor, AnchorStore, RestoreId } from "../store/anchor.ts";
+import type { AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { type ReappliedState, reapplyConnectionState } from "./connection-state.ts";
 import { OpsError } from "./errors.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
+import {
+  type DeletionsReapplied,
+  RestoreDeletionsError,
+  reapplyDeletions,
+  restoreRowsOf,
+} from "./restore-deletions.ts";
 
 export type RestoreErrorCode =
-  /** The registry has entries and nothing was given to make up their deletions. */
+  /**
+   * The registry has an `executed` entry the restored log has not executed: making it up needs the
+   * deletion run at its due time, which this version does not have.
+   */
   | "deletion_backfill_not_implemented"
+  /**
+   * The registry and the restored log have a combination no timeline leaves (`cancelled` in one,
+   * executed in the other).
+   */
+  | "registry_log_impossible"
+  /** After step 4, an executed deletion's content is still in the log. */
+  | "positions_not_cleared"
   /** An import is in progress: it re-enters first (`openTenant` step 1). */
   | "import_in_progress"
   /** The storage has no log: there is nothing to restore into. */
@@ -38,10 +59,13 @@ export type RestoreErrorCode =
 
 export class RestoreError extends Error {
   readonly code: RestoreErrorCode;
-  constructor(code: RestoreErrorCode, message: string) {
+  /** The deletions the refusal is about, for the two codes of the registry. */
+  readonly deletions: readonly string[];
+  constructor(code: RestoreErrorCode, message: string, deletions: readonly string[] = []) {
     super(message);
     this.name = "RestoreError";
     this.code = code;
+    this.deletions = deletions;
   }
 }
 
@@ -58,13 +82,6 @@ export interface RestoreInput {
    * must be idempotent.
    */
   readonly revokedCleanup?: (connections: readonly string[]) => Promise<void>;
-  /**
-   * Step 4: makes up, from the registry, the deletions the restored log lacks and runs the ones
-   * due. Called after `tenant.restored` is in the log, with the anchor as `beginRestore` left it.
-   * Absent: the registry must be empty. **Called again on every re-entry** until the marker is
-   * cleared (a crash after it and before step 5 calls it a second time): it must be idempotent.
-   */
-  readonly backfill?: (a: Anchor) => Promise<void>;
   /** For tests: the IDs a new restore takes. */
   readonly ids?: { readonly restore?: RestoreId; readonly node?: NodeId };
 }
@@ -83,7 +100,16 @@ export interface RestoreResult {
   readonly eventWasThere: boolean;
   /** What this call put back of the connection state (step 3); nothing on a done restore. */
   readonly reapplied: ReappliedState;
+  /** What this call made up of the deletion registry (step 4); nothing on a done restore. */
+  readonly deletions: DeletionsReapplied;
 }
+
+const NOTHING_REAPPLIED: DeletionsReapplied = {
+  confirmed: [],
+  cancelled: [],
+  marked: [],
+  corrected: [],
+};
 
 /** The `tenant.restored` event for `restore`, if the log has one. */
 async function restoredEventOf(
@@ -110,14 +136,26 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   if (before.importInProgress !== undefined) {
     throw new RestoreError("import_in_progress", "an import is in progress; it re-enters first");
   }
-  if (before.deletions.length > 0 && o.backfill === undefined) {
-    throw new RestoreError(
-      "deletion_backfill_not_implemented",
-      "the deletion registry has entries and making up their deletions is not implemented yet",
-    );
-  }
   if ((await o.store.read((tx) => readTail(tx))) === undefined) {
     throw new RestoreError("log_empty", "the storage has no log to restore into");
+  }
+  // Step 4's rows this version cannot do, refused before anything changes.
+  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
+  const stop = (kind: "not_implemented" | "impossible") =>
+    rows.filter((r) => r.step.kind === kind).map((r) => r.deletion as string);
+  if (stop("impossible").length > 0) {
+    throw new RestoreError(
+      "registry_log_impossible",
+      "the deletion registry and the restored log have a combination no timeline leaves",
+      stop("impossible"),
+    );
+  }
+  if (stop("not_implemented").length > 0) {
+    throw new RestoreError(
+      "deletion_backfill_not_implemented",
+      "the deletion registry has executed deletions the restored log has not executed; making them up is not implemented yet",
+      stop("not_implemented"),
+    );
   }
 
   const resumed = before.restoreInProgress !== undefined;
@@ -136,6 +174,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
         resumed: false,
         eventWasThere: true,
         reapplied: { revoked: [], ranges: [] },
+        deletions: NOTHING_REAPPLIED,
       };
     }
   }
@@ -184,7 +223,17 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   }
 
   // Step 4.
-  if (o.backfill !== undefined) await o.backfill(a);
+  const deletions = await reapplyDeletions({
+    store: o.store,
+    anchor: o.anchor,
+    tenant: o.tenant,
+    now: o.now,
+    restoreCount: event.restoreCount,
+  }).catch((e: unknown) => {
+    // The marker stays: the tenant does not serve, and running the flow again re-enters here.
+    if (e instanceof RestoreDeletionsError) throw new RestoreError(e.code, e.message, e.deletions);
+    throw e;
+  });
 
   // Step 5: the high water mark goes to the log's end, where the flow left it.
   const end = await o.store.read((tx) => readTail(tx));
@@ -198,5 +247,6 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     resumed,
     eventWasThere,
     reapplied,
+    deletions,
   };
 }
