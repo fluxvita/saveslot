@@ -59,7 +59,7 @@ export async function deletionStatesOf(
           state: "logically_deleted",
           since: confirmedAt,
           due: d.due_at as Instant,
-          ...(Date.parse(o.now) > Date.parse(d.due_at) ? { overdue: true as const } : {}),
+          ...(Date.parse(o.now) >= Date.parse(d.due_at) ? { overdue: true as const } : {}),
           ...(o.local === true ? { deferred_to_next_start: true as const } : {}),
         };
   const residue = residueStateOf({

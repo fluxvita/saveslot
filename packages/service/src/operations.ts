@@ -673,7 +673,10 @@ export async function runOperation(o: {
             ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });
         case "pending":
-          return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));
+          return decisionsFor(
+            o.call.scopes,
+            await pending(store, ctx, params, fit, o.tenant.local === true ? { local: true } : {}),
+          );
         case "policy.get":
           return policyGet(store, ctx, params);
         case "channels.list":

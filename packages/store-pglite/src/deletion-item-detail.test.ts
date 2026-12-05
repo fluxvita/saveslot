@@ -1,0 +1,253 @@
+// A `deletion` item's detail by its ID (04-contract «pending»; 04-contract-types §4.8
+// `DeletionDetail`): open with `cancel` in its grace period; past it, no decision and `overdue`;
+// resolved by `cancel`, or carried out (`resolution` `executed`); its version moving with what
+// closed it; its states as the receipt's; not found outside the visible range. Fictional names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  pending,
+  previewDeletion,
+  type ReadTx,
+  repreviewDeletion,
+  resolve,
+  schemaDraft,
+  type TenantStore,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+const LUNCH = {
+  name: "lunches",
+  kind: "base",
+  description: "one row per lunch",
+  time: { type: "none" },
+  fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+};
+const SNACK = { ...LUNCH, name: "snacks", description: "one row per snack" };
+
+let s: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let clock = "2026-11-10T08:00:00.000Z";
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: clock,
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+
+/** Writes a lunch said as `said` and previews the deletion of what was said; its binding. */
+async function previewed(o: { local?: boolean; store?: TenantStore } = {}): Promise<Any> {
+  const store = o.store ?? s.store;
+  await write(store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "lunch was 45" }],
+    ops: [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+  });
+  const source = await store.read(
+    async (tx: ReadTx) =>
+      (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+        ?.source_id as string,
+  );
+  return previewDeletion(
+    store,
+    { sources: [source] },
+    o.local !== undefined ? { local: o.local } : {},
+  );
+}
+const confirm = (
+  binding: unknown,
+  o: { local?: boolean; store?: TenantStore } = {},
+): Promise<Any> =>
+  confirmDeletion(o.store ?? s.store, anchor, ctx(), {
+    binding: binding as never,
+    handle: "dc_lunch",
+    ...(o.local !== undefined ? { local: o.local } : {}),
+  });
+
+const CONFIRMED = "2026-11-10T08:00:00.000Z";
+const DUE = "2026-11-11T08:00:00.000Z";
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-deletion-item-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  clock = CONFIRMED;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-deletion-item-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCH, SNACK] },
+  });
+}, T);
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const detail = (id: string, o: { local?: boolean; visibility?: unknown } = {}): Promise<Any> =>
+  pending(
+    s.store,
+    o.visibility !== undefined ? { ...ctx(), visibility: o.visibility as never } : ctx(),
+    { id },
+    undefined,
+    o.local !== undefined ? { local: o.local } : {},
+  );
+
+describe("a deletion item's detail", () => {
+  it(
+    "in its grace period: open, cancel its decision, its totals, expiry and states, its version the confirmation's",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      const d = await detail(receipt.deletion.id);
+      expect(d).toMatchObject({
+        id: receipt.deletion.id,
+        item_ver: receipt.deletion.item_ver,
+        type: "deletion",
+        status: "open",
+        slot: "home",
+        sv: 1,
+        reason: "request",
+        opened_at: CONFIRMED,
+        decisions: ["cancel"],
+        kind: "privacy",
+        expires_at: DUE,
+        totals: { sources: 1, rows: 1 },
+        states: receipt.states,
+      });
+      expect(d).not.toHaveProperty("overdue");
+      expect(d).not.toHaveProperty("resolution");
+      const local = await detail(receipt.deletion.id, { local: true });
+      expect(local.states[0].deferred_to_next_start).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "past its expiry and not carried out: still open, no decision, overdue",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      clock = "2026-11-11T08:00:00.000Z";
+      const d = await detail(receipt.deletion.id);
+      expect([d.status, d.decisions, d.overdue, d.states[0].overdue]).toEqual([
+        "open",
+        [],
+        true,
+        true,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "carried out: resolved, executed with the tombstone's seq, time and reason, no actor; its version the tombstone's",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      const executedAt = "2026-11-11T09:30:00.000Z";
+      const { seq } = (await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: receipt.deletion.id,
+        now: executedAt,
+      })) as { seq: number };
+      clock = "2026-11-11T10:00:00.000Z";
+      const d = await detail(receipt.deletion.id);
+      expect(d).toMatchObject({
+        status: "resolved",
+        decisions: [],
+        resolution: { executed: true, seq, at: executedAt, reason: "expiry" },
+        item_ver: `iv_${receipt.deletion.id.slice(3)}.${seq}.0`,
+      });
+      expect(d.resolution).not.toHaveProperty("actor");
+      expect(d).not.toHaveProperty("overdue");
+      expect(d.states[0]).toEqual({
+        place: "store",
+        state: "physically_deleted",
+        since: executedAt,
+      });
+    },
+    T,
+  );
+
+  it(
+    "cancelled: resolved by cancel, with who and when; no place in its states",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      clock = "2026-11-10T09:00:00.000Z";
+      const cancelled: Any = await resolve(
+        s.store,
+        ctx(),
+        { id: receipt.deletion.id, decision: "cancel" },
+        { anchor },
+      );
+      const d = await detail(receipt.deletion.id);
+      expect(d).toMatchObject({
+        status: "resolved",
+        decisions: [],
+        item_ver: cancelled.item_ver,
+        resolution: { decision: "cancel", at: clock, actor: { id: USER } },
+        states: [],
+      });
+    },
+    T,
+  );
+
+  it(
+    "outside the visible range: not found, as an ID that is no item",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      for (const id of [receipt.deletion.id, `pi_${"Z".repeat(16)}`]) {
+        await expect(
+          detail(id, { visibility: { kind: "scoped", slots: [] } }),
+        ).rejects.toMatchObject({ code: "not_found" });
+      }
+      await expect(detail(`pi_${"Z".repeat(16)}`)).rejects.toMatchObject({ code: "not_found" });
+      // A credential that sees one table of the slot (t1, lunches) only: the item is about the
+      // slot as a whole, so it is not seen either, as a schema_change item is not.
+      const slot = await s.store.read(
+        async (tx: ReadTx) =>
+          (
+            await tx.query<{ slot: string }>("SELECT slot FROM events WHERE seq = $1", [
+              receipt.seq,
+            ])
+          ).rows[0]?.slot as string,
+      );
+      const some = { kind: "scoped", slots: [{ slot, tables: [{ table: "t1" }] }] };
+      await expect(detail(receipt.deletion.id, { visibility: some })).rejects.toMatchObject({
+        code: "not_found",
+      });
+      const whole = { kind: "scoped", slots: [{ slot }] };
+      expect((await detail(receipt.deletion.id, { visibility: whole })).id).toBe(
+        receipt.deletion.id,
+      );
+    },
+    T,
+  );
+});
