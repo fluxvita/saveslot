@@ -9,10 +9,12 @@ import { parentPort } from "node:worker_threads";
 import { type Extension, PGlite } from "@electric-sql/pglite";
 import {
   runUpgradeStep,
-  sqlStep,
   UPGRADE_STEPS,
+  type UpgradeMismatch,
   type UpgradeStep,
+  UpgradeStepError,
   upgradePath,
+  upgradeStepOf,
 } from "@fluxvita/saveslot-kernel";
 import { expectedSettings, hostSyncStats, nodeFs, startParams } from "./durability.ts";
 import type {
@@ -35,10 +37,12 @@ import type {
 class WorkerError extends Error {
   readonly code: ErrorCode;
   readonly sqlState: string | undefined;
-  constructor(code: ErrorCode, message: string, sqlState?: string) {
+  readonly mismatch: UpgradeMismatch | undefined;
+  constructor(code: ErrorCode, message: string, sqlState?: string, mismatch?: UpgradeMismatch) {
     super(message);
     this.code = code;
     this.sqlState = sqlState;
+    this.mismatch = mismatch;
   }
 }
 
@@ -180,7 +184,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
     checkpointAfterBytes = p.checkpointAfterBytes;
     analyzeMode = p.analyze;
     upgradeTo = p.supportedFormat;
-    upgradeSteps = p.upgradeSteps === "kernel" ? UPGRADE_STEPS : p.upgradeSteps.map(sqlStep);
+    upgradeSteps = p.upgradeSteps === "kernel" ? UPGRADE_STEPS : p.upgradeSteps.map(upgradeStepOf);
     formatKey = p.metaKeys.storageFormat;
     // An older format: upgraded by the `upgrade` request that follows, then analyzed.
     if (formatVersion < p.supportedFormat) {
@@ -334,13 +338,14 @@ async function upgrade(): Promise<UpgradeReply> {
       });
     } catch (e) {
       // A SQLSTATE only for the database's own error: a step is kernel code, and what it throws
-      // (its guard's refusal, or any error with a `code` of its own) has none (02-architecture §8
-      // «失败»).
+      // (its guard's refusal, its proof's mismatch, or any error with a `code` of its own) has
+      // none (02-architecture §8 «失败»); a proof's mismatch is passed on as it is.
       const w = toWire(e);
       throw new WorkerError(
         "upgrade_failed",
         `upgrading storage format ${step.from} to ${step.from + 1}: ${w.message}`,
         isDatabaseError(e) ? w.sqlState : undefined,
+        e instanceof UpgradeStepError ? e.mismatch : undefined,
       );
     }
     current = step.from + 1;
@@ -364,19 +369,19 @@ async function upgrade(): Promise<UpgradeReply> {
  * The planner's statistics are stale when the log has grown past what they last counted by more
  * than PostgreSQL's autovacuum asks before it analyzes a table (`autovacuum_analyze_threshold` 50,
  * `autovacuum_analyze_scale_factor` 0.1; a table never analyzed counts 0 rows). PGlite runs
- * PostgreSQL in single-user mode, with no autovacuum: nothing else gathers them. `events` stands
+ * PostgreSQL in single-user mode, with no autovacuum: nothing else gathers them. `log_events` stands
  * for the store: every write appends to it, and the other tables grow with it; its `seq` is dense,
  * so the last one is about its number of rows. Two lookups: the catalog, and the end of a key.
  */
 const ANALYZE_THRESHOLD = 50;
 const ANALYZE_SCALE = 0.1;
-/** The statistics target `content` is analyzed with (see `analyze`); PostgreSQL's default is 100. */
+/** The statistics target `log_content` is analyzed with (see `analyze`); PostgreSQL's default is 100. */
 const CONTENT_STATISTICS_TARGET = 10;
 
 async function stale(pg: PGlite): Promise<boolean> {
   const r = await pg.query<{ counted: number; end: number | null }>(
-    `SELECT c.reltuples::float8 AS counted, (SELECT max(seq) FROM events)::float8 AS "end"
-     FROM pg_class c WHERE c.oid = 'public.events'::regclass`,
+    `SELECT c.reltuples::float8 AS counted, (SELECT max(seq) FROM log_events)::float8 AS "end"
+     FROM pg_class c WHERE c.oid = 'public.log_events'::regclass`,
   );
   const counted = Math.max(0, Number(r.rows[0]?.counted ?? -1));
   return Number(r.rows[0]?.end ?? 0) > counted + ANALYZE_THRESHOLD + ANALYZE_SCALE * counted;
@@ -387,8 +392,8 @@ async function stale(pg: PGlite): Promise<boolean> {
  * transaction, and only between requests: it changes the planner's statistics only, never a row,
  * so it is not in the log and replay does not see it.
  *
- * ANALYZE commits table by table (here, outside a transaction, and `content` in one of its own),
- * so one that fails or is stopped half way leaves the tables before it done. `events` goes last: its count is what `stale`
+ * ANALYZE commits table by table (here, outside a transaction, and `log_content` in one of its own),
+ * so one that fails or is stopped half way leaves the tables before it done. `log_events` goes last: its count is what `stale`
  * reads, so the statistics stay stale, and are gathered again at the next check, until a run gets
  * through to it.
  */
@@ -406,25 +411,25 @@ async function analyzeTables(pg: PGlite): Promise<void> {
   const others = await pg.query<{ name: string }>(
     `SELECT quote_ident(relname) AS name FROM pg_class
      WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
-       AND relname NOT IN ('events', 'content')
+       AND relname NOT IN ('log_events', 'log_content')
      ORDER BY relname`,
   );
   if (others.rows.length > 0) await pg.exec(`ANALYZE ${others.rows.map((r) => r.name).join(", ")}`);
-  // `content` with a sample of 3,000 rows instead of 30,000 (300 × the statistics target): it is
+  // `log_content` with a sample of 3,000 rows instead of 30,000 (300 × the statistics target): it is
   // by far the largest table and ANALYZE's time goes into reading its sampled pages, while no plan
   // the kernel needs turns on a histogram of it (its rows are found by key; its LIKE predicates
   // are on rows already found by key or are scans either way). In a transaction of its own, so
   // that the setting ends with it, whether it commits or fails.
   //
-  // Neither `content.body` nor `events.header` is analyzed: their statistics would hold samples of
+  // Neither `log_content.body` nor `log_events.header` is analyzed: their statistics would hold samples of
   // the user's content (the most common values are the values), a copy of it no plan needs. Every
   // other column is (the column list leaves those two out; the row count is updated all the same).
-  const content = await columnsBut(pg, "content", "body");
+  const content = await columnsBut(pg, "log_content", "body");
   await pg.transaction(async (tx) => {
     await tx.exec(`SET LOCAL default_statistics_target = ${CONTENT_STATISTICS_TARGET}`);
-    await tx.exec(`ANALYZE content (${content})`);
+    await tx.exec(`ANALYZE log_content (${content})`);
   });
-  await pg.exec(`ANALYZE events (${await columnsBut(pg, "events", "header")})`);
+  await pg.exec(`ANALYZE log_events (${await columnsBut(pg, "log_events", "header")})`);
 }
 
 /**
@@ -556,9 +561,12 @@ function isDatabaseError(e: unknown): boolean {
 
 function toWire(e: unknown): WireError {
   if (e instanceof WorkerError) {
-    return e.sqlState !== undefined
-      ? { message: e.message, code: e.code, sqlState: e.sqlState }
-      : { message: e.message, code: e.code };
+    return {
+      message: e.message,
+      code: e.code,
+      ...(e.sqlState !== undefined ? { sqlState: e.sqlState } : {}),
+      ...(e.mismatch !== undefined ? { mismatch: e.mismatch } : {}),
+    };
   }
   if (e instanceof Error) {
     const sqlState = (e as { code?: unknown }).code;

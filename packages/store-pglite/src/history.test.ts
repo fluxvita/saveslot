@@ -760,7 +760,9 @@ describe("record points of reads", () => {
 
   it("takes an instant equal to an operation's recorded time as that operation", async () => {
     const ev = await s.store.read((tx) =>
-      tx.query<{ at: string }>("SELECT at FROM events WHERE seq = $1", [ops["update"] as number]),
+      tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = $1", [
+        ops["update"] as number,
+      ]),
     );
     const r = await h({ table: "spend", row, mode: "as_of", as_of: ev.rows[0]?.at });
     expect(r["as_of"]).toMatchObject({ seq: ops["update"] });

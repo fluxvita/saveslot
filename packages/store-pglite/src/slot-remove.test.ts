@@ -270,7 +270,7 @@ describe("what removing does", () => {
       for (const r of results) expect(r).toEqual(results[0]);
       const n = await s.store.read(
         async (tx) =>
-          (await tx.query("SELECT 1 FROM events WHERE type = 'slot.removed'")).rows.length,
+          (await tx.query("SELECT 1 FROM log_events WHERE type = 'slot.removed'")).rows.length,
       );
       expect(n).toBe(1);
     },
@@ -313,9 +313,11 @@ describe("what removing does", () => {
       const replica = await openReusable("saveslot-slot-remove-replica-");
       try {
         const last = (await s.store.read(async (tx) => (await readTail(tx))?.seq)) as number;
-        const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+        const events = await s.store.read((tx) =>
+          tx.query("SELECT * FROM log_events ORDER BY seq"),
+        );
         const content = await s.store.read((tx) =>
-          tx.query("SELECT * FROM content ORDER BY seq, path"),
+          tx.query("SELECT * FROM log_content ORDER BY seq, path"),
         );
         await replica.store.write(async (tx) => {
           const insert = async (table: string, rows: readonly Record<string, unknown>[]) => {
@@ -327,8 +329,8 @@ describe("what removing does", () => {
               );
             }
           };
-          await insert("events", events.rows as never);
-          await insert("content", content.rows as never);
+          await insert("log_events", events.rows as never);
+          await insert("log_content", content.rows as never);
           await applyEvents(tx, await readEvents(tx, 1, last));
         });
         const kept = new Set(

@@ -184,7 +184,7 @@ describe("the system catalog and the information schema", () => {
       "SELECT pg_sleep(10)",
       "SELECT version()",
       "SELECT current_user",
-      "SELECT to_regclass('events')",
+      "SELECT to_regclass('log_events')",
       "SELECT (SELECT secret FROM public.spend)",
     ]) {
       const e = await refusal(call(sql));

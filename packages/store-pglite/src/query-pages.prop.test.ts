@@ -752,7 +752,7 @@ async function bothPaths(params: Record<string, unknown>) {
   const run = (asOf: boolean) =>
     s.store.read(async (tx) => {
       const latest = Number(
-        (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")).rows[0]?.op,
+        (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op,
       );
       return (
         await queryInTx(tx, {

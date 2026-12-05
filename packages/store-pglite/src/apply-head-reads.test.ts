@@ -67,7 +67,7 @@ async function eventReadsOf(store: PgliteTenantStore, fn: () => Promise<unknown>
         const v = Reflect.get(target, key, receiver);
         if (key !== "query") return v;
         return (sql: string, ...rest: unknown[]) => {
-          if (/^\s*SELECT seq, header FROM events WHERE seq BETWEEN/.test(sql)) reads++;
+          if (/^\s*SELECT seq, header FROM log_events WHERE seq BETWEEN/.test(sql)) reads++;
           return v.call(target, sql, ...rest);
         };
       },

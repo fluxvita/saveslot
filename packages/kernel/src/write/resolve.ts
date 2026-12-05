@@ -208,17 +208,17 @@ export async function itemRow(tx: ReadTx, id: string): Promise<ItemRow | undefin
 /** The indices of the candidates still in an item: `candidates/<k>` of its item events, less those a refresh dropped. */
 async function liveIndices(tx: ReadTx, item: string): Promise<number[]> {
   const given = await tx.query<{ path: string }>(
-    `SELECT DISTINCT c.path FROM events e
-     JOIN content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
-     JOIN content c ON c.seq = e.seq AND c.path LIKE 'candidates/%'
+    `SELECT DISTINCT c.path FROM log_events e
+     JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+     JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'candidates/%'
      WHERE e.type IN ('item.created', 'item.merged') AND (t.body::jsonb ->> 'item') = $1`,
     [item],
   );
   // Those a refresh dropped are no longer the item's (09 §5.8 `dropped_candidates`), until a later
   // refresh puts them back (`restored_candidates`): in log order.
   const refreshes = await tx.query<{ body: string }>(
-    `SELECT t.body FROM events e
-     JOIN content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+    `SELECT t.body FROM log_events e
+     JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
      WHERE e.type = 'item.refreshed' AND (t.body::jsonb ->> 'item') = $1 ORDER BY e.seq`,
     [item],
   );
@@ -264,7 +264,7 @@ export async function itemEvent(
   type: "item.resolved" | "item.superseded",
 ): Promise<{ op: OpNumber; actor: string; target: Record<string, JsonValue> } | undefined> {
   const r = await tx.query<{ op: unknown; actor: string; body: string }>(
-    `SELECT e.op, e.actor, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.op, e.actor, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.type = $1 AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = $2
      ORDER BY e.seq DESC LIMIT 1`,
     [type, item],
@@ -297,9 +297,9 @@ export async function itemVerFromOwn(
   const r = await tx.query<{ op: unknown; task: string | null }>(
     `SELECT h.seq AS op,
        ${taskOfOperation("h.seq")} AS task
-     FROM events h
-     JOIN events c ON c.op = h.seq AND c.type = 'item.created'
-     JOIN content t ON t.seq = c.seq AND t.path = 'target' AND t.body IS NOT NULL
+     FROM log_events h
+     JOIN log_events c ON c.op = h.seq AND c.type = 'item.created'
+     JOIN log_content t ON t.seq = c.seq AND t.path = 'target' AND t.body IS NOT NULL
      WHERE h.actor = $1 AND (t.body::jsonb ->> 'item') = $2 AND ${taskKnown("h.seq")}
      ORDER BY h.seq DESC`,
     [actor, item],
@@ -335,7 +335,7 @@ async function readResolution(
   },
 ): Promise<ResolveReceipt> {
   const head = await tx.query<{ type: string; body: string | null }>(
-    `SELECT e.type, c.body FROM events e LEFT JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.type, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.seq = $1`,
     [op],
   );
@@ -681,7 +681,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     );
     if (req.candidate === undefined && live.length > 1) {
       const ops = await tx.query<{ seq: unknown; op: unknown; actor: string }>(
-        "SELECT seq, op, actor FROM events WHERE seq = ANY($1)",
+        "SELECT seq, op, actor FROM log_events WHERE seq = ANY($1)",
         [cands] as never,
       );
       const by = new Map(ops.rows.map((x) => [Number(x.seq), x]));
@@ -1011,7 +1011,7 @@ export async function revertEntriesOf(
   if (tracked === undefined) return undefined;
   // The last operation's number, as the pipeline judges a refresh (`upTo` is an operation number;
   // the tail's seq is an event's, past it by the operation's other events).
-  const last = await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events");
+  const last = await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events");
   const upTo = Number(last.rows[0]?.op ?? 0) as OpNumber;
   return revertEntriesNow(work.state, tracked, upTo);
 }

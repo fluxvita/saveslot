@@ -24,6 +24,7 @@ import { indexSet } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
+import { toFormat5 } from "./testing/format-5.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
@@ -119,30 +120,6 @@ const w = (store: TenantStore, ops: unknown[]): Promise<Any> =>
   write(store, ctx("w"), { sv: 1, ops });
 const meal = (set: Record<string, unknown>) => ({ intent: "insert", table: "meals", set });
 
-/**
- * Takes a store of format 6 back to the shape of format 5: format 5's DDL is format 6's minus
- * exactly the kernel's indexes on the base tables and their version tables (`<table>__i_…`), the
- * column `last_ver` of timeless tables and the function `saveslot_text_sha256`. There is no code of
- * format 5 left to make such a store, so it is made of one of format 6. Closes the store.
- */
-async function toFormat5(s: PgliteTenantStore): Promise<void> {
-  await s.write(async (tx) => {
-    const idx = await tx.query<{ i: string }>(
-      `SELECT indexname AS i FROM pg_indexes
-        WHERE schemaname = 'public' AND tablename LIKE 't\\_%' AND indexname LIKE '%\\_\\_i\\_%'`,
-    );
-    for (const { i } of idx.rows) await tx.query(`DROP INDEX "${i}"`);
-    const cols = await tx.query<{ t: string }>(
-      `SELECT table_name AS t FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name LIKE 't\\_%' AND column_name = 'last_ver'`,
-    );
-    for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
-    await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
-    await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
-  });
-  await s.close();
-}
-
 /** What the step adds, as the store has it. */
 const added = (s: PgliteTenantStore) =>
   s.read(async (tx) => ({
@@ -205,7 +182,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
         ]);
         const dup = await t.read((tx) =>
           tx.query<{ body: string }>(
-            `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'duplicate'
+            `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'duplicate'
               WHERE e.type = 'write.base' AND e.target_row = $1`,
             [again.ops[0].target.row],
           ),

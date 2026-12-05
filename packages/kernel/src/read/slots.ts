@@ -52,7 +52,7 @@ export async function visibleSlots(tx: ReadTx, visibility: Visibility): Promise<
   }>(
     `SELECT s.id, s.name, s.timezone, s.current_sv, c.body
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      ORDER BY s.id`,
   );
   const out: VisibleSlot[] = [];
@@ -96,8 +96,8 @@ export async function slotCreators(
   const out = new Map<SlotId, string>();
   if (slots.length === 0) return out;
   const r = await tx.query<{ slot: string; kind: string }>(
-    `SELECT e.slot, p.kind FROM events e JOIN principals p ON p.id = e.actor
-     WHERE e.seq IN (SELECT MIN(seq) FROM events WHERE slot = ANY($1) GROUP BY slot)`,
+    `SELECT e.slot, p.kind FROM log_events e JOIN principals p ON p.id = e.actor
+     WHERE e.seq IN (SELECT MIN(seq) FROM log_events WHERE slot = ANY($1) GROUP BY slot)`,
     [[...slots]] as never,
   );
   for (const x of r.rows) out.set(x.slot as SlotId, x.kind);

@@ -276,7 +276,7 @@ async function otherItemsTouched(
 /** Every compiled schema version the slot has had: whether a table may be referred to. */
 export async function compiledVersions(tx: ReadTx, slot: string): Promise<CompiledSchema[]> {
   const r = await tx.query<{ body: string }>(
-    `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 AND c.body IS NOT NULL`,
     [slot],
   );
@@ -293,7 +293,7 @@ async function awaitingReferredBy(tx: ReadTx, rows: ReadonlySet<string>): Promis
   const r = await tx.query<{ item_id: string; body: string }>(
     `SELECT e.item_id, c.body FROM pending_entries e
      JOIN pending_items i ON i.id = e.item_id
-     JOIN content c ON c.seq = e.content_seq AND c.path = e.content_path
+     JOIN log_content c ON c.seq = e.content_seq AND c.path = e.content_path
      WHERE i.state = 'open' AND i.type = 'awaiting_confirmation'
        AND e.content_path LIKE 'impact/%' AND c.body IS NOT NULL`,
   );

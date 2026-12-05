@@ -249,13 +249,13 @@ describe("K1: nothing computed from user content, and nothing 09 §2.3 forbids, 
   /** The events after `since`: their rows of `events` as text, and what their content holds. */
   async function eventsAfter(since: number) {
     const rows = await s.store.read((tx) =>
-      tx.query<Record<string, unknown>>("SELECT * FROM events WHERE seq > $1 ORDER BY seq", [
+      tx.query<Record<string, unknown>>("SELECT * FROM log_events WHERE seq > $1 ORDER BY seq", [
         since,
       ]),
     );
     const content = await s.store.read((tx) =>
       tx.query<{ seq: unknown; path: string; body: string | null; checksum: string | null }>(
-        "SELECT seq, path, body, checksum FROM content WHERE seq > $1 ORDER BY seq, path",
+        "SELECT seq, path, body, COALESCE(checksum_text, encode(checksum, 'hex')) AS checksum FROM log_content WHERE seq > $1 ORDER BY seq, path",
         [since],
       ),
     );
@@ -619,9 +619,9 @@ describe("K7: replay uses only the times the events recorded", () => {
         ops: [{ intent: "insert", table: "notes", set: { b: "n" } }],
       });
 
-      const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+      const events = await s.store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
       const content = await s.store.read((tx) =>
-        tx.query("SELECT * FROM content ORDER BY seq, path"),
+        tx.query("SELECT * FROM log_content ORDER BY seq, path"),
       );
       const last = await tail();
       const KEEP = new Set(
@@ -639,8 +639,8 @@ describe("K7: replay uses only the times the events recorded", () => {
       try {
         await into.store.write(async (tx) => {
           for (const [table, rows] of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const)
             for (const row of rows as Record<string, unknown>[]) {
               const cols = Object.keys(row);
@@ -665,7 +665,7 @@ describe("K14: who decided is recorded in the header of item.resolved", () => {
   async function resolvedActors(since: number) {
     const rows = await s.store.read((tx) =>
       tx.query<{ header: string; actor: string }>(
-        "SELECT header, actor FROM events WHERE seq > $1 AND type = 'item.resolved'",
+        "SELECT header, actor FROM log_events WHERE seq > $1 AND type = 'item.resolved'",
         [since],
       ),
     );

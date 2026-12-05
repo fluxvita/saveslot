@@ -1480,14 +1480,14 @@ describe("a log the decoder cannot read back: the write is an internal error, no
         (
           await s.store.read((tx) =>
             tx.query<{ seq: unknown }>(
-              "SELECT seq FROM events WHERE type = 'item.resolved' ORDER BY seq DESC LIMIT 1",
+              "SELECT seq FROM log_events WHERE type = 'item.resolved' ORDER BY seq DESC LIMIT 1",
             ),
           )
         ).rows[0]?.seq,
       );
       // Tamper with the log behind the checksums' back: the decision becomes one no decoder knows.
       await s.store.write((tx) =>
-        tx.query("UPDATE content SET body = $2 WHERE seq = $1 AND path = 'target'", [
+        tx.query("UPDATE log_content SET body = $2 WHERE seq = $1 AND path = 'target'", [
           resolved,
           JSON.stringify({
             item,

@@ -42,8 +42,8 @@ async function log(tx: ReadTx) {
   const big = (_: string, v: unknown) => (typeof v === "bigint" ? `${v}n` : v);
   const rows = async (sql: string) => (await tx.query(sql)).rows.map((r) => JSON.stringify(r, big));
   return {
-    events: await rows("SELECT * FROM events ORDER BY seq"),
-    content: await rows("SELECT * FROM content ORDER BY seq, path"),
+    events: await rows("SELECT * FROM log_events ORDER BY seq"),
+    content: await rows("SELECT * FROM log_content ORDER BY seq, path"),
   };
 }
 
@@ -111,9 +111,9 @@ describe("copyLog", () => {
     T,
   );
 
-  // 41 events of 11 columns, 82 content rows of 7: one INSERT for all, one a row, and limits
+  // 41 events of 12 columns, 82 content rows of 8: one INSERT for all, one a row, and limits
   // between, giving a last INSERT with fewer rows than the others.
-  it.each([MAX_PARAMS, 11, 50, 77, 300])(
+  it.each([MAX_PARAMS, 12, 50, 77, 300])(
     "rows written by hand come out the same, at most %i parameters to an INSERT",
     async (limit) => {
       await from.reset();
@@ -122,11 +122,12 @@ describe("copyLog", () => {
       await from.store.write(async (tx) => {
         await insertEach(
           tx,
-          "events",
+          "log_events",
           seqs.map((seq, i) => ({
             seq,
             header: `{"seq":${seq},"note":"it's \\"quoted\\" — ${"é".repeat(i % 3)}"}`,
-            header_hash: "a".repeat(64),
+            header_hash: new Uint8Array(32).fill(0xaa),
+            header_hash_text: null,
             type: "write.base",
             actor: USER,
             at: "2026-11-05T03:00:00.000Z",
@@ -139,13 +140,14 @@ describe("copyLog", () => {
         );
         await insertEach(
           tx,
-          "content",
+          "log_content",
           seqs.flatMap((seq, i) => [
             {
               seq,
               path: "fields/f1",
               body: i % 4 === 0 ? null : `"value ${i}"`,
-              checksum: i % 4 === 0 ? null : "b".repeat(64),
+              checksum: i % 4 === 0 ? null : new Uint8Array(32).fill(0xbb),
+              checksum_text: null,
               removed_by: i % 4 === 0 ? 2 ** 31 + 8 : null,
               key_id: null,
               placeholder_of: null,
@@ -155,6 +157,7 @@ describe("copyLog", () => {
               path: "meta/target",
               body: null,
               checksum: null,
+              checksum_text: null,
               removed_by: null,
               key_id: null,
               placeholder_of: i % 2 === 0 ? seq : null,
@@ -177,7 +180,7 @@ describe("copyLog", () => {
           (_, i) => cols * Math.min(n, rows - i * n),
         );
       };
-      expect(bound).toEqual([...per(11, 41), ...per(7, 82)]);
+      expect(bound).toEqual([...per(12, 41), ...per(8, 82)]);
     },
     T,
   );
@@ -191,7 +194,7 @@ describe("copyLog", () => {
       expect(await into.store.write((tx) => copyLog(from.store, counting(tx, bound)))).toBe(0);
       expect(bound).toEqual([]);
       await expect(
-        into.store.write((tx) => insertRows(tx, "events", [{ seq: 1, op: 1 }], 1)),
+        into.store.write((tx) => insertRows(tx, "log_events", [{ seq: 1, op: 1 }], 1)),
       ).rejects.toThrow("binds more than 1 parameters");
     },
     T,

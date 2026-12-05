@@ -84,7 +84,7 @@ const meal = (date: string, kcal: number, said: string): Promise<Any> =>
 const sourceId = (text: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ source_id: string }>(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -118,9 +118,9 @@ const derivedOf = (op: number) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; target: string; key: unknown; checksum: unknown }>(
       `SELECT e.seq, t.body AS target,
-              (SELECT 1 FROM content k WHERE k.seq = e.seq AND k.path = 'key') AS key,
-              (SELECT 1 FROM content k WHERE k.seq = e.seq AND k.path = 'checksum') AS checksum
-       FROM events e JOIN content t ON t.seq = e.seq AND t.path = 'target'
+              (SELECT 1 FROM log_content k WHERE k.seq = e.seq AND k.path = 'key') AS key,
+              (SELECT 1 FROM log_content k WHERE k.seq = e.seq AND k.path = 'checksum') AS checksum
+       FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
        WHERE e.op = $1 AND e.type = 'write.derived' ORDER BY e.seq`,
       [op],
     );
@@ -141,7 +141,7 @@ const rows = async (q: string, params: unknown[] = []) =>
 const derivedListed = async (seq: number) =>
   (
     await rows(
-      `SELECT p.seq, p.path FROM pending_blocks p JOIN events e ON e.seq = p.seq
+      `SELECT p.seq, p.path FROM pending_blocks p JOIN log_events e ON e.seq = p.seq
        WHERE p.deletion_seq = $1 AND e.type = 'write.derived' ORDER BY p.seq, p.path`,
       [seq],
     )
@@ -151,9 +151,9 @@ const writesOf = async (partition: string) =>
   (
     await rows(
       `SELECT e.seq,
-              EXISTS (SELECT 1 FROM content k WHERE k.seq = e.seq AND k.path = 'key') AS key,
-              EXISTS (SELECT 1 FROM content k WHERE k.seq = e.seq AND k.path = 'checksum') AS checksum
-       FROM events e JOIN content t ON t.seq = e.seq AND t.path = 'target'
+              EXISTS (SELECT 1 FROM log_content k WHERE k.seq = e.seq AND k.path = 'key') AS key,
+              EXISTS (SELECT 1 FROM log_content k WHERE k.seq = e.seq AND k.path = 'checksum') AS checksum
+       FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
        WHERE e.type = 'write.derived' AND t.body LIKE $1 ORDER BY e.seq`,
       [`%"partition":"${partition}"%`],
     )
@@ -413,7 +413,7 @@ describe("a deletion on a table a derived table reads", () => {
       const snapshot = async () => ({
         tail: await tail(),
         counts: await rows(
-          `SELECT (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM content) AS content,
+          `SELECT (SELECT count(*) FROM log_events) AS events, (SELECT count(*) FROM log_content) AS content,
                   (SELECT count(*) FROM partitions) AS partitions,
                   (SELECT count(*) FROM derived_reads) AS derived_reads,
                   (SELECT count(*) FROM pending_items) AS items,

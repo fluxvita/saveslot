@@ -165,7 +165,7 @@ async function serve(): Promise<unknown> {
     // The compiled definition as the log keeps it: nothing here compiles a rule.
     const schema = await store.read(async (tx) => {
       const r = await tx.query<{ body: string }>(
-        `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq
+        `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq
          AND c.path = 'compiled' WHERE v.state = 'current'`,
       );
       return JSON.parse(r.rows[0]?.body as string) as CompiledSchema;
@@ -178,9 +178,9 @@ async function serve(): Promise<unknown> {
       store.write((tx) => insertRun(tx, schema, 2, "2026-11-10T05:01:00.000Z")),
     );
     const c = await outcome(async () => {
-      const events = await store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+      const events = await store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
       const content = await store.read((tx) =>
-        tx.query("SELECT * FROM content ORDER BY seq, path"),
+        tx.query("SELECT * FROM log_content ORDER BY seq, path"),
       );
       const runs = await store.read((tx) =>
         tx.query<Record<string, unknown>>(
@@ -194,8 +194,8 @@ async function serve(): Promise<unknown> {
       try {
         await replica.write(async (tx) => {
           for (const [table, rows] of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const) {
             for (const x of rows) {
               const cols = Object.keys(x);

@@ -2520,7 +2520,7 @@ describe("a state table with no required field: a clear is a contribution (05-ti
   const queryLoose = (params: Record<string, unknown>, asOf?: boolean) =>
     s.store.read(async (tx) => {
       const latest = Number(
-        (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")).rows[0]?.op,
+        (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op,
       );
       return (
         await queryInTx(tx, {
@@ -2750,7 +2750,7 @@ describe("a stretch both revoked and left without a value by a later undo (04-co
           no_value: boolean | null;
           op: unknown;
         }>(
-          `SELECT field_id, revoked, no_value, (SELECT op FROM events e WHERE e.seq = v.src_event) AS op
+          `SELECT field_id, revoked, no_value, (SELECT op FROM log_events e WHERE e.seq = v.src_event) AS op
            FROM t_t5_v1__ver v WHERE row_id = $1 AND rec_to IS NULL ORDER BY field_id`,
           [e],
         ),
@@ -2803,7 +2803,7 @@ describe("no_value is part of a version cell (02-architecture §8)", () => {
     const read = (asOf: boolean) =>
       s.store.read(async (tx) => {
         const latest = Number(
-          (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")).rows[0]?.op,
+          (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op,
         );
         return (
           await queryInTx(tx, {
@@ -3361,8 +3361,8 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
       // The same log without the item.superseded that closed it (the last event of the revoke):
       // replayed, the item is open while confirming it would write nothing back.
       const log = await s.store.read(async (tx) => ({
-        events: (await tx.query("SELECT * FROM events ORDER BY seq")).rows,
-        content: (await tx.query("SELECT * FROM content ORDER BY seq, path")).rows,
+        events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows,
+        content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows,
       }));
       const closing = log.events.filter(
         (x) => (x as { type: string }).type === "item.superseded",
@@ -3373,8 +3373,8 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
       await s.reset();
       await s.store.write(async (tx) => {
         for (const [name, list] of [
-          ["events", log.events],
-          ["content", log.content],
+          ["log_events", log.events],
+          ["log_content", log.content],
         ] as const) {
           for (const r of list) {
             if (Number((r as { seq: unknown }).seq) === drop) continue;
@@ -3432,7 +3432,7 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
   const supersededBy = async (item: string) =>
     s.store.read(async (tx) => {
       const r = await tx.query<{ body: string }>(
-        `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+        `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
          WHERE e.type = 'item.superseded' AND c.path = 'target'`,
       );
       const t = r.rows.map((x) => JSON.parse(x.body)).find((x) => x.item === item);
@@ -3442,7 +3442,7 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
     s.store.read(async (tx) =>
       (
         await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
+          "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
           [op],
         )
       ).rows.map((x) => Number(x.seq)),
@@ -3590,11 +3590,11 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
       const [wBase] = await basesOf(w.seq);
       const deps = await s.store.read(async (tx) => {
         const r = await tx.query<{ body: string }>(
-          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'item.created' AND c.path = 'scope_valid'`,
         );
         const created = await tx.query<{ body: string }>(
-          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'item.created' AND c.path = 'target'`,
         );
         const at = created.rows.findIndex((x) => JSON.parse(x.body).item === item);
@@ -3656,7 +3656,7 @@ describe("a timeless table with no required field: a row stands on a non-empty v
   const free = (op: Record<string, unknown>) => send({ sv: 1, ops: [{ table: "free", ...op }] });
   const eventCount = async () =>
     Number(
-      (await s.store.read((tx) => tx.query<{ n: unknown }>("SELECT count(*) AS n FROM events")))
+      (await s.store.read((tx) => tx.query<{ n: unknown }>("SELECT count(*) AS n FROM log_events")))
         .rows[0]?.n,
     );
 
@@ -3690,7 +3690,7 @@ describe("a timeless table with no required field: a row stands on a non-empty v
       // The cell of b is the clear's.
       const cell = await s.store.read((tx) =>
         tx.query<{ op: unknown }>(
-          `SELECT (SELECT e.op FROM events e WHERE e.seq = v.src_event) AS op FROM t_t7_v1__ver v
+          `SELECT (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS op FROM t_t7_v1__ver v
            WHERE row_id = $1 AND field_id = 'f2' AND rec_to IS NULL`,
           [row],
         ),

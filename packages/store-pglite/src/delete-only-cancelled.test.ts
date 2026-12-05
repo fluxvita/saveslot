@@ -56,7 +56,7 @@ const one = async <R>(sql: string, params: unknown[] = []) =>
   s.store.read(async (tx: ReadTx) => (await tx.query<R>(sql, params as never)).rows);
 const sourceOf = async (text: string) => {
   const rows = await one<{ seq: unknown }>(
-    `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+    `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
      WHERE e.type = 'source.recorded' AND c.path = 'text' AND c.body LIKE $1`,
     [`%${text}%`],
   );
@@ -128,7 +128,7 @@ describe("indices only cancelled deletions gave, read from storage", () => {
         JSON.parse(
           (
             await one<{ body: string }>(
-              `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+              `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
                WHERE v.state = 'current'`,
             )
           )[0]?.body as string,
@@ -148,7 +148,7 @@ describe("indices only cancelled deletions gave, read from storage", () => {
       await session.confirm(B, [s2], now());
       const restatedBy = await one<{ type: string; state: string | null; status: string }>(
         `SELECT e.type, d.state, c.body::json->>'status' AS status
-         FROM events e JOIN content c ON c.seq = e.seq
+         FROM log_events e JOIN log_content c ON c.seq = e.seq
          LEFT JOIN deletions d ON d.confirmed_seq = e.seq
          WHERE e.slot = $1 AND c.path LIKE 'restated/%' AND c.body IS NOT NULL
          ORDER BY e.seq, c.path`,

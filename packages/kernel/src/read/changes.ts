@@ -61,7 +61,7 @@ import { type RowCell, readableCell } from "./versions.ts";
  * that table, each looking up its row's origin by the row (`row_origins`' key), not every origin
  * of the tenant's tables. `AND e.target_row = $4` narrows it to one row or entity.
  */
-export const CREATIONS_SQL = `SELECT o.row_id, e.op, e.seq FROM events e
+export const CREATIONS_SQL = `SELECT o.row_id, e.op, e.seq FROM log_events e
   JOIN row_origins o ON o.row_id = e.target_row AND o.origin_seq = e.seq
   WHERE e.op > $2 AND e.op <= $3 AND e.type = 'write.base' AND e.target_table = $1
     AND o.table_id = $1`;
@@ -440,7 +440,7 @@ export async function changesInTx(
   const closing = [...new Set(found.filter((c) => c.intent === undefined).map((c) => c.op))];
   if (closing.length > 0) {
     const r = await tx.query<{ op: unknown; type: string }>(
-      `SELECT op, type FROM events WHERE op = ANY($1)
+      `SELECT op, type FROM log_events WHERE op = ANY($1)
          AND type IN ('deletion.confirmed', 'deletion.cancelled', 'schema.switched')`,
       [closing] as never,
     );
@@ -453,7 +453,7 @@ export async function changesInTx(
   const opNumbers = [...new Set(found.map((c) => c.op))];
   if (opNumbers.length > 0) {
     const r = await tx.query<{ seq: unknown; at: string; actor: string }>(
-      "SELECT seq, at, actor FROM events WHERE seq = ANY($1)",
+      "SELECT seq, at, actor FROM log_events WHERE seq = ANY($1)",
       [opNumbers] as never,
     );
     for (const x of r.rows) heads.set(Number(x.seq), { at: x.at, actor: x.actor });

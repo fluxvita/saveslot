@@ -277,7 +277,7 @@ const impactOps = (items: readonly ItemEventsOut[]): number[] => [
 async function writersOf(tx: ReadTx, ops: readonly number[]): Promise<Writers> {
   if (ops.length === 0) return { byOp: new Map(), who: new Map() };
   const r = await tx.query<{ seq: unknown; actor: string }>(
-    "SELECT seq, actor FROM events WHERE seq = ANY($1)",
+    "SELECT seq, actor FROM log_events WHERE seq = ANY($1)",
     [ops] as never,
   );
   const byOp = new Map(r.rows.map((x) => [Number(x.seq), x.actor]));
@@ -582,7 +582,7 @@ async function confirmedAs(
   if (x === undefined) return undefined;
   const seq = Number(x.confirmed_seq) as Seq;
   const blocks = await tx.query<{ path: string; body: string }>(
-    `SELECT path, body FROM content WHERE seq = $1 AND body IS NOT NULL
+    `SELECT path, body FROM log_content WHERE seq = $1 AND body IS NOT NULL
        AND (path = 'target' OR path LIKE 'results/%/target')`,
     [seq],
   );
@@ -625,7 +625,7 @@ async function replayedItems(
   now_effective_total: number;
 }> {
   const last = await tx.query<{ m: unknown }>(
-    "SELECT max(seq) AS m FROM events WHERE seq = $1 OR op = $1",
+    "SELECT max(seq) AS m FROM log_events WHERE seq = $1 OR op = $1",
     [seq],
   );
   // The operation's events, their blocks as readable now (a block pending deletion is not given).
@@ -710,9 +710,9 @@ async function replayedItems(
   let effective = 0;
   for (const item of new Set(touched)) {
     const given = await tx.query<{ body: string; path: string }>(
-      `SELECT c.body, c.path FROM events e
-       JOIN content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
-       JOIN content c ON c.seq = e.seq AND c.body IS NOT NULL
+      `SELECT c.body, c.path FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+       JOIN log_content c ON c.seq = e.seq AND c.body IS NOT NULL
          AND (c.path LIKE 'candidates/%' OR (e.type = 'item.created' AND c.path = 'target'))
        WHERE e.type IN ('item.created', 'item.merged') AND (t.body::jsonb ->> 'item') = $1`,
       [item],

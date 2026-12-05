@@ -281,7 +281,7 @@ describe("rows computed at `at`", () => {
       await runs();
       const events = await s.store.read(async (tx) =>
         tx.query<{ target_table: string }>(
-          "SELECT target_table FROM events WHERE type = 'write.derived' ORDER BY seq",
+          "SELECT target_table FROM log_events WHERE type = 'write.derived' ORDER BY seq",
         ),
       );
       expect(new Set(events.rows.map((r) => r.target_table))).toEqual(new Set(["t12"]));
@@ -493,7 +493,9 @@ describe("what is refused and what is recorded", () => {
       expect(out.entry.rows).toEqual([]);
       // The position of the state read: the latest operation number.
       const op = await s.store.read(async (tx) =>
-        Number((await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events")).rows[0]?.op),
+        Number(
+          (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op,
+        ),
       );
       expect(Number(out.entry.pos)).toBe(op);
     },

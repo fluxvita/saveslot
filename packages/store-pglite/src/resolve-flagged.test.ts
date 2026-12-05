@@ -131,7 +131,7 @@ describe("keep", () => {
       const before = await tail();
       const r = await decide(item, "keep");
       expect(r).toMatchObject({ status: "resolved" });
-      const types = await rows("SELECT type FROM events WHERE seq > $1 ORDER BY seq", [before]);
+      const types = await rows("SELECT type FROM log_events WHERE seq > $1 ORDER BY seq", [before]);
       expect(types.map((x) => x["type"])).not.toContain("write.base");
       const read = await query(s.store, ctx(), { table: "meals" });
       const row = read.rows.find((x: Any) => x.row === b) as Any;
@@ -158,7 +158,7 @@ describe("revoke", () => {
       const before = await tail();
       expect(await decide(item, "revoke")).toMatchObject({ status: "resolved" });
       const base = await rows(
-        `SELECT e.target_row, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+        `SELECT e.target_row, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
          WHERE e.type = 'write.base' AND e.seq > $1`,
         [before],
       );

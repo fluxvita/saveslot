@@ -110,7 +110,7 @@ async function switchTo2(...dishes: string[]) {
   const v2 = await read(async (tx) => {
     const r = await tx.query<{ draft_id: string; slot_id: string; body: string }>(
       `SELECT v.draft_id, v.slot_id, c.body FROM schema_versions v
-       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.sv = 2 AND v.state = 'pending'`,
     );
     const x = r.rows[0] as { draft_id: string; slot_id: string; body: string };

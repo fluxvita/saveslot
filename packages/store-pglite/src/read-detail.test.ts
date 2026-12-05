@@ -512,7 +512,7 @@ describe("which items a field's result is over", () => {
         async (tx) =>
           (
             await tx.query<{ seq: unknown; path: string; body: string; checksum: string }>(
-              `SELECT seq, path, body, checksum FROM content WHERE path LIKE 'literal/%'
+              `SELECT seq, path, body, encode(checksum, 'hex') AS checksum FROM log_content WHERE path LIKE 'literal/%'
                ORDER BY seq DESC LIMIT 1`,
             )
           ).rows[0] as { seq: unknown; path: string; body: string; checksum: string },
@@ -523,7 +523,7 @@ describe("which items a field's result is over", () => {
         });
       // Cleared by a deletion: the block's body gone with it (as a tombstone leaves it).
       await set(
-        "UPDATE content SET removed_by = 999999, body = NULL, checksum = NULL WHERE seq = $1 AND path = $2",
+        "UPDATE log_content SET removed_by = 999999, body = NULL, checksum = NULL WHERE seq = $1 AND path = $2",
       );
       expect((await q({ table: "meals" }))[0].detail.fields.name).toEqual({
         field_id: expect.any(String),
@@ -531,7 +531,7 @@ describe("which items a field's result is over", () => {
       });
       // Back, then held by a deletion still pending.
       await set(
-        "UPDATE content SET removed_by = NULL, body = $3, checksum = $4 WHERE seq = $1 AND path = $2",
+        "UPDATE log_content SET removed_by = NULL, body = $3, checksum = decode($4, 'hex') WHERE seq = $1 AND path = $2",
         [block.body, block.checksum],
       );
       expect((await q({ table: "meals" }))[0].detail.fields.name.literal).toBe("hit");

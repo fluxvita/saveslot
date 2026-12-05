@@ -518,9 +518,9 @@ describe("a later page pushed down", () => {
   const standIn = (type: string) =>
     s.store.write((tx) =>
       tx.query(
-        `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+        `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op)
          SELECT max(seq) + 1, '{}', 'h', $1, 'system', '2026-11-15T03:59:00.000Z', max(seq) + 1
-         FROM events`,
+         FROM log_events`,
         [type],
       ),
     );

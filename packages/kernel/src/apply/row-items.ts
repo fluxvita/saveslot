@@ -63,11 +63,11 @@ export async function rowItems(
     // planner, without statistics, read the whole key of `base_sources` for one row's sources.
     `SELECT b.event_seq, b.field_id, b.k, b.status, b.valid_from, b.valid_to, b.reverted, c.body,
        CASE WHEN b.given_seq IS NULL THEN NULL ELSE
-         (SELECT g.body FROM content g WHERE g.seq = b.given_seq AND g.path = b.given_path) END
+         (SELECT g.body FROM log_content g WHERE g.seq = b.given_seq AND g.path = b.given_path) END
          AS given,
        b.given_seq, b.source_kind, b.schema_const_sv, e.type
-     FROM base_sources b JOIN events e ON e.seq = b.event_seq
-     LEFT JOIN content c ON c.seq = b.event_seq AND c.path =
+     FROM base_sources b JOIN log_events e ON e.seq = b.event_seq
+     LEFT JOIN log_content c ON c.seq = b.event_seq AND c.path =
        CASE WHEN b.field_id = 'existence' THEN 'existence/' || b.k ELSE 'fields/' || b.field_id || '/' || b.k END
      WHERE b.row_id = $1 AND b.n = 0 ORDER BY b.event_seq, b.field_id COLLATE "C", b.k`,
     [rowId],
@@ -136,7 +136,7 @@ export function constsOf(tx: ReadTx, slot: string): ConstOf {
     if (c === undefined) {
       c = tx
         .query<{ body: string }>(
-          `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+          `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
            WHERE v.slot_id = $1 AND v.sv = $2`,
           [slot, sv],
         )

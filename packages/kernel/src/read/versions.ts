@@ -136,7 +136,7 @@ export async function changedSince(
  */
 export async function switchedOrExecutedSince(tx: ReadTx, x: number): Promise<boolean> {
   const r = await tx.query<{ one: unknown }>(
-    `SELECT 1 AS one FROM events WHERE op > $1
+    `SELECT 1 AS one FROM log_events WHERE op > $1
        AND type IN ('schema.switched', 'deletion.executed') LIMIT 1`,
     [x],
   );
@@ -339,7 +339,7 @@ export async function rowFactsAsOf(
     if (t.time.type !== "state") {
       const rv = await tx.query<{ id: string; v: unknown }>(
         // The revoke's own operation (its contribution's), not when the cell was last cut.
-        `SELECT v.row_id AS id, max((SELECT e.op FROM events e WHERE e.seq = v.src_event)) AS v
+        `SELECT v.row_id AS id, max((SELECT e.op FROM log_events e WHERE e.seq = v.src_event)) AS v
          FROM ${versions} v
          WHERE v.row_id = ANY($1) AND v.field_id = 'existence' AND v.revoked
            AND v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)

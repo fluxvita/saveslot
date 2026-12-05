@@ -117,7 +117,7 @@ const REBUILDING = new Set<string>([
 
 async function compiledOf(tx: ReadTx, slot: string, sv: number): Promise<CompiledSchema> {
   const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 AND v.sv = $2`,
     [slot, sv],
   );
@@ -139,7 +139,7 @@ async function receiptOf(
   tried?: ReadonlyMap<string, number>,
 ): Promise<SchemaChangeReceipt> {
   const r = await tx.query<{ type: string; path: string; body: string | null }>(
-    `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled', 'schema.superseded', 'item.created', 'write.derived')
      ORDER BY e.seq`,
     [op],
@@ -278,7 +278,7 @@ export async function draftChangeInTx(
 
   // The slot's policy (its `slot.policy_set`), the next version number, the names still resolvable.
   const policyRow = await tx.query<{ body: string | null; policy_version: unknown }>(
-    `SELECT c.body, s.policy_version FROM slots s JOIN content c ON c.seq = s.policy_seq AND c.path = 'policy'
+    `SELECT c.body, s.policy_version FROM slots s JOIN log_content c ON c.seq = s.policy_seq AND c.path = 'policy'
      WHERE s.id = $1`,
     [slot.slot],
   );
@@ -411,8 +411,8 @@ export async function draftChangeInTx(
   // The slot's draft still awaiting confirmation, if any: its item.
   const open = await tx.query<{ id: string; body: string | null }>(
     `SELECT i.id, c.body FROM pending_items i
-     JOIN events e ON e.type = 'item.created' AND e.slot = i.slot_id
-     JOIN content c ON c.seq = e.seq AND c.path = 'target'
+     JOIN log_events e ON e.type = 'item.created' AND e.slot = i.slot_id
+     JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE i.slot_id = $1 AND i.type = 'schema_change' AND i.state = 'open'`,
     [slot.slot],
   );

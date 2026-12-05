@@ -685,7 +685,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         ...new Set(
           (
             await tx.query<{ body: string }>(
-              `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq
+              `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
                WHERE e.type = 'write.base' AND e.target_row = $1 AND c.path LIKE 'sources/%'`,
               [isState ? ENTITY : ROW],
             )
@@ -793,7 +793,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       const opened = await store.read((tx) =>
         tx.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM ${isState ? "t_t2_v1__ver" : "t_t1_v1__ver"}
-           WHERE row_id = $1 AND rec_from = (SELECT max(seq) FROM events)`,
+           WHERE row_id = $1 AND rec_from = (SELECT max(seq) FROM log_events)`,
           [id],
         ),
       );

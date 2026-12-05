@@ -122,7 +122,7 @@ describe("clock_behind_log", () => {
       });
       // The operation is recorded at the log's end, not at the entry time.
       const recorded = await s.store.read((tx) =>
-        tx.query<{ at: string }>("SELECT at FROM events WHERE seq = $1", [late.seq]),
+        tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = $1", [late.seq]),
       );
       expect(Date.parse(recorded.rows[0]?.at as string)).toBe(end);
     },
