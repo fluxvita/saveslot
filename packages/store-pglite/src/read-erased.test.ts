@@ -275,3 +275,71 @@ describe("an item's detail read inside an erased stretch", () => {
     T,
   );
 });
+
+describe("timeline of a row with an erased stretch", () => {
+  it(
+    "an operation in (o, c] has no before; o itself keeps its own; the result is marked on every page",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "one" } }] });
+      const row = a.ops[0].target.row as string;
+      const b = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: a.ops[0].ver, set: { what: "two" } }],
+      });
+      const d = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: b.ops[0].ver, set: { what: "three" } }],
+      });
+      const tl = (): Promise<Any> => h({ table: "notes", row, mode: "timeline" });
+      const entryAt = (r: Any, op: number) =>
+        r.entries.find((e: Any) => e.seq === op || e.op === op);
+      const fieldOf = (e: Any) => e?.fields?.what;
+      const was = await tl();
+      expect(was.partially_deleted).toBeUndefined();
+      const seqOf = (r: Any) => Number(r.seq ?? opOf(r));
+      expect(fieldOf(entryAt(was, seqOf(d)))?.before).toBe("two");
+
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
+      await erase(await tableId("notes"), row, opOf(b), opOf(later));
+      const now = await tl();
+      expect(now.partially_deleted).toBe(true);
+      expect(fieldOf(entryAt(now, seqOf(d)))).toBeDefined();
+      expect(fieldOf(entryAt(now, seqOf(d)))?.before).toBeUndefined();
+      expect(fieldOf(entryAt(now, seqOf(b)))?.before).toBe("one");
+      // Paged one entry at a time: every page carries the mark.
+      const first = (await h({ table: "notes", row, mode: "timeline", limit: 1 })) as Any;
+      expect(first.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
+
+describe("timeline: two writes of one request on the same field, inside an erased stretch", () => {
+  it(
+    "the second's before, which the first write of the request would give, is not given",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "one" } }] });
+      const row = a.ops[0].target.row as string;
+      const b = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: a.ops[0].ver, set: { what: "two" } }],
+      });
+      const two = await w({
+        ops: [
+          { intent: "update", table: "notes", row, ver: b.ops[0].ver, set: { what: "x" } },
+          { intent: "update", table: "notes", row, set: { what: "y" } },
+        ],
+      });
+      const op = opOf(two);
+      const tl = (): Promise<Any> => h({ table: "notes", row, mode: "timeline" });
+      const second = (r: Any) =>
+        r.entries.filter((e: Any) => (e.seq ?? 0) > 0 && e.fields?.what?.after === "y")[0];
+      const was = await tl();
+      expect(second(was)?.fields?.what?.before).toBe("x");
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
+      await erase(await tableId("notes"), row, opOf(b), opOf(later));
+      expect(op).toBeGreaterThan(opOf(b));
+      const now = await tl();
+      expect(second(now)).toBeDefined();
+      expect(second(now)?.fields?.what?.before).toBeUndefined();
+    },
+    T,
+  );
+});
