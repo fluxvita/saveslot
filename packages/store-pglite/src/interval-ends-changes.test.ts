@@ -1826,6 +1826,52 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     T,
   );
   it(
+    "a write under a revoke, undone (write-backs registered only), then removed: its ends nowhere",
+    async () => {
+      // The property's seed 11 class: A from 10-01 (removed); the whole entity revoked; W over
+      // 11-01..11-03 under the revoke; W undone, its write-backs `uncovered`; A deleted: R's cell is
+      // [11-01, 11-03), where W's items lie under it; then W deleted.
+      const a = await w("DELETED-A16 1 from 10-01", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "1" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("gone", { intent: "revoke", entity, ver: a.ops[0].ver });
+      const ww = await w("DELETED-W16 2 for 11-01 to 11-03", {
+        intent: "update",
+        entity,
+        ver: r.ops[0].ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-03",
+        set: { amount: "2" },
+      });
+      await w("undo W", {
+        entity,
+        ver: ww.ops[0].ver,
+        revert: { undo: ww.seq },
+        acknowledge: ["overwrite"],
+      });
+      const d1 = await deleteSources("DELETED-A16 1 from 10-01");
+      expect(await revokeCells(entity, r.seq)).toContainEqual({
+        rec_from: d1.seq,
+        vf: "2026-11-01",
+        vt: "2026-11-03",
+      });
+      // By the spec, by hand: W kept, its stated ends are given (the check takes them from W's
+      // items under the revoke); once W is removed they are a removed write's only: nowhere.
+      const one = await daysInAsOf(entity);
+      const e = (one.changes as Any[]).find((c) => c.seq === d1.seq);
+      expect(daysOf(e, false)).toEqual(expect.arrayContaining(["2026-11-01", "2026-11-03"]));
+      await deleteSources("DELETED-W16 2 for 11-01 to 11-03");
+      const two = await daysInAsOf(entity);
+      expect(daysOf(two.changes)).not.toContain("2026-11-01");
+      expect(daysOf(two.changes)).not.toContain("2026-11-03");
+      expect((two.changes as Any[]).every((c) => c.partially_deleted === true)).toBe(true);
+    },
+    T,
+  );
+  it(
     "the fallback does not outvote the cells just before a revoke",
     async () => {
       // X from 11-05 (kept); A from 11-05 over it (S11); the whole entity revoked; A deleted: the
