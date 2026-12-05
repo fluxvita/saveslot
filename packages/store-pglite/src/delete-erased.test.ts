@@ -270,8 +270,15 @@ describe("the version table when a deletion is carried out (version-table-after-
       const cells = await cellsOf(entity);
       expect(cells).not.toEqual([]);
       noCellWithin(cells, second.seq, d.seq);
-      const text = JSON.stringify(cells);
-      for (const gone of ["2026-11-10", "2026-11-20", "4000"]) expect(text).not.toContain(gone);
+      // The deleted stretch's ends and value in no column of any cell, compared whole: as a
+      // substring of the cells' JSON, their IDs and checksums can hold them by chance.
+      const leaves = (x: unknown): unknown[] =>
+        x !== null && typeof x === "object" ? Object.values(x).flatMap(leaves) : [x];
+      expect(
+        cells
+          .flatMap(leaves)
+          .filter((v) => v === "2026-11-10" || v === "2026-11-20" || v === "4000" || v === 4000),
+      ).toEqual([]);
       await replaysTheSame();
     },
     T,

@@ -510,14 +510,21 @@ describe("a store of format 5 whose deletions restated items as having no value"
         ),
       )
     ).rows;
-  /** The items whose content a restatement gives as having no value. */
+  /**
+   * The items a deletion's restatement gives as having no value, told from the restatements
+   * themselves and the rows of their writes (not as the step tells them, from the source rows'
+   * `given_*`): `restated/<k>` blocks with `no_value` or `uncovered`, of an item of a field.
+   */
   const restatedNoValue = async (t: PgliteTenantStore) =>
     (
       await t.read((tx) =>
         tx.query<{ item: string }>(
-          `SELECT DISTINCT concat_ws('/', b.event_seq, b.row_id, b.field_id, b.k) AS item
-             FROM base_sources b JOIN content c ON c.seq = b.given_seq AND c.path = b.given_path
-            WHERE c.body::jsonb ? 'no_value' OR c.body::jsonb ? 'uncovered' ORDER BY 1`,
+          `SELECT DISTINCT concat_ws('/', c.body::jsonb ->> 'event', e.target_row,
+                  c.body::jsonb ->> 'field', c.body::jsonb ->> 'k') AS item
+             FROM content c JOIN events e ON e.seq = (c.body::jsonb ->> 'event')::bigint
+            WHERE c.path LIKE 'restated/%' AND c.body IS NOT NULL
+              AND c.body::jsonb ->> 'field' IS NOT NULL
+              AND (c.body::jsonb ? 'no_value' OR c.body::jsonb ? 'uncovered') ORDER BY 1`,
         ),
       )
     ).rows.map((r) => r.item);
