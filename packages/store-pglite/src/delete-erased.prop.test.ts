@@ -110,7 +110,7 @@ const steps = fc.array(
       weight: 3,
       arbitrary: fc.record({
         kind: fc.constant("lunchFix" as const),
-        pick: fc.nat(),
+        pick: fc.nat(1),
         amount: AMOUNT,
         place: fc.boolean(),
       }),
@@ -126,7 +126,11 @@ const steps = fc.array(
     },
     {
       weight: 2,
-      arbitrary: fc.record({ kind: fc.constant("mealFix" as const), pick: fc.nat(), kcal: AMOUNT }),
+      arbitrary: fc.record({
+        kind: fc.constant("mealFix" as const),
+        pick: fc.nat(1),
+        kcal: AMOUNT,
+      }),
     },
     {
       weight: 2,
@@ -140,22 +144,22 @@ const steps = fc.array(
       weight: 3,
       arbitrary: fc.record({
         kind: fc.constant("budgetSet" as const),
-        pick: fc.nat(),
+        pick: fc.nat(1),
         from: fc.nat(DAYS.length - 1),
         len: fc.nat(2),
         amount: AMOUNT,
       }),
     },
-    { weight: 1, arbitrary: fc.record({ kind: fc.constant("revoke" as const), pick: fc.nat() }) },
+    { weight: 1, arbitrary: fc.record({ kind: fc.constant("revoke" as const), pick: fc.nat(1) }) },
     {
-      weight: 3,
+      weight: 6,
       arbitrary: fc.record({
         kind: fc.constant("delete" as const),
-        picks: fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
+        picks: fc.array(fc.nat(3), { minLength: 1, maxLength: 2 }),
       }),
     },
   ),
-  { minLength: 3, maxLength: 12 },
+  { minLength: 5, maxLength: 14 },
 );
 /** The order the pending deletions are carried out in: sorted by these keys. */
 const orders = fc.tuple(fc.array(fc.nat(), { maxLength: 8 }), fc.array(fc.nat(), { maxLength: 8 }));
@@ -259,6 +263,8 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
     budget: [],
   };
   const pending: string[] = [];
+  /** The words a confirmed deletion took. */
+  const gone = new Set<string>();
   const say = (two: boolean) => {
     const texts = two ? [`said ${++n}`, `also ${n}`] : [`said ${++n}`];
     return texts;
@@ -280,7 +286,9 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
       throw e;
     }
   };
-  const pickOf = <T>(xs: T[], i: number): T | undefined => xs[i % Math.max(xs.length, 1)];
+  /** The `i`-th from the latest: steps close together tend to meet the same row and words. */
+  const pickOf = <T>(xs: T[], i: number): T | undefined =>
+    xs[xs.length - 1 - (i % Math.max(xs.length, 1))];
   for (const st of plan) {
     if (st.kind === "lunch") {
       const r = await doWrite(say(st.two), {
@@ -340,7 +348,9 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
       if (x === undefined) continue;
       await doWrite(say(false), { intent: "revoke", table: "lunches", row: x.row });
     } else {
-      const texts = [...new Set(st.picks.map((i) => pickOf(said, i)))].filter(
+      // Words not pending deletion already: those would be refused as not found.
+      const open = said.filter((t) => !gone.has(t));
+      const texts = [...new Set(st.picks.map((i) => pickOf(open, i)))].filter(
         (t): t is string => t !== undefined,
       );
       if (texts.length === 0) continue;
@@ -363,6 +373,7 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
           handle: `dc_${n}_${pending.length}`,
         })) as Any;
         pending.push(r.deletion.id);
+        for (const t of texts) gone.add(t);
         seen.confirmed++;
       } catch (e) {
         if (refused(e)) {
@@ -431,8 +442,8 @@ describe("deletions carried out: K12 and the order of execution", () => {
         { kind: "budgetSet", pick: 0, from: 3, len: 0, amount: 4 },
         { kind: "lunch", amount: 2, two: false },
         { kind: "lunchFix", pick: 0, amount: 3, place: false },
-        { kind: "delete", picks: [1] },
-        { kind: "delete", picks: [3] },
+        { kind: "delete", picks: [2] },
+        { kind: "delete", picks: [0] },
       ],
       [
         [0, 1],
