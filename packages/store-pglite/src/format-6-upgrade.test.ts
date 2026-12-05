@@ -313,6 +313,10 @@ describe("a tombstone in a format 5 log", () => {
         );
       expect(failed).toBeInstanceOf(PgliteStoreError);
       expect((failed as PgliteStoreError).code).toBe("upgrade_failed");
+      // Refused for the tombstone, not for anything else the step meets.
+      expect(String((failed as Error).message) + String((failed as Error).cause ?? "")).toMatch(
+        /a tombstone in a format 5 log/,
+      );
 
       const after = await atFormat5().open(ref(dir));
       try {
