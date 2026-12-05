@@ -373,6 +373,11 @@ export interface TimelineResult {
   readonly total: number;
   readonly next_position?: string;
   readonly entries: readonly TimelineEntry[];
+  /**
+   * The target has a stretch of record time an executed deletion erased: on every page; the
+   * operations in it have no `before` for the target.
+   */
+  readonly partially_deleted?: true;
   readonly reads?: readonly {
     readonly read: string;
     readonly seq: Seq;

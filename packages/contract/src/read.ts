@@ -459,6 +459,11 @@ export interface TimelineResult extends CommonResult, PageResult {
   ver: Ver;
   /** Newest first. */
   entries: TimelineEntry[];
+  /**
+   * The target has a stretch of record time an executed deletion erased (data-model 03-deletion):
+   * on every page. The operations in that stretch have no `before` for the target.
+   */
+  partially_deleted?: true;
   /** Reads of the versions; first page only. */
   reads?: Array<{ read: ReadId; seq: Seq; at: Instant; actor: Actor; task?: string }>;
 }
