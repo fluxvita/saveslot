@@ -908,6 +908,58 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
+      "a table the deletion emptied, whose statistics ANALYZE leaves as they were: cleared, gone from pg_stats and from pg_statistic's file",
+      async (ctx) => {
+        const db = pg.name();
+        const marker = `XSTATS_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+        const s = await quick.open(pg.ref(db), { create: true });
+        try {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          await s.write(async (tx) => {
+            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+            await tx.exec(
+              `INSERT INTO notes (body) SELECT '${marker}' FROM generate_series(1, 300)`,
+            );
+            await tx.exec("ANALYZE notes");
+          });
+          await s.write((tx) => tx.exec("DELETE FROM notes"));
+          expect(await doneSoon(s)).toEqual({ ok: true });
+          const stats = await pg.sql(
+            db,
+            "SELECT count(*)::int AS n FROM pg_stats WHERE tablename = 'notes' AND attname = 'body'",
+          );
+          await pg.sql(db, "CHECKPOINT");
+          const file = await pg.sql(
+            db,
+            `SELECT position(convert_to($1, 'UTF8')
+               in pg_read_binary_file(pg_relation_filepath('pg_statistic'))) > 0 AS found`,
+            [marker],
+          );
+          expect({ stats: stats.rows[0]?.["n"], found: file.rows[0]?.["found"] }).toEqual({
+            stats: 0,
+            found: false,
+          });
+        } finally {
+          await s.close();
+        }
+      },
+      TP,
+    );
+
+    it(
+      "a second clean-up asked while one runs on the same store: refused, the first goes on",
+      async () => {
+        await withNotes(quick, async (s) => {
+          const first = s.purgeResidue(["notes"]).catch((e: unknown) => e);
+          await expect(s.purgeResidue(["notes"])).rejects.toThrow(/a clean-up is running/);
+          expect(outcomeOf(await first)).not.toBeInstanceOf(Error);
+        });
+      },
+      TP,
+    );
+
+    it(
       "a name that is not one of this database's tables: refused",
       async () => {
         await withNotes(backend, async (s) => {

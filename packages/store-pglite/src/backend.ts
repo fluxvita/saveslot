@@ -19,6 +19,7 @@ import {
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
+  type PurgeOptions,
   type PurgeOutcome,
   type QueryResult,
   type ReadTx,
@@ -532,7 +533,8 @@ export class PgliteTenantStore implements TenantStore {
 
   /**
    * The in-place residue clean-up (02-architecture §7 «残留清理的做法»; the kernel port's
-   * `purgeResidue`): each of `tables` rewritten, ANALYZE, the statistics rewritten, then the
+   * `purgeResidue`): each of `tables` rewritten, its statistics cleared, ANALYZE, the statistics
+   * rewritten, then the
    * write-ahead log (two checkpoints around a segment switch, and one more). Each
    * step is one request through the store's queue, so writes may come between two of them (what
    * they write holds no deleted text); before each, the owner is checked, as before a checkpoint.
@@ -540,7 +542,7 @@ export class PgliteTenantStore implements TenantStore {
    * store's tables is refused before any step runs. A step that fails ends the worker
    * (`worker_failed`): the instance may be broken, as after a failed checkpoint.
    */
-  async purgeResidue(tables: readonly string[]): Promise<PurgeOutcome> {
+  async purgeResidue(tables: readonly string[], opts: PurgeOptions = {}): Promise<PurgeOutcome> {
     const names = [...new Set(tables)].sort();
     const known = new Set(
       await this.read(async (tx) =>
@@ -557,6 +559,9 @@ export class PgliteTenantStore implements TenantStore {
     }
     const steps: MaintainStep[] = [
       ...names.map((table) => ({ op: "rewrite" as const, table })),
+      // Cleared before ANALYZE gathers them again: a table a deletion emptied gets none, and its
+      // old ones would stay live (02-architecture §7 «残留清理的做法», step 3).
+      ...names.map((table) => ({ op: "clear_statistics" as const, table })),
       { op: "analyze" },
       { op: "rewrite_statistics" },
       { op: "checkpoint" },
@@ -564,8 +569,11 @@ export class PgliteTenantStore implements TenantStore {
       { op: "checkpoint" },
       { op: "checkpoint" },
     ];
-    for (const step of this.#purgeSteps?.(steps) ?? steps)
+    for (const step of this.#purgeSteps?.(steps) ?? steps) {
+      // Stopped between two steps: the one that ran finished, none after it runs.
+      if (opts.signal?.aborted === true) return { ok: false, why: "stopped" };
       await this.#enqueue(() => this.#maintain(step));
+    }
     // No other session to wait for (single-user mode): every step done is done.
     return { ok: true };
   }

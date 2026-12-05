@@ -1,0 +1,326 @@
+// The internal operation `purgeResidue` (docs/zh-CN/spec/02-architecture.md §4 «契约操作与内部操作»,
+// §7 «物理删除按时执行», «残留清理的做法»): after tombstones are committed, has the storage backend
+// clean up the plaintext residue of what they cleared, then moves the residue progress
+// (`residue_progress`, a (c) state) to the last of them. The progress moves only when the backend
+// says the clean-up is done; otherwise every tombstone after it is done again next time, which the
+// backend's statements allow (each is idempotent).
+//
+// Not done (the check failed, or another session held a snapshot past the wait) is no failure: it
+// is kept here, in memory, for the reminder of `saveslot status` and `saveslot doctor`, with when
+// to try again (back-off: 1 minute, doubling, at most 1 hour). The scheduler outside the kernel
+// reads it; opening the storage again starts afresh (a new store object), and the open runs the
+// clean-up again. A statement refused for want of a grant (PostgreSQL) is kept the same way, with
+// no time to try again: the in-place clean-up is not repeated on such a store.
+//
+// Shutdown: given a signal, the backend finishes the statement running when it is aborted and runs
+// no more; the progress does not move.
+//
+// Which tables: every table a tombstone transaction rewrites that can hold deleted content, as
+// 03-deletion «明文残留清单» lists them under materialized state. The kernel's are classified one by
+// one below (`RESIDUE_KERNEL_TABLES`); each slot a tombstone touches adds every physical table of
+// its tables, every version of them (retired ones too), their version tables and derived tables.
+// A superset of what one tombstone rewrote: rewriting a table it left alone only costs time.
+
+import type { Instant } from "@fluxvita/saveslot-contract-core";
+import {
+  type PurgeHolder,
+  PurgePermissionError,
+  type ReadTx,
+  type TenantStore,
+} from "../store/ports.ts";
+import type { OpsContext } from "./context.ts";
+import { OpsError } from "./errors.ts";
+
+/** First wait before trying again after a clean-up that was not done (02 §7 «物理删除按时执行»). */
+export const RESIDUE_RETRY_FIRST_MS = 60_000;
+/** Longest wait between two tries. */
+export const RESIDUE_RETRY_MAX_MS = 3_600_000;
+
+/** The wait after one that was `previous` (none: the first); doubling, at most the longest. */
+export function nextResidueDelay(previous: number | null): number {
+  return previous === null ? RESIDUE_RETRY_FIRST_MS : Math.min(previous * 2, RESIDUE_RETRY_MAX_MS);
+}
+
+/**
+ * Each kernel table of the storage format, for the residue clean-up: `purge` when a tombstone
+ * transaction rewrites rows of it that can hold deleted content (03-deletion «明文残留清单»,
+ * materialized state), or the reason it is left out. A table added to the format must be put here;
+ * a test holds that every one is, and that a table whose DDL marks a column "content" is `purge`.
+ */
+export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly kept: string }>> =
+  {
+    // (a) facts
+    events: { kept: "headers hold no deleted content; a tombstone only appends" },
+    content: "purge",
+    // (b) materialized state
+    principals: { kept: "connection names are not cleared by a privacy deletion" },
+    slots: { kept: "the schema document is not in a deletion's cascade" },
+    schema_versions: { kept: "positions and states" },
+    migrations: { kept: "IDs and states" },
+    catalog: "purge",
+    base_sources: "purge",
+    block_deps: { kept: "addresses of blocks" },
+    pending_blocks: { kept: "addresses of blocks" },
+    row_origins: { kept: "IDs and positions" },
+    sources: { kept: "IDs, kinds and states" },
+    partitions: "purge",
+    derived_reads: { kept: "IDs and positions" },
+    counts: "purge",
+    pending_items: { kept: "IDs and states" },
+    pending_entries: { kept: "addresses of blocks" },
+    flags: "purge",
+    request_keys: "purge",
+    deletions: { kept: "IDs, states and due times" },
+    external_keys: "purge",
+    premise_decls: "purge",
+    premise_edges: { kept: "IDs and positions" },
+    // (c) local runtime state: never written by a tombstone transaction
+    meta: { kept: "local; not written by a tombstone" },
+    read_log: { kept: "local; not written by a tombstone" },
+    read_log_rows: { kept: "local; not written by a tombstone" },
+    last_read: { kept: "local; not written by a tombstone" },
+    possibly_affected: { kept: "local; not written by a tombstone" },
+    field_name_usage: { kept: "local; not written by a tombstone" },
+    task_cursors: { kept: "local; not written by a tombstone" },
+    residue_progress: { kept: "local; not written by a tombstone" },
+  };
+
+/** The kernel tables the clean-up rewrites, in name order. */
+export const RESIDUE_PURGED_KERNEL_TABLES: readonly string[] = Object.entries(RESIDUE_KERNEL_TABLES)
+  .filter(([, c]) => c === "purge")
+  .map(([n]) => n)
+  .sort();
+
+/** A physical table of a slot's table: `t_<id>_v<n>`, its `__ver`, or `d_<id>_v<n>`; the ID. */
+const PHYSICAL = /^[td]_(.+)_v[0-9]+(?:__ver)?$/;
+
+/**
+ * Why the last clean-up was not done: something could still see the deleted rows past a wait
+ * (`snapshot_timeout`, with `holders`); a view the wait reads could not be read
+ * (`horizon_unreadable`, with `view` and `sqlState`); a step refused or skipped for want of a grant
+ * (`purge_permission`, with `step`), not tried again in place.
+ */
+export type ResidueWhy = "snapshot_timeout" | "horizon_unreadable" | "purge_permission";
+
+/** A clean-up not done, as kept for the reminder and the back-off. */
+export interface ResidueNotDone {
+  /** The first tombstone whose residue is not cleaned up. */
+  readonly fromSeq: number;
+  readonly why: ResidueWhy;
+  /** `snapshot_timeout`: what still held the wait when it ran out, for the operator to find. */
+  readonly holders?: readonly PurgeHolder[];
+  /** `horizon_unreadable`: the view, and the SQLSTATE it was refused with. */
+  readonly view?: string;
+  readonly sqlState?: string;
+  /** `purge_permission`: the step refused or skipped. */
+  readonly step?: string;
+  /** When it was found not done (the context's `now`). */
+  readonly at: Instant;
+  /** When to try again; null for `purge_permission` (not again in place). */
+  readonly nextAt: Instant | null;
+  /** The wait that gave `nextAt`; null with it. */
+  readonly delayMs: number | null;
+}
+
+export type PurgeResidueResult =
+  /** No tombstone after the progress. */
+  | { readonly outcome: "nothing" }
+  /** Cleaned up; the progress is at `upTo`. */
+  | { readonly outcome: "done"; readonly upTo: number; readonly tables: readonly string[] }
+  | ({ readonly outcome: "not_done" } & ResidueNotDone)
+  /** Stopped by the signal; the progress did not move. */
+  | { readonly outcome: "stopped" }
+  /** One is running on this store already; nothing done. */
+  | { readonly outcome: "running" };
+
+interface ResidueState {
+  running: boolean;
+  notDone: ResidueNotDone | undefined;
+}
+
+const states = new WeakMap<TenantStore, ResidueState>();
+const stateOf = (store: TenantStore): ResidueState => {
+  let s = states.get(store);
+  if (s === undefined) {
+    s = { running: false, notDone: undefined };
+    states.set(store, s);
+  }
+  return s;
+};
+
+/**
+ * The clean-up on this store found not done last, if it was (for `saveslot status`, `saveslot
+ * doctor` and the service's log); undefined when the last was done, or none has run on it.
+ */
+export function residueStatus(store: TenantStore): ResidueNotDone | undefined {
+  return states.get(store)?.notDone;
+}
+
+const later = (now: Instant, ms: number): Instant =>
+  new Date(Date.parse(now) + ms).toISOString() as Instant;
+
+/**
+ * The internal operation `purgeResidue`: the clean-up of the tombstones after the progress, the
+ * progress moved to the last of them when it is done. For the host's scheduler, after the
+ * physical deletion on expiry commits (not waited for by it) and at an open; `signal` aborted (the
+ * host going down), the statement running finishes and the progress does not move.
+ */
+export async function runResidueCleanUp(
+  store: TenantStore,
+  ctx: OpsContext,
+  opts: { readonly signal?: AbortSignal } = {},
+): Promise<PurgeResidueResult> {
+  if (
+    ctx.trigger !== "purgeResidue" &&
+    ctx.trigger !== "expireDeletions" &&
+    ctx.trigger !== "openTenant"
+  ) {
+    throw new OpsError(
+      "internal",
+      "purgeResidue runs as a background task, after expireDeletions or at an open",
+    );
+  }
+  const state = stateOf(store);
+  if (state.running) return { outcome: "running" };
+  state.running = true;
+  try {
+    if (opts.signal?.aborted === true) return { outcome: "stopped" };
+    const plan = await store.read((tx) => planOf(tx));
+    if (plan === undefined) {
+      state.notDone = undefined;
+      return { outcome: "nothing" };
+    }
+    let why: ResidueWhy;
+    let detail: Pick<ResidueNotDone, "holders" | "view" | "sqlState" | "step"> = {};
+    try {
+      const r = await store.purgeResidue(
+        plan.tables,
+        opts.signal !== undefined ? { signal: opts.signal } : {},
+      );
+      if (r.ok) {
+        await store.write(async (tx) => {
+          await tx.query(
+            `INSERT INTO residue_progress (id, tombstone_seq) VALUES (1, $1)
+             ON CONFLICT (id) DO UPDATE
+             SET tombstone_seq = GREATEST(residue_progress.tombstone_seq, EXCLUDED.tombstone_seq)`,
+            [plan.upTo],
+          );
+        });
+        state.notDone = undefined;
+        return { outcome: "done", upTo: plan.upTo, tables: plan.tables };
+      }
+      if (r.why === "stopped") return { outcome: "stopped" };
+      why = r.why;
+      if (r.why === "snapshot_timeout") detail = { holders: r.holders };
+      else detail = { view: r.view, ...(r.sqlState !== undefined ? { sqlState: r.sqlState } : {}) };
+    } catch (e) {
+      if (!(e instanceof PurgePermissionError)) throw e;
+      why = "purge_permission";
+      detail = { step: e.step };
+    }
+    const delayMs =
+      why === "purge_permission" ? null : nextResidueDelay(state.notDone?.delayMs ?? null);
+    const notDone: ResidueNotDone = {
+      fromSeq: plan.fromSeq,
+      why,
+      ...detail,
+      at: ctx.now,
+      nextAt: delayMs === null ? null : later(ctx.now, delayMs),
+      delayMs,
+    };
+    state.notDone = notDone;
+    return { outcome: "not_done", ...notDone };
+  } finally {
+    state.running = false;
+  }
+}
+
+interface Plan {
+  readonly fromSeq: number;
+  readonly upTo: number;
+  readonly tables: readonly string[];
+}
+
+/**
+ * The tombstones after the progress and the tables to clean up for them; undefined when there is
+ * none. In one read, so the tables are those of the tombstones read.
+ */
+export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
+  const progress = (
+    await tx.query<{ seq: string | number }>(
+      "SELECT tombstone_seq AS seq FROM residue_progress WHERE id = 1",
+    )
+  ).rows[0];
+  const after = progress === undefined ? 0 : Number(progress.seq);
+  const tombstones = (
+    await tx.query<{ seq: string | number; slot: string | null; positions: string | null }>(
+      `SELECT e.seq, e.slot, c.body AS positions
+       FROM events e LEFT JOIN content c ON c.seq = e.seq AND c.path = 'positions'
+       WHERE e.type = 'deletion.executed' AND e.seq > $1
+       ORDER BY e.seq`,
+      [after],
+    )
+  ).rows;
+  if (tombstones.length === 0) return undefined;
+  const seqs = new Set<number>();
+  const slots = new Set<string>();
+  let everySlot = false;
+  for (const t of tombstones) {
+    if (t.positions === null) {
+      throw new OpsError("internal", `tombstone ${t.seq} has no positions block`);
+    }
+    if (t.slot === null) everySlot = true;
+    else slots.add(t.slot);
+    for (const p of JSON.parse(t.positions) as { seq: number }[]) seqs.add(p.seq);
+  }
+  // The slots of the events whose blocks were cleared; one of no slot: every slot (a superset).
+  if (seqs.size > 0) {
+    const rows = (
+      await tx.query<{ slot: string | null }>(
+        `SELECT DISTINCT slot FROM events
+         WHERE seq IN (SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb))`,
+        [JSON.stringify([...seqs])],
+      )
+    ).rows;
+    for (const r of rows) {
+      if (r.slot === null) everySlot = true;
+      else slots.add(r.slot);
+    }
+  }
+  const tableIds = new Set(
+    (everySlot
+      ? await tx.query<{ id: string }>("SELECT DISTINCT table_id AS id FROM catalog")
+      : await tx.query<{ id: string }>(
+          `SELECT DISTINCT table_id AS id FROM catalog
+           WHERE slot_id IN (SELECT value FROM jsonb_array_elements_text($1::jsonb))`,
+          [JSON.stringify([...slots])],
+        )
+    ).rows.map((r) => r.id),
+  );
+  const present = (
+    await tx.query<{ name: string }>(
+      "SELECT relname AS name FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'",
+    )
+  ).rows.map((r) => r.name);
+  // A table no catalog row names any more (its slot removed since: the catalog rows go, the retired
+  // versions' physical tables stay) is taken too: it may hold what a tombstone cleared before.
+  const named = new Set(
+    (await tx.query<{ id: string }>("SELECT DISTINCT table_id AS id FROM catalog")).rows.map(
+      (r) => r.id,
+    ),
+  );
+  const physical = present.filter((n) => {
+    const id = slotTableOf(n);
+    return id !== undefined && (tableIds.has(id) || !named.has(id));
+  });
+  const kernel = new Set(present);
+  const tables = [...RESIDUE_PURGED_KERNEL_TABLES.filter((n) => kernel.has(n)), ...physical].sort();
+  const first = tombstones[0] as { seq: string | number };
+  const last = tombstones[tombstones.length - 1] as { seq: string | number };
+  return { fromSeq: Number(first.seq), upTo: Number(last.seq), tables };
+}
+
+/** The ID of the slot table a physical table is of (`t_<id>_v<n>`, its `__ver`, `d_<id>_v<n>`). */
+export function slotTableOf(physicalName: string): string | undefined {
+  return PHYSICAL.exec(physicalName)?.[1];
+}

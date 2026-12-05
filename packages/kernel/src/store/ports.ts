@@ -88,7 +88,21 @@ export type PurgeOutcome =
       readonly why: "horizon_unreadable";
       readonly view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots";
       readonly sqlState?: string;
+    }
+  | {
+      readonly ok: false;
+      /** `signal` aborted: the step running finished, none after it ran (02 §7 «物理删除按时执行»). */
+      readonly why: "stopped";
     };
+
+/** Options of `TenantStore.purgeResidue`. */
+export interface PurgeOptions {
+  /**
+   * Aborted (the host going down): the statement running finishes, no other runs, and the outcome
+   * is `stopped`; the caller does not move the progress.
+   */
+  readonly signal?: AbortSignal;
+}
 
 /** A step of the residue clean-up refused for want of a grant (PostgreSQL): `purge_permission`. */
 export class PurgePermissionError extends Error {
@@ -150,9 +164,10 @@ export interface TenantStore {
    * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure:
    * something that could still see the deleted rows held on past a wait, or what the wait reads
    * could not be read (PostgreSQL); the caller tries again later. A statement that fails throws;
-   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`.
+   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`. With
+   * `signal` aborted, the step running finishes and no other runs (`stopped`).
    */
-  purgeResidue(tables: readonly string[]): Promise<PurgeOutcome>;
+  purgeResidue(tables: readonly string[], opts?: PurgeOptions): Promise<PurgeOutcome>;
   /** Physical snapshot, only to speed things up; treated as a backup. Not in v1. */
   snapshot(): Promise<SnapshotRef>;
   readonly formatVersion: number;

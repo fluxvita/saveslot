@@ -27,6 +27,7 @@ export * from "./notices.ts";
 export * from "./open-tenant.ts";
 export * from "./policy.ts";
 export * from "./principals.ts";
+export * from "./purge-residue.ts";
 export * from "./read.ts";
 export * from "./reconcile-deletions.ts";
 export * from "./reconcile-log.ts";
