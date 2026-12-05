@@ -891,17 +891,73 @@ describe.skipIf(cell === undefined)("against a server", () => {
           const { su, off } = await expectedMode(db);
           if (su) {
             expect(s.residueMode).toEqual(
-              off ? "in_place" : { rebuild: true, missing: ["wal_recycle"] },
+              off ? "in_place" : { inPlace: false, missing: ["wal_recycle"] },
             );
             // Every step ran: no statement threw. Alone on the server it is done ({ ok: true });
             // sessions of no database (the run's other files) may keep it from being so. With
             // wal_recycle on, read at the clean-up, nothing runs: purge_permission.
             const r = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
             if (off) expect(OUTCOMES).toContain(outcomeOf(r));
-            else expect(r instanceof PurgePermissionError ? r.step : r).toBe("wal_recycle");
+            else
+              expect(r instanceof PurgePermissionError ? [r.step, r.missing] : r).toEqual([
+                "grants",
+                ["wal_recycle"],
+              ]);
           } else {
             expect(s.residueMode).not.toBe("in_place");
           }
+        });
+      },
+      TP,
+    );
+
+    it(
+      "a table the deletion emptied, whose statistics ANALYZE leaves as they were: cleared, gone from pg_stats and from pg_statistic's file",
+      async (ctx) => {
+        const db = pg.name();
+        const marker = `XSTATS_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
+        const s = await quick.open(pg.ref(db), { create: true });
+        try {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          await s.write(async (tx) => {
+            await tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)");
+            await tx.exec(
+              `INSERT INTO notes (body) SELECT '${marker}' FROM generate_series(1, 300)`,
+            );
+            await tx.exec("ANALYZE notes");
+          });
+          await s.write((tx) => tx.exec("DELETE FROM notes"));
+          expect(await doneSoon(s)).toEqual({ ok: true });
+          const stats = await pg.sql(
+            db,
+            "SELECT count(*)::int AS n FROM pg_stats WHERE tablename = 'notes' AND attname = 'body'",
+          );
+          await pg.sql(db, "CHECKPOINT");
+          const file = await pg.sql(
+            db,
+            `SELECT position(convert_to($1, 'UTF8')
+               in pg_read_binary_file(pg_relation_filepath('pg_statistic'))) > 0 AS found`,
+            [marker],
+          );
+          expect({ stats: stats.rows[0]?.["n"], found: file.rows[0]?.["found"] }).toEqual({
+            stats: 0,
+            found: false,
+          });
+        } finally {
+          await s.close();
+        }
+      },
+      TP,
+    );
+
+    it(
+      "a second clean-up asked while one runs on the same store: refused, the first goes on",
+      async () => {
+        await withNotes(quick, async (s) => {
+          const first = s.purgeResidue(["notes"]).catch((e: unknown) => e);
+          await expect(s.purgeResidue(["notes"])).rejects.toThrow(/a clean-up is running/);
+          expect(outcomeOf(await first)).not.toBeInstanceOf(Error);
         });
       },
       TP,
@@ -1502,9 +1558,25 @@ describe.skipIf(cell === undefined)("against a server", () => {
         ? []
         : ["wal_recycle"];
     const modeOf = (missing: readonly string[]) =>
-      missing.length === 0 ? "in_place" : { rebuild: true, missing };
+      missing.length === 0 ? "in_place" : { inPlace: false, missing };
     const stepOf = (e: unknown) =>
       e instanceof PurgePermissionError ? [e.code, e.step] : [String(e)];
+    /**
+     * Not in place: the clean-up refused at its start (`grants`), naming `missing`, and table
+     * `notes` not rewritten (its file node as before), however often it is asked.
+     */
+    async function refusedAtStart(s: PostgresTenantStore, db: string, missing: readonly string[]) {
+      const node = async () =>
+        (await pg.sql(db, "SELECT pg_relation_filenode('public.notes')::text AS f")).rows[0]?.["f"];
+      const was = await node();
+      for (let i = 0; i < 2; i++) {
+        const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
+        expect(
+          e instanceof PurgePermissionError ? [e.code, e.step, e.missing] : [String(e)],
+        ).toEqual(["purge_permission", "grants", missing]);
+      }
+      expect(await node()).toBe(was);
+    }
 
     it(
       "all three grants: residueMode in place, and the clean-up done, no step skipped",
@@ -1516,9 +1588,8 @@ describe.skipIf(cell === undefined)("against a server", () => {
             const wal = await walMissing(db);
             expect(s.residueMode).toEqual(modeOf(wal));
             if (wal.length > 0) {
-              // wal_recycle on: read at the clean-up, nothing runs.
-              const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-              expect(stepOf(e)).toEqual(["purge_permission", "wal_recycle"]);
+              // wal_recycle on at open: not in place, nothing runs.
+              await refusedAtStart(s, db, wal);
               return;
             }
             // Done: other sessions may keep it from being so for a moment (not done is no
@@ -1537,14 +1608,14 @@ describe.skipIf(cell === undefined)("against a server", () => {
       TP,
     );
 
-    const WITHOUT: readonly (readonly [string, Grants, string])[] = [
-      ["pg_maintain", { maintain: false, checkpoint: true, switchWal: true }, "rewrite"],
-      ["pg_checkpoint", { maintain: true, checkpoint: false, switchWal: true }, "checkpoint"],
-      ["pg_switch_wal", { maintain: true, checkpoint: true, switchWal: false }, "switch_wal"],
+    const WITHOUT: readonly (readonly [string, Grants])[] = [
+      ["pg_maintain", { maintain: false, checkpoint: true, switchWal: true }],
+      ["pg_checkpoint", { maintain: true, checkpoint: false, switchWal: true }],
+      ["pg_switch_wal", { maintain: true, checkpoint: true, switchWal: false }],
     ];
-    for (const [missing, grants, step] of WITHOUT) {
+    for (const [missing, grants] of WITHOUT) {
       it(
-        `without ${missing}: residueMode names it, and the clean-up stops there with purge_permission`,
+        `without ${missing}: residueMode names it, and the clean-up is refused before any step, the table not rewritten`,
         async (ctx) => {
           await asRole(
             () => ctx.skip(),
@@ -1552,12 +1623,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
             async (s, db) => {
               const wal = await walMissing(db);
               expect(s.residueMode).toEqual(modeOf([missing, ...wal]));
-              // wal_recycle on: the clean-up refuses before its first step.
-              const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-              expect(stepOf(e)).toEqual([
-                "purge_permission",
-                wal.length > 0 ? "wal_recycle" : step,
-              ]);
+              await refusedAtStart(s, db, [missing, ...wal]);
             },
           );
         },
@@ -1566,7 +1632,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
     }
 
     it(
-      "a NOINHERIT role granted pg_maintain and pg_checkpoint: not in effect, residueMode names both, purge_permission",
+      "a NOINHERIT role granted pg_maintain and pg_checkpoint: not in effect, residueMode names both, refused before any step",
       async (ctx) => {
         await asRole(
           () => ctx.skip(),
@@ -1574,11 +1640,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
           async (s, db) => {
             const wal = await walMissing(db);
             expect(s.residueMode).toEqual(modeOf(["pg_maintain", "pg_checkpoint", ...wal]));
-            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-            expect(stepOf(e)).toEqual([
-              "purge_permission",
-              wal.length > 0 ? "wal_recycle" : "rewrite",
-            ]);
+            await refusedAtStart(s, db, ["pg_maintain", "pg_checkpoint", ...wal]);
           },
         );
       },
@@ -1586,11 +1648,10 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
-      "the database's owner without pg_maintain, its warnings set not to reach the client: still purge_permission, at ANALYZE",
+      "the database's owner without pg_maintain, its warnings set not to reach the client: refused before any step, the table not rewritten",
       async (ctx) => {
         // The owner of the database may VACUUM FULL its tables and pg_statistic, but not ANALYZE
-        // the shared catalogs: without the session's own client_min_messages, those warnings would
-        // not come and the clean-up would end done.
+        // the shared catalogs: the open finds pg_maintain missing, and nothing is rewritten.
         await asRole(
           () => ctx.skip(),
           {
@@ -1601,12 +1662,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
             minMessages: "error",
           },
           async (s, db) => {
-            const wal = await walMissing(db);
-            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-            expect(stepOf(e)).toEqual([
-              "purge_permission",
-              wal.length > 0 ? "wal_recycle" : "analyze",
-            ]);
+            await refusedAtStart(s, db, ["pg_maintain", ...(await walMissing(db))]);
           },
         );
       },
@@ -1614,18 +1670,13 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
-      "the owner of the table, not of the database, without pg_maintain: the rewrite runs, ANALYZE is purge_permission",
+      "the owner of the table, not of the database, without pg_maintain: refused before any step, the table not rewritten",
       async (ctx) => {
         await asRole(
           () => ctx.skip(),
           { maintain: false, checkpoint: true, switchWal: true, ownsNotes: true },
           async (s, db) => {
-            const wal = await walMissing(db);
-            const e = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
-            expect(stepOf(e)).toEqual([
-              "purge_permission",
-              wal.length > 0 ? "wal_recycle" : "analyze",
-            ]);
+            await refusedAtStart(s, db, ["pg_maintain", ...(await walMissing(db))]);
           },
         );
       },

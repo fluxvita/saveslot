@@ -88,19 +88,66 @@ export type PurgeOutcome =
       readonly why: "horizon_unreadable";
       readonly view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots";
       readonly sqlState?: string;
+    }
+  | {
+      readonly ok: false;
+      /** `signal` aborted: the step running finished, none after it ran (02 §7 «物理删除按时执行»). */
+      readonly why: "stopped";
     };
+
+/** Options of `TenantStore.purgeResidue`. */
+export interface PurgeOptions {
+  /**
+   * Aborted (the host going down): the statement running finishes, no other runs, and the outcome
+   * is `stopped`; the caller does not move the progress.
+   */
+  readonly signal?: AbortSignal;
+}
 
 /** A step of the residue clean-up refused for want of a grant (PostgreSQL): `purge_permission`. */
 export class PurgePermissionError extends Error {
   readonly code = "purge_permission";
-  /** The statement refused, as the step names it. */
+  /** The statement refused, as the step names it; `grants` when refused before any step. */
   readonly step: string;
-  constructor(message: string, step: string, options?: { cause?: unknown }) {
+  /** What is missing, when known: every grant (or `wal_recycle`) the in-place clean-up lacks. */
+  readonly missing: readonly ResidueGrant[];
+  constructor(
+    message: string,
+    step: string,
+    options?: { cause?: unknown; missing?: readonly ResidueGrant[] },
+  ) {
     super(message, options);
     this.name = "PurgePermissionError";
     this.step = step;
+    this.missing = options?.missing ?? [];
   }
 }
+
+/**
+ * A clean-up asked while one runs on the same store: refused, nothing done
+ * (`purge_running`). The kernel keeps one run per store object; this is the backend's own guard.
+ */
+export class PurgeRunningError extends Error {
+  readonly code = "purge_running";
+  constructor() {
+    super("purgeResidue: a clean-up is running on this store already");
+    this.name = "PurgeRunningError";
+  }
+}
+
+/**
+ * What the in-place residue clean-up needs on PostgreSQL (02-architecture §7 «残留清理在 PostgreSQL
+ * 上需要的权限»): three grants, and the instance running with `wal_recycle = off`.
+ */
+export type ResidueGrant = "pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle";
+
+/**
+ * Whether this store can clean up residue in place, as checked at open (02-architecture §7
+ * «启动时核对»): `in_place`, or not, with what is missing; then no clean-up is done on it.
+ */
+export type ResidueMode =
+  | "in_place"
+  | { readonly inPlace: false; readonly missing: readonly ResidueGrant[] };
 
 export interface StorageBackend {
   /**
@@ -150,9 +197,19 @@ export interface TenantStore {
    * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure:
    * something that could still see the deleted rows held on past a wait, or what the wait reads
    * could not be read (PostgreSQL); the caller tries again later. A statement that fails throws;
-   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`.
+   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`; with
+   * `residueMode` not in place, before any step. One asked while another runs on the same store
+   * throws a `PurgeRunningError`. With `signal` aborted, the step running finishes and no other runs
+   * (`stopped`).
    */
-  purgeResidue(tables: readonly string[]): Promise<PurgeOutcome>;
+  purgeResidue(tables: readonly string[], opts?: PurgeOptions): Promise<PurgeOutcome>;
+  /**
+   * Whether the residue clean-up can be done in place on this store, as checked at open; absent:
+   * always (PGlite). Not in place: `purgeResidue` refuses at its start, before any step, with a
+   * `PurgePermissionError` naming what is missing. A store that wraps another must forward it: one
+   * that leaves it out reads as in place, and what is missing shows only once a clean-up is refused.
+   */
+  readonly residueMode?: ResidueMode;
   /** Physical snapshot, only to speed things up; treated as a backup. Not in v1. */
   snapshot(): Promise<SnapshotRef>;
   readonly formatVersion: number;

@@ -40,10 +40,14 @@ import {
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
   type PurgeHolder,
+  type PurgeOptions,
   type PurgeOutcome,
   PurgePermissionError,
+  PurgeRunningError,
   type QueryResult,
   type ReadTx,
+  type ResidueGrant,
+  type ResidueMode,
   readTail,
   runUpgradeStep,
   SESSION_SETTINGS,
@@ -699,21 +703,10 @@ class TxHandle implements Tx {
   }
 }
 
+export type { ResidueGrant, ResidueMode };
+
 /** A lock not had within its timeout: PostgreSQL's SQLSTATE, given by `execBounded` too. */
 const LOCK_NOT_AVAILABLE = "55P03";
-
-/** What the role lacks for the in-place residue clean-up (02-architecture §7 «残留清理在 PostgreSQL 上需要的权限»). */
-export type ResidueGrant = "pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle";
-
-/**
- * Which residue clean-up this store can do: `in_place`, with every grant §7 lists and the instance
- * running with `wal_recycle = off`; otherwise a rebuild, and what is missing for the in-place one
- * (02-architecture §7 «残留清理的做法»: «用哪一种由启动时核对决定»). The host shows it
- * (`saveslot doctor`) and chooses.
- */
-export type ResidueMode =
-  | "in_place"
-  | { readonly rebuild: true; readonly missing: readonly ResidueGrant[] };
 
 /**
  * The role's grants and the instance's `wal_recycle`, as `ResidueMode`. A superuser has every grant.
@@ -736,7 +729,7 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
   const missing = (
     ["pg_maintain", "pg_checkpoint", "pg_switch_wal", "wal_recycle"] as const
   ).filter((g) => r[g] !== true);
-  return missing.length === 0 ? "in_place" : { rebuild: true, missing };
+  return missing.length === 0 ? "in_place" : { inPlace: false, missing };
 }
 
 /**
@@ -791,6 +784,21 @@ function holderOf(row: Record<string, unknown>): PurgeHolder {
     ...(typeof since === "string" ? { since } : {}),
   };
 }
+/**
+ * Clears the statistics of the table `$1` and of each of its indexes (an expression index keeps its
+ * own), every column: the old rows become dead, for the rewrite of pg_statistic to remove. Needs
+ * MAINTAIN on the table, as ANALYZE does (PostgreSQL 18). Only the statistics a plain table keeps
+ * (`inherited` false): the kernel makes no inherited or partitioned table, and no extended
+ * statistics (`CREATE STATISTICS`).
+ */
+const CLEAR_STATISTICS_SQL = `SELECT count(pg_clear_attribute_stats(n.nspname::text, c.relname::text, a.attname::text, false))::int AS n
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+    AND (c.oid = $1::regclass OR c.oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = $1::regclass))`;
+/** A table of this database's `public` schema, quoted for SQL. */
+const quotedTable = (t: string): string => `public."${t.replaceAll('"', '""')}"`;
+/** Thrown between two steps of a clean-up whose signal was aborted. */
+const STOPPED = Symbol("stopped");
 /** The next transaction ID not yet given: every transaction committed before has a smaller one. */
 const REFERENCE_XID_SQL = "SELECT xid(pg_snapshot_xmax(pg_current_snapshot()))::text AS x";
 /** How long the residue clean-up waits for those snapshots, and how often it looks. */
@@ -807,6 +815,10 @@ export class PostgresTenantStore implements TenantStore {
   readonly residueMode: ResidueMode;
   readonly #purgeSnapshotWaitMs: number;
   readonly #purgeBeforeStep: ((step: string) => Promise<void>) | undefined;
+  /** The running clean-up's signal (`purgeResidue`'s `signal`), between its steps. */
+  #purgeSignal: AbortSignal | undefined;
+  /** Whether a clean-up is running on this store: a second is refused while it does. */
+  #purging = false;
   readonly #conn: Connection;
   #state: State = "open";
   #tail: Promise<unknown> = Promise.resolve();
@@ -911,9 +923,9 @@ export class PostgresTenantStore implements TenantStore {
    * Both waits done in time: done. A wait that runs out: `snapshot_timeout`; a source that cannot be
    * read: `horizon_unreadable`, never done without it. A name that is not one of this database's
    * tables is refused before any step runs; a step refused for want of a grant, or skipped for want
-   * of one, throws `PurgePermissionError`, and the caller turns to a rebuild (`residueMode`).
+   * of one, throws `PurgePermissionError`: the caller does no clean-up in place (`residueMode`).
    */
-  async purgeResidue(tables: readonly string[]): Promise<PurgeOutcome> {
+  async purgeResidue(tables: readonly string[], opts: PurgeOptions = {}): Promise<PurgeOutcome> {
     const names = [...new Set(tables)].sort();
     const known = new Set(
       await this.read(async (tx) =>
@@ -928,23 +940,47 @@ export class PostgresTenantStore implements TenantStore {
     if (unknown.length > 0) {
       throw new Error(`purgeResidue: not tables of this database: ${unknown.join(", ")}`);
     }
-    // `wal_recycle` changes with a reload and no statement fails without it: read now, before any
-    // step, and again at the end (02-architecture §7 «残留清理的做法», step 7).
-    await this.#walRecycleOff();
-    const before = await this.#waitHorizon("wait_snapshots");
-    if (before !== undefined) return before;
-    for (const t of names) await this.#rewrite("rewrite", `public."${t.replaceAll('"', '""')}"`);
-    await this.#mayMaintain(names);
-    await this.#purgeStep("analyze", "ANALYZE");
-    const statistics = await this.#waitHorizon("wait_snapshots");
-    if (statistics !== undefined) return statistics;
-    await this.#rewrite("rewrite_statistics", "pg_catalog.pg_statistic");
-    await this.#purgeStep("checkpoint", "CHECKPOINT");
-    await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
-    await this.#purgeStep("checkpoint", "CHECKPOINT");
-    await this.#purgeStep("checkpoint", "CHECKPOINT");
-    await this.#walRecycleOff();
-    return { ok: true };
+    if (this.#purging) throw new PurgeRunningError();
+    // Not in place, as checked at open: refused before any step, naming what is missing
+    // (02-architecture §7 «启动时核对»); `wal_recycle` is read again below, at each call.
+    if (this.residueMode !== "in_place") {
+      throw new PurgePermissionError(
+        `the residue clean-up cannot be done in place here: missing ${this.residueMode.missing.join(", ")}`,
+        "grants",
+        { missing: this.residueMode.missing },
+      );
+    }
+    this.#purging = true;
+    this.#purgeSignal = opts.signal;
+    try {
+      // `wal_recycle` changes with a reload and no statement fails without it: read now, before
+      // any step, and again at the end (02-architecture §7 «残留清理的做法», step 7).
+      await this.#walRecycleOff();
+      const before = await this.#waitHorizon("wait_snapshots");
+      if (before !== undefined) return before;
+      for (const t of names) await this.#rewrite("rewrite", quotedTable(t));
+      await this.#mayMaintain(names);
+      // Each table's statistics cleared before ANALYZE gathers them again: ANALYZE of a table a
+      // deletion emptied writes none, and would leave the old ones live (step 3).
+      for (const t of names)
+        await this.#purgeStep("clear_statistics", CLEAR_STATISTICS_SQL, [quotedTable(t)]);
+      await this.#purgeStep("analyze", "ANALYZE");
+      const statistics = await this.#waitHorizon("wait_snapshots");
+      if (statistics !== undefined) return statistics;
+      await this.#rewrite("rewrite_statistics", "pg_catalog.pg_statistic");
+      await this.#purgeStep("checkpoint", "CHECKPOINT");
+      await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
+      await this.#purgeStep("checkpoint", "CHECKPOINT");
+      await this.#purgeStep("checkpoint", "CHECKPOINT");
+      await this.#walRecycleOff();
+      return { ok: true };
+    } catch (e) {
+      if (e === STOPPED) return { ok: false, why: "stopped" };
+      throw e;
+    } finally {
+      this.#purgeSignal = undefined;
+      this.#purging = false;
+    }
   }
 
   /**
@@ -1034,7 +1070,7 @@ export class PostgresTenantStore implements TenantStore {
 
   /**
    * The instance's `wal_recycle`, read now: not `off`, the in-place clean-up cannot be done here,
-   * as with a grant missing (02-architecture §7: missing any of them, the rebuild is used), so
+   * as with a grant missing (02-architecture §7: missing any of them, none is done in place), so
    * `PurgePermissionError` at the step `wal_recycle`.
    */
   async #walRecycleOff(): Promise<void> {
@@ -1057,6 +1093,8 @@ export class PostgresTenantStore implements TenantStore {
    * want of a grant is not refused, only warned of: `#rewrite` tells it by the file.
    */
   async #purgeStep(step: string, sql: string, params?: readonly SqlValue[]) {
+    // Stopped: the statement that ran finished, none after it runs.
+    if (this.#purgeSignal?.aborted === true) throw STOPPED;
     await this.#purgeBeforeStep?.(step);
     return this.#enqueue(async () => {
       this.#ensureUsable();

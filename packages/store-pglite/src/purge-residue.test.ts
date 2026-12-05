@@ -42,10 +42,12 @@ function filesWith(dir: string, marker: string): string[] {
 /**
  * A store with a table `notes`: a row holding `marker` once, and 300 rows holding it as the most
  * common value of their column, so that ANALYZE puts it into `pg_statistic`; analyzed, then all of
- * them deleted, as a physical deletion would. The store is left open.
+ * them deleted, as a physical deletion would; with `emptied`, every row of the table, so that
+ * ANALYZE finds none and writes no statistics. The store is left open.
  */
 async function deletedMarker(
   opts: Pick<PgliteBackendOptions, "purgeSteps"> = {},
+  emptied = false,
 ): Promise<{ dir: string; marker: string; store: PgliteTenantStore }> {
   const dir = tenantDir();
   const marker = `XRESIDUE_${randomBytes(12).toString("hex")}`;
@@ -62,7 +64,11 @@ async function deletedMarker(
     );
     await tx.exec("ANALYZE notes");
   });
-  await store.write((tx) => tx.exec(`DELETE FROM notes WHERE position('XRESIDUE_' in body) > 0`));
+  await store.write((tx) =>
+    tx.exec(
+      emptied ? "DELETE FROM notes" : `DELETE FROM notes WHERE position('XRESIDUE_' in body) > 0`,
+    ),
+  );
   return { dir, marker, store };
 }
 
@@ -89,7 +95,7 @@ describe("purgeResidue on PGlite", () => {
     steps.filter((s) => !left.includes(s.op));
   it.each([
     ["the table rewritten", ["rewrite"]],
-    ["ANALYZE", ["analyze"]],
+    ["the statistics cleared and ANALYZE", ["clear_statistics", "analyze"]],
     ["the statistics rewritten", ["rewrite_statistics"]],
     ["the write-ahead log (checkpoints and the segment switch)", ["checkpoint", "switch_wal"]],
   ] as const)(
@@ -99,6 +105,38 @@ describe("purgeResidue on PGlite", () => {
       await store.purgeResidue(["notes"]);
       await store.close();
       expect(filesWith(dir, marker).length).toBeGreaterThan(0);
+    },
+    T,
+  );
+
+  it(
+    "a table the deletion emptied, whose statistics ANALYZE leaves as they were: without them cleared, the deleted text is still found",
+    async () => {
+      const { dir, marker, store } = await deletedMarker(
+        { purgeSteps: without(["clear_statistics"]) },
+        true,
+      );
+      await store.purgeResidue(["notes"]);
+      await store.close();
+      expect(filesWith(dir, marker).length).toBeGreaterThan(0);
+    },
+    T,
+  );
+
+  it(
+    "a table the deletion emptied: every step, and its old statistics are gone, from pg_stats and from the files",
+    async () => {
+      const { dir, marker, store } = await deletedMarker({}, true);
+      expect(await store.purgeResidue(["notes"])).toEqual({ ok: true });
+      const stats = await store.read((tx) =>
+        tx.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_stats WHERE tablename = 'notes' AND attname = 'body'",
+        ),
+      );
+      expect(stats.rows[0]?.n).toBe(0);
+      expect(filesWith(dir, marker)).toEqual([]);
+      await store.close();
+      expect(filesWith(dir, marker)).toEqual([]);
     },
     T,
   );

@@ -67,6 +67,7 @@ export interface CreateParams {
  */
 export type MaintainStep =
   | { readonly op: "rewrite"; readonly table: string }
+  | { readonly op: "clear_statistics"; readonly table: string }
   | { readonly op: "analyze" }
   | { readonly op: "rewrite_statistics" }
   | { readonly op: "checkpoint" }
