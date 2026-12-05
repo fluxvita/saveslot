@@ -407,7 +407,10 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
 async function run(plan: readonly Step[], [first, second]: readonly [number[], number[]]) {
   seen.runs++;
   const a = await play(plan, first);
+  // The second order plays the same plan: counted once.
+  const counted = { ...seen };
   const b = await play(plan, second);
+  Object.assign(seen, counted);
   expect(b).toEqual(a);
 }
 
@@ -444,6 +447,22 @@ describe("deletions carried out: K12 and the order of execution", () => {
         { kind: "lunchFix", pick: 0, amount: 3, place: false },
         { kind: "delete", picks: [2] },
         { kind: "delete", picks: [0] },
+      ],
+      [
+        [0, 1],
+        [1, 0],
+      ],
+    );
+    // A counterexample (seed 3): a state entity inserted, one stretch of it set, the stretch's
+    // words deleted, then the insert's, then the entity inserted again: in a replay the first
+    // confirmation met the insert's blocks already cleared by the second's tombstone.
+    await run(
+      [
+        { kind: "budget", day: 0, amount: 1 },
+        { kind: "budgetSet", pick: 0, from: 0, len: 0, amount: 2 },
+        { kind: "delete", picks: [0] },
+        { kind: "delete", picks: [0] },
+        { kind: "budget", day: 0, amount: 1 },
       ],
       [
         [0, 1],
