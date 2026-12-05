@@ -157,9 +157,10 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
-  deletionsSince,
+  deletionChanges,
   type Fallback,
   readUnderAnotherTask,
+  rowChangedSince,
   rowEvents,
   rowTable,
   rowVersions,
@@ -2361,7 +2362,6 @@ async function writeIn(
     let seenCurrent = false;
     // A ver given under an earlier restore count, recorded as given (04-contract §15).
     let verToken: { op: number; restoreCount: number } | undefined;
-    const latest = (versions: ReadonlySet<number>) => Math.max(-1, ...versions);
     if (isNew) seen = (op - 1) as OpNumber;
     else if (work.createdHere) seen = op;
     // A write by key hitting a row: no ver, no fallback; judge takes each field's baseline position
@@ -2379,7 +2379,9 @@ async function writeIn(
       }
       seen = read.seen as OpNumber;
       seenExplicit = true;
-      seenCurrent = o.ver.restoreCount === restore && o.ver.op === latest(versions);
+      // Current: nothing changed the row after it (a deletion that did not change it aside).
+      seenCurrent =
+        o.ver.restoreCount === restore && !(await rowChangedSince(tx, versions, id, o.ver.op));
       if (o.ver.restoreCount !== restore) verToken = o.ver;
     } else if (o.kind === "undo") seen = (op - 1) as OpNumber;
     else {
@@ -2406,7 +2408,8 @@ async function writeIn(
       }
       seen = read.seen as OpNumber;
       seenCurrent =
-        given.restoreCount === restore && f.found === latest(await rowVersions(tx, verTable, id));
+        given.restoreCount === restore &&
+        !(await rowChangedSince(tx, await rowVersions(tx, verTable, id), id, f.found));
       if (given.restoreCount !== restore) verToken = given;
       warnings.push({
         code: "ver_fallback",
@@ -2426,7 +2429,7 @@ async function writeIn(
       o.kind !== "undo" &&
       !seenCurrent
     ) {
-      const missed = await deletionsSince(tx, await rowVersions(tx, verTable, id), seen, op);
+      const missed = await deletionChanges(tx, id, seen, op);
       if (missed.length > 0) {
         throw new WriteError(
           "internal",
