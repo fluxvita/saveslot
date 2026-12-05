@@ -59,6 +59,7 @@ import {
   type SlotVersion,
   slotVersions,
 } from "../schema/index.ts";
+import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
@@ -685,17 +686,25 @@ async function sideOf(
 ) {
   const t = table as CompiledBaseTable;
   const cells = await rowCellsAsOf(tx, t, e.row as string, op, o);
+  // Read by record time: a row inside a stretch an executed deletion erased has no cell then, and
+  // the side says so (03-deletion «删除执行时的版本表»).
+  const erased =
+    o.withheld === true &&
+    inErasedStretch(
+      (await erasedStretches(tx, t.id, [e.row as string])).get(e.row as string) ?? [],
+      op,
+    );
   if (n.isState) {
     const pieces = piecesOver(t, cells, e.scope, e.unit);
     const who = await actorsOfOps(
       tx,
       pieces.flatMap((p) => (p.op !== undefined ? [p.op] : [])),
     );
-    return { kind: "state" as const, pieces, who };
+    return { kind: "state" as const, pieces, who, erased };
   }
   const row = rowOf(t, cells, e.unit);
   const who = await actorsOfOps(tx, row.op !== undefined ? [row.op] : []);
-  return { kind: "row" as const, row, who };
+  return { kind: "row" as const, row, who, erased };
 }
 
 const pieceOut = (n: N, p: Piece) => ({
@@ -740,7 +749,14 @@ async function flaggedOf(
     })),
     keys: keys.map((f) => n.field(f)),
     ...(row?.values !== undefined ? { matched_values: valuesOut(row.values) } : {}),
-    ...(row?.withheld === true ? { partially_deleted: true as const } : {}),
+    ...(row?.withheld === true ||
+    (row !== undefined &&
+      inErasedStretch(
+        (await erasedStretches(tx, t.id, [e.row as string])).get(e.row as string) ?? [],
+        versionOp,
+      ))
+      ? { partially_deleted: true as const }
+      : {}),
   };
 }
 
@@ -958,7 +974,10 @@ function currentOf(n: N, side: Awaited<ReturnType<typeof sideOf>>) {
 
 /** Whether a side read with `withheld` left a value out (03-data-model/03-deletion «版本表»). */
 const partialOf = (side: Awaited<ReturnType<typeof sideOf>>): boolean =>
-  side.kind === "state" ? side.pieces.some((p) => p.withheld === true) : side.row.withheld === true;
+  side.erased ||
+  (side.kind === "state"
+    ? side.pieces.some((p) => p.withheld === true)
+    : side.row.withheld === true);
 
 /** `pending`'s result (04-contract-types §4.8): a page of items, or one item's details. */
 export type PendingReadResult =
