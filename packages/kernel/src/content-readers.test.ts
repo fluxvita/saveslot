@@ -235,6 +235,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources) and positions, metadata no deletion removes, read as stored",
       readers: { entryFromLog: 1 },
     },
+    "ops/restore-deletions.ts": {
+      why: "after the restore's step on deletions, whether an executed entry's positions still hold a body (checkCleared): pending blocks included on purpose, since a pending block still holds its content; addresses and whether a body is there, never the body",
+      readers: { checkCleared: 1 },
+    },
     "ops/deletion.ts": {
       why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks the deletion itself lists, read for their event numbers only, so the count is the first receipt's",
       readers: { confirmedAs: 1, replayedItems: 2 },

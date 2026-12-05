@@ -37,6 +37,14 @@ export * from "./reconcile-deletions.ts";
 export * from "./reconcile-log.ts";
 export * from "./resolve.ts";
 export * from "./restore.ts";
+export {
+  type DeletionsReapplied,
+  type RestoreRow,
+  type RestoreStep,
+  restoreRowsOf,
+  restoreStep,
+  type SourcesInLog,
+} from "./restore-deletions.ts";
 export * from "./retry.ts";
 export * from "./schema.ts";
 export { callerOf } from "./schema-linked.ts";
