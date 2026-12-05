@@ -1430,7 +1430,9 @@ describe.skipIf(cell === undefined)("against a server", () => {
             await s.close();
           }
         },
-        TP,
+        // Up to about two minutes of attempts plus the last (the slot made: up to a minute, its
+        // statement_timeout), then up to about two more in doneSoon: past TP, so twice it.
+        TP * 2,
       );
     }
 
