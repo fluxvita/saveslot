@@ -116,7 +116,7 @@ const upd = (q: string, params: unknown[]) =>
 const replay = async (): Promise<unknown[] | string> => {
   await scratch.reset();
   try {
-    return (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
+    return [...(await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches];
   } catch (e) {
     return String((e as Error).message);
   }
