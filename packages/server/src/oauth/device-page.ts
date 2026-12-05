@@ -215,7 +215,7 @@ export async function handleDeviceVerify(
   // A login that ends before the CLI's next poll would give an approval that fails at the token
   // endpoint: sign in again first, on GET and on the answer alike.
   if (who === undefined || Date.parse(who.expiresAt) - Date.parse(now) < CODE_SECONDS * 1000) {
-    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo));
+    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo), t);
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
     return errorPage(res, t, 403, t.errors.user);
