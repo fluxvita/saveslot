@@ -1011,9 +1011,15 @@ async function readDeletion(
       contentHeld.set(k, at);
       if (Number(g.seq) !== cancel?.seq) contentGiven.set(k, at);
     }
+    const own = new Set(
+      ((p.present["positions"] as { seq: Seq; path: string }[] | undefined) ?? []).map(
+        (x) => `${x.seq} ${x.path}`,
+      ),
+    );
     rows.push({
       table,
       rowId,
+      clearedLater: await clearedLater(tx, ev.seq, tableId, rowId, seqs, own),
       contentGiven,
       contentHeld,
       lastRestated,
@@ -1140,6 +1146,45 @@ async function physicalTablesOf(
     out.set(t.id, [...(out.get(t.id) ?? []), { name: n, timeless: t.timeless }]);
   }
   return out;
+}
+
+/**
+ * Whether a block this row's settling reads was cleared by the tombstone of a deletion confirmed
+ * after event `seq` (03-deletion «删除执行时的版本表», "replay"): a block of its `write.base` events,
+ * or a `restated/*` block of an earlier deletion confirmation or cancellation whose results list
+ * the row; not one this event lists itself (`own`), which it takes away anyway. Only in a replay
+ * from empty storage, where the log carries that later tombstone already: such a deletion's
+ * `deletions` row is not there yet (or confirmed after `seq`). A block cleared by a deletion
+ * confirmed before `seq` was pending when this event was first applied, and is read no more there
+ * too: not counted. Addresses, `removed_by` and metadata blocks only.
+ */
+async function clearedLater(
+  tx: ReadTx,
+  seq: Seq,
+  tableId: string,
+  rowId: string,
+  seqs: readonly number[],
+  own: ReadonlySet<string>,
+): Promise<boolean> {
+  /** The tombstone clearing block `c` is of a deletion confirmed after `$at`. */
+  const later = (at: string) => `EXISTS (SELECT 1 FROM content t
+      LEFT JOIN deletions d ON d.id = (t.body::jsonb ->> 'deletion')
+      WHERE t.seq = c.removed_by AND t.path = 'target'
+        AND (d.confirmed_seq IS NULL OR d.confirmed_seq > ${at}))`;
+  const ofEvents = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT c.seq, c.path FROM ${rawContentOf("$1", "x.removed_by > $2")} c WHERE ${later("$2")}`,
+    [[...seqs], seq] as never,
+  );
+  const ofRestated = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT c.seq, c.path FROM events e JOIN content c ON c.seq = e.seq
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $1
+       AND c.path LIKE 'restated/%' AND c.removed_by > $1 AND ${later("$1")}
+       AND EXISTS (SELECT 1 FROM content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
+         AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $2
+         AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $3)`,
+    [seq, tableId, rowId] as never,
+  );
+  return [...ofEvents.rows, ...ofRestated.rows].some((x) => !own.has(`${Number(x.seq)} ${x.path}`));
 }
 
 /**
