@@ -25,7 +25,9 @@ import type { Instant } from "@fluxvita/saveslot-contract-core";
 import {
   type PurgeHolder,
   PurgePermissionError,
+  PurgeRunningError,
   type ReadTx,
+  type ResidueGrant,
   type TenantStore,
 } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
@@ -112,8 +114,10 @@ export interface ResidueNotDone {
   /** `horizon_unreadable`: the view, and the SQLSTATE it was refused with. */
   readonly view?: string;
   readonly sqlState?: string;
-  /** `purge_permission`: the step refused or skipped. */
+  /** `purge_permission`: the step refused or skipped (`grants`: refused before any step). */
   readonly step?: string;
+  /** `purge_permission`: what is missing, when the backend knows (every grant, or `wal_recycle`). */
+  readonly missing?: readonly ResidueGrant[];
   /** When it was found not done (the context's `now`). */
   readonly at: Instant;
   /** When to try again; null for `purge_permission` (not again in place). */
@@ -182,6 +186,9 @@ export async function runResidueCleanUp(
   }
   const state = stateOf(store);
   if (state.running) return { outcome: "running" };
+  // Refused for want of a grant on this store: not asked again until it is opened again
+  // (02-architecture §7: the in-place sequence is not retried).
+  if (state.notDone?.why === "purge_permission") return { outcome: "not_done", ...state.notDone };
   state.running = true;
   try {
     if (opts.signal?.aborted === true) return { outcome: "stopped" };
@@ -191,7 +198,7 @@ export async function runResidueCleanUp(
       return { outcome: "nothing" };
     }
     let why: ResidueWhy;
-    let detail: Pick<ResidueNotDone, "holders" | "view" | "sqlState" | "step"> = {};
+    let detail: Pick<ResidueNotDone, "holders" | "view" | "sqlState" | "step" | "missing"> = {};
     try {
       const r = await store.purgeResidue(
         plan.tables,
@@ -214,9 +221,11 @@ export async function runResidueCleanUp(
       if (r.why === "snapshot_timeout") detail = { holders: r.holders };
       else detail = { view: r.view, ...(r.sqlState !== undefined ? { sqlState: r.sqlState } : {}) };
     } catch (e) {
+      // Another clean-up on this store's backend, through another store object: this one is not.
+      if (e instanceof PurgeRunningError) return { outcome: "running" };
       if (!(e instanceof PurgePermissionError)) throw e;
       why = "purge_permission";
-      detail = { step: e.step };
+      detail = { step: e.step, ...(e.missing.length > 0 ? { missing: e.missing } : {}) };
     }
     const delayMs =
       why === "purge_permission" ? null : nextResidueDelay(state.notDone?.delayMs ?? null);

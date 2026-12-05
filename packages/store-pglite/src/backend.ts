@@ -21,6 +21,7 @@ import {
   OLDEST_UPGRADABLE_FORMAT,
   type PurgeOptions,
   type PurgeOutcome,
+  PurgeRunningError,
   type QueryResult,
   type ReadTx,
   SESSION_SETTINGS,
@@ -488,6 +489,8 @@ export class PgliteTenantStore implements TenantStore {
   readonly #lock: DirLockHandle;
   readonly #onEvent: PgliteBackendOptions["onEvent"];
   readonly #purgeSteps: PgliteBackendOptions["purgeSteps"];
+  /** Whether a clean-up is running on this store: a second is refused while it does. */
+  #purging = false;
   #state: State = "open";
   #tail: Promise<unknown> = Promise.resolve();
   #closed: Promise<void> | undefined;
@@ -543,6 +546,17 @@ export class PgliteTenantStore implements TenantStore {
    * (`worker_failed`): the instance may be broken, as after a failed checkpoint.
    */
   async purgeResidue(tables: readonly string[], opts: PurgeOptions = {}): Promise<PurgeOutcome> {
+    if (this.#purging) throw new PurgeRunningError();
+    this.#purging = true;
+    try {
+      return await this.#purgeResidue(tables, opts);
+    } finally {
+      this.#purging = false;
+    }
+  }
+
+  /** `purgeResidue`, one at a time on this store. */
+  async #purgeResidue(tables: readonly string[], opts: PurgeOptions): Promise<PurgeOutcome> {
     const names = [...new Set(tables)].sort();
     const known = new Set(
       await this.read(async (tx) =>

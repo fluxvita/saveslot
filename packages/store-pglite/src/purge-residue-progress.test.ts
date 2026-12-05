@@ -17,6 +17,7 @@ import {
   type PurgeOptions,
   type PurgeOutcome,
   PurgePermissionError,
+  PurgeRunningError,
   planOf,
   RESIDUE_KERNEL_TABLES,
   RESIDUE_PURGED_KERNEL_TABLES,
@@ -460,23 +461,77 @@ describe("the progress", () => {
   );
 
   it(
-    "a missing grant: not done, purge_permission, with no time to try again in place",
+    "a missing grant: not done, purge_permission naming what is missing, no time to try again; the backend not asked again on this store",
     async () => {
       const t1 = await tombstone(await slotId("ledger"), [
         { seq: ledgerWrite, path: "fields/f1/0" },
       ]);
-      const { store } = opened(async () => {
-        throw new PurgePermissionError(
-          "the role may not run the residue clean-up's rewrite",
-          "rewrite",
-        );
+      const { store, calls } = opened(async () => {
+        throw new PurgePermissionError("not in place here", "grants", {
+          missing: ["pg_maintain", "wal_recycle"],
+        });
       });
-      expect(await runResidueCleanUp(store, system(now()))).toMatchObject({
+      const refused = {
         outcome: "not_done",
         why: "purge_permission",
+        step: "grants",
+        missing: ["pg_maintain", "wal_recycle"],
         fromSeq: t1,
         nextAt: null,
+      };
+      expect(await runResidueCleanUp(store, system(now()))).toMatchObject(refused);
+      // Asked again on the same store object: the same, the backend not called.
+      expect(await runResidueCleanUp(store, system(now()))).toMatchObject(refused);
+      expect(calls).toHaveLength(1);
+      expect(await progress()).toBeUndefined();
+      // Opened again (a new store object): asked afresh.
+      const reopened = opened(async () => ({ ok: true }));
+      expect(await runResidueCleanUp(reopened.store, system(now()))).toMatchObject({
+        outcome: "done",
       });
+    },
+    T,
+  );
+
+  it(
+    "the progress only moves forward: a run planned to a lower tombstone, ending last, leaves it at the higher",
+    async () => {
+      const ledger = await slotId("ledger");
+      const t1 = await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      // A: planned up to t1, held in the backend until B is done.
+      let release = () => {};
+      const held = new Promise<void>((f) => {
+        release = f;
+      });
+      const a = opened(async () => {
+        await held;
+        return { ok: true };
+      });
+      const first = runResidueCleanUp(a.store, system(now()));
+      await expect.poll(() => a.calls.length).toBe(1);
+      // A tombstone lands; B, another store object (another process), cleans up to it.
+      const t2 = await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
+      const b = opened(async () => ({ ok: true }));
+      expect(await runResidueCleanUp(b.store, system(now()))).toMatchObject({
+        outcome: "done",
+        upTo: t2,
+      });
+      expect(await progress()).toBe(t2);
+      release();
+      expect(await first).toMatchObject({ outcome: "done", upTo: t1 });
+      expect(await progress()).toBe(t2);
+    },
+    T,
+  );
+
+  it(
+    "another clean-up on the backend, through another store object: running, nothing done",
+    async () => {
+      await tombstone(await slotId("ledger"), [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const { store } = opened(async () => {
+        throw new PurgeRunningError();
+      });
+      expect(await runResidueCleanUp(store, system(now()))).toEqual({ outcome: "running" });
       expect(await progress()).toBeUndefined();
     },
     T,

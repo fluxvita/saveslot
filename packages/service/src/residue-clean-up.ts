@@ -55,6 +55,7 @@ export async function cleanUpResidue(o: {
       ...(r.view !== undefined ? { view: r.view } : {}),
       ...(r.sqlState !== undefined ? { sql_state: r.sqlState } : {}),
       ...(r.step !== undefined ? { step: r.step } : {}),
+      ...(r.missing !== undefined ? { missing: r.missing.join(",") } : {}),
     });
   }
   return r;

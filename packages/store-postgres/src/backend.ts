@@ -43,8 +43,11 @@ import {
   type PurgeOptions,
   type PurgeOutcome,
   PurgePermissionError,
+  PurgeRunningError,
   type QueryResult,
   type ReadTx,
+  type ResidueGrant,
+  type ResidueMode,
   readTail,
   runUpgradeStep,
   SESSION_SETTINGS,
@@ -700,21 +703,10 @@ class TxHandle implements Tx {
   }
 }
 
+export type { ResidueGrant, ResidueMode };
+
 /** A lock not had within its timeout: PostgreSQL's SQLSTATE, given by `execBounded` too. */
 const LOCK_NOT_AVAILABLE = "55P03";
-
-/** What the role lacks for the in-place residue clean-up (02-architecture §7 «残留清理在 PostgreSQL 上需要的权限»). */
-export type ResidueGrant = "pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle";
-
-/**
- * Which residue clean-up this store can do: `in_place`, with every grant §7 lists and the instance
- * running with `wal_recycle = off`; otherwise `rebuild` and what is missing for the in-place one,
- * in which case no clean-up is done here (a rebuild is not offered: 02-architecture §7
- * «残留清理的做法», «启动时核对»). The host shows it (`saveslot doctor`).
- */
-export type ResidueMode =
-  | "in_place"
-  | { readonly rebuild: true; readonly missing: readonly ResidueGrant[] };
 
 /**
  * The role's grants and the instance's `wal_recycle`, as `ResidueMode`. A superuser has every grant.
@@ -737,7 +729,7 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
   const missing = (
     ["pg_maintain", "pg_checkpoint", "pg_switch_wal", "wal_recycle"] as const
   ).filter((g) => r[g] !== true);
-  return missing.length === 0 ? "in_place" : { rebuild: true, missing };
+  return missing.length === 0 ? "in_place" : { inPlace: false, missing };
 }
 
 /**
@@ -948,7 +940,16 @@ export class PostgresTenantStore implements TenantStore {
     if (unknown.length > 0) {
       throw new Error(`purgeResidue: not tables of this database: ${unknown.join(", ")}`);
     }
-    if (this.#purging) throw new Error("purgeResidue: a clean-up is running on this store already");
+    if (this.#purging) throw new PurgeRunningError();
+    // Not in place, as checked at open: refused before any step, naming what is missing
+    // (02-architecture §7 «启动时核对»); `wal_recycle` is read again below, at each call.
+    if (this.residueMode !== "in_place") {
+      throw new PurgePermissionError(
+        `the residue clean-up cannot be done in place here: missing ${this.residueMode.missing.join(", ")}`,
+        "grants",
+        { missing: this.residueMode.missing },
+      );
+    }
     this.#purging = true;
     this.#purgeSignal = opts.signal;
     try {
