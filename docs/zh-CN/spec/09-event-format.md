@@ -339,18 +339,18 @@
 2. `schema.superseded`：这个 slot 有一份尚未确认的旧草稿时，一条（连同旧草稿的 `schema_change` 事项的 `item.superseded`）。
 3. `schema.compiled`。
 4. 之后分两种：
-   - 自动生效（新建 slot，或每一项改动都 `auto: true`）：`schema.confirmed` → 建 slot 时一条 `slot.policy_set`（初始策略）→ `schema.switched`（`rebuilt_tables` 为空；其后是这次切换填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末）。自动生效的草稿不重建写入过的表，所以这条路上没有 `schema.migration_started`：要在写入过的表上重建物理表的改动 `auto` 为 `false`，整份草稿待确认（[`04-contract.md`](04-contract.md)「schema_draft」）。要不要重建看物理形状变没变，与改动类别无关：在写入过的表上加一个可选字段属于"只改元数据"类别，但要重建物理表，所以它要确认，确认后走 `schema.migration_started`。**新增一张表不算重建**：新表是空的，没有旧写入要转换，建表在切换的事务里完成，直接 `schema.switched`（`rebuilt_tables` 为空）。**从未被写入的表改结构同理**：这张表换一张新的物理表（编译后定义里的 `physical.since` 是本版），但日志里没有以它为目标的 `write.base`，没有旧写入要转换，同样在切换的事务里建表、直接 `schema.switched`，不列入 `rebuilt_tables`。
+   - 自动生效（新建 slot，或每一项改动都 `auto: true`）：`schema.confirmed` → 建 slot 时一条 `slot.policy_set`（初始策略）→ `schema.switched`（`rebuilt_tables` 为空；其后是这次切换填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末）；要在写入过的表上重建物理表时，`schema.confirmed` 之后接的是 `schema.migration_started`，切换在之后的迁移结束时（见下）。这样开始的构建没有事项：这条路上不产生 `item.created`（[`04-contract.md`](04-contract.md)「schema_draft」）。要不要重建看物理形状变没变，与改动类别无关：在写入过的表上加一个可选字段属于"只改元数据"类别，但要重建物理表，所以默认策略下它提交即走 `schema.migration_started`；不在 slot 策略 `auto_apply` 里的改动要确认，确认后走 `schema.migration_started`。**新增一张表不算重建**：新表是空的，没有旧写入要转换，建表在切换的事务里完成，直接 `schema.switched`（`rebuilt_tables` 为空）。**从未被写入的表改结构同理**：这张表换一张新的物理表（编译后定义里的 `physical.since` 是本版），但日志里没有以它为目标的 `write.base`，没有旧写入要转换，同样在切换的事务里建表、直接 `schema.switched`，不列入 `rebuilt_tables`。
    - 待确认：`item.created`（`schema_change` 事项）。
 
 **确认或拒绝**（`resolve`）：`item.resolved`（头）→ `schema.confirmed` 或 `schema.rejected` → 确认时接着是 `schema.switched`（不需要重建物理表；其后是填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末）或 `schema.migration_started`。草稿里凡按"从未被写入"编译的改动（`class` 因此记 `metadata`、可以不给 `migrate` 的那些），所在的表在确认时已被写入的，`resolve` 一律被拒（`draft_outdated`，`table_written`），不产生任何事件，事项保持未决。确认时不按写入过的表重新编译：`schema.compiled` 里记下的、确认方看到的判定就是要执行的判定。
 
-**迁移结束**（确认之后紧接着的构建与切换，或打开租户时接着做崩溃留下的，data-model「失败与崩溃」）：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 填派生表的 `write.derived`（见下）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头）。
+**迁移结束**（分批构建与追平之后，由调度器推进的切换事务，data-model「物理做法」）：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 填派生表的 `write.derived`（见下）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头），构建的任何一批或切换事务都可能以它结束（data-model「失败与崩溃」）。
 
 **切换时的派生表**：任何一次切换（提交即自动生效的、确认的、迁移结束的）里，`schema.switched` 之后紧跟这次切换填派生表的 `write.derived`，排在因切换被取代的事项的 `item.superseded` 与 `premise.changed` 之前。规则版本变了的每张派生表（新加的、改了规则的、因依赖方重编而规则版本加 1 的、从未被写入的基础表改成的）按新规则在当前基础数据上求值，每个有行的分区一条；之后按派生依赖刷新读这些表的下游派生表，下游只为结果变了的分区记。次序先按派生依赖的拓扑序，同一张表内按 `partition_id`。`write.derived` 的 `actor` 是这次操作头事件的 `actor`（提交方、确认方，或迁移结束时的 `system`），`read_pos` 是 `schema.switched`。规则版本没变的派生表不记。建 slot 时基础表是空的，没有这些事件。读时计算的派生表（`time_dependency` 为 `now`）不填、不记。依据见 [`../process/decisions/derived-tables-on-an-existing-slot.md`](../process/decisions/derived-tables-on-an-existing-slot.md)。
 
 **切换时的前提**：任何一次切换（不需要重建物理表的，以及迁移结束的）之后，新版删除了某条前提声明所声明的字段（含随表删除的字段）时，在 `schema.switched`、填派生表的 `write.derived` 与它的 `item.superseded` 之后至多一条 `premise.changed`（§5.10）；没有这样的声明时不产生。
 
-构建新版表的过程不产生事件：第一版它与切换在同一个写事务里，以后的分批构建同样不产生。
+构建新版表的过程不产生事件：分批构建与追平的各批都不产生，只有切换事务追加上面这些事件，失败时追加 `schema.migration_failed`。
 
 例：建 `ledger` slot。
 
@@ -689,7 +689,7 @@
 |---|---|---|
 | `target` | 元 | `{"migration_id": "m_…", "draft_id": "d_…", "from_version": <整数>, "to_version": <整数>}` |
 
-`apply`：只记迁移状态。构建中的新版表是本地运行状态，不由本事件建立。
+`apply`：只记迁移状态。构建中的新版表与构建状态是本地运行状态，不由本事件建立。
 
 #### `schema.switched`
 
@@ -715,9 +715,11 @@
 
 | path | 种类 | 内容 |
 |---|---|---|
-| `target` | 元 | `{"migration_id": "m_…", "reason": "build_failed" \| "verify_failed"}` |
+| `target` | 元 | `{"migration_id": "m_…", "reason": "build_failed" \| "verify_failed", "cause": "conversion"}`。`cause` 可缺，只随 `reason: "build_failed"`：失败的粗略原因，取值见 §6.8（各取值对应哪条失败的路，见 [`03-data-model/08-schema-migration.md`](03-data-model/08-schema-migration.md)「失败与崩溃」） |
 
-`apply`：迁移状态置为失败，旧版仍是当前。
+两个 `v`（§1.6）：带 `cause` 的事件是 `v` = 2；不带的照旧是 `v` = 1，字节与以前相同。只认 `v` = 1 的内核读到 `v` = 2 的这条事件时停下，不跳过（§1.6）。0.3.x 已有 §1.6 最后一条的区分，在这条事件上报「版本不认识」（`unknown_version`），导入报 `newer_version`。没有这条区分的更早内核（0.2.x 及以前）报的是「事件不合法」（`header.v: unknown format version`），导入报的 `import_rejected` 也不是 `newer_version`，与 `v` = 2 的 `schema.compiled` 相同（§5.5）：这里它的意思同样是要换更新的版本，不是日志坏了。
+
+`apply`：迁移状态置为失败，旧版仍是当前；两个 `v` 的处理相同，`cause` 只供读取（`catalog` 的 `migration`、提示 `migration_failed`），不参与重放的计算。
 
 ### 5.6 源数据
 
@@ -1746,6 +1748,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `schema.compiled` 的 `outcome` | `applied`、`pending` |
 | 改动类别 `class` | `create`、`metadata`、`deterministic`。保留：`reextract` |
 | `schema.migration_failed` 的 `reason` | `build_failed`、`verify_failed` |
+| `schema.migration_failed` 的 `cause` | `conversion`、`constraint`、`table_written`、`rule_eval_failed`、`no_progress`、`switch_failed`、`other` |
 | `item.refreshed` 的 `cause` | `target_overwritten`、`references_changed`、`entries_deleted`、`entries_restored`、`matched_changed`、`entries_changed` |
 | `item.resolved` 的 `via` | `call`。保留：`elicitation` |
 | 主体 `kind` | `user`、`connection`、`system` |

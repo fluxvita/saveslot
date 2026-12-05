@@ -51,7 +51,7 @@
 | 哪一块 | 包括什么 | 类型在哪里 |
 |---|---|---|
 | 隐私删除 | `deletion_preview`、`delete`、撤回删除（`deletion` 事项的 `cancel`）；只因它们而有的字段、标记（`pending_deletion`、`dangling_ref`）、事项类型 `deletion`、句柄 `dc_`，与 `sources` 的 `deletion` 字段 | 4.7、5.4；`Marks`（第 3 节）、`ErrorCode` 表里与删除有关的行（`preview_outdated`、`pending_deletion_source`、`pending_deletion_target`、`handle_expired` 的 `executed` 等） |
-| 重建物理表的迁移 | 在写入过的表上加字段、删字段、收紧约束、改精度、换单位；迁移的状态（`migration`；进度与 `migration_progress` 第一版也不给） | 5.3（`SchemaChange`、`SchemaImpact`、`MigrationStatus`）；`draft_outdated` 与 `not_in_this_version` 的 `table_written`、`migrate_failed` |
+| 重建物理表的迁移 | 在写入过的表上加字段、删字段、收紧约束、改精度、换单位；迁移的状态（`migration`，含失败状态与它的 `cause`；进度与 `migration_progress` 第一版也不给）；提示 `migration_failed`；`validation_failed`、`unknown_table` / `unknown_field` 带的 `migration`；迁移中写入被拒时明细的 `reason` | 5.3（`SchemaChange`、`SchemaImpact`、`MigrationStatus`）；7（`Notice`）；`draft_outdated` 与 `not_in_this_version` 的 `table_written`、`migrate_failed`；第 9 节 `ValidationDetail.reason` |
 | 对拍 | `log.reconcile` | 8.4 里 `log.reconcile` 的部分 |
 | 修改 slot 策略 | `policy.set` | 8.2 |
 
@@ -445,7 +445,7 @@ interface CatalogList extends CommonResult, PageResult {
   slots: Array<{
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
-    migration?: MigrationStatus;                 // 迁移进行中时
+    migration?: MigrationStatus;                 // 迁移进行中，或最近一次迁移失败、之后还没有编译通过的新草稿时（state: "failed"，带 cause；不带 failure）
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
   }>;
@@ -512,9 +512,12 @@ type SchemaDocument = Record<string, unknown>;
 interface MigrationStatus {
   target_sv: Sv;
   state: "building" | "failed";
-  progress?: { done: number; total: number };  // @later：第一版构建在一个事务里，提交之前没有进度
-  item?: ItemId;                 // 对应的 schema_change（或 @later migration_diff）事项
-  failure?: {                    // 只在事项详情里、构建失败于换算不了的值时：第一个这样的值在哪儿，读时按当时的日志重算（data-model「失败与崩溃」）；不带值本身
+  progress?: { done: number; total: number };  // @later：第一版不给
+  item?: ItemId;                 // 对应的 schema_change（或 @later migration_diff）事项；按策略自动开始的构建没有事项，不给
+  /** state: "failed" 且失败事件记了它时给：失败的粗略原因（data-model「失败与崩溃」）。conversion、constraint、table_written、rule_eval_failed 出在数据或草稿上，改掉之后再提交；
+   *  no_progress、switch_failed 出在资源上，other 多半是缺陷或部署的问题，同一份草稿再交多半照样失败，由部署方看服务日志。verify_failed 的失败与没记它的失败事件不给。 */
+  cause?: "conversion" | "constraint" | "table_written" | "rule_eval_failed" | "no_progress" | "switch_failed" | "other";
+  failure?: {                    // 只在事项详情里、构建失败于换算不了的值（cause: conversion）时：第一个这样的值在哪儿，读时按当时的日志重算（data-model「失败与崩溃」）；不带值本身
     table: TableName;            // 按迁移起点那一版的名字
     field: FieldName;
     row: RowId;
@@ -1088,7 +1091,7 @@ type SupersededReason =
   | "matched_changed"          // flagged：被比中的行被撤销或改动（不看写入方读没读过事项）
   | "nothing_to_revert"        // awaiting_confirmation（提议是 undo）：按当前状态重判后已没有要写回、要遮住或回掉的
   | "evidence_deleted"         // @later
-  | "migration_failed";        // @later
+  | "migration_failed";        // @later。与提示码 migration_failed、事件类型 schema.migration_failed 同名，说的是同一件事，各在自己的类型里
 
 type Decision =
   | "confirm" | "reject"                                   // awaiting_confirmation、schema_change
@@ -1178,7 +1181,7 @@ interface SchemaChangeDetail extends ItemBase {
   target_sv: Sv;
   changes: SchemaChange[];       // 5.3
   impact: SchemaImpact;          // 草稿提交时的估计，不在事项版本的绑定范围内
-  migration?: MigrationStatus;   // 确认之后、迁移进行中或失败时。已解决的事项按 ID 一直可查
+  migration?: MigrationStatus;   // 确认之后、迁移进行中或失败时（失败时带 cause；失败于换算不了的值时带 failure）。已解决的事项按 ID 一直可查
 }
 
 interface DeletionDetail extends ItemBase {
@@ -1581,7 +1584,7 @@ interface ResolveResult extends CommonResult {
   write?: Pick<WriteResult, "seq" | "sv" | "ops" | "derived" | "derived_total" | "pending" | "superseded" | "affected_reads" | "premise_affected" | "omitted">;
   /** take_previous：它回掉的写入，照这次决定所确认的事项版本里 ConflictDetail.reverted_by_previous 列的（重放回执读同一份，不按当前状态重算）。 */
   reverted_by_previous?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
-  /** schema_change：confirm 时已切换与新 sv（或迁移状态）；reject 时 switched: false。
+  /** schema_change：confirm 时已切换与新 sv；要重建表的改动这次调用不切换，switched: false 与迁移状态 migration（重发时按此刻的状态给）；reject 时 switched: false。
    *  slot：这次切换带 rename_slot 时，切换到的那一版里 slot 的名字（取那一版的编译后定义，不读当前的 slot 名：之后再改名，重发同一请求得到的回执也不变）；不改名时不给。 */
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** deletion 的 cancel。 */
@@ -1652,10 +1655,10 @@ interface SchemaDraftResult extends CommonResult {
   document: SchemaDocument;
   changes: SchemaChange[];
   impact: SchemaImpact;
-  /** applied：已生效（新建 slot；或按 slot 策略自动生效的改动）。pending：生成了 schema_change 事项。 */
+  /** applied：已生效或已开始构建（新建 slot；或按 slot 策略自动生效的改动：要在写入过的表上重建的，已开始构建，带 migration、不带 sv，新版在切换之后生效）。pending：生成了 schema_change 事项。 */
   outcome: "applied" | "pending";
   sv?: Sv;                                   // outcome: applied 且已经切换时的新版本（只改目录的改动、新建 slot 当场切换）
-  migration?: MigrationStatus;               // @later：第一版要在写入过的表上重建物理表的草稿不会 applied（这些改动 auto 为 false）；确认之后的迁移状态见 ResolveReceipt.schema 与事项详情
+  migration?: MigrationStatus;               // outcome: applied 而要在写入过的表上重建时：已开始构建（不带 item）。重发时按此刻的状态给：building；failed 与 cause；已经切换则不给，改给 sv。确认之后的迁移状态见 ResolveReceipt.schema 与事项详情
   item?: { id: ItemId; item_ver: ItemVer };  // outcome: pending。本回执已给出事项的全部内容，算读到
   superseded_draft?: DraftId;                // 被这次提交取代的旧草稿
   replayed?: true;
@@ -1676,7 +1679,7 @@ interface SchemaChange {
   /** 带旧 sv、写到这个字段的写入是否还被接受。带 as_never_written 的项一律为 false：切换之后带旧 sv 写这张表的写入整表被拒。 */
   compatible_with_old_writes: boolean;
   destructive: boolean;          // 会丢数据（删表、删字段、收紧约束后置空等）。从未被写入的表上没有值可丢，为 false
-  auto: boolean;                 // 这一项可以不经确认生效：所属类别在 slot 策略的 auto_apply 里，并且不需要在写入过的表上重建物理表
+  auto: boolean;                 // 这一项可以不经确认生效：所属类别在 slot 策略的 auto_apply 里。要在写入过的表上重建的，生效即开始构建，切换之后新版才生效
   /** 这一项按"从未被写入"编译（只在这种项上出现，值总是 true，class 总是 metadata）：它只在这张表一直没被写入时成立。
    *  确认时这张表已被写入，整份草稿报 draft_outdated（table_written）；切换之后带旧 sv 写这张表的写入一律被拒（changed_fields 给 "*"）。 */
   as_never_written?: true;
@@ -1717,7 +1720,7 @@ interface SchemaImpact {
   trial?: { rows: number; failed: number; samples: Array<{ target: TargetRef; error: ValidationDetailCode }> };
   /** 分组键来自自由文本字段的派生规则。 */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
-  estimated_seconds?: number;   // 要在写入过的表上重建时：迁移期间这个租户暂停约多少秒，按草稿提交时的数据估算，确认时数据可能已经变多
+  estimated_seconds?: number;   // 要在写入过的表上重建时：新版大约多少秒之后生效，期间照常读写。按草稿提交时的数据估算（格子数乘每格的耗时），开始构建时数据可能已经变多
   sources_to_reextract?: number; // @later
 }
 ```
@@ -1918,8 +1921,13 @@ type Notice =
   | { code: "schema_updated"; slot: SlotName; from: Sv; to: Sv; changed: string[] }                  // 本连接实例上次读到的 sv 落后。changed：from 之后到 to 之间每一次切换的改动目标，
                                                                                                      // 兼容的也算，写成「表」或「表.字段」，用现在的名字（被删的用删之前的名字）；slot 本身的改动
                                                                                                      // （改名、改时区）写成这个 slot 现在的名字。去重、按名字排序
-  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later：第一版不给；调用方从 draft_outdated（migrating）与 catalog、事项详情里的 migration 得知有迁移开着
+  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later：第一版不给；调用方从 draft_outdated（migrating）、validation_failed 与 unknown_table / unknown_field，以及 catalog、事项详情里的 migration 得知有迁移开着
   | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // 已到期的删除尚未物理删除
+  | { code: "migration_failed"; slot: SlotName; target_sv: Sv; cause?: MigrationStatus["cause"]; item?: ItemId }
+                                                                                                     // slot 处在迁移失败的状态（catalog 的 migration 为 state: "failed"），且失败事件的记录时刻在 7 天以内（内核常量）。
+                                                                                                     // 每个 slot 至多一条，排在全部提示的最前（contract §13）；catalog 的 list 档不带（它的结果里本来就有失败状态与 cause），
+                                                                                                     // table 档照常带。item 只在确认开始的构建上有。与取代原因 migration_failed（SupersededReason）、事件类型 schema.migration_failed 同名，
+                                                                                                     // 说的是同一件事，各在自己的类型里
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```
 
@@ -2188,6 +2196,8 @@ interface ValidationDetail {
   rows?: number; samples?: TargetRef[];   // backfill_required：违反的行数与样例（至多 5 个，只给位置不给值；状态类表按实体计）
   referenced_by?: string[];      // still_referenced：依赖方。草稿里列出了它时是它在文档里的位置（同 path 的写法）；没列出时是名字（表.字段，派生表给表名）
   reason?: "not_required"        // 只用于 key_not_applicable 落在事件类表的 time.field 上：它指的字段不是必填
+    | "out_of_range" | "unit_dimension" | "constraint" | "table_written"   // 只用于写入的 migrate_failed（迁移进行中当场被拒）：out_of_range、unit_dimension 按新版换算不了（与 MigrationStatus.failure.reason 同一套取值），
+                                                                         // constraint 违反没给 backfill 的收紧，table_written 写到按"从未被写入"编译的表（path 指到那个 op）。转换表达式求值失败不带它，给 sql_reason
     | "count" | "length" | "empty" | "control"
     | "surrounding_space" | "repeat" | "name";   // 只用于 alias_invalid：违反的是哪一条。count 超过 8 个、length 超过 64 个字符（两者都带 max）、empty 规范化后为空、control 含换行（含 U+2028、U+2029）或控制字符、surrounding_space 首尾是空白、repeat 与同一对象里排在前面的别名重复、name 与同一作用域里仍可解析的名字相同；一项同时违反几条时按这个顺序取第一条
   /** rule_sql_rejected、nondeterministic_function、unit_inference_failed、migrate_failed、rule_eval_failed：细分原因，与 sql_rejected 的 reason 同一套取值。 */
@@ -2218,7 +2228,7 @@ type ValidationDetailCode =
   | "entity_key_not_required" | "cross_slot_ref"
   | "rule_sql_rejected" | "nondeterministic_function" | "unit_inference_failed"
   | "backfill_required" | "untrusted_marker"
-  | "migrate_failed"                // schema 编译：migrate 试跑失败；write：迁移进行中带旧 sv 的写入对新版求值转换表达式失败（path 指到 ops/<i>/set/<字段>），按新版本重读再写
+  | "migrate_failed"                // schema 编译：migrate 试跑失败；write：迁移进行中的写入当场被拒（path 指到 ops/<i>/set/<字段>）：值按新版换算不了、违反没给 backfill 的收紧、写到按"从未被写入"编译的表（reason），或对新版求值转换表达式失败（sql_reason）。切换之后按新版重读再写
   | "backfill_const_required"       // 新增必填字段、或把可选改成必填：一律必须给常量形式的 backfill（不看表里有没有行）
   | "backfill_both_forms"           // backfill 的常量形式与表达式形式同时给了
   | "still_referenced"              // 要删的表或字段仍被依赖（ref、规则、entity_key、external_key、time.field、duplicate_keys、together）
@@ -2241,11 +2251,11 @@ type ValidationDetailCode =
 | `code` | `reason` | 其余附带字段 |
 |---|---|---|
 | `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项） |
-| `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序） |
+| `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序）、`migration?: MigrationStatus`（名字只在这个 slot 正在构建、或处于失败状态的那次迁移的目标版本里解析得到时；失败时带 `cause`；slot 不可见时不带） |
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |
 | `derived_readonly` | — | `table`、`base_tables: TableName[]` |
-| `validation_failed` | `write` / `schema` | `details[]`、`current_sv?`（`write` 的明细码含 `rule_eval_failed` 与 `migrate_failed`：迁移进行中带旧 `sv` 的写入对新版求值失败，拒绝这次写入而不是让切换失败） |
+| `validation_failed` | `write` / `schema` | `details[]`、`current_sv?`、`migration?: MigrationStatus`（`write` 的明细码含 `rule_eval_failed` 与 `migrate_failed`：迁移进行中的写入当场被拒，拒绝这次写入而不是让切换失败；这时带 `migration`，形状与 `draft_outdated`（`migrating`）带的相同，自动开始的构建不带 `item`） |
 | `read_first` | `no_read` / `task_mismatch` | `target: "row" \| "item" \| "slot" \| "table"`、`ref?: TargetRef \| ItemId \| SlotName`；`task_mismatch` 时 `read_task: string \| null`（找到的那次读取的 `task`；在别的 `task` 下读过不止一次时，取所见位置最晚的一次，位置相同时取 `task` 按码点最小的）、`task: string \| null`（这次调用的 `task`）；`null` 表示那次读取或这次调用没带 `task` |
 | `schema_incompatible` | — | `current_sv`、`changed_fields: Array<{field, change}>`（`field` 是 `"*"` 时表示整张表：这张表经 `restructure_unused` 改过结构，或已被删） |
 | `too_large` | `evidence_segment` / `request`（一次请求的证据总字节数）/ `ops`（一次写入的 op 个数）/ `evidence_segments`（一次请求的证据段数，含 `source_ref` 段）/ `request_body`（HTTP：请求体超过服务能接收的上限）/ `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line`（导入的导出文件里有一行超过 16 MiB） | `limit_bytes?`、`actual_bytes?`（`evidence_segment`、`request`：字节数）；`ops` 时 `limit`、`actual`（op 个数）；`evidence_segments` 时 `limit`、`actual`（段数）；`admission` 时 `estimated_rows`、`suggested_batch`（第一版整条规则重算，代价不随请求大小变化，准入不拒绝、不报 `admission`；按受影响分区估算之后启用）；`result_budget` 时 `narrow_by: string[]`；`premise_fan_in` 时 `target: TargetRef`、`count`（目标当前被多少条有效声明指向）。这些原因都发生在落账之前；已经落账的操作回执超预算时不报错，截短并带 `omitted[]` |

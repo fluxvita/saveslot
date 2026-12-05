@@ -51,7 +51,7 @@ This document writes out the complete design. Parameters, values and operations 
 | Which part | What it includes | Where the types are |
 |---|---|---|
 | Privacy deletion | `deletion_preview`, `delete`, canceling a deletion (`cancel` on a `deletion` item); the fields and flags that exist only because of them (`pending_deletion`, `dangling_ref`), the item type `deletion`, the handle `dc_`, and the `deletion` field of `sources` | 4.7, 5.4; `Marks` (section 3), the rows of the `ErrorCode` table that concern deletion (`preview_outdated`, `pending_deletion_source`, `pending_deletion_target`, `executed` of `handle_expired`, and so on) |
-| A migration that rebuilds a physical table | adding a field, removing a field, tightening a constraint, changing precision, and changing a unit on a table that has been written to; the state of the migration (`migration`; its progress and `migration_progress` are not given in the first version either) | 5.3 (`SchemaChange`, `SchemaImpact`, `MigrationStatus`); `draft_outdated` and the `table_written` and `migrate_failed` of `not_in_this_version` |
+| A migration that rebuilds a physical table | adding a field, removing a field, tightening a constraint, changing precision, and changing a unit on a table that has been written to; the state of the migration (`migration`, including the failed state and its `cause`; its progress and `migration_progress` are not given in the first version either); the notice `migration_failed`; the `migration` carried by `validation_failed` and by `unknown_table` / `unknown_field`; the `reason` of the detail when a write during a migration is rejected | 5.3 (`SchemaChange`, `SchemaImpact`, `MigrationStatus`); 7 (`Notice`); `draft_outdated` and the `table_written` and `migrate_failed` of `not_in_this_version`; `ValidationDetail.reason` in section 9 |
 | Comparison | `log.reconcile` | the `log.reconcile` part of 8.4 |
 | Changing the slot policy | `policy.set` | 8.2 |
 
@@ -444,7 +444,7 @@ interface CatalogList extends CommonResult, PageResult {
   slots: Array<{
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
-    migration?: MigrationStatus;                 // while a migration is in progress
+    migration?: MigrationStatus;                 // while a migration is in progress, or when the last migration failed and no new draft has compiled since (state: "failed", with cause; never failure)
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
   }>;
@@ -511,9 +511,12 @@ type SchemaDocument = Record<string, unknown>;
 interface MigrationStatus {
   target_sv: Sv;
   state: "building" | "failed";
-  progress?: { done: number; total: number };  // @later: in the first version the build is one transaction, with no progress before it commits
-  item?: ItemId;                 // the corresponding schema_change (or @later migration_diff) item
-  failure?: {                    // only in an item's detail, the build having failed on a value that does not convert: where the first such value is, worked out again on the log as it is when read (data model "Failure and crash"); never the value
+  progress?: { done: number; total: number };  // @later: not given in the first version
+  item?: ItemId;                 // the corresponding schema_change (or @later migration_diff) item; a build started automatically by the policy has no item, and none is given
+  /** Given when state is "failed" and the failed event recorded it: the rough cause of the failure (data model "Failure and crash"). conversion, constraint, table_written and rule_eval_failed lie in the data or the draft, to be fixed before submitting again;
+   *  no_progress and switch_failed lie in resources, and other is most likely a defect or a deployment problem: the same draft submitted again most likely fails the same way, and the deployer looks at the service log. Not given for a verify_failed failure or a failed event without it. */
+  cause?: "conversion" | "constraint" | "table_written" | "rule_eval_failed" | "no_progress" | "switch_failed" | "other";
+  failure?: {                    // only in an item's detail, the build having failed on a value that does not convert (cause: conversion): where the first such value is, worked out again on the log as it is when read (data model "Failure and crash"); never the value
     table: TableName;            // by its name in the version migrated from
     field: FieldName;
     row: RowId;
@@ -1086,7 +1089,7 @@ type SupersededReason =
   | "matched_changed"          // flagged: the matched row was revoked or changed (whether the writer had read the item is not considered)
   | "nothing_to_revert"        // awaiting_confirmation (the proposal is an undo): after judging again against the current state, there is nothing left to write back, hide or revert
   | "evidence_deleted"         // @later
-  | "migration_failed";        // @later
+  | "migration_failed";        // @later. Shares its name with the notice code migration_failed and the event type schema.migration_failed: the same matter, each in its own type
 
 type Decision =
   | "confirm" | "reject"                                   // awaiting_confirmation, schema_change
@@ -1176,7 +1179,7 @@ interface SchemaChangeDetail extends ItemBase {
   target_sv: Sv;
   changes: SchemaChange[];       // 5.3
   impact: SchemaImpact;          // the estimate when the draft was submitted, not within the range the item version is bound to
-  migration?: MigrationStatus;   // after confirmation, while the migration is in progress or when it fails. A resolved item can always be looked up by ID
+  migration?: MigrationStatus;   // after confirmation, while the migration is in progress or when it fails (on a failure with cause; on a failure on a value that does not convert, with failure). A resolved item can always be looked up by ID
 }
 
 interface DeletionDetail extends ItemBase {
@@ -1578,7 +1581,7 @@ interface ResolveResult extends CommonResult {
   write?: Pick<WriteResult, "seq" | "sv" | "ops" | "derived" | "derived_total" | "pending" | "superseded" | "affected_reads" | "premise_affected" | "omitted">;
   /** take_previous: the writes it reverted, as listed in ConflictDetail.reverted_by_previous in the item version that this decision confirmed (a replayed receipt reads the same copy, not recomputed from the current state). */
   reverted_by_previous?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
-  /** schema_change: on confirm, switched and the new sv (or the migration status); on reject, switched: false.
+  /** schema_change: on confirm, switched and the new sv; for a change that rebuilds tables this call does not switch, and gives switched: false with the migration status migration (sent again, given by the state as it is now); on reject, switched: false.
    *  slot: when this switch carries rename_slot, the name of the slot in the version switched to (taken from the compiled definition of that version, not from the current slot name: if it is renamed later, resending the same request gets the same receipt); not given when there is no rename. */
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** The cancel of a deletion. */
@@ -1648,10 +1651,10 @@ interface SchemaDraftResult extends CommonResult {
   document: SchemaDocument;
   changes: SchemaChange[];
   impact: SchemaImpact;
-  /** applied: already in effect (a new slot, or a change that takes effect automatically under the slot policy). pending: a schema_change item was generated. */
+  /** applied: in effect or building (a new slot, or a change that takes effect automatically under the slot policy: one that rebuilds a table that has been written to has started building, with migration and without sv, and the new version takes effect after the switch). pending: a schema_change item was generated. */
   outcome: "applied" | "pending";
   sv?: Sv;                                   // outcome: applied and already switched: the new version (changes that only touch the catalog, and a new slot, switch on the spot)
-  migration?: MigrationStatus;               // @later: in the first version a draft that rebuilds the physical table of a table that has been written to is never applied (those changes have auto false); after a confirmation, the migration's state is in ResolveReceipt.schema and the item's detail
+  migration?: MigrationStatus;               // outcome: applied with a rebuild of a table that has been written to: the build has started (no item). Sent again, given by the state as it is now: building; failed with cause; once switched not given, and sv instead. After a confirmation, the migration's state is in ResolveReceipt.schema and the item's detail
   item?: { id: ItemId; item_ver: ItemVer };  // outcome: pending. This receipt already gives the whole content of the item, so it counts as read
   superseded_draft?: DraftId;                // the older draft superseded by this submission
   replayed?: true;
@@ -1672,7 +1675,7 @@ interface SchemaChange {
   /** Whether a write that carries the old sv and writes to this field is still accepted. Always false for an entry with as_never_written: after the switch, writes to this table that carry the old sv are rejected for the whole table. */
   compatible_with_old_writes: boolean;
   destructive: boolean;          // loses data (dropping a table or field, nulling out after a constraint is tightened, and so on). false on a table never written, where there are no values to lose
-  auto: boolean;                 // this change can take effect without confirmation: its class is in the slot policy's auto_apply, and it rebuilds no physical table of a table that has been written to
+  auto: boolean;                 // this change can take effect without confirmation: its class is in the slot policy's auto_apply. One that rebuilds a table that has been written to starts its build when it takes effect, and the new version takes effect after the switch
   /** This entry is compiled as "never written" (appears only on such entries, the value is always true, the class is always metadata): it holds only while the table has never been written.
    *  If the table has been written by the time of confirmation, the whole draft reports draft_outdated (table_written); after the switch, writes to this table that carry the old sv are always rejected (changed_fields gives "*"). */
   as_never_written?: true;
@@ -1713,7 +1716,7 @@ interface SchemaImpact {
   trial?: { rows: number; failed: number; samples: Array<{ target: TargetRef; error: ValidationDetailCode }> };
   /** Derivation rules whose group key comes from a free-text field. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
-  estimated_seconds?: number;   // when a written table is rebuilt: about how many seconds the tenant pauses during the migration, estimated on the data as of the draft's submission (by the confirmation there may be more)
+  estimated_seconds?: number;   // when a written table is rebuilt: about how many seconds until the new version takes effect, with reads and writes going on meanwhile. Estimated on the data as of the draft's submission (cells times the time per cell); by the start of the build there may be more
   sources_to_reextract?: number; // @later
 }
 ```
@@ -1914,8 +1917,13 @@ type Notice =
   | { code: "schema_updated"; slot: SlotName; from: Sv; to: Sv; changed: string[] }                  // the sv this connection last read is behind. changed: the targets of every switch between from and to,
                                                                                                      // compatible ones included, written as "table" or "table.field", using current names (a dropped one uses its name before the drop); changes to the slot itself
                                                                                                      // (rename, time zone change) are written as the slot's current name. Deduplicated and sorted by name
-  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later: not given in the first version; a caller learns a migration is open from draft_outdated (migrating) and the migration in catalog and the item's detail
+  | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later: not given in the first version; a caller learns a migration is open from draft_outdated (migrating), validation_failed and unknown_table / unknown_field, and the migration in catalog and the item's detail
   | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // a deletion that is due has not yet been physically erased
+  | { code: "migration_failed"; slot: SlotName; target_sv: Sv; cause?: MigrationStatus["cause"]; item?: ItemId }
+                                                                                                     // the slot is in the failed state of a migration (migration in catalog with state: "failed"), and the failed event's recorded instant is within 7 days (a kernel constant).
+                                                                                                     // At most one a slot, first among all notices (contract §13); the list level of catalog does not carry it (its result has the failed state and cause already),
+                                                                                                     // the table level carries it as usual. item only for a build started by a confirmation. Shares its name with the superseded reason migration_failed (SupersededReason)
+                                                                                                     // and the event type schema.migration_failed: the same matter, each in its own type
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```
 
@@ -2185,6 +2193,8 @@ interface ValidationDetail {
   rows?: number; samples?: TargetRef[];   // backfill_required: the number of violating rows and samples (at most 5, positions only, no values; state tables count by entity)
   referenced_by?: string[];      // still_referenced: the dependents. When the draft lists it, its position in the document (written like path); when it does not, the name (table.field, the table name for a derived table)
   reason?: "not_required"        // used only for key_not_applicable on the time.field of an event table: the field it points to is not required
+    | "out_of_range" | "unit_dimension" | "constraint" | "table_written"   // used only for migrate_failed in a write (rejected on the spot during a migration): out_of_range and unit_dimension do not convert to the new version (the same values as MigrationStatus.failure.reason),
+                                                                         // constraint breaks a tightening without backfill, table_written writes to a table compiled as "never written" (path points to that op). A conversion expression failing to evaluate has none of these, and gives sql_reason
     | "count" | "length" | "empty" | "control"
     | "surrounding_space" | "repeat" | "name";   // used only for alias_invalid: which rule is violated. count: more than 8; length: more than 64 characters (both carry max); empty: empty after normalization; control: contains a line break (including U+2028, U+2029) or a control character; surrounding_space: starts or ends with whitespace; repeat: duplicates an earlier alias of the same object; name: equals a name that is still resolvable in the same scope; when one item violates several, the first in this order is taken
   /** rule_sql_rejected, nondeterministic_function, unit_inference_failed, migrate_failed, rule_eval_failed: the finer cause, with the same set of values as the reason of sql_rejected. */
@@ -2215,7 +2225,7 @@ type ValidationDetailCode =
   | "entity_key_not_required" | "cross_slot_ref"
   | "rule_sql_rejected" | "nondeterministic_function" | "unit_inference_failed"
   | "backfill_required" | "untrusted_marker"
-  | "migrate_failed"                // schema compilation: the trial run of migrate failed; write: during a migration, a write carrying the old sv failed to evaluate the conversion expression against the new version (path points to ops/<i>/set/<field>); re-read under the new version and write again
+  | "migrate_failed"                // schema compilation: the trial run of migrate failed; write: during a migration, a write rejected on the spot (path points to ops/<i>/set/<field>): a value that does not convert to the new version, breaks a tightening without backfill, or goes to a table compiled as "never written" (reason), or a conversion expression failing to evaluate against the new version (sql_reason). Re-read under the new version after the switch and write again
   | "backfill_const_required"       // adding a required field, or changing optional to required: a backfill in constant form must always be given (whether the table has rows is not considered)
   | "backfill_both_forms"           // both the constant form and the expression form of backfill were given
   | "still_referenced"              // the table or field to be dropped is still depended on (ref, rule, entity_key, external_key, time.field, duplicate_keys, together)
@@ -2238,11 +2248,11 @@ The accompanying fields of each error code:
 | `code` | `reason` | Other accompanying fields |
 |---|---|---|
 | `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
-| `unknown_table` / `unknown_field` | — | `name`, `nearest: string[]` (only visible names, at most 3; an object whose alias equals `name` after the folding comparison of `keymatch@1` has its name first; the rest by edit distance after folding from small to large, ties by the `C` ordering of the name) |
+| `unknown_table` / `unknown_field` | — | `name`, `nearest: string[]` (only visible names, at most 3; an object whose alias equals `name` after the folding comparison of `keymatch@1` has its name first; the rest by edit distance after folding from small to large, ties by the `C` ordering of the name), `migration?: MigrationStatus` (when the name resolves only in the target version of the migration being built, or failed, on this slot; with `cause` on a failure; not when the slot is not visible) |
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed); `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`, `revoked_by: Seq` (restore with `revert: {undo}`) |
 | `derived_readonly` | — | `table`, `base_tables: TableName[]` |
-| `validation_failed` | `write` / `schema` | `details[]`, `current_sv?` (the detail codes of `write` include `rule_eval_failed` and `migrate_failed`: during a migration, a write carrying the old `sv` failed to evaluate against the new version, and this write is rejected instead of making the switch fail) |
+| `validation_failed` | `write` / `schema` | `details[]`, `current_sv?`, `migration?: MigrationStatus` (the detail codes of `write` include `rule_eval_failed` and `migrate_failed`: a write during a migration rejected on the spot, rejecting this write instead of making the switch fail; it then carries `migration`, the same shape as the one `draft_outdated` (`migrating`) carries, with no `item` for a build started automatically) |
 | `read_first` | `no_read` / `task_mismatch` | `target: "row" \| "item" \| "slot" \| "table"`, `ref?: TargetRef \| ItemId \| SlotName`; for `task_mismatch`, `read_task: string \| null` (the `task` of the read that was found; read under other `task`s more than once, the read of the latest position seen, and of those the least `task` by code point), `task: string \| null` (the `task` of this call); `null` means that read or this call carried no `task` |
 | `schema_incompatible` | — | `current_sv`, `changed_fields: Array<{field, change}>` (a `field` of `"*"` means the whole table: this table's structure was changed through `restructure_unused`, or it has been dropped) |
 | `too_large` | `evidence_segment` / `request` (the total bytes of evidence in one request) / `ops` (the number of ops in one write) / `evidence_segments` (the number of evidence segments in one request, including `source_ref` segments) / `request_body` (HTTP: the request body exceeds the limit the service can accept) / `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line` (a line in the export file being imported exceeds 16 MiB) | `limit_bytes?`, `actual_bytes?` (`evidence_segment`, `request`: bytes); for `ops`, `limit`, `actual` (the number of ops); for `evidence_segments`, `limit`, `actual` (the number of segments); for `admission`, `estimated_rows`, `suggested_batch` (in the first version the whole rule is recomputed, the cost does not vary with the request size, and admission neither rejects nor reports `admission`; it is enabled after estimating by affected partition); for `result_budget`, `narrow_by: string[]`; for `premise_fan_in`, `target: TargetRef`, `count` (how many valid declarations currently point to the target). All these causes occur before anything is recorded; when the receipt of an operation that is already recorded exceeds the budget, no error is reported and it is truncated with `omitted[]` |

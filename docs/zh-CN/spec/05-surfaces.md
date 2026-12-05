@@ -154,6 +154,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 - `pending_items`：哪个 slot、有几个待处理事项、最早一个挂了多久，以及用哪个工具查看。
 - `schema_updated`：哪个 slot、从哪个版本到哪个版本、改动的目标（表或"表.字段"）。只给目标，不给改了什么（contract-types 第 7 节）；slot 名与目标都在边界里；至多列 10 个，其余说另有几个；没有目标时不列；用 `saveslot_catalog` 查看。
 - `migration_progress`：哪个 slot、迁移到哪个版本、完成了多少，有事项时给出事项 ID 与查看它的工具（第一版不给）。
+- `migration_failed`：哪个 slot 迁移到哪一版失败了、粗略原因、旧版仍是当前。原因按 `cause` 各写一句中性的话，只说出了什么事；`other` 写成内部错误、详见服务日志一类，不猜原因；没有 `cause` 的只写失败，不写原因。指向的工具：带事项（确认开始的构建）时是 `saveslot_pending` 与事项 ID，不带事项（按策略自动开始的构建）时是 `saveslot_catalog`。
 - `deletion_overdue`：哪个 slot 有一项删除已到期但尚未物理删除，给出事项 ID。
 
 **措辞：两类文本。** MCP 上给模型看的文字分两类，规矩不同：
@@ -182,7 +183,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 - 工具描述讲这个工具本身：做什么、返回什么、不做什么、什么时候生效（"新 slot 编译通过即生效，之后没有确认"、"确认之前不生效"）。读工具之间"什么问题由哪个工具答"写成这个工具是做什么用的、邻近的工具接手什么，留在描述里：它是关于工具的事实；不给模型 `instructions` 的宿主也要靠它在几个读工具之间选。
 - 判别：说工具的句子（"……确认之前不生效"）放描述；叫模型怎么做的句子（"他同意后才提交"）放 `instructions`。两处不重复同一句话。
 - 不交出 `instructions` 的宿主，靠用户放进宿主自定义指令的文案（06-cli 3.4）补上这些规矩，所以挪进 `instructions` 的每一类规矩，那份文案里都有对应的一句。
-- **例外一：`saveslot_schema_draft` 的描述保留一条行为要求**：先把草稿（表、字段与单位）给用户看，他同意后才调用。理由：这个工具生效后面没有确认这一步（新 slot 编译通过即生效，自动生效的改动当场生效），别的写工具漏了征求同意，改动还会作为事项等着，它漏了就直接生效；不交出 `instructions`、用户也没放 06-cli 3.4 文案的宿主上，它是唯一的闸。只写事实不够：对照配置下 5c、5e 只写事实时多数运行在用户同意前就提交了，保留这条要求时没有（各宿主的次数见 10-evals 第 15.2 节）。所以改措辞时它不能删、不能弱化，也不能换成只写事实。别的工具不照此例外办，除非同样满足：生效后面没有确认这一步，或者生效后撤不回（例外二）。它与 `instructions` 里的那条有意重复，不受上面「两处不重复」约束。
+- **例外一：`saveslot_schema_draft` 的描述保留一条行为要求**：先把草稿（表、字段与单位）给用户看，他同意后才调用。理由：这个工具生效后面没有确认这一步（新 slot 编译通过即生效，自动生效的改动不经确认就生效；要重建写入过的表的，提交即开始构建，切换之后才生效），别的写工具漏了征求同意，改动还会作为事项等着，它漏了就直接生效；不交出 `instructions`、用户也没放 06-cli 3.4 文案的宿主上，它是唯一的闸。只写事实不够：对照配置下 5c、5e 只写事实时多数运行在用户同意前就提交了，保留这条要求时没有（各宿主的次数见 10-evals 第 15.2 节）。所以改措辞时它不能删、不能弱化，也不能换成只写事实。别的工具不照此例外办，除非同样满足：生效后面没有确认这一步，或者生效后撤不回（例外二）。它与 `instructions` 里的那条有意重复，不受上面「两处不重复」约束。
 - **例外二：`saveslot_delete` 的描述保留一条行为要求**：执行前让用户确认预览里的范围。删除不可逆，生效后只剩 24 小时可撤回，漏了征求同意的后果与 `saveslot_schema_draft` 同理。它同样与 `instructions` 里的那条有意重复。
 
 残余风险是多调、误写，不是被劫持：适用条件写得太宽，Agent 会把用户随口一句话记下来。兜底是已有的机制（每次写入有源数据与留痕、可撤销、高影响写入进待确认）；过度写入有多少，由 eval 11 的误写率与负例触发率量出。
@@ -232,7 +233,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 
 **`saveslot_catalog`**
 
-`list`（默认）：每个 slot 一段，写 slot 名、schema 版本、时区，slot 有说明时接在时区后面（不可信文本，在边界里；例子里省略了标签）；每张表一行，写表名、基础 / 派生、一句话说明，有别名时接着写"别名：…"。只列本次调用可见的 slot 与表。一个 slot 也看不到时，列表换成第 9 节「slot 清单」第 4 条按凭证选的那一句，与 `instructions` 里的那一句说的相同：不是每个宿主都把 `instructions` 交给模型，空目录的结果自己要写出下一步。
+`list`（默认）：每个 slot 一段，写 slot 名、schema 版本、时区，slot 有说明时接在时区后面（不可信文本，在边界里；例子里省略了标签）；每张表一行，写表名、基础 / 派生、一句话说明，有别名时接着写"别名：…"。slot 带 `migration` 时，在这个 slot 那一行写出迁移：构建中写明正在迁移到哪一版；失败写明迁移到哪一版失败与原因（写法同 4.3 的 `migration_failed`）；不写 `failure`，不写进度。只列本次调用可见的 slot 与表。一个 slot 也看不到时，列表换成第 9 节「slot 清单」第 4 条按凭证选的那一句，与 `instructions` 里的那一句说的相同：不是每个宿主都把 `instructions` 交给模型，空目录的结果自己要写出下一步。
 
 ```
 ledger · schema v2 · Asia/Shanghai · 家里的日常支出与预算；不记投资
@@ -397,7 +398,7 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
   未生效，当前值不变。可选：confirm / reject
 ```
 
-已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。到期未物理删除的 `deletion` 事项写"已到期，尚未物理删除，将重试"。
+已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。迁移失败的写明迁移到哪一版失败、原因（写法同 4.3 的 `migration_failed`）、旧版仍是当前；失败于换算不了的值的（带 `failure`），另写出它指到的表、字段与行，不带值。到期未物理删除的 `deletion` 事项写"已到期，尚未物理删除，将重试"。
 
 **`saveslot_write` 回执**
 
@@ -482,7 +483,7 @@ budgets 推广 变更：2026-11-02 起改为 3000 CNY（一直延续）会覆盖
 - 本次写入并入已有事项（`merged`）或刷新了一个没读过的事项（`refreshed`）时，不给版本，写"已并入 pi_…（其中还有别的写入的候选），请先 saveslot_pending pi_… 查看"、"你的写入改到了一个未决事项 pi_… 的目标，事项仍未解决，请先 saveslot_pending pi_… 查看"。
 - **重放**：文本第一行写明"这是 3 分钟前同一请求的回执，本次没有新记录；若确实是新的一条，请带 idempotency_key 重新提交"。原写入已被删除时写"原写入已被删除（pi_…），未重新写入"。重放回执里当时没进日志的按来源键 op（没变、被跳过）只给下标，写"第 n 个 op 当时没有改动或被跳过，详情未记录"；相近的键与已有的键不给。
 
-**`saveslot_schema_draft` 回执**：新建 slot 时第一行写"已建立，slot ledger schema v1"与草稿 ID；之后每张表一行，写表名、种类与时间类型、每个字段的名字、类型与单位，状态类表另起一行写实体键，让模型能把建成了什么原样告诉用户；说明是调用方自己写的，不重复。改已有 slot 时（P4）：第一行写结果（"已生效，ledger schema v2" 或 "待确认，事项 pi_…（版本 iv_…）"）；逐项改动一行，写目标、类别、对旧版写入是否兼容、是否破坏性；影响预览写受影响行数、派生值变化、按旧名字使用它的调用方、试跑失败的行数与样例；回填 ID 后的文档不在文本里重复，写"回填 ID 后的文档可用 saveslot_catalog level=schema draft=d_… 取回"（HTTP 的结果里有；回执截掉了文档全文时只能这样取回）。
+**`saveslot_schema_draft` 回执**：新建 slot 时第一行写"已建立，slot ledger schema v1"与草稿 ID；之后每张表一行，写表名、种类与时间类型、每个字段的名字、类型与单位，状态类表另起一行写实体键，让模型能把建成了什么原样告诉用户；说明是调用方自己写的，不重复。改已有 slot 时（P4）：第一行写结果（"已生效，ledger schema v2" 或 "待确认，事项 pi_…（版本 iv_…）"；按策略自动生效、要重建写入过的表的，是第三种：写明已开始构建哪一版、切换之后才生效，按 `estimated_seconds` 写出大约多久，并写明期间照常读写，新加的字段在那之前写不进）；逐项改动一行，写目标、类别、对旧版写入是否兼容、是否破坏性；影响预览写受影响行数、派生值变化、按旧名字使用它的调用方、试跑失败的行数与样例；回填 ID 后的文档不在文本里重复，写"回填 ID 后的文档可用 saveslot_catalog level=schema draft=d_… 取回"（HTTP 的结果里有；回执截掉了文档全文时只能这样取回）。
 
 ```
 待确认 · ledger schema v1 → v2 · 草稿 d_2A… · 事项 pi_A4…（版本 iv_c7…）
@@ -499,7 +500,7 @@ budgets 推广 变更：2026-11-02 起改为 3000 CNY（一直延续）会覆盖
 expenses r_01JC… 整行删除：date、category 只来自这句话
 ```
 
-**`saveslot_resolve`**：第一行写事项、处理方式、结果。`take_previous` 接着写回掉了哪些写入：每次写入的操作号、写入者与它失去的字段，与事项详情里"take_previous 会回掉"列的一致。触发了写入时按写入回执的写法接着写。已解决事项用同一处理方式重发时，第一行写"该事项已于 … 按 confirm 解决，本次没有新的改动"。`schema_change` 的 `confirm` 写"已切换到 v2"；同一确认重发时，迁移还没切换的写"正在迁移到 v2（saveslot_pending pi_… 可查看状态）"，迁移已经失败的写"迁移到 v2 失败，旧版仍是当前"（[data-model](03-data-model/08-schema-migration.md)「失败与崩溃」）；`reject` 写"未切换，slot 保持原样"。`deletion` 的 `cancel` 写恢复了什么、哪些事项恢复、哪些因宽限期内的写入而保持不变（被重新判定的候选 `rejudged` 第一版不出现，不写）。
+**`saveslot_resolve`**：第一行写事项、处理方式、结果。`take_previous` 接着写回掉了哪些写入：每次写入的操作号、写入者与它失去的字段，与事项详情里"take_previous 会回掉"列的一致。触发了写入时按写入回执的写法接着写。已解决事项用同一处理方式重发时，第一行写"该事项已于 … 按 confirm 解决，本次没有新的改动"。`schema_change` 的 `confirm` 在这次调用里切换了的写"已切换到 v2"；没有切换的（要重建表的改动，回执带 `migration`）写明已确认、正在迁移到哪一版，不写已切换；同一确认重发时，迁移还没切换的写"正在迁移到 v2（saveslot_pending pi_… 可查看状态）"，迁移已经失败的写"迁移到 v2 失败，旧版仍是当前"并写出原因（写法同 4.3 的 `migration_failed`；[data-model](03-data-model/08-schema-migration.md)「失败与崩溃」）；`reject` 写"未切换，slot 保持原样"。`deletion` 的 `cancel` 写恢复了什么、哪些事项恢复、哪些因宽限期内的写入而保持不变（被重新判定的候选 `rejudged` 第一版不出现，不写）。
 
 ## 7. 报错的文本
 
@@ -508,11 +509,11 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | code | 文本里的下一步 |
 |---|---|
 | `invalid_argument` | 指出哪个参数，附正确示例 / 候选；模式配错时给该模式完整的示例。缺参数或参数格式不对（`missing`、`malformed`）而服务没给示例时，附这个工具一次完整、能用的调用，取工具示例里带这个参数的那个，没有就取第一个带参数的。事件类表传了 `valid_at`："runs 是事件类表，没有生效区间；查 2026-11-03 当天请用 valid_during: ["2026-11-03", "2026-11-04")，或 where: [{field: "date", op: "=", value: "2026-11-03"}]"。宽限期内对受删除影响的行做决定（`pending_deletion_target`）："这一行受一项仍待执行的删除影响（pi_…，2026-11-22 10:00 到期）：等它执行之后再处理"；几项删除时逐个点名，到期写最晚的那个；〔P3 起〕接着写"撤回它（saveslot_resolve pi_… cancel，需要 saveslot.delete）会把它删掉的东西放回来：只有用户要求时才做"，几项时逐个写出调用；不建议重试。多候选没指定（`candidate_required`）：按 `candidate_choices` 列出候选的下标与写入，如"候选 0（#58，MacBook · Claude Code）/ 候选 1（#61，MacBook · Codex）"。按来源键写入的几种：`insert_with_external_key`："meals 声明了来源键，按来源键写入请用 update 并给 external_key"；`duplicate_external_key`："第 2、9 个 op 的来源键相同，请去掉重复的一条再提交"；`external_key_in_use`："这个来源键已由 r_… 占着；要把它转到这一行，先撤销 r_…"（冻结时写"这个来源键有一项可撤回的删除（pi_…），删除了结之前不能转移"）；`external_key_not_transferable`："这个来源键是 r_… 补键得来的，不能再转"；`external_key_transferred`："这一行的来源键已转给 r_…，不能再恢复它"。前提的几种指出是第几个 op 的第几条前提：`premise_self`："前提不能指向这个 op 自己的目标"；`premise_historical_ver`："h41.0 是历史版本，请用 saveslot_query 读到当前的 ver"；`cross_slot`："前提只能指向同一 slot 的表"；`premises_with_external_key` / `premises_with_revert` / `premises_with_revoke`："这种 op 不能带 premises" |
-| `unknown_table` / `unknown_field` | 列出最接近的名字（`nearest`，最多 3 个）；建议 `saveslot_catalog`。最接近的名字只从本次调用可见的名字里取：凭证范围外的 slot、表与字段，与不存在的一样，永远不出现在报错里。顺序照契约第 11 节：别名与请求里的名字折叠后相同的对象，它的名字排在最前，其余按折叠后的编辑距离（"价钱 不是字段名；amount 的别名里有它，请写 amount"）；文本里写的是名字，不回显别名 |
+| `unknown_table` / `unknown_field` | 列出最接近的名字（`nearest`，最多 3 个）；建议 `saveslot_catalog`。最接近的名字只从本次调用可见的名字里取：凭证范围外的 slot、表与字段，与不存在的一样，永远不出现在报错里。顺序照契约第 11 节：别名与请求里的名字折叠后相同的对象，它的名字排在最前，其余按折叠后的编辑距离（"价钱 不是字段名；amount 的别名里有它，请写 amount"）；文本里写的是名字，不回显别名。带 `migration` 时写明：这个名字在正在构建的那一版里，切换之后才能用；或者那次迁移已失败（写出原因），它不在当前版本里 |
 | `not_found` | 被宽限期内的删除去掉的："该行已被删除（pi_…，可撤回）"，不回显内容；`slot`："没有名为 sleep 的 slot；有哪些 slot 用 saveslot_catalog 查看"；前提的目标找不到时指出是第几个 op 的第几条前提；其余建议用 `saveslot_query` 重新定位。凭证范围外的 ID 与 slot 和不存在的报同一句话 |
 | `revoked` | "这一行已在 #63 撤销；要恢复它，用 revert: {undo: 63}" |
 | `derived_readonly` | "weekly_mileage 是派生表，只读；请写入基础表 runs" |
-| `validation_failed` | 按 `details[]` 逐条：第几个 op、哪个字段、允许的单位 / 范围；`required_in_gap`："2026-10-10 至 2026-10-19（含）这段没有值，要写这一段需同时给出 amount；或把区间缩短到有值的部分"；编译失败指出规则第几行、改法（如"`date_trunc(text, date)` 结果随时区变化，请写成 `date_trunc('week', date::timestamp)::date`"）；`reserved_name`："名字只用字母、数字与下划线，字母开头，至多 63 个字符；字段名不能是 valid、valid_from、valid_to、row_id、entity_id"；`untrusted_marker`："说明里带着 <untrusted-data-…> 标签，请去掉后重新提交"；`alias_invalid`：指出哪个对象的第几个别名（`path`）、按明细的 `reason` 说违反了哪一条（如"别名是本作用域里仍可解析的名字"），不复述别名本身 |
+| `validation_failed` | 按 `details[]` 逐条：第几个 op、哪个字段、允许的单位 / 范围；`required_in_gap`："2026-10-10 至 2026-10-19（含）这段没有值，要写这一段需同时给出 amount；或把区间缩短到有值的部分"；编译失败指出规则第几行、改法（如"`date_trunc(text, date)` 结果随时区变化，请写成 `date_trunc('week', date::timestamp)::date`"）；`reserved_name`："名字只用字母、数字与下划线，字母开头，至多 63 个字符；字段名不能是 valid、valid_from、valid_to、row_id、entity_id"；`untrusted_marker`："说明里带着 <untrusted-data-…> 标签，请去掉后重新提交"；`alias_invalid`：指出哪个对象的第几个别名（`path`）、按明细的 `reason` 说违反了哪一条（如"别名是本作用域里仍可解析的名字"），不复述别名本身；写入的 `migrate_failed`：按明细的 `reason` 各写一句，说明是值按新版换算不了、违反新版收紧的约束，还是写到了构建期间写不进的表，都写明切换之后按新版重读再写 |
 | `read_first` | `no_read`："请先用 saveslot_query 读取该行"（事项："请先用 saveslot_pending 查看 pi_…"；没带 `sv`："请先用 saveslot_catalog 或 saveslot_query 读一次该 slot"；`history` 的 `changes` 用 `since: "my_last_read"` 而没读过这张表（`target` 是 `table`）："请先用 saveslot_query 读取这张表"）；`task_mismatch`："你在 task X 下读过该行；本次 task 为 Y，兜底只认同一任务，请带上 ver=… 或使用相同的 task"（`target` 是 `table`，即 `changes` 的 `"my_last_read"`：这次调用没有 `ver`，写"在 task X 下读过这张表；本次 task 为 Y；`my_last_read` 只认同一任务下的读取：请使用相同的 task，或给 `since` 一个操作号或时刻"）|
 | `schema_incompatible` | 说明变了什么，建议用 `saveslot_catalog` 重读 |
 | `too_large` | `admission`："影响约 N 行，请拆成每批 ≤ K 行"；`evidence_segment` / `request`：给出上限与实际大小，建议改用 file_ref 加摘录；`ops`："一次最多 1,000 个 op，请拆成几次写入"；`evidence_segments`："一次最多 1,000 段证据，请拆成几次写入，或合并引用同一条源数据的段"；`result_budget`：给出缩小的办法（如"请用 tables 指定少几张表"）；`premise_entries`："一个 op 最多声明 16 条前提，只列真正用到的记录"；`premise_fan_in`："r_… 已被 1000 条前提指向，不能再声明以它为前提" |
@@ -620,7 +621,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `saveslot_pending` | 列出待处理事项（冲突、待确认、〔P2 起〕已标记、schema 变更、〔P3 起〕可撤回的删除），或看一项的详情：当前值、提议或候选、会改掉什么、可选的处理方式与事项版本。回执或读取结果提到某个事项、或用户问有什么在等他处理时用它。〔有 saveslot.write、saveslot.schema 或 saveslot.delete〕处理由 `saveslot_resolve` 做。列表默认只列未决的；处理过的事项按 ID 仍查得到，详情写明怎么处理的、何时、由谁、在哪次操作；处理之后的值由 `saveslot_query` 读出 |
 | `saveslot_write` | 写入基础表的一条或多条记录（同一 slot，一个事务），四种意图各是什么（`insert`、`update`、`correct`〔P2 起：会找出之前读到错值的任务〕、`revoke`，撤销保留历史）。改已有的行带读到的 `ver` 与 `sv`；清空可选字段写 `null`；表名、字段名照 `saveslot_catalog` 里的名字写；派生表只读，写它的来源表；设备连续产生的读数记每次活动或每天的汇总，不逐点写。带时区的时刻怎么写、只带偏移的按 slot 时区记并有提醒、写成对象会被拒。`replayed: true` 表示重发、没有新的写入，确实又发生一笔相同的记录时带新的 `idempotency_key`。状态类表的区间不含终点；不传终点只改到下一个已记录的变化为止，`open` 会一直延续：盖掉之后已记录的变化时要等用户确认，之后没有已记录的变化时直接生效；按 `entity_key` 写入时实体不存在会新建，回执列出已有的键；不带区间的 `revoke` 撤销整个实体，带区间的让这段没有值；撤回一次写入用 `revert: {undo: #n}`，只撤回那次写入仍然生效的部分，别人后来改过的跳过并在回执里列出。〔P2 起〕来源键写入（`external_key`）与前提（`premises`）各自怎么用、什么时候带，读到"前提已变"之后能做什么（9.1 `premises`）。会覆盖已记录变化的写入不直接生效，回执列出会被覆盖的内容与待确认事项，确认之后才生效；不删除原文，〔有 saveslot.delete〕要删掉用户说过的话走预览再删除。返回已保存或待处理，以及受影响的派生值 |
 | `saveslot_resolve` | 处理一个待处理事项；可选的处理方式在详情与回执里给出，只列这个连接能用的（冲突、待确认、〔P2 起〕已标记要 `saveslot.write`，schema 变更要 `saveslot.schema`，〔P3 起〕撤回删除要 `saveslot.delete`），用了不能用的报 `insufficient_scope`。`confirm` 让提议生效，`reject` 不生效、当前值不变、提议留在历史里，schema 变更的 `reject` 放弃这份草稿。处理过的事项不会重开：改了主意就照常写入要的值。〔P3 起〕撤回删除会把删掉的东西放回来。返回事项、所做的处理与新的事项版本，以及这次处理引起的写入（每行带新的 `ver`） |
-| `saveslot_schema_draft` | 用一份 schema 文档新建 slot，或改已有 slot 的 schema。**一条行为要求**：先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用（4.3「例外一」）。新 slot 编译通过即生效；按 slot 策略自动生效的改动（新增表、说明、别名、放宽约束）也当场生效，之后都没有确认这一步；其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。改已有 slot 时交 `saveslot_catalog` 以 `level: "schema"` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。新建 slot 时写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot。带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`。返回编译后的各表与 schema 版本；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕写入时带上这个 `sv`。〔P4 起〕改已有 slot 全面开放后另说清：返回每项改动的类别与影响预览；不改动已有数据的小改动按 slot 策略自动生效、其余生成待确认事项；新提交的草稿取代尚未确认的旧草稿 |
+| `saveslot_schema_draft` | 用一份 schema 文档新建 slot，或改已有 slot 的 schema。**一条行为要求**：先把草稿（每张表、它的字段与单位）给用户看，他同意后才调用（4.3「例外一」）。新 slot 编译通过即生效；按 slot 策略自动生效的改动（新增表、说明、别名、放宽约束）也不经确认，之后都没有确认这一步，其中要重建有数据的表的（如给有数据的表加可选字段）提交即开始构建，切换之后才生效、期间照常读写，新字段在那之前写不进；其余（改名、删表）作为 `schema_change` 事项等着，用 `saveslot_resolve` 确认或拒绝。改已有 slot 时交 `saveslot_catalog` 以 `level: "schema"` 给出的文档，ID 与 `base_version` 原样保留；表还没写过数据时，可以在文档里直接改它的时间类型、键与引用。只有范围为全部 slot 的连接能新建 slot，改一个 slot 要它的每张表都在范围内。新建 slot 时写一句 slot 的说明（记什么、不记什么），别的 Agent 靠它分清写进哪个 slot。带单位的字段用单位词表里的代码，每分钟的次数（如心率）写 `/min`。返回编译后的各表与 schema 版本；改已有 slot 时返回逐项改动，以及已生效还是在等确认；〔有 saveslot.write〕写入时带上这个 `sv`。〔P4 起〕改已有 slot 全面开放后另说清：返回每项改动的类别与影响预览；不改动已有数据的小改动按 slot 策略自动生效（要重建有数据的表的，提交即开始构建，切换之后生效）、其余生成待确认事项；新提交的草稿取代尚未确认的旧草稿 |
 | `saveslot_delete` | 执行一次已预览的删除，参数是 `deletion_preview` 返回的 `dc_…`。删除去掉这些原话和由它们得出的一切值，其余记录按剩下的来源重算。**一条行为要求**：执行前让用户确认预览里的范围（4.3「例外二」）。预览与回执列出删除后仍保留、但不再支撑任何数据的源数据，要一并忘掉就把它们也列入删除。确认后 24 小时内可撤回，回执给出撤回方法。〔有 saveslot.write〕记录不该存在而原话可以保留时，用 `saveslot_write` 的 `revoke` |
 
 **两道闸要保持比别的句子重**：新建 slot 与自动生效的改动没有待确认这一道。`instructions` 里「新建 slot」「改 slot 的结构」两段要求先给用户看、他同意后才提交，是收到 `instructions` 的宿主上的闸；`saveslot_schema_draft` 描述里的那条是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留它时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化，描述里的那条也不能换成只写事实。

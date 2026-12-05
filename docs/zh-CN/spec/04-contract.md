@@ -94,6 +94,7 @@
 - **什么算读到 `ver`**：逐行读——`query`、`history` 的 `timeline` 返回的当前版本（`changes` 不返回 `ver`，不算）；以及本连接实例自己的写入回执里**已生效**的 `ver`。`sql`、聚合类读取、按时刻读到的历史版本不算；回执里 `candidate` 结果附的 `current_ver` 不算。派生行的 `ver` 不能用于写入，读派生表不登记行版本，只算读到 `sv`。
 - **什么算读到 `item_ver`**：查看该事项的详情；`resolve` 报 `confirmation_mismatch` 时附带的 `current`，它就是该事项此刻的详情，等同于查看详情；或本次写入 / 删除 / 草稿提交**新生成**了该事项、且回执给出了它的全部内容（data-model「待处理事项 · 事项 ID 与事项版本」）。只列出事项 ID 的地方不算；回执里标了 `merged` 或 `refreshed` 的不算，要先看详情。
 - **什么算读到 `sv`**：本连接实例对该 slot 的任何一次读取，含 `catalog`。带回的 `sv` 落后时不一概拒绝，只拒绝写到不兼容变化的字段（`schema_incompatible`）。
+- **迁移进行中的写入**：重建表的迁移切换之前，旧版仍是当前，写入照常写进旧版，最多等一批或切换事务。三种写入当场被拒，报 `validation_failed`（明细码 `migrate_failed`，`path` 指到那个 op 的那个字段；结果带 `migration`），提示切换之后按新版重读再写；明细的 `reason` 说是哪一种：值按新版换算不了（`out_of_range`、`unit_dimension`），值违反没给 `backfill` 的收紧（`constraint`），写到按"从未被写入"编译的表（`table_written`，`path` 指到那个 op）。草稿新加的表与字段在切换之前不在当前版本里，按名字引用它们照旧报 `unknown_table` / `unknown_field`（第 11 节），哪怕回执已经说 `applied`（data-model「迁移中的写入」）。
 - **前提里的 `ver`**（`ops[i].premises[j].ver`，5.1）与写入目标的 `ver` 同一套规则：应带回，没带时兜底，提醒是 `premise_ver_fallback`；无可兜底报 `read_first`。
 - **按来源键的 op 不用兜底**：它不带 `ver`，所见版本由内核取同步基线（5.1），不查读取记录，没读过也不报 `read_first`。
 
@@ -433,7 +434,7 @@
   - 已被取代或被拒、从未生效的草稿：它提交时的 `base_version`。slot 之后切换过，交回报 `draft_outdated`；没有切换过（被拒之后），交回是提交一份同样的新草稿。
 
   读取照常记读取记录。草稿不存在、不属于参数里的 `slot`、或不可见，报 `not_found`（`draft`），三者逐字节相同。`schema` 档带不带 `draft`，都要 slot 的每张表在可见范围内才给，否则报与 slot 不存在相同的 `not_found`（`slot`）：第一版不给"只含可见表"的文档，派生规则的文本会带出它读的表名（data-model「可见范围」）。按表点名了当前全部表的调用方读草稿的文档，会看到草稿新加的表（它还没有 ID，无从点名）：这是有意的。`schema_draft` 的回执截掉了文档全文时，就用它重读（回执里的文档是提交的原文回填 ID，只列草稿改到的表；这里是整份）。文档不能分页；超出外化面的结果预算时报 `too_large`（`result_budget`），不截断。（这是读操作，什么都没落账；已经落账的操作不用这个错误，见 surfaces 第 3 节。）
-- 概况：行数、业务时间范围；每个字段的取值示例第一版不给（04-contract-types.md 第 0.2 节）。`table` 档每张表都带 `profile`（行数、业务时间范围与规模提示），只数调用方可见范围内的表；读时计算的派生表不带：它没有落表的行可数，现算一遍规则也不是目录该做的事。行数数的是表里现有的行：事件类与无时间表数未撤销的行，状态类表数区间段（相邻且全部字段同值的段先合并，物理上怎么切不改变结果，与 `query` 的 `total` 同口径），派生表数它自己的行。业务时间范围：事件类表的 `from` 与 `to` 是时间字段的最早值与最晚值，两端都含（只算未撤销的行）；状态类表的 `from` 是最早的区间起点，`to` 是最晚的 `valid_to`，不含（与契约里所有 `valid_to` 同一约定），有一直延续的段时不给 `to`；无时间表、派生表与空表不给。读时由当前数据现算，不进事件。slot 有迁移在进行时，`list` 档带 `migration`；这期间涉及这个 slot 的调用在 `notices` 里给 `migration_progress`（目标版本与进度；这条提示 `@later`）。
+- 概况：行数、业务时间范围；每个字段的取值示例第一版不给（04-contract-types.md 第 0.2 节）。`table` 档每张表都带 `profile`（行数、业务时间范围与规模提示），只数调用方可见范围内的表；读时计算的派生表不带：它没有落表的行可数，现算一遍规则也不是目录该做的事。行数数的是表里现有的行：事件类与无时间表数未撤销的行，状态类表数区间段（相邻且全部字段同值的段先合并，物理上怎么切不改变结果，与 `query` 的 `total` 同口径），派生表数它自己的行。业务时间范围：事件类表的 `from` 与 `to` 是时间字段的最早值与最晚值，两端都含（只算未撤销的行）；状态类表的 `from` 是最早的区间起点，`to` 是最晚的 `valid_to`，不含（与契约里所有 `valid_to` 同一约定），有一直延续的段时不给 `to`；无时间表、派生表与空表不给。读时由当前数据现算，不进事件。slot 有迁移在进行时，或最近一次迁移失败、之后还没有编译通过的新草稿时，`list` 档带 `migration`：失败时 `state: "failed"`，带粗略原因 `cause`；失败于换算不了的值时第一个这样的值在哪儿（`failure`）不在这里给，只在事项详情里给。失败状态与 `cause` 都从日志里那条 `schema.migration_failed` 读出，列目录时什么都不重算；失败状态留到这个 slot 下一份编译通过的草稿（`schema.draft_submitted`），或这个 slot 被删除。迁移进行中，涉及这个 slot 的调用在 `notices` 里给 `migration_progress`（目标版本与进度；这条提示 `@later`）；失败之后 7 天内给 `migration_failed`（第 13 节；`list` 档不带它）。`table` 档不带 `migration`。
 - **规模提示**：`table` 档的概况在行数过界时带 `scale`：超过舒适线（`comfortable_rows`）、不超过实测线（`tested_rows`）是 `large`，超过实测线是 `beyond_tested`；两条线的数值随内核版本发布（architecture「容量边界与实测数值」）。按这张表当前的 `profile.rows` 读时算出，不进事件，不是数据标记；不超过舒适线时不带。`list` 档不带。
 
 ### `query`
@@ -522,7 +523,7 @@
 - **事项详情给出事项的全部内容**：目标、当前值、提议或候选、影响、可用的处理方式。影响在事项版本的绑定范围内（data-model「待处理事项」）。查看详情算读到了该事项版本。
 - **事项里的值、单位、字段名按哪一版**：事项最后一次处于未决时的当前版本，列表与详情都带这一版的 `sv`。未决的事项就是当前版本；已关掉的是关掉它的那次操作之前的版本——被切换取代的事项是切换之前的那一版，照那一版的定义与物理表（退役表）读，已删的字段照那一版的名字显示。值的读取位置不变，照事项版本的操作号读。切换时涉及被改动字段的未决事项一律被取代，所以未决事项里不会有被改动过的字段的值（data-model「返回契约」）。
 - **已关闭的事项按 ID 一直可查**：已解决的给 `resolution`，已被取代的给 `superseded`。`flagged` 事项被比中的行被撤销或改动时，取代（或刷新）的原因是 `matched_changed`：它不看写入方读没读过事项。`deletion` 事项到期后仍可查 `states[]`：到期执行（物理删除）之后是已解决，`resolution` 是执行的一支（`executed: true`、墓碑的操作号与时刻、原因），没有处理方式，`actor` 恒为 `system` 而不给；宽限期已过、尚未物理删除时仍是 `open`、`decisions` 为空，带 `overdue`；这期间涉及这个 slot 的调用在 `notices` 里给 `deletion_overdue`（附删除 ID），直到墓碑落账。受影响的行曾有来源键时，`deletion` 事项到期关闭后的详情在 `warnings` 里再给一次 `external_key_resync`：那之后的第一次同步就会把记录写回来，而此时不会再有别的提示。
-- `schema_change` 事项确认之后、迁移进行中或失败时，详情带 `migration`（目标版本、状态；进度 `@later`）：调用方凭事项 ID 查迁移的状态。
+- `schema_change` 事项确认之后、迁移进行中或失败时，详情带 `migration`（目标版本、状态；失败时带 `cause`，失败于换算不了的值时另带 `failure`，读时按日志重算；进度 `@later`）：调用方凭事项 ID 查迁移的状态。
 
 ### `resolve`
 
@@ -537,7 +538,7 @@
 - **触发的写入同样过 `ref` 目标的校验**（data-model「写入 ref 字段时」）：采纳候选、回到合并基、确认待确认写入（含确认一次撤回）时，这次将要生效的 `ref` 值按处理时的状态校验，不过报 `validation_failed`（`ref_not_found` / `ref_wrong_table`），明细不带 `op`、带 `table` 与 `field`；不产生任何事件，事项保持未决。
 - `take_candidate` 在事项有多个候选时必须给 `candidate`（详情里候选的 `index`；下标在事项生命周期内不复用），否则 `invalid_argument`（`candidate_required`，附候选 `candidate_choices`：每个候选的下标、所在写入的操作号与写入者）。
 - `evidence` 与 `note`：`resolve` 没有请求级证据，证据只有 `evidence` 与 `evidence_by_field`，不收 `evidence_refs`；`evidence_by_field` 的下标数的就是本次的 `evidence` 数组，处理触发写入时按字段指明那次写入的证据（第一版不收，报 `not_in_this_version`：第一版各种处理方式触发的写入的项都是搬运来的，按字段指明证据改变不了它们的来源；`migration_diff` 的 `set` 带值时才用得上）。`evidence` 每段存为一条源数据；带了 `note`、或处理会触发写入而没带证据时，解决请求本身（含 `note`）另存一条 `api_call`。**不触发写入的处理方式（`keep_effective`、`reject`、`keep`、schema 的确认与拒绝）同样如此**，所以 `note` 总有地方落、总能被隐私删除清掉。它们只是操作来源；事项详情的 `resolution.note` 从这条源数据回显，源数据被删后不再回显。既没带证据也没带 `note`、又不触发写入的解决不产生源数据。
-- 结果：触发了写入时带 `write`（形状同写入回执的对应部分，含 `premise_affected`）；`schema_change` 带 `schema`：`confirm` 是已切换与新 `sv`（或迁移状态），`reject` 是 `switched: false`；`deletion` 的 `cancel` 带 `cancelled`（受影响行的新 `ver`、退回原状态的写入、恢复的事项、保持"已被取代"的事项、因已被当作基线而不退回的写入、前提的变化 `premise_affected`）。
+- 结果：触发了写入时带 `write`（形状同写入回执的对应部分，含 `premise_affected`）；`schema_change` 带 `schema`：`confirm` 是已切换与新 `sv`，或者（要重建表的改动）`switched: false` 与迁移状态 `migration`：确认在这次调用里做第一批就返回，新版在切换之后生效，期间照常读写；`reject` 是 `switched: false`；`deletion` 的 `cancel` 带 `cancelled`（受影响行的新 `ver`、退回原状态的写入、恢复的事项、保持"已被取代"的事项、因已被当作基线而不退回的写入、前提的变化 `premise_affected`）。
 - **撤回时被重新判定的候选**（`cancelled.rejudged[]`，后续）：第一版不会出现——宽限期内受影响的行上不能解决事项，被删除去掉的候选撤回时回到仍未决的原事项，或随已关闭的原事项关闭。只有宽限期内也允许在受影响的行上解决事项时才会出现：删除曾从一个冲突事项里去掉某个候选，而那个事项在宽限期内已经被解决。撤回后候选回来，原事项的解决不动，候选按撤回时的当前值重新判定，一个候选一条：还有部分与当前值不同 → `reopened`，为它另开一个冲突事项（成因 `restored_candidate`，详情的 `related_item` 指回原事项；附新事项的 `id` 与 `item_ver`）；都与当前值相同、其中有指了证据的 → `corroborated`，成为佐证；都相同且没指证据 → `dropped`，不再是改动。后两种没有事项可处理，所以要在这里列出，调用方才知道那次写入最终没有生效。
 - **确认记录**另记 `via: "call" | "elicitation"`（`elicitation` 后续）：由外化面填写，调用方不能传，只作记录。
 
@@ -549,16 +550,17 @@
 
 - 参数是 schema 文档（data-model「schema 文档格式」）；新建 slot 时 `base_version: null`。新提交的草稿取代该 slot 尚未确认的旧草稿（旧草稿的 `schema_change` 事项标已被取代，原因 `draft_replaced`）。
 - **一次调用同时返回编译结果与影响预览**：回填了 ID 与推断结果的文档、逐项改动（改动码 `change`、类别、对旧版写入是否兼容、是否破坏性、是否可自动生效）、影响（受影响行数、派生值变化、按旧名字使用它的调用方、`migrate` / `backfill` 的试跑结果）。**0.2.0 不计算使用方，一律按在用处理（进待确认）**：改已有 slot 的回执不给 `consumers`（给空列表就成了"没有使用方"的结论），"没人在用"也一律按在用处理。所以改名（`rename_unused`）一律要确认，`restructure_unused` 这一类也不会自动生效，这些改动都进待确认。
-- **派生值变化（`impact.derived_changed`）只在这次调用的回执里给**：草稿新增派生表、或改了派生规则（规则版本变了）的，逐张给出这张表在切换时填进多少行。编译时本来就要在当前数据上试跑新加的、改了的规则（求值出错报 `validation_failed`，data-model「派生表」），行数就取这次试跑：当场生效的，就是切换时填进的行数；进待确认的，是提交那一刻的数，确认时按确认那一刻的数据重新填，行数可能不同。之后读这个 `schema_change` 事项的详情不重算，详情里的 `derived_changed` 是空列表，不表示没有派生值变化；要看行数，看提交时的回执。没有这类派生表的草稿给空列表。
+- **派生值变化（`impact.derived_changed`）只在这次调用的回执里给**：草稿新增派生表、或改了派生规则（规则版本变了）的，逐张给出这张表在切换时填进多少行。编译时本来就要在当前数据上试跑新加的、改了的规则（求值出错报 `validation_failed`，data-model「派生表」），行数就取这次试跑：当场切换的，就是切换时填进的行数；进待确认的，是提交那一刻的数，确认时按确认那一刻的数据重新填，行数可能不同；按策略自动生效、要在写入过的表上重建的，派生表在切换时才按当时的数据填，行数同样可能不同。之后读这个 `schema_change` 事项的详情不重算，详情里的 `derived_changed` 是空列表，不表示没有派生值变化；要看行数，看提交时的回执。没有这类派生表的草稿给空列表。
 - 草稿与当前版本相比没有任何改动，报 `invalid_argument`（`no_change`，`param` 为 `document`），不产生任何事件、不占版本号。只相对于当前版本判：与待确认的那份内容完全相同的草稿（不在幂等窗口内，或换了 `task`）照常取代它、拿新的版本号。
-- 改已有 slot 时的报错次序：slot 找不到或不在范围 → `base_version` 的写法 → 草稿过时（`draft_outdated`，`base_version`）→ 迁移进行中（`draft_outdated`，`migrating`，带 `current_sv` 与 `migration`）→ 其余。
+- 改已有 slot 时的报错次序：slot 找不到或不在范围 → `base_version` 的写法 → 草稿过时（`draft_outdated`，`base_version`）→ 迁移进行中（`draft_outdated`，`migrating`，带 `current_sv` 与 `migration`）→ 其余。构建可能持续较久，整个构建期间同一个 slot 的草稿都这样被拒。
+- **重发**：同一个请求在幂等窗口内重发（`replayed`），拿回的是第一次的回执，其中的 `migration` 按此刻的状态给，与 `resolve` 重发时相同：还在构建是 `building`；已经失败是 `failed` 与 `cause`；已经切换则不带 `migration`，带新的 `sv`。失败之后要再提交同一份草稿，换一个新的 `idempotency_key`（data-model「失败与崩溃」）。
 
   | `outcome` | 什么时候 |
   |---|---|
-  | `applied` | 新建 slot（编译通过即生效，`sv: 1`）；或全部改动按 slot 策略都可自动生效。返回新 `sv` |
+  | `applied` | 新建 slot（编译通过即生效，`sv: 1`）；或全部改动按 slot 策略都可自动生效。不需要在写入过的表上重建的，已生效，返回新 `sv`；要重建的，是已开始构建：这次调用做第一批再返回，带 `migration`、不带新 `sv`，新版在切换之后生效（靠 `notices` 的 `schema_updated`，或读 `catalog` 里这个 slot 的 `migration`），期间照常读写；这样开始的构建没有事项，`migration` 不带 `item` |
   | `pending` | 生成 `schema_change` 事项，附 `id` 与 `item_ver`；本回执已给出它的全部内容，算读到 |
 
-- **一份草稿自动生效，当且仅当它的每一项改动都 `auto: true`**；否则整份草稿进待确认。一项改动 `auto: true`，当且仅当它所属的类别在 slot 策略的 `auto_apply` 里（types 5.3 的对应表），并且它不需要在写入过的表上重建物理表：**要在写入过的表上重建物理表的改动**，不论类别在不在 `auto_apply` 里，`auto` 都是 `false`；所以不论 slot 策略怎么设（`auto_apply` 里类别全开也一样），这样的改动都不会不经确认生效。它的迁移在一个写事务里构建并切换，期间这个租户的读写排队（data-model「物理做法」），这样的暂停只由确认触发。默认策略八类全开。slot 的策略是日志里它当前的那份全文（建 slot 时写下，用户会话可用 `policy.set` 改），一份草稿按它提交时当前的策略判定；策略不随内核里的默认策略变：策略里没有 `restructure_unused` 的 slot，这一类改动对它就是"要确认"，直到用户会话用 `policy.set` 把它加进来。改策略不追溯：已经开着的 `schema_change` 事项照旧待确认，只有之后提交的草稿按新策略判（第 17 节 `policy.set`）。
+- **一份草稿自动生效，当且仅当它的每一项改动都 `auto: true`**；否则整份草稿进待确认。一项改动 `auto: true`，当且仅当它所属的类别在 slot 策略的 `auto_apply` 里（types 5.3 的对应表）。要在写入过的表上重建物理表的改动也是这样：自动生效的，提交即开始分批构建，期间照常读写，新版在切换之后生效（data-model「物理做法」）；默认策略下这只有在写入过的表上加可选字段（物理列随 `scale` 变时，还有加大 `scale`）。用户要它先问，把这一类从 slot 的 `auto_apply` 里去掉（`policy.set`）。默认策略八类全开。slot 的策略是日志里它当前的那份全文（建 slot 时写下，用户会话可用 `policy.set` 改），一份草稿按它提交时当前的策略判定；策略不随内核里的默认策略变：策略里没有 `restructure_unused` 的 slot，这一类改动对它就是"要确认"，直到用户会话用 `policy.set` 把它加进来。改策略不追溯：已经开着的 `schema_change` 事项照旧待确认，只有之后提交的草稿按新策略判（第 17 节 `policy.set`）。
 
 #### 从未被写入的表
 
@@ -680,11 +682,11 @@
 | `code` | 什么时候 |
 |---|---|
 | `invalid_argument` | 参数缺失、格式不对、互斥的参数同时给、模式与参数配错；表名有歧义；`changes` 以派生表为目标；`revert` 的目标不对；时间参数用在不适用的表上、粒度不对；多候选时没给 `candidate`；引用待删除的源数据；宽限期内对受删除影响的行做决定（解决事项、`undo`）；预览跨 slot；同一显式幂等键配不同的请求内容；证据下标越界或映射为空；运算符不适用于字段类型；按来源键写入的写法不对、同一请求里同一个来源键出现两次、补键时键已被占用或不能转移、让出了键的行要重新存在；前提用在不能带的 op 上、指向自己、指向历史版本或别的 slot；签发时 slot 列表为空；导入的目标租户不是空的。细分见 `reason` |
-| `unknown_table` / `unknown_field` | 名字不存在，或不在可见范围内（含前提里的表与字段）；附最接近的名字 |
+| `unknown_table` / `unknown_field` | 名字不存在，或不在可见范围内（含前提里的表与字段）；附最接近的名字。名字只在这个 slot 正在构建、或处于失败状态的那次迁移的目标版本里解析得到时（草稿新加的表与字段，切换之前不在当前版本里），带 `migration`（失败时带 `cause`）；slot 不可见时不带。`sql` 按名字引用它们报 `sql_rejected`（`unknown_name`），不带 `migration` |
 | `not_found` | 行 / 实体不存在、已被删除或不可见（含前提指向的行）；事项、源数据、草稿、连接实例、读取不存在或不可见；指定的 slot 不存在或不可见（`slot`）。被宽限期内的删除整行去掉时附全部相关删除的 ID（`deletions`），不回显内容 |
 | `revoked` | 事件类表、无时间表上写到已撤销的行（含重申、清除前提的目标行）。按来源键命中已撤销的行不报错，那个 op 被跳过 |
 | `derived_readonly` | 写派生表；附它的基础表 |
-| `validation_failed` | 写入的类型、单位量纲、范围、必填不符，`ref` 的目标不存在或不可见，写入触发的派生刷新求值出错（`rule_eval_failed`），迁移进行中带旧 `sv` 的写入对新版求值转换表达式失败（`migrate_failed`，`path` 指到那个 op 的那个字段，按新版本重读再写）；schema 编译失败（含来源键与别名的规则） |
+| `validation_failed` | 写入的类型、单位量纲、范围、必填不符，`ref` 的目标不存在或不可见，写入触发的派生刷新求值出错（`rule_eval_failed`），迁移进行中的写入当场被拒（`migrate_failed`，`path` 指到那个 op 的那个字段，明细的 `reason` 是 `out_of_range` / `unit_dimension` / `constraint` / `table_written`，或转换表达式求值失败；带 `migration`；切换之后按新版重读再写）；schema 编译失败（含来源键与别名的规则） |
 | `read_first` | 没带 `ver` / `item_ver` / `sv`（含前提里的 `ver`）、也没有可兜底的读取；`since: "my_last_read"` 而没读过 |
 | `schema_incompatible` | 带回的 `sv` 之后，所写字段发生了不兼容变化；或所写的表经 `restructure_unused` 改过结构、或已被删（`changed_fields` 给 `"*"`） |
 | `too_large` | 证据段或请求超上限；超出写入准入阈值（第一版不报，见第 5.4 节「写入准入」）；不可分页的结果超出外化面的结果预算；一个 op 的前提超过 16 条，或前提目标已被 1,000 条有效声明指向 |
@@ -749,7 +751,7 @@
 - **分页**：`limit` 默认 20、上限 200；`cursor` 是不透明句柄（第 15 节）。结果给 `total` 与 `next_cursor`。外化面按自己的结果预算提前截断时另给 `truncated`，截断点就是页边界：`next_cursor` 从没显示的第一行开始。
 - **`detail`**：`concise`（默认）/ `detailed`（每行另给最近一次改动的操作号与记录时间，每个字段的 ID、来源级别、字面命中；`ref` 字段附被引用行的摘要；这一行当前生效的全部前提声明，含没变的，读方据此看"这一行站在什么上"）。字段的字面命中按它仍在的值来源里的各段汇总：任一段命中为 `hit`，否则任一段未命中为 `miss`，否则 `na`（全部不适用、没有段，如值出自 schema 常量或为空）；来源级别只在 `hit` 时给，取命中那些段的最高声明级别。被引用行的摘要是它在同一读取位置可见的全部字段值，与直接读它时同形；状态类实体取读取那一刻的值（`query` 是求值时刻，`as_of` 是那个记录时刻）；目标表不可见、目标已撤销或不存在、那一刻没有值时不给；读出摘要的被引用行记入这次读取的读取记录（同一连接实例与 task），但不作 `ver` 的兜底，也不算 `my_last_read`：摘要不是整行，读方没见过那一行的其余字段与它的 `ver`。前提声明的目标表不可见时只给 `hidden`、`state`、`since`、`fields`，与 `Marks.premise_changed` 同；不设上限，排序与 `fields` 的投影同 `Marks.premise_changed`（变了的在前，没变的在后）。只在返回行的地方有：`query`，以及 `history` 的 `as_of`。派生表（读时计算的与存储的）上 `detailed` 报 `not_in_this_version`：派生行没有自己的操作号、记录时间与字段来源可给。
 - **`warnings[]`**：与本次调用的某个部分有关的结构化提醒；码表见 types 第 7 节。
-- **`notices[]`**：与本次调用相关的提示，最多 3 条；码表见 types 第 7 节。几种提示的次序是 `deletion_overdue`、`migration_progress`、`schema_updated`、`pending_items`，同一种之内按各自的次序；合起来超过 3 条时按这个次序截断。每一种提示都只按可见范围计算，范围外的 slot 不出现在任何提示里。"相关"指本次调用涉及的 slot：`catalog` 列出或点到的 slot、`query` / `history` 读的表所在的 slot、`write` 写的表所在的 slot、`resolve` 处理的事项所在的 slot、`schema_draft` 新建的 slot。提示按此刻的状态算，计算本身不记进读取记录；报错的结果不带提示。
+- **`notices[]`**：与本次调用相关的提示，最多 3 条；码表见 types 第 7 节。几种提示的次序是 `migration_failed`、`deletion_overdue`、`migration_progress`、`schema_updated`、`pending_items`，同一种之内按各自的次序；合起来超过 3 条时按这个次序截断。`migration_failed` 在 slot 处于迁移失败的状态（`catalog` 的 `migration` 为 `state: "failed"`），并且失败事件的记录时刻（事件头的 `at`）在 7 天以内（内核常量）时给出，每个 slot 至多一条；`catalog` 的 `list` 档不带它（每个 slot 的失败状态与 `cause` 本来就在这次结果里），`table` 档照常带。每一种提示都只按可见范围计算，范围外的 slot 不出现在任何提示里。"相关"指本次调用涉及的 slot：`catalog` 列出或点到的 slot、`query` / `history` 读的表所在的 slot、`write` 写的表所在的 slot、`resolve` 处理的事项所在的 slot、`schema_draft` 新建或改的 slot。编译通过的草稿结束失败状态，所以它的回执不带这个 slot 的 `migration_failed`。提示按此刻的状态算，计算本身不记进读取记录；报错的结果不带提示。
 - **`replayed`**：幂等重放时为 true。
 - **调用 ID**（服务器模式）：每次契约调用有一个 ID（`call_` 加 32 位十六进制）。HTTP 面用应答头 `Saveslot-Call` 把它回给调用方（[`05-surfaces.md`](05-surfaces.md)「HTTP」），与部署方开启的调用记录里那一条的 `call` 相同（architecture §9「调用记录」）。它不在结果里；MCP 上不给。只增不改：不认识这个头的客户端不受影响。
 
