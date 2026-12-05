@@ -784,6 +784,7 @@ export async function asOfInTx(
       const erasedRefs = await erasedTargets(
         tx,
         src,
+        target.named.slot.tables,
         segments.map((s) => ({ values: s.values })),
         point.seq,
       );
@@ -893,7 +894,8 @@ export async function asOfInTx(
       const revoke = cells.find((c) => c.field_id === "existence" && c.revoked === true);
       const dangling = danglingOf(src, values, await gone([values]));
       // A ref target inside an erased stretch then: not revoked, and the row is partially deleted.
-      const erasedRef = (await erasedTargets(tx, src, [{ values }], point.seq)).size > 0;
+      const erasedRef =
+        (await erasedTargets(tx, src, target.named.slot.tables, [{ values }], point.seq)).size > 0;
       const marks: Marks = {
         ...(recorded.corrected ? { corrected: true as const } : {}),
         ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),

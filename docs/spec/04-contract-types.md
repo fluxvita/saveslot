@@ -579,6 +579,8 @@ type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_nu
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
+  /** Read at a moment (a later page reads at its first page's), and a row of the table lies then in a stretch an executed deletion erased: such a row is not listed (data-model 03-deletion "Reading as of one moment"). */
+  partially_deleted?: true;
 }
 ```
 
@@ -708,7 +710,7 @@ interface TimelineResult extends CommonResult, PageResult {
   entries: TimelineEntry[];      // newest first
   /** The reads (of any connection) that read each version; seq is the version read. No query conditions are given. Given on the first page only. */
   reads?: Array<{ read: ReadId; seq: Seq; at: Instant; actor: Actor; task?: string }>;
-  /** The target has a stretch of record time an executed deletion erased (data-model 03-deletion "The version table when a deletion is executed"): given on every page. For operations in that stretch, the row's before is not given. */
+  /** The target has a stretch of record time an executed deletion erased (data-model 03-deletion "The version table when a deletion is executed"): given on every page. For operations numbered in (o, c] of a stretch [o, c), the row's before is not given; o keeps its own. */
   partially_deleted?: true;
 }
 

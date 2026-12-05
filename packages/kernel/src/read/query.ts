@@ -95,7 +95,7 @@ async function factsOf(
     premises: await premiseFacts(tx, plan.table, ids, asOf, plan.detailed),
     // Targets in tables the caller can see only: a target out of range says nothing of itself.
     revokedTargets: await revokedTargets(tx, plan.table, plan.named.slot.tables, selected, asOf),
-    erasedTargets: await erasedTargets(tx, plan.table, selected, asOf),
+    erasedTargets: await erasedTargets(tx, plan.table, plan.named.slot.tables, selected, asOf),
   };
 }
 
@@ -417,6 +417,8 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
   const { page, total, more } =
     pushed ?? (await queryRowsFull(tx, plan, specs, restore, position?.keys, asOf));
   const last = page.at(-1);
+  // Read at a moment inside a row's erased stretch: that row is not listed, and the result says so.
+  const erasedThen = asOf !== undefined && (await erasedAt(tx, plan.table.id, asOf));
   // Who last changed each row, when not the caller: one statement for the page.
   const changers = await changersOf(
     tx,
@@ -467,6 +469,7 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
           : {}),
       };
     }),
+    ...(erasedThen ? { partially_deleted: true as const } : {}),
     ...(plan.warnings.length > 0 ? { warnings: plan.warnings } : {}),
   };
 
@@ -512,4 +515,13 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
     ],
   };
   return withRenamed({ result, entry }, named);
+}
+
+/** Whether a row of the table lies, at record time `asOf`, in a stretch an executed deletion erased. */
+async function erasedAt(tx: ReadTx, table: string, asOf: number): Promise<boolean> {
+  const r = await tx.query(
+    "SELECT 1 FROM erased_stretches WHERE table_id = $1 AND rec_from <= $2 AND rec_to > $2 LIMIT 1",
+    [table, asOf],
+  );
+  return r.rows.length > 0;
 }
