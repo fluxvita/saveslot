@@ -348,15 +348,15 @@ describe("an export holding a deletion carried out, imported into an empty tenan
       const row = first.ops[0]?.target.row as string;
       await write(src, ctx(SOURCE), {
         sv: 1,
-        evidence: [{ kind: "user_message", text: "no, it was 9917" }],
-        ops: [{ table: "lunches", intent: "correct", row, set: { amount: "9917" } }],
+        evidence: [{ kind: "user_message", text: "no, it was 99x17" }],
+        ops: [{ table: "lunches", intent: "correct", row, set: { amount: "99x17" } }],
       });
       const said = await src.read(
         async (tx) =>
           (
             await tx.query<{ source_id: string }>(
               `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
-               WHERE c.path = 'text' AND c.body LIKE '%9917%'`,
+               WHERE c.path = 'text' AND c.body LIKE '%99x17%'`,
             )
           ).rows[0]?.source_id as string,
       );
@@ -389,7 +389,9 @@ describe("an export holding a deletion carried out, imported into an empty tenan
           },
         ),
       );
-      expect(file.join("\n")).not.toContain("9917");
+      // The deleted value is one no checksum (lower-case hex) and no ID (digits and upper-case
+      // letters) can hold by chance: with digits only, a checksum of the export holds it now and then.
+      expect(file.join("\n")).not.toContain("99x17");
 
       const t = await target();
       const staging = await open("staging");
@@ -441,7 +443,7 @@ describe("an export holding a deletion carried out, imported into an empty tenan
         }
         return out.join("\n");
       });
-      expect(all).not.toContain("9917");
+      expect(all).not.toContain("99x17");
 
       // Replaying the imported log from empty gives the cells the import left.
       const scratch = await open("scratch");

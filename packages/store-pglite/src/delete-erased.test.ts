@@ -226,7 +226,11 @@ describe("the version table when a deletion is carried out (version-table-after-
       expect(await stretches()).toEqual([{ row, o: second.seq, c: d.seq }]);
       const cells = await cellsOf(row);
       noCellWithin(cells, second.seq, d.seq);
-      expect(JSON.stringify(cells)).not.toContain("7777");
+      // The deleted value in no column of any cell, nested values included: compared whole, not as
+      // a substring of the cells' JSON, which their IDs and checksums can hold by chance.
+      const leaves = (x: unknown): unknown[] =>
+        x !== null && typeof x === "object" ? Object.values(x).flatMap(leaves) : [x];
+      expect(cells.flatMap(leaves).filter((v) => v === 7777 || v === "7777")).toEqual([]);
       // Before o, as it was; from c, what the confirmation left, intent `deletion` where a cell
       // was carried over c.
       expect(cells.some((x) => Number(x.rec_from) === first.seq && x.rec_to === second.seq)).toBe(
