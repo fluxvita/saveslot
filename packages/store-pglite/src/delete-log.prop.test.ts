@@ -606,6 +606,53 @@ type Compare = (
   confirmed?: readonly { id: string; seq: number }[],
 ) => Promise<void>;
 
+/**
+ * The criterion of a deletion as a change of a row (01-objects «版本标记 `ver`»), against the version
+ * table, at confirmation `seq`: a row its results list with an outcome other than `sources_changed`
+ * opened or closed a cell there; a row they do not list moved none, but for a row of an event or
+ * timeless table revoked before it and after it (apply settles its values from the sources table).
+ */
+async function criterionHolds(store: PgliteTenantStore, isState: boolean, seq: number) {
+  const table = isState ? "t_t2_v1__ver" : "t_t1_v1__ver";
+  const id = isState ? ENTITY : ROW;
+  await store.read(async (tx) => {
+    const listed = (
+      await tx.query<{ body: string }>(
+        `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+        [seq],
+      )
+    ).rows
+      .map((x) => JSON.parse(x.body) as { entity?: string; row?: string; outcome?: string })
+      .find((t) => t.entity === id || t.row === id);
+    const moved = (
+      await tx.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM ${table}
+         WHERE row_id = $1 AND (rec_from = $2 OR rec_to = $2) AND intent <> 'schema_switch'`,
+        [id, seq],
+      )
+    ).rows[0]?.n as number;
+    const revokedAt = async (at: number) =>
+      (
+        await tx.query(
+          `SELECT 1 FROM ${table} WHERE row_id = $1 AND field_id = 'existence' AND revoked
+             AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
+          [id, at],
+        )
+      ).rows.length > 0;
+    if (listed !== undefined && listed.outcome !== "sources_changed") {
+      expect({ seq, outcome: listed.outcome, moved: moved > 0 }).toEqual({
+        seq,
+        outcome: listed.outcome,
+        moved: true,
+      });
+    } else if (listed === undefined) {
+      const exempt = !isState && (await revokedAt(seq - 1)) && (await revokedAt(seq));
+      if (!exempt)
+        expect({ seq, unlisted: true, moved }).toEqual({ seq, unlisted: true, moved: 0 });
+    }
+  });
+}
+
 /** The three sides and the block model, after the deletions so far. */
 function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
   const isState = schema.kind === "state";
@@ -914,6 +961,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         done.push({ id, seq: out.seq });
         confirmed.push({ id, seq: out.seq });
         seen.deletions++;
+        await criterionHolds(store, isState, out.seq);
         // Whose interval the deleted source was: a split write's (its own source) or a revoke's.
         const interval = kept.filter(
           (o) => (o.kind === "write" || o.kind === "revoke") && o.validSources?.includes(`S${src}`),

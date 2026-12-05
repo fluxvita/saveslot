@@ -898,6 +898,186 @@ describe("a write with a ver read before a deletion that changed the row: refuse
     },
     T,
   );
+
+  it(
+    "a row revoked before and after a deletion: listed by no result, its cell opened all the same; undo waits",
+    async () => {
+      const first = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "7" } }],
+        "lunch at home, 7",
+      );
+      const row = first.ops[0].target.row as string;
+      const second = await w(
+        [{ intent: "update", table: "lunches", row, ver: first.ops[0].ver, set: { amount: "10" } }],
+        "lunch at the cafe, 10",
+      );
+      const revoke = await w(
+        [{ intent: "revoke", table: "lunches", row, ver: second.ops[0].ver }],
+        "no lunch after all",
+      );
+      const made = await deleteSource("lunches", row, "lunch at the cafe, 10");
+      // The confirmation lists no result of the row; apply settles it to 7 all the same, from a
+      // cell opened at the confirmation (09-event-format §5.9 «列哪些»).
+      const listed = await s.store.read(async (tx) => {
+        const r = await tx.query<{ body: string }>(
+          `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          [made.self],
+        );
+        return r.rows.map((x) => (JSON.parse(x.body) as Any).row);
+      });
+      expect(listed).not.toContain(row);
+      const read = (await query(s.store, ctx(), {
+        table: "lunches",
+        include_revoked: true,
+      } as never)) as Any;
+      const mine = read.rows.find((x: Any) => x.row === row);
+      expect([mine.ver, mine.values.amount]).toEqual([`v${made.self}.0`, "7"]);
+      // So the confirmation is no change of the row (the criterion's one exception: a cell opened
+      // with no result listing it). The only write on a revoked row is an undo, which waits for the
+      // deletion to run: nothing to compare before it runs; the undo with the revoke's ver after it
+      // runs goes with the deletion's execution.
+      let refused: Any;
+      try {
+        await w(
+          [{ table: "lunches", row, ver: revoke.ops[0].ver, revert: { undo: revoke.seq } }],
+          "lunch after all",
+        );
+      } catch (e) {
+        refused = e;
+      }
+      expect(refused?.detail?.reason).toBe("pending_deletion_target");
+    },
+    T,
+  );
+
+  it(
+    "a deletion that only restated a value as it was (sources_changed): the ver before it is current, not refused",
+    async () => {
+      // Made by hand, as above: a deletion listing the meal with its amount restated as it was.
+      const r1 = await w(
+        [{ intent: "insert", table: "meals", set: { amount: "45", note: "soup" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      const meals = await compiled("meals");
+      const amount = meals.fields.find((f: Any) => f.name === "amount").id as string;
+      await w([{ intent: "insert", table: "lunches", set: { amount: "9" } }], "a snack of 9");
+      const said = await sourceOf("a snack of 9");
+      const base = await s.store.read(async (tx) => {
+        const r = await tx.query<{ seq: unknown }>(
+          "SELECT seq FROM events WHERE type = 'write.base' AND target_row = $1",
+          [row],
+        );
+        return Number(r.rows[0]?.seq);
+      });
+      const self = (await tail()) + 1;
+      const carried = { event: base, field: amount, k: 0 };
+      const slot = await slotId();
+      await s.store.write(async (tx) => {
+        const op = await appendOperation(tx, {
+          actor: USER as never,
+          now: now() as never,
+          events: [
+            {
+              type: "deletion.confirmed",
+              slot,
+              blocks: {
+                ctx: { now: now(), today: "2026-11-10", ruleset_version: 1, policy_version: 1 },
+                target: {
+                  deletion: `pi_${"7".repeat(16)}`,
+                  kind: "privacy",
+                  due_at: "2026-12-31T00:00:00.000Z",
+                  sources: [said],
+                  origin: "request",
+                },
+                positions: [{ seq: self, path: "summary" }],
+                summary: { hash: "c".repeat(64) },
+                "results/0/target": { table: meals.id, row, outcome: "sources_changed" },
+                [`results/0/fields/${amount}/0`]: {
+                  value: "45",
+                  sources: [{ kind: "value", carried }],
+                },
+                "restated/0": {
+                  ...carried,
+                  status: "applied",
+                  value: "45",
+                  sources: [{ kind: "value", carried }],
+                  deps: [carried],
+                },
+              },
+            },
+          ] as never,
+        });
+        await applyEvents(tx, eventsOf(op));
+      });
+      // The value and its interval as they were: no cell opened, the ver as it was. A guard: the
+      // criterion counts no such deletion as a change either (main did not, by the cells).
+      const read = await query(s.store, ctx(), { table: "meals" });
+      expect((read.rows[0] as Any).ver).toBe(r1.ops[0].ver);
+      const r = await w(
+        [{ intent: "update", table: "meals", row, ver: r1.ops[0].ver, set: { note: "stew" } }],
+        "it was stew",
+      );
+      expect(r.ops[0].fields.note.result).toBe("applied");
+      expect(r.ops[0].merged).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a deletion that only swapped a value's giver (sources_changed): the ver before it is current, not refused",
+    async () => {
+      const first = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "lunch 12, said by A",
+      );
+      const row = first.ops[0].target.row as string;
+      // The same value again, pointing at its evidence: a corroboration, the ver as it was.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "lunch 12, said by B" }],
+        ops: [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: first.ops[0].ver,
+            set: { amount: "12" },
+            evidence_by_field: { amount: [0] },
+          },
+        ],
+      } as never);
+      const made = await deleteSource("lunches", row, "lunch 12, said by A");
+      // The deletion swapped the giver (B's now) and so opened a cell: a read gives its ver.
+      const outcome = await s.store.read(async (tx) => {
+        const r = await tx.query<{ body: string }>(
+          `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          [made.self],
+        );
+        return r.rows.map((x) => (JSON.parse(x.body) as Any).outcome);
+      });
+      expect(outcome).toEqual(["sources_changed"]);
+      const read = await query(s.store, ctx(), { table: "lunches" });
+      expect((read.rows[0] as Any).ver).toBe(`v${made.self}.0`);
+      // The ver from before it: current (the value the same), judged as such, not refused.
+      const r = await w(
+        [{ intent: "update", table: "lunches", row, ver: first.ops[0].ver, set: { amount: "20" } }],
+        "lunch was 20",
+      );
+      expect(r.ops[0].fields.amount.result).toBe("applied");
+      expect(r.ops[0].merged).toBeUndefined();
+      const current = await s.store.read(async (tx) => {
+        const x = await tx.query<{ body: string }>(
+          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+           WHERE e.type = 'write.head' AND e.seq = $1 AND c.path = 'ops/0/target'`,
+          [r.seq],
+        );
+        return (JSON.parse((x.rows[0] as { body: string }).body) as Any).ver?.current;
+      });
+      expect(current).toBe(true);
+    },
+    T,
+  );
 });
 
 // A deletion that only closes cells (the only write of one stretch of a state entity deleted, the
