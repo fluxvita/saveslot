@@ -76,6 +76,7 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     deletions: { kept: "IDs, states and due times" },
     deleted_slot_ids: { kept: "slot IDs and numbering floors" },
     external_keys: "purge",
+    entity_keys: "purge",
     premise_decls: "purge",
     premise_edges: { kept: "IDs and positions" },
     erased_stretches: { kept: "IDs and positions" },
