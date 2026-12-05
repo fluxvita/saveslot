@@ -182,6 +182,13 @@ function parsed(ev: ApplyEvent): Parsed {
     );
   }
   if (!r.ok) throw new ApplyError("invalid", ev.seq, `invalid event: ${r.issues.join("; ")}`);
+  // `item.refreshed`'s `target.other_writer` (09 §5.8) is a mark this apply does not keep yet: a
+  // log that has it is one a later saveslot wrote, refused as such rather than read without it
+  // (undo-of-another-writer-by-policy.md, step 2).
+  const t = present["target"];
+  if (r.type === "item.refreshed" && t !== null && typeof t === "object" && "other_writer" in t) {
+    throw new ApplyError("unknown_version", ev.seq, "target.other_writer is not kept yet");
+  }
   const ctx = present["ctx"] as Obj | undefined;
   if (ctx !== undefined && !isKnownRulesetVersion(ctx["ruleset_version"] as number)) {
     throw new ApplyError(

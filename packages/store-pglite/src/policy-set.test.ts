@@ -205,6 +205,27 @@ describe("policy.set", () => {
   );
 
   it(
+    "undo_revoke_others: reads apply, and is not taken until a connection's undo is judged by it",
+    async () => {
+      expect(await policyGet(s.store, ctx(), { slot: "ledger" })).toMatchObject({
+        undo_revoke_others: "apply",
+      });
+      const before = await tail();
+      for (const p of [
+        { undo_revoke_others: "user_confirms" },
+        { undo_revoke_others: "apply" },
+        { auto_apply: ALL, undo_revoke_others: "user_confirms" },
+      ])
+        expect(await thrown(() => set({ slot: "ledger", ...p }))).toMatchObject({
+          code: "not_in_this_version",
+          param: "undo_revoke_others",
+        });
+      expect(await tail()).toBe(before);
+    },
+    T,
+  );
+
+  it(
     "the same set as now: nothing appended, the policy as it is",
     async () => {
       const before = await tail();
@@ -520,10 +541,10 @@ describe("export and import", () => {
   );
 
   it(
-    "the same event at v = 3 is refused where the line is read",
+    "the same event at v = 4 is refused where the line is read",
     async () => {
       const r = await imported((h) => {
-        h["v"] = 3;
+        h["v"] = 4;
       });
       // The import checks each line's header first (`headerCheck`, the same table): a version above
       // the ones it knows is a file a newer saveslot wrote, refused before anything is replayed.

@@ -119,6 +119,7 @@ export const ITEM_CREATED_REASONS = [
   "restored_candidate",
   "duplicate_keys",
   "schema_change",
+  "other_writer",
 ] as const;
 export type ItemCreatedReason = (typeof ITEM_CREATED_REASONS)[number];
 
@@ -290,6 +291,13 @@ export type SourceEntryKind = (typeof SOURCE_ENTRY_KINDS)[number];
 /** §5.4 `effective_value_rule`. */
 export const EFFECTIVE_VALUE_RULES = ["keep_current"] as const;
 export type EffectiveValueRule = (typeof EFFECTIVE_VALUE_RULES)[number];
+
+/**
+ * §5.4 `undo_revoke_others`: `apply` is the default and is never written (a policy without the key
+ * means `apply`); `user_confirms` is written, at `v` = 3.
+ */
+export const UNDO_REVOKE_OTHERS = ["apply", "user_confirms"] as const;
+export type UndoRevokeOthers = (typeof UNDO_REVOKE_OTHERS)[number];
 
 /** §5.4 `auto_apply` classes (the contract's `SlotPolicy.auto_apply` element type). */
 export const AUTO_APPLY_CLASSES = [
