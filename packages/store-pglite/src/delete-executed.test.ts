@@ -219,8 +219,12 @@ describe("a deletion carried out", () => {
         (x) => x.deletion === receipt.deletion.id,
       );
       expect(entry?.state).toBe("executed");
-      // 09 §5.9: "当前业务状态不变".
-      expect((await query(s.store, ctx(), { table: "lunches" })).rows).toEqual(before);
+      // 09 §5.9: "当前业务状态不变": the values. The mark `corrected` is read from the version
+      // table, and the correction's cell lies in the stretch erased (03-deletion «删除执行时的版本表»):
+      // a replay from an empty storage never has it, so the mark goes on both sides.
+      const after = (await query(s.store, ctx(), { table: "lunches" })).rows;
+      expect(before).toEqual([expect.objectContaining({ marks: { corrected: true } })]);
+      expect(after).toEqual(before.map(({ marks: _, ...rest }: Any) => rest));
       await replaysTheSame();
     },
     T,
