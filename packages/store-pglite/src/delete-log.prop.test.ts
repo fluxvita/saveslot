@@ -679,32 +679,6 @@ const daysUnder = (x: unknown, keys: readonly string[]): Set<string> =>
   );
 
 /**
- * The starts the revoke(s) of operation `op` on `entity` state themselves (`given` or `now` in the
- * head's `ops/<i>/valid`), from blocks still kept: not cleared, and listed by no deletion still
- * pending. Read off the content table, by identity and the stated date only.
- */
-const revokeStarts = (store: PgliteTenantStore, op: number, entity: string): Promise<Set<string>> =>
-  store.read(async (tx) => {
-    const r = await tx.query<{ body: string }>(
-      `SELECT v.body FROM events e
-       JOIN content t ON t.seq = e.seq AND t.path LIKE 'ops/%/target'
-       JOIN content v ON v.seq = e.seq AND v.path = replace(t.path, '/target', '/valid')
-       WHERE e.type = 'write.head' AND e.op = $1
-         AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'entity' = $2
-         AND v.body IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = v.seq AND p.path = v.path)`,
-      [op, entity],
-    );
-    const out = new Set<string>();
-    for (const x of r.rows) {
-      const from = (JSON.parse(x.body) as Json).from;
-      if ((from?.mode === "given" || from?.mode === "now") && typeof from.value === "string")
-        out.add(from.value);
-    }
-    return out;
-  });
-
-/**
  * Whether a cell that gave the end `day` of an entry of operation `op` on `ENTITY` states that day
  * itself in a block still kept (listed by no deletion still pending). The cells looked at are the
  * entity's version-table cells in effect at `op` (the side after) and at `op - 1` (the side
@@ -936,10 +910,6 @@ const giverStates = (
  * content. Two differences are accepted, each because it is no such day:
  * - `valid_to_inclusive`: it is `valid_to` less a day, and `valid_to` is checked; `as_of` may give
  *   that `valid_to` as a start only, without its inclusive form;
- * - on a revoke's entry (`*` and the fields it empties), its start, where it is the very start
- *   that revoke states in a block still kept (`revokeStarts`): a revoke kept states it itself,
- *   and `as_of` leaves it out where the stretch before has neither value nor start given and is
- *   not listed (the result is then marked `partially_deleted`, which is required here);
  * - a day a cell that gave that end states itself in a block still kept (`giverStates`): `as_of`
  *   leaves such a day out where the stretches on both sides of it hold the same value after the
  *   operation (merged) and the side before is withheld or not listed (revoked). A day only removed
@@ -977,11 +947,6 @@ async function changesDaysInAsOf(
           if (typeof day !== "string") continue;
           seen.daysChecked++;
           if (known.has(day)) continue;
-          const revokeStart =
-            e.intent === "revoke" &&
-            end === "valid_from" &&
-            at.partially_deleted === true &&
-            (await revokeStarts(store, e.seq, ENTITY)).has(day);
           const ids = name === "*" ? "all" : Object.keys(NAME).filter((f) => NAME[f] === name);
           if (await giverStates(store, e.seq, ids, day)) {
             seen.giverDays++;
@@ -992,7 +957,7 @@ async function changesDaysInAsOf(
             field: name,
             end,
             day,
-            accepted: revokeStart,
+            accepted: false,
             entry: e,
             at,
             before,
