@@ -242,24 +242,31 @@ export async function verFromWrite(
   actor: string,
   task: string | null,
 ): Promise<Fallback<OpNumber>> {
-  const r = await tx.query<{ v: unknown; type: string; read_task: string | null; same: boolean }>(
-    `SELECT DISTINCT v.rec_from AS v, e.type, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
-     FROM "${verTable}" v JOIN events e ON e.seq = v.rec_from
-     WHERE v.row_id = $1 AND v.intent <> 'schema_switch' AND e.actor = $2
-       AND ${taskKnown("e.seq")}
-     ORDER BY same DESC, v DESC`,
-    [row, actor, task],
-  );
   // A deletion the caller confirmed or cancelled is its own write of the row only where it changed
-  // the row (`deletionChanges`): a cell it opened otherwise (a giver swapped) is not taken.
-  let x: (typeof r.rows)[number] | undefined;
-  for (const y of r.rows) {
-    if (y.type === "deletion.confirmed" || y.type === "deletion.cancelled") {
-      const v = Number(y.v);
-      if ((await deletionChanges(tx, row, v - 1, v + 1)).length === 0) continue;
+  // the row (`deletionChanges`): a cell it opened otherwise (a giver swapped) is not taken. Read a
+  // page at a time, in order, until one is taken: a run of such deletions is skipped without
+  // reading the caller's whole history on the row.
+  const PAGE = 8;
+  type Row = { v: unknown; type: string; read_task: string | null; same: boolean };
+  let x: Row | undefined;
+  for (let offset = 0; x === undefined; offset += PAGE) {
+    const r = await tx.query<Row>(
+      `SELECT DISTINCT v.rec_from AS v, e.type, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
+       FROM "${verTable}" v JOIN events e ON e.seq = v.rec_from
+       WHERE v.row_id = $1 AND v.intent <> 'schema_switch' AND e.actor = $2
+         AND ${taskKnown("e.seq")}
+       ORDER BY same DESC, v DESC LIMIT ${PAGE} OFFSET ${offset}`,
+      [row, actor, task],
+    );
+    for (const y of r.rows) {
+      if (y.type === "deletion.confirmed" || y.type === "deletion.cancelled") {
+        const v = Number(y.v);
+        if ((await deletionChanges(tx, row, v - 1, v + 1)).length === 0) continue;
+      }
+      x = y;
+      break;
     }
-    x = y;
-    break;
+    if (r.rows.length < PAGE) break;
   }
   if (x === undefined) return { reason: "no_read" };
   if (!x.same) return { reason: "task_mismatch", readTask: x.read_task };
