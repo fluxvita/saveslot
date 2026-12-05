@@ -496,7 +496,7 @@ describe("a cell a tombstone closed at o (01-objects «版本标记 `ver`»)", (
     async () => {
       // The read rule alone, on a version table of its own in a transaction rolled back: a cell
       // from #3 closed at #7, where #7 is a deletion confirmation E and a stretch [7, 12) starts.
-      const versions = async (outcome: string | null, stretch: boolean) => {
+      const versions = async (outcome: string | null, stretch: boolean, stretchTable = "t1") => {
         let got: unknown;
         const done = new Error("rolled back");
         await s.store
@@ -516,14 +516,14 @@ describe("a cell a tombstone closed at o (01-objects «版本标记 `ver`»)", (
               );
             if (stretch)
               await tx.query(
-                "INSERT INTO erased_stretches (table_id, row_id, rec_from, rec_to) VALUES ('t1', 'r_x', $1, $2)",
-                [e, e + 5],
+                "INSERT INTO erased_stretches (table_id, row_id, rec_from, rec_to) VALUES ($3, 'r_x', $1, $2)",
+                [e, e + 5, stretchTable],
               );
             await tx.query(
               "CREATE TEMP TABLE cells (row_id TEXT, rec_from BIGINT, rec_to BIGINT, intent TEXT)",
             );
             await tx.query("INSERT INTO cells VALUES ('r_x', 3, $1, 'insert')", [e]);
-            const { where, op } = versionOps("v");
+            const { where, op } = versionOps("v", "t_t1_v1__ver");
             const r = await tx.query<{ op: unknown }>(
               `SELECT ${op} AS op FROM cells v WHERE ${where} ORDER BY 1`,
             );
@@ -541,6 +541,8 @@ describe("a cell a tombstone closed at o (01-objects «版本标记 `ver`»)", (
       expect(await versions(null, true)).toEqual(["opened"]);
       expect(await versions("fields_reverted", true)).toEqual(["E"]);
       expect(await versions("sources_changed", false)).toEqual(["E"]);
+      // A stretch of the same row ID under another table is not this table's: looked up by both.
+      expect(await versions("sources_changed", true, "t2")).toEqual(["E"]);
     },
     T,
   );
