@@ -818,7 +818,9 @@ async function compared(tx: ReadTx): Promise<Map<string, Compared>> {
  * and `pending_blocks` are written by a confirmed deletion's apply, and no operation confirms one
  * yet.
  */
-const EMPTY = ["deletions", "migrations", "pending_blocks"];
+// No step deletes a whole slot here: `deleted_slot_ids` stays empty (that deletion is replayed in
+// store-pglite's slot-deletion tests).
+const EMPTY = ["deleted_slot_ids", "deletions", "migrations", "pending_blocks"];
 
 const cell = testCell();
 const pg = testPostgres(cell);
