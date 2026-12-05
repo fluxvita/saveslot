@@ -803,10 +803,10 @@ export async function versionsAt(
   const tables = (await readSlots(tx)).find((x) => x.slot === slot)?.compiled.tables ?? [];
   const byTable = new Map<string, string[]>();
   for (const r of rows) byTable.set(r.table, [...(byTable.get(r.table) ?? []), r.id]);
-  const at = versionOps("v", "$2");
   for (const [tableId, ids] of byTable) {
     const t = tables.find((x) => x.id === tableId);
     if (t === undefined || t.kind !== "base") continue;
+    const at = versionOps("v", t.physical.table, "$2");
     const r = await tx.query<{ id: string; v: unknown }>(
       `SELECT v.row_id AS id, max(${at.op}) AS v FROM "${t.physical.table}__ver" v
        WHERE v.row_id = ANY($1) AND ${at.where} GROUP BY v.row_id`,

@@ -28,7 +28,6 @@ import { WriteError } from "./errors.ts";
 import type { StoredEvent } from "./record.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const { opened: OPENED, closed: CLOSED } = versionOpsApart("v");
 
 export interface SlotRow {
   readonly slot: SlotId;
@@ -324,8 +323,8 @@ export async function readUnderAnotherTask(
 /** The operations of the row's versions (01-objects «版本标记»: not `schema_switch`). */
 export async function rowVersions(tx: ReadTx, verTable: string, row: string): Promise<Set<number>> {
   const r = await tx.query<{ v: unknown }>(
-    `SELECT v.rec_from AS v FROM "${verTable}" v WHERE v.row_id = $1 AND ${OPENED.where}
-     UNION SELECT v.rec_to FROM "${verTable}" v WHERE v.row_id = $1 AND ${CLOSED.where}`,
+    `SELECT v.rec_from AS v FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).opened.where}
+     UNION SELECT v.rec_to FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).closed.where}`,
     [row],
   );
   return new Set(r.rows.map((x) => Number(x.v)));

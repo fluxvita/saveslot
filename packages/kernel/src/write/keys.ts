@@ -36,7 +36,7 @@ import { zonedText } from "../time/index.ts";
 import { convertedOrInconsistent } from "./switched.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER = versionOps("v");
+const VER = (physical: string) => versionOps("v", physical);
 
 export type EntityKey = Readonly<Record<FieldId, NormalizedField>>;
 export type KeyValues = Readonly<Record<FieldId, FieldValue>>;
@@ -238,7 +238,7 @@ async function snapshotOf(
   }
   const stored = (await storedKeys(tx, t, cache)).byEntity;
   const latest = await tx.query<{ row_id: string; at: unknown }>(
-    `SELECT v.row_id, max(${VER.op}) AS at FROM "${name}__ver" v WHERE ${VER.where} GROUP BY v.row_id`,
+    `SELECT v.row_id, max(${VER(name).op}) AS at FROM "${name}__ver" v WHERE ${VER(name).where} GROUP BY v.row_id`,
   );
   const at = new Map(latest.rows.map((x) => [x.row_id, Number(x.at)]));
   const valued = new Set(
