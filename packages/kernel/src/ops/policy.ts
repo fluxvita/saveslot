@@ -3,8 +3,11 @@
 // change-slot-policy.md: only `auto_apply` changes; nothing earlier is judged again (an open
 // `schema_change` item stays pending, drafts submitted after it are judged by the new policy);
 // only a user session calls it (the service's scope table). The change is a head event
-// `slot.policy_set` at v = 2 (09 §5.4) carrying the whole new policy, its version the current
-// one plus 1; the same set as now appends nothing and gives the policy as it is.
+// `slot.policy_set` carrying the whole new policy, its version the current one plus 1; the same set
+// as now appends nothing and gives the policy as it is. `undo_revoke_others`
+// (undo-of-another-writer-by-policy.md §5) is not taken until the step that judges by it, so no
+// release reports a setting it does not enforce; a policy holding it is copied as it is, at v = 3,
+// and any other at v = 2 (09 §5.4).
 
 import { AUTO_APPLY_CLASSES, type AutoApplyClass } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf, fold } from "../apply/index.ts";
@@ -18,8 +21,17 @@ import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 import { begin } from "./management.ts";
 
-/** The policy's keys this version does not let change (decision record §2). */
-const NOT_CHANGED = ["effective_value_rule", "rank", "high_impact", "user_session_only"];
+/**
+ * The policy's keys this version does not let change (decision record §2); `undo_revoke_others`
+ * until a connection's undo or revoke is judged by it (undo-of-another-writer-by-policy.md, step 2).
+ */
+const NOT_CHANGED = [
+  "effective_value_rule",
+  "rank",
+  "high_impact",
+  "user_session_only",
+  "undo_revoke_others",
+];
 
 /** `policy.set`: `{ slot, auto_apply }`, `slot` a slot name. The policy in effect after it. */
 export async function policySet(
@@ -64,7 +76,7 @@ export async function policySet(
       events: [
         {
           type: "slot.policy_set",
-          v: 2,
+          v: "undo_revoke_others" in current ? 3 : 2,
           slot: slot.id as never,
           blocks: {
             ctx: { now: ctx.now, ruleset_version: RULESET_VERSION },

@@ -684,9 +684,11 @@ describe("parseEvent: every shape has a checker", () => {
 });
 
 // The format versions by type (§1.6, FORMAT_VERSIONS): the one place where a type gains a version.
-// `slot.policy_set` is at 1 (a member of the slot-creating operation) and at 2 (a head event by a
-// user, `policy.set`); `schema.compiled` at 1 and at 2 (using the slot's description, its own tests
-// in parse-schema.test.ts); every other type at 1 only. Any other `v` is refused where the event is
+// `slot.policy_set` is at 1 (a member of the slot-creating operation), at 2 (a head event by a
+// user, `policy.set`) and at 3 (the same, with `undo_revoke_others`); `schema.compiled` at 1 and at
+// 2 (using the slot's description, its own tests in parse-schema.test.ts); `item.created` and
+// `item.refreshed` at 1 and at 2 (the shapes of `other_writer`, in parse-write.test.ts); every other
+// type at 1 only. Any other `v` is refused where the event is
 // parsed, so apply stops on it rather than reads it as another version.
 describe("parseEvent: format versions by type (§1.6)", () => {
   const POLICY = {
@@ -719,21 +721,57 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       "header.actor: not allowed for this type",
     );
     expect(issues(parse({ ...policyChange, blocks: { policy: POLICY } }))).toContain(
-      "ctx: required at v = 2",
+      "ctx: required at v ≥ 2",
     );
-    expect(issues(parse(withBlock(policyInitial, "ctx", ctx)))).toContain("ctx: only at v = 2");
+    expect(issues(parse(withBlock(policyInitial, "ctx", ctx)))).toContain("ctx: only at v ≥ 2");
   });
 
-  it("slot.policy_set at v = 3, and every other type but schema.compiled at v = 2: unknown_version", () => {
-    expect(parse(withHeader(policyChange, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
+  // §5.4: the key is written only when it differs from the default, and exactly at v = 3, so a
+  // policy at `apply` keeps the bytes it had and an earlier release reads it.
+  const confirming: Sample = {
+    header: { ...head("slot.policy_set", 12), v: 3, slot: SLOT_A },
+    blocks: { ctx, policy: { ...POLICY, undo_revoke_others: "user_confirms" } },
+  };
+
+  it("slot.policy_set at v = 3: undo_revoke_others present, as user_confirms, with ctx", () => {
+    expect(parse(confirming)).toEqual({ ok: true, type: "slot.policy_set" });
+    expect(
+      issues(parse({ ...confirming, blocks: { policy: confirming.blocks["policy"] } })),
+    ).toContain("ctx: required at v ≥ 2");
+    expect(issues(parse(withHeader(confirming, { op: 4 })))).toContain(
+      "header.op: on a head event",
+    );
+  });
+
+  it("slot.policy_set: undo_revoke_others exactly at v = 3, never as apply", () => {
+    const rule = "policy: undo_revoke_others exactly at v = 3";
+    expect(issues(parse(withHeader(confirming, { v: 2 })))).toContain(rule);
+    expect(issues(parse(withHeader(policyChange, { v: 3 })))).toContain(rule);
+    const asApply = withBlock(confirming, "policy", { ...POLICY, undo_revoke_others: "apply" });
+    expect(issues(parse(asApply))).toContain("policy: undo_revoke_others");
+    const atOne = withBlock(policyInitial, "policy", {
+      ...POLICY,
+      policy_version: 1,
+      undo_revoke_others: "user_confirms",
+    });
+    expect(issues(parse(atOne))).toContain(rule);
+  });
+
+  it("slot.policy_set at v = 4, and every other type with no version 2: unknown_version", () => {
+    expect(parse(withHeader(confirming, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
     for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    // Every type but slot.policy_set and schema.compiled has no version 2: the table says so.
+    // The types with a version 2: the table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
-    ).toEqual(["slot.policy_set", "schema.compiled"]);
+    ).toEqual(["slot.policy_set", "schema.compiled", "item.created", "item.refreshed"]);
+    expect(
+      Object.entries(FORMAT_VERSIONS)
+        .filter(([, vs]) => vs.includes(3))
+        .map(([t]) => t),
+    ).toEqual(["slot.policy_set"]);
   });
 
   it("a parser knowing slot.policy_set at v = 1 only (as before this version) refuses v = 2: it does not read it as 1", () => {

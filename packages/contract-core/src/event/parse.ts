@@ -362,13 +362,31 @@ export function parseEvent(
       op: (h["op"] as number | undefined) ?? (h["seq"] as number),
     });
   }
-  // §5.4: `slot.policy_set` carries `ctx` exactly as a head event, at v = 2 (`policy.set`); the
-  // member of the slot-creating operation, at v = 1, has none.
+  // §5.4: `slot.policy_set` carries `ctx` exactly as a head event, at v ≥ 2 (`policy.set`); the
+  // member of the slot-creating operation, at v = 1, has none. `undo_revoke_others` is in the
+  // policy exactly at v = 3: one policy, one set of bytes, so a policy at `apply` stays at v ≤ 2.
   if (type === "slot.policy_set") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     const has = "ctx" in blocks || removedSet.has("ctx");
-    if (v === 2) check(has, "ctx", "required at v = 2", issues);
-    else check(!has, "ctx", "only at v = 2", issues);
+    if (v === 2 || v === 3) check(has, "ctx", "required at v ≥ 2", issues);
+    else check(!has, "ctx", "only at v ≥ 2", issues);
+    const p = blocks["policy"];
+    if (isObject(p)) {
+      const keyed = "undo_revoke_others" in p;
+      check(keyed === (v === 3), "policy", "undo_revoke_others exactly at v = 3", issues);
+    }
+  }
+  // §1.6, §5.8, §6.6: an item event is at v = 2 exactly when it uses a shape of `other_writer`: the
+  // reason `other_writer`, `target.other_writer`, or an impact segment on `existence`.
+  if (type === "item.created" || type === "item.refreshed") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    const t = blocks["target"];
+    const uses =
+      (isObject(t) && (t["reason"] === "other_writer" || "other_writer" in t)) ||
+      Object.entries(blocks).some(
+        ([k, b]) => k.startsWith("impact/") && isObject(b) && b["field"] === "existence",
+      );
+    check(uses === (v === 2), "header.v", "2 exactly with a shape of other_writer", issues);
   }
   // §5.5: a `schema.compiled` is at v = 2 exactly when it uses the slot's description, in its
   // definition or as a slot-level `change_description` (compiledEventVersion); at v = 1 the keys

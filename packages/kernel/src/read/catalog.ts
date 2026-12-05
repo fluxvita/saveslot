@@ -28,6 +28,7 @@ import type {
   SlotId,
   TableId,
   TimeDependency,
+  UndoRevokeOthers,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadId } from "../audit/index.ts";
@@ -127,6 +128,8 @@ export interface CatalogField {
 export interface SlotPolicy
   extends Pick<PolicyBlock, "policy_version" | "effective_value_rule" | "rank" | "auto_apply"> {
   readonly slot: string;
+  /** A policy without the key is `apply` (09 §5.4). */
+  readonly undo_revoke_others: UndoRevokeOthers;
   readonly high_impact?: readonly Obj[];
   readonly user_session_only?: readonly unknown[];
   readonly set_by: Actor;
@@ -282,6 +285,7 @@ async function policyOf(tx: ReadTx, slot: VisibleSlot): Promise<SlotPolicy> {
     effective_value_rule: p.effective_value_rule,
     rank: p.rank,
     auto_apply: p.auto_apply,
+    undo_revoke_others: p.undo_revoke_others ?? "apply",
     ...(high.length > 0
       ? { high_impact: high.map((h) => ({ ...h, table: tableName(get(h, "table")) })) }
       : {}),
