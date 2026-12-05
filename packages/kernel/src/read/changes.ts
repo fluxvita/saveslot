@@ -30,6 +30,7 @@ import type { ReadBuffer, ReadEntry } from "../audit/index.ts";
 import { stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
+import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
@@ -319,7 +320,51 @@ export async function changesInTx(
     const [b, a] = [side(before), side(after)];
     return { ...(b !== undefined ? { before: b } : {}), ...(a !== undefined ? { after: a } : {}) };
   };
+  /**
+   * The entry at an end of an erased stretch, in its fixed shape (04-contract «`history`»): at o,
+   * `"*"` with `before` only (the row existed before o; `false` when it was revoked then); at c,
+   * `"*"` with `after` only and every field with a value then, `after` only (a state entity's by
+   * stretch, `"*"` still one object). None when the row had no cell on that side.
+   */
+  const erasedEnd = (
+    atC: boolean,
+    asOf: (s: number) => Cell[],
+    op: number,
+    options: { readonly decode: typeof decodeOrPlaceholder },
+  ): Change["fields"] | undefined => {
+    const cells = asOf(atC ? op : op - 1);
+    if (cells.length === 0) return undefined;
+    const st = stateFromCells(t, cells, options);
+    const exists = st.kind === "row" ? st.presence === "live" : st.segments.length > 0;
+    const fields: Change["fields"] = Object.create(null);
+    if (!atC) {
+      fields["*"] = { before: exists };
+      return fields;
+    }
+    fields["*"] = { after: exists };
+    if (st.kind === "row") {
+      for (const f of t.fields) {
+        const v = st.fields[f.id]?.value ?? null;
+        const a = v === null ? undefined : side(v);
+        if (a !== undefined) fields[f.name] = { after: a };
+      }
+    } else {
+      for (const f of t.fields) {
+        const list = st.segments.flatMap((g) => {
+          const v = g.values[f.id] ?? null;
+          const a = v === null ? undefined : side(v);
+          return a === undefined ? [] : [{ after: a, valid: valid(g.from, g.to) }];
+        });
+        if (list.length > 0) fields[f.name] = list;
+      }
+    }
+    return fields;
+  };
 
+  // The stretches of record time executed deletions erased from the rows read (03-deletion
+  // «删除执行时的版本表»): o and c are not writes and are not compared cell by cell; the points
+  // between them are not listed (04-contract «`history`»).
+  const erased = await erasedStretches(tx, t.id, [...byRow.keys()]);
   for (const [row, cells] of byRow) {
     const ops = new Set<number>();
     for (const c of cells) {
@@ -327,12 +372,25 @@ export async function changesInTx(
         if (v !== null && Number(v) > since && Number(v) <= until) ops.add(Number(v));
       }
     }
+    const stretches = erased.get(row) ?? [];
     for (const op of [...ops].sort((a, b) => a - b)) {
       const fields: Change["fields"] = Object.create(null);
       partial = false;
       const asOf = (s: number) => cells.filter((c) => effective(c, s));
-      const [before, after] = [asOf(op - 1), asOf(op)];
       const options = { decode: decodeOrPlaceholder } as const;
+      if (stretches.some((x) => x.from < op && op < x.to)) continue;
+      if (stretches.some((x) => x.from === op || x.to === op)) {
+        const end = erasedEnd(
+          stretches.some((x) => x.to === op),
+          asOf,
+          op,
+          options,
+        );
+        if (end !== undefined)
+          found.push({ op, row, intent: "deletion", fields: end, partial: true });
+        continue;
+      }
+      const [before, after] = [asOf(op - 1), asOf(op)];
       // `delta` counts existence (a revoke, or its taking back) and the fields apart.
       const delta = new Map(
         targetDelta(stateFromCells(t, before, options), stateFromCells(t, after, options)).flatMap(
@@ -412,7 +470,17 @@ export async function changesInTx(
       target.id === undefined ? [t.id, since, until] : [t.id, since, until, target.id],
     );
     const listed = new Set(found.map((c) => `${c.op}/${c.row}`));
-    const added = made.rows.filter((x) => !listed.has(`${Number(x.op)}/${x.row_id}`));
+    // A creation inside an erased stretch of its row is gone with it.
+    const made_erased = await erasedStretches(
+      tx,
+      t.id,
+      made.rows.map((x) => x.row_id),
+    );
+    const added = made.rows.filter(
+      (x) =>
+        !listed.has(`${Number(x.op)}/${x.row_id}`) &&
+        !inErasedStretch(made_erased.get(x.row_id) ?? [], Number(x.op)),
+    );
     // Its fields' blocks a pending deletion lists: the entry is marked, as a withheld cell marks
     // one (03-deletion «版本表»).
     const withheld = new Set<number>();
@@ -515,6 +583,11 @@ export async function changesInTx(
     total: items.length,
     ...(next !== undefined ? { next_position: next } : {}),
     changes: page,
+    // A row of the target with an erased stretch sharing an operation with the window: that time
+    // is not without change, it cannot be read.
+    ...((await erasedMeets(tx, t.id, target.id, since, until))
+      ? { partially_deleted: true as const }
+      : {}),
   };
   // What was read is what was given back: the position moves to `until` only when the call has
   // given the whole window, a first page that holds it, or the last page of it (04-contract §10). A
@@ -549,4 +622,29 @@ export async function changesInTx(
         : [],
   };
   return { result, entry };
+}
+
+/**
+ * Whether a row of the target (a row or entity, or any of the table) has an erased stretch [o, c)
+ * sharing an operation with the window (since, until] (04-contract «`history`»). A window holding
+ * no operation of the stretch, only c, does not: c's entry carries its own mark.
+ */
+async function erasedMeets(
+  tx: ReadTx,
+  table: string,
+  row: string | undefined,
+  since: number,
+  until: number,
+): Promise<boolean> {
+  // Operation numbers are not consecutive (an operation's other events take the numbers between):
+  // an operation in both, a head event's number, not an integer.
+  const r = await tx.query(
+    `SELECT 1 FROM erased_stretches s WHERE s.table_id = $1
+       ${row === undefined ? "" : "AND s.row_id = $4"}
+       AND EXISTS (SELECT 1 FROM events e WHERE e.op = e.seq AND e.seq > $2 AND e.seq <= $3
+         AND e.seq >= s.rec_from AND e.seq < s.rec_to)
+     LIMIT 1`,
+    (row === undefined ? [table, since, until] : [table, since, until, row]) as never,
+  );
+  return r.rows.length > 0;
 }
