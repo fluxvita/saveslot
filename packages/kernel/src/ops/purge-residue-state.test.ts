@@ -1,6 +1,7 @@
 // The residue of one privacy deletion, as the place `residue` of its states (04-contract-types
-// §4.8 `DeletionState`; 02-architecture §7 «物理删除按时执行»): listed only while there is residue,
-// from the execution until the clean-up after it is done.
+// §4.8 `DeletionState`; 02-architecture §7 «物理删除按时执行»): listed only while there is residue
+// (from the execution until the clean-up after it is done), and from the confirmation where the
+// store cannot clean up in place.
 
 import type { Instant } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
@@ -8,6 +9,7 @@ import { residueStateOf } from "./purge-residue.ts";
 
 const EXECUTED = "2026-12-06T08:00:00.000Z" as Instant;
 const NEXT = "2026-12-06T08:01:00.000Z" as Instant;
+const CONFIRMED = "2026-12-05T08:00:00.000Z" as Instant;
 const executed = { seq: 40, at: EXECUTED };
 const notDone = {
   fromSeq: 38,
@@ -20,17 +22,18 @@ const notDone = {
 };
 
 describe("residueStateOf", () => {
-  it("not executed yet: not listed (there is no residue before the physical erasure)", () => {
-    expect(residueStateOf({ executed: null, progress: 0 })).toBeUndefined();
+  it("a store that cleans up in place, not executed yet: not listed (no residue before the physical erasure)", () => {
+    expect(residueStateOf({ confirmedAt: CONFIRMED, executed: null, progress: 0 })).toBeUndefined();
   });
 
   it("cleaned up, the progress past its tombstone: not listed, there is no residue left", () => {
     for (const progress of [40, 41]) {
-      expect(residueStateOf({ executed, progress })).toBeUndefined();
+      expect(residueStateOf({ confirmedAt: CONFIRMED, executed, progress })).toBeUndefined();
     }
     // Even where a grant is missing now: what was cleaned up before is gone.
     expect(
       residueStateOf({
+        confirmedAt: CONFIRMED,
         executed,
         progress: 40,
         residueMode: { inPlace: false, missing: ["pg_maintain"] },
@@ -39,7 +42,7 @@ describe("residueStateOf", () => {
   });
 
   it("executed, not cleaned up yet: retained since the execution", () => {
-    expect(residueStateOf({ executed, progress: 39 })).toEqual({
+    expect(residueStateOf({ confirmedAt: CONFIRMED, executed, progress: 39 })).toEqual({
       place: "residue",
       state: "retained",
       since: EXECUTED,
@@ -47,7 +50,7 @@ describe("residueStateOf", () => {
   });
 
   it("a clean-up not done for its tombstone: overdue, due at the next try", () => {
-    expect(residueStateOf({ executed, progress: 37, notDone })).toEqual({
+    expect(residueStateOf({ confirmedAt: CONFIRMED, executed, progress: 37, notDone })).toEqual({
       place: "residue",
       state: "retained",
       since: EXECUTED,
@@ -59,7 +62,9 @@ describe("residueStateOf", () => {
       { ...notDone, upTo: 39 },
       { ...notDone, fromSeq: 41, upTo: 45 },
     ]) {
-      expect(residueStateOf({ executed, progress: 37, notDone: other })).toEqual({
+      expect(
+        residueStateOf({ confirmedAt: CONFIRMED, executed, progress: 37, notDone: other }),
+      ).toEqual({
         place: "residue",
         state: "retained",
         since: EXECUTED,
@@ -67,22 +72,27 @@ describe("residueStateOf", () => {
     }
   });
 
-  it("not in place on this store: retained since the execution with what is missing, and no due", () => {
+  it("not in place on this store: listed from the confirmation, executed or not, with what is missing and no due", () => {
+    for (const e of [null, executed]) {
+      expect(
+        residueStateOf({
+          confirmedAt: CONFIRMED,
+          executed: e,
+          progress: 0,
+          residueMode: { inPlace: false, missing: ["pg_maintain", "wal_recycle"] },
+        }),
+      ).toEqual({
+        place: "residue",
+        state: "retained",
+        since: CONFIRMED,
+        missing: ["pg_maintain", "wal_recycle"],
+      });
+    }
+    // Refused at a clean-up (the store said nothing at its open): listed from the execution, with
+    // what the refusal names.
     expect(
       residueStateOf({
-        executed,
-        progress: 0,
-        residueMode: { inPlace: false, missing: ["pg_maintain", "wal_recycle"] },
-      }),
-    ).toEqual({
-      place: "residue",
-      state: "retained",
-      since: EXECUTED,
-      missing: ["pg_maintain", "wal_recycle"],
-    });
-    // Refused at a clean-up (the store said nothing at its open): the same, from the refusal.
-    expect(
-      residueStateOf({
+        confirmedAt: CONFIRMED,
         executed,
         progress: 0,
         notDone: {
