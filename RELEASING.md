@@ -140,11 +140,15 @@ The image holds no credential; the workflow pushes with its own token, scoped to
   with the dist-tag `next`, never `latest`, and is not supported (see `SECURITY.md`). Like a release,
   it is made from the release branch and tagged there.
 - While `.changeset/pre.json` exists the release workflow publishes nothing.
-- `0.1.0-rc.0` is published by a maintainer from their own machine, from the commit whose full check
-  passed, before the repository is public; it carries no provenance. Afterwards the maintainer tags
-  that commit (`pnpm changeset tag`, and `v0.1.0-rc.0`) and checks every package's `next` and `latest`
-  (`npm dist-tag ls`). Its container image is pushed by hand from that tag (see "Container image"),
-  without `latest`.
+- A maintainer publishes it from their own machine, from the version commit on the release branch,
+  after `pnpm install --frozen-lockfile && pnpm build && pnpm smoke:install`, with
+  `pnpm -r publish --tag next --no-git-checks`. Not with `changeset publish`: in pre mode it refuses
+  `--tag`, and without it the packages get the dist-tag `rc`. npm asks for the second factor in an
+  interactive terminal, so this runs in one; a run cut short is run again, and the versions already on
+  npm are skipped. Then the maintainer tags that commit (`pnpm changeset tag`, and `v<version>`),
+  pushes the tags and checks every package's `next` and `latest` (`npm dist-tag ls`). Its container
+  image is pushed by hand from the `v<version>` tag (see "Container image"), without `latest`.
+- A prerelease published by hand carries no provenance.
 
 ## Credentials
 
