@@ -11,7 +11,7 @@ import type { ReadEntry, ReadRow, ReadValid } from "../audit/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { changersOf } from "./changed-by.ts";
-import { revokedTargets } from "./dangling.ts";
+import { erasedTargets, revokedTargets } from "./dangling.ts";
 import { queryDerived } from "./derived.ts";
 import { rowDetails } from "./detail.ts";
 import { type KeyValue, queryKeys, type SqlKey } from "./order-sql.ts";
@@ -95,6 +95,7 @@ async function factsOf(
     premises: await premiseFacts(tx, plan.table, ids, asOf, plan.detailed),
     // Targets in tables the caller can see only: a target out of range says nothing of itself.
     revokedTargets: await revokedTargets(tx, plan.table, plan.named.slot.tables, selected, asOf),
+    erasedTargets: await erasedTargets(tx, plan.table, selected, asOf),
   };
 }
 
