@@ -1952,14 +1952,15 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       }
       return;
     case "stretch_erase":
-      for (const t of c.physical) {
-        await eraseStretchIn(tx, `${t.name}__ver`, c.row_id, c.o, c.c);
-        if (t.timeless) await tx.query(lastVerSql(t.name), [c.row_id]);
-      }
+      // The stretch first: which closed cells give a version reads it (../store/version-ops.ts).
       await tx.query(
         "INSERT INTO erased_stretches (table_id, row_id, rec_from, rec_to) VALUES ($1, $2, $3, $4)",
         [c.table_id, c.row_id, c.o, c.c],
       );
+      for (const t of c.physical) {
+        await eraseStretchIn(tx, `${t.name}__ver`, c.row_id, c.o, c.c);
+        if (t.timeless) await tx.query(lastVerSql(t.name), [c.row_id]);
+      }
       return;
     case "request_keys_drop":
       await tx.query("DELETE FROM request_keys WHERE op = ANY($1)", [[...c.ops]] as never);
