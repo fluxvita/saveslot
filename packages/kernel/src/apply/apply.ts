@@ -82,7 +82,6 @@ import {
   RebuildError,
   type RebuildSpec,
   rebuildRows,
-  SWITCH_PLACEHOLDER,
   tableChecksum,
 } from "./rebuild.ts";
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
