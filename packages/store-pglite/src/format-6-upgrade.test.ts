@@ -177,12 +177,14 @@ const added = (s: PgliteTenantStore) =>
           WHERE table_schema = 'public' AND column_name = 'last_ver' ORDER BY 1`,
       )
     ).rows.map((r) => r.t),
-    // Part 7: the columns, in order at the end of their tables, the table, and the key.
+    // Part 7: the columns, in order at the end of their tables, with their types and collations
+    // (`frozen_by` is `COLLATE "C"`), the table, and the key.
     deletion:
       // In column order; the positions are not compared (a dropped column keeps its number).
       (
-        await tx.query<{ t: string; c: string }>(
-          `SELECT table_name AS t, column_name AS c FROM information_schema.columns
+        await tx.query<{ t: string; c: string; ty: string; co: string | null }>(
+          `SELECT table_name AS t, column_name AS c, data_type AS ty, collation_name AS co
+          FROM information_schema.columns
           WHERE table_schema = 'public' AND (table_name IN ('slots', 'deletions', 'deleted_slot_ids'))
           ORDER BY table_name, ordinal_position`,
         )
