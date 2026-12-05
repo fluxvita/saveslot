@@ -619,6 +619,43 @@ describe("a deletion on a table a derived table reads", () => {
     },
     T,
   );
+  it(
+    "a group emptied by a deletion: its holding key listed when an earlier deletion took a contribution the holder read, the holder written after that deletion",
+    async () => {
+      const revoke = (m: Any) =>
+        write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "not eaten" }],
+          ops: [{ intent: "revoke", table: "meals", row: m.ops[0].target.row, ver: m.ops[0].ver }],
+        } as never);
+      // A on the first, revoked, its source deleted: A's contribution taken away, the deletion
+      // still pending.
+      const a = await meal("2026-11-01", 101, "A 101 on the first");
+      await revoke(a);
+      await deleteSaid("A 101 on the first");
+      // B and C on the third, after it: B's derived write registers the group, and its read set,
+      // on meals up to its read position, holds A's contribution (judged by table, not by group).
+      const b = await meal("2026-11-03", 1, "B 1 on the third");
+      await meal("2026-11-03", 1, "C 1 on the third");
+      const third = (await partitionOf("2026-11-03")) as string;
+      const holder = (await writesOf(third)).find((x) => x.key)?.seq;
+      expect(holder).toBeDefined();
+      // The key it holds is registered by B's own write (the derived write of B's operation), and
+      // B is revoked, not deleted: the value of the key is kept content, as it is whenever the
+      // holder was written after the earlier deletion.
+      const [opOfHolder] = await rows("SELECT op FROM events WHERE seq = $1", [holder]);
+      expect(Number(opOfHolder?.["op"])).toBe(Number(b.seq));
+      await revoke(b);
+      // C's source deleted: the group is emptied by the deletion, and its holder's read set holds
+      // a contribution an earlier deletion not withdrawn took away: its key is listed
+      // (03-deletion «由源数据派生出的内容»; 09 §5.7).
+      const { receipt } = await deleteSaid("C 1 on the third");
+      expect(await daily()).toEqual([]);
+      expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([holder, "key"]);
+      await replaysTheSame();
+    },
+    T,
+  );
 });
 
 describe("a deletion on a table a derived table reads, cancelled", () => {
