@@ -36,6 +36,7 @@ import {
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { ServerControl, TenantId, UserId } from "./control-plane.ts";
 import { controlImportHolders, holderLockKey } from "./import-holders.ts";
+import { TEST_REFRESH_KEYS } from "./oauth.fixture.ts";
 import type { OAuthClient } from "./oauth-client.ts";
 import { ClientFetchLimits } from "./oauth-client-limits.ts";
 import { connectionNameTaken, issueCode, type OAuthDeps, redeemCode } from "./oauth-server.ts";
@@ -1993,6 +1994,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
         external: EXT,
         windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
         clientFetches: new ClientFetchLimits(),
+        refreshKeys: TEST_REFRESH_KEYS,
       };
       const NAME = "Laptop · Example Agent";
       const code = () =>

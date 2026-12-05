@@ -4,8 +4,12 @@
 //
 // A refresh token is good once. Exchanged, it is marked used by the one it was exchanged for, in
 // the same transaction that records the new one, and only while it is unused: of two exchanges at
-// once, one wins. A used token presented again is taken as stolen (a replay): the connection
-// instance of its grant is revoked by `system`, then every token of the grant is deleted. The
+// once, one wins. The new one is derived from it with a server key (`successorRefreshToken`), so
+// an exchange retried within `REFRESH_RETRY_SECONDS` of the first, while the new one is unused,
+// gives the same new refresh token again (and an access token of its own): a host that lost the
+// answer and retries does not end the grant. Any other use of a used token is taken as stolen (a
+// replay): the connection instance of its grant is revoked by `system`, then every token of the
+// grant is deleted. The
 // revocation is logged first, as `connections.revoke` does: stopped in between, the tokens left
 // are refused already (the access token as revoked, the refresh token by the principal's state).
 //
@@ -26,14 +30,16 @@ import {
   ACCESS_TOKEN_SECONDS,
   after,
   grantGuardedControl,
-  newRefreshToken,
   type OAuthDeps,
+  REFRESH_RETRY_SECONDS,
   REFRESH_TOKEN,
+  refreshEntry,
   singleParam,
+  successorRefreshToken,
   TokenError,
   type TokenResponse,
 } from "./oauth-server.ts";
-import type { Grant } from "./oauth-store.ts";
+import type { Grant, RefreshEntry } from "./oauth-store.ts";
 import { revokeServerConnection } from "./server-connections.ts";
 import { newToken, tokenHash } from "./tokens.ts";
 
@@ -86,8 +92,31 @@ async function replayed(
 }
 
 /**
+ * The refresh token `token` was exchanged for, when presenting `token` again is a retry of that
+ * exchange: it gave the token derived from `token` (under any of the refresh keys), less than
+ * `REFRESH_RETRY_SECONDS` ago, and that token is not used yet. Otherwise none: a replay.
+ */
+async function retriedSuccessor(
+  deps: OAuthDeps,
+  token: string,
+  entry: RefreshEntry,
+  now: string,
+): Promise<string | undefined> {
+  if (entry.replacedBy === undefined) return undefined;
+  for (const id of deps.refreshKeys.byId.keys()) {
+    const next = successorRefreshToken(deps.refreshKeys, id, token);
+    if (tokenHash(next) !== entry.replacedBy) continue;
+    const n = await deps.store.refreshToken(entry.replacedBy);
+    if (n === undefined || n.replacedBy !== undefined) return undefined;
+    const within = Date.parse(now) < Date.parse(n.issuedAt) + REFRESH_RETRY_SECONDS * 1000;
+    return within ? next : undefined;
+  }
+  return undefined;
+}
+
+/**
  * Exchanges a refresh token (`grant_type=refresh_token`): checked in this order — known; not used
- * before (else a replay); unexpired, the CLI's sign-in within its limit, the grant not voided and
+ * before, or used by an exchange this one retries (`retriedSuccessor`; else a replay); unexpired, the CLI's sign-in within its limit, the grant not voided and
  * the same client; the resource, if given, the grant's; the principal still active in the tenant's
  * log. Then a new access token of the same principal and grant — a user's issued by the identity
  * provider, which refuses it (`invalid_grant`) for an account whose sessions were ended since the
@@ -112,9 +141,14 @@ export async function exchangeRefreshToken(
   if (entry === undefined) throw new TokenError("invalid_grant", "the refresh token is not valid");
   const g = await deps.store.grant(entry.grant);
   if (g === undefined) throw new TokenError("invalid_grant", "the refresh token is not valid");
+  // A retry gives the refresh token its exchange gave; the checks below hold for it all the same.
+  let refresh: string | undefined;
   if (entry.replacedBy !== undefined) {
-    await replayed(deps, g, now, hooks);
-    throw new TokenError("invalid_grant", "the refresh token was used before");
+    refresh = await retriedSuccessor(deps, token, entry, now);
+    if (refresh === undefined) {
+      await replayed(deps, g, now, hooks);
+      throw new TokenError("invalid_grant", "the refresh token was used before");
+    }
   }
   if (
     entry.expiresAt <= now ||
@@ -187,19 +221,30 @@ export async function exchangeRefreshToken(
       grant: g.id,
     });
   }
-  await hooks.beforeRotating?.();
-  const next = newRefreshToken(g.id, now, entry.grantExpiresAt);
-  if (!(await deps.store.rotateRefreshToken(hash, next.entry))) {
-    // Exchanged by someone else since it was read: a replay as well.
-    await replayed(deps, g, now, hooks);
-    throw new TokenError("invalid_grant", "the refresh token was used before");
+  if (refresh === undefined) {
+    await hooks.beforeRotating?.();
+    const next = successorRefreshToken(deps.refreshKeys, deps.refreshKeys.current, token);
+    if (
+      await deps.store.rotateRefreshToken(hash, refreshEntry(next, g.id, now, entry.grantExpiresAt))
+    ) {
+      refresh = next;
+    } else {
+      // Exchanged by someone else since it was read: the same exchange at once, given the same
+      // new token, or else a replay.
+      const again = await deps.store.refreshToken(hash);
+      refresh = again === undefined ? undefined : await retriedSuccessor(deps, token, again, now);
+      if (refresh === undefined) {
+        await replayed(deps, g, now, hooks);
+        throw new TokenError("invalid_grant", "the refresh token was used before");
+      }
+    }
   }
   return {
     access_token: access,
     token_type: "Bearer",
     expires_in: ACCESS_TOKEN_SECONDS,
     scope: (kind === "session" ? SCOPES : p.scopes).join(" "),
-    refresh_token: next.token,
+    refresh_token: refresh,
   };
 }
 
