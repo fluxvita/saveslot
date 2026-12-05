@@ -1640,6 +1640,37 @@ describe("TenantPool: opening reconciles the deletion registry with the log", ()
   );
 
   it(
+    "the directory's migrations building refused on opening (a break): told, the tenant serves",
+    async () => {
+      const e = await tenantOf(owner());
+      const failing = new Proxy(cp, {
+        get: (target, key) =>
+          key === "setBuildingMigrations"
+            ? async () => {
+                throw Object.assign(new Error("the control database is gone"), {
+                  code: "control_unavailable",
+                });
+              }
+            : (() => {
+                const v = Reflect.get(target, key, target);
+                return typeof v === "function" ? v.bind(target) : v;
+              })(),
+      }) as typeof cp;
+      const told: string[] = [];
+      const p = pool(60_000, {
+        control: failing,
+        onBuildingDeferred: (tenant, err) =>
+          told.push(`${tenant} ${(err as { code?: string }).code}`),
+      });
+      const tail = await p.use(e.id, (t) => t.store.read((tx) => readTail(tx)));
+      expect(tail?.seq).toEqual(expect.any(Number));
+      expect(told).toEqual([`${e.id} control_unavailable`]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "an entry the log cannot have reached: the tenant does not serve, the deletion and both states named",
     async () => {
       const e = await tenantOf(owner());

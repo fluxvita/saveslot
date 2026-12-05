@@ -209,6 +209,12 @@ export interface TenantPoolOptions {
    * serves all the same; the next opening reconciles again. Standard error otherwise.
    */
   readonly onRegistryDeferred?: (tenant: TenantId, error: unknown) => void;
+  /**
+   * Told when bringing the directory's migrations building in line with the log on opening failed
+   * (the control database refusing it during a break, 02-architecture §7): the tenant serves all
+   * the same, the directory as it was; the next opening brings it in line. Standard error otherwise.
+   */
+  readonly onBuildingDeferred?: (tenant: TenantId, error: unknown) => void;
 }
 
 /** What an `exclusive` that refuses tells the uses arriving meanwhile. */
@@ -320,6 +326,10 @@ const reportToStderr = (tenant: TenantId, what: CloseFailure, error: unknown): v
 
 const reportDiscardToStderr = (tenant: TenantId, error: unknown): void => {
   console.error(`saveslot tenant pool: staging_not_discarded for ${tenant}: ${codeOf(error)}`);
+};
+
+const reportBuildingToStderr = (tenant: TenantId, error: unknown): void => {
+  console.error(`saveslot tenant pool: building_record_deferred for ${tenant}: ${codeOf(error)}`);
 };
 
 const reportRegistryToStderr = (tenant: TenantId, error: unknown): void => {
@@ -1123,6 +1133,12 @@ export class TenantPool {
       if (directory.setBuildingMigrations !== undefined)
         await reconcileBuilding(store, async (m) => {
           await directory.setBuildingMigrations?.(tenant, m);
+        }).catch((e: unknown) => {
+          try {
+            (this.options.onBuildingDeferred ?? reportBuildingToStderr)(tenant, e);
+          } catch {
+            // A report that fails is not the pool's failure.
+          }
         });
       const slot = this.#slot(tenant);
       // One storage object for as long as the tenant is open: what the kernel keeps by storage
