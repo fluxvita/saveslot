@@ -114,9 +114,17 @@ const inconsistent = (seq: Seq, message: string) => new ApplyError("inconsistent
  * The items this event puts into effect, from its blocks. Checks what is cheap to check here
  * (each stops apply as inconsistent): a field the table does not have; on a state table, an item
  * without its interval block; on an event or timeless table, an interval block or an interval
- * revoke.
+ * revoke. An item is removed, and absent here (09 §3.2), when its value block is cleared, or on a
+ * state table its interval block (`removed`: the paths of the event's blocks a tombstone cleared):
+ * in a replay from empty storage a tombstone later in the log has cleared it; it is an item again
+ * only where a later deletion confirmation or cancellation restates it.
  */
-export function itemsOf(seq: Seq, present: Obj, shape: SettleTable): SettleItem[] {
+export function itemsOf(
+  seq: Seq,
+  present: Obj,
+  shape: SettleTable,
+  removed: ReadonlySet<string> = new Set(),
+): SettleItem[] {
   const isState = shape.kind === "state";
   const items: SettleItem[] = [];
   const fields = new Set<string>(shape.fields);
@@ -135,13 +143,16 @@ export function itemsOf(seq: Seq, present: Obj, shape: SettleTable): SettleItem[
     }
     const status = b["status"] as string;
     if (status !== "applied" && status !== "corroborated") continue;
-    const span = (target: string, k: string): IntervalSet => {
+    const span = (target: string, k: string): IntervalSet | null => {
       if (!isState) return [WHOLE];
       const v = present[`span/${target}/${k}`];
+      if (v === undefined && removed.has(`span/${target}/${k}`)) return null;
       if (v === undefined) throw inconsistent(seq, `${path} has no span/${target}/${k}`);
       return spanOf(v);
     };
     if (f !== null) {
+      const valid = span(f[1] as string, f[2] as string);
+      if (valid === null) continue;
       const content: SettleContent =
         "value" in b
           ? { kind: "value", value: b["value"] as FieldValue }
@@ -153,17 +164,19 @@ export function itemsOf(seq: Seq, present: Obj, shape: SettleTable): SettleItem[
         target: f[1] as FieldId,
         k: Number(f[2]),
         status,
-        valid: span(f[1] as string, f[2] as string),
+        valid,
         content,
         reverted: [],
       });
     } else if (e !== null) {
+      const valid = b["scope"] === "interval" ? span("existence", e[1] as string) : [WHOLE];
+      if (valid === null) continue;
       items.push({
         event: seq,
         target: "existence",
         k: Number(e[1]),
         status: "applied",
-        valid: b["scope"] === "interval" ? span("existence", e[1] as string) : [WHOLE],
+        valid,
         content: b["restored"] === true ? { kind: "restore" } : { kind: "revoke" },
         reverted: [],
       });
@@ -462,7 +475,13 @@ const cellKey = (
 ) =>
   JSON.stringify([field, from, to, src === null ? null : [src.event, src.target, src.k], noValue]);
 
-export function planWriteBase(seq: Seq, op: Seq, present: Obj, input: WriteBaseInput): Change[] {
+export function planWriteBase(
+  seq: Seq,
+  op: Seq,
+  present: Obj,
+  input: WriteBaseInput,
+  removed: ReadonlySet<string> = new Set(),
+): Change[] {
   const target = present["target"] as Obj;
   const t = input.table;
   const shape = settleTable(t);
@@ -488,7 +507,7 @@ export function planWriteBase(seq: Seq, op: Seq, present: Obj, input: WriteBaseI
   if (input.rowTable !== null && input.rowTable !== t.id) {
     throw inconsistent(seq, `${rowId} is a row of ${input.rowTable}, not of ${t.id}`);
   }
-  const mine = itemsOf(seq, present, shape);
+  const mine = itemsOf(seq, present, shape, removed);
   const changes: Change[] = [];
 
   // The registrations of a revert in effect (09 §5.7 `revert`): only read from its blocks.

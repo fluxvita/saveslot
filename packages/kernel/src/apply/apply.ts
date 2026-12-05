@@ -43,7 +43,7 @@ import {
   RuleEvaluationError,
 } from "../rules/index.ts";
 import { isKnownLiteralChecker, isKnownRulesetVersion } from "../rules/version.ts";
-import { touchedByDeletion } from "../store/erased.ts";
+import { CONTRIBUTION, touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
@@ -219,7 +219,7 @@ export function planEvent(ev: ApplyEvent, inputs: PlanInputs = {}): Change[] {
     planPrincipals(type, ev.seq, block, present) ??
     planSchema(type, ev.seq, slot, block, inputs, op, present) ??
     planItem(type, ev.seq, op, slot, present, paths, inputs) ??
-    planBase(type, ev.seq, op, present, inputs) ??
+    planBase(type, ev.seq, op, present, inputs, removedOf(ev)) ??
     (type === "write.derived"
       ? planDerived(ev.seq, op, present, removedOf(ev), inputs.derived)
       : undefined) ??
@@ -397,13 +397,14 @@ function planBase(
   op: Seq,
   present: Obj,
   inputs: PlanInputs,
+  removed: ReadonlySet<string> = new Set(),
 ): Change[] | undefined {
   if (type !== "write.base") return undefined;
   if (inputs.writeBase === undefined) {
     throw new ApplyError("inconsistent", seq, "no table to write to");
   }
   return [
-    ...planWriteBase(seq, op, present, inputs.writeBase),
+    ...planWriteBase(seq, op, present, inputs.writeBase, removed),
     ...planBasePremises(seq, op, present, inputs.premises ?? []),
   ];
 }
@@ -869,7 +870,7 @@ async function readDeletion(
   const positions = cancel?.positions ?? (p.present["positions"] as { seq: Seq; path: string }[]);
   const events = new Set<Seq>();
   for (const x of positions) {
-    if (/^(fields|span)\/(f\d+|existence)\/\d+$/.test(x.path)) events.add(x.seq);
+    if (CONTRIBUTION.test(x.path)) events.add(x.seq);
   }
   if (cancel !== undefined) {
     const r = await tx.query<{ body: string }>(
@@ -922,12 +923,17 @@ async function readDeletion(
       [tableId, rowId, ev.seq],
     );
     const seqs = evs.rows.map((x) => Number(x.seq));
-    const blocks = await tx.query<{ seq: unknown; path: string; body: string }>(
-      `SELECT seq, path, body FROM ${rawContentOf("$1")} c WHERE body IS NOT NULL`,
+    const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+      `SELECT seq, path, body FROM ${rawContentOf("$1")} c`,
       [seqs] as never,
     );
     const bySeq = new Map<number, Record<string, JsonValue>>();
+    const goneBySeq = new Map<number, string[]>();
     for (const b of blocks.rows) {
+      if (b.body === null) {
+        goneBySeq.set(Number(b.seq), [...(goneBySeq.get(Number(b.seq)) ?? []), b.path]);
+        continue;
+      }
       const m = bySeq.get(Number(b.seq)) ?? Object.create(null);
       m[b.path] = JSON.parse(b.body) as JsonValue;
       bySeq.set(Number(b.seq), m);
@@ -973,7 +979,16 @@ async function readDeletion(
       }
     }
     if (cancel !== undefined) {
-      for (const [k, x] of await lastGiven(tx, ev, table, cancel.seq, evs.rows, bySeq, written))
+      for (const [k, x] of await lastGiven(
+        tx,
+        ev,
+        table,
+        cancel.seq,
+        evs.rows,
+        bySeq,
+        written,
+        goneBySeq,
+      ))
         items.set(k, x);
       const pend = await tx.query<{ seq: unknown; path: string }>(
         "SELECT seq, path FROM pending_blocks WHERE seq = ANY($1) AND deletion_seq <> $2",
@@ -1016,10 +1031,12 @@ async function readDeletion(
         (x) => `${x.seq} ${x.path}`,
       ),
     );
+    const cleared = await clearedLater(tx, ev, tableId, rowId, seqs, own, cancel?.seq);
     rows.push({
       table,
       rowId,
-      clearedLater: await clearedLater(tx, ev.seq, tableId, rowId, seqs, own),
+      clearedLater: cleared.later,
+      clearedAhead: cleared.ahead || cleared.later,
       contentGiven,
       contentHeld,
       lastRestated,
@@ -1027,6 +1044,7 @@ async function readDeletion(
         seq: Number(x.seq),
         op: Number(x.op),
         blocks: bySeq.get(Number(x.seq)) ?? {},
+        removed: goneBySeq.get(Number(x.seq)) ?? [],
       })),
       stored: items,
       openCells,
@@ -1149,42 +1167,81 @@ async function physicalTablesOf(
 }
 
 /**
- * Whether a block this row's settling reads was cleared by the tombstone of a deletion confirmed
- * after event `seq` (03-deletion «删除执行时的版本表», "replay"): a block of its `write.base` events,
- * or a `restated/*` block of an earlier deletion confirmation or cancellation whose results list
- * the row; not one this event lists itself (`own`), which it takes away anyway. Only in a replay
- * from empty storage, where the log carries that later tombstone already: such a deletion's
- * `deletions` row is not there yet (or confirmed after `seq`). A block cleared by a deletion
- * confirmed before `seq` was pending when this event was first applied, and is read no more there
- * too: not counted. Addresses, `removed_by` and metadata blocks only.
+ * What the blocks cleared ahead say of a row at a deletion confirmation or cancellation, in a replay
+ * from empty storage (03-deletion «删除执行时的版本表», "replay"). A block is cleared ahead when the
+ * tombstone that cleared it is later in the log than this event (`removed_by` greater than `seq`):
+ * when the event was first applied the block was there. Addresses, `removed_by` and metadata blocks
+ * only (`results/<k>/target`, `positions`, a cancellation's `target`); never a tombstone's own
+ * blocks, which a replay in batches may not have appended yet.
+ *
+ * - `ahead`: a contribution block (../store/erased.ts `CONTRIBUTION`) of one of the row's
+ *   `write.base` events is cleared ahead, by any deletion: the row before this event is not the
+ *   row the event first met (the items of those blocks are absent, 09 §3.2).
+ * - `later`: a deletion confirmed after this event touches the row, and its confirmation settles
+ *   the row again. Told from: (i) such a contribution block that neither this event lists (`own`)
+ *   nor a deletion pending at this event does (`pending_blocks`, the deletion a cancellation
+ *   cancels left out): only a deletion not yet confirmed here can have listed it; (ii) on a row
+ *   that is `ahead`, a `restated/*` block of this event itself, or one cleared ahead, not listed by
+ *   this event or a deletion pending here, of an earlier deletion confirmation or cancellation
+ *   that touches the row as "the start o" has it (its `results/<k>/target` names the row, or its
+ *   positions — a cancellation's: those of the deletion it cancels — list a contribution block of
+ *   the row); a cleared restatement cannot tell which item it restates; (iii) a block of this
+ *   event's own result for the row (`results/<k>/…`).
  */
 async function clearedLater(
   tx: ReadTx,
-  seq: Seq,
+  ev: ApplyEvent,
   tableId: string,
   rowId: string,
   seqs: readonly number[],
   own: ReadonlySet<string>,
-): Promise<boolean> {
-  /** The tombstone clearing block `c` is of a deletion confirmed after `$at`. */
-  const later = (at: string) => `EXISTS (SELECT 1 FROM content t
-      LEFT JOIN deletions d ON d.id = (t.body::jsonb ->> 'deletion')
-      WHERE t.seq = c.removed_by AND t.path = 'target'
-        AND (d.confirmed_seq IS NULL OR d.confirmed_seq > ${at}))`;
-  const ofEvents = await tx.query<{ seq: unknown; path: string }>(
-    `SELECT c.seq, c.path FROM ${rawContentOf("$1", "x.removed_by > $2")} c WHERE ${later("$2")}`,
-    [[...seqs], seq] as never,
+  cancelled: Seq | undefined,
+): Promise<{ ahead: boolean; later: boolean }> {
+  const seq = ev.seq;
+  const pendingHere = `EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq
+      AND p.path = c.path AND p.deletion_seq <> $3)`;
+  type Cleared = { seq: unknown; path: string; pending: boolean };
+  const byLater = (x: Cleared) => !x.pending && !own.has(`${Number(x.seq)} ${x.path}`);
+  const ofEvents = await tx.query<Cleared>(
+    `SELECT c.seq, c.path, ${pendingHere} AS pending
+     FROM ${rawContentOf("$1", "x.removed_by > $2")} c`,
+    [[...seqs], seq, cancelled ?? -1] as never,
   );
-  const ofRestated = await tx.query<{ seq: unknown; path: string }>(
-    `SELECT c.seq, c.path FROM events e JOIN content c ON c.seq = e.seq
-     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $1
-       AND c.path LIKE 'restated/%' AND c.removed_by > $1 AND ${later("$1")}
-       AND EXISTS (SELECT 1 FROM content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
-         AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $2
-         AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $3)`,
-    [seq, tableId, rowId] as never,
+  const contributions = ofEvents.rows.filter((x) => CONTRIBUTION.test(x.path));
+  const ahead = contributions.length > 0;
+  // (iii), and this event's own restatements: cleared, they are cleared ahead by a later deletion
+  // (its own tombstone lists none of them; no earlier deletion could).
+  const gone = [...ev.blocks].filter(([, b]) => b.state !== "present").map(([path]) => path);
+  let mine: string | undefined;
+  for (const [path, b] of ev.blocks) {
+    const m = /^results\/(\d+)\/target$/.exec(path);
+    if (m === null || b.state !== "present") continue;
+    const t = b.value as Obj;
+    if (t["table"] === tableId && (t["row"] ?? t["entity"]) === rowId) mine = m[1];
+  }
+  const ownResult = mine !== undefined && gone.some((p) => p.startsWith(`results/${mine}/`));
+  if (contributions.some(byLater) || ownResult) return { ahead, later: true };
+  if (!ahead) return { ahead, later: false };
+  if (gone.some((p) => /^restated\/\d+$/.test(p))) return { ahead, later: true };
+  const ofRestated = await tx.query<Cleared>(
+    `SELECT c.seq, c.path, ${pendingHere} AS pending FROM events e JOIN content c ON c.seq = e.seq
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $2
+       AND c.path LIKE 'restated/%' AND c.removed_by > $2
+       AND (EXISTS (SELECT 1 FROM content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
+           AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $4
+           AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $5)
+         OR EXISTS (SELECT 1 FROM content q,
+             jsonb_array_elements(q.body::jsonb) AS pos
+           WHERE q.path = 'positions' AND q.body IS NOT NULL
+             AND q.seq = CASE WHEN e.type = 'deletion.confirmed' THEN e.seq ELSE
+               (SELECT d.confirmed_seq FROM content t JOIN deletions d
+                  ON d.id = (t.body::jsonb ->> 'deletion')
+                WHERE t.seq = e.seq AND t.path = 'target') END
+             AND (pos ->> 'seq')::bigint = ANY($1)
+             AND (pos ->> 'path') ~ $6))`,
+    [[...seqs], seq, cancelled ?? -1, tableId, rowId, CONTRIBUTION.source] as never,
   );
-  return [...ofEvents.rows, ...ofRestated.rows].some((x) => !own.has(`${Number(x.seq)} ${x.path}`));
+  return { ahead, later: ofRestated.rows.some(byLater) };
 }
 
 /**
@@ -1282,6 +1339,7 @@ async function lastGiven(
   events: readonly { seq: unknown }[],
   bySeq: ReadonlyMap<number, Record<string, JsonValue>>,
   written: ReadonlyMap<Seq, { valid: ValidParam | undefined; now: BizPoint } | undefined>,
+  goneBySeq: ReadonlyMap<number, readonly string[]> = new Map(),
 ): Promise<Map<string, StoredItem>> {
   const isState = table.time.type === "state";
   const r = await tx.query<{ seq: unknown; path: string; body: string }>(
@@ -1313,16 +1371,24 @@ async function lastGiven(
   for (const e of events) {
     const seq = Number(e.seq);
     const blocks = bySeq.get(seq) ?? {};
-    for (const [path, v] of Object.entries(blocks)) {
+    const gone = new Set(goneBySeq.get(seq) ?? []);
+    const paths = [
+      ...Object.keys(blocks),
+      ...[...gone].filter((p) => /^fields\/(f\d+)\/(\d+)$/.test(p)),
+    ];
+    for (const path of paths) {
+      const v = blocks[path];
       const f = /^fields\/(f\d+)\/(\d+)$/.exec(path);
       const x = /^existence\/(\d+)$/.exec(path);
       if (f === null && x === null) continue;
       const target = f !== null ? (f[1] as string) : "existence";
       const kk = Number(f !== null ? f[2] : (x as RegExpExecArray)[1]);
       const k = `${seq}/${target}/${kk}`;
-      const own = v as Obj;
+      const own = v as Obj | undefined;
       const later = byItem.get(k) ?? [];
       const last = later.at(-1);
+      if (own === undefined && last === undefined) continue;
+      if (last === undefined && isState && gone.has(`span/${target}/${kk}`)) continue;
       // The judgement: the latest restatement, or the item's own blocks.
       let status: string;
       let valid: ReturnType<typeof storedValid>;
@@ -1332,7 +1398,7 @@ async function lastGiven(
           ? interval((last.block["valid"] ?? last.block["seen_valid"]) as JsonValue | undefined)
           : storedValid(null, null);
       } else {
-        status = own["status"] as string;
+        status = (own as Obj)["status"] as string;
         const span = blocks[`span/${target}/${kk}`] as Obj | undefined;
         valid =
           isState && span !== undefined
