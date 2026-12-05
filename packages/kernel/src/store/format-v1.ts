@@ -59,6 +59,15 @@ export const SESSION_SETTINGS = [
   "SET standard_conforming_strings = on",
 ] as const;
 
+/** `erased_stretches`: the same statement where the tables are made and where format 6 adds it. */
+export const ERASED_STRETCHES_DDL = `CREATE TABLE erased_stretches (
+  table_id ${T} NOT NULL,           -- the base table's ID
+  row_id ${T} NOT NULL,             -- row or entity ID
+  rec_from BIGINT NOT NULL,         -- o: the stretch's first operation
+  rec_to BIGINT NOT NULL,           -- c: the deletion's confirmation, the stretch's end (excluded)
+  PRIMARY KEY (table_id, row_id, rec_to)
+);`;
+
 export const KERNEL_TABLES: readonly KernelTable[] = [
   // ---- (a) facts ----
   {
@@ -419,6 +428,16 @@ CREATE INDEX premise_decls_target ON premise_decls (target_row);`,
   PRIMARY KEY (item_event, field_id, k, target)
 );
 CREATE INDEX premise_edges_target ON premise_edges (target);`,
+  },
+  {
+    // A row's or entity's stretch of record time a tombstone erased from its version cells (the
+    // decision record version-table-after-erasure.md §3, §4): [rec_from, rec_to) is [o, c), c the
+    // deletion's confirmation, o the earliest write of the row whose contribution blocks it lists.
+    // No field, no business time, no value; by table ID, not physical table.
+    name: "erased_stretches",
+    class: "materialized",
+    reconciled: true,
+    ddl: ERASED_STRETCHES_DDL,
   },
   // fts (full-text index) is listed in §8 but not built in v1.
 

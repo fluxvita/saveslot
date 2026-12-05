@@ -18,6 +18,7 @@ import type { NewEvent } from "../log/build.ts";
 import { appendOperation } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
 
 /** Why a tombstone is written (09 §5.9 `target.reason`), with the trigger of its operation. */
@@ -34,7 +35,7 @@ async function positionsToClear(tx: ReadTx, confirmed: Seq): Promise<{ seq: Seq;
   const listed = JSON.parse(r.rows[0]?.body ?? "[]") as { seq: Seq; path: string }[];
   if (listed.length === 0) return [];
   const removed = await tx.query<{ seq: unknown; path: string }>(
-    "SELECT seq, path FROM content WHERE seq = ANY($1) AND removed_by IS NOT NULL",
+    `SELECT c.seq, c.path FROM ${rawContentOf("$1", "x.removed_by IS NOT NULL")} c`,
     [[...new Set(listed.map((p) => p.seq))]] as never,
   );
   const gone = new Set(removed.rows.map((x) => `${Number(x.seq)} ${x.path}`));
