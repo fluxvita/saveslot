@@ -17,6 +17,8 @@ import {
   CoreError,
   canonical,
   isObject,
+  LANGUAGE_TAG,
+  MAX_LABEL,
   recordContext,
   recordKey,
   type TableDocument,
@@ -267,7 +269,9 @@ function checkTable(t: unknown, path: string): TableDocument {
       throw invalid(`${path}/fields/${i}`, "a field with a name and a type");
     }
     names.add(f["name"]);
+    checkLabels(f["labels"], `${path}/fields/${i}/labels`);
   }
+  checkLabels(t["labels"], `${path}/labels`);
   const key = t["external_key"];
   // Records are kept as a mirror of the source's: each needs the ID the source gives it.
   if (
@@ -286,6 +290,23 @@ function checkTable(t: unknown, path: string): TableDocument {
     );
   }
   return t as unknown as TableDocument;
+}
+
+/** Labels, when given: names by language tag, each 1–MAX_LABEL characters. */
+function checkLabels(labels: unknown, param: string): void {
+  if (labels === undefined) return;
+  if (
+    !isObject(labels) ||
+    !Object.entries(labels).every(
+      ([tag, label]) =>
+        LANGUAGE_TAG.test(tag) &&
+        typeof label === "string" &&
+        label.trim() !== "" &&
+        label.length <= MAX_LABEL,
+    )
+  ) {
+    throw invalid(param, `names by language tag, each 1–${MAX_LABEL} characters`);
+  }
 }
 
 function invalid(param: string, expected: string): CoreError {

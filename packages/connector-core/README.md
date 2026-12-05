@@ -28,6 +28,7 @@ connector-core is a **library, not a service**. A host server creates it, mounts
 - [Connect a connector](#connect-a-connector)
 - [What a connector reports](#what-a-connector-reports)
 - [Show a source's records](#show-a-sources-records)
+- [Names in people's languages](#names-in-peoples-languages)
 - [Subscribe a slot](#subscribe-a-slot)
 - [How changes reach a slot](#how-changes-reach-a-slot)
 - [API](#api)
@@ -148,11 +149,12 @@ const page = await core.records(account, sources[0].id, {
 });
 // { records: [{ key: { record_id: "w1" }, fields: { record_id: "w1", start_at: "…", kg: 61.2 },
 //               deleted: false, updatedAt: "2026-12-01T08:00:00.000Z", seq: 17 }],
+//   table: { name: "weight", fields: [...], labels: { en: "Weight", "zh-CN": "体重" }, ... },
 //   next: "eyJzIjoi…" }   // null on the last page
 ```
 
 - Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), as if it were not there. A slot or table the layout does not have is `404 not_found` (`reason: source_table`); the slot and the table are found whatever their case.
-- `fields` are the values the connector wrote, opened with the host key, the source key's included.
+- `fields` are the values the connector wrote, opened with the host key, the source key's included. `table` is the table as the connector declared it, for naming the columns (see [Names in people's languages](#names-in-peoples-languages)) and reading the fields' types.
 - Records the source deleted are included, with `deleted: true` and their source key as their only fields (their data is dropped when the source deletes them), so the page can show them as deleted.
 - Records come in the order of their source key (by its bytes). The cursor is opaque and belongs to the table it was given for, of that source account; another one is `400 invalid_argument` (`reason: cursor`). Paging visits every record once, also when records change between pages: a record keeps its place, a changed one shows its new values when its page is read.
 - `limit` out of 1–200 is `400 invalid_argument` (`reason: limit`).
@@ -165,6 +167,21 @@ const page = await core.records(account, sources[0].id, {
 ```
 
 `records` counts what is kept; `deleted` what the source deleted, which `records(…)` lists too.
+
+## Names in people's languages
+
+A connector may say what its tables and fields are called in people's languages: `labels` on a table or a field of its layout, by BCP 47 language tag (`{ en: "Weight", "zh-CN": "体重" }`; the connector SDK's `labels`, and its `commonFields` for fields many sources share). connector-core keeps them with the layout, and gives them in `sources()` (each table and field) and with a page of `records()` (`table`). A draft whose labels are not names by language tag, each 1–200 characters, is `400 invalid_argument` (`reason: malformed`, `param` naming them).
+
+`displayName(item, language)` picks the name to show for a table or a field: the label of that language, then of a shorter form of the tag (`zh-Hant-TW`, `zh-Hant`, `zh`); then, for a tag with a script or a region, the tag without its script (`zh-Hans-CN` as `zh-CN`), the script a region writes (`zh-HK` as `zh-Hant`), the region a script alone stands for (`zh-Hans` as `zh-CN`, `zh-Hant` as `zh-TW`), and any label of the same language in the same script; then the `en` one, then the description, then the name. Tags are matched whatever their case, so a host can pass the tag the device gives (`zh-Hans-CN` on iOS and Android). A connector that gave no labels still gets a name: its description, else the field's name.
+
+```ts
+import { displayName } from "@fluxvita/saveslot-connector-core";
+
+const columns = page.table.fields.map((f) => ({ field: f.name, title: displayName(f, "zh-CN") }));
+// [{ field: "kg", title: "体重" }, { field: "start_at", title: "开始时间" }, ...]
+```
+
+A slot's schema has no labels, and the service refuses the key: the target table a subscription creates leaves them out (its descriptions are the ones `subscribe`'s own `labels` give, see below). Units are not labelled: they come from the unit vocabulary, which a host can name once for every source.
 
 ## Subscribe a slot
 
@@ -195,7 +212,7 @@ const subscription = await core.subscribe({
 
 `subscribe` creates the target table in the slot, with:
 
-- the chosen fields, as the connector declared them;
+- the chosen fields, as the connector declared them, without their `labels`;
 - the source key, and an `origin` field naming the source account;
 - `origin` and the source key as the table's source key, so two sources never collide;
 - the event time when the source table's time field is chosen, no time otherwise;
@@ -240,7 +257,7 @@ sequenceDiagram
 | `connections(account)` | The account's connections, newest first: `id`, `sourceAccount`, `source`, `installation`, `label`, `status`, `createdAt`, `lastReportAt`. |
 | `disconnect(account, id)` | Stops a connection; `404` when it is not the account's. What it reported stays. |
 | `sources(account)` | Source accounts, their record counts, layouts, tables and fields, and each table's `counts` (`records` kept, `deleted`). |
-| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | One table's records, read-only, in pages: `{ records: [{ key, fields, deleted, updatedAt, seq }], next }`. Deleted records included and marked; ordered by source key; `limit` 50 by default, at most 200. |
+| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | One table's records, read-only, in pages: `{ records: [{ key, fields, deleted, updatedAt, seq }], table, next }`. Deleted records included and marked; ordered by source key; `limit` 50 by default, at most 200. |
 | `subscribe(request)` | Creates the target table, fills it; the subscription. |
 | `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, `behind` (changes not synced yet), `skipped` (records the slot refused), and `connection` (the service connection it writes with, so the host can keep it out of the person's own agents and keys). |
 | `skipped(account, id)` | The records a subscription's slot refused: `recordKey`, the service's `code` and `message`, `at`. |
@@ -248,6 +265,12 @@ sequenceDiagram
 | `catchUp()` | Syncs every subscription that is behind; clears expired idempotency keys. |
 | `idle()` | Waits for the syncs under way (tests, shutdown). |
 | `forgetAccount(account)` | Deletes everything kept for the account: connections, records, subscriptions. `{ connections }`: the service connections of its subscriptions, to revoke. |
+
+### Helpers
+
+| Function | |
+|---|---|
+| `displayName(item, language)` | The name to show for a table or a field (`{ name, description?, labels? }`) in a BCP 47 language: see [Names in people's languages](#names-in-peoples-languages). |
 
 ### Database adapters
 

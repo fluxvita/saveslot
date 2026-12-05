@@ -20,6 +20,7 @@ import {
   type ConnectorManifest,
   ConnectorPlatform,
   type ConnectorProvider,
+  commonFields,
   SaveslotError,
   type SchemaBuilder,
   SlotRecord,
@@ -222,6 +223,34 @@ describe("ConnectorClient against the local service", () => {
       calls.length = 0;
       await build(new Provider("mail")).init();
       expect(calls).not.toContain("POST /v1/drafts");
+    },
+    T,
+  );
+
+  it(
+    "init makes the slot without the labels, which the service does not keep, and writes go on",
+    async () => {
+      const labelled: TableDefinition = {
+        ...MESSAGES,
+        labels: { en: "Messages", "zh-CN": "邮件" },
+        fields: [
+          ...MESSAGES.fields.map((f) =>
+            f.name === "subject" ? { ...f, labels: { en: "Subject", "zh-CN": "主题" } } : f,
+          ),
+          commonFields.device,
+        ],
+      };
+      const sdk = build(new Provider("mail_labels", [labelled]));
+      await sdk.init();
+      // Refused once for the labels, then made without them.
+      expect(calls.filter((c) => c === "POST /v1/drafts")).toHaveLength(2);
+      expect((await sdk.write(messages(1))).created).toBe(1);
+      const r = await viaSocket()("http://saveslot.local/v1/slots/mail_labels/schema", {
+        headers: { authorization: `Bearer ${session}` },
+      });
+      const schema = JSON.stringify(await r.json());
+      expect(schema).toContain('"device"');
+      expect(schema).not.toContain('"labels"');
     },
     T,
   );

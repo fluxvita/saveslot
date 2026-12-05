@@ -66,6 +66,7 @@ describe("records", () => {
     await write(core, token, [nightOp("n1", { app: "Sleep as Android" }), nightOp("n2")]);
     const page = await core.records("acc_ada", sourceAccount, { slot: "health", table: "sleep" });
     expect(page).toEqual({
+      table: sleepTable(),
       records: [
         {
           key: { record_id: "n1" },
@@ -149,7 +150,7 @@ describe("records", () => {
     const { sourceAccount } = await connected(core);
     expect(
       await core.records("acc_ada", sourceAccount, { slot: "health", table: "sleep" }),
-    ).toEqual({ records: [], next: null });
+    ).toEqual({ table: sleepTable(), records: [], next: null });
   });
 });
 
