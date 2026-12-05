@@ -1307,3 +1307,53 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, �
     }
   });
 });
+
+describe("parseEvent: schema.migration_failed with its cause at v = 2 (§5.5, §6.8)", () => {
+  const failed = SAMPLES["schema.migration_failed"] as Sample;
+  const built = (cause: string, v = 2): Sample => ({
+    header: { ...failed.header, v },
+    blocks: { target: { migration_id: MIGRATION, reason: "build_failed", cause } },
+  });
+
+  it("v = 1 without a cause, as before; v = 2 with one of the closed set", () => {
+    expect(parse(failed)).toMatchObject({ ok: true });
+    for (const cause of [
+      "conversion",
+      "constraint",
+      "table_written",
+      "rule_eval_failed",
+      "no_progress",
+      "switch_failed",
+      "other",
+    ])
+      expect(parse(built(cause))).toMatchObject({ ok: true });
+  });
+
+  it("refuses a cause at v = 1, v = 2 without one, a cause not in the set, and one with verify_failed", () => {
+    expect(issues(parse(built("conversion", 1)))).toContain("header.v: cause only at v = 2");
+    expect(issues(parse({ ...failed, header: { ...failed.header, v: 2 } }))).toContain(
+      "header.v: 2 without cause",
+    );
+    expect(issues(parse(built("timeout")))).toContain("target: cause");
+    const verify = built("conversion");
+    expect(
+      issues(
+        parse({
+          ...verify,
+          blocks: { target: { ...(verify.blocks["target"] as object), reason: "verify_failed" } },
+        }),
+      ),
+    ).toContain("target: cause only with build_failed");
+  });
+
+  it("a parser knowing it at v = 1 only (0.3.x) refuses v = 2: unknown_version, not skipped", () => {
+    const versions = FORMAT_VERSIONS as unknown as Record<string, readonly number[]>;
+    const kept = versions["schema.migration_failed"] as readonly number[];
+    versions["schema.migration_failed"] = [1];
+    try {
+      expect(parse(built("conversion"))).toMatchObject({ ok: false, kind: "unknown_version" });
+    } finally {
+      versions["schema.migration_failed"] = kept;
+    }
+  });
+});

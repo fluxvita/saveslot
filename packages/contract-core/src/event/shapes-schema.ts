@@ -21,6 +21,7 @@ import {
   EFFECTIVE_VALUE_RULES,
   FIELD_TYPES,
   GRANULARITIES,
+  MIGRATION_FAILURE_CAUSES,
   MIGRATION_FAILURE_REASONS,
   REF_TARGETS,
   ROUNDINGS,
@@ -566,9 +567,13 @@ export const SCHEMA_SHAPES: Record<string, ShapeChecker> = {
     deps(v["deps"], `${at}.deps`, issues);
   },
   MigrationFailedTarget(v, at, issues) {
-    if (!keys(v, at, ["migration_id", "reason"], [], issues)) return;
+    if (!keys(v, at, ["migration_id", "reason"], ["cause"], issues)) return;
     check(id("migration", v["migration_id"]), at, "migration_id", issues);
     check(oneOf(MIGRATION_FAILURE_REASONS, v["reason"]), at, "reason", issues);
+    if ("cause" in v) {
+      check(oneOf(MIGRATION_FAILURE_CAUSES, v["cause"]), at, "cause", issues);
+      check(v["reason"] === "build_failed", at, "cause only with build_failed", issues);
+    }
   },
 };
 

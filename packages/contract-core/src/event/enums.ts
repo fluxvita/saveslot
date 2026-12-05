@@ -247,6 +247,17 @@ export type ChangeClass = (typeof CHANGE_CLASSES)[number];
 /** §6.8 `schema.migration_failed` reason. */
 export const MIGRATION_FAILURE_REASONS = ["build_failed", "verify_failed"] as const;
 export type MigrationFailureReason = (typeof MIGRATION_FAILURE_REASONS)[number];
+/** §6.8 `schema.migration_failed` cause: the rough cause of a `build_failed` (08 «失败与崩溃»). */
+export const MIGRATION_FAILURE_CAUSES = [
+  "conversion",
+  "constraint",
+  "table_written",
+  "rule_eval_failed",
+  "no_progress",
+  "switch_failed",
+  "other",
+] as const;
+export type MigrationFailureCause = (typeof MIGRATION_FAILURE_CAUSES)[number];
 
 /** §6.8 `item.refreshed` cause. */
 export const REFRESH_CAUSES = [

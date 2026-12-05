@@ -45,6 +45,7 @@ import {
   compileChange,
   compiledWarnings,
   filledDocument,
+  migrationItem,
   type TightenedCheck,
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
@@ -79,7 +80,7 @@ export interface SchemaChangeReceipt {
     /** The rows each derived table the switch fills gets (04-contract «schema_draft»): applied, as
      *  filled; pending, as tried on submission, and empty when the receipt is read back. */
     readonly derived_changed: readonly { readonly table: string; readonly rows: number }[];
-    /** The pause its migration would hold the tenant for (read/migration-estimate.ts); none without one. */
+    /** About how long until its new version takes effect (read/migration-estimate.ts); none without a rebuild. */
     readonly estimated_seconds?: number;
   };
   readonly outcome: "applied" | "pending";
@@ -264,17 +265,23 @@ export async function draftChangeInTx(
       current_sv: current.sv,
     });
   // One change at a time (08 «状态机»): a migration still running refuses the draft.
-  const migrating = await tx.query<{ target_sv: unknown }>(
-    "SELECT target_sv FROM migrations WHERE slot_id = $1 AND state NOT IN ('switched', 'failed')",
+  const migrating = await tx.query<{ draft_id: string; target_sv: unknown }>(
+    "SELECT draft_id, target_sv FROM migrations WHERE slot_id = $1 AND state NOT IN ('switched', 'failed')",
     [slot.slot],
   );
   const running = migrating.rows[0];
-  if (running !== undefined)
+  if (running !== undefined) {
+    const item = await migrationItem(tx, running.draft_id);
     throw new SchemaDraftError("draft_outdated", "a migration of the slot is running", {
       reason: "migrating",
       current_sv: current.sv,
-      migration: { target_sv: Number(running.target_sv), state: "building" },
+      migration: {
+        target_sv: Number(running.target_sv),
+        state: "building",
+        ...(item !== undefined ? { item } : {}),
+      },
     });
+  }
 
   // The slot's policy (its `slot.policy_set`), the next version number, the names still resolvable.
   const policyRow = await tx.query<{ body: string | null; policy_version: unknown }>(

@@ -1,6 +1,6 @@
-// A migration that rebuilds tables, built and switched in one write transaction
-// (03-data-model/08-schema-migration.md «物理做法»: «构建与切换（一个写事务）», «失败与崩溃»;
-// 09-event-format §5.5; the decision record `schema-migration-one-transaction.md`): after a crash
+// A migration that rebuilds tables, built in batches and switched in one write transaction
+// (03-data-model/08-schema-migration.md «物理做法»: «分批构建», «切换事务», «失败与崩溃»;
+// 09-event-format §5.5; the decision record `rebuild-a-table-online-in-batches.md`): after a crash
 // that left it started, on opening (`resumeMigrations`, what the host calls before the tenant
 // serves); a write with the earlier `sv` between the confirmation and the build, carried over; a
 // build that fails, recorded, the earlier version still current and no table left. Each checked
@@ -182,7 +182,9 @@ describe("a migration started and not over, taken up on opening", () => {
       const slot = await draftMetres("cm");
       await confirmOnly(slot, `m_${"2".repeat(16)}`);
       const r = await resumeMigrations(s.store, { now: now() });
-      expect(r.map((x: Any) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+      expect(r.map((x: Any) => [x.outcome, x.reason, x.cause])).toEqual([
+        ["failed", "build_failed", "conversion"],
+      ]);
       expect(
         await one("SELECT sv, state FROM schema_versions WHERE slot_id = $1 ORDER BY sv", [slot]),
       ).toEqual([
@@ -367,7 +369,9 @@ describe("confirmed through resolve: built and switched at once", () => {
       const slot = await draftMetres();
       await confirmOnly(slot, `m_${"V".repeat(16)}`);
       const r: Any[] = await resumeMigrations(s.store, { now: now() });
-      expect(r.map((x) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+      expect(r.map((x) => [x.outcome, x.reason, x.cause])).toEqual([
+        ["failed", "build_failed", "conversion"],
+      ]);
       expect(r[0].detail).toMatch(
         new RegExp(`table t1, row ${row}: field f1 .*\\(out_of_range\\)`),
       );
@@ -1079,7 +1083,9 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
           now: now(),
           testing: { at: (p) => (p === point ? "SELECT 1/0" : undefined) },
         });
-        expect(r.map((x: Any) => [x.outcome, x.reason])).toEqual([["failed", "build_failed"]]);
+        expect(r.map((x: Any) => [x.outcome, x.reason, x.cause])).toEqual([
+          ["failed", "build_failed", "other"],
+        ]);
         await leftAsItWas(slot);
         await replaysTheSame();
       },
@@ -1143,8 +1149,8 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
       expect((await attempt()).map((x: Any) => [x.outcome, x.sqlState])).toEqual([
         ["deferred", "53200"],
       ]);
-      expect((await attempt()).map((x: Any) => [x.outcome, x.reason])).toEqual([
-        ["failed", "build_failed"],
+      expect((await attempt()).map((x: Any) => [x.outcome, x.reason, x.cause])).toEqual([
+        ["failed", "build_failed", "no_progress"],
       ]);
       expect(await one("SELECT task FROM task_cursors")).toEqual([]);
       await leftAsItWas(slot);
@@ -1225,8 +1231,12 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
       // The fourth step counts the third mark and builds no more: the failure, the build's tables
       // and state gone, the tenant serving.
       expect(
-        (await resumeMigrations(s.store, { now: now() })).map((x: Any) => [x.outcome, x.reason]),
-      ).toEqual([["failed", "build_failed"]]);
+        (await resumeMigrations(s.store, { now: now() })).map((x: Any) => [
+          x.outcome,
+          x.reason,
+          x.cause,
+        ]),
+      ).toEqual([["failed", "build_failed", "no_progress"]]);
       expect(await one("SELECT migration_id FROM migration_builds")).toEqual([]);
       await leftAsItWas(slot);
       await replaysTheSame();
@@ -1645,11 +1655,12 @@ describe("writes refused while a migration builds (08 «迁移中的写入»)", 
             op: 0,
             table: "home.runs",
             field: "distance",
+            path: "ops/0/set/distance",
             code: "migrate_failed",
             reason: "out_of_range",
           },
         ],
-        migration: { target_sv: 2, state: "building" },
+        migration: { target_sv: 2, state: "building", item: expect.stringMatching(/^pi_/) },
       };
       // Confirmed, its build not begun.
       expect(await refusal(w(big))).toEqual(expected);
@@ -1714,11 +1725,12 @@ describe("writes refused while a migration builds (08 «迁移中的写入»)", 
             op: 0,
             table: "home.budget",
             field: "amount",
+            path: "ops/0/set/amount",
             code: "migrate_failed",
             reason: "constraint",
           },
         ],
-        migration: { target_sv: 2, state: "building" },
+        migration: { target_sv: 2, state: "building", item: expect.stringMatching(/^pi_/) },
       });
       await w({
         table: "budget",
@@ -1773,7 +1785,11 @@ describe("writes refused while a migration builds (08 «迁移中的写入»)", 
         { value: "2", unit: "km" },
       ]);
       const r = await runMigration(s.store, { id, now: now() });
-      expect([r.outcome, (r as Any).reason]).toEqual(["failed", "build_failed"]);
+      expect([r.outcome, (r as Any).reason, (r as Any).cause]).toEqual([
+        "failed",
+        "build_failed",
+        "constraint",
+      ]);
       expect(await one("SELECT sv, state FROM schema_versions ORDER BY sv")).toEqual([
         { sv: 1, state: "current" },
         { sv: 2, state: "failed" },
@@ -1822,8 +1838,16 @@ describe("writes refused while a migration builds (08 «迁移中的写入»)", 
       ).toEqual({
         code: "validation_failed",
         reason: "write",
-        details: [{ op: 0, table: "home.budget", code: "migrate_failed", reason: "table_written" }],
-        migration: { target_sv: 2, state: "building" },
+        details: [
+          {
+            op: 0,
+            table: "home.budget",
+            path: "ops/0",
+            code: "migrate_failed",
+            reason: "table_written",
+          },
+        ],
+        migration: { target_sv: 2, state: "building", item: expect.stringMatching(/^pi_/) },
       });
       await w({ table: "runs", intent: "insert", set: { distance: { value: "2", unit: "km" } } });
       expect((await runMigration(s.store, { id, now: now() })).outcome).toBe("switched");

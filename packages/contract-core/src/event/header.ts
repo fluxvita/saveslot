@@ -47,7 +47,7 @@ type CallerHead<
 };
 
 /** Head event produced by the kernel itself: `actor` is `system`, with a `trigger`. */
-type SystemHead<T extends string, G extends Trigger> = HeaderBase<T> & {
+type SystemHead<T extends string, G extends Trigger, V extends number = 1> = HeaderBase<T, V> & {
   readonly actor: SystemPrincipal;
   readonly op?: never;
   readonly trigger: G;
@@ -135,7 +135,12 @@ export type SchemaMigrationStartedHeader = Member<"schema.migration_started"> & 
 export type SchemaSwitchedHeader =
   | (Member<"schema.switched"> & InSlot)
   | (SystemHead<"schema.switched", "migration"> & InSlot);
-export type SchemaMigrationFailedHeader = SystemHead<"schema.migration_failed", "migration"> &
+/** At `v` = 2 when its target carries `cause` (§5.5). */
+export type SchemaMigrationFailedHeader = SystemHead<
+  "schema.migration_failed",
+  "migration",
+  1 | 2
+> &
   InSlot;
 
 // --- §5.6 – §5.10 -----------------------------------------------------------------------------
@@ -357,7 +362,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "schema.superseded": [1],
   "schema.migration_started": [1],
   "schema.switched": [1],
-  "schema.migration_failed": [1],
+  "schema.migration_failed": [1, 2],
   "source.recorded": [1],
   "write.head": [1],
   "write.base": [1],

@@ -38,6 +38,7 @@ import {
   type CompiledSchema,
   canonicalize,
   type JsonValue,
+  type MigrationFailureCause,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import {
@@ -51,7 +52,13 @@ import {
 } from "../apply/apply.ts";
 import { tableMapOf, tightenedOf } from "../apply/convert.ts";
 import { RebuildFailed, SWITCH_PLACEHOLDER } from "../apply/model.ts";
-import { BATCH_CELLS, cellsOf, rebuildSegment, tableChecksum } from "../apply/rebuild.ts";
+import {
+  BATCH_CELLS,
+  cellsOf,
+  RebuildError,
+  rebuildSegment,
+  tableChecksum,
+} from "../apply/rebuild.ts";
 import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
 import { type TightenedCheck, tightenedWithout } from "../schema/index.ts";
@@ -105,7 +112,7 @@ async function valuesConvert(
   if (x === undefined) return;
   const sources = await sourcesOf(tx, x.seq, `sources/${x.path.slice("fields/".length)}`);
   throw new MigrationFailed(
-    "build_failed",
+    "conversion",
     `table ${x.table}, row ${x.row}: field ${x.field} written in operation ${x.op} (event ${x.seq}, sources ${sources.length > 0 ? sources.join(" ") : "none"}) does not convert (${x.why})`,
   );
 }
@@ -160,6 +167,8 @@ export type MigrationStepResult =
       readonly migration: string;
       readonly to: number;
       readonly reason: "build_failed" | "verify_failed";
+      /** The rough cause of a build failure (08 «失败与崩溃» `cause`); none for a verification failure. */
+      readonly cause?: MigrationFailureCause;
       /**
        * What failed, for the host's log (08 «失败与崩溃»: the detail is in the service log): IDs and
        * the kind of failure, never a value. Not in the log of events; a failure read back has none.
@@ -173,9 +182,11 @@ type FailReason = "build_failed" | "verify_failed";
 class MigrationFailed extends Error {
   override readonly name = "MigrationFailed";
   readonly reason: FailReason;
-  constructor(reason: FailReason, message: string) {
+  readonly failureCause: MigrationFailureCause;
+  constructor(cause: MigrationFailureCause, message: string) {
     super(message);
-    this.reason = reason;
+    this.reason = "build_failed";
+    this.failureCause = cause;
   }
 }
 
@@ -210,6 +221,17 @@ export function sqlStateOf(e: unknown): string | undefined {
  * What an error out of a migration's build is (08-schema-migration «失败与崩溃»): the build failing,
  * recorded with this reason; or `retry`, which propagates and leaves the migration started. Pure.
  */
+/**
+ * The rough cause a build failure is recorded with (08 «失败与崩溃» `cause`): the path that failed it,
+ * `other` for an error none of them names. None for a verification failure.
+ */
+export function migrationFailureCause(e: unknown): MigrationFailureCause | undefined {
+  if (e instanceof MigrationFailed) return e.failureCause;
+  if (e instanceof RebuildFailed) return e.failure === "verify" ? undefined : "conversion";
+  if (e instanceof RebuildError) return "conversion";
+  return "other";
+}
+
 export function migrationErrorClass(e: unknown): FailReason | "retry" {
   if (e instanceof MigrationFailed) return e.reason;
   if (e instanceof RebuildFailed) return e.failure === "verify" ? "verify_failed" : "build_failed";
@@ -264,8 +286,17 @@ async function standing(tx: ReadTx, id: string): Promise<MigrationStepResult> {
      WHERE e.type = 'schema.migration_failed' AND c.body::jsonb ->> 'migration_id' = $1`,
     [id],
   );
-  const reason = (JSON.parse(r.rows[0]?.body ?? "{}") as { reason?: FailReason }).reason;
-  return { outcome: "failed", migration: id, to: m.to, reason: reason ?? "build_failed" };
+  const t = JSON.parse(r.rows[0]?.body ?? "{}") as {
+    reason?: FailReason;
+    cause?: MigrationFailureCause;
+  };
+  return {
+    outcome: "failed",
+    migration: id,
+    to: m.to,
+    reason: t.reason ?? "build_failed",
+    ...(t.cause !== undefined ? { cause: t.cause } : {}),
+  };
 }
 
 /** The tenant's migrations started and not over, by ID (one at a time per slot). */
@@ -385,18 +416,21 @@ const asNeverWritten = (p: Plan): Set<string> =>
   );
 
 /** Fails the build when a table changed as never written was written since (08 step 2). */
-async function neverWrittenHolds(tx: ReadTx, p: Plan): Promise<Set<string>> {
-  const written = await writtenTables(
+/** The tables of the old version the log wrote. */
+const writtenOf = (tx: ReadTx, p: Plan): Promise<Set<string>> =>
+  writtenTables(
     tx,
     p.from.compiled.tables.map((t) => t.id),
   );
+
+/** The tables compiled as never written are still not written: else the build fails. */
+function neverWrittenHolds(p: Plan, written: ReadonlySet<string>): void {
   for (const t of asNeverWritten(p))
     if (written.has(t))
       throw new MigrationFailed(
-        "build_failed",
+        "table_written",
         `table ${t}, changed as never written, was written`,
       );
-  return written;
 }
 
 /** The position of the log's last event (0: none). */
@@ -602,7 +636,8 @@ async function startBuild(
   p: Plan,
   inject: (point: MigrationStepPoint) => Promise<void>,
 ): Promise<void> {
-  const written = await neverWrittenHolds(tx, p);
+  const written = await writtenOf(tx, p);
+  neverWrittenHolds(p, written);
   const rebuilt = tablesToBuild(p.from.compiled, p.to.compiled, written).flatMap((t) => {
     const r = rebuiltOf(p, t);
     return r === undefined ? [] : [r];
@@ -645,7 +680,7 @@ async function switchBuild(
       upTo: await tailOf(tx),
     },
   );
-  const written = await neverWrittenHolds(tx, p);
+  const written = await writtenOf(tx, p);
   const rebuiltIds = tablesToBuild(p.from.compiled, p.to.compiled, written);
   const rebuilt = rebuiltIds.flatMap((t) => {
     const r = rebuiltOf(p, t);
@@ -667,6 +702,9 @@ async function switchBuild(
     const again = started ? await pendingRows(tx, m.id, t.id, Number.MAX_SAFE_INTEGER) : [];
     await convertRows(tx, p, t, [...again, ...rest], inject);
   }
+  // In the spec's order: the rows left converted, then the tables never written, then the
+  // constraints tightened.
+  neverWrittenHolds(p, written);
   // A constraint tightened without a backfill: the rows' counts on the rebuilt tables, and on any
   // other table (kept on its physical table) the positions counted now.
   const broken =
@@ -683,7 +721,7 @@ async function switchBuild(
     ).reduce((a, x) => a + x.rows, 0);
   if (broken > 0)
     throw new MigrationFailed(
-      "build_failed",
+      "constraint",
       `${broken} position(s) breaking a constraint tightened without a backfill`,
     );
   const fills = fillBlocks(rebuilt, await rowFills(tx, m.id));
@@ -708,7 +746,7 @@ async function switchBuild(
   } catch (e) {
     if (!(e instanceof FillFailed)) throw e;
     throw new MigrationFailed(
-      "build_failed",
+      "rule_eval_failed",
       `derived table ${e.table.id}: its rule fails on the rebuilt data`,
     );
   }
@@ -859,7 +897,15 @@ async function prepare(
     if (v === "count") {
       const n = await countMark(tx, id, k);
       if (n >= (k === "batch" ? NO_PROGRESS_LIMIT : SWITCH_FAILURE_LIMIT))
-        return { over: await recordFailure(tx, id, "build_failed", now) };
+        return {
+          over: await recordFailure(
+            tx,
+            id,
+            "build_failed",
+            k === "batch" ? "no_progress" : "switch_failed",
+            now,
+          ),
+        };
     }
   }
   const unit = await nextUnit(
@@ -879,6 +925,7 @@ async function recordFailure(
   tx: Tx,
   id: string,
   reason: FailReason,
+  cause: MigrationFailureCause | undefined,
   now: string,
 ): Promise<MigrationStepResult> {
   const m = await migrationOf(tx, id);
@@ -890,14 +937,28 @@ async function recordFailure(
     events: [
       {
         type: "schema.migration_failed",
+        // 2 with a cause (09 §5.5), which only a build failure has.
+        v: cause !== undefined && reason === "build_failed" ? 2 : 1,
         slot: m.slot,
         trigger: "migration",
-        blocks: { target: { migration_id: id, reason } },
+        blocks: {
+          target: {
+            migration_id: id,
+            reason,
+            ...(cause !== undefined && reason === "build_failed" ? { cause } : {}),
+          },
+        },
       } as never,
     ],
   });
   await applyEvents(tx, eventsOf(op));
-  return { outcome: "failed", migration: id, to: m.to, reason };
+  return {
+    outcome: "failed",
+    migration: id,
+    to: m.to,
+    reason,
+    ...(cause !== undefined && reason === "build_failed" ? { cause } : {}),
+  };
 }
 
 /**
@@ -933,7 +994,9 @@ export async function migrationStep(
 ): Promise<MigrationStepResult> {
   const me = o.owner ?? THIS_PROCESS;
   const fail = async (reason: FailReason, e: unknown) => {
-    const r = await store.write((tx) => recordFailure(tx, o.id, reason, o.now));
+    const r = await store.write((tx) =>
+      recordFailure(tx, o.id, reason, migrationFailureCause(e), o.now),
+    );
     return r.outcome === "failed" && e instanceof Error ? { ...r, detail: e.message } : r;
   };
   let prepared: Awaited<ReturnType<typeof prepare>>;
@@ -971,7 +1034,15 @@ export async function migrationStep(
       })
       .catch(() => 0);
     if (n >= (kind === "batch" ? NO_PROGRESS_LIMIT : SWITCH_FAILURE_LIMIT))
-      return store.write((tx) => recordFailure(tx, o.id, "build_failed", o.now));
+      return store.write((tx) =>
+        recordFailure(
+          tx,
+          o.id,
+          "build_failed",
+          kind === "batch" ? "no_progress" : "switch_failed",
+          o.now,
+        ),
+      );
     throw e;
   }
 }

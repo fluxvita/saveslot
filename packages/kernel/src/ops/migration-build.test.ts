@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { RebuildFailed } from "../apply/model.ts";
-import { migrationErrorClass, sqlStateOf } from "./migration-build.ts";
+import { RebuildError } from "../apply/rebuild.ts";
+import { migrationErrorClass, migrationFailureCause, sqlStateOf } from "./migration-build.ts";
 
 /** An error of a store, as either one carries a database's: a code and a SQLSTATE. */
 const fromDb = (sqlState: string, code = "query_failed") =>
@@ -57,5 +58,26 @@ describe("migrationErrorClass", () => {
     expect(sqlStateOf(fromDb("57014"))).toBe("57014");
     expect(sqlStateOf(Object.assign(new Error("x"), { sqlState: "nope" }))).toBeUndefined();
     expect(sqlStateOf(null)).toBeUndefined();
+  });
+});
+
+describe("migrationFailureCause (08 «失败与崩溃» `cause`)", () => {
+  it("a value that does not convert in a rebuild: conversion; a verification failure: none", () => {
+    expect(migrationFailureCause(new RebuildFailed("build", 9 as never, "does not convert"))).toBe(
+      "conversion",
+    );
+    expect(
+      migrationFailureCause(
+        new RebuildError("r_1" as never, { ok: false, field: "f1" as never, why: "out_of_range" }),
+      ),
+    ).toBe("conversion");
+    expect(migrationFailureCause(new RebuildFailed("verify", 9 as never, "checksum"))).toBe(
+      undefined,
+    );
+  });
+
+  it("any other error not retried: other", () => {
+    expect(migrationFailureCause(fromDb("22012"))).toBe("other");
+    expect(migrationFailureCause(new Error("a defect"))).toBe("other");
   });
 });

@@ -29,6 +29,7 @@ import type {
   FieldStatus,
   Intent,
   LiteralResult,
+  MigrationFailureCause,
   MigrationFailureReason,
   PendingDeletionsMode,
   PremiseRange,
@@ -428,6 +429,8 @@ export interface BackfillSegmentBlock {
 export interface MigrationFailedTarget {
   readonly migration_id: MigrationId;
   readonly reason: MigrationFailureReason;
+  /** Only with `build_failed`, and then the event is at `v` = 2 (§5.5). */
+  readonly cause?: MigrationFailureCause;
 }
 
 // =============================================================================================

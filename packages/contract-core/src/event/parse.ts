@@ -387,6 +387,16 @@ export function parseEvent(
       else check(!uses, "header.v", "the slot's description only at v = 2", issues);
     }
   }
+  // §5.5: a `schema.migration_failed` is at v = 2 exactly when its target carries `cause`.
+  if (type === "schema.migration_failed") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    const t = blocks["target"];
+    if (isObject(t)) {
+      const has = "cause" in t;
+      if (v === 2) check(has, "header.v", "2 without cause", issues);
+      else check(!has, "header.v", "cause only at v = 2", issues);
+    }
+  }
   // §5.2: an import raises the restore count, so it is at least 1; the user it registers is its
   // actor.
   if (type === "tenant.imported") {

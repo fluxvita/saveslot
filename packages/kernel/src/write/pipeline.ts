@@ -3176,7 +3176,11 @@ async function writeIn(
         {
           reason: "write",
           details: refused,
-          migration: { target_sv: building.targetSv, state: "building" },
+          migration: {
+            target_sv: building.targetSv,
+            state: "building",
+            ...(building.item !== undefined ? { item: building.item } : {}),
+          },
         },
       );
   }

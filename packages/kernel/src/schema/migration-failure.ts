@@ -182,3 +182,20 @@ export async function migrationFailure(
     tablesToBuild(from.compiled, to.compiled, written),
   );
 }
+
+/**
+ * The `schema_change` item a migration's draft waited on (04-contract-types `MigrationStatus.item`):
+ * the item created by the operation that submitted the draft. None for a draft that took effect
+ * by the policy, whose build started without one.
+ */
+export async function migrationItem(tx: ReadTx, draft: string): Promise<string | undefined> {
+  const r = await tx.query<{ item: string | null }>(
+    `SELECT (ci.body::jsonb ->> 'item') AS item FROM events s
+     JOIN content cs ON cs.seq = s.seq AND cs.path = 'target'
+     JOIN events i ON i.op = s.op AND i.type = 'item.created'
+     JOIN content ci ON ci.seq = i.seq AND ci.path = 'target'
+     WHERE s.type = 'schema.draft_submitted' AND (cs.body::jsonb ->> 'draft_id') = $1`,
+    [draft],
+  );
+  return r.rows[0]?.item ?? undefined;
+}

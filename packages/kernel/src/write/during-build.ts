@@ -16,12 +16,14 @@ import { convertFieldValue, type TableMap, tableMapOf, tightenedOf } from "../ap
 import type { NewEvent } from "../log/index.ts";
 import type { WriteValidationDetail } from "../request/types.ts";
 import { breaksField, tightenedWithout } from "../schema/index.ts";
-import { versionOf } from "../schema/migration-failure.ts";
+import { migrationItem, versionOf } from "../schema/migration-failure.ts";
 import type { ReadTx } from "../store/ports.ts";
 
 /** What a write on a slot is checked against while one of its migrations builds. */
 export interface BuildWriteChecks {
   readonly targetSv: number;
+  /** The `schema_change` item it was confirmed by; none for a build started by the policy. */
+  readonly item?: string;
   /** Per base table in both versions: its map into the new version, and the new fields tightened without a backfill. */
   readonly tables: ReadonlyMap<
     string,
@@ -43,8 +45,8 @@ export async function buildWriteChecks(
   tx: ReadTx,
   slot: string,
 ): Promise<BuildWriteChecks | undefined> {
-  const r = await tx.query<{ from_sv: unknown; target_sv: unknown }>(
-    "SELECT from_sv, target_sv FROM migrations WHERE slot_id = $1 AND state = 'started'",
+  const r = await tx.query<{ draft_id: string; from_sv: unknown; target_sv: unknown }>(
+    "SELECT draft_id, from_sv, target_sv FROM migrations WHERE slot_id = $1 AND state = 'started'",
     [slot],
   );
   const m = r.rows[0];
@@ -72,7 +74,13 @@ export async function buildWriteChecks(
         : [],
     ),
   );
-  return { targetSv: Number(m.target_sv), tables, neverWritten };
+  const item = await migrationItem(tx, m.draft_id);
+  return {
+    targetSv: Number(m.target_sv),
+    ...(item !== undefined ? { item } : {}),
+    tables,
+    neverWritten,
+  };
 }
 
 const baseOf = (s: CompiledSchema, id: string): CompiledBaseTable | undefined => {
@@ -108,7 +116,7 @@ export function refusedDuringBuild(
     const table = names.table(target.table);
     if (checks.neverWritten.has(target.table)) {
       if (!refusedOps.has(op))
-        out.push({ op, table, code: "migrate_failed", reason: "table_written" });
+        out.push({ op, table, path: `ops/${op}`, code: "migrate_failed", reason: "table_written" });
       refusedOps.add(op);
       continue;
     }
@@ -143,10 +151,12 @@ export function refusedDuringBuild(
       if (reason === undefined) continue;
       seen.add(field);
       refusedOps.add(op);
+      const name = names.field(target.table, field);
       out.push({
         op,
         table,
-        field: names.field(target.table, field),
+        field: name,
+        path: `ops/${op}/set/${name}`,
         code: "migrate_failed",
         reason,
       });

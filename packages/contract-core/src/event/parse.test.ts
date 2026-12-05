@@ -724,16 +724,17 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(withBlock(policyInitial, "ctx", ctx)))).toContain("ctx: only at v = 2");
   });
 
-  it("slot.policy_set at v = 3, and every other type but schema.compiled at v = 2: unknown_version", () => {
+  it("slot.policy_set at v = 3, and every other type but schema.compiled and schema.migration_failed at v = 2: unknown_version", () => {
     expect(parse(withHeader(policyChange, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
     for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    // Every type but slot.policy_set and schema.compiled has no version 2: the table says so.
+    // Every type but slot.policy_set, schema.compiled and schema.migration_failed has no version 2:
+    // the table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
-    ).toEqual(["slot.policy_set", "schema.compiled"]);
+    ).toEqual(["slot.policy_set", "schema.compiled", "schema.migration_failed"]);
   });
 
   it("a parser knowing slot.policy_set at v = 1 only (as before this version) refuses v = 2: it does not read it as 1", () => {
