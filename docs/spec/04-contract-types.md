@@ -1183,6 +1183,7 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  overdue?: true;                // past its expiry but not yet physically erased (still open, decisions empty)
   /** derived is the number of derived writes of the confirmation (one for each derived partition), as in the receipt of a resent confirmation; not the number of
    *  derived values changed that the first receipt gives, and the two are not directly comparable (the log does not record derived values before and after; data-model "Deletion · What the preview and the receipt must state", the totals). */
   totals: { sources: number; rows: number; derived: number };

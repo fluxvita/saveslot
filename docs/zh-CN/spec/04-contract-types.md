@@ -1185,6 +1185,7 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  overdue?: true;                // 已到期但尚未物理删除（仍是 open，decisions 为空）
   /** derived 是确认那次的派生写入条数（每个派生分区一条），与确认重发时的回执相同；不是首次回执的派生值改动条数，两者不能直接比较
    *  （日志不记派生值的改前改后值，data-model「删除 · 预览与回执要写明的内容」的总量）。 */
   totals: { sources: number; rows: number; derived: number };
