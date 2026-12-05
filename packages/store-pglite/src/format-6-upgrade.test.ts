@@ -23,7 +23,17 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { indexSet } from "@fluxvita/saveslot-kernel/testing";
+import {
+  createKeyCache,
+  entitiesByKey,
+  entitiesByKeyWhole,
+  existingKeys,
+  existingKeysWhole,
+  indexSet,
+  similarKeys,
+  similarKeysWhole,
+  tableKeys,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
@@ -179,6 +189,11 @@ const added = (s: PgliteTenantStore) =>
           ORDER BY ordinal_position DESC LIMIT 1`,
       )
     ).rows[0]?.c,
+    entityKeys: (
+      await tx.query<{ t: string }>(
+        "SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' AND tablename = 'entity_keys'",
+      )
+    ).rows.map((r) => r.t),
   }));
 
 /** The kernel's index set of every physical base table, as the step builds it, in its order. */
@@ -273,6 +288,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           readLogLast: "evaluated_at",
           deletion: back.deletion,
           requestKey: ["key"],
+          entityKeys: [],
         });
         // Nothing of part 7 either: no new column, no new table.
         expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
@@ -291,6 +307,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.lastVer).toHaveLength(1);
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
         expect(now.readLogLast).toBe("fetched_rows");
+        expect(now.entityKeys).toEqual(["entity_keys"]);
       } finally {
         await t.close();
       }
@@ -683,6 +700,90 @@ describe("deletion_versions", () => {
         expect(await vers(t)).toEqual(before);
         const rec = await reconcileLog({ live: t, scratch: scratch.store });
         expect(rec.mismatches).toEqual([]);
+      } finally {
+        await t.close();
+        await scratch.close();
+      }
+    },
+    T,
+  );
+});
+
+describe("entity_keys", () => {
+  it(
+    "filled by the upgrade from row_origins and the stored key blocks: as a replay builds it; lookups as the whole-table reading",
+    async () => {
+      const BUDGETS = {
+        name: "budgets",
+        kind: "base",
+        description: "a budget by category over time",
+        time: { type: "state", granularity: "date" },
+        fields: [
+          { name: "category", type: "text", required: true, description: "the category" },
+          { name: "amount", type: "text", description: "how much" },
+        ],
+        entity_key: ["category"],
+      };
+      const { dir, s } = await made([BUDGETS]);
+      const budget = (category: string, amount: string, more: Record<string, unknown> = {}) => ({
+        intent: "update",
+        table: "budgets",
+        entity_key: { category },
+        set: { amount },
+        valid_from: "2026-10-01",
+        ...more,
+      });
+      const food = await w(s, [budget("food", "1")]);
+      const travel = await w(s, [budget("travel", "2")]);
+      await w(s, [budget("Food Supplies", "3")]);
+      // Created and revoked by one request: no key cell, a version all the same.
+      await w(s, [
+        budget("zz", "4"),
+        { intent: "revoke", table: "budgets", entity_key: { category: "zz" } },
+      ]);
+      await w(s, [budget("food", "5", { ver: food.ops[0].ver })]);
+      const gone = await w(s, [
+        {
+          intent: "revoke",
+          table: "budgets",
+          entity: travel.ops[0].target.entity,
+          ver: travel.ops[0].ver,
+        },
+      ]);
+      expect(gone.status).toBe("saved");
+      await toFormat5(s);
+
+      const t = await current().open(ref(dir));
+      const scratch = await current().open(ref(tenantDir()), { create: true });
+      try {
+        const rows = await t.read(
+          async (tx) =>
+            (await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM entity_keys")).rows[0]?.n,
+        );
+        expect(Number(rows)).toBe(4);
+        const r = await reconcileLog({ live: t, scratch });
+        expect(r.mismatches).toEqual([]);
+        expect(r.tables.find((x) => x.name === "entity_keys")?.rows).toBe(4);
+        const defs = await t.read((tx) => physicalDefinitions(tx));
+        const table = [...defs.values()][0] as Any;
+        await t.read(async (tx) => {
+          const stored = await tableKeys(tx, table);
+          for (const k of stored.values()) {
+            expect(await entitiesByKey(tx, table, k)).toEqual(
+              await entitiesByKeyWhole(tx, table, k),
+            );
+            expect(await similarKeys(tx, table, k, [], createKeyCache())).toEqual(
+              await similarKeysWhole(tx, table, k),
+            );
+          }
+          expect(await existingKeys(tx, table, 10)).toEqual(await existingKeysWhole(tx, table, 10));
+          expect(await existingKeys(tx, table, 10)).toEqual([
+            "travel",
+            "food",
+            "zz",
+            "Food Supplies",
+          ]);
+        });
       } finally {
         await t.close();
         await scratch.close();

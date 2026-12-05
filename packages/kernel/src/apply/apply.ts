@@ -72,6 +72,12 @@ import {
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
 import { eraseStretchIn } from "./erase.ts";
+import {
+  KeyConversionError,
+  setEntityKeys,
+  setLastRecFrom,
+  versionsOfTable,
+} from "./entity-keys.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
@@ -1727,6 +1733,19 @@ async function insert(tx: Tx, table: string, columns: readonly string[], row: re
   );
 }
 
+/**
+ * Sets `entity_keys` rows: a key from the log that does not convert to the current version's shape
+ * is the log at odds with this kernel.
+ */
+async function keyed(seq: Seq, f: () => Promise<void>): Promise<void> {
+  try {
+    await f();
+  } catch (e) {
+    if (e instanceof KeyConversionError) throw new ApplyError("inconsistent", seq, e.message);
+    throw e;
+  }
+}
+
 async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
   switch (c.kind) {
     case "tenant_id":
@@ -1899,6 +1918,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         await tx.query("DELETE FROM counts WHERE table_id = $1", [t]);
         await tx.query("DELETE FROM erased_stretches WHERE table_id = $1", [t]);
         await tx.query("DELETE FROM deletion_versions WHERE table_id = $1", [t]);
+        await tx.query("DELETE FROM entity_keys WHERE table_id = $1", [t]);
       }
       await tx.query("DELETE FROM catalog WHERE slot_id = $1", [c.slot]);
       await one(tx, seq, "DELETE FROM slots WHERE id = $1", [c.slot], `no slot ${c.slot}`);
@@ -2104,6 +2124,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "row_origin_drop":
       await tx.query("DELETE FROM row_origins WHERE row_id = $1", [c.row_id]);
+      await tx.query("DELETE FROM entity_keys WHERE entity_id = $1", [c.row_id]);
       return;
     case "sources_state":
       await tx.query("UPDATE sources SET deletion_state = $2 WHERE seq = ANY($1)", [
@@ -2271,6 +2292,24 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "last_ver":
       await tx.query(lastVerSql(c.table), [c.row_id]);
+      return;
+    case "entity_key":
+      await keyed(seq, async () =>
+        setEntityKeys(tx, c.table, c.table.physical.table, await versionsOfTable(tx, c.table.id), [
+          c.entity,
+        ]),
+      );
+      return;
+    case "entity_key_last":
+      await setLastRecFrom(tx, c.table_id, c.table, c.entity);
+      return;
+    case "entity_keys_switch":
+      for (const x of c.tables) {
+        if (x.rebuilt) {
+          const versions = await versionsOfTable(tx, x.table.id);
+          await keyed(seq, () => setEntityKeys(tx, x.table, x.table.physical.table, versions));
+        } else await setLastRecFrom(tx, x.table.id, x.table.physical.table);
+      }
       return;
     case "rows_replace":
       await tx.query(`DELETE FROM "${c.table}" WHERE ${c.key} = $1`, [c.id]);

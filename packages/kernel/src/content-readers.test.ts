@@ -150,6 +150,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does; which items a deletion's restatement gives as having no value (noValueSources: whether the block an item's source rows name holds `no_value` or `uncovered` and no `value`, never the value), to write their source rows as apply does; the result targets of deletion confirmations and cancellations (metadata), to fill deletion_versions as apply does (run)",
       readers: { physicalDefinitions: 1, noValueSources: 1, run: 1 },
     },
+    "apply/entity-keys.ts": {
+      why: "the entity key index: an entity's key from the blocks of its creating event as the store holds them, a block a pending deletion lists included (a pending deletion is judged where the index is read, write/keys.ts); `apply` and the upgrade to format 6 set the index by it",
+      readers: { storedKeys: 1 },
+    },
     "apply/row-items.ts": {
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },

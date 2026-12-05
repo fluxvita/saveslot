@@ -363,7 +363,7 @@ export type Change =
       readonly columns: readonly string[];
       readonly rows: readonly (readonly SqlValue[])[];
     }
-  /** No write creates the row any more (a deletion's `recreated`). */
+  /** No write creates the row any more (a deletion's `recreated`); its `entity_keys` row goes too. */
   | { readonly kind: "row_origin_drop"; readonly row_id: string }
   /** Source data's deletion state (`sources.deletion_state`): a deletion pending, cancelled. */
   | {
@@ -500,6 +500,30 @@ export type Change =
       readonly table_id: string;
       readonly row_id: string;
       readonly op: Seq;
+    }
+  /**
+   * An entity of a table with `entity_key`: its `entity_keys` row set from the stored blocks of the
+   * event `row_origins` names (./entity-keys.ts), after its `row_origin`.
+   */
+  | { readonly kind: "entity_key"; readonly table: CompiledBaseTable; readonly entity: string }
+  /**
+   * An entity of a table with `entity_key`, after its cells changed: its `last_rec_from` set again
+   * from version table `<table>__ver`. Nothing when it has no `entity_keys` row.
+   */
+  | {
+      readonly kind: "entity_key_last";
+      readonly table_id: string;
+      readonly table: string;
+      readonly entity: string;
+    }
+  /**
+   * A switch, after its version took effect: each table of the new version with `entity_key`, its
+   * `last_rec_from` set again from its version table; a rebuilt one's keys set again as well (a
+   * key written before the switch, in the new version's shape).
+   */
+  | {
+      readonly kind: "entity_keys_switch";
+      readonly tables: readonly { readonly table: CompiledBaseTable; readonly rebuilt: boolean }[];
     }
   /** A row's or entity's rows of a business table, replaced by its settled current version. */
   | {

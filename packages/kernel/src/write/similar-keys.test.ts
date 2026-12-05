@@ -1,8 +1,8 @@
 // `similarKeys` over a stubbed store (10-types-and-units «相近的键 · 比较范围»: "only the 5,000
 // most recently written are compared"): the 5,000th most recently written entity is compared, the
 // 5,001st is not; what is read of the store is read once a request (`KeyCache`). The store's
-// three reads are answered by their SQL: the keys (`row_origins` with `log_content`), the latest write
-// (`__ver`), the entities with a value.
+// reads are answered by their SQL: the entity key index by pages (`entity_keys`), which key
+// blocks are readable (`log_content` through `READABLE_CONTENT`), the entities with a value.
 
 import type { CompiledBaseTable, EntityId, FieldId } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
@@ -23,24 +23,36 @@ const TABLE = {
 /** A store of entities with keys, the first written the oldest; the count of reads it answered. */
 function stubStore(keys: readonly string[]) {
   const id = (i: number) => `e_${String(i).padStart(26, "0")}`;
+  // The index's rows, the latest written first (`last_rec_from DESC, entity_id`).
+  const rows = keys
+    .map((k, i) => ({
+      entity_id: id(i),
+      origin_seq: i + 1,
+      key_values: JSON.stringify({ f1: k }),
+      last_rec_from: i + 1,
+    }))
+    .reverse();
   const reads = { n: 0 };
   const tx = {
-    query: async (sql: string) => {
+    query: async (sql: string, params: readonly unknown[] = []) => {
       reads.n++;
-      if (sql.includes("FROM row_origins"))
+      if (sql.includes("FROM entity_keys") && sql.includes("ORDER BY last_rec_from DESC")) {
+        const [, limit, at, entity] = params as [string, number, number?, string?];
+        const after =
+          at === undefined
+            ? rows
+            : rows.filter(
+                (r) =>
+                  r.last_rec_from < at || (r.last_rec_from === at && r.entity_id > (entity ?? "")),
+              );
+        return { rows: after.slice(0, limit) };
+      }
+      if (sql.includes("unnest"))
         return {
-          rows: keys.map((k, i) => ({
-            row_id: id(i),
-            path: "fields/f1",
-            body: JSON.stringify({ value: k }),
-          })),
+          rows: (params[0] as number[]).map((seq) => ({ seq, path: "fields/f1/0" })),
         };
-      if (sql.includes("__ver"))
-        return { rows: keys.map((_, i) => ({ row_id: id(i), at: i + 1 })) };
       if (sql.includes("SELECT DISTINCT entity_id"))
-        return { rows: keys.map((_, i) => ({ id: id(i) })) };
-      // The slot's versions, for keys written before a schema switch: none here.
-      if (sql.includes("FROM catalog")) return { rows: [] };
+        return { rows: (params[0] as string[]).map((x) => ({ id: x })) };
       throw new Error(`not stubbed: ${sql}`);
     },
   } as unknown as ReadTx;
