@@ -17,6 +17,7 @@ import {
   query,
   type ReadTx,
   reconcileLog,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -156,7 +157,29 @@ const dump = async () => {
   out["erased_stretches"] = (
     await rows("SELECT to_jsonb(e)::text AS j FROM erased_stretches e ORDER BY 1")
   ).map((x) => x["j"] as string);
+  // Timeless tables' `last_ver`, by row.
+  const timeless = (
+    await rows(
+      `SELECT table_name AS t FROM information_schema.columns
+       WHERE table_schema = current_schema() AND column_name = 'last_ver' ORDER BY 1`,
+    )
+  ).map((x) => x["t"] as string);
+  for (const t of timeless) {
+    out[`${t}.last_ver`] = (
+      await rows(`SELECT jsonb_build_array(row_id, last_ver)::text AS j FROM "${t}" ORDER BY 1`)
+    ).map((x) => x["j"] as string);
+  }
   return out;
+};
+
+/** `x` with row IDs, drawn anew on each play, named by their first appearance in the log. */
+const byPlace = async (x: unknown): Promise<unknown> => {
+  const ids = (
+    await rows(
+      "SELECT target_row FROM events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
+    )
+  ).map((r) => r["target_row"] as string);
+  return JSON.parse(ids.reduce((t, id, i) => t.replaceAll(id, `row${i}`), JSON.stringify(x)));
 };
 
 const fresh = async () => {
@@ -195,15 +218,15 @@ describe("the version table when a deletion is carried out (version-table-after-
       );
       const row = first.ops[0].target.row as string;
       const second = await w(
-        [{ intent: "correct", table: "meals", row, set: { kcal: 15 } }],
-        "no, that meal was 15",
+        [{ intent: "correct", table: "meals", row, set: { kcal: 7777 } }],
+        "no, that meal was 7777",
       );
-      const d = await deleteSaid("no, that meal was 15");
+      const d = await deleteSaid("no, that meal was 7777");
       await execute(d.deletion.id);
       expect(await stretches()).toEqual([{ row, o: second.seq, c: d.seq }]);
       const cells = await cellsOf(row);
       noCellWithin(cells, second.seq, d.seq);
-      expect(JSON.stringify(cells)).not.toContain("15");
+      expect(JSON.stringify(cells)).not.toContain("7777");
       // Before o, as it was; from c, what the confirmation left, intent `deletion` where a cell
       // was carried over c.
       expect(cells.some((x) => Number(x.rec_from) === first.seq && x.rec_to === second.seq)).toBe(
@@ -241,6 +264,7 @@ describe("the version table when a deletion is carried out (version-table-after-
       await execute(d.deletion.id);
       expect(await stretches()).toEqual([{ row: entity, o: second.seq, c: d.seq }]);
       const cells = await cellsOf(entity);
+      expect(cells).not.toEqual([]);
       noCellWithin(cells, second.seq, d.seq);
       const text = JSON.stringify(cells);
       for (const gone of ["2026-11-10", "2026-11-20", "4000"]) expect(text).not.toContain(gone);
@@ -253,46 +277,98 @@ describe("the version table when a deletion is carried out (version-table-after-
     "three (a cleared restatement): the next deletion lists the first one's restatement; both stretches go on either side",
     async () => {
       // #1 45; #2 35; #3 45 again, having seen #2. D1 deletes #2's words, restating #3; D2 deletes
-      // #3's words and lists D1's restatement of it; both confirmed, then carried out in turn.
-      // (The record's order, D2 confirmed after D1 is carried out, is refused at D2's preview in
-      // this version: a deletion on a row a deletion carried out touched.)
-      const first = await w(
+      // #3's words and lists D1's restatement of it; both confirmed, then carried out in either
+      // order. (The record's order, D2 confirmed after D1 is carried out, is refused at D2's
+      // preview in this version: a deletion on a row a deletion carried out touched.)
+      const play = async (order: "12" | "21") => {
+        await fresh();
+        const first = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+          "lunch was 45",
+        );
+        const row = first.ops[0].target.row as string;
+        const second = await w(
+          [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+          "no, lunch was 35",
+        );
+        const third = await w(
+          [
+            {
+              intent: "correct",
+              table: "lunches",
+              row,
+              ver: second.ops[0].ver,
+              set: { amount: "45" },
+            },
+          ],
+          "back to 45",
+        );
+        const d1 = await deleteSaid("no, lunch was 35");
+        const d2 = await deleteSaid("back to 45");
+        expect(
+          (await positionsOf(d2.seq)).filter(
+            (p) => p.seq === d1.seq && p.path.startsWith("restated/"),
+          ),
+        ).not.toEqual([]);
+        for (const d of order === "12" ? [d1, d2] : [d2, d1]) await execute(d.deletion.id);
+        expect(await stretches()).toEqual([
+          { row, o: second.seq, c: d1.seq },
+          { row, o: third.seq, c: d2.seq },
+        ]);
+        const cells = await cellsOf(row);
+        noCellWithin(cells, second.seq, d1.seq);
+        noCellWithin(cells, third.seq, d2.seq);
+        await replaysTheSame();
+        return byPlace({ tables: await dump(), stretches: await stretches() });
+      };
+      const a = await play("12");
+      expect(await play("21")).toEqual(a);
+    },
+    T,
+  );
+
+  it(
+    "after a switch that rebuilt the table: the current and the retired table are both taken, the stretch goes from the current one",
+    async () => {
+      // A deletion on a row written before such a switch is refused at its preview in this
+      // version, so the row is written after it: the retired table is found and erased too, with
+      // no cell of the row in it.
+      const tables = [
+        { ...LUNCH, fields: [...LUNCH.fields, { name: "mood", type: "text", description: "how" }] },
+        MEALS,
+        BUDGET,
+      ];
+      const draft = (await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables },
+      })) as Any;
+      if (draft.outcome === "pending")
+        await resolve(s.store, ctx(), {
+          id: draft.item.id,
+          decision: "confirm",
+          item_ver: draft.item.item_ver,
+        } as never);
+      const lunchTables = (await versionTables()).filter((t) => t.startsWith("t_t1_"));
+      expect(lunchTables).toEqual(["t_t1_v1__ver", "t_t1_v2__ver"]);
+      const at = (ops: unknown[], evidence: string): Promise<Any> =>
+        write(s.store, ctx(), { sv: 2, evidence: [{ kind: "user_message", text: evidence }], ops });
+      const first = await at(
         [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
         "lunch was 45",
       );
       const row = first.ops[0].target.row as string;
-      const second = await w(
+      const second = await at(
         [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
         "no, lunch was 35",
       );
-      const third = await w(
-        [
-          {
-            intent: "correct",
-            table: "lunches",
-            row,
-            ver: second.ops[0].ver,
-            set: { amount: "45" },
-          },
-        ],
-        "back to 45",
-      );
-      const d1 = await deleteSaid("no, lunch was 35");
-      const d2 = await deleteSaid("back to 45");
-      expect(
-        (await positionsOf(d2.seq)).filter(
-          (p) => p.seq === d1.seq && p.path.startsWith("restated/"),
-        ),
-      ).not.toEqual([]);
-      await execute(d1.deletion.id);
-      await execute(d2.deletion.id);
-      expect(await stretches()).toEqual([
-        { row, o: second.seq, c: d1.seq },
-        { row, o: third.seq, c: d2.seq },
-      ]);
-      const cells = await cellsOf(row);
-      noCellWithin(cells, second.seq, d1.seq);
-      noCellWithin(cells, third.seq, d2.seq);
+      const d = await deleteSaid("no, lunch was 35");
+      await execute(d.deletion.id);
+      expect(await stretches()).toEqual([{ row, o: second.seq, c: d.seq }]);
+      const cells = (
+        await rows('SELECT to_jsonb(v)::text AS j FROM "t_t1_v2__ver" v WHERE row_id = $1', [row])
+      ).map((x) => JSON.parse(x["j"] as string));
+      expect(cells).not.toEqual([]);
+      noCellWithin(cells, second.seq, d.seq);
+      expect(JSON.stringify(cells)).not.toContain('"35"');
       await replaysTheSame();
     },
     T,
@@ -355,18 +431,11 @@ describe("the version table when a deletion is carried out (version-table-after-
         expect(shared).not.toEqual([]);
         for (const x of order === "ab" ? [a, b] : [b, a]) await execute(x.deletion.id);
         await replaysTheSame();
-        // Row IDs are drawn anew each time: compared by place.
-        const ids = (
-          await rows(
-            "SELECT target_row FROM events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
-          )
-        ).map((x) => x["target_row"] as string);
-        const text = JSON.stringify({ tables: await dump(), stretches: await stretches() });
-        return JSON.parse(ids.reduce((t, id, i) => t.replaceAll(id, `row${i}`), text));
+        return byPlace({ tables: await dump(), stretches: await stretches() });
       };
       const ab = await play("ab");
       const ba = await play("ba");
-      expect(ab.stretches).toHaveLength(2);
+      expect((ab as Any).stretches).toHaveLength(2);
       expect(ba).toEqual(ab);
     },
     T,

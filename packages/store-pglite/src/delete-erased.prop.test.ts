@@ -187,8 +187,15 @@ const rows = async (q: string, params: unknown[] = []) =>
 
 const seen = { runs: 0, confirmed: 0, executed: 0, stretches: 0, refused: 0, twoStretches: 0 };
 
-/** A refusal this version gives (not implemented, not found, …): the step is skipped. */
-const refused = (e: unknown): boolean => (e as Any)?.code !== undefined;
+/**
+ * A refusal this version gives (not implemented, not found, …): the step is skipped. An internal
+ * error is no refusal, but for one that says the case is not implemented: it fails the run.
+ */
+const refused = (e: unknown): boolean => {
+  const x = e as Any;
+  if (x?.code === undefined) return false;
+  return x.code !== "internal" || x.detail?.reason === "not_implemented";
+};
 
 /** The version tables and `erased_stretches`, row IDs by first appearance in the log. */
 async function dump(): Promise<unknown> {
@@ -207,6 +214,18 @@ async function dump(): Promise<unknown> {
   out["erased_stretches"] = (
     await rows("SELECT to_jsonb(e)::text AS j FROM erased_stretches e ORDER BY 1")
   ).map((x) => x["j"] as string);
+  // Timeless tables' `last_ver`, by row.
+  const timeless = (
+    await rows(
+      `SELECT table_name AS t FROM information_schema.columns
+       WHERE table_schema = current_schema() AND column_name = 'last_ver' ORDER BY 1`,
+    )
+  ).map((x) => x["t"] as string);
+  for (const t of timeless) {
+    out[`${t}.last_ver`] = (
+      await rows(`SELECT jsonb_build_array(row_id, last_ver)::text AS j FROM "${t}" ORDER BY 1`)
+    ).map((x) => x["j"] as string);
+  }
   const ids = (
     await rows(
       "SELECT target_row FROM events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
@@ -420,6 +439,8 @@ describe("deletions carried out: K12 and the order of execution", () => {
         [1, 0],
       ],
     );
+    // The guards below count the generated runs only.
+    for (const k of Object.keys(seen) as (keyof typeof seen)[]) seen[k] = 0;
     await fc.assert(
       fc.asyncProperty(steps, orders, (plan, o) => run(plan, o)),
       {

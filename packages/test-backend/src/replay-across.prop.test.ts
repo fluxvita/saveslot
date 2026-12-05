@@ -18,10 +18,11 @@
 //
 // A table compared while empty on both sides shows nothing. The fixed histories (`EVERY`) put rows
 // in every compared table this version's kernel writes, a conflict item and its resolution among
-// them, and check that they did; the key index among them, with a key transferred. Three are empty
-// on both sides and are named in `EMPTY`: deletions and pending blocks, migrations. The first two
-// are written only by the apply of a `deletion.confirmed`, which no operation makes yet (the
-// `delete` operation is to come); the kernel does not write the last yet. Each is to get its
+// them, and check that they did; the key index among them, with a key transferred. Four are empty
+// on both sides and are named in `EMPTY`: deletions and pending blocks, migrations, erased
+// stretches. The first two are written only by the apply of a `deletion.confirmed`, which no
+// operation makes yet (the `delete` operation is to come); the kernel does not write the third
+// yet; the last only by the apply of a `deletion.executed`, which no step here makes. Each is to get its
 // steps here with the feature that writes it. Premises are not taken by the write path yet
 // either: their steps append a head by hand (a restatement or a clearing on a run, covering the
 // items of its insert) and a `premise.changed`, so that `apply` fills both premise tables.
@@ -816,9 +817,9 @@ async function compared(tx: ReadTx): Promise<Map<string, Compared>> {
 /**
  * The compared tables empty on both sides in the fixed histories: no step writes them. `deletions`
  * and `pending_blocks` are written by a confirmed deletion's apply, and no operation confirms one
- * yet.
+ * yet; `erased_stretches` by a tombstone's apply, and no step carries a deletion out.
  */
-const EMPTY = ["deletions", "migrations", "pending_blocks"];
+const EMPTY = ["deletions", "erased_stretches", "migrations", "pending_blocks"];
 
 const cell = testCell();
 const pg = testPostgres(cell);
