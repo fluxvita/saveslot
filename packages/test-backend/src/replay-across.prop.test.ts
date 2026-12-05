@@ -820,7 +820,10 @@ async function compared(tx: ReadTx): Promise<Map<string, Compared>> {
  * operation confirms one yet; `erased_stretches` by a tombstone's apply, and no step carries a
  * deletion out.
  */
+// No step deletes a whole slot here: `deleted_slot_ids` stays empty (that deletion is replayed in
+// store-pglite's slot-deletion tests).
 const EMPTY = [
+  "deleted_slot_ids",
   "deletion_versions",
   "deletions",
   "erased_stretches",
