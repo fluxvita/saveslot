@@ -1065,13 +1065,15 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
       switched({ migration_id: MIGRATION, rebuilt_tables: ["t1"] }, blocks),
       inputs(v2),
     );
-    expect(changes[0]).toEqual({ kind: "ddl", sql: baseTableDdl(rebuilt as never) });
+    // A rebuilt table's physical tables are made by its rebuild (an online build made them already).
+    expect(changes[0]).toEqual({ kind: "ddl", sql: "" });
     const r = changes.find((c) => c.kind === "table_rebuild");
     expect(r).toMatchObject({
       kind: "table_rebuild",
       slot: SLOT,
       from: t1,
       to: rebuilt,
+      ddl: baseTableDdl(rebuilt as never),
       version: { sv: 2 },
       verify: { rows: 1, checksum: HASH },
     });

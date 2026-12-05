@@ -132,19 +132,6 @@ export class FillFailed extends Error {
 }
 
 /**
- * The `write.derived` events with which a switch from `from` to `to` fills derived tables
- * (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»): appended right after the
- * `schema.switched` whose `seq` is `switchedSeq`, in the same operation. Computed before anything is
- * appended, on the base data as it is (the switch keeps the base tables they read). Throws
- * FillFailed when a rule fails on the data: the caller's to report. `recomputed` is each partition
- * as computed here, for applyEvents to take in place of evaluating it again: nothing the operation
- * appends before these writes changes a base table, so apply would compute the same rows.
- *
- * A base table new in `to` has no rows, and no physical table until the switch is applied: a rule
- * reading it reads it empty, from its physical tables made under a savepoint for the fill and
- * rolled back after it (a migration's trial has applied the switch already, and has them).
- */
-/**
  * The mappings the derived tables a switch from `from` to `to` fills held before it, by table ID:
  * group key (JCS) → partition ID. Only a derived table of the slot whose rule changed holds any; a
  * group of the same key keeps its partition ID (06-derived «规则变了时»). Read before the switch is
@@ -170,16 +157,28 @@ export async function heldMappings(
   return held;
 }
 
+/**
+ * The `write.derived` events with which a switch from `from` to `to` fills derived tables
+ * (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»): appended right after the
+ * `schema.switched` whose `seq` is `switchedSeq`, in the same operation. Computed before anything is
+ * appended, on the base data as it is (the switch keeps the base tables they read; a migration
+ * reads the tables its build made). Throws FillFailed when a rule fails on the data: the caller's to
+ * report. `recomputed` is each partition as computed here, for applyEvents to take in place of
+ * evaluating it again: nothing the operation appends before these writes changes a base table, so
+ * apply would compute the same rows.
+ *
+ * A base table new in `to` has no rows, and no physical table until the switch is applied: a rule
+ * reading it reads it empty, from its physical tables made under a savepoint for the fill and
+ * rolled back after it.
+ */
 export async function switchFill(
   tx: Tx,
   from: CompiledSchema,
   to: CompiledSchema,
   switchedSeq: number,
-  /** The mappings held before the switch, when read before it was applied (a migration's trial). */
-  given?: Map<string, Map<string, PartitionId>>,
 ): Promise<{ events: NewEvent[]; recomputed: Map<PartitionId, RecomputedPartition> }> {
   const filled = filledBySwitch(from, to);
-  const held = given ?? (await heldMappings(tx, from, to));
+  const held = await heldMappings(tx, from, to);
   const absent: CompiledBaseTable[] = [];
   if (filled.length > 0)
     for (const t of to.tables) {
