@@ -16,7 +16,11 @@
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { indexSet } from "../apply/indexes.ts";
-import { ERASED_STRETCHES_DDL, KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
+import {
+  ERASED_STRETCHES_DDL,
+  ERASED_STRETCHES_INDEX,
+  KERNEL_FUNCTIONS_DDL,
+} from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
@@ -65,6 +69,7 @@ async function run(tx: UpgradeTx): Promise<void> {
   if (tombstones.rows.length > 0)
     throw new Error("a tombstone in a format 5 log: its erased stretches are not worked out here");
   await tx.query(ERASED_STRETCHES_DDL);
+  await tx.query(ERASED_STRETCHES_INDEX);
   const defs = await physicalDefinitions(tx);
   // Part 3: the column added last and nullable, as a table built in format 6 has it; its value as
   // `apply` keeps it.

@@ -224,8 +224,10 @@ async function removals(
     [seqs] as never,
   );
   for (const x of r.rows) {
-    const reason = (JSON.parse(x.body ?? "{}") as { reason?: string }).reason;
-    out.set(Number(x.seq), { at: x.at, reason: String(reason) });
+    const reason = (JSON.parse(x.body ?? "{}") as { reason?: unknown }).reason;
+    if (typeof reason !== "string")
+      throw new ReadError("internal", "a removed source's tombstone gives no reason");
+    out.set(Number(x.seq), { at: x.at, reason });
   }
   for (const seq of seqs) {
     if (!out.has(seq)) throw new ReadError("internal", "a removed source no tombstone cleared");
