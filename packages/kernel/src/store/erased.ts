@@ -17,7 +17,7 @@ export interface TouchedRow {
 }
 
 /** The blocks of a `write.base` that are a contribution's ("the rows or entities touched"): only these touch its row. */
-const CONTRIBUTION = /^(?:(?:fields|sources|literal|span)\/f\d+\/\d+|span\/existence\/\d+)$/;
+export const CONTRIBUTION = /^(?:(?:fields|sources|literal|span)\/f\d+\/\d+|span\/existence\/\d+)$/;
 
 /**
  * The rows and entities deletion `confirmed` (its `deletion.confirmed`'s seq, c) touches, each with
