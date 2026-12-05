@@ -551,6 +551,43 @@ describe("found in the author's review", () => {
   );
 
   it(
+    "a later page of query, read at its first page's moment: a row whose ref target is inside an erased stretch then is marked, not dangling",
+    async () => {
+      const t1 = await w({
+        ops: [
+          { intent: "insert", table: "topics", valid_from: "2026-11-01", set: { name: "garden" } },
+        ],
+      });
+      const topic = t1.ops[0].target.entity as string;
+      await w({ ops: [{ intent: "insert", table: "items", set: { what: "a", topic } }] });
+      await w({ ops: [{ intent: "insert", table: "items", set: { what: "b", topic } }] });
+      const q = (params: Record<string, unknown>): Promise<Any> =>
+        query(s.store, ctx(), { table: "items", order: [{ field: "what" }], ...params } as never);
+      const first = await q({ limit: 1 });
+      expect(first.rows.map((r: Any) => r.values.what)).toEqual(["a"]);
+      expect(first.rows[0].marks?.partially_deleted).toBeUndefined();
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "y" } }] });
+      // The topic has no cell over the first page's moment.
+      await erase(await tableId("topics"), topic, opOf(t1), opOf(later));
+      const second = await q({ limit: 1, position: first.next_position });
+      expect(second.rows.map((r: Any) => r.values.what)).toEqual(["b"]);
+      expect(second.rows[0].marks?.dangling_ref).toBeUndefined();
+      expect(second.rows[0].marks?.partially_deleted).toBe(true);
+      // The same page in detail: the target gets no summary, and the row is marked.
+      const detailed = await q({ limit: 1, position: first.next_position, detail: "detailed" });
+      expect(detailed.rows[0].marks?.partially_deleted).toBe(true);
+      expect(detailed.rows[0].fields?.topic?.ref).toBeUndefined();
+      // Read now, the topic reads: no mark.
+      const fresh = await q({});
+      expect(fresh.rows.map((r: Any) => r.marks?.partially_deleted)).toEqual([
+        undefined,
+        undefined,
+      ]);
+    },
+    T,
+  );
+
+  it(
     "a ref target out of the caller's range, inside an erased stretch then: no mark on the referencing row",
     async () => {
       const t1 = await w({
