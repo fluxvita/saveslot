@@ -34,6 +34,28 @@ const doc = {
       time: { type: "none" },
       fields: [{ name: "what", type: "text", required: true, description: "what" }],
     },
+    {
+      name: "topics",
+      kind: "base",
+      description: "a topic over time",
+      time: { type: "state", granularity: "date" },
+      fields: [{ name: "name", type: "text", required: true, description: "its name" }],
+    },
+    {
+      name: "items",
+      kind: "base",
+      description: "an item of a topic",
+      time: { type: "none" },
+      fields: [
+        { name: "what", type: "text", required: true, description: "what" },
+        {
+          name: "topic",
+          type: "ref",
+          description: "its topic",
+          ref: { table: "topics", target: "entity" },
+        },
+      ],
+    },
   ],
 };
 
@@ -70,6 +92,13 @@ const w = (params: unknown): Promise<Any> =>
 const h = (params: unknown): Promise<Any> => history(s.store, ctx(), params);
 const rows = <R>(sql: string, params: unknown[] = []) =>
   s.store.read(async (tx) => (await tx.query<R>(sql, params as never)).rows);
+const tableId = async (name: string) =>
+  (
+    await rows<{ id: string }>(
+      "SELECT DISTINCT table_id AS id FROM catalog WHERE structure::jsonb ->> 'name' = $1",
+      [name],
+    )
+  )[0]?.id as string;
 const opOf = (r: Any) => Number(String(r.ops[0].ver).slice(1).split(".")[0]);
 
 /**
@@ -134,10 +163,7 @@ describe("as_of inside an erased stretch", () => {
       });
       const other = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
       const [o, c] = [opOf(b), opOf(other)];
-      const [table] = (
-        await rows<{ id: string }>("SELECT DISTINCT table_id AS id FROM catalog")
-      ).map((x) => x.id);
-      await erase(table as string, row, o, c);
+      await erase(await tableId("notes"), row, o, c);
 
       const at = (seq: number) => h({ table: "notes", row, mode: "as_of", as_of: seq });
       const before = await at(opOf(a));
@@ -162,6 +188,56 @@ describe("as_of inside an erased stretch", () => {
         as_of: c,
       });
       expect(elsewhere.rows.map((r: Any) => r.values.what)).toEqual(["else"]);
+    },
+    T,
+  );
+});
+
+describe("a ref target inside an erased stretch, read at a moment in it", () => {
+  it(
+    "is not revoked then: no dangling_ref; the referencing row is partially deleted, its target given no summary",
+    async () => {
+      const t1 = await w({
+        ops: [
+          { intent: "insert", table: "topics", valid_from: "2026-11-01", set: { name: "garden" } },
+        ],
+      });
+      const topic = t1.ops[0].target.entity as string;
+      const i = await w({
+        ops: [{ intent: "insert", table: "items", set: { what: "seeds", topic } }],
+      });
+      const item = i.ops[0].target.row as string;
+      const t3 = await w({
+        ops: [
+          {
+            intent: "update",
+            table: "topics",
+            entity: topic,
+            ver: t1.ops[0].ver,
+            valid_from: "2026-11-01",
+            set: { name: "yard" },
+          },
+        ],
+      });
+      const x = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "x" } }] });
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "y" } }] });
+      const [o, at, c] = [opOf(t3), opOf(x), opOf(later)];
+      await erase(await tableId("topics"), topic, o, c);
+
+      const read = await h({
+        table: "items",
+        row: item,
+        mode: "as_of",
+        as_of: at,
+        detail: "detailed",
+      });
+      expect(read.rows).toHaveLength(1);
+      const marks = read.rows[0].marks ?? {};
+      expect(marks.dangling_ref).toBeUndefined();
+      expect(marks.partially_deleted).toBe(true);
+      // Before the stretch the row reads with no mark.
+      const before = await h({ table: "items", row: item, mode: "as_of", as_of: opOf(i) });
+      expect(before.rows[0].marks?.partially_deleted).toBeUndefined();
     },
     T,
   );

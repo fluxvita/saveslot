@@ -269,6 +269,8 @@ function marksOf(plan: QueryPlan, r: SelectedRow, facts: RowFacts): WorkMarks | 
     if (typeof v === "string" && facts.revokedTargets?.has(v) === true) {
       out.dangling_ref = [...(out.dangling_ref ?? []), { field: f.name, state: "revoked" }];
     }
+    // A target inside an erased stretch at the time read: not revoked, but not readable then.
+    if (typeof v === "string" && facts.erasedTargets?.has(v) === true) out.partially_deleted = true;
   }
   // Changed premises: those covering a value on this segment (02-integrity «标记出现在哪一行»);
   // with `fields` given, only those covering a field read (04-contract §7).

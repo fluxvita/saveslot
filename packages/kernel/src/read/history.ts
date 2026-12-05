@@ -50,7 +50,7 @@ import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content
 import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
-import { danglingOf, revokedTargets } from "./dangling.ts";
+import { danglingOf, erasedTargets, revokedTargets } from "./dangling.ts";
 import { rowDetails } from "./detail.ts";
 import { type CellEnds, stretchEnds } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
@@ -780,6 +780,20 @@ export async function asOfInTx(
       // as merged (the decision on interval ends, §1, §2).
       const ends = stretchEnds(src, cells, segments);
       const revoked = await gone(segments.map((s) => s.values));
+      // Ref targets inside an erased stretch then: not revoked, and the row is partially deleted.
+      const erasedRefs = await erasedTargets(
+        tx,
+        src,
+        segments.map((s) => ({ values: s.values })),
+        point.seq,
+      );
+      const refErased = (values: Readonly<Record<string, unknown>>) =>
+        src.fields.some(
+          (f) =>
+            f.type === "ref" &&
+            typeof values[f.id] === "string" &&
+            erasedRefs.has(values[f.id] as string),
+        );
       // Each stretch kept, with its ends; in order: by start, those whose start is withheld after
       // the others, in their real order (§4).
       const kept: {
@@ -859,7 +873,7 @@ export async function asOfInTx(
                 : {}),
               ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),
               // A value or an end a removed contribution gave then: not given (03-deletion «版本表»).
-              ...(s.withheld.length > 0 || fromWithheld || toWithheld
+              ...(s.withheld.length > 0 || fromWithheld || toWithheld || refErased(s.values)
                 ? { partially_deleted: true as const }
                 : {}),
             };
@@ -878,10 +892,12 @@ export async function asOfInTx(
       }
       const revoke = cells.find((c) => c.field_id === "existence" && c.revoked === true);
       const dangling = danglingOf(src, values, await gone([values]));
+      // A ref target inside an erased stretch then: not revoked, and the row is partially deleted.
+      const erasedRef = (await erasedTargets(tx, src, [{ values }], point.seq)).size > 0;
       const marks: Marks = {
         ...(recorded.corrected ? { corrected: true as const } : {}),
         ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),
-        ...(withheld ? { partially_deleted: true as const } : {}),
+        ...(withheld || erasedRef ? { partially_deleted: true as const } : {}),
         // The revoke's own operation, not when its cell was last cut.
         ...(revoke !== undefined ? { revoked: { seq: Number(revoke.src_op) as never } } : {}),
       };
