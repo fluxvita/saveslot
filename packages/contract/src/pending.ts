@@ -292,8 +292,10 @@ export interface SchemaChangeDetail extends ItemBase {
 export interface DeletionState {
   /**
    * store: logically_deleted → physically_deleted. backups: retained → expired. residue (copies in
-   * the database's files after the physical deletion): listed only while there are some, from the
-   * execution (retained, since then) until the clean-up after it is done; not listed otherwise.
+   * the database's files after the physical deletion): listed only while there are some or they
+   * cannot be cleaned up, `retained`. Where the deployment cleans up in place: from the execution
+   * (since then) until the clean-up after it is done. Where it cannot clean up in place: from the
+   * confirmation (since then, with `missing`, no `due`) until the grants are supplied.
    */
   place: "store" | "backups" | "residue";
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
