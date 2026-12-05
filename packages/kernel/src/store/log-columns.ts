@@ -1,5 +1,5 @@
 // How the log's tables hold an event header hash and a block checksum (02-architecture §8
-// «存储格式 v1», "哈希与校验和的写法"): 64 lowercase hex characters, all the kernel writes, as 32
+// «存储格式 v1», «哈希与校验和的写法»): 64 lowercase hex characters, all the kernel writes, as 32
 // bytes; any other text (upper case, not hex, another length: only from corruption or an old
 // defect) as it is, in the nullable text column beside, never decoded. Read back, both give the
 // same text, so what export writes and what verify reports do not depend on the column.

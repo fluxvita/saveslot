@@ -67,7 +67,7 @@ export const KERNEL_TABLES: readonly KernelTable[] = [
   // block checksum are stored as 32 bytes when they are 64 lowercase hex characters (all the kernel
   // writes), else as their text in the nullable column beside (corruption, an old defect): read
   // back, both give the same text (log-columns.ts), so what export writes and what verify reports
-  // do not depend on the column (§8 «存储格式 v1», "哈希与校验和的写法"). The step from format 5 has
+  // do not depend on the column (§8 «存储格式 v1», «哈希与校验和的写法»). The step from format 5 has
   // its own copy of this DDL (../upgrade/log-tables.ts).
   {
     name: "log_events",

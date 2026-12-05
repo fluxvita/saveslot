@@ -1,5 +1,5 @@
 // The log's own tables in the step from format 5 to 6 (02-architecture §8 «格式版本、导出、导入与恢复»
-// "5 → 6 这一步里日志的表", «对升级机制的要求»; docs/zh-CN/process/decisions/
+// «5 → 6 这一步里日志的表», «对升级机制的要求»; docs/zh-CN/process/decisions/
 // log-tables-in-an-upgrade.md §1, §2, §5): `events` and `content` are copied into `log_events` and
 // `log_content`, whose hash and checksum are 32 bytes beside a nullable column for any other text,
 // and the step proves, in its own transaction, that nothing the log says changed. The old tables
