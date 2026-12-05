@@ -308,6 +308,20 @@ const sourceIdOfOp = async (op: number) =>
     )
   )[0]?.["source_id"] as string | undefined;
 
+/**
+ * What this version refuses, as the kernel raises it: `internal` with `reason: "not_implemented"`
+ * and the shape refused as `kind` (the service gives it callers as `not_in_this_version`). Its kind,
+ * or undefined for any other error, which is not skipped.
+ */
+const refusedKind = (e: unknown): string | undefined => {
+  const x = e as { code?: unknown; detail?: { reason?: unknown; kind?: unknown } };
+  return x.code === "internal" &&
+    x.detail?.reason === "not_implemented" &&
+    typeof x.detail.kind === "string"
+    ? x.detail.kind
+    : undefined;
+};
+
 const seen = {
   samples: 0,
   deletions: 0,
@@ -318,6 +332,8 @@ const seen = {
   revoked: 0,
   cancelled: 0,
   cancelRefused: 0,
+  /** The kinds refused, at the preview and at a cancellation. */
+  refusedKinds: [] as string[],
 };
 /** The derived table's ID (the slot's second table: `t2`). */
 const dailyId = "t2";
@@ -358,8 +374,10 @@ async function run(plan: readonly Step[]): Promise<void> {
           await resolve(s.store, ctx(), { id: d.id, decision: "cancel" } as never, { anchor });
         } catch (e) {
           // A cancellation this version refuses (a row written after the deletion, …): skipped.
-          if ((e as Any).detail?.reason === "not_implemented") {
+          const kind = refusedKind(e);
+          if (kind !== undefined) {
             seen.cancelRefused++;
+            seen.refusedKinds.push(`cancel:${kind}`);
             continue;
           }
           throw e;
@@ -457,8 +475,12 @@ async function run(plan: readonly Step[]): Promise<void> {
         try {
           p = await previewDeletion(s.store, { sources });
         } catch (e) {
-          if ((e as Any).code === "not_in_this_version") {
+          // A deletion this version refuses (a row written after an earlier deletion, …): refused
+          // at the preview, before anything is appended; skipped.
+          const kind = refusedKind(e);
+          if (kind !== undefined) {
             seen.refused++;
+            seen.refusedKinds.push(`preview:${kind}`);
             continue;
           }
           throw e;
@@ -610,6 +632,19 @@ describe("deletions on a table a derived table reads, against the reference eval
       { kind: "cancel", pick: 0 },
       { kind: "meal", day: 0, course: 1, kcal: 200 },
     ]);
+    // Seed 4's counterexample: a deletion cancelled, its row corrected twice, then deleted again.
+    // The row was written after the earlier (cancelled) deletion: this version refuses the second
+    // deletion at its preview (`ops_after_deletion`), and the property skips it, counted.
+    const refusedBefore = seen.refusedKinds.length;
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 1 },
+      { kind: "delete", picks: [0] },
+      { kind: "cancel", pick: 0 },
+      { kind: "correct", pick: 0, kcal: 101 },
+      { kind: "correct", pick: 0, kcal: 1 },
+      { kind: "delete", picks: [0] },
+    ]);
+    expect(seen.refusedKinds.slice(refusedBefore)).toEqual(["preview:ops_after_deletion"]);
     await fc.assert(
       fc.asyncProperty(steps, (plan) => run(plan)),
       {
