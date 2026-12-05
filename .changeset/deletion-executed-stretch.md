@@ -1,0 +1,5 @@
+---
+"@fluxvita/saveslot-kernel": minor
+---
+
+Carrying out a privacy deletion (`executeDeletion`) now settles the version tables: for each row or entity the deletion touched, its cells over one stretch of record time, from its earliest write whose blocks the deletion lists to the deletion's confirmation, are removed on every physical version table of its table, retired ones included, and the stretch is recorded in the new kernel table `erased_stretches`; a timeless table's `last_ver` is set again. A replay from an empty storage gives the same tables, whatever the order in which deletions are carried out. Such a row's `ver` is at least the confirmation's, its history over the stretch cannot be read by record time, and a correction within it is no longer marked `corrected`. `sources` gives a source a deletion removed with `deletion: {state: "removed", at, reason}`, the tombstone's time and reason, and nothing of its content. Opening a format 5 store whose log holds a tombstone refuses the upgrade to format 6 (`upgrade_failed`).
