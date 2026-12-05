@@ -503,7 +503,8 @@ export const SCHEMA_DRAFT = {
     // One of the two stated exceptions to "descriptions say what a tool does" (05 §4.3, §9): this tool's
     // effect has no confirmation step behind it, so the description keeps the asking sentence for
     // hosts that do not pass `instructions` on.
-    "Show the user the draft (each table, its fields and units) and call it only after they agree: a new slot takes effect as soon as it compiles, the changes described below as automatic (such as a new table) take effect at once, and nothing asks the user to confirm either afterwards.",
+    "A new slot with no tables, or with only the tables of a template the user chose, holds nothing of theirs yet: make it without asking and tell them in a few words that it is there. Name it after the template, or, without one, after what it will hold.",
+    "Tables you design yourself are another matter: tell the user in one plain sentence what you will keep track of (not the fields or units, unless they ask) and call it only after they agree: a new slot takes effect as soon as it compiles, the changes described below as automatic (such as a new table) take effect at once, and nothing asks the user to confirm either afterwards.",
     'To change a slot, submit the document saveslot_catalog gives with level "schema", changed, its IDs and base_version kept. Changes the slot\'s policy makes automatic (a new table, a description, aliases, looser constraints) take effect at once; the others (a rename, a dropped table) wait as a schema_change item, confirmed or rejected with saveslot_resolve. Only a connection that can see every slot can create one, and changing a slot needs every table of it in range.',
     "When creating a slot, write one sentence of description for it (`description`: what it records and what it does not): other agents tell by it which slot to write to.",
     "Fields with a unit take a code from the unit vocabulary, such as km, min or CNY; a count per minute, such as a heart rate, is /min.",
@@ -515,11 +516,11 @@ export const SCHEMA_DRAFT = {
   ],
   params: {
     document: [
-      "The complete schema document. For a new slot: `slot` (its name: ASCII letters, digits and underscores, starting with a letter), `base_version: null`, `timezone` (an IANA name such as Asia/Shanghai; when you do not know the user's time zone, ask them, and do not guess it from their language or this computer), `description` (optional: one sentence on what the slot records and what it does not, at most 500 characters) and `tables`. To change a slot, change the document saveslot_catalog gives with level \"schema\", its IDs and `base_version` kept: by its IDs a renamed table or field is known as the same one. A field left out is not a deletion (it is refused, field_unmatched): to drop fields, list them in the table's `drop_fields`; to drop tables, list them in the document's `drop_tables`.",
+      "The complete schema document. For a new slot: `slot` (its name: ASCII letters, digits and underscores, starting with a letter), `base_version: null`, `timezone` (an IANA name such as Asia/Shanghai; leave it out unless the user told you theirs: SaveSlot fills in the one it knows for them, and when it knows none the call is refused with timezone_unknown: then ask them, and do not guess it from their language or this computer), `description` (optional: one sentence on what the slot records and what it does not, at most 500 characters) and `tables`. To change a slot, change the document saveslot_catalog gives with level \"schema\", its IDs and `base_version` kept: by its IDs a renamed table or field is known as the same one. A field left out is not a deletion (it is refused, field_unmatched): to drop fields, list them in the table's `drop_fields`; to drop tables, list them in the document's `drop_tables`.",
       'Each table has a `name`, `kind: "base"`, a `description`, a `time` and `fields`. `time` is `{type: "event", field}` for one row per happening, where `field` names one of its fields of type `date` or `zoned_datetime` with `required: true`; `{type: "state", granularity: "date"}` for a value that holds over time, optionally with an `entity_key` (the names of required fields that identify one thing, such as a category); or `{type: "none"}`.',
       `Each field has a \`name\`, a \`type\` (one of ${FIELD_TYPES.map((x) => `\`${x}\``).join(", ")}), a \`description\`, and \`required: true\` when it must always be given; a \`quantity\` has a \`unit\`, an \`enum\` its \`values\`, a \`ref\` its \`ref: {table, target}\` (\`target\` is \`row\`, or \`entity\` for a state table).`,
       'A derived table is computed from a base table of the slot and is read-only: it has `kind: "derived"`, a `name`, a `description`, a `rule` and `fields`, and no `time`. `rule` is `{sql, time_dependency}`: `sql` is one SELECT over one base table of the slot, by its name, with each column it gives named by `AS <field name>`; `time_dependency` is `"bucketed"` when it groups rows by a date (a `date` field, or `date_trunc` of one) and `"none"` otherwise. Its fields have a `name` and a `description` only: their types and units come from the rule.',
-      "At least one base table; at most 100 tables and 200 fields in a table.",
+      "No tables at all is fine (add them later); a derived table needs a base table. At most 100 tables and 200 fields in a table.",
       "Tables and fields may have `aliases`: what the user calls them (colloquial names, old names, another language), at most 8; they help match the user's words to the catalog and are not written into a request in place of the name. While a table has had no data written, its time type, `entity_key`, `granularity` and reference targets can be changed in this document.",
       "Names and descriptions are what every agent of this user will read: do not put the user's private words in them.",
     ],
@@ -567,7 +568,7 @@ export const INSTRUCTIONS = {
       {
         // The one gate before a slot is created: given to every credential that can create one,
         // whatever else it can do.
-        text: "When the user wants to start recording a kind of thing that none of their tables fits, you may draft a new slot (its tables, fields and units) to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once, with no confirmation after it. When a slot for it exists already, use that slot instead of creating another.",
+        text: "When the user wants to record a kind of thing no table fits, make a slot with saveslot_schema_draft (it takes effect at once): an empty one or a template's right away, saying so; one with tables you design once they agree to one plain sentence on what it keeps, or asked for just that. When a slot for it exists, use it instead.",
         needs: "saveslot_schema_draft",
         range: "all",
       },
@@ -580,7 +581,7 @@ export const INSTRUCTIONS = {
         // Changing a slot, in either range: the description says what the tool does, this says
         // when the user agrees first (05 §9 «服务器的 instructions»): before submitting a change
         // that takes effect at once, and at the item for one that waits.
-        text: "Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.",
+        text: "Submit a slot change that takes effect at once (such as a new table) with saveslot_schema_draft only after the user agrees to it; their asking for it counts. Confirm one that waits as a schema_change item (such as a rename) with saveslot_resolve only after they have seen it and agreed; what they said before it appeared is not agreement to it.",
         needs: "saveslot_schema_draft",
       },
     ],
@@ -621,7 +622,7 @@ export const INSTRUCTIONS = {
   /** In place of the list when the credential sees no slot (05 §9 «slot 清单» 4). */
   noSlots: {
     schema:
-      "This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with saveslot_schema_draft only after they agree: it takes effect at once.",
+      "This user has no slots yet. When they want to start recording something, make a slot with saveslot_schema_draft as described above: it takes effect at once.",
     noSchema:
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     scoped:

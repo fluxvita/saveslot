@@ -255,12 +255,14 @@ describe("the compiled definition", () => {
     expect(two.warnings).toEqual([]);
   });
 
-  it("refuses a slot without tables: it would have nothing to write to", () => {
-    const r = compile(edit((d) => (d.tables = [])));
-    expect(r.ok).toBe(false);
-    expect(errorOf(r)).toEqual({
+  it("makes a slot without tables: they can be added later", () => {
+    expect(compile(edit((d) => (d.tables = []))).ok).toBe(true);
+  });
+
+  it("refuses a slot whose time zone is left out as unknown", () => {
+    expect(errorOf(compile(edit((d) => delete d.timezone)))).toEqual({
       code: "validation_failed",
-      details: [{ path: "tables", code: "out_of_bounds", min: "1" }],
+      details: [{ path: "timezone", code: "timezone_unknown" }],
     });
   });
 });
@@ -437,7 +439,6 @@ describe("the form of the document: invalid_argument", () => {
       edit((d) => (d.base_version = "1")),
       malformed("base_version"),
     ],
-    ["no timezone", edit((d) => delete d.timezone), missing("timezone")],
     ["no tables", edit((d) => delete d.tables), missing("tables")],
     ["tables not an array", edit((d) => (d.tables = {})), malformed("tables")],
     ["slot not a string", edit((d) => (d.slot = 1)), malformed("slot")],

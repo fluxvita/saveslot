@@ -621,7 +621,7 @@ export const TOOLS: readonly Tool[] = [
     params: { task },
     withheld: {},
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    examples: [{}, { task: "weekly-review" }],
+    examples: [{}],
   },
   {
     name: "saveslot_page_read",
@@ -657,13 +657,13 @@ export const TOOLS: readonly Tool[] = [
     ],
     params: {
       op: {
-        schema: { type: "string", enum: ["create", "update", "delete", "revert"] },
+        schema: { enum: ["create", "update", "delete", "revert"] },
         text: ["What to do."],
         required: true,
       },
       slot: { schema: str, text: ["create: the slot, by name."] },
       template: {
-        schema: { type: "string", enum: ["trend", "month", "records", "calendar", "breakdown"] },
+        schema: { enum: ["trend", "month", "records", "calendar", "breakdown"] },
         text: ["create: a page template (saveslot_page_catalog says what each is for)."],
       },
       bind: {

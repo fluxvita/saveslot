@@ -25,7 +25,7 @@ export interface Bindings {
   /** How many days back (trend, calendar, breakdown). */
   readonly days?: number;
   readonly title?: string;
-  /** The language of the page's words; absent: by the title, else English. */
+  /** The language of the page's words, or a tag of it ("zh-CN"); absent: by the title, else English. */
   readonly lang?: "zh" | "en";
 }
 
@@ -163,8 +163,16 @@ export function expandTemplate(id: unknown, bind: unknown, slot: string): PageSp
   }
   for (const k of info.needs)
     if (b[k] === undefined) throw new TemplateError(`bind.${k}`, "is required");
+  // A language tag ("zh-CN", "en-US") counts as its language.
+  const asked = typeof b.lang === "string" ? b.lang.toLowerCase().split(/[-_]/)[0] : undefined;
+  if (b.lang !== undefined && asked !== "zh" && asked !== "en")
+    throw new TemplateError("bind.lang", "zh or en");
   const lang: "zh" | "en" =
-    b.lang ?? (typeof b.title === "string" && /\p{Script=Han}/u.test(b.title) ? "zh" : "en");
+    asked === "zh" || asked === "en"
+      ? asked
+      : typeof b.title === "string" && /\p{Script=Han}/u.test(b.title)
+        ? "zh"
+        : "en";
   const w = WORDS[lang];
   const t = tableRef(b.table, slot);
   const d = b.date !== undefined ? ident(b.date, "bind.date") : undefined;

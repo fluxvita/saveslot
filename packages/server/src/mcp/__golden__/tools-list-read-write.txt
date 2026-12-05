@@ -917,7 +917,6 @@
       "type": "object",
       "properties": {
         "op": {
-          "type": "string",
           "enum": [
             "create",
             "update",
@@ -931,7 +930,6 @@
           "description": "create: the slot, by name."
         },
         "template": {
-          "type": "string",
           "enum": [
             "trend",
             "month",

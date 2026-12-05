@@ -816,11 +816,9 @@ describe("how large a slot may be (08-open-questions «接口的数值与细则�
     });
   });
 
-  it("at least one base table: one compiles, none does not", () => {
+  it("no tables at all compiles, as does one", () => {
     accepts(tables(1));
-    expect(errorDetails(compile(edit((d) => (d.tables = []))))).toEqual([
-      { path: "tables", code: "out_of_bounds", min: "1" },
-    ]);
+    expect(compile(edit((d) => (d.tables = []))).ok).toBe(true);
   });
 });
 

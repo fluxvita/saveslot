@@ -1944,12 +1944,10 @@ describe("errors, and the order they come in", () => {
     });
   });
 
-  it("a slot left without a base table is refused", () => {
+  it("a slot may be left with no tables", () => {
     expect(
-      details(
-        run(listing([], (d) => (d.drop_tables = ["expenses", "accounts", "rooms", "settings"]))),
-      ),
-    ).toContain("tables out_of_bounds");
+      run(listing([], (d) => (d.drop_tables = ["expenses", "accounts", "rooms", "settings"]))).ok,
+    ).toBe(true);
   });
 });
 

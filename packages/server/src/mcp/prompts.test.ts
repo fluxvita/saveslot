@@ -433,7 +433,7 @@ describe("the gate before a slot is created", () => {
     const readAndSchema = new Set<ToolName>([...TOOLSETS.readOnly, "saveslot_schema_draft"]);
     for (const slots of [TWO, []]) {
       expect(instructionsFor(readAndSchema, slots, { scoped: false })).toContain(
-        "submit it with saveslot_schema_draft only after they agree",
+        "make a slot with saveslot_schema_draft (it takes effect at once)",
       );
     }
   });
