@@ -66,6 +66,7 @@ import {
   verifyLogoutToken,
 } from "./external-assertion.ts";
 import {
+  type BeginLoginOptions,
   type CurrentUser,
   type IdentityProvider,
   type IdentityRequest,
@@ -426,7 +427,11 @@ export class ExternalIdentity implements IdentityProvider {
     };
   }
 
-  async beginLogin(_req: IdentityRequest, returnTo: string): Promise<IdentityResponse> {
+  async beginLogin(
+    _req: IdentityRequest,
+    returnTo: string,
+    options?: BeginLoginOptions,
+  ): Promise<IdentityResponse> {
     const to = safeReturnTo(returnTo);
     if (to === undefined) return this.#failed(400);
     const state = random();
@@ -442,11 +447,15 @@ export class ExternalIdentity implements IdentityProvider {
     });
     const url = new URL(this.#config.loginUrl);
     url.searchParams.set("state", state);
+    if (options?.switchAccount === true) url.searchParams.set("prompt", "login");
     return {
       kind: "redirect",
       location: url.toString(),
       headers: [["cache-control", "no-store"]],
-      cookies: [this.#cookie(this.#stateCookie, secret, STATE_MS)],
+      cookies: [
+        ...(options?.switchAccount === true ? [this.#cookie(this.#loginCookie, "", 0)] : []),
+        this.#cookie(this.#stateCookie, secret, STATE_MS),
+      ],
     };
   }
 

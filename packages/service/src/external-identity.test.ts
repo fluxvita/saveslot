@@ -338,6 +338,31 @@ describe("a login through the platform", () => {
   );
 
   it(
+    "switchAccount adds prompt=login, clears the login cookie, and keeps the state cookie",
+    async () => {
+      const r = await provider().beginLogin(request({}), TO, { switchAccount: true });
+      expect(r.kind).toBe("redirect");
+      const url = new URL(r.kind === "redirect" ? r.location : "");
+      expect(`${url.origin}${url.pathname}`).toBe("https://platform.example/login");
+      expect(url.searchParams.get("prompt")).toBe("login");
+      expect(url.searchParams.get("state")).toBeTruthy();
+      expect(r.kind === "redirect" && r.cookies).toContainEqual(
+        expect.objectContaining({
+          name: LOGIN,
+          value: "",
+          path: "/",
+          secure: true,
+          maxAgeSeconds: 0,
+        }),
+      );
+      expect(r.kind === "redirect" && r.cookies).toContainEqual(
+        expect.objectContaining({ name: STATE, path: "/", secure: true, maxAgeSeconds: 600 }),
+      );
+    },
+    T,
+  );
+
+  it(
     "comes back signed in, to where it was going, with a referrer only to itself and nothing cached",
     async () => {
       const p = provider(logins, true);

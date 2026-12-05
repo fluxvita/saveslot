@@ -188,6 +188,11 @@ p{margin:0}
 .app{display:flex;align-items:center;gap:12px}
 .app img{flex:none;width:32px;height:32px;border-radius:8px}
 .fine{font-size:13px;line-height:1.55;color:#6b6b72;overflow-wrap:anywhere}
+.account{display:flex;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:10px 14px;border-radius:12px;background:#f6f4f0;font-size:13px;line-height:1.45;color:#5b5d65}
+.account span{min-width:0;overflow-wrap:anywhere}
+.account button.link{flex:none;padding:0;border-radius:4px;background:transparent;box-shadow:none;font-size:13px;font-weight:600;color:#8a5a08;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;white-space:nowrap}
+.account button.link:hover{color:#161a2b;box-shadow:none;background:transparent}
+.account button.link:active{background:transparent}
 .note{padding:12px 16px;border-radius:10px;background:#f6f4f0;font-size:14px}
 .note.bad{background:#fbe0dd}
 form{display:flex;flex-direction:column;gap:16px;margin:0}
@@ -357,6 +362,58 @@ export function identityResponse(res: ServerResponse, r: IdentityResponse): numb
   return r.status;
 }
 
+/**
+ * The signed-in banner with a one-time POST form to switch accounts. Kept separate from the main
+ * form so pressing Enter in the main form still submits Allow/Approve, while sharing the same
+ * single-use form token so answering either invalidates the other.
+ */
+export function accountBar(
+  t: OAuthTexts,
+  action: string,
+  formToken: string,
+  userName: string,
+): string {
+  return `<form method="post" action="${action}" autocomplete="off" class="account"><input type="hidden" name="form_token" value="${escapeHtml(formToken)}"><span>${escapeHtml(t.signedInAs(userName))}</span><button type="submit" class="link" name="decision" value="switch" data-busy="${escapeHtml(t.switchingAccount)}">${escapeHtml(t.switchAccount)}</button></form>`;
+}
+
+/**
+ * Answers a switch-account POST. A same-origin redirect (such as `/account/login`) goes as a 302;
+ * a cross-origin `http`/`https` redirect (an external identity provider) goes via a meta-refresh
+ * page carrying the provider's cookies so the form page's `form-action` CSP never blocks it or any
+ * subsequent SSO hops.
+ */
+export function switchResponse(res: ServerResponse, t: OAuthTexts, r: IdentityResponse): number {
+  if (
+    r.kind !== "redirect" ||
+    (!r.location.startsWith("https://") && !r.location.startsWith("http://"))
+  ) {
+    return identityResponse(res, r);
+  }
+  const to = escapeHtml(r.location);
+  let host = "";
+  try {
+    host = new URL(r.location).host;
+  } catch {}
+  const dest =
+    host === ""
+      ? ""
+      : `<div class="dest"><span class="spin" aria-hidden="true"></span><span class="host">${escapeHtml(host)}</span></div>`;
+  const body = `<div class="handoff" role="status"><h1>${escapeHtml(t.switchingAccount)}</h1>${dest}<div class="fallback"><div><div class="actions"><a href="${to}" rel="noreferrer">${escapeHtml(t.handOffLink)}${ARROW_ICON}</a></div></div></div></div>`;
+  return sendPage(
+    res,
+    200,
+    page(
+      t,
+      body,
+      t.title,
+      "",
+      `<meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${to}">`,
+    ),
+    r.cookies ?? [],
+    r.headers ?? [],
+  );
+}
+
 /** An answer form of at most `CONSENT_BODY_MAX_BYTES`; undefined when it is not one. */
 export async function readForm(req: IncomingMessage): Promise<URLSearchParams | undefined> {
   const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
@@ -452,6 +509,7 @@ async function consentPage(
       `<p class="sub">${t.asksAccess(`<strong>${escapeHtml(r.client.name)}</strong>`, `<strong>${escapeHtml(r.client.host ?? "")}</strong>`)}</p>`,
     );
   }
+  parts.push(accountBar(t, action, form, s.userName));
   if (s.problem !== undefined) {
     parts.push(`<p class="note bad" role="alert">${escapeHtml(s.problem)}</p>`);
   }
@@ -489,8 +547,8 @@ async function consentPage(
     );
   }
   parts.push(
-    // Who answers and where the answer goes: in the form, right above its buttons.
-    `<p class="fine">${escapeHtml(t.signedInAs(s.userName))}${t.gap}${escapeHtml(t.redirectsTo(new URL(r.redirectUri).host || r.redirectUri))}</p>`,
+    // Where the answer goes: in the form, right above its buttons.
+    `<p class="fine">${escapeHtml(t.redirectsTo(new URL(r.redirectUri).host || r.redirectUri))}</p>`,
     // The answer that Enter gives comes first; the row shows it on the right.
     '<div class="actions">',
     `<button type="submit" class="primary" name="decision" value="allow" data-busy="${escapeHtml(r.client.builtIn ? t.allowingCli : t.allowing)}">${escapeHtml(r.client.builtIn ? t.allowCli : t.allow)}</button>`,
@@ -627,8 +685,18 @@ export async function handleAuthorize(
     });
   }
   const decision = form.getAll("decision");
-  if (decision.length !== 1 || (decision[0] !== "allow" && decision[0] !== "deny")) {
+  if (
+    decision.length !== 1 ||
+    (decision[0] !== "allow" && decision[0] !== "deny" && decision[0] !== "switch")
+  ) {
     return errorPage(res, t, 400, t.errors.form);
+  }
+  if (decision[0] === "switch") {
+    return switchResponse(
+      res,
+      t,
+      await ctx.identity.beginLogin(ident, returnTo, { switchAccount: true }),
+    );
   }
   if (decision[0] === "deny") {
     return handOff(
