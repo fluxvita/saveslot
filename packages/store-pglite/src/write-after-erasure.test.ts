@@ -665,6 +665,52 @@ describe("the confirmer's fallback (§7, fourth point)", () => {
     T,
   );
   it(
+    "a deletion that only swapped the giver (sources_changed): not c, though it opened a cell there",
+    async () => {
+      // S gives both fields; the amount is then changed by another write, and the place
+      // corroborated from T: deleting S leaves the amount as it was and swaps the place's giver
+      // to T, the same value.
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home for 12, said by S",
+        );
+        const row = r7.ops[0].target.row as string;
+        const r10 = await w(
+          [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "13" } }],
+          "it was 13",
+        );
+        await write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "at home indeed, said by T" }],
+          ops: [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r10.ops[0].ver,
+              set: { place: "home" },
+              evidence_by_field: { place: [0] },
+            },
+          ],
+        } as never);
+        const deletion = await deleteSaid("lunch at home for 12, said by S", C);
+        const outcome = (
+          await rows(`SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`, [
+            deletion.seq,
+          ])
+        ).map((x) => JSON.parse(x["body"] as string).outcome);
+        expect(outcome).toEqual(["sources_changed"]);
+        return { deletion, x: { row } };
+      };
+      const [before, after, { erased }] = await twice(build, sea);
+      expect(erased.length).toBeGreaterThan(0);
+      expect(before).toEqual({ error: "read_first", reason: "no_read" });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+  it(
     "a deletion that did not change the row: not c, before and after it runs, a cell there or not",
     async () => {
       const confirmedBy = async () => {
