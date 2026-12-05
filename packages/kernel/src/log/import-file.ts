@@ -25,7 +25,7 @@
 //   always has is there;
 // - each segment holds as many events as its manifest says, ending at its `upto`, the header there
 //   hashing to its `upto_hash` (the last header has no next `prev_hash` to check it);
-// - a whole slot's deletion (§5.9 «整个 slot 的删除»; §8 `slot_deletions`): a block its tombstone
+// - a whole slot's deletion (09 §5.9 «整个 slot 的删除»; §8 `slot_deletions`): a block its tombstone
 //   cleared, or a placeholder of its confirmation, is a data block of an event of its slot up to
 //   its `upto` (it lists no positions); at the end of each segment, what its manifest lists matches
 //   the file up to there (`incomplete` otherwise): each entry's confirmation, slot and `upto`, an
@@ -354,24 +354,42 @@ export class ExportFileReader {
   }
 
   /**
-   * The confirmations whose placeholders need a tombstone the import adds (§5.2): every one a
-   * placeholder names, but those of a slot whose whole-slot tombstone the file holds, every
-   * placeholder up to its `upto`; and every whole slot's deletion listed as pending that the file
-   * neither executes nor cancels.
+   * The confirmations whose placeholders need a tombstone the import adds, or stop it (§5.2):
+   * - a whole slot's deletion executed in the file needs none;
+   * - a whole slot's deletion cancelled in the file whose placeholders another deletion leaving a
+   *   tombstone covers needs none (the slot's whole-slot tombstone in the file, up to its `upto`,
+   *   or one pending at the file's end); one not covered stays, and the import is refused at its
+   *   event, the content its placeholders stand for never coming;
+   * - a deletion by source in a slot `slot_deletions` lists (either kind) needs none: that slot's
+   *   tombstone lists it;
+   * - every other placeholder's, and every whole slot's deletion listed as pending that the file
+   *   neither executes nor cancels.
+   * This version adds no tombstone at the import's event: any confirmation here stops the import.
    */
   private needTombstones(): Seq[] {
     const out = new Set<Seq>();
     const goneUpto = new Map<string, Seq>();
     for (const t of this.slotTombstone.values())
       if (t.slot !== undefined) goneUpto.set(t.slot, Math.max(t.upto, goneUpto.get(t.slot) ?? 0));
+    const pendingAtEnd = [...this.listed.values()].filter(
+      (e) => !this.slotTombstoneBy.has(e.deletion) && !this.cancelled.has(e.deletion),
+    );
+    const pendingSlots = new Set<string>(pendingAtEnd.map((e) => e.slot_id));
+    const listedSlots = new Set<string>([...this.listed.values()].map((e) => e.slot_id));
     for (const [confirmed, highest] of this.placeholderOf) {
       const slot = this.confirmationSlot.get(confirmed);
-      const upto = slot === undefined ? undefined : goneUpto.get(slot);
-      if (upto === undefined || highest > upto) out.add(confirmed);
+      const whole = this.slotConfirmed.get(confirmed);
+      if (whole === undefined) {
+        if (slot === undefined || !listedSlots.has(slot)) out.add(confirmed);
+        continue;
+      }
+      if (this.slotTombstoneBy.has(whole.deletion)) continue;
+      const covered =
+        slot !== undefined && ((goneUpto.get(slot) ?? 0) >= highest || pendingSlots.has(slot));
+      if (this.cancelled.has(whole.deletion) && covered) continue;
+      out.add(confirmed);
     }
-    for (const e of this.listed.values())
-      if (!this.slotTombstoneBy.has(e.deletion) && !this.cancelled.has(e.deletion))
-        out.add(e.confirmed);
+    for (const e of pendingAtEnd) out.add(e.confirmed);
     return [...out].sort((a, b) => a - b);
   }
 

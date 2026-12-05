@@ -25,6 +25,7 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { confirmDeletion } from "./testing/deletion.fixture.ts";
 import { bodyOf, replicated } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -32,6 +33,8 @@ const T = 120_000;
 const TENANT = `tn_${"8".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 const DEL = `pi_${"A".repeat(16)}`;
+const DEL_AGAIN = `pi_${"B".repeat(16)}`;
+const DEL_SOURCE = `pi_${"D".repeat(16)}`;
 const DUE = "2026-11-12T03:00:00.000Z";
 // biome-ignore lint/suspicious/noExplicitAny: manifests and receipts read loosely in a test
 type Any = any;
@@ -103,9 +106,13 @@ const append = (events: NewEvent[], actor = USER) =>
   });
 
 /** The diary, written, confirmed for deletion whole: the confirmation's `seq`. */
-async function confirmDiary(): Promise<number> {
-  await insert("diary.notes", "a quiet morning");
-  await insert("ledger.spend", "coffee");
+async function confirmDiary(
+  o: { deletion?: string; others?: { deletion: string; kind: string }[]; write?: boolean } = {},
+): Promise<number> {
+  if (o.write !== false) {
+    await insert("diary.notes", "a quiet morning");
+    await insert("ledger.spend", "coffee");
+  }
   const t = now();
   return append([
     {
@@ -115,7 +122,7 @@ async function confirmDiary(): Promise<number> {
       blocks: {
         ctx: { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 },
         target: {
-          deletion: DEL,
+          deletion: o.deletion ?? DEL,
           kind: "slot",
           due_at: DUE,
           sources: [],
@@ -124,12 +131,29 @@ async function confirmDiary(): Promise<number> {
         },
         positions: [],
         max_ids: { table: "t2", rule: null },
-        deletions: [],
+        deletions: o.others ?? [],
       },
     },
   ]);
 }
-const executeDiary = async (slot: string, confirmed: number) =>
+const cancelDiary = async (deletion = DEL) => {
+  const t = now();
+  return append([
+    {
+      type: "deletion.cancelled",
+      slot: (await diaryId()) as never,
+      blocks: {
+        ctx: { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+        target: { deletion, origin: "request" },
+      },
+    },
+  ]);
+};
+const executeDiary = async (
+  slot: string,
+  confirmed: number,
+  o: { deletion?: string; listed?: object[] } = {},
+) =>
   append(
     [
       {
@@ -138,10 +162,11 @@ const executeDiary = async (slot: string, confirmed: number) =>
         slot: slot as never,
         trigger: "deletion_expiry",
         blocks: {
-          target: { deletion: DEL, reason: "expiry", upto: confirmed },
+          target: { deletion: o.deletion ?? DEL, reason: "expiry", upto: confirmed },
           positions: [],
           confirmed: { seq: confirmed, due_at: DUE },
           max_ids: { table: "t2", rule: null },
+          ...Object.fromEntries((o.listed ?? []).map((d, k) => [`deletions/${k}`, d])),
         },
       },
     ],
@@ -394,6 +419,109 @@ describe("an export in the grace period of a whole slot's deletion", () => {
       expect(await rows(staging, "SELECT state, confirmed_seq::int AS seq FROM deletions")).toEqual(
         [{ state: "pending", seq: c }],
       );
+    },
+    T,
+  );
+});
+
+describe("found in the author's review", () => {
+  const importsAsTheSource = async (lines: readonly string[]) => {
+    const staged = await imported(lines);
+    expect(staged.placeholders).toEqual([]);
+    expect(await staging.store.read(replicated)).toEqual(await s.store.read(replicated));
+    expect(await staging.store.read((tx) => verifyLog(tx))).toMatchObject({
+      chain: { intact: true },
+      checksum_mismatch: [],
+    });
+  };
+
+  it(
+    "a segment exported in the grace period, with placeholders, then one after the tombstone: imported cleanly, each placeholder an ordinary removed block",
+    async () => {
+      const diary = await diaryId();
+      const c = await confirmDiary();
+      const first = await exported();
+      expect(manifest(first).slot_deletions).toMatchObject([{ state: "pending" }]);
+      await executeDiary(diary, c);
+      const second = await exported({ after: manifest(first).upto });
+      await importsAsTheSource([...first, ...second]);
+      expect(
+        await rows(
+          staging,
+          "SELECT count(*)::int AS n FROM content WHERE placeholder_of IS NOT NULL",
+        ),
+      ).toEqual([{ n: 0 }]);
+    },
+    T,
+  );
+
+  it(
+    "a deletion by source pending in a slot listed as pending gets no tombstone of its own: only the slot's deletion is waited for",
+    async () => {
+      const diary = await diaryId();
+      const said = "my note says the morning was quiet";
+      const r = (await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: said }],
+        ops: [{ intent: "insert", table: "diary.notes", set: { what: "quiet" } }],
+      })) as Any;
+      const source = (
+        await rows<{ seq: unknown }>(
+          s,
+          `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+           WHERE e.type = 'source.recorded' AND c.path = 'text' AND position($1 in c.body) > 0`,
+          [said],
+        )
+      ).map((x) => Number(x.seq));
+      const compiled = (
+        await rows<{ body: string }>(
+          s,
+          `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           WHERE v.state = 'current' AND v.slot_id = $1`,
+          [diary],
+        )
+      ).map((x) => (JSON.parse(x.body).tables as Any[]).find((t) => t.name === "notes"))[0];
+      const bySource = await confirmDeletion(s.store, {
+        slot: diary,
+        table: compiled,
+        row: r.ops[0].target.row,
+        sources: source,
+        id: DEL_SOURCE,
+        actor: USER,
+        now: now(),
+      });
+      const c = await confirmDiary({ others: [{ deletion: DEL_SOURCE, kind: "privacy" }] });
+      expect(bySource.self).toBeLessThan(c);
+      const staged = await imported(await exported());
+      expect(staged.placeholders).toEqual([c]);
+    },
+    T,
+  );
+
+  it(
+    "a whole slot's deletion cancelled after a segment holding its placeholders: refused at the import's event, unless another whole-slot deletion's tombstone covers them",
+    async () => {
+      const diary = await diaryId();
+      const c = await confirmDiary();
+      const first = await exported();
+      await cancelDiary();
+      await insert("diary.notes", "after the cancellation");
+      const second = await exported({ after: manifest(first).upto });
+      expect((await imported([...first, ...second])).placeholders).toEqual([c]);
+
+      // The slot deleted whole again, and executed: the first segment's placeholders are its.
+      const again = await confirmDiary({
+        deletion: DEL_AGAIN,
+        others: [{ deletion: DEL, kind: "slot" }],
+        write: false,
+      });
+      await executeDiary(diary, again, {
+        deletion: DEL_AGAIN,
+        listed: [{ deletion: DEL, kind: "slot", seq: c, due_at: DUE, state: "cancelled" }],
+      });
+      const third = await exported({ after: manifest(second).upto });
+      await staging.reset();
+      await importsAsTheSource([...first, ...second, ...third]);
     },
     T,
   );
