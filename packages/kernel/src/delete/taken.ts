@@ -66,7 +66,7 @@ type Obj = Readonly<Record<string, JsonValue>>;
 
 /**
  * The `write.base` events of a slot after the earliest of the sources, with what they cite
- * (a source is always recorded before any write citing it). Reads `content` directly, not through
+ * (a source is always recorded before any write citing it). Reads `log_content` directly, not through
  * the log's block reads, on purpose: a block a pending deletion lists is still a citation here.
  * A full scan of the slot's later base writes: a deletion is rare, and no index maps a source to
  * the candidates and awaiting items citing it (`base_sources` holds items in effect only).

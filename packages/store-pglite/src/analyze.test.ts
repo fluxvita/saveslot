@@ -61,7 +61,7 @@ const append = async (s: PgliteTenantStore, n: number, settle = true) => {
   if (settle) await settled(s);
 };
 
-/** What the planner knows of `events`: the rows it counted (-1: never), and its statistics rows. */
+/** What the planner knows of `log_events`: the rows it counted (-1: never), and its statistics rows. */
 const statistics = (s: PgliteTenantStore) =>
   s.read(async (tx) => {
     const r = await tx.query<{ counted: number; rows: number }>(
@@ -110,7 +110,7 @@ const tripMode = async (s: PgliteTenantStore, mode: "fail" | "slow" | "") => {
   await settled(s);
 };
 
-/** Puts the trip on `content` (by path) or on a scratch table of its own, 2,000 rows (an index). */
+/** Puts the trip on `log_content` (by path) or on a scratch table of its own, 2,000 rows (an index). */
 const tripOn = async (s: PgliteTenantStore, table: "log_content" | "analyze_trip") => {
   await tripMode(s, "");
   await s.write(async (tx) => {
@@ -228,7 +228,7 @@ describe("a failure or an interruption leaves the store as it was", () => {
           { event: "analyze_failed", fields: { at: "write", code: "P0001" } },
         ]);
         expect(await end(s)).toBeGreaterThanOrEqual(100);
-        // The tables before the failing one may have theirs; `events`, last, has none.
+        // The tables before the failing one may have theirs; `log_events`, last, has none.
         expect((await statistics(s)).counted).toBe(-1);
         // Still stale: the next write's check runs it, and it goes through once the trip is off.
         await tripMode(s, "");

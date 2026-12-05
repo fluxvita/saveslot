@@ -137,7 +137,7 @@ const EXTRA_FIELDS = [
   "imported_upto",
 ] as const satisfies readonly HeaderField[];
 
-/** The `target` block's index columns (02-architecture §8 `events`). */
+/** The `target` block's index columns (02-architecture §8 `log_events`). */
 export function targetIndex(target: unknown): TargetIndex {
   if (target === null || typeof target !== "object" || Array.isArray(target)) {
     return { table: null, row: null, event: null };

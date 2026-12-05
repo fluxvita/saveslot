@@ -58,8 +58,8 @@ export async function rowItems(
     schema_const_sv: number | null;
     type: string;
   }>(
-    // The restating block is read by a scalar subquery, not a second join of `content`: it is at
-    // most one row (the key of `content`), null when `given_seq` is, and as a join it made the
+    // The restating block is read by a scalar subquery, not a second join of `log_content`: it is at
+    // most one row (the key of `log_content`), null when `given_seq` is, and as a join it made the
     // planner, without statistics, read the whole key of `base_sources` for one row's sources.
     `SELECT b.event_seq, b.field_id, b.k, b.status, b.valid_from, b.valid_to, b.reverted, c.body,
        CASE WHEN b.given_seq IS NULL THEN NULL ELSE

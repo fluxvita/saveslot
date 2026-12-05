@@ -30,7 +30,7 @@
 // is what holds after it. Blocks removed by a tombstone are not listed; blocks another pending
 // deletion lists are (each deletion lists its own in full).
 //
-// `positionsOf` is pure; `readPositionIndex` reads what it needs. They read `content` and
+// `positionsOf` is pure; `readPositionIndex` reads what it needs. They read `log_content` and
 // `block_deps` directly, not through the log's block reads, on purpose: a block a pending
 // deletion lists is still listed here.
 

@@ -828,7 +828,7 @@ async function retiredDerivedOf(
  * What a `deletion.confirmed` touches (./deletion.ts): every row with an item whose own block it
  * lists or that it restates, and every row its results list, each with its `write.base` events,
  * its source table items, its open version cells and row count. The events' blocks are read from
- * `content` directly, pending ones too: a deletion's rows are rebuilt from every block they have.
+ * `log_content` directly, pending ones too: a deletion's rows are rebuilt from every block they have.
  */
 async function readDeletion(
   tx: ReadTx,

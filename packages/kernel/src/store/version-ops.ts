@@ -14,7 +14,7 @@
 /**
  * Whether the cell `v` was closed by a deletion confirmation or a cancellation. The subquery does
  * not depend on the cell: the deletion events are taken once (by `log_events_type`) and each closed
- * cell looked up among them, not `events` once per cell.
+ * cell looked up among them, not `log_events` once per cell.
  *
  * A cancellation is listed because it changes the row or entity as a confirmation does (03-deletion
  * «重放规则», the `ver` row). One that only closes cells is not reached by a case: it puts back what

@@ -246,7 +246,7 @@ async function disputed(by: string = USER, other: string = USER) {
 }
 
 describe("K1: nothing computed from user content, and nothing 09 §2.3 forbids, is in a header", () => {
-  /** The events after `since`: their rows of `events` as text, and what their content holds. */
+  /** The events after `since`: their rows of `log_events` as text, and what their content holds. */
   async function eventsAfter(since: number) {
     const rows = await s.store.read((tx) =>
       tx.query<Record<string, unknown>>("SELECT * FROM log_events WHERE seq > $1 ORDER BY seq", [

@@ -1,10 +1,10 @@
 // A receipt reads its operation's events and their blocks (kernel write/receipt.ts
-// `operationEvents`): the blocks by the events' sequence numbers, on `content`'s primary key.
+// `operationEvents`): the blocks by the events' sequence numbers, on `log_content`'s primary key.
 //
-// 1. It gives what the join it replaced gives (`content` joined with `events` on `seq`, `op` given),
+// 1. It gives what the join it replaced gives (`log_content` joined with `log_events` on `seq`, `op` given),
 //    for every operation of a log: one event or many, blocks a deletion cleared, an operation with
 //    no event.
-// 2. Its plan does not scan the whole of `content`, for a single write's operation nor for a batch
+// 2. Its plan does not scan the whole of `log_content`, for a single write's operation nor for a batch
 //    of thousands of events, on a log of batches with a few single writes. The join it replaced
 //    does for the batch (as on a real log of 8 million blocks, where it did for single writes too:
 //    the planner expected thousands of events per operation), so the check tells them apart.
@@ -102,7 +102,7 @@ async function joined(op: number) {
   });
 }
 
-/** Whether a plan (EXPLAIN's JSON) scans `content` in sequence anywhere. */
+/** Whether a plan (EXPLAIN's JSON) scans `log_content` in sequence anywhere. */
 function scansContent(node: Record<string, unknown>): boolean {
   if (String(node["Node Type"]).includes("Seq Scan") && node["Relation Name"] === "log_content")
     return true;

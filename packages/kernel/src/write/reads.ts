@@ -105,9 +105,9 @@ export interface RowEventsOptions {
 
 /**
  * The blocks of the events given, by their sequence numbers, as everything but a deletion's replay
- * reads them: `content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
- * not the log's. (Joined with `events` on another column instead, the planner scans the whole of
- * `content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
+ * reads them: `log_content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
+ * not the log's. (Joined with `log_events` on another column instead, the planner scans the whole of
+ * `log_content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
  * order of sequence number and path, as the log's own read (../log/log.ts `readEvents`): a receipt
  * takes its objects' key order from its blocks' order, and a replayed receipt gives the first one's
  * (04-contract §14), whatever order the database would scan them in.
@@ -359,8 +359,8 @@ export async function deletionsSince(
 ): Promise<{ op: number; deletion: string }[]> {
   const after = [...versions].filter((v) => v > seen && v < op);
   if (after.length === 0) return [];
-  // The deletion events first, by `events`' key; then their target blocks, each by `content`'s
-  // key (`readableContentOf`: a join on `seq = ANY` can scan the whole of `content`).
+  // The deletion events first, by `log_events`' key; then their target blocks, each by `log_content`'s
+  // key (`readableContentOf`: a join on `seq = ANY` can scan the whole of `log_content`).
   const deletions = await tx.query<{ seq: unknown }>(
     `SELECT seq FROM log_events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
     [after] as never,
