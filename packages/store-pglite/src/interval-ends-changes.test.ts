@@ -270,7 +270,7 @@ describe("changes: an end from deleted content is left out, the entry marked", (
         valid_to: "2026-11-10",
         set: { amount: "SECRET-1" },
       });
-      await w("DELETED second half", {
+      const b2 = await w("DELETED second half", {
         intent: "update",
         entity,
         ver: b1.ops[0].ver,
@@ -284,8 +284,9 @@ describe("changes: an end from deleted content is left out, the entry marked", (
       const mine = stretches(r).filter((x) => x[0] === d.seq);
       expect(mine).toEqual([[d.seq, "—", "—", true]]);
       expect(daysOf(r.changes)).not.toContain("2026-11-10");
-      // From one removed value to the other is still a change (each its own).
-      expect(stretches(r).length).toBeGreaterThan(2);
+      // Each removed write's own entry: its stretch, both ends its own stated ones, left out.
+      for (const op of [b1.seq, b2.seq])
+        expect(stretches(r).filter((x) => x[0] === op)).toEqual([[op, "—", "—", true]]);
     },
     T,
   );
@@ -819,6 +820,8 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       expect(daysOf(r.changes)).not.toContain("2026-11-10");
       expect(daysOf(r.changes)).not.toContain("2026-11-20");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-10-01");
     },
     T,
   );
@@ -873,6 +876,9 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-12-01");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-11-10");
+      expect(daysOf(r.changes, false)).toContain("2026-11-20");
     },
     T,
   );
@@ -901,6 +907,9 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       expect(daysOf(r.changes)).not.toContain("2026-11-05");
       expect(daysOf(r.changes)).not.toContain("2026-11-25");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-11-10");
+      expect(daysOf(r.changes, false)).toContain("2026-11-20");
     },
     T,
   );
@@ -927,6 +936,9 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       expect(daysOf(r.changes)).not.toContain("2026-11-05");
       expect(daysOf(r.changes)).not.toContain("2026-11-25");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-11-10");
+      expect(daysOf(r.changes, false)).toContain("2026-11-15");
     },
     T,
   );
@@ -952,6 +964,8 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-11-10");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-11-20");
     },
     T,
   );
@@ -972,6 +986,8 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       expect(daysOf(r.changes)).not.toContain("2026-11-10");
       expect(daysOf(r.changes)).not.toContain("2026-11-20");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-10-01");
     },
     T,
   );
@@ -1022,6 +1038,13 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-10-01");
       expect(text(r)).not.toContain("SECRET");
+      // Every end here is removed content's; the entries are still there, marked.
+      expect((r.changes as Any[]).length).toBeGreaterThan(0);
+      expect(
+        (r.changes as Any[])
+          .filter((e) => e.intent === "revoke")
+          .every((e) => e.partially_deleted === true),
+      ).toBe(true);
     },
     T,
   );
@@ -1054,6 +1077,9 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-11-05");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-11-01");
+      expect(daysOf(r.changes, false)).toContain("2026-11-07");
     },
     T,
   );
@@ -1094,6 +1120,10 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-11-09");
       expect(text(r)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(r.changes, false)).toContain("2026-11-03");
+      expect(daysOf(r.changes, false)).toContain("2026-11-05");
+      expect(daysOf(r.changes, false)).toContain("2026-11-11");
     },
     T,
   );
@@ -1129,6 +1159,13 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const days = await daysInAsOf(entity);
       expect(daysOf(days.changes)).not.toContain("2026-11-01");
       expect(text(days)).not.toContain("SECRET");
+      // Every end here is removed content's; the entries are still there, marked.
+      expect((days.changes as Any[]).length).toBeGreaterThan(0);
+      expect(
+        (days.changes as Any[])
+          .filter((e) => e.intent === "revoke")
+          .every((e) => e.partially_deleted === true),
+      ).toBe(true);
     },
     T,
   );
@@ -1163,6 +1200,8 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const days = await daysInAsOf(entity);
       expect(daysOf(days.changes)).not.toContain("2026-11-05");
       expect(text(days)).not.toContain("SECRET");
+      // Kept ends are given (the check above only bounds changes by as_of).
+      expect(daysOf(days.changes, false)).toContain("2026-11-07");
     },
     T,
   );
@@ -1857,6 +1896,13 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-10-01");
       expect(text(r)).not.toContain("SECRET");
+      // Every end here is removed content's; the entries are still there, marked.
+      expect((r.changes as Any[]).length).toBeGreaterThan(0);
+      expect(
+        (r.changes as Any[])
+          .filter((e) => e.intent === "revoke")
+          .every((e) => e.partially_deleted === true),
+      ).toBe(true);
     },
     T,
   );
@@ -1876,6 +1922,13 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const r = await daysInAsOf(entity);
       expect(daysOf(r.changes)).not.toContain("2026-10-01");
       expect(text(r)).not.toContain("SECRET");
+      // Every end here is removed content's; the entries are still there, marked.
+      expect((r.changes as Any[]).length).toBeGreaterThan(0);
+      expect(
+        (r.changes as Any[])
+          .filter((e) => e.intent === "revoke")
+          .every((e) => e.partially_deleted === true),
+      ).toBe(true);
     },
     T,
   );
