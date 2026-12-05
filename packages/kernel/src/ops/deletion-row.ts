@@ -11,9 +11,9 @@
 //
 // This version reads a row only when nothing was done on it after its earliest deletion event
 // (`ops_after_deletion`): an operation after a deletion or a cancellation meets it as L of the
-// conflict criterion, which neither the write path nor this replay reads yet. A deletion carried
-// out (`deletion.executed`) is not applied yet: a row one touched is refused
-// (`executed_deletion_on_row`).
+// conflict criterion, which neither the write path nor this replay reads yet. A row a deletion
+// carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
+// does not read its erased stretch.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { readCitations, takenAway } from "../delete/taken.ts";

@@ -16,7 +16,12 @@
 //   it (its manifest says `included`); and a default export whose manifest was changed to
 //   `included` (the manifest is under no checksum).
 //
-// Withdrawn and executed deletions are not here: no operation makes either yet. Fictional data.
+// - An export whose log holds a deletion carried out (its tombstone, the stretch it erased): the
+//   import completes, the deletion executed in the log and not registered (step ⑥ registers the
+//   pending ones only), the deleted content nowhere, and replaying the imported log from empty
+//   gives the same cells.
+//
+// Withdrawn deletions are not here: no operation makes one yet. Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +32,7 @@ import {
   confirmDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   ImportRejected,
   importIntoStaging,
   newImportId,
@@ -302,6 +308,148 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
       );
       expect(tampered).not.toBe(file[0]);
       await refusedAtThree([tampered, ...file.slice(1)]);
+    },
+    T,
+  );
+});
+
+describe("an export holding a deletion carried out, imported into an empty tenant", () => {
+  it(
+    "imports; the deletion executed in the log, not registered, its content nowhere, replay from empty gives the same cells",
+    async () => {
+      // A source of its own: a lunch, its amount corrected, the correction's words deleted and
+      // the deletion carried out (its tombstone and the row's erased stretch in the log).
+      const src = await open("executed-source");
+      const srcAnchor = anchorStore();
+      await createTenant(src, ctx(SOURCE));
+      await schemaDraft(src, ctx(SOURCE), {
+        document: {
+          slot: "home",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "lunches",
+              kind: "base",
+              description: "one row per lunch",
+              time: { type: "none" },
+              fields: [
+                { name: "amount", type: "text", required: true, description: "what it cost" },
+              ],
+            },
+          ],
+        },
+      });
+      const first = (await write(src, ctx(SOURCE), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "lunch was 45" }],
+        ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+      })) as unknown as { ops: { target: { row: string } }[] };
+      const row = first.ops[0]?.target.row as string;
+      await write(src, ctx(SOURCE), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "no, it was 99x17" }],
+        ops: [{ table: "lunches", intent: "correct", row, set: { amount: "99x17" } }],
+      });
+      const said = await src.read(
+        async (tx) =>
+          (
+            await tx.query<{ source_id: string }>(
+              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+               WHERE c.path = 'text' AND c.body LIKE '%99x17%'`,
+            )
+          ).rows[0]?.source_id as string,
+      );
+      const { binding } = await previewDeletion(src, { sources: [said] });
+      const receipt = (await confirmDeletion(src, srcAnchor, ctx(SOURCE), {
+        binding,
+        handle: "dc_executed",
+      })) as { deletion: { id: string } };
+      await executeDeletion(src, srcAnchor, {
+        tenant: SOURCE as never,
+        id: receipt.deletion.id,
+        now: "2026-11-12T08:00:00.000Z",
+      });
+      const stretchesOf = (store: TenantStore) =>
+        store.read(async (tx) =>
+          (
+            await tx.query<{ row_id: string; rec_from: unknown; rec_to: unknown }>(
+              "SELECT row_id, rec_from, rec_to FROM erased_stretches ORDER BY 1, 3",
+            )
+          ).rows.map((x) => [x.row_id, Number(x.rec_from), Number(x.rec_to)]),
+        );
+      expect(await stretchesOf(src)).toHaveLength(1);
+      const file: string[] = [];
+      await src.read((tx) =>
+        writeExport(
+          tx,
+          { exportedAt: "2026-11-12T09:00:00.000Z" as never, includePendingDeletion: false },
+          async (l) => {
+            file.push(l.replace(/\n$/, ""));
+          },
+        ),
+      );
+      // The deleted value is one no checksum (lower-case hex) and no ID (digits and upper-case
+      // letters) can hold by chance: with digits only, a checksum of the export holds it now and then.
+      expect(file.join("\n")).not.toContain("99x17");
+
+      const t = await target();
+      const staging = await open("staging");
+      const staged = await importIntoStaging({ staging, body: bodyOf(file, 999) });
+      expect(staged.placeholders).toEqual([]);
+      const ev = await appendImportEvent(staging, {
+        user: USER as never,
+        tenant: TARGET as never,
+        manifest: staged.manifest,
+        placeholders: staged.placeholders,
+        now: "2026-11-12T10:00:00.000Z" as never,
+      });
+      const r = await runImport({
+        target: t.dir.current,
+        anchor: t.anchor,
+        tenant: TARGET as never,
+        importId: newImportId(),
+        staging,
+        importSeq: ev.seq,
+        importedUpto: ev.importedUpto,
+        swap: async () => {
+          t.dir.current = staging;
+          return staging;
+        },
+      });
+      expect(r).toMatchObject({ finished: true, highWater: ev.seq });
+
+      // The deletion executed in the log; step ⑥ registers only the deletions the log still has
+      // pending (02-architecture §8 «格式版本、导出、导入与恢复», ⑥), so none. The stretch as the
+      // source has it.
+      const logged = await deletionsOf(t.dir.current);
+      expect(logged).toEqual(await deletionsOf(src));
+      expect(logged.map((d) => d.state)).toEqual(["executed"]);
+      expect((await t.anchor.read(TARGET as never)).deletions).toEqual([]);
+      expect(await stretchesOf(t.dir.current)).toEqual(await stretchesOf(src));
+      const read = await query(t.dir.current, ctx(TARGET), { table: "lunches" });
+      expect(read.rows.map((x) => x.values["amount"])).toEqual(["45"]);
+      // K11: the deleted value is in no table of the target.
+      const all = await t.dir.current.read(async (tx) => {
+        const names = (
+          await tx.query<{ t: string }>(
+            "SELECT tablename AS t FROM pg_tables WHERE schemaname = current_schema()",
+          )
+        ).rows.map((x) => x.t);
+        const out: string[] = [];
+        for (const n of names) {
+          const rows = await tx.query<{ j: string }>(`SELECT to_jsonb(x)::text AS j FROM "${n}" x`);
+          out.push(...rows.rows.map((x) => x.j));
+        }
+        return out.join("\n");
+      });
+      expect(all).not.toContain("99x17");
+
+      // Replaying the imported log from empty gives the cells the import left.
+      const scratch = await open("scratch");
+      const compared = await reconcileLog({ live: t.dir.current, scratch });
+      expect(compared.mismatches).toEqual([]);
+      expect(compared.compared_to).toBe(ev.seq);
     },
     T,
   );

@@ -3,9 +3,15 @@
 // part of the one step, in one transaction:
 //
 // 0. the kernel's functions (`saveslot_text_sha256`);
-// 1. every physical base table's definition;
-// 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 1. `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
+//    tombstone was applied before format 6; before `last_ver`, whose definition reads it;
+// 2. every physical base table's definition;
+// 3. `last_ver` on timeless tables;
+// 4. the kernel's indexes on every base table and its version table;
+// 8. after the part for removing a whole slot, and before any part that writes `base_sources` in
+//    another encoding (parts 5 to 7, and those after 8, come with other changes): the source table
+//    rows of the items a deletion
+//    restated as having no value, written as `apply` now writes them.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -14,7 +20,13 @@
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { indexSet } from "../apply/indexes.ts";
-import { KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
+import { BASE_SOURCE_COLUMNS } from "../apply/write-base.ts";
+import {
+  ERASED_STRETCHES_DDL,
+  ERASED_STRETCHES_INDEX,
+  KERNEL_FUNCTIONS_DDL,
+} from "../store/format-v1.ts";
+import type { SqlValue } from "../store/ports.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
@@ -51,19 +63,95 @@ export async function physicalDefinitions(
   return defs;
 }
 
+/**
+ * Part 8, after the part for removing a whole slot: the source table rows of each item whose
+ * content a deletion confirmation or cancellation gives as `no_value` or `uncovered` (its
+ * `given_seq`/`given_path` name a block with one of them and no `value`), as `apply` writes them
+ * now (03-deletion «删除执行时的版本表», "replay"; 09 §5.9): such an item has no value sources, and
+ * the `sources` block it was written with is not read for it. A store of format 5 wrote them from
+ * that block (0.3.0 confirms deletions and restates items so, and carries out none, so every block
+ * is still there): the value sources (`value`, `schema_const`) go, the operation's sources come
+ * first (or one operation row with no source where it has none, as `sourceRows` writes an item
+ * with no value), then the interval's, numbered again from 0; every other column as it is, the
+ * same on every row of the item. Any other item, an existence item among them, is not touched; an
+ * item already so written is written the same again.
+ *
+ * Reads the log's `content` table as format 5 names it: when the log's tables are renamed in this
+ * step too, whichever change comes later reads them by their new names. Writes `base_sources` in
+ * format 5's encoding (`BASE_SOURCE_COLUMNS`), so it runs before a part that encodes that table
+ * anew; such a part then takes these rows as it takes every other.
+ */
+export async function noValueSources(tx: UpgradeTx): Promise<void> {
+  const items = await tx.query<{ event_seq: unknown; row_id: string; field_id: string; k: number }>(
+    `SELECT DISTINCT b.event_seq, b.row_id, b.field_id, b.k
+       FROM base_sources b JOIN content c ON c.seq = b.given_seq AND c.path = b.given_path
+      WHERE b.field_id <> 'existence' AND c.body IS NOT NULL
+        AND (c.body::jsonb ? 'no_value' OR c.body::jsonb ? 'uncovered')
+        AND NOT (c.body::jsonb ? 'value')
+      ORDER BY 1, 2, 3, 4`,
+  );
+  const cols = BASE_SOURCE_COLUMNS.join(", ");
+  const n = BASE_SOURCE_COLUMNS.indexOf("n");
+  const kind = BASE_SOURCE_COLUMNS.indexOf("source_kind");
+  const source = BASE_SOURCE_COLUMNS.indexOf("source_seq");
+  /** Columns a value source fills and an operation row leaves empty. */
+  const valueOnly = new Set(["carried_event", "carried_field", "carried_k", "schema_const_sv"]);
+  const marks = BASE_SOURCE_COLUMNS.map((_, i) => `$${i + 1}`).join(", ");
+  for (const it of items.rows) {
+    const key = [it.event_seq, it.row_id, it.field_id, it.k] as SqlValue[];
+    const r = await tx.query<Record<string, SqlValue>>(
+      `SELECT ${cols} FROM base_sources
+        WHERE event_seq = $1 AND row_id = $2 AND field_id = $3 AND k = $4 ORDER BY n`,
+      key,
+    );
+    const old = r.rows.map((x) => BASE_SOURCE_COLUMNS.map((c) => x[c] ?? null));
+    const first = old[0];
+    if (first === undefined) continue;
+    const ops = old.filter((x) => x[kind] === "operation");
+    const intervals = old.filter((x) => x[kind] === "interval");
+    const noSource = first.map((v, i) =>
+      i === kind
+        ? "operation"
+        : i === source || valueOnly.has(BASE_SOURCE_COLUMNS[i] as string)
+          ? null
+          : v,
+    );
+    const rows = [...(ops.length > 0 ? ops : [noSource]), ...intervals].map((x, i) =>
+      x.map((v, j) => (j === n ? i : v)),
+    );
+    await tx.query(
+      "DELETE FROM base_sources WHERE event_seq = $1 AND row_id = $2 AND field_id = $3 AND k = $4",
+      key,
+    );
+    for (const x of rows) await tx.query(`INSERT INTO base_sources (${cols}) VALUES (${marks})`, x);
+  }
+}
+
 async function run(tx: UpgradeTx): Promise<void> {
   // The kernel's functions, before any index calls them.
   await tx.query(KERNEL_FUNCTIONS_DDL);
+  // Part 1. A format 5 store has applied no tombstone (`deletion.executed` had no apply before
+  // format 6), so the stretches start empty; a tombstone in its log would want step 3 of the
+  // decision run on it, which this step does not do: refused rather than left out.
+  const tombstones = await tx.query(
+    "SELECT 1 FROM events WHERE type = 'deletion.executed' LIMIT 1",
+  );
+  if (tombstones.rows.length > 0)
+    throw new Error("a tombstone in a format 5 log: its erased stretches are not worked out here");
+  await tx.query(ERASED_STRETCHES_DDL);
+  await tx.query(ERASED_STRETCHES_INDEX);
   const defs = await physicalDefinitions(tx);
-  // Part 2: the column added last and nullable, as a table built in format 6 has it; its value as
+  // Part 3: the column added last and nullable, as a table built in format 6 has it; its value as
   // `apply` keeps it.
   for (const [name, t] of defs) {
     if (t.time.type !== "none") continue;
     await tx.query(`ALTER TABLE "${name}" ADD COLUMN last_ver BIGINT`);
     await tx.query(lastVerSql(name, true));
   }
-  // Part 3.
+  // Part 4.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // Part 8.
+  await noValueSources(tx);
 }
 
 export const STEP_5_TO_6: UpgradeStep = { from: 5, run };

@@ -159,20 +159,23 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
     },
     "apply/apply.ts": {
-      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf); else metadata",
+      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a tombstone later in the log cleared on a row (clearedLater: addresses and `removed_by` only of the row's blocks and of earlier deletion events' `restated/*`; those events' `results/*/target` and `positions` and a cancellation's `target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",
       readers: {
         readInputs: 5,
         retiredDerivedOf: 1,
+        physicalTablesOf: 1,
+        clearedLater: 5,
         readDerived: 2,
         readDeletion: 4,
         readCancellation: 5,
+        readExecution: 2,
         lastGiven: 1,
         readRow: 1,
       },
     },
     "upgrade/format-6.ts": {
-      why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does",
-      readers: { physicalDefinitions: 1 },
+      why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does; which items a deletion's restatement gives as having no value (noValueSources: whether the block an item's source rows name holds `no_value` or `uncovered` and no `value`, never the value), to write their source rows as apply does",
+      readers: { physicalDefinitions: 1, noValueSources: 1 },
     },
     "apply/row-items.ts": {
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
@@ -219,6 +222,18 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/deletion-derived.ts": {
       why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; whether an earlier deletion listed or removed a holder's `checksum` (checksumTaken)",
       readers: { derivedPositions: 2, checksumTaken: 1 },
+    },
+    "ops/deletion-execute.ts": {
+      why: "a tombstone's positions: its deletion's own deletion.confirmed `positions` (metadata no deletion lists), and which of them a tombstone removed already (addresses and states only, never bodies)",
+      readers: { positionsToClear: 2 },
+    },
+    "store/erased.ts": {
+      why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
+      readers: { touchedByDeletion: 3 },
+    },
+    "store/version-ops.ts": {
+      why: "whether a deletion confirmation or cancellation at an erased stretch's start changed the row: its `results/*/target` (the row and its outcome), metadata no deletion lists",
+      readers: { closedByDeletion: 1 },
     },
     "ops/deletion-row.ts": {
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
@@ -276,7 +291,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "read/premise-entries.ts": { why: META, readers: { declaringOps: 1 } },
     "read/select.ts": { why: META, readers: { correctSpansOf: 1 } },
     "read/slots.ts": { why: META, readers: { visibleSlots: 1 } },
-    "read/sources.ts": { why: META, readers: { corrections: 1 } },
+    "read/sources.ts": {
+      why: "metadata blocks only, which no deletion lists; and a removed source's tombstone (removals): which tombstone cleared a block of it (removed_by, an address, never a body) and that tombstone's `target` (its reason), metadata",
+      readers: { corrections: 1, removals: 2 },
+    },
     "read/timeline.ts": { why: META, readers: { timelineInTx: 1 } },
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },

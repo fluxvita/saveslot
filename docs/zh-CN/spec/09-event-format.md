@@ -1091,7 +1091,7 @@ revert        {"as_of_op":10,"item":"pi_…","items":[{"event":22,"field":"f2"}]
 
 L 只在 `[11-10, 11-15)` 上被回掉，两侧的 3000 照旧。
 
-`apply`：
+`apply`（一项的 `fields/<字段 ID>/<k>` 被移除，或状态类表上它的 `span/<字段 ID>/<k>`、`span/existence/<k>` 被移除，它的别的块读得到也一样，在这次写入里不存在，§3.2；只在之后某个删除确认或撤回重述它的地方才又是一项，§5.9）：
 
 | 看什么 | 改什么 |
 |---|---|
@@ -1143,7 +1143,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - **切换里沿用 `partition_id`**：新规则下某个分组的分组键值与这张表在切换之前的映射里某个分区相同（JCS 相同）时，沿用那个 `partition_id`，否则分配新的。分组键的含义变了（按周改按月）而值碰巧相同时也沿用：派生行的版本变成切换那次操作的操作号。
 - `checksum` 用来核对，不用来生成；读集里有贡献被删除时列入位置列表，之后按时刻还原该派生值时跳过核对。
 - 删除确认与撤回删除里，受影响的行所落的每个分区都有一条，结果没变也有（§4.4）。
-- `apply`：按 `rule_version` 的规则在当前基础数据上重算这个分区，写进派生表；有 `checksum` 就核对；维护 `partitions`、`derived_reads`。派生行的版本是本操作号。线上写入可以采用同一事务、同一状态下派生刷新对这个分区的重算结果，不再重算一遍；重放一律重算。
+- `apply`：按 `rule_version` 的规则在当前基础数据上重算这个分区，写进派生表；有 `checksum` 就核对；维护 `partitions`、`derived_reads`。派生行的版本是本操作号。线上写入可以采用同一事务、同一状态下派生刷新对这个分区的重算结果，不再重算一遍；重放一律重算。这个分区**没有分组键值**时——事件不带 `key`，而给出它的那一块已被移除，或映射已被清掉（§5.9 `deletion.executed`）——它按没有行算，`emptied`、它给出的那一行与 `checksum` 都不核对：持有块只在分组因删除变空时列入（上面「`key` 块什么时候列入位置列表」），被删内容在日志给出的状态里已经不在，这条事件对行的说法出自被移除的内容；删除自己的派生写入把分区拉回线上结果（§4.5）。
 
 ### 5.8 待处理事项
 
@@ -1485,7 +1485,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 `apply`：
 
   - **业务表按来源表落账、以 `results/*` 核对**：先按下面 `base_sources` 一条改来源表，再把这次删除碰到的每一行或实体（有项的字段块或区间块列在 `positions` 里、有项被 `restated` 重述，或列在 `results` 里的）按它在来源表里的全部生效项落账，与 `write.base` 落账是同一个确定性计算（把生效项的值赋给它们的区间、规范化分段，不判定、不重放）；版本表在变了的单元格上加一个版本（意图记为 `deletion`），内容被重述改了的项（搬运项的新值、改成 `no_value` 的写回项）给出的单元格一并换新。落账的结果必须就是 `results` 说的样子，逐项核对：`results` 列出的每个字段的每一段，同一区间上的取值与给出者（`carried` 指向的项；值为空、没有来源的段只核对为空）；状态类表的实体，全部无值区间等于 `results/<k>/existence`；结局为 `deleted` 的行或实体落账后不存在（别的结局不核对存在与否：删除前后都不存在的行也可能因给出者变了而列出）。列出的行或实体里，没列到的字段与段保持原样：在列出的段与无值区间之外，每一段由哪一项给出（或没有项给出、是否记为无值），落账前后相同。碰到了而没列在 `results` 里的行或实体，落账后的单元格必须与原来相同；唯一的例外是删除前后都不存在（不存在或已撤销）的事件类表、无时间表的行，照来源表落账、不核对。任何一处不符，`apply` 以不一致停下，不另算一个样子。`results` 里的行或实体在重放到这里时不存在（创建它的写入的块全已移除，`apply` 当时没有建行），落账时随它的生效项新建。
-  - `base_sources`：去掉字段块列在 `positions` 里的项；`positions` 里列到的状态类表补值段（`schema.switched` 的 `backfill/*/*/*`）对应的 schema 常量贡献同样去掉；按 `restated/*` 写入每个被重述项的生效状态、区间与搬运引用，含 `no_value` 与 `uncovered` 的写回项（`dropped` 的去掉；`candidate`、`awaiting` 的不算生效；同一项两者都有时以 `restated` 为准）。因删除而生效的项在贡献先后里仍排在自己原来的位置。`block_deps` 随之更新。
+  - `base_sources`：去掉字段块列在 `positions` 里的项；`positions` 里列到的状态类表补值段（`schema.switched` 的 `backfill/*/*/*`）对应的 schema 常量贡献同样去掉；按 `restated/*` 写入每个被重述项的生效状态、区间与搬运引用，含 `no_value` 与 `uncovered` 的写回项（`dropped` 的去掉；`candidate`、`awaiting` 的不算生效；同一项两者都有时以 `restated` 为准）。重述为 `no_value` 或 `uncovered` 的项登记为没有值来源的项：它写入时的 `sources` 块不为它读（data-model 03-deletion「删除执行时的版本表」的重放一条）。因删除而生效的项在贡献先后里仍排在自己原来的位置。`block_deps` 随之更新。
   - 被回掉的是哪些项（回退记录 `revert`）不因重述而变；登记的范围按重述后的写回项区间重算（同 §5.7 `revert` 的 `apply`）。
   - `premise_decls`：`positions` 里列到某条声明的 `ops/<i>/premise_valid/<j>` 时，这条声明的范围从本事件起按整条时间线处理（业务时间的副本留到墓碑才清空）；状态的变化由同一操作里的 `premise.changed` 落账。
   - `counts`：整行删除、行因删除而出现或消失时更新行数。
@@ -1528,7 +1528,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - `positions` 一般等于对应 `deletion.confirmed` 的 `positions`；块已被更早的墓碑清空的跳过，不重复列。
 - **导入时补的墓碑**（`reason: "import_placeholder"`）：导出默认把宽限期内待删除的块换成占位（§8），这些内容不在文件里。导入紧接着 `tenant.imported` 为每一项这样的删除补一条墓碑，排在它之后；这些删除在目标处不可撤回，对应的 `deletion` 事项按到期关闭。这样存储里只有"在"与"已移除"两种真实状态，不留表现成可撤回却撤回不了的占位。
 - 墓碑永不过期。
-- `apply`：把 `positions` 列出的每个块清空并记 `removed_by` = 本事件的 `seq`；清掉各版本物理表（含退役表）、版本表、`pending_entries`、`partitions`、请求键索引、全文索引、`premise_decls` 里的业务时间中由这些块得出的内容；对 `positions` 涉及的每个键，从冻结集合里去掉这项删除的 ID，再按[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「持有者怎么定」重算持有者（去掉的是补键那次写入的键贡献时，条目指回 `key_from` 那一行，前提是它的键贡献仍在；否则去掉条目）；集合里还有别的删除 ID 时仍是冻结；`deletions` 置为已执行。当前业务状态不变。
+- `apply`：把 `positions` 列出的每个块清空并记 `removed_by` = 本事件的 `seq`；清掉各版本物理表（含退役表）、`pending_entries`、`partitions`、请求键索引、全文索引、`premise_decls` 里的业务时间中由这些块得出的内容；版本表不逐格清值，按 [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除执行时的版本表」：对这项删除碰到的每一行或实体（按对应 `deletion.confirmed` 的 `positions` 认，不按本事件的），在它所在表的每一张物理版本表（含退役表）上去掉它在一段记录时间里的格、往 `erased_stretches` 写一行，并重算无时间表这一行的 `last_ver`；对 `positions` 涉及的每个键，从冻结集合里去掉这项删除的 ID，再按[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「持有者怎么定」重算持有者（去掉的是补键那次写入的键贡献时，条目指回 `key_from` 那一行，前提是它的键贡献仍在；否则去掉条目）；集合里还有别的删除 ID 时仍是冻结；`deletions` 置为已执行。当前业务状态不变。
 
 ### 5.10 前提
 
@@ -1588,7 +1588,8 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 当前租户 ID | 最近一条 `tenant.genesis` 或 `tenant.imported` 的 `tenant` |
 | slot、当前版本指针、当前策略 | `schema.compiled` 的 `compiled`；`schema.switched` 的 `target`；`slot.policy_set`；`slot.removed`（删去） |
 | schema 版本表、迁移状态、数据目录的结构部分 | `schema.*`；`slot.removed`（删去它的数据目录，schema 版本表保留） |
-| 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空）；`slot.removed`（删去物理表与计数） |
+| 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空；版本表上去掉被碰到的行在一段记录时间里的格，见下一行）；`slot.removed`（删去物理表与计数） |
+| 抹掉的记录时间段 `erased_stretches` | `deletion.executed`，连同对应 `deletion.confirmed` 的 `positions`、各 `write.base` 的 `target`，以及被列入的 `restated/*` 所在的删除确认或撤回事件的 `results/*/target`（[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除执行时的版本表」）；`slot.removed`（删去这个 slot 的表的行） |
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
 | 派生表、分组映射、派生读集 | `write.derived`（含切换里填表的那些）；`schema.switched`（规则版本变了的派生表换空的新物理表，原有的映射不再被持有） |

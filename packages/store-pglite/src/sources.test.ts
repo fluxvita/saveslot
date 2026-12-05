@@ -1,6 +1,7 @@
 // `sources` against a stored tenant (04-contract «sources»; 04-contract-types §4.6): what a source
 // produced in the tables the caller sees only; `correction` on a source a correction took a value
-// from; a removed source failing the call that reads it, its content given nowhere; a
+// from; a source removed by its state that no tombstone cleared failing the call that reads it,
+// its content given nowhere; a
 // search that looks at a bounded number of sources a call and pages on; and the read record, which
 // keeps the mode and IDs but never the search text.
 
@@ -231,15 +232,16 @@ describe("a correction's sources", () => {
   );
 });
 
-// A source pending deletion through a real deletion: sources-pending.test.ts.
+// A source pending deletion through a real deletion: sources-pending.test.ts; removed by a deletion
+// carried out: delete-executed.test.ts.
 describe("a removed source", () => {
   it(
-    "fails only the call that reads it (not in this version); the others read as ever, its text nowhere",
+    "removed by its state, no tombstone having cleared it: only the call that reads it fails (internal); the others read as ever, its text nowhere",
     async () => {
       const text = "do not show this line";
       await said(text, [{ intent: "insert", table: "ledger.lunch", set: { note: "x" } }]);
       const id = (await list({ limit: 1 })).sources[0]?.id as string;
-      // Set by hand: this version carries no deletion out.
+      // Set by hand, with no tombstone: the store disagrees with itself.
       await s.store.write((tx) =>
         tx.query("UPDATE sources SET deletion_state = 'removed' WHERE source_id = $1", [
           id,
@@ -249,7 +251,7 @@ describe("a removed source", () => {
       // Reading it: refused, nothing of it given.
       for (const params of [{ mode: "get", id }, {}, { to: "2100-01-01T00:00:00Z" }]) {
         const e = await refusal(() => sources(s.store, ctx(), params));
-        expect(e).toMatchObject({ code: "internal", reason: "not_implemented" });
+        expect(e).toMatchObject({ code: "internal" });
         expect(JSON.stringify(e)).not.toContain(text);
       }
       // Not reading it: as ever. A list of one (the newer source), and a search by its words.
