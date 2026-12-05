@@ -154,8 +154,8 @@ export interface ErrorDetails {
   // sql_timeout
   elapsed_ms?: number;
 
-  // draft_outdated
-  /** `migrating`. */
+  // draft_outdated; validation_failed
+  /** `draft_outdated` `migrating`; `validation_failed` with a write's `migrate_failed` (a migration building). */
   migration?: MigrationStatus;
 
   // field_unmatched

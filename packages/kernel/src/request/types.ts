@@ -298,7 +298,15 @@ export interface WriteValidationDetail {
     | "ref_not_found"
     | "ref_wrong_table"
     | "empty_row"
-    | "malformed";
+    | "malformed"
+    | "migrate_failed";
+  /**
+   * `migrate_failed` (a write while a migration builds, refused): `out_of_range` or `unit_dimension`,
+   * the value does not convert into the new version; `constraint`, converted it breaks a constraint
+   * the new version tightens without a `backfill`; `table_written`, the table was changed as never
+   * written (no `field`).
+   */
+  readonly reason?: "out_of_range" | "unit_dimension" | "constraint" | "table_written";
   /** `type_mismatch`: a valid value of the field's type, as `set` takes it (not the one given). */
   readonly example?: ExampleValue;
   /** `required_in_gap`: the stretch the field has no value over. */

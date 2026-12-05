@@ -82,10 +82,17 @@ export interface ValidationDetail {
   /**
    * `key_not_applicable` on an event table's `time/field`: the field is not required. `alias_invalid`:
    * the rule the alias breaks, the first in this order: `count`, `length` (both with `max`),
-   * `empty`, `control`, `surrounding_space`, `repeat`, `name`. Only there.
+   * `empty`, `control`, `surrounding_space`, `repeat`, `name`. A write's `migrate_failed` (refused
+   * while a migration builds): `out_of_range` or `unit_dimension`, the value does not convert into
+   * the new version; `constraint`, it breaks a constraint tightened without a `backfill`;
+   * `table_written`, the table was changed as never written (no `field`).
    */
   reason?:
     | "not_required"
+    | "out_of_range"
+    | "unit_dimension"
+    | "constraint"
+    | "table_written"
     | "count"
     | "length"
     | "empty"

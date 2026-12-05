@@ -10,12 +10,11 @@ import type {
   CompiledBaseTable,
   CompiledSchema,
   CompiledUnit,
-  TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { compareDecimal, fold, type TightenedCheck } from "../schema/index.ts";
+import { fold, type TightenedCheck } from "../schema/index.ts";
 import { column, physical } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { convertValue, type NumberShape } from "../values/index.ts";
+import type { NumberShape } from "../values/index.ts";
 import { SchemaDraftError } from "./schema-common.ts";
 
 /** A position: a row, or an entity (04-contract-types §1.5 `TargetRef`). */
@@ -50,15 +49,6 @@ function converts(was: CompiledBaseField, now: CompiledBaseField): boolean {
   const a = shapeOf(was);
   const b = shapeOf(now);
   return a !== undefined && b !== undefined && (a.unit?.code !== b.unit?.code || b.scale < a.scale);
-}
-
-/** An old bound as `now`'s unit and precision have it; none when no value could be past it. */
-function asNew(bound: string, was: CompiledBaseField, now: CompiledBaseField): string | undefined {
-  const a = shapeOf(was);
-  const b = shapeOf(now);
-  if (a === undefined || b === undefined) return bound;
-  const r = convertValue(bound, a, b);
-  return r.ok ? r.value : undefined;
 }
 
 /** The condition a value in the column breaks the new definition of `f` by, with its parameters. */
@@ -192,33 +182,4 @@ export function draftPath(document: unknown, next: CompiledSchema, check: Tighte
   if (i < 0 || !Array.isArray(fields)) return check.path;
   const j = fields.findIndex((f) => matches(f, check.field.id, check.field.name));
   return j < 0 ? check.path : `tables/${i}/fields/${j}`;
-}
-
-/**
- * The fields version `next` tightens against `current` without a `backfill`, read off the two
- * definitions (a draft's checks are not in the log): a bound raised or lowered into the old range, or
- * an enum value taken away. Optional made required always has a constant `backfill`, so is not one.
- * `path` is the field's position in `next` (`tables/<i>/fields/<j>`).
- */
-export function tightenedWithout(current: CompiledSchema, next: CompiledSchema): TightenedCheck[] {
-  const out: TightenedCheck[] = [];
-  next.tables.forEach((t, i) => {
-    const was = current.tables.find((x) => x.id === t.id);
-    if (t.kind !== "base" || was?.kind !== "base") return;
-    t.fields.forEach((f, j) => {
-      const g = was.fields.find((x) => x.id === f.id);
-      if (g === undefined || f.backfill !== undefined) return;
-      const a = g as { min?: string; max?: string; values?: readonly string[] };
-      const b = f as { min?: string; max?: string; values?: readonly string[] };
-      // The old bounds as the new unit and precision have them (07 «收紧约束»), as compiling does.
-      const amin = a.min === undefined ? undefined : asNew(a.min, g, f);
-      const amax = a.max === undefined ? undefined : asNew(a.max, g, f);
-      const tighter =
-        (b.min !== undefined && (amin === undefined || compareDecimal(b.min, amin) > 0)) ||
-        (b.max !== undefined && (amax === undefined || compareDecimal(b.max, amax) < 0)) ||
-        a.values?.some((v) => !(b.values ?? []).includes(v)) === true;
-      if (tighter) out.push({ table: t.id as TableId, field: f, path: `tables/${i}/fields/${j}` });
-    });
-  });
-  return out;
 }

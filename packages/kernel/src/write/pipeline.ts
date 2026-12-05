@@ -117,6 +117,7 @@ import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
 import type { ValueOut } from "../time/zone.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
+import { buildWriteChecks, refusedDuringBuild } from "./during-build.ts";
 import { WriteError } from "./errors.ts";
 import { type OpenedFlagged, settleFlagged } from "./flagged.ts";
 import {
@@ -3160,6 +3161,25 @@ async function writeIn(
       ...headBlocks,
     },
   };
+  // A migration of the slot building (08 «迁移中的写入»): what would not go into the new version is
+  // refused now, not left to fail the switch.
+  const building = await buildWriteChecks(tx, slot.slot);
+  if (building !== undefined) {
+    const refused = refusedDuringBuild(building, opEvents, {
+      table: (id) => `${slot.name}.${tableOf(id as TableId).name}`,
+      field: (id, f) => tableOf(id as TableId).fields.find((x) => x.id === f)?.name ?? f,
+    });
+    if (refused.length > 0)
+      throw new WriteError(
+        "validation_failed",
+        "a value does not fit the version a migration is building; read it again once switched",
+        {
+          reason: "write",
+          details: refused,
+          migration: { target_sv: building.targetSv, state: "building" },
+        },
+      );
+  }
   // Appended and applied; the derived tables its base changes reach refreshed in the same
   // transaction (K5).
   let step: Awaited<ReturnType<typeof appendWithDerived>>;

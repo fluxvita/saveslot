@@ -59,6 +59,7 @@ import { itemVer } from "../pending/index.ts";
 import { type VisibleSlot, visibleSlots, wholeSlot } from "../read/index.ts";
 import { restoreCount } from "../read/select.ts";
 import { RULESET_VERSION } from "../rules/index.ts";
+import { tightenedWithout } from "../schema/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import {
   boundItemVer,
@@ -80,7 +81,7 @@ import {
 } from "../write/index.ts";
 import { randomCrockford } from "./ids.ts";
 import { brokenBy } from "./schema-change.ts";
-import { draftPath, tightenedWithout } from "./schema-checks.ts";
+import { draftPath } from "./schema-checks.ts";
 import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
 
 /** The draft a `schema_change` item waits on, as the log has it. */

@@ -122,6 +122,11 @@ beforeEach(async () => {
   await draft({ slot: "ledger", base_version: null, timezone: "Asia/Shanghai", tables: [PAIRS] });
   // Version 2: a description (automatic). Version 3 waits: a required field added rebuilds the table.
   expect(await draft(pairs(1, { description: "the first" }))).toMatchObject({ outcome: "applied" });
+  // A row first: on a table never written the draft would change it as never written, and a write to
+  // that table is refused while the migration builds (08 «迁移中的写入»), not the case here.
+  expect(
+    await w({ sv: 2, ops: [{ intent: "insert", table: "pairs", set: { a: "0" } }] }),
+  ).toMatchObject({ status: "saved" });
   const d = await draft(
     pairs(2, { description: "the first" }, [
       { name: "c", type: "text", required: true, description: "third", backfill: { const: "-" } },
@@ -146,6 +151,7 @@ describe("writes while a migration runs", () => {
       ).toMatchObject({ sv: 1, status: "saved" });
       // Into the current version's table, as before the migration.
       expect(await rows(`SELECT f_f1, f_f2 FROM "t_t1_v1" ORDER BY f_f1 NULLS LAST`)).toEqual([
+        { f_f1: "0", f_f2: null },
         { f_f1: "A", f_f2: null },
         { f_f1: null, f_f2: "B" },
       ]);

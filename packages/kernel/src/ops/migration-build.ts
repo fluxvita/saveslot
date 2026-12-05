@@ -54,7 +54,7 @@ import { RebuildFailed, SWITCH_PLACEHOLDER } from "../apply/model.ts";
 import { BATCH_CELLS, cellsOf, rebuildSegment, tableChecksum } from "../apply/rebuild.ts";
 import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
-import type { TightenedCheck } from "../schema/index.ts";
+import { type TightenedCheck, tightenedWithout } from "../schema/index.ts";
 import { firstUnconverted, versionOf } from "../schema/migration-failure.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
@@ -84,7 +84,7 @@ import {
 } from "./migration-build-state.ts";
 import { BACKFILL_ROWS_PER_BLOCK, backfillBlocks } from "./migration-positions.ts";
 import { brokenBy } from "./schema-change.ts";
-import { brokenRows, tightenedWithout } from "./schema-checks.ts";
+import { brokenRows } from "./schema-checks.ts";
 import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
 import { itemsSuperseded, premisesDropped } from "./schema-resolve.ts";
 
