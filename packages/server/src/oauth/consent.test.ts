@@ -59,10 +59,13 @@ const SIGN_INS = new Map([
   ["s-user-60", { user: USER, session: "session-5", name: "Alex <Example>", expiresAt: left(60) }],
 ]);
 let loginsBegun: string[] = [];
+/** The client each sign-in begun was given, in order: undefined where none was. */
+let clientsBegun: (string | undefined)[] = [];
 const identity: IdentityProvider = {
   currentUser: async (req: IdentityRequest) => SIGN_INS.get(req.cookies.get("sid") ?? ""),
-  beginLogin: async (_req, returnTo) => {
+  beginLogin: async (_req, returnTo, o) => {
     loginsBegun.push(returnTo);
+    clientsBegun.push(o?.client);
     return {
       kind: "redirect",
       location: `/account/login?return_to=${encodeURIComponent(returnTo)}`,
@@ -134,6 +137,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   loginsBegun = [];
+  clientsBegun = [];
   clientName = "Example <Agent>";
   redirects = [REDIRECT];
   known = undefined;
@@ -217,6 +221,8 @@ describe("signed out", () => {
       const r = await get(q);
       expect(r.status).toBe(302);
       expect(loginsBegun).toEqual([`/oauth/authorize?${q}`]);
+      // The request's client goes with it, for the external login to keep.
+      expect(clientsBegun).toEqual([ID]);
       expect(r.headers.get("location")).toBe(
         `/account/login?return_to=${encodeURIComponent(`/oauth/authorize?${q}`)}`,
       );

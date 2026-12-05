@@ -19,6 +19,12 @@
 // back-channel logout event, its value an object; `sub` required; `sid` optional; no `nonce`, no
 // `purpose`. So neither kind passes for the other.
 //
+// A client token (the platform's server asking which OAuth client started a login, 05-surfaces §15
+// «发起登录的客户端») shares the checks up to `exp`, `iat` and `nbf`, then: not a logout token;
+// `purpose` `client`; `nonce` the login's state and `jti`, strings of 1 to 128 characters with no
+// control character. `sub`, `sid` and `name` are not read: it names no account. An assertion's
+// purposes are not `client`, so none passes for another.
+//
 // That `jti` was not used before is the caller's to check, after all of this: a forged token must
 // not use up another's `jti`. Internal to the package: not exported from it.
 
@@ -34,6 +40,13 @@ export const SKEW_S = 30;
 export const CLAIM_MAX = 128;
 
 export type Purpose = "authorize" | "session";
+
+/** A client token's claims, verified: the state of the login it asks about. */
+export interface ClientToken {
+  readonly state: string;
+  readonly jti: string;
+  readonly exp: number;
+}
 
 /** An assertion's claims, verified. */
 export interface Assertion {
@@ -255,4 +268,20 @@ export function verifyLogoutToken(token: string, o: Verifying): LogoutToken | Re
   if (own(claims, "nonce") !== undefined) return refused("nonce");
   if (own(claims, "purpose") !== undefined) return refused("purpose");
   return { subject: sub, ...(sid === undefined ? {} : { sid }), jti, exp, iat };
+}
+
+/** The client token's claims, or why it is refused (02-architecture §12 «客户端令牌»). */
+export function verifyClientToken(token: string, o: Verifying): ClientToken | Refused {
+  const c = verifyCommon(token, o);
+  if ("refused" in c) return c;
+  const { header, claims, exp } = c;
+  if (own(header, "typ") === "logout+jwt" || own(claims, "events") !== undefined) {
+    return refused("logout");
+  }
+  const jti = own(claims, "jti");
+  if (!text(jti)) return refused("jti");
+  if (own(claims, "purpose") !== "client") return refused("purpose");
+  const nonce = own(claims, "nonce");
+  if (!text(nonce)) return refused("nonce");
+  return { state: nonce, jti, exp };
 }
