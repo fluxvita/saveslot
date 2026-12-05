@@ -129,7 +129,7 @@ async function manifestOf(
     m === null ||
     typeof m !== "object" ||
     Array.isArray(m) ||
-    x["saveslot_export"] !== 1 ||
+    (x["saveslot_export"] !== 1 && x["saveslot_export"] !== 2) ||
     typeof x["tenant_id"] !== "string" ||
     !whole("event_format") ||
     !whole("restore_count") ||

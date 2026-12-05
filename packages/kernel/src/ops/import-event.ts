@@ -12,7 +12,8 @@
 // in the event.
 //
 // Not here yet: the tombstones ③ adds after the event for a placeholder export's pending deletions
-// (`deletion.executed`, trigger `import`, reason `import_placeholder`; 03-deletion «删除之后»). They
+// (`deletion.executed`, trigger `import`, reason `import_placeholder`; 03-deletion «删除之后»), of
+// either kind: a whole slot's deletion a manifest lists as pending is one. They
 // need apply of `deletion.executed`, which the due execution brings. Until then a file holding a
 // placeholder is refused here (`replay_failed`, at the first such `deletion.confirmed`), before ④,
 // the tenant left empty: imported without its tombstones, the deletion would stay pending and
