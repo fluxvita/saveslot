@@ -70,6 +70,7 @@ export {
   rawContentOf,
   readableContentOf,
 } from "./store/readable-content.ts";
+export { versionOps } from "./store/version-ops.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,
