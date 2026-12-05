@@ -608,7 +608,8 @@ type Compare = (
 
 /**
  * The criterion of a deletion as a change of a row (01-objects «版本标记 `ver`»), against the version
- * table, at confirmation `seq`: a row its results list with an outcome other than `sources_changed`
+ * table, at confirmation or cancellation `seq` (the run's "event" table is the store's timeless one,
+ * `time: none`, which the reference models with the event table's rules): a row its results list with an outcome other than `sources_changed`
  * opened or closed a cell there; a row they do not list moved none, but for a row of an event or
  * timeless table revoked before it and after it (apply settles its values from the sources table).
  */
@@ -1007,6 +1008,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           // Its restatements are named by the deletion it cancels, as the block model names them.
           confirmed.push({ id: victim.id, seq: cseq });
           seen.cancelled++;
+          // The criterion at a cancellation too (its results by the same rule).
+          await criterionHolds(store, isState, cseq);
           // A row's version there exactly when the reference has the row after (04-contract-types
           // `cancelled.rows`: absent for one that does not exist).
           const ref = evaluateLog(schema, entries).final;
