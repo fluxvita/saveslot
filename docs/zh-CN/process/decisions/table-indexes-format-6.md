@@ -6,7 +6,9 @@
 >
 > 2026-11-28 又补一节：第 3 节「磁盘：校验和、块路径与索引」，评估 #59 提出的三项能不能随格式 6 一起做，审过再定做不做。
 >
-> 2026-12-09 修订：`entity_keys` 的「最近写过」一列由 `last_rec_from`（非 `schema_switch` 格子的最大 `rec_from`）改为 `last_ver`，口径与 `rowVer` 相同：这个实体的 `ver` 所在的操作，算进被删除确认或撤回关掉的格子与 `deletion_versions`。原因：这张表只是给现有结果加速，`write/keys.ts` 的「最近写过」已改按 `ver` 排（删除确认、撤回改到实体也算写过），按旧定义两者的次序会不同；「最近写过」只能有一个定义。维护随之多两处：删除确认或撤回写 `deletion_versions` 之后、墓碑抹掉一段之后，对被碰到的实体重算；升级补行排在 `deletion_versions` 之后。格式 6 没有发布过，列名可以改。顺带修 `write/keys.ts` 的一处排序差异：它先按给出版本的格子筛、再按实体分组，只剩 `schema_switch` 格子、又被删除确认改过的实体排成 0，按 01-objects 它的 `ver` 是那次确认。
+> 2026-12-05 实现时修订：`entity_keys.last_rec_from` 取这个实体的 `ver` 的操作号（读取与 `existing_keys` 一直用的同一个定义：不是 `schema_switch` 的格子的 `rec_from`，以及被删除确认或撤回关掉的格子的 `rec_to`），没有就写 0；第 3 节「内核自己的表」写的「非 `schema_switch` 格子的最大 `rec_from`」少了被删除关掉的格子一项，按它算，删除确认之后「最近写过」的次序会与现在不同。墓碑处的重算（`entityKeysAfterClear`）由到期执行的 `apply` 在同一事务里调用，随到期执行一起接上。
+>
+> 2026-12-09 修订：`entity_keys` 的「最近写过」一列由 `last_rec_from`（12-05 修订后是格子给出的版本）改为 `last_ver`，口径与 `rowVer` 相同：这个实体的 `ver` 所在的操作，另算进 `deletion_versions`。原因：这张表只是给现有结果加速，`write/keys.ts` 的「最近写过」已改按 `ver` 排（删除确认、撤回改到实体也算写过），按旧定义两者的次序会不同；「最近写过」只能有一个定义。维护随之多两处：删除确认或撤回写 `deletion_versions` 之后、墓碑抹掉一段之后，对被碰到的实体重算；升级补行排在 `deletion_versions` 之后。格式 6 没有发布过，列名可以改。顺带修 `write/keys.ts` 的一处排序差异：它先按给出版本的格子筛、再按实体分组，只剩 `schema_switch` 格子、又被删除确认改过的实体排成 0，按 01-objects 它的 `ver` 是那次确认。
 >
 > 2026-12-04 实现时修订：`text` 值的哈希表达式由 `sha256(convert_to(列, 'UTF8'))` 改为内核函数 `saveslot_text_sha256(列)`（第 3 节「疑似重复的索引里，`text` 字段按哈希建」），`entity_keys` 的按键定位同样。原因：`convert_to` 是 `STABLE`，不能进索引表达式，按原写法建不成索引。
 >

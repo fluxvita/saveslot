@@ -41,6 +41,7 @@ import {
   dumpScript,
   expectedOf,
   REPO,
+  SAMPLE_REVOKED,
   SAMPLE_SWITCHED,
   SAMPLES_DIR,
   type ServerSampleExpected,
@@ -158,6 +159,7 @@ async function makeSample(out: string): Promise<ServerSampleExpected> {
     }
     const expected = await writeSampleHistory(server.address, session, {
       switched: SAMPLE_SWITCHED,
+      revoked: SAMPLE_REVOKED,
     });
     tenants.push({ name, tenant, database: entry.ref.database, session, expected });
   }
@@ -245,6 +247,7 @@ async function readSample(dir: string): Promise<void> {
     // The session issued when the sample was made is still taken, unless the upgrade voided it.
     const now = await expectedOf(server.address, session, {
       switched: t.expected.switched === true,
+      revoked: t.expected.revoked === true,
     });
     // Reads made since the sample was dumped are more reads, and nothing else; the format it was
     // dumped in is its own (a tenant of an older one is upgraded when opened: checked below).

@@ -20,6 +20,7 @@ import {
   expectedOf,
   packLocalSample,
   REPO,
+  SAMPLE_REVOKED,
   SAMPLE_SWITCHED,
   SAMPLES_DIR,
   type SampleExpected,
@@ -55,7 +56,10 @@ async function readSample(home: string, expected: SampleExpected): Promise<void>
   const s = await serve(home);
   try {
     const session = readFileSync(sessionFile(home), "utf8").trim();
-    const now = await expectedOf(home, session, { switched: expected.switched === true });
+    const now = await expectedOf(home, session, {
+      switched: expected.switched === true,
+      revoked: expected.revoked === true,
+    });
     // Reads made since the sample was packed are more reads, and nothing else; the format it was
     // packed in is its own (a sample of an older one is upgraded when opened: checked below).
     expect({
@@ -103,6 +107,7 @@ describe("a sample of the current storage format, local mode", () => {
     const s = await serve(home);
     expected = await writeSampleHistory(home, readFileSync(sessionFile(home), "utf8").trim(), {
       switched: SAMPLE_SWITCHED,
+      revoked: SAMPLE_REVOKED,
     });
     await stop(s);
     packLocalSample(home, out, expected);
