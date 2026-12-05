@@ -40,6 +40,17 @@ const LUNCH = {
   ],
 };
 
+const BUDGET = {
+  name: "budgets",
+  kind: "base",
+  description: "a budget over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "amount", type: "text", required: true, description: "how much" },
+    { name: "note", type: "text", description: "a note" },
+  ],
+};
+
 let s: ReusableStore;
 let dir: string;
 let anchor: AnchorStore;
@@ -92,7 +103,7 @@ async function fresh() {
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
   await schemaDraft(s.store, ctx(), {
-    document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCH] },
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCH, BUDGET] },
   });
 }
 
@@ -102,11 +113,14 @@ async function answer(p: () => Promise<Any>): Promise<unknown> {
     const r = await p();
     return {
       ops: (r.ops as Any[]).map((o) => ({
-        // A field merged from an older version (04-contract §5.4) as "applied+merged".
+        // A field merged from an older version (04-contract §5.4) as "applied+merged"; on a state
+        // table a field's results by stretch, joined.
         fields: Object.fromEntries(
           Object.entries(o.fields ?? {}).map(([k, v]) => [
             k,
-            `${(v as Any).result}${(v as Any).merged === true ? "+merged" : ""}`,
+            (Array.isArray(v) ? v : [v])
+              .map((x: Any) => `${x.result}${x.merged === true ? "+merged" : ""}`)
+              .join(","),
           ]),
         ),
       })),
@@ -570,39 +584,11 @@ describe("a row revoked before and after the deletion, once it runs", () => {
 });
 
 describe("a premise seen in the stretch (§7, fifth point)", () => {
-  const premiseOf = async (x: { row: string }, ver: string) => {
-    let premise: Any;
-    let error: Any;
-    try {
-      const other = await w(
-        [{ intent: "insert", table: "lunches", set: { amount: "9" } }],
-        "a snack of 9",
-      );
-      const r = await w(
-        [
-          {
-            intent: "update",
-            table: "lunches",
-            row: other.ops[0].target.row,
-            ver: other.ops[0].ver,
-            set: { amount: "10" },
-            premises: [{ table: "lunches", row: x.row, ver }],
-          },
-        ],
-        "10, as the lunch still stands",
-      );
-      premise = r.ops[0].premises?.[0];
-    } catch (e) {
-      error = { error: (e as Any).code, reason: (e as Any).detail?.reason };
-    }
-    return error ?? { state: premise?.state, since: premise?.since };
-  };
-
   it(
     "the current version: current before and after",
     async () => {
       const [before, after] = await twice(cafeThenPark, (x) => premiseOf(x, x.r13.ops[0].ver));
-      expect(before).toEqual({ state: "current", since: undefined });
+      expect(before).toEqual({ state: "current", since: undefined, reason: undefined });
       expect(after).toEqual(before);
     },
     T,
@@ -618,7 +604,7 @@ describe("a premise seen in the stretch (§7, fifth point)", () => {
         },
         (x) => premiseOf(x, x.r10.ops[0].ver),
       );
-      expect(before).toEqual({ state: "changed", since: 13 });
+      expect(before).toEqual({ state: "changed", since: 13, reason: "update" });
       expect((after as Any).state).toBe("changed");
       expect((after as Any).since).toBeGreaterThan(13);
     },
@@ -742,6 +728,214 @@ describe("the confirmer's fallback (§7, fourth point)", () => {
       const [before, after] = await twice(confirmedBy, sea);
       expect(before).toEqual({ error: "read_first", reason: "no_read" });
       expect(after).toEqual(before);
+    },
+    T,
+  );
+});
+
+/** The state of a premise on `x.row` at `ver`, declared by a write to another lunch. */
+const premiseOf = async (x: { row: string }, ver: string) => {
+  let premise: Any;
+  let error: Any;
+  try {
+    const other = await w(
+      [{ intent: "insert", table: "lunches", set: { amount: "9" } }],
+      "a snack of 9",
+    );
+    const r = await w(
+      [
+        {
+          intent: "update",
+          table: "lunches",
+          row: other.ops[0].target.row,
+          ver: other.ops[0].ver,
+          set: { amount: "10" },
+          premises: [{ table: "lunches", row: x.row, ver }],
+        },
+      ],
+      "10, as the lunch still stands",
+    );
+    premise = r.ops[0].premises?.[0];
+  } catch (e) {
+    error = { error: (e as Any).code, reason: (e as Any).detail?.reason };
+  }
+  return error ?? { state: premise?.state, since: premise?.since, reason: premise?.reason };
+};
+
+/**
+ * `cafeThenPark`, then #16 the whole lunch revoked by another writer (from #13's ver), and with
+ * `undo` #19 that revoke undone; then S deleted. A whole revoke and its undo have no `span`: their
+ * existence item is `existence/<k>` only (event format §5.7).
+ */
+async function revokedInStretch(undo: boolean) {
+  const r7 = await w(
+    [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+    "lunch at home",
+  );
+  const row = r7.ops[0].target.row as string;
+  const r10 = await w(
+    [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { place: "cafe" } }],
+    "it was the cafe, said by S",
+  );
+  const r13 = await w(
+    [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "park" } }],
+    "no, the park",
+    O,
+  );
+  const gone = await w(
+    [{ intent: "revoke", table: "lunches", row, ver: r13.ops[0].ver }],
+    "no lunch after all",
+    O,
+  );
+  if (undo)
+    await w(
+      [{ table: "lunches", row, ver: gone.ops[0].ver, revert: { undo: gone.seq } }],
+      "lunch after all",
+      O,
+    );
+  const deletion = await deleteSaid("it was the cafe, said by S");
+  return { deletion, x: { row, r7, r10, r13, c: deletion.seq as number } };
+}
+
+describe("a whole revoke, or its undo, in the stretch is a change", () => {
+  const amountFrom13 = (x: { row: string; r13: Any }) =>
+    answer(() =>
+      w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row: x.row,
+            ver: x.r13.ops[0].ver,
+            set: { amount: "15" },
+          },
+        ],
+        "15",
+      ),
+    );
+  it(
+    "revoked and undone in the stretch: a write with the older ver is a candidate before and after",
+    async () => {
+      const [before, after] = await twice(() => revokedInStretch(true), amountFrom13);
+      expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+  it(
+    "revoked in the stretch: a write with the older ver gets the same answer before and after",
+    async () => {
+      const [before, after] = await twice(() => revokedInStretch(false), amountFrom13);
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+  for (const undo of [true, false])
+    it(
+      `a whole entity revoked${undo ? " and undone" : ""} in the stretch, on a state table: the same answer before and after`,
+      async () => {
+        const build = async () => {
+          const a = await w(
+            [
+              {
+                intent: "insert",
+                table: "budgets",
+                valid_from: "2026-10-01",
+                set: { amount: "5" },
+              },
+            ],
+            "5 from october",
+          );
+          const entity = a.ops[0].target.entity as string;
+          const b = await w(
+            [
+              {
+                intent: "update",
+                table: "budgets",
+                entity,
+                ver: a.ops[0].ver,
+                valid_from: "2026-11-01",
+                set: { amount: "6" },
+              },
+            ],
+            "6 from november, said by S",
+          );
+          // Another writer's amount over S's, from the same day: S's value is no longer what the
+          // entity shows, so deleting S does not change it.
+          const c = await w(
+            [
+              {
+                intent: "update",
+                table: "budgets",
+                entity,
+                ver: b.ops[0].ver,
+                valid_from: "2026-11-01",
+                set: { amount: "8" },
+              },
+            ],
+            "8 from november",
+            O,
+          );
+          const gone = await w(
+            [{ intent: "revoke", table: "budgets", entity, ver: c.ops[0].ver }],
+            "no budget",
+            O,
+          );
+          if (undo)
+            await w(
+              [{ table: "budgets", entity, ver: gone.ops[0].ver, revert: { undo: gone.seq } }],
+              "a budget after all",
+              O,
+            );
+          const deletion = await deleteSaid("6 from november, said by S");
+          return { deletion, x: { entity, ver: c.ops[0].ver as string } };
+        };
+        const probe = (x: { entity: string; ver: string }) =>
+          answer(() =>
+            w(
+              [
+                {
+                  intent: "update",
+                  table: "budgets",
+                  entity: x.entity,
+                  ver: x.ver,
+                  valid_from: "2026-11-01",
+                  set: { amount: "7" },
+                },
+              ],
+              "7",
+            ),
+          );
+        const [before, after] = await twice(build, probe);
+        expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
+        expect(after).toEqual(before);
+      },
+      T,
+    );
+  // Premises: an answer may become more conservative after the execution, never less (the spec,
+  // "The premises of a write"): changed stays changed; current may become changed, from c,
+  // `deleted`, the history inside the stretch being gone.
+  it(
+    "a premise on the older ver, the row revoked in the stretch: changed before and after",
+    async () => {
+      const [before, after] = await twice(
+        () => revokedInStretch(false),
+        (x) => premiseOf(x, x.r13.ops[0].ver),
+      );
+      expect((before as Any).state).toBe("changed");
+      expect((after as Any).state).toBe("changed");
+    },
+    T,
+  );
+  it(
+    "a premise on the older ver, revoked and undone in the stretch: current before, changed from c after",
+    async () => {
+      const [before, after, { after: x }] = await twice(
+        () => revokedInStretch(true),
+        (x) => premiseOf(x, x.r13.ops[0].ver),
+      );
+      expect(before).toEqual({ state: "current", since: undefined, reason: undefined });
+      expect(after).toEqual({ state: "changed", since: x.c, reason: "deleted" });
     },
     T,
   );

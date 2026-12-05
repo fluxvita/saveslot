@@ -17,8 +17,15 @@ import { deletionChanges, rowChangedSince, rowTable } from "./reads.ts";
 
 export type { ErasedStretch };
 
-/** The blocks of a `write.base` that are a contribution's (§1). */
-const CONTRIBUTION = /^(?:(?:fields|sources|literal|span)\/f\d+\/\d+|span\/existence\/\d+)$/;
+/**
+ * The blocks of a `write.base` that are a contribution item's on its row (§1): a field item's, an
+ * interval's `span`, and an existence item's own `existence/<k>`. The last is metadata, never
+ * removed: a whole revoke, and the undo of one, have no `span/existence/<k>` (event format §5.7),
+ * so it is what makes such a write in the stretch a change. Not `store/erased.ts`' pattern, which
+ * lists only the blocks a deletion can list.
+ */
+const CONTRIBUTION =
+  /^(?:(?:fields|sources|literal|span)\/f\d+\/\d+|span\/existence\/\d+|existence\/\d+)$/;
 
 /** A row's erased stretches, sorted by `to` (none: nothing erased). */
 export async function stretchesOf(
