@@ -1,0 +1,436 @@
+// K12 after deletions are carried out (03-deletion «删除执行时的版本表»; 02-architecture «测试矩阵»,
+// "墓碑之后从头重放"): random writes on the three kinds of table (inserts, corrections, a stretch of
+// a state entity set, a revoke of a whole row, a value given by two pieces of evidence) with
+// deletions confirmed among them, then every pending deletion carried out in a random order. Then:
+//
+// - the log replayed from an empty storage gives the same tables, the version tables,
+//   `erased_stretches` and timeless tables' `last_ver` among them;
+// - the same plan carried out in another order (the confirmations as they were, the executions
+//   permuted) gives the same version tables and `erased_stretches`.
+//
+// A deletion or a write this version refuses is skipped, and counted. Fictional names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  previewDeletion,
+  type ReadTx,
+  reconcileLog,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { propRuns } from "@fluxvita/saveslot-reference/testing";
+import fc from "fast-check";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+vi.setConfig({ testTimeout: 1_800_000 });
+
+const RUNS = propRuns(20);
+const SEED =
+  process.env["PROP_SEED"] !== undefined
+    ? Number(process.env["PROP_SEED"])
+    : process.env["PROP_COVERAGE"] === undefined
+      ? 20261205
+      : undefined;
+
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+
+const LUNCH = {
+  name: "lunches",
+  kind: "base",
+  description: "one row per lunch",
+  time: { type: "none" },
+  fields: [
+    { name: "amount", type: "text", required: true, description: "what it cost" },
+    { name: "place", type: "text", description: "where" },
+  ],
+};
+const MEALS = {
+  name: "meals",
+  kind: "base",
+  description: "one row per meal",
+  time: { type: "event", field: "date" },
+  fields: [
+    { name: "date", type: "date", required: true, description: "the day" },
+    { name: "kcal", type: "integer", required: true, description: "energy" },
+  ],
+};
+const BUDGET = {
+  name: "budget",
+  kind: "base",
+  description: "the monthly budget over time",
+  time: { type: "state", granularity: "date" },
+  fields: [{ name: "amount", type: "text", required: true, description: "how much" }],
+};
+const DAYS = ["2026-10-01", "2026-10-15", "2026-11-01", "2026-11-10", "2026-11-20", "2026-12-01"];
+
+type Step =
+  | { readonly kind: "lunch"; readonly amount: number; readonly two: boolean }
+  | {
+      readonly kind: "lunchFix";
+      readonly pick: number;
+      readonly amount: number;
+      readonly place: boolean;
+    }
+  | { readonly kind: "meal"; readonly day: number; readonly kcal: number; readonly two: boolean }
+  | { readonly kind: "mealFix"; readonly pick: number; readonly kcal: number }
+  | { readonly kind: "budget"; readonly day: number; readonly amount: number }
+  | {
+      readonly kind: "budgetSet";
+      readonly pick: number;
+      readonly from: number;
+      readonly len: number;
+      readonly amount: number;
+    }
+  | { readonly kind: "revoke"; readonly pick: number }
+  | { readonly kind: "delete"; readonly picks: readonly number[] };
+
+/** Few distinct values: the same value written again (corroboration) is met. */
+const AMOUNT = fc.integer({ min: 1, max: 4 });
+const steps = fc.array(
+  fc.oneof(
+    {
+      weight: 3,
+      arbitrary: fc.record({
+        kind: fc.constant("lunch" as const),
+        amount: AMOUNT,
+        two: fc.boolean(),
+      }),
+    },
+    {
+      weight: 3,
+      arbitrary: fc.record({
+        kind: fc.constant("lunchFix" as const),
+        pick: fc.nat(),
+        amount: AMOUNT,
+        place: fc.boolean(),
+      }),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({
+        kind: fc.constant("meal" as const),
+        day: fc.nat(DAYS.length - 1),
+        kcal: AMOUNT,
+        two: fc.boolean(),
+      }),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({ kind: fc.constant("mealFix" as const), pick: fc.nat(), kcal: AMOUNT }),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({
+        kind: fc.constant("budget" as const),
+        day: fc.nat(1),
+        amount: AMOUNT,
+      }),
+    },
+    {
+      weight: 3,
+      arbitrary: fc.record({
+        kind: fc.constant("budgetSet" as const),
+        pick: fc.nat(),
+        from: fc.nat(DAYS.length - 1),
+        len: fc.nat(2),
+        amount: AMOUNT,
+      }),
+    },
+    { weight: 1, arbitrary: fc.record({ kind: fc.constant("revoke" as const), pick: fc.nat() }) },
+    {
+      weight: 3,
+      arbitrary: fc.record({
+        kind: fc.constant("delete" as const),
+        picks: fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
+      }),
+    },
+  ),
+  { minLength: 3, maxLength: 12 },
+);
+/** The order the pending deletions are carried out in: sorted by these keys. */
+const orders = fc.tuple(fc.array(fc.nat(), { maxLength: 8 }), fc.array(fc.nat(), { maxLength: 8 }));
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-10T${String(8 + Math.floor(++minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const rows = async (q: string, params: unknown[] = []) =>
+  (await s.store.read((tx: ReadTx) => tx.query(q, params as never))).rows as Record<
+    string,
+    unknown
+  >[];
+
+const seen = { runs: 0, confirmed: 0, executed: 0, stretches: 0, refused: 0, twoStretches: 0 };
+
+/** A refusal this version gives (not implemented, not found, …): the step is skipped. */
+const refused = (e: unknown): boolean => (e as Any)?.code !== undefined;
+
+/** The version tables and `erased_stretches`, row IDs by first appearance in the log. */
+async function dump(): Promise<unknown> {
+  const out: Record<string, string[]> = {};
+  const tables = (
+    await rows(
+      `SELECT tablename AS t FROM pg_tables
+       WHERE schemaname = current_schema() AND tablename LIKE 't\\_%\\_\\_ver' ORDER BY 1`,
+    )
+  ).map((x) => x["t"] as string);
+  for (const t of tables) {
+    out[t] = (await rows(`SELECT to_jsonb(v)::text AS j FROM "${t}" v ORDER BY 1`)).map(
+      (x) => x["j"] as string,
+    );
+  }
+  out["erased_stretches"] = (
+    await rows("SELECT to_jsonb(e)::text AS j FROM erased_stretches e ORDER BY 1")
+  ).map((x) => x["j"] as string);
+  const ids = (
+    await rows(
+      "SELECT target_row FROM events WHERE target_row IS NOT NULL GROUP BY 1 ORDER BY min(seq)",
+    )
+  ).map((x) => x["target_row"] as string);
+  const text = JSON.stringify(out);
+  const named = ids.reduce((t, id, i) => t.replaceAll(id, `row${i}`), text);
+  // The order of rows within a table changes with the names: sorted again.
+  const parsed = JSON.parse(named) as Record<string, string[]>;
+  for (const k of Object.keys(parsed)) parsed[k]?.sort();
+  return parsed;
+}
+
+/** Plays `plan` on a fresh store, carrying out the pending deletions sorted by `order`. */
+async function play(plan: readonly Step[], order: readonly number[]): Promise<unknown> {
+  await s.reset();
+  minute = 0;
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  dir = mkdtempSync(join(tmpdir(), "saveslot-delete-erased-prop-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCH, MEALS, BUDGET] },
+  });
+  let n = 0;
+  /** The sources said, by text; the rows of each table with their latest `ver`. */
+  const said: string[] = [];
+  const live: Record<"lunches" | "meals" | "budget", { row: string; ver: string }[]> = {
+    lunches: [],
+    meals: [],
+    budget: [],
+  };
+  const pending: string[] = [];
+  const say = (two: boolean) => {
+    const texts = two ? [`said ${++n}`, `also ${n}`] : [`said ${++n}`];
+    return texts;
+  };
+  const doWrite = async (texts: string[], op: Any): Promise<Any | undefined> => {
+    try {
+      const r = (await write(s.store, ctx(), {
+        sv: 1,
+        evidence: texts.map((text) => ({ kind: "user_message", text })),
+        ops: [op],
+      })) as Any;
+      said.push(...texts);
+      return r;
+    } catch (e) {
+      if (refused(e)) {
+        seen.refused++;
+        return undefined;
+      }
+      throw e;
+    }
+  };
+  const pickOf = <T>(xs: T[], i: number): T | undefined => xs[i % Math.max(xs.length, 1)];
+  for (const st of plan) {
+    if (st.kind === "lunch") {
+      const r = await doWrite(say(st.two), {
+        intent: "insert",
+        table: "lunches",
+        set: { amount: String(st.amount) },
+      });
+      if (r !== undefined) live.lunches.push({ row: r.ops[0].target.row, ver: r.ops[0].ver });
+    } else if (st.kind === "lunchFix") {
+      const x = pickOf(live.lunches, st.pick);
+      if (x === undefined) continue;
+      const r = await doWrite(say(false), {
+        intent: "correct",
+        table: "lunches",
+        row: x.row,
+        set: st.place ? { place: `p${st.amount}` } : { amount: String(st.amount) },
+      });
+      if (r?.ops?.[0]?.ver !== undefined) x.ver = r.ops[0].ver;
+    } else if (st.kind === "meal") {
+      const r = await doWrite(say(st.two), {
+        intent: "insert",
+        table: "meals",
+        set: { date: DAYS[st.day], kcal: st.kcal },
+      });
+      if (r !== undefined) live.meals.push({ row: r.ops[0].target.row, ver: r.ops[0].ver });
+    } else if (st.kind === "mealFix") {
+      const x = pickOf(live.meals, st.pick);
+      if (x === undefined) continue;
+      await doWrite(say(false), {
+        intent: "correct",
+        table: "meals",
+        row: x.row,
+        set: { kcal: st.kcal },
+      });
+    } else if (st.kind === "budget") {
+      const r = await doWrite(say(false), {
+        intent: "insert",
+        table: "budget",
+        valid_from: DAYS[st.day],
+        set: { amount: String(st.amount * 1000) },
+      });
+      if (r !== undefined) live.budget.push({ row: r.ops[0].target.entity, ver: r.ops[0].ver });
+    } else if (st.kind === "budgetSet") {
+      const x = pickOf(live.budget, st.pick);
+      if (x === undefined) continue;
+      const to = st.from + 1 + st.len;
+      await doWrite(say(false), {
+        intent: "update",
+        table: "budget",
+        entity: x.row,
+        valid_from: DAYS[st.from],
+        ...(to < DAYS.length ? { valid_to: DAYS[to] } : {}),
+        set: { amount: String(st.amount * 1000) },
+      });
+    } else if (st.kind === "revoke") {
+      const x = pickOf(live.lunches, st.pick);
+      if (x === undefined) continue;
+      await doWrite(say(false), { intent: "revoke", table: "lunches", row: x.row });
+    } else {
+      const texts = [...new Set(st.picks.map((i) => pickOf(said, i)))].filter(
+        (t): t is string => t !== undefined,
+      );
+      if (texts.length === 0) continue;
+      try {
+        const ids = await Promise.all(
+          texts.map(
+            async (t) =>
+              (
+                await rows(
+                  `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+                   WHERE c.path = 'text' AND c.body LIKE $1`,
+                  [`%${JSON.stringify(t)}%`],
+                )
+              )[0]?.["source_id"] as string,
+          ),
+        );
+        const { binding } = await previewDeletion(s.store, { sources: ids });
+        const r = (await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: `dc_${n}_${pending.length}`,
+        })) as Any;
+        pending.push(r.deletion.id);
+        seen.confirmed++;
+      } catch (e) {
+        if (refused(e)) {
+          seen.refused++;
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+  const keyed = pending.map((id, i) => ({ id, k: order[i] ?? 0, i }));
+  keyed.sort((a, b) => a.k - b.k || a.i - b.i);
+  for (const { id } of keyed) {
+    await executeDeletion(s.store, anchor, {
+      tenant: TENANT as never,
+      id,
+      now: ctx().now as never,
+    });
+    seen.executed++;
+  }
+  // K12: the log replayed from an empty storage gives the same tables.
+  await scratch.reset();
+  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+  expect(r.mismatches).toEqual([]);
+  const st = await rows("SELECT row_id, count(*)::int AS n FROM erased_stretches GROUP BY row_id");
+  seen.stretches += st.length;
+  if (st.some((x) => (x["n"] as number) > 1)) seen.twoStretches++;
+  return dump();
+}
+
+async function run(plan: readonly Step[], [first, second]: readonly [number[], number[]]) {
+  seen.runs++;
+  const a = await play(plan, first);
+  const b = await play(plan, second);
+  expect(b).toEqual(a);
+}
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-delete-erased-prop-");
+  scratch = await openReusable("saveslot-delete-erased-prop-scratch-");
+});
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("deletions carried out: K12 and the order of execution", () => {
+  it("replays the same, and any order of execution gives the same version tables and stretches", async () => {
+    // Fixed: two deletions listing one block (a value on two pieces of evidence), in both orders;
+    // a state entity's stretch set and its words deleted along with an earlier insert's.
+    await run(
+      [
+        { kind: "lunch", amount: 1, two: true },
+        { kind: "delete", picks: [0] },
+        { kind: "delete", picks: [1] },
+      ],
+      [
+        [0, 1],
+        [1, 0],
+      ],
+    );
+    await run(
+      [
+        { kind: "budget", day: 0, amount: 5 },
+        { kind: "budgetSet", pick: 0, from: 3, len: 0, amount: 4 },
+        { kind: "lunch", amount: 2, two: false },
+        { kind: "lunchFix", pick: 0, amount: 3, place: false },
+        { kind: "delete", picks: [1] },
+        { kind: "delete", picks: [3] },
+      ],
+      [
+        [0, 1],
+        [1, 0],
+      ],
+    );
+    await fc.assert(
+      fc.asyncProperty(steps, orders, (plan, o) => run(plan, o)),
+      {
+        numRuns: RUNS,
+        ...(SEED !== undefined ? { seed: SEED } : {}),
+        ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+      },
+    );
+    // Not degenerate as a whole: deletions are carried out, stretches recorded, some row with two.
+    expect(seen.executed).toBeGreaterThan(RUNS / 2);
+    expect(seen.stretches).toBeGreaterThan(RUNS / 2);
+    expect(seen.twoStretches).toBeGreaterThan(0);
+  });
+});
