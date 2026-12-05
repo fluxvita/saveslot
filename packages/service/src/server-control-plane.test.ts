@@ -231,11 +231,12 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 4 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 5 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
         { event: "control_upgrade_step", tables: "control", step: "2->3" },
         { event: "control_upgrade_step", tables: "control", step: "3->4" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 4 },
+        { event: "control_upgrade_step", tables: "control", step: "4->5" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 5 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
@@ -523,22 +524,21 @@ describe("the tenant directory's migrations building", () => {
   );
 
   it(
-    "is added empty by the step 3 -> 4, on a control database of format 3 with tenants",
+    "is added empty by the step 4 -> 5, on a control database of format 4 with tenants",
     async () => {
       const { db } = await database();
       await initControlPlane(db);
       await db.write((tx) =>
         tx.exec(`ALTER TABLE tenants DROP COLUMN building_migrations;
-          DELETE FROM control_meta WHERE key = 'server_generation';
           INSERT INTO tenants (id, owner, cell, database, state) VALUES ('${TENANT}', '${USER}', 'cell_a', 'tdb_1', 'active');
-          UPDATE control_meta SET value = '3' WHERE key = 'format'`),
+          UPDATE control_meta SET value = '4' WHERE key = 'format'`),
       );
       const told: ControlUpgradeEvent[] = [];
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       expect(told).toContainEqual({
         event: "control_upgrade_step",
         tables: "control",
-        step: "3->4",
+        step: "4->5",
       });
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       const cp = await openControlPlane(db);
