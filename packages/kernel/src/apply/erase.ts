@@ -5,10 +5,13 @@
 // effect at c is counted from c, intent `deletion`. Pure: the caller reads the row's cells of one
 // version table and writes the result back.
 //
-// This is the skeleton the decision's rules give for one row; which rows are touched and where o
-// is are the caller's (the decision's steps 1 and 2, still under review).
+// Which rows are touched and where o is: ../store/erased.ts `touchedByDeletion`. The tombstone's
+// apply runs `eraseStretchIn`, the same rule as set-based SQL on one version table, so that no
+// value leaves the database (a value read out and written back could come back other than it was:
+// an instant's precision, a numeric's text); `eraseStretch` is its oracle in the tests.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
+import type { Tx } from "../store/ports.ts";
 
 /** A version cell as far as erasure is concerned: its record time and intent, the rest opaque. */
 export interface EraseCell {
@@ -55,4 +58,60 @@ export function eraseStretch<C extends EraseCell>(cells: readonly C[], o: Seq, c
     }
   }
   return { cells: out, removed };
+}
+
+/**
+ * `eraseStretch` on version table `versions` (a physical table's `…__ver`, by name, unquoted) for
+ * row or entity `row`: the same four cases, as statements on the cells of the row. `o < c`, or
+ * nothing is done. A cell opened at c is never there already for the same field and business
+ * interval: one alive after c holds that place at c.
+ */
+export async function eraseStretchIn(
+  tx: Tx,
+  versions: string,
+  row: string,
+  o: Seq,
+  c: Seq,
+): Promise<void> {
+  if (!(o < c)) return;
+  if (!/^t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}__ver$/.test(versions)) {
+    throw new Error(`not a version table: ${JSON.stringify(versions)}`);
+  }
+  const t = `"${versions}"`;
+  const alive = (at: string) => `(rec_to IS NULL OR rec_to > ${at})`;
+  // Opened in [o, c) and not alive after c: removed.
+  await tx.query(
+    `DELETE FROM ${t} WHERE row_id = $1 AND rec_from >= $2 AND rec_from < $3 AND NOT ${alive("$3")}`,
+    [row, o, c],
+  );
+  // Opened in [o, c) and alive after c: opened at c instead, intent `deletion`.
+  await tx.query(
+    `UPDATE ${t} SET rec_from = $3, intent = 'deletion'
+     WHERE row_id = $1 AND rec_from >= $2 AND rec_from < $3 AND ${alive("$3")}`,
+    [row, o, c],
+  );
+  // Across o and alive after c: a copy from c on, intent `deletion` (before closing them at o).
+  const cols = await tx.query<{ attname: string }>(
+    `SELECT attname FROM pg_attribute
+     WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped ORDER BY attnum`,
+    [t],
+  );
+  const names = cols.rows.map((x) => x.attname);
+  if (!names.includes("rec_from") || !names.includes("intent")) {
+    throw new Error(`no version table ${versions}`);
+  }
+  const list = names.map((n) => `"${n}"`).join(", ");
+  const picked = names
+    .map((n) => (n === "rec_from" ? "$3::bigint" : n === "intent" ? "'deletion'" : `"${n}"`))
+    .join(", ");
+  await tx.query(
+    `INSERT INTO ${t} (${list}) SELECT ${picked} FROM ${t}
+     WHERE row_id = $1 AND rec_from < $2 AND ${alive("$3")}`,
+    [row, o, c],
+  );
+  // Across o: closed at o.
+  await tx.query(
+    `UPDATE ${t} SET rec_to = $2 WHERE row_id = $1 AND rec_from < $2 AND ${alive("$2")}`,
+    [row, o],
+  );
 }
