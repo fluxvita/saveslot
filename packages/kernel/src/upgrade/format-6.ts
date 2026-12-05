@@ -33,7 +33,7 @@
 // well (an exception to K3, 02-architecture §2): `log.reconcile` compares it.
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
-import { setEntityKeys, versionsOfTable } from "../apply/entity-keys.ts";
+import { keyVersionsOf, setEntityKeys } from "../apply/entity-keys.ts";
 import { indexSet } from "../apply/indexes.ts";
 import { keyedTable } from "../apply/key-fields.ts";
 import { BASE_SOURCE_COLUMNS } from "../apply/write-base.ts";
@@ -202,7 +202,7 @@ async function run(tx: UpgradeTx, fault: LogTablesFault | undefined): Promise<vo
     if (had === undefined || builtIn(t) > builtIn(had)) keyed.set(t.id, t);
   }
   for (const t of keyed.values())
-    await setEntityKeys(tx, t, t.physical.table, await versionsOfTable(tx, t.id));
+    await setEntityKeys(tx, t, t.physical.table, await keyVersionsOf(tx, t.id));
 
   // A whole slot's deletion: the columns added last and nullable, as a store made in format 6 has them; the new
   // table as it is made; `request_keys` keyed by key and operation (its columns as they were). The

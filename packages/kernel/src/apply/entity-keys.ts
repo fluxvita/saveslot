@@ -15,7 +15,6 @@
 // write path may import `apply`.
 
 import {
-  type CompiledBaseField,
   type CompiledBaseTable,
   canonicalize,
   type FieldId,
@@ -49,22 +48,60 @@ export interface StoredKey {
 }
 
 /**
+ * The versions a stored key may need converting through: those of the table's slot, read only when
+ * a key was written before the latest switch (`latestSwitch`); a key written since is in the latest
+ * version's shape already, as every creation in the current version is.
+ */
+export interface KeyVersions {
+  readonly latestSwitch: Seq | undefined;
+  readonly all: () => Promise<readonly SlotVersion[]>;
+}
+
+/** `KeyVersions` of versions already read. */
+export const keyVersionsFrom = (versions: readonly SlotVersion[]): KeyVersions => ({
+  latestSwitch: versions.at(-1)?.switchedSeq,
+  all: async () => versions,
+});
+
+/** `KeyVersions` of the slot table `table` is in: one small read, the versions themselves later. */
+export async function keyVersionsOf(tx: ReadTx, table: string): Promise<KeyVersions> {
+  const r = await tx.query<{ slot_id: string; latest: unknown }>(
+    `SELECT c.slot_id, (SELECT max(v.switched_seq) FROM schema_versions v
+       WHERE v.slot_id = c.slot_id AND v.state IN ('current', 'retired')) AS latest
+     FROM catalog c WHERE c.table_id = $1 LIMIT 1`,
+    [table],
+  );
+  const row = r.rows[0];
+  if (row === undefined) return keyVersionsFrom([]);
+  let read: Promise<SlotVersion[]> | undefined;
+  return {
+    latestSwitch: row.latest === null ? undefined : (Number(row.latest) as Seq),
+    all: () => {
+      read ??= slotVersions(tx, row.slot_id);
+      return read;
+    },
+  };
+}
+
+/**
  * The stored keys of the table's entities (of `only`, when given) that `row_origins` names: from
- * the `fields/<f>/…` blocks of each one's creating event as `content` holds them, the first block of
- * a field giving its value (a key field has one value over the entity's time). A value written
- * before a schema switch is converted to the shape of the slot's latest version `versions` has
- * (07 «确定性转换怎么重放»), as every read of an item's value; one that does not convert throws.
+ * the key fields' `fields/<f>/…` blocks of each one's creating event as `content` holds them, the
+ * first block of a field giving its value (a key field has one value over the entity's time). A
+ * value written before a schema switch is converted to the shape of the slot's latest version
+ * (07 «确定性转换怎么重放»), as every read of an item's value; one that does not convert throws
+ * `KeyConversionError`.
  */
 export async function storedKeys(
   tx: ReadTx,
   t: CompiledBaseTable,
-  versions: readonly SlotVersion[],
+  versions: KeyVersions,
   only?: readonly string[],
 ): Promise<Map<string, StoredKey>> {
   const fields = keyFields(t);
   const ids = new Set<string>(fields.map((f) => f.id));
   // A direct read of `content`: what the store holds, a block a pending deletion lists included
-  // (content-readers.test.ts lists it).
+  // (content-readers.test.ts lists it). The key fields' blocks only: other fields may hold long
+  // texts.
   const r = await tx.query<{
     row_id: string;
     origin_seq: unknown;
@@ -72,15 +109,24 @@ export async function storedKeys(
     body: string | null;
   }>(
     `SELECT o.row_id, o.origin_seq, c.path, c.body FROM row_origins o
-     LEFT JOIN content c ON c.seq = o.origin_seq AND c.path LIKE 'fields/%' AND c.body IS NOT NULL
-     WHERE o.table_id = $1 ${only === undefined ? "" : "AND o.row_id = ANY($2)"}
+     LEFT JOIN content c ON c.seq = o.origin_seq AND c.path LIKE ANY($2) AND c.body IS NOT NULL
+     WHERE o.table_id = $1 ${only === undefined ? "" : "AND o.row_id = ANY($3)"}
      ORDER BY o.row_id, c.path`,
-    only === undefined ? [t.id] : ([t.id, [...only]] as never),
+    [
+      t.id,
+      fields.map((f) => `fields/${f.id}/%`),
+      ...(only === undefined ? [] : [[...only]]),
+    ] as never,
   );
-  const now = versions.at(-1)?.sv;
+  const latest = versions.latestSwitch;
+  const older = r.rows.some(
+    (x) => x.body !== null && latest !== undefined && Number(x.origin_seq) < latest,
+  );
+  const all = older ? await versions.all() : [];
+  const now = all.at(-1)?.sv;
   const shaped = (seq: Seq, f: FieldId, v: FieldValue): FieldValue => {
-    if (now === undefined || v === null) return v;
-    const c = contentThrough(mapsBetween(versions, t.id, versionAt(versions, seq), now), f, {
+    if (now === undefined || v === null || latest === undefined || seq >= latest) return v;
+    const c = contentThrough(mapsBetween(all, t.id, versionAt(all, seq), now), f, {
       kind: "value",
       value: v,
     });
@@ -144,20 +190,31 @@ export async function setEntityKeys(
   tx: ReadTx,
   t: CompiledBaseTable,
   physical: string,
-  versions: readonly SlotVersion[],
+  versions: KeyVersions,
   entities?: readonly string[],
 ): Promise<void> {
-  for (const [entity, k] of await storedKeys(tx, t, versions, entities)) {
+  const rows = [...(await storedKeys(tx, t, versions, entities))].map(([e, k]) => ({
+    e,
+    t: k.token,
+    v: k.values,
+    o: k.originSeq,
+  }));
+  // In chunks, one statement each: an upgrade or a rebuild sets every entity of a table.
+  for (let i = 0; i < rows.length; i += SET_CHUNK) {
     await tx.query(
       `INSERT INTO entity_keys (entity_id, table_id, key_token, key_values, origin_seq, last_rec_from)
-       VALUES ($1, $2, $3, $4, $5, ${lastRecFromSql(physical, "$1")})
+       SELECT r.e, $1, r.t, r.v, r.o, ${lastRecFromSql(physical, 'r.e COLLATE "C"')}
+       FROM jsonb_to_recordset($2::jsonb) AS r(e TEXT, t TEXT, v TEXT, o BIGINT)
        ON CONFLICT (entity_id) DO UPDATE SET table_id = EXCLUDED.table_id,
          key_token = EXCLUDED.key_token, key_values = EXCLUDED.key_values,
          origin_seq = EXCLUDED.origin_seq, last_rec_from = EXCLUDED.last_rec_from`,
-      [entity, t.id, k.token, k.values, k.originSeq],
+      [t.id, JSON.stringify(rows.slice(i, i + SET_CHUNK))],
     );
   }
 }
+
+/** Entities `setEntityKeys` sets a statement. */
+const SET_CHUNK = 500;
 
 /** Sets `last_rec_from` of `entity` (all the table's entities, when absent) again. */
 export async function setLastRecFrom(
@@ -178,7 +235,9 @@ export async function setLastRecFrom(
  * of every entity whose creating event had a key field's block cleared is computed again from what
  * is stored, so the table holds no text the tombstone cleared, as a replay from an empty store
  * gives it (02-architecture §8 «存储格式 v1», the `entity_keys` row). The applying of
- * `deletion.executed` must call it with the blocks it clears.
+ * `deletion.executed` must call it with the blocks it clears, and take a `KeyConversionError` it
+ * throws (a stored key that does not convert) as the log at odds, `inconsistent`, as `keyed` in
+ * ./apply.ts does; a table with no definition is a fault of the store, thrown as it is.
  */
 export async function entityKeysAfterClear(
   tx: ReadTx,
@@ -207,7 +266,7 @@ export async function entityKeysAfterClear(
       .filter((x): x is CompiledBaseTable => x?.kind === "base")
       .at(-1);
     if (t === undefined) throw new Error(`no definition of table ${table} with entity keys`);
-    for (const [entity, k] of await storedKeys(tx, t, versions, entities)) {
+    for (const [entity, k] of await storedKeys(tx, t, keyVersionsFrom(versions), entities)) {
       await tx.query(
         "UPDATE entity_keys SET key_token = $2, key_values = $3 WHERE entity_id = $1",
         [entity, k.token, k.values],
