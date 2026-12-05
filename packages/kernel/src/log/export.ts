@@ -12,16 +12,24 @@
 // listing it>}`, and the manifest says `placeholder`; only when asked (`include_pending_deletion`,
 // a user session's choice) is its content written, and the manifest says `included`. Which blocks
 // are pending is read as the log's other readers read it (../store/readable-content.ts).
+//
+// Slots deleted whole (§8 `slot_deletions`, 09 §5.9 «整个 slot 的删除»): the manifest lists each
+// whole-slot deletion executed by `upto`, and each one pending whose slot this file writes blocks
+// of as placeholders, so that an import knows before it applies anything which slots it does not
+// apply; with such a list the export format is 2.
 
 import {
   canonicalize,
   type ExportManifest,
+  type ExportSlotDeletion,
   type Instant,
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import { pendingBy } from "../store/readable-content.ts";
+import { decodeCanonical } from "./encode.ts";
+import { isMetaBlock } from "./verify.ts";
 
 export type ExportErrorCode = "invalid_after_seq" | "changed_during_export" | "corrupt_log";
 
@@ -70,6 +78,97 @@ async function pendingDeletions(tx: ReadTx, upto: Seq): Promise<string[]> {
     else pending.delete(id);
   }
   return [...pending];
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * The whole-slot deletions the manifest lists (09 §8 `slot_deletions`), ascending by confirmation:
+ * each executed by `upto`; each pending (neither executed nor cancelled by `upto`) when this file
+ * writes at least one block of its slot as a placeholder, which it does only without
+ * `include_pending_deletion`.
+ */
+async function slotDeletions(
+  tx: ReadTx,
+  after: Seq,
+  upto: Seq,
+  included: boolean,
+): Promise<ExportSlotDeletion[]> {
+  const r = await tx.query<{
+    seq: unknown;
+    type: string;
+    slot: string | null;
+    body: string | null;
+  }>(
+    `SELECT e.seq, e.type, e.slot, c.body FROM events e
+     JOIN content c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.seq <= $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')
+     ORDER BY e.seq`,
+    [upto],
+  );
+  const confirmed = new Map<string, { seq: Seq; slot: string; upto: Seq }>();
+  const executed = new Map<string, Seq>();
+  const cancelled = new Set<string>();
+  for (const row of r.rows) {
+    const t = row.body === null ? undefined : decodeCanonical(row.body);
+    if (!isObj(t) || typeof t["deletion"] !== "string") continue;
+    const id = t["deletion"];
+    if (row.type === "deletion.confirmed" && typeof t["upto"] === "number") {
+      if (row.slot === null) throw new ExportError("corrupt_log", "a slot's deletion in no slot");
+      confirmed.set(id, { seq: n(row.seq), slot: row.slot, upto: t["upto"] });
+    } else if (confirmed.has(id)) {
+      if (row.type === "deletion.executed") executed.set(id, n(row.seq));
+      if (row.type === "deletion.cancelled") cancelled.add(id);
+    }
+  }
+  const out: ExportSlotDeletion[] = [];
+  for (const [deletion, c] of confirmed) {
+    const common = {
+      deletion: deletion as ExportSlotDeletion["deletion"],
+      slot_id: c.slot as ExportSlotDeletion["slot_id"],
+      confirmed: c.seq,
+      covers_upto: c.upto,
+    };
+    const tombstone = executed.get(deletion);
+    if (tombstone !== undefined) out.push({ ...common, state: "executed", executed: tombstone });
+    else if (
+      !cancelled.has(deletion) &&
+      !included &&
+      (await writesPlaceholder(tx, c.slot, c.seq, after, upto))
+    )
+      out.push({ ...common, state: "pending" });
+  }
+  return out;
+}
+
+/**
+ * Whether the events `after < seq <= upto` hold a data block of `slot` that a pending whole-slot
+ * deletion confirmed at `confirmed` holds back (its operations up to the confirming one, as
+ * `pendingBy` has it), still held: the file writes it as a placeholder. Read in pages, stopping at
+ * the first.
+ */
+async function writesPlaceholder(
+  tx: ReadTx,
+  slot: string,
+  confirmed: Seq,
+  after: Seq,
+  upto: Seq,
+): Promise<boolean> {
+  let at = { seq: after, path: "" };
+  for (;;) {
+    const r = await tx.query<{ seq: unknown; type: string; path: string }>(
+      `SELECT c.seq, e.type, c.path FROM events e JOIN content c ON c.seq = e.seq
+       WHERE e.slot = $1 AND e.op <= $2 AND c.seq <= $3 AND (c.seq, c.path) > ($4, $5)
+         AND c.removed_by IS NULL AND c.body IS NOT NULL
+       ORDER BY c.seq, c.path LIMIT $6`,
+      [slot, confirmed, upto, at.seq, at.path, BATCH],
+    );
+    if (r.rows.some((b) => !isMetaBlock(b.type, b.path))) return true;
+    const last = r.rows[r.rows.length - 1];
+    if (last === undefined || r.rows.length < BATCH) return false;
+    at = { seq: n(last.seq), path: last.path };
+  }
 }
 
 /** What the first step of an export settles: its manifest line and the bounds of the rest. */
@@ -142,8 +241,10 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
   const uptoHash = last.rows[0]?.header_hash;
   if (uptoHash === undefined) throw new ExportError("corrupt_log", "the log's end has no header");
 
+  const slots = await slotDeletions(tx, after, upto, included);
   const manifest = {
-    saveslot_export: 1,
+    saveslot_export: slots.length > 0 ? 2 : 1,
+    ...(slots.length > 0 ? { slot_deletions: slots } : {}),
     tenant_id: tenantId,
     event_format: 1,
     restore_count: restoreCount,
@@ -195,8 +296,8 @@ export async function exportBatch(
       );
     }
   }
-  const evs = await tx.query<{ seq: unknown; header: string }>(
-    "SELECT seq, header FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq LIMIT $3",
+  const evs = await tx.query<{ seq: unknown; header: string; type: string }>(
+    "SELECT seq, header, type FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq LIMIT $3",
     [from, start.upto, batch],
   );
   const last = evs.rows[evs.rows.length - 1];
@@ -215,6 +316,7 @@ export async function exportBatch(
      FROM content c WHERE c.seq > $1 AND c.seq <= $2 ORDER BY c.seq, c.path COLLATE "C"`,
     [from, n(last.seq)],
   );
+  const typeOf = new Map(evs.rows.map((e) => [n(e.seq), e.type]));
   const bySeq = new Map<number, Record<string, JsonValue>>();
   for (const b of blocks.rows) {
     // No prototype: a block path is never taken for an inherited key.
@@ -230,7 +332,14 @@ export async function exportBatch(
       );
     }
     if (b.removed_by !== null) c[b.path] = { removed_by: n(b.removed_by) };
-    else if (b.body !== null && b.pending_by !== null && !start.included)
+    // A metadata block is never a placeholder: a frozen slot's are pending under `pendingBy`, but
+    // only its data blocks are pending deletion (09 §3.3; metadata is exported as it is).
+    else if (
+      b.body !== null &&
+      b.pending_by !== null &&
+      !start.included &&
+      !isMetaBlock(typeOf.get(n(b.seq)) ?? "", b.path)
+    )
       c[b.path] = { pending_deletion: n(b.pending_by) };
     else if (b.body !== null) c[b.path] = { v: JSON.parse(b.body) as JsonValue, sum: b.checksum };
     else if (b.placeholder_of !== null) c[b.path] = { pending_deletion: n(b.placeholder_of) };

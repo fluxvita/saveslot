@@ -39,7 +39,7 @@
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";
-import { readEvents, readTail } from "../log/index.ts";
+import { readEvents, readTail, wholeSlotTombstones } from "../log/index.ts";
 import { KERNEL_TABLES } from "../store/format-v1.ts";
 import type { ReadTx, SqlValue, TenantStore } from "../store/ports.ts";
 import { OpsError } from "./errors.ts";
@@ -88,20 +88,47 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
   if (!(await o.scratch.read(isEmpty))) {
     throw new OpsError("internal", "log.reconcile: the scratch storage is not empty");
   }
+  // The wholly deleted slots, known before any event is applied (09 §3.2): their events are not
+  // applied but their tombstones. Read from the live log, whose tombstones may lie in a later
+  // batch. A slot wholly deleted while this runs cannot be replayed either way (its earlier events
+  // applied, its later blocks cleared): the run stops, to be run again.
+  let deleted: ReadonlySet<string> = new Set();
+  let known = false;
+  const same = async (tx: ReadTx) => {
+    const now = await wholeSlotTombstones(tx);
+    if (!known) {
+      deleted = now;
+      known = true;
+      return;
+    }
+    if ([...now].some((x) => !deleted.has(x)))
+      throw new OpsError(
+        "internal",
+        "log.reconcile: a slot was wholly deleted while it ran; run it again",
+      );
+  };
   let done = 0;
   o.onPhase?.("replay", done);
   for (;;) {
-    const end = (await o.live.read((tx) => readTail(tx)))?.seq ?? 0;
+    const end = await o.live.read(async (tx) => {
+      // The set read first with the log's first end, in the same read.
+      if (!known) await same(tx);
+      return (await readTail(tx))?.seq ?? 0;
+    });
     if (done >= end) break;
     while (done < end) {
-      const rows = await o.live.read((tx) => batchOf(tx, done, end, batch));
-      done = await copy(o.scratch, rows);
+      const rows = await o.live.read(async (tx) => {
+        await same(tx);
+        return batchOf(tx, done, end, batch);
+      });
+      done = await copy(o.scratch, rows, deleted);
     }
   }
   return o.live.read(async (live) => {
     const end = (await readTail(live))?.seq ?? 0;
     o.onPhase?.("catch_up", end);
-    while (done < end) done = await copy(o.scratch, await batchOf(live, done, end, batch));
+    await same(live);
+    while (done < end) done = await copy(o.scratch, await batchOf(live, done, end, batch), deleted);
     o.onPhase?.("compare", end);
     return o.scratch.read((scratch) => compare(live, scratch, end, o.page ?? 1000));
   });
@@ -154,7 +181,7 @@ async function batchOf(tx: ReadTx, from: Seq, end: Seq, batch: number): Promise<
 }
 
 /** Appends a batch's rows to the scratch storage as they are, and applies its events there. */
-async function copy(scratch: TenantStore, b: Batch): Promise<Seq> {
+async function copy(scratch: TenantStore, b: Batch, deleted: ReadonlySet<string>): Promise<Seq> {
   await scratch.write(async (tx) => {
     for (const [table, rows] of [
       ["events", b.events],
@@ -171,7 +198,8 @@ async function copy(scratch: TenantStore, b: Batch): Promise<Seq> {
       }
     }
     const first = Number(b.events[0]?.["seq"] ?? b.to);
-    if (b.events.length > 0) await applyEvents(tx, await readEvents(tx, first, b.to));
+    if (b.events.length > 0)
+      await applyEvents(tx, await readEvents(tx, first, b.to), { deletedSlots: deleted });
   });
   return b.to;
 }

@@ -2101,7 +2101,7 @@ interface ExportParams {
 
 /** NDJSON。第一行是清单，之后每行一条事件。清单与事件行的形状以事件格式规格（09-event-format.md 第 8 节）为准。 */
 interface ExportHeader {
-  saveslot_export: 1;                  // 导出文件格式的版本
+  saveslot_export: 1 | 2;              // 导出文件格式的版本：带 slot_deletions 的文件为 2
   tenant_id: string;
   event_format: number;
   restore_count: number;
@@ -2111,6 +2111,16 @@ interface ExportHeader {
   events: number;                      // 本文件的事件条数
   exported_at: string;                 // UTC，毫秒精度（事件格式的时刻写法）
   pending_deletions: "placeholder" | "included";
+  slot_deletions?: ExportSlotDeletion[]; // 只在有整个删除的 slot 时出现，按 confirmed 升序
+}
+
+interface ExportSlotDeletion {
+  deletion: string;
+  slot_id: string;
+  state: "executed" | "pending";       // pending：本文件里写成了占位
+  confirmed: number;                   // 其确认事件的 seq
+  executed?: number;                   // 其墓碑的 seq；只在 state 为 executed 时
+  covers_upto: number;                 // 确认事件的 target.upto
 }
 ```
 

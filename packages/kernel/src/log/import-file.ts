@@ -7,8 +7,9 @@
 // follow one another in the same body, each continuing where the one before ended. What is checked:
 // - each line is its own JCS text (§8: every line is JCS): no other spacing, line end or key order,
 //   no key twice;
-// - the manifest: export format 1 and event format 1 in every segment (another is
-//   `unsupported_format`, of kind `newer_version` when above 1), the keys of their types; the first segment starts at the beginning (no
+// - the manifest: export format 1 or 2 and event format 1 in every segment (another is
+//   `unsupported_format`, of kind `newer_version` when above), the keys of their types; format 2
+//   and only it with `slot_deletions`; the first segment starts at the beginning (no
 //   `after`) and holds at least the genesis event; each later one continues at the previous
 //   segment's `upto`, of the first's tenant ID and a restore count not below the previous one's;
 // - a `target` block's event positions, where numbers, are counts: they go into an index column;
@@ -23,7 +24,14 @@
 //   `deletion.confirmed` it names, each coming after it in the file; every block the event's type
 //   always has is there;
 // - each segment holds as many events as its manifest says, ending at its `upto`, the header there
-//   hashing to its `upto_hash` (the last header has no next `prev_hash` to check it).
+//   hashing to its `upto_hash` (the last header has no next `prev_hash` to check it);
+// - a whole slot's deletion (09 §5.9 «整个 slot 的删除»; §8 `slot_deletions`): a block its tombstone
+//   cleared, or a placeholder of its confirmation, is a data block of an event of its slot up to
+//   its `upto` (it lists no positions); at the end of each segment, what its manifest lists matches
+//   the file up to there (`incomplete` otherwise): each entry's confirmation, slot and `upto`, an
+//   executed one's tombstone, a pending one's placeholders in the segment; every whole-slot
+//   tombstone of the segment listed, and every slot the segment writes placeholders of whose
+//   whole-slot deletion is pending.
 // Problems are reported by position only (`seq`, and `path` when it is a path of the event type's
 // vocabulary), never by content: the messages are fixed texts.
 
@@ -37,7 +45,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { sha256Hex } from "./encode.ts";
-import { HeaderChain, requiredPaths, tombstonePositions } from "./verify.ts";
+import { HeaderChain, isMetaBlock, requiredPaths, tombstonePositions } from "./verify.ts";
 
 /** 04-contract-types §9: the reasons of `import_rejected`. */
 export type ImportRejection =
@@ -116,10 +124,19 @@ export interface ExportFileSummary {
   readonly events: number;
   readonly segments: number;
   /**
-   * The `deletion.confirmed` whose content the file holds as placeholders, ascending: judged by the
-   * blocks, not by the manifest's `pending_deletions` (§5.2), which only the first segment's gives.
+   * The `deletion.confirmed` whose content the file holds as placeholders and that need a tombstone
+   * the import adds, ascending: judged by the blocks, not by the manifest's `pending_deletions`
+   * (§5.2), which only the first segment's gives. Not those of a slot the file has a whole-slot
+   * tombstone for, every placeholder up to its `upto` (the slot is gone and the content with it);
+   * a whole slot's deletion a manifest lists as pending, neither executed nor cancelled in the
+   * file, is among them.
    */
   readonly placeholders: readonly Seq[];
+  /**
+   * The slots deleted whole (§8 `slot_deletions`, the union over the segments): a replay applies
+   * none of their events but their tombstones (§5.9 «整个 slot 的删除»).
+   */
+  readonly deletedSlots: ReadonlySet<string>;
 }
 
 type Obj = Record<string, unknown>;
@@ -133,6 +150,7 @@ const HASH = /^[0-9a-f]{64}$/;
 
 const MANIFEST_KEYS = new Set([
   "saveslot_export",
+  "slot_deletions",
   "tenant_id",
   "event_format",
   "restore_count",
@@ -144,11 +162,39 @@ const MANIFEST_KEYS = new Set([
   "pending_deletions",
 ]);
 
-/** The manifest of a line, or undefined when the line is not a manifest of format 1. */
+const SLOT_DELETION_KEYS = {
+  executed: "confirmed,covers_upto,deletion,executed,slot_id,state",
+  pending: "confirmed,covers_upto,deletion,slot_id,state",
+} as const;
+
+/** Whether `v` is a `slot_deletions` list (§8): its entries' keys and types, ascending by `confirmed`. */
+function slotDeletionsOk(v: unknown): boolean {
+  if (!Array.isArray(v) || v.length === 0) return false;
+  let before = 0;
+  for (const e of v) {
+    if (!isObj(e) || (e["state"] !== "executed" && e["state"] !== "pending")) return false;
+    if (Object.keys(e).sort().join(",") !== SLOT_DELETION_KEYS[e["state"]]) return false;
+    if (
+      typeof e["deletion"] !== "string" ||
+      typeof e["slot_id"] !== "string" ||
+      !isSeq(e["confirmed"]) ||
+      !isSeq(e["covers_upto"]) ||
+      (e["state"] === "executed" && !isSeq(e["executed"])) ||
+      e["confirmed"] <= before
+    )
+      return false;
+    before = e["confirmed"];
+  }
+  return true;
+}
+
+/** The manifest of a line, or undefined when the line is not a manifest of format 1 or 2. */
 function manifestOf(v: Obj): ExportManifest | undefined {
   if (Object.keys(v).some((k) => !MANIFEST_KEYS.has(k))) return undefined;
   const ok =
-    v["saveslot_export"] === 1 &&
+    (v["saveslot_export"] === 1
+      ? v["slot_deletions"] === undefined
+      : v["saveslot_export"] === 2 && slotDeletionsOk(v["slot_deletions"])) &&
     v["event_format"] === 1 &&
     typeof v["tenant_id"] === "string" &&
     isCount(v["restore_count"]) &&
@@ -184,6 +230,23 @@ function blockOf(path: string, s: unknown): ExportedBlock | undefined {
   return undefined;
 }
 
+/** A block waiting for the event that settles it, with what of its event it is checked by. */
+interface Waiting {
+  readonly seq: Seq;
+  readonly path: string;
+  readonly slot: string | undefined;
+  readonly meta: boolean;
+}
+
+/** A whole slot's deletion event of the file: its deletion, slot and `target.upto`. */
+interface SlotEvent {
+  readonly deletion: string;
+  readonly slot: string | undefined;
+  readonly upto: Seq;
+}
+
+type Entry = NonNullable<ExportManifest["slot_deletions"]>[number];
+
 /**
  * Reads an export file line by line. `line` returns the checked event of an event line and
  * undefined for a manifest; `end` checks what only the whole file shows. Both throw
@@ -200,12 +263,27 @@ export class ExportFileReader {
   /** The last header's hash: what a segment's `upto_hash` names. */
   private lastHash: string | undefined;
   private count = 0;
-  /** Tombstone `seq` → the removed blocks waiting for it, as `seq/path`. */
-  private readonly awaitingTombstone = new Map<Seq, Set<string>>();
-  /** `deletion.confirmed` `seq` → the placeholders naming it, as `seq/path`. */
-  private readonly awaitingConfirmation = new Map<Seq, Set<string>>();
-  /** Every `deletion.confirmed` a placeholder named, kept once it is resolved. */
-  private readonly placeholderOf = new Set<Seq>();
+  /** Tombstone `seq` → the removed blocks waiting for it, by `seq/path`. */
+  private readonly awaitingTombstone = new Map<Seq, Map<string, Waiting>>();
+  /** `deletion.confirmed` `seq` → the placeholders naming it, by `seq/path`. */
+  private readonly awaitingConfirmation = new Map<Seq, Map<string, Waiting>>();
+  /** Every `deletion.confirmed` a placeholder named → the highest `seq` of a block naming it. */
+  private readonly placeholderOf = new Map<Seq, Seq>();
+  /** Every `deletion.confirmed`'s slot (its header's), by its `seq`. */
+  private readonly confirmationSlot = new Map<Seq, string | undefined>();
+  /** Whole slots' confirmations, by `seq` and by deletion. */
+  private readonly slotConfirmed = new Map<Seq, SlotEvent>();
+  private readonly slotConfirmedBy = new Map<string, SlotEvent & { readonly seq: Seq }>();
+  /** Whole slots' tombstones, by `seq`; by deletion, the tombstone's `seq`. */
+  private readonly slotTombstone = new Map<Seq, SlotEvent>();
+  private readonly slotTombstoneBy = new Map<string, Seq>();
+  /** The deletions a `deletion.cancelled` of the file names. */
+  private readonly cancelled = new Set<string>();
+  /** This segment's: the whole slots' tombstones (by deletion), the slots it has placeholders of. */
+  private segmentTombstones = new Set<string>();
+  private segmentPlaceholderSlots = new Set<string>();
+  /** Every manifest's `slot_deletions`, by deletion: the union (§8). */
+  private readonly listed = new Map<string, Entry>();
 
   line(text: string): ExportedEvent | undefined {
     let v: unknown;
@@ -243,6 +321,7 @@ export class ExportFileReader {
         seq: e.seq,
       });
     }
+    if (this.remaining === 0) this.closeSegment();
     return e;
   }
 
@@ -252,11 +331,11 @@ export class ExportFileReader {
       throw this.reject("incomplete", "the file ends before its last segment's events");
     }
     for (const [tombstone, blocks] of this.awaitingTombstone) {
-      const [first] = blocks;
+      const [first] = blocks.keys();
       throw this.atBlock(first, `a block removed by ${tombstone}, which the file does not hold`);
     }
     for (const [confirmed, blocks] of this.awaitingConfirmation) {
-      const [first] = blocks;
+      const [first] = blocks.keys();
       throw this.atBlock(first, `a placeholder of ${confirmed}, which the file does not confirm`);
     }
     return {
@@ -269,8 +348,91 @@ export class ExportFileReader {
       upto: this.lastSeq ?? this.first.upto,
       events: this.count,
       segments: this.segments,
-      placeholders: [...this.placeholderOf].sort((a, b) => a - b),
+      placeholders: this.needTombstones(),
+      deletedSlots: new Set([...this.listed.values()].map((e) => e.slot_id)),
     };
+  }
+
+  /**
+   * The confirmations whose placeholders need a tombstone the import adds, or stop it (§5.2):
+   * - a whole slot's deletion executed in the file needs none;
+   * - a whole slot's deletion cancelled in the file whose placeholders another deletion leaving a
+   *   tombstone covers needs none (the slot's whole-slot tombstone in the file, up to its `upto`,
+   *   or one pending at the file's end); one not covered stays, and the import is refused at its
+   *   event, the content its placeholders stand for never coming;
+   * - a deletion by source in a slot `slot_deletions` lists (either kind) needs none: that slot's
+   *   tombstone lists it;
+   * - every other placeholder's, and every whole slot's deletion listed as pending that the file
+   *   neither executes nor cancels.
+   * This version adds no tombstone at the import's event: any confirmation here stops the import.
+   */
+  private needTombstones(): Seq[] {
+    const out = new Set<Seq>();
+    const goneUpto = new Map<string, Seq>();
+    for (const t of this.slotTombstone.values())
+      if (t.slot !== undefined) goneUpto.set(t.slot, Math.max(t.upto, goneUpto.get(t.slot) ?? 0));
+    const pendingAtEnd = [...this.listed.values()].filter(
+      (e) => !this.slotTombstoneBy.has(e.deletion) && !this.cancelled.has(e.deletion),
+    );
+    const pendingSlots = new Set<string>(pendingAtEnd.map((e) => e.slot_id));
+    const listedSlots = new Set<string>([...this.listed.values()].map((e) => e.slot_id));
+    for (const [confirmed, highest] of this.placeholderOf) {
+      const slot = this.confirmationSlot.get(confirmed);
+      const whole = this.slotConfirmed.get(confirmed);
+      if (whole === undefined) {
+        if (slot === undefined || !listedSlots.has(slot)) out.add(confirmed);
+        continue;
+      }
+      if (this.slotTombstoneBy.has(whole.deletion)) continue;
+      const covered =
+        slot !== undefined && ((goneUpto.get(slot) ?? 0) >= highest || pendingSlots.has(slot));
+      if (this.cancelled.has(whole.deletion) && covered) continue;
+      out.add(confirmed);
+    }
+    for (const e of pendingAtEnd) out.add(e.confirmed);
+    return [...out].sort((a, b) => a - b);
+  }
+
+  /**
+   * At the end of a segment: what its manifest's `slot_deletions` lists against the file up to
+   * here (§8), `incomplete` where they differ.
+   */
+  private closeSegment(): void {
+    const m = this.segment;
+    if (m === undefined) return;
+    const entries = m.slot_deletions ?? [];
+    const listedHere = new Map<string, Entry>(entries.map((e) => [e.deletion, e]));
+    const bad = (message: string) => this.reject("incomplete", message, { seq: m.upto });
+    for (const e of entries) {
+      const c = this.slotConfirmedBy.get(e.deletion);
+      if (
+        c === undefined ||
+        c.seq !== e.confirmed ||
+        c.slot !== e.slot_id ||
+        c.upto !== e.covers_upto
+      )
+        throw bad("a listed slot deletion is not the file's");
+      if (e.state === "executed" && this.slotTombstoneBy.get(e.deletion) !== e.executed)
+        throw bad("a listed slot deletion's tombstone is not the file's");
+      if (e.state === "pending" && !this.segmentPlaceholderSlots.has(e.slot_id))
+        throw bad("a slot deletion listed as pending has no placeholder in the segment");
+      // The same deletion in two segments: as pending, then as executed (a later export).
+      const before = this.listed.get(e.deletion);
+      if (before === undefined || (before.state === "pending" && e.state === "executed"))
+        this.listed.set(e.deletion, e);
+    }
+    for (const d of this.segmentTombstones)
+      if (listedHere.get(d)?.state !== "executed") throw bad("a slot's tombstone is not listed");
+    for (const [d, c] of this.slotConfirmedBy) {
+      const pending = !this.slotTombstoneBy.has(d) && !this.cancelled.has(d);
+      if (
+        pending &&
+        c.slot !== undefined &&
+        this.segmentPlaceholderSlots.has(c.slot) &&
+        !listedHere.has(d)
+      )
+        throw bad("a slot with placeholders and a pending slot deletion is not listed");
+    }
   }
 
   private manifest(v: Obj): void {
@@ -278,12 +440,18 @@ export class ExportFileReader {
     if (m === undefined) {
       // A version above the one this program knows is a file a newer saveslot wrote: its other
       // keys may be of that version, so they are not what tells.
-      const newer = [v["saveslot_export"], v["event_format"]].some(
-        (x) => typeof x === "number" && Number.isSafeInteger(x) && x > 1,
+      const ex = v["saveslot_export"];
+      const ev = v["event_format"];
+      const newer =
+        (typeof ex === "number" && Number.isSafeInteger(ex) && ex > 2) ||
+        (typeof ev === "number" && Number.isSafeInteger(ev) && ev > 1);
+      throw this.reject(
+        "unsupported_format",
+        "not a manifest of export format 1 or 2, event format 1",
+        {
+          kind: newer ? "newer_version" : "unrecognized",
+        },
       );
-      throw this.reject("unsupported_format", "not a manifest of export format 1, event format 1", {
-        kind: newer ? "newer_version" : "unrecognized",
-      });
     }
     if (this.remaining > 0) {
       throw this.reject("incomplete", "a segment ends before its manifest's events");
@@ -316,6 +484,9 @@ export class ExportFileReader {
     this.segment = m;
     this.segments++;
     this.remaining = m.events;
+    this.segmentTombstones = new Set();
+    this.segmentPlaceholderSlots = new Set();
+    if (m.events === 0) this.closeSegment();
   }
 
   private event(v: Obj): ExportedEvent {
@@ -358,7 +529,7 @@ export class ExportFileReader {
           this.at(seq, h["type"], path),
         );
       }
-      this.block(seq, b);
+      this.block(seq, h, b);
       blocks.push(b);
     }
     const paths = new Set(blocks.map((b) => b.path));
@@ -380,12 +551,19 @@ export class ExportFileReader {
         this.at(seq, h["type"], "target"),
       );
     }
-    this.resolves(seq, h["type"], blocks);
+    this.resolves(seq, h["type"], blocks, h["slot"]);
     return { seq, header: h as Record<string, JsonValue>, text, hash, blocks };
   }
 
-  private block(seq: Seq, b: ExportedBlock): void {
+  private block(seq: Seq, h: Obj, b: ExportedBlock): void {
     const at = `${seq}/${b.path}`;
+    const slot = typeof h["slot"] === "string" ? h["slot"] : undefined;
+    const waiting: Waiting = {
+      seq,
+      path: b.path,
+      slot,
+      meta: isMetaBlock(String(h["type"]), b.path),
+    };
     switch (b.state) {
       case "present":
         if (sha256Hex(canonicalize(b.value as JcsValue)) !== b.sum) {
@@ -397,31 +575,72 @@ export class ExportFileReader {
         return;
       case "removed":
         if (b.by <= seq) throw this.atBlock(at, "a block removed by a tombstone before it");
-        add(this.awaitingTombstone, b.by, at);
+        add(this.awaitingTombstone, b.by, at, waiting);
         return;
-      case "placeholder":
+      case "placeholder": {
+        if (slot !== undefined) this.segmentPlaceholderSlots.add(slot);
+        this.placeholderOf.set(b.of, Math.max(seq, this.placeholderOf.get(b.of) ?? 0));
+        // A whole slot's confirmation holds back its slot's blocks up to its `upto`, which may
+        // come after it (the confirming operation's later events).
+        const whole = this.slotConfirmed.get(b.of);
+        if (b.of < seq && whole !== undefined) {
+          if (!covers(whole, waiting))
+            throw this.atBlock(at, `the block is not among what the deletion at ${b.of} holds`);
+          return;
+        }
         // A deletion lists blocks of its own (the impact summary, 03-deletion «由源数据派生出的内容»):
         // a placeholder may name the event it is in, settled by `resolves` below.
         if (b.of < seq) throw this.atBlock(at, "a placeholder of a deletion before it");
-        add(this.awaitingConfirmation, b.of, at);
-        this.placeholderOf.add(b.of);
+        add(this.awaitingConfirmation, b.of, at, waiting);
         return;
+      }
     }
   }
 
-  /** What this event settles of the blocks waiting for it: a tombstone, a confirmed deletion. */
-  private resolves(seq: Seq, type: unknown, blocks: readonly ExportedBlock[]): void {
+  /**
+   * What this event settles of the blocks waiting for it: a tombstone, a confirmed deletion; and
+   * what it is of a deletion, for the blocks and the manifests after it.
+   */
+  private resolves(seq: Seq, type: unknown, blocks: readonly ExportedBlock[], slot: unknown): void {
     const positions = blocks.find((b) => b.path === "positions");
     const listed = positions?.state === "present" ? tombstonePositions(positions.value) : undefined;
+    const target = blocks.find((b) => b.path === "target");
+    const t = target?.state === "present" && isObj(target.value) ? target.value : undefined;
+    const deletion = typeof t?.["deletion"] === "string" ? t["deletion"] : undefined;
+    const slotOf = typeof slot === "string" ? slot : undefined;
+    const whole: SlotEvent | undefined =
+      deletion !== undefined && isSeq(t?.["upto"])
+        ? { deletion, slot: slotOf, upto: t["upto"] }
+        : undefined;
+    if (type === "deletion.confirmed") {
+      this.confirmationSlot.set(seq, slotOf);
+      if (whole !== undefined) {
+        this.slotConfirmed.set(seq, whole);
+        this.slotConfirmedBy.set(whole.deletion, { ...whole, seq });
+      }
+    }
+    if (type === "deletion.executed" && whole !== undefined) {
+      this.slotTombstone.set(seq, whole);
+      this.slotTombstoneBy.set(whole.deletion, seq);
+      this.segmentTombstones.add(whole.deletion);
+    }
+    if (type === "deletion.cancelled" && deletion !== undefined) this.cancelled.add(deletion);
     for (const [waiting, by] of [
       [this.awaitingTombstone, "deletion.executed"],
       [this.awaitingConfirmation, "deletion.confirmed"],
     ] as const) {
       const blocksHere = waiting.get(seq);
       if (blocksHere === undefined) continue;
-      for (const at of blocksHere) {
-        if (type !== by || listed === undefined || !listed.has(at)) {
-          throw this.atBlock(at, `the block is not among the positions of a ${by} at ${seq}`);
+      for (const [at, b] of blocksHere) {
+        const ok =
+          type === by && (whole !== undefined ? covers(whole, b) : listed?.has(at) === true);
+        if (!ok) {
+          throw this.atBlock(
+            at,
+            whole !== undefined
+              ? `the block is not among what the slot deletion at ${seq} holds`
+              : `the block is not among the positions of a ${by} at ${seq}`,
+          );
         }
       }
       waiting.delete(seq);
@@ -454,8 +673,12 @@ export class ExportFileReader {
   }
 }
 
-function add(m: Map<Seq, Set<string>>, k: Seq, at: string): void {
-  const s = m.get(k) ?? new Set<string>();
-  s.add(at);
+function add(m: Map<Seq, Map<string, Waiting>>, k: Seq, at: string, w: Waiting): void {
+  const s = m.get(k) ?? new Map<string, Waiting>();
+  s.set(at, w);
   m.set(k, s);
 }
+
+/** Whether a whole slot's deletion holds the block: a data block of its slot up to its `upto`. */
+const covers = (d: SlotEvent, b: Waiting): boolean =>
+  d.slot !== undefined && b.slot === d.slot && b.seq <= d.upto && !b.meta;

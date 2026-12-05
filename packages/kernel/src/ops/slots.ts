@@ -168,7 +168,8 @@ export async function removeSlot(
     }
     const row = (
       await tx.query<{ name: string; current_sv: unknown }>(
-        "SELECT name, current_sv FROM slots WHERE id = $1",
+        // A slot frozen by a whole slot's deletion is no slot (09 §5.9).
+        "SELECT name, current_sv FROM slots WHERE id = $1 AND frozen_by IS NULL",
         [slot],
       )
     ).rows[0];

@@ -378,9 +378,67 @@ export type Change =
       readonly deletion_kind: string;
       readonly due_at: string;
       readonly confirmed_seq: Seq;
+      /** A whole slot's deletion: its slot (09 §5.9 «整个 slot 的删除»). */
+      readonly slot_id?: string;
     }
   /** A deletion cancelled (`deletions`). */
   | { readonly kind: "deletion_cancel"; readonly id: string }
+  /**
+   * A slot frozen by a whole-slot deletion's confirmation (`slots.frozen_by`); nothing when the
+   * slot is not in the materialized state; apply stops when it is frozen already (09 §5.9).
+   */
+  | { readonly kind: "slot_freeze"; readonly slot: string; readonly deletion: string }
+  /** The slot back as before the confirmation; apply stops when another deletion froze it. */
+  | { readonly kind: "slot_unfreeze"; readonly slot: string; readonly deletion: string }
+  /**
+   * A whole slot's tombstone (09 §5.9 «整个 slot 的删除»): everything of the slot in the
+   * materialized state deleted, its tables (`tables`, every version's) by ID and its events by
+   * `events.slot`; apply stops when the slot is there and `deletion` is not what froze it, and
+   * when the deletion's row is there and the tombstone does not name its confirmation as the row
+   * and the confirmation do (`confirmed_seq`, `due_at`, the confirmation's `target.upto`).
+   */
+  | {
+      readonly kind: "slot_purge";
+      readonly slot: string;
+      readonly deletion: string;
+      readonly tables: readonly string[];
+      /** The tombstone's `target.upto` and `confirmed`: what its confirmation must have. */
+      readonly upto: Seq;
+      readonly confirmed_seq: Seq;
+      readonly due_at: string;
+    }
+  /**
+   * A deletion's row as a whole slot's tombstone leaves it: inserted, or its state and the two
+   * columns set where it is there (`deletions`, 09 §5.12).
+   */
+  | {
+      readonly kind: "deletion_close";
+      readonly id: string;
+      readonly deletion_kind: string;
+      readonly state: "executed" | "cancelled";
+      readonly due_at: string;
+      readonly confirmed_seq: Seq;
+      readonly slot_id: string;
+      /** The whole-slot deletion that closed it; none on that deletion's own row. */
+      readonly closed_by: string | null;
+    }
+  /**
+   * Every block of every event of `slot` with `seq <= upto` cleared, removed by `by` (the whole
+   * slot's tombstone); those an earlier tombstone cleared left as they are (09 §5.9).
+   */
+  | {
+      readonly kind: "slot_blocks_clear";
+      readonly slot: string;
+      readonly upto: Seq;
+      readonly by: Seq;
+    }
+  /** A wholly deleted slot, its ID not used again, the numbers it used the floor (09 §5.12). */
+  | {
+      readonly kind: "deleted_slot";
+      readonly slot: string;
+      readonly max_table: string | null;
+      readonly max_rule: string | null;
+    }
   /** The blocks a deletion listed, readable again but where another pending deletion lists them. */
   | { readonly kind: "pending_release"; readonly deletion_seq: Seq }
   /** The blocks a pending deletion lists, read no more (`pending_blocks`). */

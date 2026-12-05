@@ -138,6 +138,12 @@ async function toFormat5(s: PgliteTenantStore): Promise<void> {
     );
     for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
     await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
+    // Part 7, back as format 5 had it.
+    await tx.query("ALTER TABLE slots DROP COLUMN frozen_by");
+    await tx.query("ALTER TABLE deletions DROP COLUMN slot_id, DROP COLUMN closed_by");
+    await tx.query("DROP TABLE deleted_slot_ids");
+    await tx.query("ALTER TABLE request_keys DROP CONSTRAINT request_keys_pkey");
+    await tx.query("ALTER TABLE request_keys ADD PRIMARY KEY (key)");
     await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
   });
   await s.close();
@@ -165,6 +171,25 @@ const added = (s: PgliteTenantStore) =>
           WHERE table_schema = 'public' AND column_name = 'last_ver' ORDER BY 1`,
       )
     ).rows.map((r) => r.t),
+    // Part 7: the columns, in order at the end of their tables, the table, and the key.
+    deletion:
+      // In column order; the positions are not compared (a dropped column keeps its number).
+      (
+        await tx.query<{ t: string; c: string }>(
+          `SELECT table_name AS t, column_name AS c FROM information_schema.columns
+          WHERE table_schema = 'public' AND (table_name IN ('slots', 'deletions', 'deleted_slot_ids'))
+          ORDER BY table_name, ordinal_position`,
+        )
+      ).rows,
+    requestKey: (
+      await tx.query<{ c: string }>(
+        // In the key's own order: `(op, key)` is another key.
+        `SELECT a.attname AS c FROM pg_constraint k JOIN pg_attribute a
+           ON a.attrelid = k.conrelid AND a.attnum = ANY(k.conkey)
+          WHERE k.conrelid = 'request_keys'::regclass AND k.contype = 'p'
+          ORDER BY array_position(k.conkey, a.attnum)`,
+      )
+    ).rows.map((r) => r.c),
     functions: (
       await tx.query<{ f: string }>(
         "SELECT proname AS f FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'saveslot_text_sha256'",
@@ -255,12 +280,19 @@ describe("the step from format 5 to 6 on a store with data", () => {
 
       const after = await atFormat5().open(ref(dir));
       try {
-        expect(await added(after)).toEqual({
+        const back = await added(after);
+        expect(back).toEqual({
           format: 5,
           indexes: [{ i: name, d: expect.stringContaining("(row_id)") }],
           lastVer: [],
           functions: [],
+          deletion: back.deletion,
+          requestKey: ["key"],
         });
+        // Nothing of part 7 either: no new column, no new table.
+        expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
+        expect(back.deletion.map((x) => x.c)).not.toContain("closed_by");
+        expect(back.deletion.some((x) => x.t === "deleted_slot_ids")).toBe(false);
         await after.write((tx) => tx.query(`DROP INDEX "${name}"`));
       } finally {
         await after.close();
@@ -273,6 +305,30 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.indexes.map((x) => x.i)).toEqual(expected.map(([n]) => n).sort());
         expect(now.lastVer).toHaveLength(1);
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
+      } finally {
+        await t.close();
+      }
+    },
+    T,
+  );
+});
+
+describe("part 7: a whole slot's deletion", () => {
+  it(
+    "upgraded, the store has the columns (last, in order), the table and the request keys' key a store made in format 6 has",
+    async () => {
+      const { dir, s } = await made([MEALS]);
+      await w(s, [meal({ day: "2026-11-01", note: "noodles" })]);
+      const fresh = await added(s);
+      expect(fresh.requestKey).toEqual(["key", "op"]);
+      expect(fresh.deletion.some((x) => x.t === "deleted_slot_ids")).toBe(true);
+      await toFormat5(s);
+      const t = await current().open(ref(dir));
+      try {
+        const now = await added(t);
+        expect(now.format).toBe(F);
+        expect(now.deletion).toEqual(fresh.deletion);
+        expect(now.requestKey).toEqual(fresh.requestKey);
       } finally {
         await t.close();
       }

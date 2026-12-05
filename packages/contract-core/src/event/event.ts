@@ -3,7 +3,7 @@
 
 import type { EventType } from "./enums.ts";
 import type { EventHeaders } from "./header.ts";
-import type { Hash, Instant, JsonValue, Seq, TenantId } from "./values.ts";
+import type { Hash, Instant, ItemId, JsonValue, Seq, SlotId, TenantId } from "./values.ts";
 import type { EventBlocks, OptionalBlocks, RequiredBlocks } from "./vocabulary.ts";
 
 /** An event of type `T` with all of its blocks present. */
@@ -37,9 +37,23 @@ export type ExportBlockState<V = JsonValue> = PresentBlock<V> | RemovedBlock | P
 
 // --- §8 export file ---------------------------------------------------------------------------
 
+/**
+ * A whole-slot deletion an export lists (§8 `slot_deletions`): executed (`executed` its tombstone's
+ * `seq`), or pending and written as placeholders in this segment.
+ */
+export type ExportSlotDeletion = {
+  readonly deletion: ItemId;
+  readonly slot_id: SlotId;
+  /** The `seq` of its confirmation event. */
+  readonly confirmed: Seq;
+  /** The confirmation's `target.upto`. */
+  readonly covers_upto: Seq;
+} & ({ readonly state: "executed"; readonly executed: Seq } | { readonly state: "pending" });
+
 /** First line of an export file. */
 export interface ExportManifest {
-  readonly saveslot_export: 1;
+  /** 2 for a file with `slot_deletions`, 1 otherwise. */
+  readonly saveslot_export: 1 | 2;
   /** Current tenant ID: from the latest `tenant.genesis` or `tenant.imported`. */
   readonly tenant_id: TenantId;
   readonly event_format: 1;
@@ -52,6 +66,8 @@ export interface ExportManifest {
   readonly events: number;
   readonly exported_at: Instant;
   readonly pending_deletions: "placeholder" | "included";
+  /** Only when there are slots deleted whole, ascending by `confirmed`. */
+  readonly slot_deletions?: readonly ExportSlotDeletion[];
 }
 
 /** Block states of an export line: blocks every event of the type has are required. */

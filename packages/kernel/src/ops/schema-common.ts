@@ -69,13 +69,15 @@ export const newDraftId = (): DraftId => `d_${randomCrockford(16)}`;
 
 /**
  * A slot ID never used in the tenant: not a slot's now, nor a removed slot's (its versions stay,
- * process/decisions/remove-empty-slot.md §4), so that the log's events of a slot always mean it.
+ * process/decisions/remove-empty-slot.md §4), nor a wholly deleted slot's (`deleted_slot_ids`,
+ * 09-event-format «整个 slot 的删除»), so that the log's events of a slot always mean it.
  */
 export async function unusedSlotId(tx: ReadTx): Promise<`sl_${string}`> {
   for (;;) {
     const id = newSlotId();
     const r = await tx.query(
-      `SELECT 1 FROM slots WHERE id = $1 UNION ALL SELECT 1 FROM schema_versions WHERE slot_id = $1`,
+      `SELECT 1 FROM slots WHERE id = $1 UNION ALL SELECT 1 FROM schema_versions WHERE slot_id = $1
+       UNION ALL SELECT 1 FROM deleted_slot_ids WHERE slot_id = $1`,
       [id],
     );
     if (r.rows.length === 0) return id;
@@ -89,7 +91,12 @@ export const highest = (ids: readonly string[], prefix: string) =>
     ...ids.filter((x) => x.startsWith(prefix)).map((x) => Number(x.slice(prefix.length))),
   );
 
-/** The slot names in use, and the next free table and rule numbers of the tenant (any version). */
+/**
+ * The slot names in use, and the next free table and rule numbers of the tenant (any version): above
+ * every number a compiled version holds, and above the numbering floor, the highest numbers the
+ * wholly deleted slots used (`deleted_slot_ids`; their compiled versions are cleared with them;
+ * 09-event-format «整个 slot 的删除»). Numbers compare by their numeric part (`highest`).
+ */
 export async function numbering(tx: ReadTx) {
   const names = await tx.query<{ name: string }>("SELECT name FROM slots");
   const compiled = await tx.query<{ body: string | null }>(
@@ -109,6 +116,13 @@ export async function numbering(tx: ReadTx) {
       if (t.kind === "derived") rules.push(t.rule.id);
       fields.set(t.id, [...(fields.get(t.id) ?? []), ...t.fields.map((f) => f.id)]);
     }
+  }
+  const floor = await tx.query<{ max_table: string | null; max_rule: string | null }>(
+    "SELECT max_table, max_rule FROM deleted_slot_ids",
+  );
+  for (const x of floor.rows) {
+    if (x.max_table !== null) tables.push(x.max_table);
+    if (x.max_rule !== null) rules.push(x.max_rule);
   }
   return {
     existingSlotNames: names.rows.map((x) => x.name),

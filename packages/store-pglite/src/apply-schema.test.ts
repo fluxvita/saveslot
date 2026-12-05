@@ -215,6 +215,8 @@ describe("creating a slot: its tables from its compiled definition", () => {
           current_sv: 1,
           policy_seq: op + 3,
           policy_version: 1,
+          // Not frozen by a whole slot's deletion.
+          frozen_by: null,
         },
       ]);
       expect(await rows(store, "SELECT * FROM schema_versions")).toEqual([
@@ -438,18 +440,28 @@ describe("sources, request keys and pending items", () => {
   );
 
   it(
-    "a request key used again (after its window): the index names the latest operation",
+    "a request key used again (after its window): a row for each operation, the latest the one in force",
     async () => {
+      // The rows the earlier tests left of this key (its first use, past its window by now).
+      const before = await rows(
+        store,
+        "SELECT key, op, fingerprint FROM request_keys WHERE key = 'w1' ORDER BY op",
+      );
       const op = await run(store, [
         writeHead({ idempotency: { key: "w1", fingerprint: "b".repeat(64) } }),
       ]);
+      // The earlier operation's row stays, so that taking the later operation away (a whole
+      // slot's tombstone) leaves the key as a replay without it has it.
       expect(
-        await rows(store, "SELECT key, op, fingerprint FROM request_keys WHERE key = 'w1'"),
-      ).toEqual([{ key: "w1", op, fingerprint: "b".repeat(64) }]);
+        await rows(
+          store,
+          "SELECT key, op, fingerprint FROM request_keys WHERE key = 'w1' ORDER BY op",
+        ),
+      ).toEqual([...before, { key: "w1", op, fingerprint: "b".repeat(64) }]);
       // The time it was used: the idempotency window runs from it.
-      expect(await rows(store, "SELECT at FROM request_keys WHERE key = 'w1'")).toEqual(
-        await rows(store, `SELECT at FROM events WHERE seq = ${op}`),
-      );
+      expect(
+        await rows(store, `SELECT at FROM request_keys WHERE key = 'w1' AND op = ${op}`),
+      ).toEqual(await rows(store, `SELECT at FROM events WHERE seq = ${op}`));
     },
     T,
   );
