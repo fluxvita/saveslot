@@ -15,6 +15,7 @@
 import { execFile } from "node:child_process";
 import { access, constants, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { HealthBody } from "@fluxvita/saveslot-server";
 import {
   checkMode,
   credentialsDir,
@@ -29,7 +30,7 @@ import { daemonVersion } from "./main.ts";
 import { clockBehind, looksSynced, withSession } from "./probes.ts";
 import { NODE_FLOOR_TEXT, nodeSupported } from "./runtime.ts";
 import { lastStartFile, pidFile, runDir, socketFile } from "./service.ts";
-import { TEXTS } from "./texts.ts";
+import { residueLine, TEXTS } from "./texts.ts";
 
 export type Verdict = "pass" | "fail" | "remind" | "skipped";
 
@@ -46,6 +47,15 @@ export interface Finding {
   readonly says: string;
   /** For a failure: what to do. */
   readonly fix?: string;
+}
+
+/**
+ * The residue clean-up not done, as the service's `/health` says it: a reminder (02-architecture §7
+ * «物理删除按时执行»: a reminder, not a failure); nothing while it is done.
+ */
+export function residueFinding(r: HealthBody["residue"] | undefined): Finding | undefined {
+  if (r === undefined) return undefined;
+  return { verdict: "remind", item: "residue", says: residueLine(r) };
 }
 
 /** A path's mode problem as `checkMode` says it; undefined when it is as it should be. */
@@ -319,6 +329,9 @@ export async function findings(
             fix: TEXTS.doctorLockFix,
           },
     );
+    // A residue clean-up not done (02-architecture §7 «物理删除按时执行»): a reminder, not a failure.
+    const residue = residueFinding(h.residue);
+    if (residue !== undefined) add(residue);
     // The low-memory setting (./low-memory.ts): as the service was started, against config.toml
     // now. A reminder only: the service works either way.
     if (typeof h.low_memory === "boolean") {

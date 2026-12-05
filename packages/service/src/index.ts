@@ -41,6 +41,7 @@ export * from "./reconcile.ts";
 export * from "./request-id.ts";
 export * from "./request-source.ts";
 export * from "./residue-clean-up.ts";
+export * from "./residue-runner.ts";
 export * from "./secret-file.ts";
 export * from "./server-auth.ts";
 export * from "./server-callers.ts";
