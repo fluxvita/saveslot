@@ -580,7 +580,7 @@ type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_nu
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
-  /** 按某一时刻读（后面的页按第一页的时刻读），而这时表里有一行落在一项已执行的删除抹掉的段里：这一行不列出（data-model 03-deletion「按某一时刻读」）。 */
+  /** 按某一时刻读（后面的页按第一页的时刻读），而这时表里有一行落在一项已执行的删除抹掉的段里：这一行不列出（data-model 03-deletion「按一个时刻读」）。 */
   partially_deleted?: true;
 }
 ```
