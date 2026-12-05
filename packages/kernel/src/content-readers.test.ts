@@ -159,13 +159,14 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
     },
     "apply/apply.ts": {
-      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf); else metadata",
+      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",
       readers: {
         readInputs: 5,
         retiredDerivedOf: 1,
         readDerived: 2,
         readDeletion: 4,
         readCancellation: 5,
+        readExecution: 2,
         lastGiven: 1,
         readRow: 1,
       },
@@ -219,6 +220,14 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/deletion-derived.ts": {
       why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; whether an earlier deletion listed or removed a holder's `checksum` (checksumTaken)",
       readers: { derivedPositions: 2, checksumTaken: 1 },
+    },
+    "ops/deletion-execute.ts": {
+      why: "a tombstone's positions: its deletion's own deletion.confirmed `positions` (metadata no deletion lists), and which of them a tombstone removed already (addresses and states only, never bodies)",
+      readers: { positionsToClear: 2 },
+    },
+    "delete/erased.ts": {
+      why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
+      readers: { touchedByDeletion: 3 },
     },
     "ops/deletion-row.ts": {
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",

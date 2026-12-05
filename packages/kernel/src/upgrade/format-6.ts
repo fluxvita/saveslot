@@ -5,7 +5,9 @@
 // 0. the kernel's functions (`saveslot_text_sha256`);
 // 1. every physical base table's definition;
 // 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 3. the kernel's indexes on every base table and its version table;
+// 4. `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
+//    tombstone was applied before format 6.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -14,7 +16,7 @@
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { indexSet } from "../apply/indexes.ts";
-import { KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
+import { ERASED_STRETCHES_DDL, KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
@@ -64,6 +66,15 @@ async function run(tx: UpgradeTx): Promise<void> {
   }
   // Part 3.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // Part 4. A format 5 store has applied no tombstone (`deletion.executed` had no apply before
+  // format 6), so the stretches start empty; a tombstone in its log would want step 3 of the
+  // decision run on it, which this step does not do: refused rather than left out.
+  const tombstones = await tx.query(
+    "SELECT 1 FROM events WHERE type = 'deletion.executed' LIMIT 1",
+  );
+  if (tombstones.rows.length > 0)
+    throw new Error("a tombstone in a format 5 log: its erased stretches are not worked out here");
+  await tx.query(ERASED_STRETCHES_DDL);
 }
 
 export const STEP_5_TO_6: UpgradeStep = { from: 5, run };
