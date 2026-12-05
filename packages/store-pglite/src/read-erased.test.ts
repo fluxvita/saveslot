@@ -521,3 +521,102 @@ describe("reads after a deletion carried out by its tombstone", () => {
     T,
   );
 });
+
+describe("found in the author's review", () => {
+  const changes = (params: Record<string, unknown>): Promise<Any> =>
+    h({ mode: "changes", ...params });
+  const ofRow = (r: Any, row: string) => r.changes.filter((e: Any) => e.target.row === row);
+
+  it(
+    "a later page of query, read at its first page's moment, leaves out a row inside an erased stretch and marks the result",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "a" } }] });
+      const b = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "b" } }] });
+      const q = (params: Record<string, unknown>): Promise<Any> =>
+        query(s.store, ctx(), { table: "notes", order: [{ field: "what" }], ...params } as never);
+      const first = await q({ limit: 1 });
+      expect(first.rows.map((r: Any) => r.values.what)).toEqual(["a"]);
+      expect(first.partially_deleted).toBeUndefined();
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "c" } }] });
+      await erase(await tableId("notes"), b.ops[0].target.row, opOf(b), opOf(later));
+      const second = await q({ limit: 1, position: first.next_position });
+      expect(second.rows).toEqual([]);
+      expect(second.partially_deleted).toBe(true);
+      // Read now, nothing is inside a stretch: no mark.
+      const fresh = await q({});
+      expect(fresh.partially_deleted).toBeUndefined();
+      expect(opOf(a)).toBeLessThan(opOf(b));
+    },
+    T,
+  );
+
+  it(
+    "a ref target out of the caller's range, inside an erased stretch then: no mark on the referencing row",
+    async () => {
+      const t1 = await w({
+        ops: [
+          { intent: "insert", table: "topics", valid_from: "2026-11-01", set: { name: "garden" } },
+        ],
+      });
+      const topic = t1.ops[0].target.entity as string;
+      const i = await w({
+        ops: [{ intent: "insert", table: "items", set: { what: "seeds", topic } }],
+      });
+      const x = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "x" } }] });
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "y" } }] });
+      await erase(await tableId("topics"), topic, opOf(t1), opOf(later));
+      const [slot] = await rows<{ id: string }>("SELECT id FROM slots WHERE name = 'diary'");
+      const scoped = {
+        ...ctx(),
+        visibility: {
+          kind: "scoped",
+          slots: [{ slot: slot?.id, tables: [{ table: await tableId("items") }] }],
+        },
+      };
+      const read: Any = await history(s.store, scoped as never, {
+        table: "items",
+        row: i.ops[0].target.row,
+        mode: "as_of",
+        as_of: opOf(x),
+      });
+      expect(read.rows).toHaveLength(1);
+      expect(read.rows[0].marks?.partially_deleted).toBeUndefined();
+      expect(read.partially_deleted).toBeUndefined();
+      // In range, the same read marks it.
+      const all = await h({
+        table: "items",
+        row: i.ops[0].target.row,
+        mode: "as_of",
+        as_of: opOf(x),
+      });
+      expect(all.rows[0].marks?.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "changes: the entry at o of a row revoked before o says before false; a window holding only o has that entry and the result mark",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "one" } }] });
+      const row = a.ops[0].target.row as string;
+      const r = await w({
+        ops: [{ intent: "revoke", table: "notes", row, ver: a.ops[0].ver }],
+      });
+      const back = await w({
+        // Put back: the revocation undone.
+        ops: [{ table: "notes", row, revert: { undo: opOf(r) } }],
+      });
+      expect([r.status, back.status]).toEqual(["saved", "saved"]);
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "x" } }] });
+      const [o, c] = [opOf(back), opOf(later)];
+      await erase(await tableId("notes"), row, o, c);
+      const all = await changes({ table: "notes", row, since: 0 });
+      const atO = ofRow(all, row).find((e: Any) => Number(e.seq) === o);
+      expect(atO.fields).toEqual({ "*": { before: false } });
+      const onlyO = await changes({ table: "notes", row, since: o - 1, until: o });
+      expect(ofRow(onlyO, row).map((e: Any) => Number(e.seq))).toEqual([o]);
+      expect(onlyO.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
