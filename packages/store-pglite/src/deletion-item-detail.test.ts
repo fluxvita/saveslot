@@ -16,7 +16,9 @@ import {
   pending,
   previewDeletion,
   type ReadTx,
+  readBufferOf,
   resolve,
+  restoreTenant,
   schemaDraft,
   type TenantStore,
   write,
@@ -391,6 +393,157 @@ describe("deletion items in the list", () => {
       expect((await list({}, { kind: "scoped", slots: [{ slot }] })).items[0].id).toBe(
         receipt.deletion.id,
       );
+    },
+    T,
+  );
+});
+
+describe("a deletion item's detail: its own deletion only, who closed it, and what reads it", () => {
+  /** Writes a snack said as `said` and confirms the deletion of what was said; its receipt. */
+  async function snackDeleted(said: string): Promise<Any> {
+    await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: said }],
+      ops: [{ intent: "insert", table: "snacks", set: { amount: "3" } }],
+    });
+    const source = await s.store.read(
+      async (tx: ReadTx) =>
+        (
+          await tx.query<{ source_id: string }>(
+            `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+             WHERE c.path = 'text' AND c.body LIKE $1`,
+            [`%${said}%`],
+          )
+        ).rows[0]?.source_id as string,
+    );
+    const p: Any = await previewDeletion(s.store, { sources: [source] });
+    return confirmDeletion(s.store, anchor, ctx(), { binding: p.binding, handle: "dc_snack" });
+  }
+
+  it(
+    "two deletions, one carried out: the other stays open, its store logically deleted, no resolution",
+    async () => {
+      const { binding } = await previewed();
+      const lunch = await confirm(binding);
+      const snack = await snackDeleted("a snack of 3");
+      const { seq } = (await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: lunch.deletion.id,
+        now: "2026-11-11T09:00:00.000Z",
+      })) as { seq: number };
+      clock = "2026-11-11T09:30:00.000Z";
+      const other = await detail(snack.deletion.id);
+      expect([other.status, other.item_ver, other.states[0]?.state]).toEqual([
+        "open",
+        snack.deletion.item_ver,
+        "logically_deleted",
+      ]);
+      expect(other).not.toHaveProperty("resolution");
+      expect((await detail(lunch.deletion.id)).resolution).toMatchObject({ executed: true, seq });
+    },
+    T,
+  );
+
+  it(
+    "cancelled by another than who confirmed it: opened by the one, resolved by the other",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      const OTHER = `u_${"2".repeat(26)}`;
+      await resolve(
+        s.store,
+        { ...ctx(), actor: OTHER as never },
+        { id: receipt.deletion.id, decision: "cancel" },
+        { anchor },
+      );
+      const d = await detail(receipt.deletion.id);
+      expect([d.opened_by.id, d.resolution.actor.id]).toEqual([USER, OTHER]);
+    },
+    T,
+  );
+
+  it(
+    "after a restore: its version carries the restore count",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      const { restoreCount } = await restoreTenant({
+        store: s.store,
+        anchor,
+        tenant: TENANT as never,
+        now: "2026-11-10T09:00:00.000Z" as never,
+        backfill: async () => {},
+      });
+      expect(restoreCount).toBe(1);
+      const d = await detail(receipt.deletion.id);
+      expect(d.item_ver).toBe(`iv_${receipt.deletion.id.slice(3)}.${receipt.seq}.1`);
+    },
+    T,
+  );
+
+  it(
+    "closed before a switch: in the version before it; one open, in the current version",
+    async () => {
+      const { binding } = await previewed();
+      const cancelled = await confirm(binding);
+      clock = "2026-11-10T08:10:00.000Z";
+      await resolve(s.store, ctx(), { id: cancelled.deletion.id, decision: "cancel" }, { anchor });
+      const open = await snackDeleted("a snack of 3");
+      const DRINK = { ...LUNCH, name: "drinks", description: "one row per drink" };
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [LUNCH, SNACK, DRINK],
+        },
+      });
+      if (d.outcome === "pending")
+        await resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        } as never);
+      expect([
+        (await detail(cancelled.deletion.id)).sv,
+        (await detail(open.deletion.id)).sv,
+      ]).toEqual([1, 2]);
+    },
+    T,
+  );
+
+  it(
+    "an open one's detail counts as reading its version; a closed one's does not",
+    async () => {
+      const { binding } = await previewed();
+      const receipt = await confirm(binding);
+      readBufferOf(s.store).take();
+      await detail(receipt.deletion.id);
+      expect(readBufferOf(s.store).entries().at(-1)?.lastRead).toEqual([
+        { kind: "item", target: receipt.deletion.id, op: receipt.seq, restoreCount: 0 },
+      ]);
+      await resolve(s.store, ctx(), { id: receipt.deletion.id, decision: "cancel" }, { anchor });
+      await detail(receipt.deletion.id);
+      expect(readBufferOf(s.store).entries().at(-1)?.lastRead).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a store that cannot clean up in place: the detail lists the residue from the confirmation",
+    async () => {
+      const store: TenantStore = Object.assign(Object.create(s.store) as TenantStore, {
+        residueMode: { inPlace: false as const, missing: ["pg_maintain" as const] },
+      });
+      const { binding } = await previewed({ store });
+      const receipt = await confirm(binding, { store });
+      const d: Any = await pending(store, ctx(), { id: receipt.deletion.id });
+      expect(d.states[2]).toEqual({
+        place: "residue",
+        state: "retained",
+        since: CONFIRMED,
+        missing: ["pg_maintain"],
+      });
     },
     T,
   );

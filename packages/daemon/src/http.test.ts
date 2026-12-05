@@ -297,6 +297,19 @@ describe("HTTP's own", () => {
       body: JSON.stringify({ confirm }),
     });
     expect([again.status, JSON.parse(again.body)["replayed"]]).toEqual([202, true]);
+    // Given again, and read as an item: the local service's deferral all the same.
+    expect(JSON.parse(again.body)).toMatchObject({
+      local_deferred: true,
+      states: [{ place: "store", deferred_to_next_start: true }, { place: "backups" }],
+    });
+    const deletion = (JSON.parse(done.body) as { deletion: { id: string } }).deletion.id;
+    for (const path of [`/v1/deletions/${deletion}`, `/v1/pending/${deletion}`]) {
+      const item = await http({ method: "GET", path, token: session });
+      expect([item.status, JSON.parse(item.body)["states"]?.[0]]).toEqual([
+        200,
+        expect.objectContaining({ place: "store", deferred_to_next_start: true }),
+      ]);
+    }
     // The same key for another request (another source's deletion): refused.
     const w2 = await http({
       method: "POST",
