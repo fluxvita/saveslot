@@ -517,7 +517,19 @@ export interface ChangesResult extends CommonResult, PageResult {
     intent: VersionIntent;
     target: TargetRef;
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
+    /**
+     * A side of a field left out for content a deletion removed; also the entries at the two ends
+     * of a stretch of record time an executed deletion erased (o and c), told apart by `"*"`: at o
+     * a single object with `before` only, at c a single object with `after` only.
+     */
+    partially_deleted?: true;
   }>;
+  /**
+   * A row of the target has a stretch of record time an executed deletion erased sharing an
+   * operation with the window (by the operations' numbers), with no entry at all included: that
+   * time is not without change, it cannot be read.
+   */
+  partially_deleted?: true;
 }
 
 /** 04-contract-types §4.5: the result of `history`, by `mode`. */

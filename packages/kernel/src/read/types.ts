@@ -434,4 +434,9 @@ export interface ChangesResult {
   readonly next_position?: string;
   /** Newest first. */
   readonly changes: readonly ChangeEntry[];
+  /**
+   * A row of the target has a stretch of record time an executed deletion erased sharing an
+   * operation with the window: that time is not without change, it cannot be read.
+   */
+  readonly partially_deleted?: true;
 }
