@@ -12,8 +12,10 @@ import {
   RestoreError,
   readTail,
   type StorageBackend,
+  schemaDraft,
   type TenantRef,
   type TenantStore,
+  write,
 } from "@fluxvita/saveslot-kernel";
 import { deletionEntry } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -189,17 +191,139 @@ describe("restoreTenantFromBackup", () => {
   );
 
   it(
-    "a deletion in the registry: refused before anything changes",
+    "a confirmation the restored database lacks, its source there: worked out again as system, the registry pending",
+    async () => {
+      const id = await tenant();
+      const e0 = await cp.tenant(id);
+      const s = await backend.open((e0 as NonNullable<typeof e0>).ref, { create: false });
+      let seq: number;
+      try {
+        const ctx = () =>
+          createOpsContext({
+            tenant: id,
+            actor: owners.get(id),
+            trigger: null,
+            task: null,
+            visibility: { kind: "all" },
+            idempotency_key_window: 86_400_000,
+            idempotency_window: 86_400_000,
+            now: NOW,
+            confirmation: null,
+          } as never);
+        await schemaDraft(s, ctx(), {
+          document: {
+            slot: "home",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "lunches",
+                kind: "base",
+                description: "one row per lunch",
+                time: { type: "none" },
+                fields: [{ name: "amount", type: "text", required: true, description: "cost" }],
+              },
+            ],
+          },
+        });
+        await write(s, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "lunch was 45" }],
+          ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+        });
+        seq = await s.read(async (tx) =>
+          Number(
+            (await tx.query<{ seq: unknown }>("SELECT max(seq) AS seq FROM sources")).rows[0]?.seq,
+          ),
+        );
+      } finally {
+        await s.close();
+      }
+      await putBack(id, 3);
+      await cp.anchors.putDeletion(id, deletionEntry(1, { state: "intent", sources: [seq] }));
+      const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
+      expect(r.deletions).toEqual({
+        confirmed: [deletionEntry(1).deletion],
+        cancelled: [],
+        marked: [],
+        corrected: [],
+      });
+      const [entry] = (await cp.anchors.read(id)).deletions;
+      expect(entry).toMatchObject({
+        state: "pending",
+        sources: [seq],
+        dueAt: new Date(Date.parse(NOW) + 24 * 3600_000).toISOString(),
+      });
+      expect(entry?.confirmedSeq).toBeGreaterThan(r.restoredSeq);
+      expect(entry?.positions).toContainEqual({ seq: entry?.confirmedSeq, path: "summary" });
+      expect(entry).not.toHaveProperty("absentAtRestore");
+      const s2 = await backend.open((e0 as NonNullable<typeof e0>).ref, { create: false });
+      try {
+        const state = await s2.read(
+          async (tx) =>
+            (
+              await tx.query<{ deletion_state: string }>(
+                "SELECT deletion_state FROM sources WHERE seq = $1",
+                [seq],
+              )
+            ).rows[0]?.deletion_state,
+        );
+        expect(state).toBe("pending_deletion");
+      } finally {
+        await s2.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a deletion none of whose sources the restored database has: executed, with this restore's mark",
+    async () => {
+      const id = await tenant();
+      await putBack(id, 2);
+      await cp.anchors.putDeletion(id, deletionEntry(1));
+      const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        cancelled: [],
+        marked: [deletionEntry(1).deletion],
+        corrected: [],
+      });
+      expect(r.logEnd).toBe(r.restoredSeq);
+      expect((await cp.anchors.read(id)).deletions).toEqual([
+        deletionEntry(1, { state: "executed", absentAtRestore: r.restoreCount }),
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "an executed deletion the restored database has not executed, its source there: refused before anything changes",
     async () => {
       const id = await tenant();
       const high = await putBack(id, 2);
-      await cp.anchors.putDeletion(id, deletionEntry(1));
+      const e0 = await cp.tenant(id);
+      const s = await backend.open((e0 as NonNullable<typeof e0>).ref, { create: false });
+      try {
+        await s.write(async (tx) => {
+          await tx.query(
+            "INSERT INTO sources (seq, source_id, kind, slot_id, deletion_state) VALUES (1, $1, 'api_call', $2, 'present')",
+            [`src_${"9".repeat(16)}`, `sl_${"3".repeat(16)}`],
+          );
+        });
+      } finally {
+        await s.close();
+      }
+      await cp.anchors.putDeletion(id, deletionEntry(1, { state: "executed", sources: [1] }));
       const end = await logEnd(id);
       const e = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW }).catch(
         (x: unknown) => x,
       );
       expect(e).toBeInstanceOf(RestoreError);
-      expect(e).toMatchObject({ code: "deletion_backfill_not_implemented" });
+      expect(e).toMatchObject({
+        code: "deletion_backfill_not_implemented",
+        deletions: [deletionEntry(1).deletion],
+      });
       expect(await logEnd(id)).toBe(end);
       expect(await cp.anchors.read(id)).toMatchObject({ highWater: high, restoreCount: 0 });
     },

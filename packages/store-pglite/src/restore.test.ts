@@ -195,7 +195,7 @@ describe("restoreTenant", () => {
       await expect(
         restoreTenant(
           input({
-            backfill: async () => {
+            revokedCleanup: async () => {
               throw new Error("crash in step 3");
             },
           }),
@@ -239,37 +239,64 @@ describe("restoreTenant", () => {
   );
 
   it(
-    "a registry with entries and no way to make up their deletions: refused, nothing changed",
+    "an executed entry the restored log has not executed, its sources there: refused, nothing changed",
+    async () => {
+      // Seq 3 is a `source.recorded` the restored log has, applied: the deletion would have to be
+      // worked out again and erased, which this version does not do.
+      await store.write(async (tx) => {
+        await tx.query(
+          "INSERT INTO sources (seq, source_id, kind, slot_id, deletion_state) VALUES (3, $1, 'api_call', $2, 'present')",
+          [`src_${"9".repeat(16)}`, SLOT],
+        );
+      });
+      const entry: DeletionEntry = {
+        deletion: `pi_${"7".repeat(16)}`,
+        kind: "privacy",
+        state: "executed",
+        dueAt: "2026-11-13T00:00:00.000Z",
+        confirmedSeq: 9,
+        sources: [3],
+        positions: [{ seq: 3, path: "request" }],
+      };
+      await anchor.putDeletion(TENANT, entry);
+      const before = await anchor.read(TENANT);
+      const e = await restoreTenant(input()).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({
+        code: "deletion_backfill_not_implemented",
+        deletions: [entry.deletion],
+      });
+      expect(await anchor.read(TENANT)).toEqual(before);
+      expect(await restoredEvents()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "an entry none of whose sources the restored log has: no event, executed with the mark",
     async () => {
       const entry: DeletionEntry = {
         deletion: `pi_${"7".repeat(16)}`,
         kind: "privacy",
         state: "pending",
         dueAt: "2026-11-13T00:00:00.000Z",
-        confirmedSeq: 6,
-        sources: [5],
-        positions: [{ seq: 6, path: "request" }],
+        confirmedSeq: 12,
+        sources: [11],
+        positions: [{ seq: 11, path: "request" }],
       };
       await anchor.putDeletion(TENANT, entry);
-      const before = await anchor.read(TENANT);
-      await expect(restoreTenant(input())).rejects.toMatchObject({
-        name: "RestoreError",
-        code: "deletion_backfill_not_implemented",
+      const r = await restoreTenant(input());
+      expect(r.deletions).toEqual({
+        confirmed: [],
+        cancelled: [],
+        marked: [entry.deletion],
+        corrected: [],
       });
-      expect(await anchor.read(TENANT)).toEqual(before);
-      expect(await restoredEvents()).toEqual([]);
-
-      // With the step given, it is called with the anchor, after the event is in the log.
-      let seen: number | undefined;
-      await restoreTenant(
-        input({
-          backfill: async (a) => {
-            seen = (await restoredEvents()).length;
-            expect(a.deletions).toHaveLength(1);
-          },
-        }),
-      );
-      expect(seen).toBe(1);
+      expect((await anchor.read(TENANT)).deletions).toEqual([
+        { ...entry, state: "executed", absentAtRestore: 1 },
+      ]);
+      // Nothing appended after `tenant.restored`.
+      expect(r.logEnd).toBe(r.restoredSeq);
     },
     T,
   );
@@ -287,50 +314,48 @@ describe("restoreTenant", () => {
   );
 
   it(
-    "re-enters after the backfill, before the marker is cleared: the backfill runs again, nothing is appended again",
+    "re-enters after the registry is made up, before the marker is cleared: the same result, nothing appended again",
     async () => {
       await anchor.advanceHighWater(TENANT, 9);
-      let backfills = 0;
-      // The crash: step 3 done, then the process ends before step 4 (endRestore fails here).
+      const entry: DeletionEntry = {
+        deletion: `pi_${"7".repeat(16)}`,
+        kind: "privacy",
+        state: "cancelled",
+        dueAt: "2026-11-13T00:00:00.000Z",
+        confirmedSeq: 12,
+        sources: [11],
+        positions: [],
+      };
+      await anchor.putDeletion(TENANT, entry);
+      // The crash: step 4 done, then the process ends before step 5 (endRestore fails here).
       const failing = {
-        ...anchor,
         read: anchor.read.bind(anchor),
         beginRestore: anchor.beginRestore.bind(anchor),
+        putDeletion: anchor.putDeletion.bind(anchor),
+        putPrincipal: anchor.putPrincipal.bind(anchor),
         endRestore: async () => {
-          throw new Error("crash before step 4");
+          throw new Error("crash before step 5");
         },
-      } as typeof anchor;
-      await expect(
-        restoreTenant(
-          input({
-            anchor: failing,
-            backfill: async () => {
-              backfills += 1;
-            },
-          }),
-        ),
-      ).rejects.toThrow("crash before step 4");
-      expect(backfills).toBe(1);
-      expect((await anchor.read(TENANT)).restoreInProgress).toBe(RESTORE);
-
-      const r = await restoreTenant(
-        input({
-          ids: {},
-          backfill: async () => {
-            backfills += 1;
-          },
-        }),
+      } as unknown as typeof anchor;
+      await expect(restoreTenant(input({ anchor: failing }))).rejects.toThrow(
+        "crash before step 5",
       );
-      expect(backfills).toBe(2);
+      const marked = await anchor.read(TENANT);
+      expect(marked.restoreInProgress).toBe(RESTORE);
+      expect(marked.deletions).toEqual([{ ...entry, absentAtRestore: 1 }]);
+
+      const r = await restoreTenant(input({ ids: {} }));
       expect(r).toMatchObject({
         resumed: true,
         eventWasThere: true,
         restoreCount: 1,
         restoredSeq: 10,
+        deletions: { marked: [entry.deletion] },
       });
       expect(await restoredEvents()).toHaveLength(1);
       const a = await anchor.read(TENANT);
       expect([a.restoreInProgress, a.restoreCount, a.highWater]).toEqual([undefined, 1, 10]);
+      expect(a.deletions).toEqual(marked.deletions);
     },
     T,
   );
