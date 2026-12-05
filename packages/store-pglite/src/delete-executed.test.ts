@@ -338,11 +338,8 @@ describe("a deletion carried out", () => {
 });
 
 // The derived side of a tombstone (09 §5.7, §5.9): the apply part (the mapping its holding key gave
-// cleared) is here; the replay part, a `write.derived` replayed after its `key` or its read base
-// content was removed, is not done yet (apply asks the derived refresh for a partition it does not
-// recompute: "partition … was not recomputed"). Both cases fail at `replaysTheSame` until it is.
-// The two kinds of failure in the other cases are the version tables' (03-deletion «删除之后»:
-// the cells a removed block gave, kept as deleted on both sides).
+// cleared), and the replay of a `write.derived` after its `key` or its read base content was
+// removed (a group with no key left recomputes to no rows); each case ends replayed from empty.
 describe("a deletion carried out on a table a derived table reads", () => {
   it(
     "a group the deletion emptied: its key mapping cleared once its holding key is (#458's due-time side)",
