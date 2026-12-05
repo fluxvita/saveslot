@@ -62,7 +62,6 @@ import {
   time,
   untrusted,
 } from "./text.ts";
-import type { Phase } from "./texts.ts";
 
 type R = Readonly<Record<string, unknown>>;
 const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -836,6 +835,8 @@ export interface RenderFor {
   readonly scoped: boolean;
   /** It has `saveslot.schema` (`saveslot_schema_draft` is among its tools). */
   readonly schema: boolean;
+  /** It has `saveslot.delete` (`saveslot_delete` is among its tools); unknown when not given. */
+  readonly delete?: boolean;
 }
 
 /**
@@ -1001,7 +1002,9 @@ function deletionOf(d: unknown): Part[] | undefined {
  * deletion or removed); or one source, with its text or file and what it produced. What was stored
  * goes inside the boundary.
  */
-function sources(r: R, now: Date): Line[] {
+function sources(r: R, now: Date, who?: RenderFor): Line[] {
+  // `mode: "deletion_preview"` gives the operation `deletion_preview`'s result (05 §1).
+  if (typeof r["confirm"] === "string" && isObj(r["totals"])) return deletionPreview(r, now, who);
   if (r["mode"] === "get") {
     need(typeof r["id"] === "string");
     const out: Line[] = [
@@ -1596,16 +1599,10 @@ const DECISION_SCOPE: ReadonlyMap<string, string> = new Map([
 const SCOPES: ReadonlySet<string> = new Set(DECISION_SCOPE.values());
 
 /**
- * The phases of 07-scope-v1 whose sentences a rendered text lets in: none in this version (05 §9
- * «这一版不出现的句子»). Tests only may let one in, to see the text read when it comes.
- */
-export const renderPhases: { open: ReadonlySet<Phase> } = { open: new Set() };
-
-/**
  * A target deletions still pending affect (05 §6 `saveslot_pending`, §7 `pending_deletion_target`):
- * which deletions, when the last of them is due, and that a decision waits until they have run.
- * Cancelling them comes with P3: then the text says what that brings back, that it is only for the
- * user to ask, and what it needs. No retry as it is.
+ * which deletions, when the last of them is due, and that a decision waits until they have run;
+ * cancelling them, what that brings back, that it is only for the user to ask, and what it needs.
+ * No retry as it is.
  */
 function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Part[] {
   const ids = arr(deletions);
@@ -1616,12 +1613,10 @@ function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Par
   const which = join(ids.map(idOf), t`, `);
   const due = t`due ${one ? [] : t`at the latest `}${timeOf(expiresAt)}`;
   const decide = one ? t`decide after it has run.` : t`decide after they have all run.`;
-  const cancel = renderPhases.open.has("P3")
-    ? t` Cancelling ${one ? t`it` : t`them`} (${join(
-        ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
-        t`, `,
-      )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`
-    : [];
+  const cancel = t` Cancelling ${one ? t`it` : t`them`} (${join(
+    ids.map((x) => t`saveslot_resolve ${idOf(x)} cancel`),
+    t`, `,
+  )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`;
   return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${which}; ${due}): ${decide}${cancel}`;
 }
 
@@ -2370,7 +2365,63 @@ function resolve(r: R, now: Date): Line[] {
             : []),
         ]
       : [t`Not switched: the draft is rejected, the slot stays as it is.`];
-  return [head, ...replayed, ...undid, ...schema, ...receipt, ...remindersOf(r, now)];
+  const cancelled = isObj(r["cancelled"]) ? cancelledLines(r) : [];
+  return [head, ...replayed, ...undid, ...schema, ...cancelled, ...receipt, ...remindersOf(r, now)];
+}
+
+/**
+ * A deletion's `cancel` (05 §6 `saveslot_resolve`; 04-contract-types §5.2 `cancelled`): what it
+ * brought back, row by row with its new `ver`; the writes in effect only because of the deletion,
+ * pending again; the items put back; what stays as it is because of a write within the grace
+ * period; the derived values it changed. `rejudged` does not come in the first version and is not
+ * written. A replayed receipt is rebuilt from the log: it says which lists it does not give.
+ */
+function cancelledLines(r: R): Line[] {
+  const c = obj(r["cancelled"]);
+  const out: Line[] = [t`Cancelled: what the deletion removed is back.`];
+  for (const x of arr(c["rows"])) {
+    const row = obj(x);
+    out.push(
+      row["ver"] !== undefined
+        ? t`${targetOf(row["target"])} back (ver=${idOf(row["ver"])})`
+        : t`${targetOf(row["target"])} does not exist after the cancellation`,
+    );
+  }
+  const reverted = arr(c["reverted"]);
+  if (reverted.length > 0) {
+    out.push(
+      t`Pending again (in effect only while the deletion was): ${join(
+        reverted.map((w) => t`${op(obj(w)["seq"])} ${targetOf(obj(w)["target"])}`),
+        t`; `,
+      )}`,
+    );
+  }
+  const restored = arr(c["restored"]);
+  if (restored.length > 0) {
+    out.push(
+      t`Items put back, undecided: ${join(restored.map(idOf), t`, `)} (saveslot_pending shows them)`,
+    );
+  }
+  for (const x of arr(c["kept_superseded"])) {
+    const k = obj(x);
+    out.push(
+      t`${idOf(k["item"])} stays superseded by ${op(k["by"])}, written within the grace period`,
+    );
+  }
+  for (const x of arr(c["kept_effective"])) {
+    const k = obj(x);
+    out.push(
+      t`${op(k["seq"])} ${targetOf(k["target"])} stays in effect: ${op(k["by"])} was written on it within the grace period`,
+    );
+  }
+  out.push(...derivedLines(c));
+  const omitted = arr(r["omitted"]);
+  if (r["replayed"] === true && omitted.length > 0) {
+    out.push(
+      t`A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.`,
+    );
+  }
+  return out;
 }
 
 /** The changes a new slot's receipt says by its tables already (05 §6 `saveslot_schema_draft`). */
@@ -2569,6 +2620,319 @@ function schemaDraft(r: R, now: Date): Line[] {
   return [...out, ...remindersOf(r, now), ...shortened];
 }
 
+// --- deletion: the preview (saveslot_sources `deletion_preview`) and the receipt (saveslot_delete) ---
+
+/** How many of a count: `1 source`, `3 sources`. */
+const sourceCount = (n: number): Part[] => (n === 1 ? t`1 source` : t`${num(n)} sources`);
+const derivedCount = (n: number): Part[] =>
+  n === 1 ? t`1 derived value` : t`${num(n)} derived values`;
+
+/** A business-time interval a deletion gives (`{from, to}`, `to` not included). */
+function intervalOf(x: unknown): Part[] {
+  const v = obj(x);
+  const from = v["from"];
+  const to = v["to"];
+  if (from === undefined || from === null) {
+    return to === undefined || to === null ? t`all time` : t`until ${timeOf(to)}`;
+  }
+  return to === undefined || to === null
+    ? t`from ${timeOf(from)}`
+    : t`${timeOf(from)} until ${timeOf(to)}`;
+}
+
+/** The operations of a list, `#21, #25`. */
+const opsOf = (xs: readonly unknown[]): Part[] =>
+  join(
+    xs.map((x) => op(x)),
+    t`, `,
+  );
+
+/**
+ * What a row of a deletion becomes, and why (05 §6 `deletion_preview`: "for each row the result
+ * and the reason for the judgement"; 04-contract-types `DeletionRowResult`).
+ */
+function deletionRowLines(row: R, withVer: boolean): Line[] {
+  const basis = Object.entries(obj(row["basis"]));
+  const ver = withVer && row["ver"] !== undefined ? t` (ver=${idOf(row["ver"])})` : [];
+  const head = targetOf(row["target"]);
+  const out: Line[] = [];
+  const result = row["result"];
+  if (result === "deleted") {
+    const gone = basis.filter(([, v]) => arr(v).length === 0).map(([f]) => fieldOf(f));
+    const why =
+      gone.length > 0
+        ? t`: ${join(gone, t`, `)} ${one(gone.length, t`comes`, t`come`)} only from what is deleted`
+        : [];
+    out.push(t`${head} whole row deleted${why}${ver}`);
+  } else if (result === undefined && row["ver"] !== undefined) {
+    // A shortened receipt keeps each row's target and new ver only (05 §3).
+    out.push(t`${head}${ver}`);
+    return out;
+  } else {
+    const what = said(ROW_RESULTS, result) ?? t`kept (${untrusted(String(result ?? ""))})`;
+    out.push(t`${head} ${what}${ver}`);
+    const cleared = arr(row["cleared"]);
+    if (cleared.length > 0) out.push(t`  cleared: ${join(cleared.map(fieldOf), t`, `)}`);
+    for (const [f, v] of Object.entries(obj(row["reverted_to"]))) {
+      const x = obj(v);
+      const from = isObj(x["schema_const"])
+        ? t`the constant filled in at schema v${count(x["schema_const"]["sv"])}`
+        : t`${op(x["from_seq"])}`;
+      out.push(t`  ${fieldOf(f)} goes back to ${fieldValue(x["value"])} (from ${from})`);
+    }
+    const after = obj(row["after"]);
+    if (isObj(after["values"])) out.push(t`  after: ${namedValues(after["values"])}`);
+    for (const s of arr(after["spans"])) {
+      const sp = obj(s);
+      out.push(
+        t`  ${intervalOf(sp)}: ${sp["values"] === null ? t`no value` : namedValues(sp["values"])}`,
+      );
+    }
+    const kept = basis.filter(([, v]) => arr(v).length > 0);
+    if (kept.length > 0) {
+      out.push(
+        t`  it stays because of: ${join(
+          kept.map(([f, v]) => t`${fieldOf(f)} ${opsOf(arr(v))}`),
+          t`; `,
+        )}`,
+      );
+    }
+  }
+  for (const g of arr(row["gaps_opened"])) {
+    const x = obj(g);
+    out.push(
+      x["cause"] === "revocation_extended"
+        ? t`  ${intervalOf(x["valid"])} will have no value: a revoke is extended over it by the deletion, and the writes there do not carry all the required fields`
+        : t`  ${intervalOf(x["valid"])} will have no value: a required field has no remaining source there`,
+    );
+  }
+  for (const c of arr(row["co_evidence"])) {
+    out.push(
+      t`  The same write also has ${idOf(c)}; it can be set to corroborate by field before deleting`,
+    );
+  }
+  if (row["external_key_removed"] === true) {
+    out.push(
+      t`  This row will lose its source key; if a connector later syncs the same record again, another row will be added`,
+    );
+  }
+  if (isObj(row["external_key_frozen"])) {
+    const also = arr(row["external_key_frozen"]["also_by"]);
+    out.push(
+      t`  This row's source key is frozen during the grace period: it cannot be transferred, and syncs by it are all skipped${
+        also.length > 0
+          ? t`. It is also frozen by ${join(also.map(idOf), t`, `)}; it stays frozen until those are carried out or cancelled`
+          : []
+      }`,
+    );
+  }
+  return out;
+}
+
+const ROW_RESULTS = textsBy({
+  kept_fields_cleared: () => t`kept, some fields cleared`,
+  fields_reverted: () => t`kept, some fields go back to an earlier value`,
+  resegmented: () => t`kept, its periods change`,
+  sources_changed: () => t`kept, values unchanged: only its sources change`,
+});
+
+/** What no deletion removes (04-contract-types `not_deleted`). */
+const NOT_DELETED = textsBy({
+  external_file: () => t`the files themselves, outside saveslot`,
+  schema_text: () => t`the names and descriptions in schemas`,
+  retained_metadata: () =>
+    t`the metadata a deletion keeps (the operations' headers, which rows existed, who did what)`,
+  connection_names: () => t`the names of connections`,
+  operation_labels: () =>
+    t`the task labels and idempotency keys of operations that have no sources (schema drafts, confirmed deletions)`,
+});
+
+function notDeletedLine(r: R): Line[] {
+  const parts = arr(r["not_deleted"]).map((x) => {
+    const n = obj(x);
+    const files = arr(n["sources"]);
+    const what = said(NOT_DELETED, n["kind"]) ?? [untrusted(String(n["kind"]))];
+    return files.length > 0 ? t`${what} (${join(files.map(idOf), t`, `)})` : what;
+  });
+  return parts.length > 0 ? [t`Not deleted: ${join(parts, t`; `)}.`] : [];
+}
+
+/** A list's total beyond what it shows (each at most 50, with its total). */
+function moreOf(r: R, list: string): Part[] {
+  const total = int(r[`${list}_total`]);
+  const shown = arr(r[list]).length;
+  return total !== undefined && total > shown ? t` (and ${num(total - shown)} more)` : [];
+}
+
+/** The sections a preview and a receipt both give (05 §6), after the rows. */
+function deletionSections(r: R, receipt: boolean): Line[] {
+  const out: Line[] = [];
+  const effective = arr(r["now_effective"]);
+  if (effective.length > 0) {
+    out.push(
+      receipt
+        ? t`These writes that were not in effect took effect${moreOf(r, "now_effective")}:`
+        : t`The following writes that were not in effect will take effect${moreOf(r, "now_effective")}:`,
+    );
+    for (const e of effective) {
+      const x = obj(e);
+      const valid = isObj(x["valid"]) ? t` · ${intervalOf(x["valid"])}` : [];
+      const item =
+        x["item_becomes"] === "superseded"
+          ? t`its item ${idOf(x["item"])} closes`
+          : t`its item ${idOf(x["item"])} stays open`;
+      out.push(
+        t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues(x["fields"])}${valid} · ${item}`,
+      );
+    }
+  }
+  const awaiting = arr(r["now_awaiting"]);
+  if (awaiting.length > 0) {
+    out.push(
+      receipt
+        ? t`These writes became awaiting confirmation${moreOf(r, "now_awaiting")}; tell the user, and resolve each only once they decide:`
+        : t`The following writes will become awaiting confirmation${moreOf(r, "now_awaiting")}:`,
+    );
+    for (const e of awaiting) {
+      const x = obj(e);
+      if (receipt) {
+        const item = obj(x["item"]);
+        out.push(
+          t`  ${op(x["seq"])} ${targetOf(x["target"])} · item ${idOf(item["id"])} (version ${idOf(item["item_ver"])})`,
+        );
+      } else {
+        const valid = isObj(x["valid"]) ? t` · ${intervalOf(x["valid"])}` : [];
+        out.push(
+          t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues(x["fields"])}${valid} · now in ${idOf(x["from_item"])}`,
+        );
+      }
+    }
+  }
+  for (const s of arr(r["superseded"])) {
+    const x = obj(s);
+    out.push(
+      t`Superseded${receipt ? [] : t` by the deletion`}: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}. Tell the user this proposal no longer applies because of the deletion.`,
+    );
+  }
+  const supMore = moreOf(r, "superseded");
+  if (supMore.length > 0) out.push(t`Superseded items not listed${supMore}.`);
+  const dangling = arr(r["dangling_refs"]);
+  if (dangling.length > 0) {
+    out.push(
+      t`These rows point to rows deleted whole; they stay as they are, and reads mark the reference${moreOf(r, "dangling_refs")}: ${join(
+        dangling.map((d) => {
+          const x = obj(d);
+          return t`${targetOf(x["target"])} ${fieldOf(x["field"])} → ${targetOf(x["to"])}`;
+        }),
+        t`; `,
+      )}`,
+    );
+  }
+  if (isObj(r["premise_affected"])) {
+    const a = r["premise_affected"];
+    const n = int(a["count"]) ?? 0;
+    const rows = arr(a["rows"]).map((x) => targetOf(obj(x)["target"]));
+    if (n > 0) {
+      out.push(
+        receipt
+          ? t`${rowCount(n)} ${one(n, t`rests`, t`rest`)} on values the deletion changed and now ${one(n, t`carries`, t`carry`)} "premise changed"; ${one(n, t`it was`, t`they were`)} not deleted${rows.length > 0 ? t`: ${join(rows, t`, `)}` : []}${n > rows.length && rows.length > 0 ? t` (and ${num(n - rows.length)} more)` : []}`
+          : t`The following ${rowCount(n)} ${one(n, t`rests`, t`rest`)} on values that will be changed; after the deletion ${one(n, t`it`, t`they`)} will carry "premise changed", but will not be deleted${rows.length > 0 ? t`: ${join(rows, t`, `)}` : []}${n > rows.length && rows.length > 0 ? t` (and ${num(n - rows.length)} more)` : []}`,
+      );
+    }
+  }
+  const orphaned = arr(r["orphaned_sources"]);
+  if (orphaned.length > 0) {
+    out.push(
+      t`The following sources are kept after the deletion but no longer support any data; if their content is to be forgotten too, they can be added to the deletion${moreOf(r, "orphaned_sources")}: ${join(orphaned.map(idOf), t`, `)}`,
+    );
+  }
+  out.push(...notDeletedLine(r));
+  return out;
+}
+
+/** The preview of a deletion (05 §6 `saveslot_sources` `deletion_preview`). */
+function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
+  const totals = obj(r["totals"]);
+  const sourcesN = int(totals["sources"]) ?? 0;
+  const rowsN = int(totals["rows"]) ?? 0;
+  const derivedN = int(totals["derived"]) ?? 0;
+  const out: Line[] = [
+    t`Will delete ${sourceCount(sourcesN)} and ${rowCount(rowsN)} in ${tableOf(r["slot"])}, and recompute ${derivedCount(derivedN)}`,
+  ];
+  for (const row of arr(r["rows"])) out.push(...deletionRowLines(obj(row), false));
+  const total = int(r["total"]);
+  const shown = arr(r["rows"]).length;
+  if (total !== undefined && total > shown) {
+    out.push(t`${num(total - shown)} more rows are not listed.`);
+  }
+  out.push(...deletionSections(r, false), ...remindersOf(r, now));
+  const dc = t`${as(String(r["confirm"] ?? ""), handle)} (valid until ${timeOf(r["confirm_expires_at"])})`;
+  out.push(
+    who?.delete === false
+      ? t`Deletion handle: ${dc}.`
+      : t`Tell the user the range above and carry it out only after they agree: saveslot_delete with confirm ${dc}.`,
+  );
+  return out;
+}
+
+/** The receipt of a deletion (05 §6 `saveslot_delete`). */
+function deleteReceipt(r: R, now: Date): Line[] {
+  need(isObj(r["deletion"]));
+  const d = obj(r["deletion"]);
+  const out: Line[] = [];
+  if (r["replayed"] === true) {
+    out.push(t`This is the receipt of the same deletion confirmed earlier; nothing new was done.`);
+  }
+  // The way to cancel it, as the receipt gives it (04-contract-types `cancel_with`): a resolve.
+  const w = obj(d["cancel_with"]);
+  need(w["op"] === "resolve" && w["decision"] === "cancel");
+  out.push(
+    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it can be cancelled until ${timeOf(d["expires_at"])}: saveslot_resolve ${idOf(w["id"])} cancel`,
+  );
+  const totals = obj(r["totals"]);
+  const rowsN = int(totals["rows"]) ?? 0;
+  out.push(
+    t`Deleted ${sourceCount(int(totals["sources"]) ?? 0)}; ${rowCount(rowsN)} affected; ${derivedCount(int(totals["derived"]) ?? 0)} recomputed`,
+  );
+  for (const row of arr(r["rows"])) out.push(...deletionRowLines(obj(row), true));
+  const total = int(r["rows_total"]);
+  const shown = arr(r["rows"]).length;
+  if (total !== undefined && total > shown) {
+    out.push(t`${num(total - shown)} more rows are not listed in this receipt.`);
+  }
+  out.push(...derivedLines(r), ...deletionSections(r, true));
+  const kept = arr(r["retained_metadata"]);
+  if (kept.length > 0) {
+    out.push(
+      t`Kept after the deletion: ${join(
+        kept.map((k) => said(RETAINED, k) ?? [untrusted(String(k))]),
+        t`; `,
+      )}.`,
+    );
+  }
+  if (r["local_deferred"] === true) {
+    out.push(
+      t`When the saveslot service is not running at the end of the grace period, the erasure is carried out at its next start.`,
+    );
+  }
+  out.push(...remindersOf(r, now));
+  const omitted = arr(r["omitted"]);
+  if (omitted.length > 0) {
+    out.push(
+      r["replayed"] === true
+        ? t`A repeated receipt is rebuilt from the deletion's record and does not give the rows' details.`
+        : t`The receipt was shortened to fit; the deletion took effect.`,
+    );
+  }
+  return out;
+}
+
+const RETAINED = textsBy({
+  event_headers: () => t`the operations' headers (when, by whom, which operation)`,
+  row_existence: () => t`which rows existed`,
+  actors_and_intents: () => t`who did what with which intent`,
+});
+
 /** A table of stored data, inside one boundary between its lead and tail (`renderTable`). */
 interface Table {
   readonly table: true;
@@ -2588,6 +2952,7 @@ const RENDER: ReadonlyMap<ToolName, Renderer> = new Map<ToolName, Renderer>([
   ["saveslot_write", write],
   ["saveslot_resolve", resolve],
   ["saveslot_schema_draft", schemaDraft],
+  ["saveslot_delete", deleteReceipt],
 ]);
 
 /** A value as plain JSON for a fallback, which must not fail: what JSON cannot hold is dropped. */
@@ -2665,6 +3030,8 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
       t`Get the slot's current document with saveslot_catalog (level "schema"), make the change on it, and submit it again.`,
     field_unmatched: () =>
       t`A table you change lists all its fields: to rename a field, keep it with its id; to drop it, list it in the table's drop_fields.`,
+    preview_outdated: () =>
+      t`What the deletion would do has changed since the preview (the new preview is above): tell the user the new range, and carry it out with the new dc_ only once they agree.`,
     confirmation_mismatch: () =>
       t`The item changed after you read it (its current content is above): tell the user what changed, and resolve it with the new item_ver only once they decide again.`,
   } satisfies Partial<Record<ErrorCode, () => Part[]>>) as [string, () => Part[]][],
@@ -2694,6 +3061,7 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["type", () => t`one type of item at a time (type)`],
   ["level", () => t`level "table" for the tables you need, instead of the whole document`],
   ["sql", () => t`select fewer or shorter columns, or aggregate (sql)`],
+  ["deletion", () => t`preview fewer sources at a time (deletion.sources)`],
 ]);
 
 /**
@@ -2912,6 +3280,15 @@ function errorLines(error: R, now: Date): Line[] {
   // The values a parameter of a few takes in this version (04-contract-types §9).
   const allowed = arr(error["allowed_values"]);
   if (allowed.length > 0) lines.push(t`Allowed: ${allowedOf(allowed)}`);
+  // preview_outdated: the preview worked out now, with its new handle (05 §7).
+  if (c === "preview_outdated" && isObj(error["preview"]) && typeof error["confirm"] === "string") {
+    const again = {
+      ...obj(error["preview"]),
+      confirm: error["confirm"],
+      confirm_expires_at: error["confirm_expires_at"],
+    };
+    lines.push(t`The deletion now:`, ...deletionPreview(again, now).map((l) => t`  ${l}`));
+  }
   // confirmation_mismatch: the item as it is now, with its new item_ver (05 §7).
   if (isObj(error["current"])) {
     lines.push(t`The item now:`, ...pending(error["current"], now).map((l) => t`  ${l}`));
@@ -3168,6 +3545,12 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "handle_expired" && reason === "expired") {
     return t`The cursor has expired: run the query again from the first page, without cursor.`;
+  }
+  // A deletion's cancel past its grace period (05 §7 `item_closed`): due, or carried out already.
+  if (c === "item_closed" && reason === "expired") {
+    return error["expires_at"] !== undefined
+      ? t`This deletion's grace period ended ${timeOf(error["expires_at"])}: it can no longer be cancelled. Tell the user.`
+      : t`This deletion has been carried out: it can no longer be cancelled. Tell the user.`;
   }
   return undefined;
 }

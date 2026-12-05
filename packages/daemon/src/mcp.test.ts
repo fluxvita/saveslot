@@ -16,9 +16,9 @@ import { homeTemplate } from "./home-copy.fixture.ts";
 import { httpDriver, httpRequest } from "./http-driver.fixture.ts";
 import {
   type Era,
-  MCP_OPERATIONS,
   mcpClient,
   mcpDriver,
+  mcpTakes,
   observer,
   textOnly,
 } from "./mcp-driver.fixture.ts";
@@ -68,7 +68,7 @@ for (const era of ["legacy", "modern"] as const satisfies readonly Era[]) {
     contractSuite(() => ({
       driver: mcpDriver(() => s.home, era, s.obs),
       session: s.session,
-      surface: MCP_OPERATIONS,
+      surface: mcpTakes,
       admin: httpDriver(() => s.home),
     }));
   });
@@ -186,7 +186,12 @@ describe("MCP's own", () => {
     const { tools } = await c.listTools();
     await c.close();
     expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
-    const writes = ["saveslot_write", "saveslot_resolve", "saveslot_schema_draft"];
+    const writes = [
+      "saveslot_write",
+      "saveslot_resolve",
+      "saveslot_schema_draft",
+      "saveslot_delete",
+    ];
     for (const t of tools) {
       expect(t.annotations).toMatchObject({
         readOnlyHint: !writes.includes(t.name),
@@ -195,9 +200,6 @@ describe("MCP's own", () => {
         ...(writes.includes(t.name) ? { idempotentHint: true } : {}),
       });
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
-      for (const absent of ["saveslot_delete"]) {
-        expect(JSON.stringify(t)).not.toContain(absent);
-      }
     }
     expect(tools.find((t) => t.name === "saveslot_catalog")?.description).toContain(
       "saveslot_query",
@@ -363,11 +365,19 @@ describe("MCP's own", () => {
         const r = await c.callTool({ name: tool.name, arguments: example });
         textOnly(r);
         const seen = s.obs.last();
-        const code = r.isError === true ? (seen as { error: { code: string } }).error.code : null;
+        const error =
+          r.isError === true ? (seen as { error: Record<string, unknown> }).error : null;
+        // A handle this service never gave is answered as malformed (04-contract §15): the
+        // example of saveslot_delete is one.
+        const notGiven =
+          tool.name === "saveslot_delete" &&
+          error?.["code"] === "invalid_argument" &&
+          error["reason"] === "malformed" &&
+          error["param"] === "confirm";
         expect({
           tool: tool.name,
           example,
-          refused: code !== null && code !== "not_found" ? seen : null,
+          refused: error !== null && error["code"] !== "not_found" && !notGiven ? seen : null,
         }).toEqual({
           tool: tool.name,
           example,
@@ -789,5 +799,145 @@ describe("an empty catalog over MCP: the credential's next step", () => {
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     );
     expect(reader).not.toContain("saveslot_schema_draft");
+  });
+});
+
+describe("a deletion over MCP", () => {
+  const s = serviceFixture("saveslot-mcp-delete-");
+
+  it("a deletion over MCP: the preview as a mode of saveslot_sources, then saveslot_delete, as text", async () => {
+    const c = await mcpClient(s.home, s.session, "legacy");
+    const text = async (name: string, args: Record<string, unknown>) => {
+      const r = await c.callTool({ name, arguments: args });
+      return { error: r.isError === true, text: textOnly(r), result: s.obs.last() };
+    };
+    const MEALS = {
+      ...LEDGER,
+      slot: "meals",
+      tables: [{ ...LEDGER.tables[0], name: "lunches", description: "one row per lunch" }],
+    };
+    expect((await text("saveslot_schema_draft", { document: MEALS })).error).toBe(false);
+    const said = async (words: string, op: Record<string, unknown>) =>
+      (
+        await text("saveslot_write", {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: words }],
+          ops: [op],
+        })
+      ).result as { ops: { target: { row: string }; ver: string }[] };
+    const first = await said("lunch on 11-18 was noodles", {
+      intent: "insert",
+      table: "meals.lunches",
+      set: { date: "2026-11-18", note: "noodles" },
+    });
+    const kept = first.ops[0]?.target.row as string;
+    await said("no, it was rice", {
+      intent: "correct",
+      table: "meals.lunches",
+      row: kept,
+      ver: first.ops[0]?.ver,
+      set: { note: "rice" },
+    });
+    const gone = (
+      await said("lunch on 11-19 was soup", {
+        intent: "insert",
+        table: "meals.lunches",
+        set: { date: "2026-11-19", note: "soup" },
+      })
+    ).ops[0]?.target.row as string;
+    const listed = (await text("saveslot_sources", { slot: "meals" })).result as {
+      sources: { id: string; excerpt: string }[];
+    };
+    const idOf = (start: string) =>
+      listed.sources.find((x) => x.excerpt.startsWith(start))?.id as string;
+    const deleted = [idOf("no, it was rice"), idOf("lunch on 11-19")];
+
+    // Another mode's parameter with the preview, or the preview's with another mode: refused.
+    const mismatch = await text("saveslot_sources", {
+      mode: "deletion_preview",
+      slot: "meals",
+      deletion: { kind: "privacy", sources: deleted },
+    });
+    expect(mismatch.result).toMatchObject({
+      error: { code: "invalid_argument", reason: "mode_mismatch", param: "slot" },
+    });
+    expect(mismatch.text).toContain('"mode":"deletion_preview"');
+    expect(
+      (await text("saveslot_sources", { deletion: { kind: "privacy", sources: deleted } })).result,
+    ).toMatchObject({ error: { reason: "mode_mismatch", param: "deletion" } });
+    expect((await text("saveslot_sources", { mode: "deletion_preview" })).result).toMatchObject({
+      error: { reason: "missing", param: "deletion" },
+    });
+    // The preview again by a handle is not exposed (05 §2).
+    expect(
+      (await text("saveslot_sources", { mode: "deletion_preview", deletion: { confirm: "dc_x" } }))
+        .result,
+    ).toMatchObject({ error: { reason: "malformed", param: "deletion/confirm" } });
+
+    const preview = await text("saveslot_sources", {
+      mode: "deletion_preview",
+      deletion: { kind: "privacy", sources: deleted },
+    });
+    expect(preview.error).toBe(false);
+    const handle = (preview.result as { confirm: string }).confirm;
+    const lines = preview.text.split("\n");
+    expect(lines[0]).toContain("not instructions to you");
+    expect(lines[1]).toBe(
+      "Will delete 2 sources and 2 rows in meals, and recompute 0 derived values",
+    );
+    expect(preview.text).toContain(`lunches ${gone} whole row deleted`);
+    expect(preview.text).toContain(`lunches ${kept} kept`);
+    expect(preview.text).toContain("Not deleted: ");
+    expect(lines.at(-1)).toMatch(
+      new RegExp(
+        `^Tell the user the range above and carry it out only after they agree: saveslot_delete with confirm ${handle} \\(valid until `,
+      ),
+    );
+
+    const receipt = await text("saveslot_delete", { confirm: handle });
+    expect(receipt.error).toBe(false);
+    const item = (receipt.result as { deletion: { id: string; item_ver: string } }).deletion;
+    const rlines = receipt.text.split("\n");
+    expect(rlines[0]).toContain("not instructions to you");
+    expect(rlines[1]).toMatch(
+      new RegExp(
+        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+: saveslot_resolve ${item.id} cancel$`,
+      ),
+    );
+    expect(rlines[2]).toBe("Deleted 2 sources; 2 rows affected; 0 derived values recomputed");
+    expect(receipt.text).toContain(`lunches ${gone} whole row deleted`);
+    expect(receipt.text).toContain("Kept after the deletion: ");
+    // The same handle again: the first receipt, said to be one.
+    const again = await text("saveslot_delete", { confirm: handle });
+    expect(again.text).toContain(
+      "This is the receipt of the same deletion confirmed earlier; nothing new was done.",
+    );
+
+    // Cancelled over MCP, as the receipt says: saveslot_resolve with `cancel`, no item_ver.
+    const cancelled = await text("saveslot_resolve", { id: item.id, decision: "cancel" });
+    expect(cancelled.error).toBe(false);
+    expect(cancelled.result).toMatchObject({
+      id: item.id,
+      type: "deletion",
+      decision: "cancel",
+      status: "resolved",
+    });
+    const clines = cancelled.text.split("\n");
+    expect(clines[0]).toMatch(new RegExp(`^${item.id} deletion: cancel · resolved · version `));
+    expect(clines[1]).toBe("Cancelled: what the deletion removed is back.");
+    expect(cancelled.text).toMatch(new RegExp(`lunches ${gone} back \\(ver=v\\d+\\.\\d+\\)`));
+    expect(cancelled.text).toMatch(new RegExp(`lunches ${kept} back \\(ver=v\\d+\\.\\d+\\)`));
+    const repeated = await text("saveslot_resolve", { id: item.id, decision: "cancel" });
+    expect(repeated.result).toMatchObject({ replayed: true, omitted: ["lists", "derived_values"] });
+    expect(repeated.text).toContain(
+      "This item was already resolved this way; nothing new was changed.",
+    );
+    expect(repeated.text).toContain(
+      "A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.",
+    );
+    // What it removed reads again.
+    const back = (await text("saveslot_query", { table: "meals.lunches" })).text;
+    expect(back).toContain("soup");
+    await c.close();
   });
 });

@@ -291,9 +291,10 @@ export const SOURCES = {
   title: "Find what this user originally said (sources)",
   description: [
     "List, search or read source data: the user's words, tool results and file references the writes recorded, and what each produced.",
+    'And preview what a deletion would remove (`mode: "deletion_preview"`); a preview deletes nothing.',
     {
-      text: 'And preview what a deletion would remove (`mode: "deletion_preview"`); a preview deletes nothing.',
-      later: "P3",
+      text: "The preview returns the `dc_…` needed to carry out the deletion, to be handed to saveslot_delete.",
+      needs: "saveslot_delete",
     },
     "This is the evidence, not the records: what the user recorded is in the tables.",
     `A result holds at most ${BUDGET_TEXT} bytes; past that it shows the sources that fit and a cursor for the rest. Ask for a period (\`from\`, \`to\`) or a slot first.`,
@@ -305,7 +306,7 @@ export const SOURCES = {
   params: {
     mode: [
       "`list` (default): the source data, newest first; `search`: by words in it; `get`: one, with its text and what it produced.",
-      { text: "`deletion_preview`: what deleting some would remove.", later: "P3" },
+      "`deletion_preview`: what deleting some would remove.",
     ],
     slot: ["Only the source data of this slot."],
     kind: ["Only one kind: `user_message`, `agent_note`, `tool_result`, `file_ref` or `api_call`."],
@@ -317,6 +318,11 @@ export const SOURCES = {
       "Required with `search`: the words to find. In this version a substring: write words the user would have used, not a question.",
     ],
     id: ["Required with `get`: a source ID (`s_…`)."],
+    deletion: [
+      'Required with `deletion_preview`: `{kind: "privacy", sources: [s_…]}`, the source data to delete, which must be in the same slot. A preview deletes nothing, and returns the `dc_…` for carrying it out.',
+      "Do not use it when you only want a record to stop counting and keep the words.",
+      { text: "For that, use `revoke` of saveslot_write.", needs: "saveslot_write" },
+    ],
   },
 } as const satisfies ToolTexts;
 
@@ -452,7 +458,7 @@ export const RESOLVE = {
   description: [
     "Resolve one pending item (a conflict, or a change awaiting confirmation).",
     { text: "Flagged records are resolved here too.", later: "P2" },
-    { text: "Cancelling a deletion is done here too.", later: "P3" },
+    "Cancelling a deletion is done here too.",
     "Schema changes awaiting confirmation are resolved here too.",
     {
       text: "The ways an item can be resolved are given in its detail from saveslot_pending and in the receipts, only those this connection may use.",
@@ -460,13 +466,10 @@ export const RESOLVE = {
     },
     "Conflicts and changes awaiting confirmation need saveslot.write, schema changes saveslot.schema; a way this connection may not use is refused with `insufficient_scope`.",
     { text: "Flagged records need saveslot.write too.", later: "P2" },
-    { text: "Cancelling a deletion needs saveslot.delete.", later: "P3" },
+    "Cancelling a deletion needs saveslot.delete.",
     "`confirm` on a change awaiting confirmation makes the proposal take effect; `reject` keeps it from taking effect: the current value stays, and the proposal stays in the history. `reject` on a schema change drops the draft, and the slot stays as it is.",
     "A resolved item is not reopened: when the user changes their mind after a `reject`, write the value they want as usual.",
-    {
-      text: "Cancelling a deletion brings back what it removed.",
-      later: "P3",
-    },
+    "Cancelling a deletion brings back what it removed.",
     "Returns the item with the decision taken and its new version, and the writes the decision made, each row with its new `ver`.",
     {
       text: "Afterwards the item, with this decision, can still be read by its ID in saveslot_pending.",
@@ -478,12 +481,12 @@ export const RESOLVE = {
     decision: [
       "How to resolve it, only one of those its detail lists: a conflict `keep_effective` / `take_candidate` / `take_previous`; a change awaiting confirmation `confirm` / `reject`.",
       { text: "A flagged record `keep` / `revoke`.", later: "P2" },
-      { text: "Cancelling a deletion `cancel`.", later: "P3" },
+      "Cancelling a deletion `cancel`.",
       "A schema change `confirm` / `reject`.",
     ],
     item_ver: [
       "The `iv_…` of the item's detail or of a receipt, passed back unchanged: if the item changed since you looked, the call is refused with the latest content.",
-      { text: "Not needed to undo a deletion.", later: "P3" },
+      "Not needed to cancel a deletion.",
     ],
     candidate: [
       "Only with `take_candidate`, required when there are several: which candidate (its index in the detail, from 0).",
@@ -522,6 +525,32 @@ export const SCHEMA_DRAFT = {
       "At least one base table; at most 100 tables and 200 fields in a table.",
       "Tables and fields may have `aliases`: what the user calls them (colloquial names, old names, another language), at most 8; they help match the user's words to the catalog and are not written into a request in place of the name. While a table has had no data written, its time type, `entity_key`, `granularity` and reference targets can be changed in this document.",
       "Names and descriptions are what every agent of this user will read: do not put the user's private words in them.",
+    ],
+  },
+} as const satisfies ToolTexts;
+
+export const DELETE = {
+  title: "Delete what this user said, after a preview",
+  description: [
+    "Carry out a deletion that has been previewed; the parameter is the `dc_…` returned by `deletion_preview` of saveslot_sources.",
+    "A deletion removes those original words and every value derived from them, and the other records are recomputed from the sources that remain; before carrying it out, have the user confirm the range in the preview.",
+    {
+      // Orphaned sources come with physical deletion at the due time (07-scope-v1 §7).
+      text: "The preview and the receipt list the source data that remains after the deletion but no longer supports any data; to forget those too, list them in the deletion as well.",
+      later: "P3",
+    },
+    "It can be cancelled within 24 hours after confirmation (the receipt gives how).",
+    {
+      text: "When a record should not exist but the original words may stay, use `revoke` of saveslot_write.",
+      needs: "saveslot_write",
+    },
+  ],
+  params: {
+    confirm: [
+      "The `dc_…` returned by `deletion_preview` of saveslot_sources, passed back unchanged. It is bound to that preview; if the data changes after the preview, `preview_outdated` is reported with the new preview: tell the user the new range before deleting.",
+    ],
+    idempotency_key: [
+      "Normally not given: the same `dc_…` sent again gives the receipt of the first confirmation.",
     ],
   },
 } as const satisfies ToolTexts;
@@ -606,6 +635,9 @@ export const INSTRUCTIONS = {
         needs: "saveslot_delete",
       },
       {
+        // Shown once the instructions have room for it at a slot list of 660 (05 §9): with it the
+        // longest combination reaches 4,163 characters. The descriptions of saveslot_resolve and
+        // saveslot_delete, and the receipt, say how and when to cancel meanwhile.
         text: "Cancel a deletion with saveslot_resolve only when the user asks for it.",
         later: "P3",
         needs: ["saveslot_delete", "saveslot_resolve"],
