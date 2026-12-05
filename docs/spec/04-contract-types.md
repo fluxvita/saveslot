@@ -1190,10 +1190,10 @@ interface DeletionDetail extends ItemBase {
 interface DeletionState {
   place: "store" | "backups" | "residue";
   /** store: logically_deleted → physically_deleted. backups: retained → expired.
-   *  residue (copies left in the database's files after the physical erasure, architecture §7 "How residue is cleaned up"): listed only while there are some,
-   *  that is, after this deletion was executed (its tombstone written) and before the residue cleanup is done; state is retained, since is the execution.
-   *  With the cleanup not done and being retried, overdue, due being the next try; where the deployment cannot clean up in place, no due, and missing, staying until it is supplied.
-   *  A deletion not executed does not list it; nor does one cleaned up: no residue place in states means there is no residue left. */
+   *  residue (copies left in the database's files after the physical erasure, architecture §7 "How residue is cleaned up"): listed only while there are some, or they cannot be cleaned up; state is retained.
+   *  On a deployment that cleans up in place: listed after this deletion was executed (its tombstone written) and before the residue cleanup is done, since being the execution; with the cleanup not done and being retried, overdue, due being the next try;
+   *  refused for want of a grant at a cleanup after the execution, no due, and missing. On a deployment that cannot clean up in place: listed from the confirmation, since being the confirmation, no due, and missing, so the confirmation receipt shows it, staying until it is supplied.
+   *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left. */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
   due?: Instant;                       // the expected time of the next state; not given for backups when there are no managed backups; residue: the next try of a cleanup not done
