@@ -1096,6 +1096,51 @@ describe("TenantPool and BuildScheduler: a migration left started", () => {
   );
 
   it(
+    "made by a newer process, the tenant open: its lock not taken; not open: let go and the tenant opened for it closed",
+    async () => {
+      const m = `m_${"2".repeat(16)}`;
+      const e = await leftStarted(m);
+      const made = pool();
+      await made.use(e.id, (t) => migrationStep(t.store, { id: m, now: NOW }));
+      await made.use(e.id, (t) =>
+        t.store.write((tx) => tx.query("UPDATE migration_builds SET semantics = semantics + 1")),
+      );
+      await made.closeAll();
+      const mine = (told: string[]) => told.filter((x) => x.endsWith(m));
+      // Open already: the build state looked at, no lock tried, now or at a later turn.
+      const p = pool();
+      await p.use(e.id, async () => {});
+      const open = locks();
+      const b = scheduler(p, open.l, {
+        isOpen: (t) => p.isOpen(t),
+        closeUnused: (t) => p.closeUnused(t),
+      });
+      await settle(b);
+      await b.scan();
+      await b.stop();
+      expect(mine(open.told)).toEqual([]);
+      expect(p.isOpen(e.id)).toBe(true);
+      await p.closeAll();
+      // Not open: opened for the build, the lock let go at once and the tenant closed.
+      const q = pool();
+      const shut = locks();
+      const c = scheduler(q, shut.l, {
+        isOpen: (t) => q.isOpen(t),
+        closeUnused: (t) => q.closeUnused(t),
+      });
+      await settle(c);
+      await c.scan();
+      await settle(c);
+      await c.stop();
+      expect(mine(shut.told)).toEqual([`take ${m}`, `release ${m}`]);
+      expect(q.isOpen(e.id)).toBe(false);
+      expect(await q.use(e.id, states)).toEqual([{ state: "started" }]);
+      await q.closeAll();
+    },
+    T,
+  );
+
+  it(
     "the tenant closed: its build let go, and taken up again by a later turn",
     async () => {
       const m = `m_${"9".repeat(16)}`;

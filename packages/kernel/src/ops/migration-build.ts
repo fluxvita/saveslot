@@ -344,6 +344,21 @@ export function withdrawCutMarks(
   });
 }
 
+/**
+ * Whether migration `id`'s build state was made with a newer conversion semantics or time zone
+ * database than this process's: a process that cannot go on with it does not take its lock when
+ * the tenant is open already (02-architecture §7 «推进不了的进程不持这把锁»). A read, no lock.
+ */
+export function builtByNewer(store: TenantStore, id: string): Promise<boolean> {
+  return store.read(async (tx) => {
+    const s = await readBuildState(tx, id);
+    return (
+      s !== undefined &&
+      buildVersionVerdict(s, { semantics: CONVERSION_SEMANTICS, tzdb: thisTzdb() }) === "newer"
+    );
+  });
+}
+
 /** A point of a step where a test injects a failure or waits. */
 export type MigrationStepPoint = "versions" | "positions" | "build" | "switch";
 

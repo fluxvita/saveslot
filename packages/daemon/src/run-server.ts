@@ -801,6 +801,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       directory: control,
       locks: controlBuildLocks(db),
       use: (tenant, fn) => builtOn.use(tenant, fn),
+      isOpen: (tenant) => builtOn.isOpen(tenant),
+      closeUnused: (tenant) => builtOn.closeUnused(tenant),
       now,
       owner: () => ({ process: processId, connection: controlConnection }),
       scanMs: o.testing?.buildScanMs ?? Math.max(1, Math.min(BUILD_SCAN_MS, idleMs / 2)),

@@ -579,6 +579,22 @@ export class TenantPool {
     };
   }
 
+  /** Whether the tenant is open, or being opened, now. */
+  isOpen(tenant: TenantId): boolean {
+    return this.#slots.get(tenant)?.opening !== undefined;
+  }
+
+  /**
+   * Closes the tenant now when no use and no hold has it, and nothing else has it closed: one
+   * opened for a build this process cannot go on with (02-architecture §7 «推进不了的进程不持这把锁»).
+   * A tenant in use is left to its idle time.
+   */
+  async closeUnused(tenant: TenantId): Promise<void> {
+    const slot = this.#slots.get(tenant);
+    if (slot === undefined || slot.uses > 0 || slot.holds > 0 || slot.gate !== undefined) return;
+    await this.#close(tenant);
+  }
+
   /** A tenant no use and no hold has: open, it waits its idle time, and the line may have it. */
   #idleNow(tenant: TenantId, slot: Slot): void {
     if (this.#closed || slot.opening === undefined || slot.gate !== undefined) return;

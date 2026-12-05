@@ -5,13 +5,15 @@
 // for each step. A step still to be followed by another gets it at once, after the reads and writes
 // queued meanwhile; one waiting on another process's mark is tried again next turn. The lock is let
 // go when the build ends, when the log has no such build, when it was made by a newer process (not
-// tried again by this one), when the tenant is closed, and when the scheduler stops; a break of the
+// tried again by this one, its tenant closed when opened for it; one open already is looked at
+// before the lock is tried, and the lock not taken), when the tenant is closed, and when the scheduler stops; a break of the
 // control database's connection loses them all. The lock only keeps a second process from usually
 // going on with the same build; every step reads the build again under the tenant's write lock.
 
 import { createHash } from "node:crypto";
 import {
   advanceMigration,
+  builtByNewer,
   type MarkOwner,
   type MigrationStepResult,
   reconcileBuilding,
@@ -73,6 +75,10 @@ export interface BuildSchedulerOptions {
     tenant: TenantId,
     fn: (t: { readonly store: TenantStore }) => Promise<T>,
   ) => Promise<T>;
+  /** Whether the tenant is open now: one open has its build state looked at before the lock is tried. */
+  readonly isOpen?: (tenant: TenantId) => boolean;
+  /** Closes the tenant when nothing uses it: one opened for a build this process cannot go on with. */
+  readonly closeUnused?: (tenant: TenantId) => Promise<void>;
   readonly now: () => string;
   /** Who begins a step's mark: this process and its control connection's number (08 «重试的上限计的是没有进展的次数»). */
   readonly owner: () => MarkOwner;
@@ -152,6 +158,19 @@ export class BuildScheduler {
         const key = `${tenant} ${migration}`;
         if (this.#stopped) return;
         if (this.#held.has(key) || this.#newer.has(key)) continue;
+        // Open already: a build made by a newer process is seen without taking its lock
+        // (02-architecture §7 «推进不了的进程不持这把锁»).
+        if (this.#o.isOpen?.(tenant) === true) {
+          try {
+            if (await this.#o.use(tenant, (t) => builtByNewer(t.store, migration))) {
+              this.#newer.add(key);
+              continue;
+            }
+          } catch (e) {
+            this.#o.onError?.("step", e, { tenant, migration });
+            continue;
+          }
+        }
         let got: boolean;
         try {
           got = await this.#o.locks.take(tenant, migration);
@@ -174,6 +193,9 @@ export class BuildScheduler {
   /** Goes on with a build whose lock this process has, step after step, until it lets go of it. */
   async #go(key: string, h: Held): Promise<void> {
     const { tenant, migration } = h;
+    // Opened for this build: closed again when it turns out to be a newer process's.
+    const opened = this.#o.isOpen?.(tenant) === false;
+    let newer = false;
     while (h.live && !this.#stopped) {
       let r: MigrationStepResult;
       try {
@@ -193,8 +215,10 @@ export class BuildScheduler {
         continue;
       }
       if (r.outcome === "deferred") {
-        if (r.newer === true) this.#newer.add(key);
-        else this.#o.onResult?.(tenant, r);
+        if (r.newer === true) {
+          this.#newer.add(key);
+          newer = true;
+        } else this.#o.onResult?.(tenant, r);
         break;
       }
       if (r.outcome === "failed") this.#o.onResult?.(tenant, r);
@@ -212,6 +236,7 @@ export class BuildScheduler {
     }
     if (this.#held.get(key) === h) this.#held.delete(key);
     if (h.live) await this.#release(h);
+    if (newer && opened) await this.#o.closeUnused?.(tenant);
   }
 
   async #release(h: Held): Promise<void> {
