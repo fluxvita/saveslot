@@ -159,12 +159,12 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
     },
     "apply/apply.ts": {
-      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a later deletion's tombstone cleared on a row (clearedLater: addresses and `removed_by` only, the tombstone's `target` and deletion events' `results/*/target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",
+      why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a tombstone later in the log cleared on a row (clearedLater: addresses and `removed_by` only of the row's blocks and of earlier deletion events' `restated/*`; those events' `results/*/target` and `positions` and a cancellation's `target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); else metadata",
       readers: {
         readInputs: 5,
         retiredDerivedOf: 1,
         physicalTablesOf: 1,
-        clearedLater: 4,
+        clearedLater: 5,
         readDerived: 2,
         readDeletion: 4,
         readCancellation: 5,

@@ -74,14 +74,32 @@ export interface DeletionRow {
   readonly table: CompiledBaseTable;
   readonly rowId: string;
   /**
-   * A block its settling reads was cleared by the tombstone of a deletion confirmed after this
-   * event (./apply.ts `clearedLater`): only in a replay from empty storage. The row then settles
-   * as the replay gives it, not held to the results recorded (03-deletion «删除执行时的版本表»,
-   * "replay").
+   * A deletion confirmed after this event touches the row (./apply.ts `clearedLater`, `later`):
+   * only in a replay from empty storage, where the log carries its tombstone already. The row then
+   * settles as the replay gives it, not held to the results recorded: that deletion's confirmation
+   * settles it again, and its stretch covers every cell this event opens or closes on the row
+   * (03-deletion «删除执行时的版本表», "replay").
    */
   readonly clearedLater?: boolean;
-  /** Its `write.base` events in log order: operation and blocks (pending ones too). */
-  readonly events: readonly { readonly seq: Seq; readonly op: Seq; readonly blocks: Obj }[];
+  /**
+   * A contribution block of one of its `write.base` events was cleared by a tombstone later in the
+   * log than this event (./apply.ts `clearedLater`, `ahead`), or `clearedLater`: only in a replay
+   * from empty storage. The row before this event is then not the row the event first met (the
+   * cleared items are absent), so what compares the row before with the row after is not looked
+   * at: a row touched and not listed may change, and a piece outside the stretches listed may. The
+   * stretches its result lists, its gaps and its outcome are held as ever.
+   */
+  readonly clearedAhead?: boolean;
+  /**
+   * Its `write.base` events in log order: operation and blocks (pending ones too), and `removed`,
+   * the paths of its blocks a tombstone cleared (no body to read).
+   */
+  readonly events: readonly {
+    readonly seq: Seq;
+    readonly op: Seq;
+    readonly blocks: Obj;
+    readonly removed?: readonly string[];
+  }[];
   /** Its items in the source table, by `"<event>/<target>/<k>"`. */
   readonly stored: ReadonlyMap<string, StoredItem>;
   readonly openCells: readonly OpenCell[];
@@ -171,6 +189,12 @@ function fieldContent(b: Obj): SettleContent {
   return { kind: "uncovered" };
 }
 const givesContent = (b: Obj) => "value" in b || "no_value" in b || "uncovered" in b;
+/**
+ * An item with no value sources: restated as `no_value` or `uncovered`, its content where that
+ * restatement is. The `sources` block it was written with is not read for it, live or in a replay
+ * (03-deletion «删除执行时的版本表», "replay"): in a replay a later tombstone may have cleared it.
+ */
+const NO_SOURCES: readonly Obj[] = [];
 
 /** The row's items after the deletion, in effect, with their source table rows. */
 function itemsAfter(
@@ -202,12 +226,25 @@ function itemsAfter(
       if (f !== null && keyFields.has(f[1] as string) && listed.has(`${ev.seq} ${path}`))
         throw notYet(seq, "of a key field");
     }
-    for (const r of restated.values()) {
-      // A row whose blocks a later deletion's tombstone cleared: the item restated may be one of
-      // them, absent in this replay (§3.2) as the later deletion leaves it.
-      if (r.event === ev.seq && !blocks.has(key(r.event, r.target, r.k)) && !row.clearedLater)
-        throw notYet(seq, `restating an item it numbers anew (${r.event}/${r.target}/${r.k})`);
+    const gone = new Set<string>();
+    for (const path of ev.removed ?? []) {
+      const f = /^fields\/(f\d+)\/(\d+)$/.exec(path);
+      if (f !== null) gone.add(key(ev.seq, f[1] as string, Number(f[2])));
     }
+    // A restatement this event gives is the item it names, also when that item's own block is
+    // cleared (a tombstone later in the log, in a replay): it gives the event, the target, the
+    // index, the status and the interval, and the content where it has one (09 §5.9). Only an
+    // index the event never had a block for is numbered anew.
+    for (const r of restated.values()) {
+      const k = key(r.event, r.target, r.k);
+      if (r.event !== ev.seq || blocks.has(k)) continue;
+      if (!gone.has(k))
+        throw notYet(seq, `restating an item it numbers anew (${r.event}/${r.target}/${r.k})`);
+      blocks.add(k);
+    }
+    // An item whose own block is cleared and that the source table holds: an earlier restatement
+    // in this replay gave it, and it stays as that restatement left it.
+    for (const k of gone) if (row.stored.has(k)) blocks.add(k);
     // In the order the write path takes them: by block path (`fields/…` and `existence/…`).
     const pathOf = (k: string) => {
       const [, t, kk] = k.split("/") as [string, string, string];
@@ -217,12 +254,14 @@ function itemsAfter(
       const [, target, kk] = k.split("/") as [string, FieldId | "existence", string];
       const idx = Number(kk);
       const ownPath = target === "existence" ? `existence/${idx}` : `fields/${target}/${idx}`;
-      // Always there: the items are those of the event's blocks still readable (`blocks` above), so
-      // every `?? own` below has a block to fall back on. An item whose own block a tombstone cleared
-      // is not one of them, and a restatement of it is refused above (as numbering an item anew),
-      // but on a row a later deletion's tombstone cleared, in a replay (`clearedLater`), where it is
-      // left out as that deletion leaves it.
-      const own = ev.blocks[ownPath] as Obj;
+      // Missing for an item whose own block is cleared (above: restated by this event, or held by
+      // the source table); its content then comes from a restatement that gives one. With none
+      // readable, only a row a later deletion settles again (`clearedLater`) may leave it out.
+      const own = ev.blocks[ownPath] as Obj | undefined;
+      const noContent = () => {
+        if (row.clearedLater) return true;
+        throw inconsistent(seq, `${k}: no readable block gives its content`);
+      };
       const r = restated.get(k);
       const stored = row.stored.get(k);
       let status: "applied" | "corroborated";
@@ -240,23 +279,30 @@ function itemsAfter(
         valid = isState ? intervalIn(r.block["valid"]) : [WHOLE];
         if (target === "existence") {
           content =
-            r.block["restored"] === true || own["restored"] === true
+            r.block["restored"] === true || own?.["restored"] === true
               ? { kind: "restore" }
               : { kind: "revoke" };
-          if (!isState || own["scope"] !== "interval") valid = [WHOLE];
+          if (!isState || own?.["scope"] !== "interval") valid = [WHOLE];
         } else if (givesContent(r.block)) {
           content = fieldContent(r.block);
           // Its cells open anew only when the content is not the one they hold (a restatement may
           // give the same content again: a write-back restated as it was).
           const held = (row.contentHeld ?? row.contentGiven).get(k)?.block ?? own;
-          const before = fieldContent(held);
-          if (canonicalize(content as never) !== canonicalize(before as never)) renewed.add(k);
-          if ("value" in r.block) sources = r.block["sources"] as Obj[];
+          if (
+            held === undefined ||
+            canonicalize(content as never) !== canonicalize(fieldContent(held) as never)
+          )
+            renewed.add(k);
+          sources = "value" in r.block ? (r.block["sources"] as Obj[]) : NO_SOURCES;
         } else {
           // The restatement gives the judgement only: the content as last given.
           const last = row.contentGiven.get(k)?.block ?? own;
+          if (last === undefined) {
+            if (noContent()) continue;
+            throw inconsistent(seq, "unreachable");
+          }
           content = fieldContent(last);
-          if (last !== own && "value" in last) sources = last["sources"] as Obj[];
+          if (last !== own) sources = "value" in last ? (last["sources"] as Obj[]) : NO_SOURCES;
         }
         // `given_seq`/`given_path` name where the item's content is: this restatement when it gives
         // one, else the block that gave it last (the judgement is in the source table's columns).
@@ -289,14 +335,18 @@ function itemsAfter(
         status = stored.status;
         valid = stored.valid;
         const last = row.contentGiven.get(k)?.block ?? own;
+        if (last === undefined) {
+          if (noContent()) continue;
+          throw inconsistent(seq, "unreachable");
+        }
         content =
           target === "existence"
-            ? own["restored"] === true
+            ? (own as Obj)["restored"] === true
               ? { kind: "restore" }
               : { kind: "revoke" }
             : fieldContent(last);
-        if (target !== "existence" && last !== own && "value" in last)
-          sources = last["sources"] as Obj[];
+        if (target !== "existence" && last !== own)
+          sources = "value" in last ? (last["sources"] as Obj[]) : NO_SOURCES;
         const before = row.contentGiven.get(k);
         given = before === undefined ? null : { seq: before.seq, path: before.path };
         ends = stored.corroborationEnds;
@@ -304,11 +354,22 @@ function itemsAfter(
       const x: SettleItem = { event: ev.seq, target, k: idx, status, valid, content, reverted: [] };
       items.push(x);
       rowsOf.set(k, (reverted) =>
-        sourceRows(ev.seq, row.rowId, x, ev.blocks, ends, {
-          ...(sources !== undefined ? { sources } : {}),
-          reverted,
-          ...(given !== null ? { given } : {}),
-        }),
+        sourceRows(
+          ev.seq,
+          row.rowId,
+          x,
+          sources === NO_SOURCES
+            ? Object.fromEntries(
+                Object.entries(ev.blocks).filter(([p]) => p !== `sources/${x.target}/${x.k}`),
+              )
+            : ev.blocks,
+          ends,
+          {
+            ...(sources !== undefined && sources !== NO_SOURCES ? { sources } : {}),
+            reverted,
+            ...(given !== null ? { given } : {}),
+          },
+        ),
       );
     }
   }
@@ -621,14 +682,22 @@ function planRows(
     );
     const result = results.find((x) => x.id === row.rowId);
     const isState = row.table.time.type === "state";
-    // A block its settling reads was cleared by a deletion D' confirmed after this event and
-    // carried out (only in a replay from empty storage): what this event recorded was worked out
-    // with that block, so the row is not held to it; it settles as the replay gives it. D' lists
-    // a block of this row, so it touches it from a write before this event: its stretch [o', c')
-    // covers this event's operation, its tombstone removes every cell this event opens or closes
-    // here, and its confirmation, after this one, settles the row again (its source table rows,
-    // its business rows, its count). Every other row is held to the results as ever.
+    // A deletion D' confirmed after this event touches the row (only in a replay from empty
+    // storage, ./apply.ts `clearedLater`): what this event recorded may rest on what D' removed, so
+    // the row is not held to it; it settles as the replay gives it. D' lists a contribution block
+    // of this row, so it touches it from a write before this event: its stretch [o', c') covers
+    // this event's operation, its tombstone removes every cell this event opens or closes here,
+    // and its confirmation, after this one, settles the row again (its source table rows, its
+    // business rows, its count).
     if (row.clearedLater) {
+      changes.push(...settledChanges);
+      continue;
+    }
+    // A contribution block of the row cleared ahead (`clearedAhead`): the row before this event is
+    // not the one it first met, so the two checks comparing before with after are not made, here
+    // (a row touched and not listed does not change) and below (outside the stretches listed each
+    // piece keeps its giver). What the result lists, its gaps and its outcome are held as ever.
+    if (result === undefined && row.clearedAhead) {
       changes.push(...settledChanges);
       continue;
     }
@@ -666,9 +735,9 @@ function planRows(
     // By pieces, not by cells: a field's cells are cut where the row's segments are, which other
     // fields move. A value changing with its giver the same is a restated item's, and so listed. An
     // event or timeless row that does not exist once settled has its fields' values kept but not
-    // spoken of: not looked at.
+    // spoken of: not looked at. Not on a row cleared ahead (above).
     const existsNow = isState ? settled.rows.length > 0 : settled.rows.some((x) => !x.revoked);
-    if (isState || existsNow) {
+    if (!row.clearedAhead && (isState || existsNow)) {
       const fields = new Set<string>([
         ...row.openCells.map((c) => c.field),
         ...settled.cells.map((c) => c.field),
