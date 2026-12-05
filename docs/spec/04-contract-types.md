@@ -1188,14 +1188,18 @@ interface DeletionDetail extends ItemBase {
 }
 
 interface DeletionState {
-  place: "store" | "backups";
-  /** store: logically_deleted → physically_deleted. backups: retained → expired. */
+  place: "store" | "backups" | "residue";
+  /** store: logically_deleted → physically_deleted. backups: retained → expired.
+   *  residue (copies left in the database's files after the physical erasure, architecture §7 "How residue is cleaned up"): retained → expired.
+   *  retained: there from the confirmation, cleaned up by the residue cleanup after the execution on expiry, due being the expiry; once executed with the cleanup not done yet, overdue.
+   *  Where the deployment cannot clean up in place, retained has no due and has missing, and stays until it is supplied. expired: the progress has passed its tombstone, cleaned up. */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
-  since: Instant;
+  since?: Instant;                     // always given but for residue expired: the residue progress records up to which tombstone, not when each deletion's was cleaned up
   due?: Instant;                       // the expected time of the next state; not given for backups when there are no managed backups
-  overdue?: true;                      // past its expiry but not yet physically erased
+  overdue?: true;                      // past its expiry but not yet physically erased; residue: executed, the residue cleanup not done yet
   deferred_to_next_start?: true;       // local mode: postponed to the next start when the service was not running
   managed?: boolean;                   // backups: false = not managed by saveslot (for example system-level backups)
+  missing?: Array<"pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle">;  // residue: what the deployment lacks for the in-place cleanup (architecture §7 "Privileges residue cleanup needs on PostgreSQL")
 }
 ```
 

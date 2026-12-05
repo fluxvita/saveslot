@@ -1,0 +1,66 @@
+// The residue clean-up not done, as `saveslot status` and `saveslot doctor` say it from the
+// service's `/health` (06-cli §4.1; 02-architecture §7 «物理删除按时执行»: a reminder, not a failure).
+
+import { describe, expect, it } from "vitest";
+import { residueFinding } from "./doctor.ts";
+import { residueLine, TEXTS } from "./texts.ts";
+
+const HELD = {
+  from: 42,
+  why: "snapshot_timeout",
+  at: "2026-12-05T08:00:00.000Z",
+  next_at: "2026-12-05T08:01:00.000Z",
+  holders: [
+    { kind: "session", database: "tn_other", pid: 4242 },
+    { kind: "slot", name: "cdc" },
+  ],
+};
+const MISSING = {
+  from: 42,
+  why: "purge_permission",
+  at: "2026-12-05T08:00:00.000Z",
+  missing: ["pg_maintain", "wal_recycle"],
+};
+
+describe("the residue clean-up not done", () => {
+  it("in one line: from which tombstone, why, what held it, when it is tried again", () => {
+    expect(residueLine(HELD)).toBe(
+      "clean-up not done since tombstone 42 (snapshot_timeout, 2026-12-05T08:00:00.000Z); held by session tn_other pid 4242; slot (no database) cdc; tried again at 2026-12-05T08:01:00.000Z",
+    );
+    expect(residueLine(MISSING)).toBe(
+      "clean-up not done since tombstone 42 (purge_permission, 2026-12-05T08:00:00.000Z); missing pg_maintain, wal_recycle: not done in place until supplied",
+    );
+  });
+
+  it("doctor: a reminder, not a failure; nothing while it is done", () => {
+    expect(residueFinding(HELD)).toEqual({
+      verdict: "remind",
+      item: "residue",
+      says: residueLine(HELD),
+    });
+    expect(residueFinding(undefined)).toBeUndefined();
+  });
+
+  it("status: a line of its own, only while it is not done", () => {
+    const base = {
+      state: "ready",
+      reason: undefined,
+      upgrade: undefined,
+      version: "1.0.0",
+      mine: "1.0.0",
+      pid: 7,
+      since: "2026-12-05T07:00:00.000Z",
+      home: "/h",
+      data: "/d",
+      socket: "/s",
+      pending: 0,
+      lock: true,
+      behindMs: undefined,
+      logEnd: undefined,
+    };
+    expect(TEXTS.status({ ...base, residue: MISSING })).toContain(
+      `  residue   ${residueLine(MISSING)}`,
+    );
+    expect(TEXTS.status(base)).not.toContain("residue");
+  });
+});
