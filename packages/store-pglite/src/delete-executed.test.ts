@@ -21,6 +21,7 @@ import {
   readTail,
   reconcileLog,
   schemaDraft,
+  touchedByDeletion,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
@@ -145,6 +146,33 @@ beforeEach(async () => {
 }, T);
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
+});
+
+describe("the rows a deletion touches, and where their stretch starts (version-table-after-erasure.md §1, §2)", () => {
+  it(
+    "a row whose contribution blocks it lists, from the earliest such write; not a row it reaches only by an operation's head",
+    async () => {
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      const r2 = await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+        "no, lunch was 35",
+      );
+      const other = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "9" } }],
+        "a snack of 9",
+      );
+      expect(other.ops[0].target.row).not.toBe(row);
+      const receipt = await deleteSaid("no, lunch was 35");
+      const { c, rows: touched } = await s.store.read((tx) => touchedByDeletion(tx, receipt.seq));
+      expect(c).toBe(receipt.seq);
+      expect(touched.map((x) => ({ row: x.row, o: x.o }))).toEqual([{ row, o: r2.seq }]);
+    },
+    T,
+  );
 });
 
 describe("a deletion carried out", () => {
