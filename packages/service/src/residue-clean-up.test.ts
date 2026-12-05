@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   createOpsContext,
   type PurgeOutcome,
+  PurgePermissionError,
   residueStatus,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
@@ -144,6 +145,52 @@ describe("cleanUpResidue", () => {
         ],
       ]);
       expect(events[0]?.[1]).not.toHaveProperty("holders");
+    },
+    T,
+  );
+
+  it(
+    "refused for want of a grant: residue_cleanup_not_done naming every item missing, logged the first time only",
+    async () => {
+      const store = await storeAnswering({ ok: true });
+      // The backend refuses at its start, naming what is missing.
+      const refusing = new Proxy(store, {
+        get(target, k) {
+          if (k === "purgeResidue") {
+            return async () => {
+              throw new PurgePermissionError("not in place here", "grants", {
+                missing: ["pg_maintain", "wal_recycle"],
+              });
+            };
+          }
+          const v = Reflect.get(target, k, target);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }) as TenantStore;
+      const events: [string, Readonly<Record<string, string>>][] = [];
+      const run = () =>
+        cleanUpResidue({
+          store: refusing,
+          ctx: system(),
+          tenant: TENANT,
+          warn: (e, f) => events.push([e, f]),
+        });
+      expect(await run()).toMatchObject({ outcome: "not_done", why: "purge_permission" });
+      expect(events).toEqual([
+        [
+          "residue_cleanup_not_done",
+          {
+            tenant: TENANT,
+            why: "purge_permission",
+            from: expect.stringMatching(/^[0-9]+$/),
+            step: "grants",
+            missing: "pg_maintain,wal_recycle",
+          },
+        ],
+      ]);
+      // Asked again on the same store: the same answer, not logged again.
+      expect(await run()).toMatchObject({ outcome: "not_done", why: "purge_permission" });
+      expect(events).toHaveLength(1);
     },
     T,
   );

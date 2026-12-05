@@ -206,7 +206,8 @@ export interface TenantStore {
   /**
    * Whether the residue clean-up can be done in place on this store, as checked at open; absent:
    * always (PGlite). Not in place: `purgeResidue` refuses at its start, before any step, with a
-   * `PurgePermissionError` naming what is missing.
+   * `PurgePermissionError` naming what is missing. A store that wraps another must forward it: one
+   * that leaves it out reads as in place, and what is missing shows only once a clean-up is refused.
    */
   readonly residueMode?: ResidueMode;
   /** Physical snapshot, only to speed things up; treated as a backup. Not in v1. */

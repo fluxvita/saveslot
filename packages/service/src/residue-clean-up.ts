@@ -12,6 +12,7 @@ import {
   type OpsContext,
   type PurgeHolder,
   type PurgeResidueResult,
+  residueStatus,
   runResidueCleanUp,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
@@ -40,12 +41,15 @@ export async function cleanUpResidue(o: {
   readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
   readonly signal?: AbortSignal;
 }): Promise<PurgeResidueResult> {
+  // A refusal for want of a grant is kept on the store and answered again without the backend:
+  // logged the first time only, not at every call until the store is opened again.
+  const refusedBefore = residueStatus(o.store)?.why === "purge_permission";
   const r = await runResidueCleanUp(
     o.store,
     o.ctx,
     o.signal !== undefined ? { signal: o.signal } : {},
   );
-  if (r.outcome === "not_done") {
+  if (r.outcome === "not_done" && !(r.why === "purge_permission" && refusedBefore)) {
     o.warn("residue_cleanup_not_done", {
       tenant: o.tenant,
       why: r.why,
