@@ -1066,9 +1066,9 @@ describe.skipIf(cell === undefined)("against a server", () => {
         // reference) would take it as a holder. The run's other files' write transactions, of any
         // database, hold every clean-up on the instance, one of them past a whole wait at times,
         // and so does autovacuum on this case's own table: an attempt held only by such is made
-        // again, from the deletion on, at most ATTEMPTS times. Held by one of this case's own
-        // connections: fails at once.
-        const ATTEMPTS = 5;
+        // again, from the deletion on, a second apart, for at most two minutes (as `doneSoon`).
+        // Held by one of this case's own connections: fails at once.
+        const until = performance.now() + 120_000;
         const after: {
           deletion?: Connection | undefined;
           analyze?: Connection | undefined;
@@ -1133,7 +1133,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
           const { su, off } = await expectedMode(db);
           if (!su || !off) ctx.skip();
           await s.write((tx) => tx.exec("CREATE TABLE notes (id serial PRIMARY KEY, body text)"));
-          for (let attempt = 1; ; attempt++) {
+          for (;;) {
             await s.write((tx) =>
               tx.exec("INSERT INTO notes (body) SELECT 'gone' FROM generate_series(1, 300)"),
             );
@@ -1146,12 +1146,13 @@ describe.skipIf(cell === undefined)("against a server", () => {
             expect(r.why).toBe("snapshot_timeout");
             const holders = r.why === "snapshot_timeout" ? r.holders : [];
             expect(holders.filter((h) => own.has(h.pid))).toEqual([]);
-            if (attempt >= ATTEMPTS) {
+            if (performance.now() >= until) {
               throw new Error(
-                `held by other files' transactions in each of ${ATTEMPTS} attempts: ${JSON.stringify(holders)}`,
+                `held by other files' transactions in every attempt for two minutes: ${JSON.stringify(holders)}`,
               );
             }
             await letGo();
+            await new Promise((f) => setTimeout(f, 1000));
           }
           expect({ heldThrough, analyze: after.analyze !== undefined }).toEqual({
             heldThrough: true,
@@ -1364,9 +1365,10 @@ describe.skipIf(cell === undefined)("against a server", () => {
           const holder: { conn?: Connection | undefined } = {};
           let made = false;
           // Other files' write transactions may hold the first wait past its end, before the slot
-          // is made: such an attempt is made again, the slot (temporary) gone with its connection,
-          // at most 5 times.
-          const ATTEMPTS = 5;
+          // is made, for most of a minute at times: such an attempt is made again, the slot
+          // (temporary) gone with its connection, a second apart, for at most two minutes (as
+          // `doneSoon`).
+          const until = performance.now() + 120_000;
           const b = new PostgresBackend({
             cells: { [CELL]: pg.cell },
             purgeSnapshotWaitMs: 300,
@@ -1392,7 +1394,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
             });
             await s.write((tx) => tx.exec("DELETE FROM notes"));
             const ours = { kind: "slot", database: on, name: slot };
-            for (let attempt = 1; ; attempt++) {
+            for (;;) {
               const r = await s.purgeResidue(["notes"]);
               const named = !r.ok && r.why === "snapshot_timeout" ? r.holders : [];
               if (named.some((h) => h.kind === "slot" && h.name === slot)) {
@@ -1405,14 +1407,15 @@ describe.skipIf(cell === undefined)("against a server", () => {
                 outcome: "snapshot_timeout",
                 made: false,
               });
-              if (attempt >= ATTEMPTS) {
+              if (performance.now() >= until) {
                 throw new Error(
-                  `held before the slot was made in each of ${ATTEMPTS} attempts: ${JSON.stringify(named)}`,
+                  `held before the slot was made in every attempt for two minutes: ${JSON.stringify(named)}`,
                 );
               }
               await holder.conn?.end();
               holder.conn = undefined;
               made = false;
+              await new Promise((f) => setTimeout(f, 1000));
             }
             const slots = await pg.admin(
               "SELECT count(*)::int AS n FROM pg_replication_slots WHERE slot_name = $1",
@@ -1427,7 +1430,9 @@ describe.skipIf(cell === undefined)("against a server", () => {
             await s.close();
           }
         },
-        TP,
+        // Up to about two minutes of attempts plus the last (the slot made: up to a minute, its
+        // statement_timeout), then up to about two more in doneSoon: past TP, so twice it.
+        TP * 2,
       );
     }
 
