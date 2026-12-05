@@ -605,12 +605,43 @@ describe("a premise seen in the stretch (§7, fifth point)", () => {
         (x) => premiseOf(x, x.r10.ops[0].ver),
       );
       expect(before).toEqual({ state: "changed", since: 13, reason: "update" });
-      expect((after as Any).state).toBe("changed");
-      expect((after as Any).since).toBeGreaterThan(13);
+      // A ver at o (the deleted write's own operation) is inside the stretch: changed from c.
+      expect(after).toEqual({ state: "changed", since: (after as Any).since, reason: "deleted" });
+      expect((after as Any).since).toBe(
+        (
+          await rows("SELECT max(seq)::int AS c FROM events WHERE type = 'deletion.confirmed'")
+        )[0]?.["c"],
+      );
     },
     T,
   );
 
+  it(
+    "c itself, with a later change of the row after the execution: changed from that change, not from c",
+    async () => {
+      const [, after] = await twice(
+        async () => {
+          const b = await cafeThenPark();
+          return { ...b, x: { ...b.x, c: b.deletion.seq as number } };
+        },
+        async (x) => {
+          const read = (await query(s.store, ctx(), { table: "lunches" })) as Any;
+          const ver = read.rows.find((r: Any) => r.row === x.row)?.ver as string;
+          const later = await w(
+            [{ intent: "update", table: "lunches", row: x.row, ver, set: { place: "zoo" } }],
+            "the zoo",
+            O,
+          );
+          return { premise: await premiseOf(x, `v${x.c}.0`), later: later.seq as number };
+        },
+      );
+      // After the execution c is the row's version (a read gives at least c); it is the stretch's
+      // end, not inside it: the change after it is read off the cells.
+      const a = after as Any;
+      expect(a.premise).toEqual({ state: "changed", since: a.later, reason: "update" });
+    },
+    T,
+  );
   it(
     "a historical version (h…): premise_historical_ver before and after",
     async () => {
