@@ -229,7 +229,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "store/erased.ts": {
       why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
-      readers: { touchedByDeletion: 3 },
+      readers: { listedBy: 1, touchedBy: 2 },
     },
     "store/version-ops.ts": {
       why: "whether a deletion confirmation or cancellation at an erased stretch's start changed the row: its `results/*/target` (the row and its outcome), metadata no deletion lists",

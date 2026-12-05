@@ -31,14 +31,29 @@ export async function touchedByDeletion(
   tx: ReadTx,
   confirmed: Seq,
 ): Promise<{ readonly c: Seq; readonly rows: readonly TouchedRow[] }> {
-  const c = confirmed;
-  const positionsOf = async (seq: number) => {
-    const r = await tx.query<{ body: string | null }>(
-      "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
-      [seq],
-    );
-    return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
-  };
+  return { c: confirmed, rows: await touchedBy(tx, await listedBy(tx, confirmed), confirmed) };
+}
+
+/** The `positions` a deletion confirmation or cancellation at `seq` lists. */
+async function listedBy(tx: ReadTx, seq: number): Promise<{ seq: number; path: string }[]> {
+  const r = await tx.query<{ body: string | null }>(
+    "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+    [seq],
+  );
+  return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
+}
+
+/**
+ * The rows and entities a deletion whose confirmation lists `listed` and gets seq `c` touches, as
+ * `touchedByDeletion` gives them: for a confirmation not yet appended (the preview, the receipt
+ * worked out with its event), its plan's positions and the seq the event gets.
+ */
+export async function touchedBy(
+  tx: ReadTx,
+  listed: readonly { readonly seq: number; readonly path: string }[],
+  c: Seq,
+): Promise<readonly TouchedRow[]> {
+  const positionsOf = (seq: number) => listedBy(tx, seq);
   /** The rows a list of positions touches by the first rule, with the earliest write's operation on each. */
   const byContribution = async (positions: readonly { seq: number; path: string }[]) => {
     const seqs = [...new Set(positions.filter((p) => CONTRIBUTION.test(p.path)).map((p) => p.seq))];
@@ -58,7 +73,6 @@ export async function touchedByDeletion(
     }
     return out;
   };
-  const listed = await positionsOf(confirmed);
   const touched = await byContribution(listed);
   // The start o's second half: the events whose restatements the deletion lists.
   const restatedIn = [
@@ -102,11 +116,10 @@ export async function touchedByDeletion(
       }
     }
   }
-  const rows = [...touched.values()]
+  return [...touched.values()]
     .filter((x) => x.o < c)
     .map((x) => ({ table: x.table, row: x.row, o: x.o as Seq }))
     .sort((a, b) => (a.table < b.table ? -1 : a.table > b.table ? 1 : a.row < b.row ? -1 : 1));
-  return { c, rows };
 }
 
 /** One erased stretch of a row's record time: [from, to) is [o, c). */
