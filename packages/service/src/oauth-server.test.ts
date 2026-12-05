@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import { TableFormatError, upgradeTables } from "./control-tables.ts";
-import { sessionsFrom } from "./oauth.fixture.ts";
+import { sessionsFrom, TEST_REFRESH_KEYS } from "./oauth.fixture.ts";
 import { checkAudience } from "./oauth-audience.ts";
 import { CLI_CLIENT, ClientError, type FetchedDocument, type OAuthClient } from "./oauth-client.ts";
 import {
@@ -165,6 +165,7 @@ function deps(): OAuthDeps {
     external: EXT,
     windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
     clientFetches: new ClientFetchLimits(),
+    refreshKeys: TEST_REFRESH_KEYS,
   };
 }
 

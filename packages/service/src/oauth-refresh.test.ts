@@ -1,7 +1,8 @@
 // Refresh tokens and the revocation endpoint on a real database, on either backend (02-architecture
 // §11 «测试矩阵»; `pnpm test:postgres` runs this file on PostgreSQL): a redemption gives a refresh
-// token; exchanging it gives the same principal a new pair and uses it up; a used one presented
-// again revokes the connection as `system` and voids the grant (log first, then void, and what
+// token; exchanging it gives the same principal a new pair and uses it up; presented again within
+// the retry period while the new one is unused, it gives the same new refresh token; otherwise a
+// used one revokes the connection as `system` and voids the grant (log first, then void, and what
 // holds when stopped in between); two exchanges at once; expiries, the client, the principal's
 // state; and RFC 7009 revocation both ways. Fictional IDs and clients.
 
@@ -14,7 +15,7 @@ import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import { principalFromRow, principalRow } from "./auth.ts";
 import type { ConnectionId } from "./control-plane.ts";
-import { type OAuthTestBed, oauthTestBed } from "./oauth.fixture.ts";
+import { type OAuthTestBed, oauthTestBed, TEST_REFRESH_KEYS } from "./oauth.fixture.ts";
 import { CLI_CLIENT, type OAuthClient } from "./oauth-client.ts";
 import { exchangeRefreshToken, revokeToken } from "./oauth-refresh.ts";
 import {
@@ -22,6 +23,7 @@ import {
   CLI_SIGN_IN_SECONDS,
   issueCode,
   type OAuthDeps,
+  REFRESH_RETRY_SECONDS,
   REFRESH_TOKEN_SECONDS,
   redeemCode,
   TokenError,
@@ -607,7 +609,142 @@ describe("exchanging a refresh token", () => {
       const r = await exchange(refreshForm(s.refresh_token), later(2));
       expect(await authenticates(r.access_token)).toBe(s.principal);
       expect(await revocations(s.principal)).toEqual([]);
-      expect(await refused(exchange(refreshForm(s.refresh_token), later(3)))).toBe("invalid_grant");
+      // Used now: past the retry period, presenting it again is a replay.
+      expect(
+        await refused(exchange(refreshForm(s.refresh_token), later(2 + REFRESH_RETRY_SECONDS))),
+      ).toBe("invalid_grant");
+    },
+    T,
+  );
+});
+
+describe("a refresh retried within the retry period", () => {
+  const AT = 60;
+  const within = later(AT + REFRESH_RETRY_SECONDS - 1);
+
+  it(
+    "gives the same refresh token and a working access token; the grant stays, no revocation",
+    async () => {
+      const s = await signedIn();
+      const r = await exchange(refreshForm(s.refresh_token), later(AT));
+      const again = await exchange(refreshForm(s.refresh_token), within);
+      expect(again.refresh_token).toBe(r.refresh_token);
+      expect(again.scope).toBe(r.scope);
+      expect(await authenticates(again.access_token)).toBe(s.principal);
+      expect(await authenticates(r.access_token)).toBe(s.principal);
+      expect(await voidedAt(s.grant)).toBeUndefined();
+      expect(await revocations(s.principal)).toEqual([]);
+      // The token it gave exchanges as usual.
+      const next = await exchange(refreshForm(again.refresh_token), later(AT + 300));
+      expect(await authenticates(next.access_token)).toBe(s.principal);
+    },
+    T,
+  );
+
+  it(
+    "a CLI sign-in's: the same refresh token, a new session",
+    async () => {
+      const s = await signedIn({ cli: true });
+      const r = await exchange(cliForm(s.refresh_token), later(AT));
+      const again = await exchange(cliForm(s.refresh_token), within);
+      expect(again.refresh_token).toBe(r.refresh_token);
+      expect(await authenticates(again.access_token)).toBe(USER);
+      expect(await voidedAt(s.grant)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "at the period's end: a replay",
+    async () => {
+      const s = await signedIn();
+      await exchange(refreshForm(s.refresh_token), later(AT));
+      expect(
+        await refused(exchange(refreshForm(s.refresh_token), later(AT + REFRESH_RETRY_SECONDS))),
+      ).toBe("invalid_grant");
+      expect(await revocations(s.principal)).toHaveLength(1);
+      expect(await voidedAt(s.grant)).toBe(later(AT + REFRESH_RETRY_SECONDS));
+    },
+    T,
+  );
+
+  it(
+    "once the new refresh token is used: a replay, within the period or not",
+    async () => {
+      const s = await signedIn();
+      const r = await exchange(refreshForm(s.refresh_token), later(AT));
+      await exchange(refreshForm(r.refresh_token), later(AT + 1));
+      expect(await refused(exchange(refreshForm(s.refresh_token), later(AT + 2)))).toBe(
+        "invalid_grant",
+      );
+      expect(await revocations(s.principal)).toHaveLength(1);
+      expect(await voidedAt(s.grant)).toBe(later(AT + 2));
+    },
+    T,
+  );
+
+  it(
+    "a token exchanged under a key since replaced is still known; one with a successor not derived from it is a replay",
+    async () => {
+      const s = await signedIn();
+      const r = await exchange(refreshForm(s.refresh_token), later(AT));
+      // The key file gained a newer key: the token derived under the old one is still found.
+      const k1 = TEST_REFRESH_KEYS.byId.get("k1") as Buffer;
+      const rotated: OAuthDeps = {
+        ...deps(),
+        refreshKeys: {
+          current: "k2",
+          byId: new Map([
+            ["k1", k1],
+            ["k2", Buffer.alloc(32, 9)],
+          ]),
+        },
+      };
+      const again = await exchange(refreshForm(s.refresh_token), within, {}, rotated);
+      expect(again.refresh_token).toBe(r.refresh_token);
+      // Under keys that do not derive the successor (a token rotated before this rule, or under a
+      // key gone from the file): a replay.
+      const other: OAuthDeps = {
+        ...deps(),
+        refreshKeys: { current: "k3", byId: new Map([["k3", Buffer.alloc(32, 3)]]) },
+      };
+      expect(await refused(exchange(refreshForm(s.refresh_token), within, {}, other))).toBe(
+        "invalid_grant",
+      );
+      expect(await revocations(s.principal)).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "a revoked connection, a disabled account or a voided grant: refused within the period as well",
+    async () => {
+      // Revoked: its refresh tokens are gone.
+      const a = await signedIn();
+      await exchange(refreshForm(a.refresh_token), later(AT));
+      await revokeServerConnection({
+        control: bed.cp,
+        oauth: bed.oauth,
+        tenant: TENANT,
+        store: bed.tenant,
+        ctx: userCtx(),
+        id: a.principal as ConnectionId,
+      });
+      expect(await refused(exchange(refreshForm(a.refresh_token), within))).toBe("invalid_grant");
+
+      // The account disabled: refused, the grant kept, as for any refresh while it is.
+      const b = await signedIn();
+      await exchange(refreshForm(b.refresh_token), later(AT));
+      bed.inactive.add(USER);
+      expect(await refused(exchange(refreshForm(b.refresh_token), within))).toBe("invalid_grant");
+      bed.inactive.delete(USER);
+      expect(await voidedAt(b.grant)).toBeUndefined();
+
+      // The grant voided (a sign-out ends a CLI sign-in's this way).
+      const c = await signedIn({ cli: true });
+      await exchange(cliForm(c.refresh_token), later(AT));
+      await bed.oauth.voidGrant(c.grant, later(AT + 1));
+      expect(await refused(exchange(cliForm(c.refresh_token), within))).toBe("invalid_grant");
     },
     T,
   );
@@ -705,33 +842,26 @@ describe("a used refresh token presented again (a replay)", () => {
 
 describe("two exchanges of one refresh token at once", () => {
   it(
-    "one wins; the other is a replay: the grant voided, the winner's pair refused, one revocation by system",
+    "the one that loses the exchange gives the winner's refresh token: the grant stays, no revocation",
     async () => {
       const s = await signedIn();
       let winner: TokenResponse | undefined;
       // The second exchange runs whole while the first stands between its new access token and
       // the exchange of the refresh token.
-      const first = exchange(refreshForm(s.refresh_token), later(60), {
+      const loser = await exchange(refreshForm(s.refresh_token), later(60), {
         beforeRotating: async () => {
           winner = await exchange(refreshForm(s.refresh_token), later(61));
         },
       });
-      expect(await refused(first)).toBe("invalid_grant");
-      expect(winner).toBeDefined();
       const w = winner as TokenResponse;
-      expect(await voidedAt(s.grant)).toBe(later(60));
-      expect(await authenticates(w.access_token)).toBe("invalid");
-      expect(await refused(exchange(refreshForm(w.refresh_token), later(120)))).toBe(
-        "invalid_grant",
-      );
-      const all = await revocations(s.principal);
-      expect(all).toHaveLength(1);
-      expect(all[0]).toMatchObject({ actor: "system", trigger: "oauth_refresh_replay" });
-      // The access token the loser made before losing went with the grant.
-      const creds = await bed.control.read((tx) =>
-        tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [s.grant]),
-      );
-      expect(creds.rows).toEqual([]);
+      expect(loser.refresh_token).toBe(w.refresh_token);
+      expect(loser.access_token).not.toBe(w.access_token);
+      expect(await voidedAt(s.grant)).toBeUndefined();
+      expect(await revocations(s.principal)).toEqual([]);
+      expect(await authenticates(loser.access_token)).toBe(s.principal);
+      expect(await authenticates(w.access_token)).toBe(s.principal);
+      const next = await exchange(refreshForm(w.refresh_token), later(120));
+      expect(await authenticates(next.access_token)).toBe(s.principal);
     },
     T,
   );
@@ -740,7 +870,7 @@ describe("two exchanges of one refresh token at once", () => {
 // Two processes exchanging the same token over two connections: PostgreSQL only.
 describe.runIf(TEST_BACKEND === "postgres")("two processes exchanging at once", () => {
   it(
-    "exactly one succeeds, the grant ends voided, one revocation by system",
+    "both give the same refresh token; the grant stays, no revocation",
     async () => {
       const s = await signedIn();
       const second = await secondConnection(join(root, "control"));
@@ -754,13 +884,13 @@ describe.runIf(TEST_BACKEND === "postgres")("two processes exchanging at once", 
           exchange(refreshForm(s.refresh_token), later(60)),
           exchange(refreshForm(s.refresh_token), later(60), {}, other),
         ]);
-        expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
-        const lost = results.find((x) => x.status === "rejected") as PromiseRejectedResult;
-        expect(lost.reason).toMatchObject({ code: "invalid_grant" });
-        expect(await voidedAt(s.grant)).toBe(later(60));
-        const all = await revocations(s.principal);
-        expect(all).toHaveLength(1);
-        expect(all[0]).toMatchObject({ actor: "system", trigger: "oauth_refresh_replay" });
+        const given = results.map((x) =>
+          x.status === "fulfilled" ? x.value.refresh_token : String(x.reason),
+        );
+        expect(given[0]).toMatch(/^slr_/);
+        expect(given[1]).toBe(given[0]);
+        expect(await voidedAt(s.grant)).toBeUndefined();
+        expect(await revocations(s.principal)).toEqual([]);
       } finally {
         await second.close();
       }
