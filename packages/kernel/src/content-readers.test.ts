@@ -1,8 +1,9 @@
 // A block a deletion in its grace period lists is read no more from the confirmation on (09 §5.9;
 // 03-data-model/03-deletion «删除后的样子是一个新版本»). The log's content is read through one
 // definition that hides such a block (store/readable-content.ts: `READABLE_CONTENT`, which
-// `readEvents` uses too). This scans the kernel's non-test source for SQL reading the `content`
-// table itself, and holds each file to the allow-list below: a file that must see pending blocks
+// `readEvents` uses too). This scans the kernel's non-test source for SQL reading the
+// `log_content` table itself (format 5's `content` is read by the step to format 6 alone), and
+// holds each file to the allow-list below: a file that must see pending blocks
 // (apply, the delete module, integrity checks, the export with its placeholders), or one that
 // reads only metadata blocks, which no deletion lists. Counted, so a new direct read in a listed
 // file is not let in with the others. The deletion's external entry is opened only while this
@@ -66,24 +67,24 @@ function literals(c: string): { at: number; text: string }[] {
 }
 
 /**
- * Readers whose SQL reads `content` and has a `seq IN (…)` that is not a list of events whose
+ * Readers whose SQL reads `log_content` and has a `seq IN (…)` that is not a list of events whose
  * blocks it reads, by file and top-level declaration.
  */
 const BY_LIST_ALLOWED: readonly string[] = [
-  // The events on a row's items: `events.seq IN (SELECT c.seq FROM content c WHERE c.path =
+  // The events on a row's items: `events.seq IN (SELECT c.seq FROM log_content c WHERE c.path =
   // 'target' …)`, a search of the target blocks for the items (a scan, its TODO(index)), not
   // blocks read by a list.
   "write/reads.ts rowEvents",
 ];
 
 /**
- * Whether `sql` has a `seq = ANY (…)` or `seq IN (…)` condition on `content`'s `seq`: unqualified,
- * or qualified by an alias `content` or READABLE_CONTENT is given in the same literal.
+ * Whether `sql` has a `seq = ANY (…)` or `seq IN (…)` condition on `log_content`'s `seq`: unqualified,
+ * or qualified by an alias `log_content` or READABLE_CONTENT is given in the same literal.
  */
 function byList(sql: string): boolean {
   const aliases = [
     ...sql.matchAll(
-      /\b(?:FROM|JOIN)\s+(?:content|\$\{\s*READABLE_CONTENT\s*\})\s+(?:AS\s+)?(\w+)/gi,
+      /\b(?:FROM|JOIN)\s+(?:log_content|\$\{\s*READABLE_CONTENT\s*\})\s+(?:AS\s+)?(\w+)/gi,
     ),
   ].map((m) => m[1] as string);
   return [...sql.matchAll(/(?:\b(\w+)\.|(?<![\w.]))seq\s*(?:=\s*ANY\b|IN\s*\()/gi)].some(
@@ -120,14 +121,15 @@ const PENDING_REPLAYS: readonly string[] = [
 ];
 
 /**
- * SQL reading the `content` table itself, however it is written: quoted or not, qualified by its
- * schema or not, with ONLY. Deleting from it is not a read.
+ * SQL reading the `log_content` table itself, however it is written: quoted or not, qualified by
+ * its schema or not, with ONLY. Deleting from it is not a read. Format 5's `content` is not: only
+ * the step to format 6 reads it, and nothing reads it after that step.
  */
 const RAW_READ =
-  /(?<!DELETE\s+)\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:"?public"?\s*\.\s*)?"?content"?(?!\w)/gi;
+  /(?<!DELETE\s+)\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:"?public"?\s*\.\s*)?"?log_content"?(?!\w)/gi;
 
 /**
- * A use of `rawContentOf` (store/readable-content.ts): `content` itself, limited to some events'
+ * A use of `rawContentOf` (store/readable-content.ts): `log_content` itself, limited to some events'
  * blocks. A direct read like the others, written as a call.
  */
 const RAW_HELPER = /\brawContentOf\(/g;
@@ -149,7 +151,7 @@ function rawReads(text: string): { reader: string; line: number; text: string }[
 
 /**
  * The direct reads allowed, by file, then by the top-level function or constant they are in, with
- * how many each has; and why the file may read `content` itself.
+ * how many each has; and why the file may read `log_content` itself.
  */
 const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<string, number> }> =
   {
@@ -169,6 +171,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         lastGiven: 1,
         readRow: 1,
       },
+    },
+    "upgrade/log-tables.ts": {
+      why: "the step to format 6: the new table read as stored, pending blocks included on purpose, for the proof that it says what the old one said (FORMAT_6); the step's own frozen copy of the reader filtered by pending_blocks (FILTERED_LOG_CONTENT), and the fault a test makes in it (UNFILTERED_LOG_CONTENT)",
+      readers: { FORMAT_6: 1, FILTERED_LOG_CONTENT: 1, UNFILTERED_LOG_CONTENT: 1 },
     },
     "upgrade/format-6.ts": {
       why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does",
@@ -300,7 +306,7 @@ describe("the kernel reads the log's content through the one definition that hid
     expect(files.some((f) => relative(SRC, f) === "store/readable-content.ts")).toBe(true);
   });
 
-  it("reads `content` itself only where the allow-list says, as many times as it says", () => {
+  it("reads `log_content` itself only where the allow-list says, as many times as it says", () => {
     const problems: string[] = [];
     const found: Record<string, Record<string, number>> = {};
     for (const f of files) {
@@ -316,7 +322,7 @@ describe("the kernel reads the log's content through the one definition that hid
         if (rs.length <= allowed) continue;
         const where = rs.map((r) => `  ${file}:${r.line}: ${r.text}`).join("\n");
         problems.push(
-          `New direct read of \`content\` in ${file}, in ${reader} ` +
+          `New direct read of \`log_content\` in ${file}, in ${reader} ` +
             `(${rs.length} there, ${allowed} allowed):\n${where}\n` +
             `Read it through READABLE_CONTENT (store/readable-content.ts) or readEvents, which ` +
             `hide a block a pending deletion lists. Only if it must see such a block, or reads ` +
@@ -329,7 +335,7 @@ describe("the kernel reads the log's content through the one definition that hid
         const has = found[file]?.[reader] ?? 0;
         if (has < n) {
           problems.push(
-            `${file} ${reader} reads \`content\` directly ${has} times, ${n} allowed: ` +
+            `${file} ${reader} reads \`log_content\` directly ${has} times, ${n} allowed: ` +
               "lower it in ALLOWED (content-readers.test.ts), or take it off.",
           );
         }
@@ -338,10 +344,10 @@ describe("the kernel reads the log's content through the one definition that hid
     expect(problems).toEqual([]);
   });
 
-  it("reads some events' blocks by `content`'s key, one event at a time, not by a list of `seq`", () => {
-    // `content` is analyzed from a small sample, so the planner's estimate of the blocks a list of
+  it("reads some events' blocks by `log_content`'s key, one event at a time, not by a list of `seq`", () => {
+    // `log_content` is analyzed from a small sample, so the planner's estimate of the blocks a list of
     // events has can be off by orders of magnitude, and with a long list it scans the whole table
-    // (store/readable-content.ts `readableContentOf`). An SQL literal reading `content`, itself or
+    // (store/readable-content.ts `readableContentOf`). An SQL literal reading `log_content`, itself or
     // through READABLE_CONTENT, with a `seq = ANY (…)` or `seq IN (…)` condition (PostgreSQL turns
     // an IN list into `= ANY`) is such a read, unless BY_LIST_ALLOWED names its reader.
     //
@@ -416,25 +422,28 @@ describe("the kernel reads the log's content through the one definition that hid
 
   it("the pattern sees what it is for", () => {
     const n = (t: string) => rawReads(t).length;
-    expect(n("`SELECT body FROM content WHERE seq = $1`")).toBe(1);
-    expect(n("`SELECT 1 FROM events e\n JOIN content c ON c.seq = e.seq`")).toBe(1);
-    expect(n("`SELECT body FROM\n  content WHERE seq = $1`")).toBe(1);
-    expect(n("'select body from content'")).toBe(1);
+    expect(n("`SELECT body FROM log_content WHERE seq = $1`")).toBe(1);
+    expect(n("`SELECT 1 FROM log_events e\n JOIN log_content c ON c.seq = e.seq`")).toBe(1);
+    expect(n("`SELECT body FROM\n  log_content WHERE seq = $1`")).toBe(1);
+    expect(n("'select body from log_content'")).toBe(1);
     // Quoted, qualified by the schema, or both, and with ONLY.
-    expect(n('`SELECT body FROM "content" c WHERE seq = $1`')).toBe(1);
-    expect(n("`SELECT body FROM public.content WHERE seq = $1`")).toBe(1);
-    expect(n('`SELECT body FROM "public"."content" c`')).toBe(1);
-    expect(n("`SELECT 1 FROM events e JOIN public . content c ON c.seq = e.seq`")).toBe(1);
-    expect(n("`SELECT body FROM ONLY content`")).toBe(1);
+    expect(n('`SELECT body FROM "log_content" c WHERE seq = $1`')).toBe(1);
+    expect(n("`SELECT body FROM public.log_content WHERE seq = $1`")).toBe(1);
+    expect(n('`SELECT body FROM "public"."log_content" c`')).toBe(1);
+    expect(n("`SELECT 1 FROM log_events e JOIN public . log_content c ON c.seq = e.seq`")).toBe(1);
+    expect(n("`SELECT body FROM ONLY log_content`")).toBe(1);
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text, not a template
     expect(n("`SELECT body FROM ${READABLE_CONTENT} c`")).toBe(0);
-    expect(n("`DELETE FROM content WHERE seq = $1`")).toBe(0);
-    expect(n("`SELECT 1 FROM content_index`")).toBe(0);
-    expect(n('`SELECT 1 FROM "content_index"`')).toBe(0);
-    expect(n("`SELECT 1 FROM public.content_index`")).toBe(0);
-    expect(n("// read from content here")).toBe(0);
+    expect(n("`DELETE FROM log_content WHERE seq = $1`")).toBe(0);
+    expect(n("`SELECT 1 FROM log_content_index`")).toBe(0);
+    expect(n('`SELECT 1 FROM "log_content_index"`')).toBe(0);
+    expect(n("`SELECT 1 FROM public.log_content_index`")).toBe(0);
+    expect(n("// read from log_content here")).toBe(0);
+    // Format 5's table, read by the step to format 6 alone, and a table of another name.
+    expect(n("`SELECT body FROM content WHERE seq = $1`")).toBe(0);
+    expect(n("`SELECT body FROM my_log_content`")).toBe(0);
     expect(
-      rawReads("const a = 1;\nexport async function f() {\n  q(`SELECT 1 FROM content`);\n}"),
-    ).toEqual([{ reader: "f", line: 3, text: "q(`SELECT 1 FROM content`);" }]);
+      rawReads("const a = 1;\nexport async function f() {\n  q(`SELECT 1 FROM log_content`);\n}"),
+    ).toEqual([{ reader: "f", line: 3, text: "q(`SELECT 1 FROM log_content`);" }]);
   });
 });

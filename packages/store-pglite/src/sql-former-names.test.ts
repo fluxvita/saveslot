@@ -29,7 +29,7 @@ beforeAll(async () => {
   const current = async (slot: string): Promise<Compiled> =>
     s.store.read(async (tx) => {
       const r = await tx.query<{ body: string }>(
-        `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+        `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
          WHERE v.slot_id = $1 AND v.state = 'current'`,
         [slot] as never,
       );
@@ -42,7 +42,7 @@ beforeAll(async () => {
     rename(old);
     await s.store.write(async (tx) => {
       await tx.exec(
-        `INSERT INTO content (seq, path, body, checksum) VALUES (${seq}, 'compiled', '${JSON.stringify(old).replaceAll("'", "''")}', 'x');
+        `INSERT INTO log_content (seq, path, body, checksum_text) VALUES (${seq}, 'compiled', '${JSON.stringify(old).replaceAll("'", "''")}', 'x');
          INSERT INTO schema_versions (slot_id, sv, compiled_seq, draft_id, state) VALUES ('${slot}', ${sv}, ${seq}, 'd_${String(sv).padStart(16, "0")}', 'retired')`,
       );
     });

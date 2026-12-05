@@ -431,7 +431,7 @@ async function run(steps: readonly Step[]): Promise<Stepped[]> {
           read_pos: unknown;
         }>(
           `SELECT d.base_table_id, d.partition_id, d.read_pos FROM derived_reads d
-           JOIN events e ON e.seq = d.derived_seq WHERE e.op = $1 ORDER BY d.derived_seq`,
+           JOIN log_events e ON e.seq = d.derived_seq WHERE e.op = $1 ORDER BY d.derived_seq`,
           [op$],
         );
         expect(

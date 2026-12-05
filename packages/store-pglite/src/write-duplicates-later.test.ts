@@ -86,12 +86,12 @@ const revoke = (row: string) => ({ intent: "revoke", table: "notes", row });
 /** The item events logged since `after`, as `[type, item, cause or reason, matched rows]`. */
 async function itemEvents(after: number) {
   const ev = await rows(
-    `SELECT e.seq, e.type, t.body AS target FROM events e JOIN content t ON t.seq = e.seq AND t.path = 'target'
+    `SELECT e.seq, e.type, t.body AS target FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
      WHERE e.type IN ('item.created', 'item.refreshed', 'item.superseded') AND e.seq > $1 ORDER BY e.seq`,
     [after],
   );
   const matched = await rows(
-    `SELECT e.seq, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path LIKE 'matched/%'
+    `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'matched/%'
      WHERE e.seq > $1 ORDER BY e.seq, c.path`,
     [after],
   );
@@ -109,7 +109,7 @@ async function itemEvents(after: number) {
 const byEvents = async (after: number) =>
   (
     await rows(
-      `SELECT t.body AS target FROM events e JOIN content t ON t.seq = e.seq AND t.path = 'target'
+      `SELECT t.body AS target FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
        WHERE e.type IN ('item.refreshed', 'item.superseded') AND e.seq > $1 ORDER BY e.seq`,
       [after],
     )
@@ -120,13 +120,15 @@ const byEvents = async (after: number) =>
 /** The write.base events of an operation, in order. */
 const basesOf = async (op: number) =>
   (
-    await rows("SELECT seq FROM events WHERE type = 'write.base' AND op = $1 ORDER BY seq", [op])
+    await rows("SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1 ORDER BY seq", [
+      op,
+    ])
   ).map((x) => Number(x["seq"]));
 /** An item's matched entries now: `{row, deps}`, in order. */
 const matchedNow = async (item: string) =>
   (
     await rows(
-      `SELECT c.body FROM pending_entries e JOIN content c ON c.seq = e.content_seq AND c.path = e.content_path
+      `SELECT c.body FROM pending_entries e JOIN log_content c ON c.seq = e.content_seq AND c.path = e.content_path
        WHERE e.item_id = $1 AND e.content_path LIKE 'matched/%' ORDER BY e.content_path`,
       [item],
     )
@@ -249,7 +251,9 @@ describe("refreshed", () => {
       expect(d.related.map((x: Any) => x.row)).toEqual([a]);
       // The item's entries in the store: the refresh's matched row only, the earlier ones gone.
       const refreshed = (
-        await rows("SELECT seq FROM events WHERE type = 'item.refreshed' AND seq > $1", [before])
+        await rows("SELECT seq FROM log_events WHERE type = 'item.refreshed' AND seq > $1", [
+          before,
+        ])
       )[0]?.["seq"];
       expect(
         await rows(
@@ -327,7 +331,7 @@ describe("a flagged item opened by the same request: its entries as the request 
       expect(r2.pending.filter((p: Any) => p.type === "flagged")).toEqual([]);
       expect(await flaggedOn(n2)).toBeUndefined();
       // The write's own judgement stays: it matched n1 and b when written (latest first).
-      const dup = await rows("SELECT body FROM content WHERE seq = $1 AND path = 'duplicate'", [
+      const dup = await rows("SELECT body FROM log_content WHERE seq = $1 AND path = 'duplicate'", [
         (await basesOf(r2.seq))[0],
       ]);
       expect(JSON.parse(dup[0]?.["body"] as string).matched).toEqual([n1, b]);
@@ -431,7 +435,7 @@ describe("what a later write changes, op by op and group by group", () => {
       const r = await w([meal({ day: "2026-11-05", energy: E, note: "soup", tag: "d" })]);
       const d = r.ops[0].target.row as string;
       const dItem = (await flaggedOn(d)) as string;
-      const dup = await rows("SELECT body FROM content WHERE seq = $1 AND path = 'duplicate'", [
+      const dup = await rows("SELECT body FROM log_content WHERE seq = $1 AND path = 'duplicate'", [
         (await basesOf(r.seq))[0],
       ]);
       // Flagged on (day, energy), the first group.

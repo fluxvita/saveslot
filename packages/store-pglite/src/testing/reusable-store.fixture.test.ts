@@ -145,8 +145,8 @@ interface Log {
 async function scenario(store: TenantStore, log: Log) {
   await store.write(async (tx) => {
     for (const [table, rows] of [
-      ["events", log.events],
-      ["content", log.content],
+      ["log_events", log.events],
+      ["log_content", log.content],
     ] as const) {
       for (const r of rows) {
         const cols = Object.keys(r);
@@ -182,8 +182,8 @@ describe("reset", () => {
       await use(reused.store);
       expect(readBufferOf(reused.store).size).toBe(1);
       const log = await reused.store.read(async (tx) => ({
-        events: (await tx.query("SELECT * FROM events ORDER BY seq")).rows as object[],
-        content: (await tx.query("SELECT * FROM content ORDER BY seq, path")).rows as object[],
+        events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows as object[],
+        content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows as object[],
       }));
       await reused.reset();
       expect(await state(reused.store)).toEqual(fresh);

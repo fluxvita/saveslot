@@ -219,7 +219,7 @@ describe("before the upgrade, a caller's hook with PGlite shut down and the lock
       const before = await backend([]).open(ref(dir));
       const ends = await before.read(async (tx) => {
         const log = await tx.query<{ seq: unknown; header_hash: string }>(
-          "SELECT seq, header_hash FROM events ORDER BY seq DESC LIMIT 1",
+          "SELECT seq, encode(header_hash, 'hex') AS header_hash FROM log_events ORDER BY seq DESC LIMIT 1",
         );
         const reads = await tx.query<{ n: unknown }>("SELECT max(n) AS n FROM read_log");
         const last = log.rows[0];

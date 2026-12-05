@@ -69,7 +69,7 @@ async function answer(f: () => Promise<unknown>): Promise<Any> {
 const draft = (document: unknown): Promise<Any> => schemaDraft(s.store, ctx(), { document });
 const tail = async () =>
   Number(
-    (await s.store.read((tx) => tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")))
+    (await s.store.read((tx) => tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM log_events")))
       .rows[0]?.n,
   );
 /** The items table at `base`, its fields as given (by position, with their IDs). */
@@ -294,7 +294,7 @@ describe("building and switching come later", () => {
       const types = await s.store.read(async (tx) =>
         (
           await tx.query<{ type: string }>(
-            "SELECT type FROM events WHERE type LIKE 'schema.%' ORDER BY seq",
+            "SELECT type FROM log_events WHERE type LIKE 'schema.%' ORDER BY seq",
           )
         ).rows.map((x) => x.type),
       );

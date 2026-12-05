@@ -338,7 +338,7 @@ const ctxOf = async (op: number) =>
   JSON.parse(
     (
       await s.store.read((tx) =>
-        tx.query<{ body: string }>("SELECT body FROM content WHERE seq = $1 AND path = 'ctx'", [
+        tx.query<{ body: string }>("SELECT body FROM log_content WHERE seq = $1 AND path = 'ctx'", [
           op,
         ]),
       )

@@ -44,7 +44,7 @@ export async function declaringOps(
     path: string;
     body: string | null;
   }>(
-    `SELECT e.op, e.at, e.actor, c.path, c.body FROM content c JOIN events e ON e.seq = c.seq
+    `SELECT e.op, e.at, e.actor, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
      WHERE e.type = 'write.head' AND e.op <= $2 AND c.path LIKE 'ops/%/target'
        AND c.body LIKE $1`,
     [`%"${row}"%`, upTo],

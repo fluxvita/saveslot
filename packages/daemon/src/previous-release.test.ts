@@ -137,7 +137,7 @@ try {
 } catch (e) {
   out = { rejected: { name: e.name, reason: e.reason, kind: e.kind, seq: e.seq } };
 }
-const last = await staging.read((tx) => tx.query("SELECT max(seq)::int8 AS s FROM events"));
+const last = await staging.read((tx) => tx.query("SELECT max(seq)::int8 AS s FROM log_events"));
 out.applied = Number(last.rows[0]?.s ?? 0);
 await staging.close();
 process.stdout.write(JSON.stringify(out));
@@ -563,7 +563,7 @@ describe.skipIf(previous === undefined)(
         const at = (
           await pg.sql(
             database,
-            "SELECT seq, header FROM events WHERE type = $1 ORDER BY seq DESC LIMIT 1",
+            "SELECT seq, header FROM log_events WHERE type = $1 ORDER BY seq DESC LIMIT 1",
             [type],
           )
         ).rows[0];
@@ -601,7 +601,7 @@ describe.skipIf(previous === undefined)(
           (
             await pg.sql(
               database,
-              "SELECT min(seq)::int8 AS s FROM events WHERE type = $1 AND (type <> 'schema.compiled' OR header LIKE '%\"v\":2%')",
+              "SELECT min(seq)::int8 AS s FROM log_events WHERE type = $1 AND (type <> 'schema.compiled' OR header LIKE '%\"v\":2%')",
               [type],
             )
           ).rows[0]?.["s"],

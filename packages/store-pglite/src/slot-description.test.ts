@@ -77,12 +77,12 @@ const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
 const lastCompiled = async () => {
   const e = (
     await rows(
-      `SELECT e.seq, e.header FROM events e WHERE e.type = 'schema.compiled' ORDER BY e.seq DESC LIMIT 1`,
+      `SELECT e.seq, e.header FROM log_events e WHERE e.type = 'schema.compiled' ORDER BY e.seq DESC LIMIT 1`,
     )
   )[0] as { seq: number; header: string };
   const body = async (path: string) =>
     JSON.parse(
-      (await rows("SELECT body FROM content WHERE seq = $1 AND path = $2", [e.seq, path]))[0]?.[
+      (await rows("SELECT body FROM log_content WHERE seq = $1 AND path = $2", [e.seq, path]))[0]?.[
         "body"
       ] as string,
     );
@@ -142,7 +142,9 @@ describe("a slot created", () => {
       );
       // Every event of the creation is at v = 1, as before the description existed.
       expect(
-        (await rows("SELECT header FROM events")).map((r) => JSON.parse(r["header"] as string).v),
+        (await rows("SELECT header FROM log_events")).map(
+          (r) => JSON.parse(r["header"] as string).v,
+        ),
       ).toEqual(expect.not.arrayContaining([2]));
     },
     T,
@@ -226,7 +228,7 @@ describe("an existing slot's description changed", () => {
     async () => {
       const policy = (
         (await rows(
-          `SELECT c.body FROM slots s JOIN content c ON c.seq = s.policy_seq AND c.path = 'policy'`,
+          `SELECT c.body FROM slots s JOIN log_content c ON c.seq = s.policy_seq AND c.path = 'policy'`,
         )) as { body: string }[]
       )[0]?.body as string;
       const classes = (JSON.parse(policy).auto_apply as string[]).filter(
@@ -305,14 +307,16 @@ describe("kept through the log", () => {
     async () => {
       const replica = await openReusable("saveslot-slot-description-replica-");
       try {
-        const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+        const events = await s.store.read((tx) =>
+          tx.query("SELECT * FROM log_events ORDER BY seq"),
+        );
         const content = await s.store.read((tx) =>
-          tx.query("SELECT * FROM content ORDER BY seq, path"),
+          tx.query("SELECT * FROM log_content ORDER BY seq, path"),
         );
         await replica.store.write(async (tx) => {
           for (const [table, rs] of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const) {
             for (const e of rs as Record<string, unknown>[]) {
               const cols = Object.keys(e);
@@ -323,7 +327,7 @@ describe("kept through the log", () => {
             }
           }
           const end = Number(
-            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM events")).rows[0]?.n,
+            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM log_events")).rows[0]?.n,
           );
           await applyEvents(tx, await readEvents(tx, 1, end));
         });

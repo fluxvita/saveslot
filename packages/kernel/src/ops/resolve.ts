@@ -151,7 +151,7 @@ async function resolveDeletion(
   // request carries tells nothing of a deletion the caller does not see.
   const seen = await store.read(async (tx) => {
     const r = await tx.query<{ slot: string }>(
-      "SELECT e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
+      "SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
       [req.id],
     );
     const slot = r.rows[0]?.slot;

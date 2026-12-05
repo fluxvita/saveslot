@@ -89,7 +89,7 @@ async function scopeOf(tx: ReadTx, d: StoredDecl, t: CompiledBaseTable): Promise
   // granularity: on a date table the slot's day (`today`), not the instant, whose UTC date is the
   // day before in a zone east of UTC late in the UTC day: the stretch of that day would count.
   const c = await tx.query<{ body: string | null }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'ctx'",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'ctx'",
     [d.op],
   );
   const ctx = JSON.parse(c.rows[0]?.body ?? "{}") as { now?: string; today?: string };
@@ -116,7 +116,7 @@ export async function detectPremises(
   // `by_event`): one with an item that took effect; one whose items all became candidates or wait
   // for confirmation changed nothing.
   const bases = await tx.query<{ seq: unknown; target_table: string; target_row: string }>(
-    `SELECT e.seq, e.target_table, e.target_row FROM events e
+    `SELECT e.seq, e.target_table, e.target_row FROM log_events e
      WHERE e.op = $1 AND e.type = 'write.base'
        AND EXISTS (SELECT 1 FROM base_sources b WHERE b.event_seq = e.seq AND b.status = 'applied')
      ORDER BY e.seq`,
@@ -168,7 +168,7 @@ export async function detectPremises(
       ...(changed.length > 0 ? { changed } : {}),
       ...(matched.length > 0 ? { matched } : {}),
     });
-    slot ??= (await tx.query<{ slot: string }>("SELECT slot FROM events WHERE seq = $1", [seq]))
+    slot ??= (await tx.query<{ slot: string }>("SELECT slot FROM log_events WHERE seq = $1", [seq]))
       .rows[0]?.slot;
   }
   if (blocks.length === 0) return undefined;

@@ -448,7 +448,7 @@ describe("sources, request keys and pending items", () => {
       ).toEqual([{ key: "w1", op, fingerprint: "b".repeat(64) }]);
       // The time it was used: the idempotency window runs from it.
       expect(await rows(store, "SELECT at FROM request_keys WHERE key = 'w1'")).toEqual(
-        await rows(store, `SELECT at FROM events WHERE seq = ${op}`),
+        await rows(store, `SELECT at FROM log_events WHERE seq = ${op}`),
       );
     },
     T,
@@ -829,12 +829,14 @@ describe("K12: replaying the log from an empty storage gives the same state", ()
 
   beforeAll(async () => {
     replica = await open("apply-schema-replica");
-    const events = await store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
-    const content = await store.read((tx) => tx.query("SELECT * FROM content ORDER BY seq, path"));
+    const events = await store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
+    const content = await store.read((tx) =>
+      tx.query("SELECT * FROM log_content ORDER BY seq, path"),
+    );
     await replica.write(async (tx) => {
       for (const [table, rs] of [
-        ["events", events.rows],
-        ["content", content.rows],
+        ["log_events", events.rows],
+        ["log_content", content.rows],
       ] as const) {
         for (const r of rs) {
           const cols = Object.keys(r as object);

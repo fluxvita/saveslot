@@ -57,7 +57,7 @@ const later = (a: Order, b: Order) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[
 async function inForceAt(tx: ReadTx, row: string, p: number): Promise<Map<string, Set<string>>> {
   // The ops (operation, index) whose target is the row, up to p: the heads say so.
   const heads = await tx.query<{ op: unknown; path: string; body: string | null }>(
-    `SELECT e.op, c.path, c.body FROM content c JOIN events e ON e.seq = c.seq
+    `SELECT e.op, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
      WHERE e.type = 'write.head' AND e.op <= $2 AND c.path LIKE 'ops/%/target'
        AND c.body LIKE $1`,
     [`%"${row}"%`, p],
@@ -99,9 +99,9 @@ async function inForceAt(tx: ReadTx, row: string, p: number): Promise<Map<string
     // list them (a candidate's item is not in the sources table, and apply covers it all the same).
     if (declared.length > 0) {
       const own = await tx.query<{ seq: unknown; path: string }>(
-        `SELECT c.seq, c.path FROM content c
-         JOIN events e ON e.seq = c.seq
-         JOIN content t ON t.seq = e.seq AND t.path = 'target'
+        `SELECT c.seq, c.path FROM log_content c
+         JOIN log_events e ON e.seq = c.seq
+         JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
          WHERE e.op = $1 AND e.type = 'write.base'
            AND (t.body::jsonb ->> 'op_index')::int = $2
            AND c.path ~ '^(fields/f[0-9]+|existence)/[0-9]+$'`,
@@ -180,7 +180,7 @@ export async function premiseAffected(
   const ev = await tx.query<{ path: string; body: string | null }>(
     // In the log's order: `by_reason` takes its keys in the order the reasons are met, and a
     // replayed receipt gives the first one's (04-contract §14).
-    `SELECT c.path, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
+    `SELECT c.path, c.body FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
      WHERE e.op = $1 AND e.type = 'premise.changed' ORDER BY c.seq, c.path COLLATE "C"`,
     [op],
   );

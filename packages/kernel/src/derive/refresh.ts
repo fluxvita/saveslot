@@ -358,7 +358,7 @@ async function keysPending(
   const r = await query(
     `SELECT h.partition_id FROM (
        SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
-       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       FROM derived_reads d JOIN log_content c ON c.seq = d.derived_seq AND c.path = 'key'
        WHERE d.partition_id = ANY($1)
          AND EXISTS (SELECT 1 FROM partitions pt
                      WHERE pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL)

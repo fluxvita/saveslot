@@ -17,7 +17,7 @@ export async function changersOf(
   // The operation's head event, whose sequence number is the operation's: the one who made the
   // operation. Its other events may be another actor's (`system` refreshing derived values).
   const r = await tx.query<{ op: unknown; actor: string }>(
-    "SELECT seq AS op, actor FROM events WHERE seq = ANY($1)",
+    "SELECT seq AS op, actor FROM log_events WHERE seq = ANY($1)",
     [unique] as never,
   );
   const others = r.rows.filter((x) => x.actor !== caller);

@@ -424,20 +424,21 @@ export async function recordPoint(
   let op: number;
   if (n !== undefined) {
     if (!Number.isSafeInteger(n) || n < least) throw invalid("malformed", param);
-    const r = await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events WHERE op <= $1", [
-      n,
-    ]);
+    const r = await tx.query<{ op: unknown }>(
+      "SELECT max(op) AS op FROM log_events WHERE op <= $1",
+      [n],
+    );
     op = Number(r.rows[0]?.op ?? 0);
   } else {
     const p = parseDateTime(v as string, "UTC", false);
     if (!p.ok || p.assumed) throw invalid("malformed", param);
     const r = await tx.query<{ op: unknown }>(
-      "SELECT max(op) AS op FROM events WHERE seq = op AND at <= $1",
+      "SELECT max(op) AS op FROM log_events WHERE seq = op AND at <= $1",
       [instantText(p.epochMs)],
     );
     op = Number(r.rows[0]?.op ?? 0);
   }
-  const at = await tx.query<{ at: string }>("SELECT at FROM events WHERE seq = $1", [op]);
+  const at = await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = $1", [op]);
   return { seq: op, at: at.rows[0]?.at ?? "" };
 }
 
@@ -472,7 +473,7 @@ async function cellsAsOf(tx: ReadTx, t: CompiledBaseTable, id: string, s: number
   const withholding = await withholdingIn(tx);
   const r = await tx.query<Cell>(
     `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value,
-       (SELECT e.op FROM events e WHERE e.seq = v.src_event) AS src_op,
+       (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
        ${cellWithheld("v", withholding)} AS withheld,
        ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${cols.join(", ")}
      FROM ${versions} v
@@ -514,7 +515,7 @@ async function svAsOf(tx: ReadTx, slot: string, s: number, current: number): Pro
   // answer says the sv of the time; there was none, and the rows are none either).
   const r = await tx.query<{ sv: unknown }>(
     `SELECT COALESCE(
-       (SELECT max(v.sv) FROM schema_versions v JOIN events e ON e.seq = v.switched_seq
+       (SELECT max(v.sv) FROM schema_versions v JOIN log_events e ON e.seq = v.switched_seq
         WHERE v.slot_id = $1 AND e.op <= $2 AND v.state IN ('current', 'retired')),
        (SELECT min(v.sv) FROM schema_versions v
         WHERE v.slot_id = $1 AND v.switched_seq IS NOT NULL AND v.state IN ('current', 'retired'))
@@ -562,7 +563,7 @@ async function shownAs(
   const now = { slot: slot.name, table: t };
   if (sv === slot.sv) return now;
   const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 AND v.sv = $2`,
     [slot.slot, sv],
   );
@@ -659,7 +660,7 @@ export async function asOfInTx(
   let condition: { at?: string; during?: readonly [string, string | null] } | undefined;
   let otherReads: AsOfResult["other_reads"];
   const recordedAt = async (seq: number) =>
-    (await tx.query<{ at: string }>("SELECT at FROM events WHERE seq = $1", [seq])).rows[0]?.at;
+    (await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = $1", [seq])).rows[0]?.at;
   if (position !== undefined) {
     point = { seq: position.seq, at: await recordedAt(position.seq) };
     condition = position.condition;

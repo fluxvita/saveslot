@@ -800,8 +800,9 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       const format =
         e instanceof PgliteStoreError &&
         (e.code === "format_too_old" || e.code === "format_too_new");
-      // An upgrade that failed: the step, and the database's SQLSTATE (53100: the disk is full);
-      // not its message, which may quote what the store holds.
+      // An upgrade that failed: the step, and the database's SQLSTATE (53100: the disk is full),
+      // or what the step's proof found different and where (its class and seq; 02-architecture §8
+      // «失败»); not its message, which may quote what the store holds.
       const upgradeFailed = e instanceof PgliteStoreError && e.code === "upgrade_failed";
       say("failed", {
         reason,
@@ -810,6 +811,12 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           ? {
               step: upgrade?.step ?? "unknown",
               ...(e.sqlState !== undefined ? { sql_state: e.sqlState } : {}),
+              ...(e.mismatch !== undefined
+                ? {
+                    mismatch: e.mismatch.class,
+                    ...(e.mismatch.seq !== null ? { seq: e.mismatch.seq } : {}),
+                  }
+                : {}),
               // The backup's own reason, and what differs from a backup in place.
               ...(e.cause instanceof LocalBackupError
                 ? {

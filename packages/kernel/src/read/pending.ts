@@ -121,9 +121,9 @@ export const ITEMS = `SELECT p.id, p.type, p.slot_id, p.target_table, p.target_r
     e.op AS opened_op, h.at AS opened_at, h.actor AS opened_by,
     c.body::jsonb ->> 'reason' AS reason
   FROM pending_items p
-  JOIN content c ON c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = p.id
-  JOIN events e ON e.seq = c.seq AND e.type = 'item.created'
-  JOIN events h ON h.seq = e.op`;
+  JOIN log_content c ON c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = p.id
+  JOIN log_events e ON e.seq = c.seq AND e.type = 'item.created'
+  JOIN log_events h ON h.seq = e.op`;
 
 /**
  * Where an item is, if it is within the visible range. A `schema_change` item is about the slot's
@@ -166,7 +166,7 @@ export async function pendingItemTypeInTx(
     // A `deletion` item is the deletion's (the deletion table), about its slot as a whole: within
     // the range only with every table of the slot in it, as a `schema_change` item.
     const d = await tx.query<{ slot: string }>(
-      "SELECT e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
+      "SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
       [id],
     );
     const slot = d.rows[0]?.slot;
@@ -251,8 +251,8 @@ async function resolvedOps(
 ): Promise<ReadonlyMap<string, number>> {
   if (ids.length === 0) return new Map();
   const r = await tx.query<{ item: string; op: unknown }>(
-    `SELECT c.body::jsonb ->> 'item' AS item, max(e.op) AS op FROM events e
-     JOIN content c ON c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL
+    `SELECT c.body::jsonb ->> 'item' AS item, max(e.op) AS op FROM log_events e
+     JOIN log_content c ON c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL
      WHERE e.type = 'item.resolved' AND (c.body::jsonb ->> 'item') = ANY($1)
      GROUP BY 1`,
     [[...ids]] as never,
@@ -630,7 +630,7 @@ type Table = VisibleSlot["tables"][number] | undefined;
 async function actorsOfOps(tx: ReadTx, ops: readonly number[]): Promise<Map<number, Actor>> {
   if (ops.length === 0) return new Map();
   const r = await tx.query<{ seq: unknown; actor: string }>(
-    "SELECT seq, actor FROM events WHERE seq = ANY($1)",
+    "SELECT seq, actor FROM log_events WHERE seq = ANY($1)",
     [[...new Set(ops)]] as never,
   );
   const who = await actors(
@@ -797,7 +797,7 @@ async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
   const origin = e.originEvent as number;
   const op = e.opOfEvent.get(origin) ?? origin;
   const t = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'target' AND body IS NOT NULL",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'target' AND body IS NOT NULL",
     [origin],
   );
   const target = JSON.parse(t.rows[0]?.body ?? "{}") as { intent?: Intent; op_index?: number };
@@ -807,7 +807,7 @@ async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
   }
   // A revert record is metadata no deletion lists (09 §5.5, §5.9): read as stored.
   const rv = await tx.query<{ body: string }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = $2 AND body IS NOT NULL",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = $2 AND body IS NOT NULL",
     [op, `ops/${target.op_index ?? 0}/revert`],
   );
   const revert =
@@ -845,10 +845,10 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
   // The item's draft, as its item.created names it; the draft's compiled definition and changes,
   // and the version it was written on, from the operation that submitted it (09 §4.5).
   const r = await tx.query<{ type: string; path: string; body: string | null; op: unknown }>(
-    `SELECT e.type, c.path, c.body, i.op FROM events i
-     JOIN content t ON t.seq = i.seq AND t.path = 'target'
-     JOIN events e ON e.op = i.op AND e.type IN ('schema.draft_submitted', 'schema.compiled')
-     JOIN content c ON c.seq = e.seq AND c.path IN ('target', 'compiled', 'changes')
+    `SELECT e.type, c.path, c.body, i.op FROM log_events i
+     JOIN log_content t ON t.seq = i.seq AND t.path = 'target'
+     JOIN log_events e ON e.op = i.op AND e.type IN ('schema.draft_submitted', 'schema.compiled')
+     JOIN log_content c ON c.seq = e.seq AND c.path IN ('target', 'compiled', 'changes')
      WHERE i.type = 'item.created' AND (t.body::jsonb ->> 'item') = $1`,
     [item],
   );
@@ -864,7 +864,7 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
   if (submitted === undefined || compiled === undefined || changes === undefined)
     throw new ReadError("internal", `the draft of item ${item} is not in the log as written`);
   const before = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 AND v.sv = $2`,
     [compiled.slot, submitted.base_version],
   );

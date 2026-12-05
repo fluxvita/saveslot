@@ -76,7 +76,7 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
   }>(
     `SELECT s.id, s.name, s.timezone, s.current_sv, s.policy_version, c.body
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      ORDER BY s.id`,
   );
   return r.rows
@@ -105,9 +105,9 @@ export interface RowEventsOptions {
 
 /**
  * The blocks of the events given, by their sequence numbers, as everything but a deletion's replay
- * reads them: `content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
- * not the log's. (Joined with `events` on another column instead, the planner scans the whole of
- * `content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
+ * reads them: `log_content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
+ * not the log's. (Joined with `log_events` on another column instead, the planner scans the whole of
+ * `log_content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
  * order of sequence number and path, as the log's own read (../log/log.ts `readEvents`): a receipt
  * takes its objects' key order from its blocks' order, and a replayed receipt gives the first one's
  * (04-contract §14), whatever order the database would scan them in.
@@ -122,7 +122,7 @@ export async function eventsAt(
   o: RowEventsOptions = {},
 ): Promise<StoredEvent[]> {
   const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-    `SELECT seq, type, op FROM events WHERE ${where} ORDER BY seq`,
+    `SELECT seq, type, op FROM log_events WHERE ${where} ORDER BY seq`,
     args as never,
   );
   if (heads.rows.length === 0) return [];
@@ -181,7 +181,7 @@ export async function rowEvents(
       ? []
       : await eventsAt(
           tx,
-          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM content c
+          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM log_content c
              WHERE c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = ANY($1))`,
           [items],
           o,
@@ -245,7 +245,7 @@ export async function verFromWrite(
 ): Promise<Fallback<OpNumber>> {
   const r = await tx.query<{ v: unknown; read_task: string | null; same: boolean }>(
     `SELECT v.rec_from AS v, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
-     FROM "${verTable}" v JOIN events e ON e.seq = v.rec_from
+     FROM "${verTable}" v JOIN log_events e ON e.seq = v.rec_from
      WHERE v.row_id = $1 AND v.intent <> 'schema_switch' AND e.actor = $2
        AND ${taskKnown("e.seq")}
      ORDER BY (${byCaller("$2", "$3")}) DESC, v.rec_from DESC LIMIT 1`,
@@ -271,7 +271,7 @@ export async function svFromWrite(
     same: boolean;
   }>(
     `SELECT e.seq, c.body, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
-     FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'request'
+     FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'request'
      -- A write head's request is metadata no deletion lists (09 §5.9: only a source's is).
      WHERE e.type = 'write.head' AND e.slot = $1 AND e.actor = $2
        AND ${taskKnown("e.seq")}
@@ -359,10 +359,10 @@ export async function deletionsSince(
 ): Promise<{ op: number; deletion: string }[]> {
   const after = [...versions].filter((v) => v > seen && v < op);
   if (after.length === 0) return [];
-  // The deletion events first, by `events`' key; then their target blocks, each by `content`'s
-  // key (`readableContentOf`: a join on `seq = ANY` can scan the whole of `content`).
+  // The deletion events first, by `log_events`' key; then their target blocks, each by `log_content`'s
+  // key (`readableContentOf`: a join on `seq = ANY` can scan the whole of `log_content`).
   const deletions = await tx.query<{ seq: unknown }>(
-    `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    `SELECT seq FROM log_events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
     [after] as never,
   );
   if (deletions.rows.length === 0) return [];

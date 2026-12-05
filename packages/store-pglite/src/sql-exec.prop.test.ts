@@ -107,7 +107,7 @@ function functionsIn(tree: unknown, out: Set<string> = new Set()): Set<string> {
 
 /**
  * The functions of the kernel's own lookups for the read record. The lookup of a row's version
- * (store/version-ops.ts) reads `events` for the deletions that closed its cells, and so is one of
+ * (store/version-ops.ts) reads `log_events` for the deletions that closed its cells, and so is one of
  * these; it takes `max` of the versions and `bool_or` of whether one is a correction.
  */
 const LOOKUP = new Set(["to_char", "max", "bool_or"]);

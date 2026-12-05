@@ -1,3 +1,5 @@
+import type { UpgradeMismatch } from "@fluxvita/saveslot-kernel";
+
 /**
  * What went wrong, as a stable code. A code PGlite's backend has too means the same thing here.
  *
@@ -63,16 +65,22 @@ export class PostgresStoreError extends Error {
   readonly sqlState: string | undefined;
   /** With `upgrade_failed`: the step that failed, as `5->6`. */
   readonly step: string | undefined;
+  /**
+   * With `upgrade_failed`: what the step's proof that it changed nothing found different, its
+   * class and `seq` (02-architecture §8 «失败»); there is no SQLSTATE then.
+   */
+  readonly mismatch: UpgradeMismatch | undefined;
 
   constructor(
     code: ErrorCode,
     message: string,
-    opts: { cause?: unknown; sqlState?: string; step?: string } = {},
+    opts: { cause?: unknown; sqlState?: string; step?: string; mismatch?: UpgradeMismatch } = {},
   ) {
     super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = "PostgresStoreError";
     this.code = code;
     this.sqlState = opts.sqlState;
     this.step = opts.step;
+    this.mismatch = opts.mismatch;
   }
 }

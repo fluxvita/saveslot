@@ -173,7 +173,7 @@ export async function derivedPositions(
   if (partitions.length > 0) {
     const h = await tx.query<{ partition_id: string; derived_seq: unknown; table_id: string }>(
       `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq, pt.derived_table_id AS table_id
-       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       FROM derived_reads d JOIN log_content c ON c.seq = d.derived_seq AND c.path = 'key'
        JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
        WHERE d.partition_id = ANY($1)
        ORDER BY d.partition_id, d.derived_seq DESC`,
@@ -209,7 +209,7 @@ export async function derivedPositions(
   const present = new Set<string>();
   for (const seq of new Set([...candidates.values()].map((c) => c.seq))) {
     const there = await tx.query<{ path: string }>(
-      `SELECT path FROM content WHERE seq = $1 AND path IN ('key', 'checksum')
+      `SELECT path FROM log_content WHERE seq = $1 AND path IN ('key', 'checksum')
          AND removed_by IS NULL AND placeholder_of IS NULL`,
       [seq],
     );
@@ -221,7 +221,7 @@ export async function derivedPositions(
 /** Whether a deletion not withdrawn lists or removed the `checksum` of a derived write. */
 async function checksumTaken(tx: ReadTx, seq: number): Promise<boolean> {
   const r = await tx.query(
-    `SELECT 1 FROM content c WHERE c.seq = $1 AND c.path = 'checksum'
+    `SELECT 1 FROM log_content c WHERE c.seq = $1 AND c.path = 'checksum'
        AND (c.removed_by IS NOT NULL
          OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = 'checksum'))`,
     [seq],

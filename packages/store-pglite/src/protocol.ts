@@ -10,7 +10,7 @@
 // issued. Only one session is open at a time (the main thread queues transactions; the worker
 // refuses a second `begin`).
 
-import type { SqlUpgradeStep, SqlValue } from "@fluxvita/saveslot-kernel";
+import type { SqlValue, UpgradeMismatch, UpgradeStepSpec } from "@fluxvita/saveslot-kernel";
 
 /** How PGlite is configured to reach stable storage. See durability.ts. */
 export type Durability = "host-fsync" | "pglite-default";
@@ -27,9 +27,9 @@ export interface OpenParams {
   readonly oldestFormat: number;
   /**
    * The steps of the upgrade: the kernel's (`UPGRADE_STEPS`, functions the worker takes from the
-   * kernel itself: a function does not cross to it), or a test's, as statements.
+   * kernel itself: a function does not cross to it), or a test's, as data (`UpgradeStepSpec`).
    */
-  readonly upgradeSteps: "kernel" | readonly SqlUpgradeStep[];
+  readonly upgradeSteps: "kernel" | readonly UpgradeStepSpec[];
   readonly metaKeys: {
     readonly storageFormat: string;
     readonly ownershipEpoch: string;
@@ -147,6 +147,8 @@ export interface WireError {
   readonly code?: ErrorCode;
   /** PostgreSQL SQLSTATE, when the error came from the database. */
   readonly sqlState?: string;
+  /** With `upgrade_failed`: what the step's proof found different (no SQLSTATE then). */
+  readonly mismatch?: UpgradeMismatch;
 }
 
 export type Reply =
