@@ -403,6 +403,10 @@ export class ExportFileReader {
       if (this.slotTombstoneBy.has(whole.deletion)) continue;
       const covered =
         slot !== undefined && ((goneUpto.get(slot) ?? 0) >= highest || pendingSlots.has(slot));
+      // Only a cancelled one is skipped when covered. An uncancelled one here has no tombstone in the
+      // file, so it is pending at the end; a segment writing its placeholders must list it
+      // (`closeSegment`), so `pendingAtEnd` below adds it whatever this test says: the condition
+      // cannot change the result, and is kept to say what is meant.
       if (this.cancelled.has(whole.deletion) && covered) continue;
       out.add(confirmed);
     }
@@ -433,10 +437,10 @@ export class ExportFileReader {
         throw bad("a listed slot deletion's tombstone is not the file's");
       if (e.state === "pending" && !this.segmentPlaceholderSlots.has(e.slot_id))
         throw bad("a slot deletion listed as pending has no placeholder in the segment");
-      // The same deletion in two segments: as pending, then as executed (a later export).
-      const before = this.listed.get(e.deletion);
-      if (before === undefined || (before.state === "pending" && e.state === "executed"))
-        this.listed.set(e.deletion, e);
+      // The same deletion in two segments (pending, then executed in a later export): the first is
+      // kept; only its slot is read afterwards (the tombstones needed are decided by the file's
+      // tombstones and cancellations).
+      if (!this.listed.has(e.deletion)) this.listed.set(e.deletion, e);
     }
     for (const d of this.segmentTombstones)
       if (listedHere.get(d)?.state !== "executed") throw bad("a slot's tombstone is not listed");
