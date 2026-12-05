@@ -1065,6 +1065,52 @@ describe("a write in the stretch whose blocks on the row were all removed is no 
   );
 });
 
+describe("a candidate made effective by one deletion, its source deleted by another", () => {
+  it(
+    "a ver before both: the same answer before and after (the second stretch starts at the candidate's own write)",
+    async () => {
+      const build = async () => {
+        const a = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = a.ops[0].target.row as string;
+        await w(
+          [{ intent: "update", table: "lunches", row, ver: a.ops[0].ver, set: { place: "cafe" } }],
+          "the cafe, said by B",
+        );
+        // From A's ver after B: a candidate.
+        const cand = await w(
+          [{ intent: "update", table: "lunches", row, ver: a.ops[0].ver, set: { place: "park" } }],
+          "the park, said by W",
+          O,
+        );
+        expect(cand.ops[0].fields.place.result).toBe("candidate");
+        // D1 deletes B: W takes effect at D1 (its cells recorded by D1's restatement).
+        const d1 = await deleteSaid("the cafe, said by B");
+        // D2 deletes W: its stretch starts at W's own write (a candidate, no cell of its own).
+        const d2 = await deleteSaid("the park, said by W");
+        return {
+          deletion: d2,
+          also: [d1],
+          x: { row, ver: a.ops[0].ver as string, d1: d1.seq as number },
+        };
+      };
+      const probe = (x: { row: string; ver: string }) =>
+        answer(() =>
+          w(
+            [{ intent: "update", table: "lunches", row: x.row, ver: x.ver, set: { amount: "15" } }],
+            "15",
+          ),
+        );
+      const [before, after, { erased, after: x }] = await twice(build, probe);
+      expect(erased.map((e) => Number(e["c"]))).toContain((x as Any).d1);
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+});
+
 describe("same value and conflicts read the log, not the cells", () => {
   it(
     "an older ver in the stretch: the value seen again is no change, an untouched field merges",
