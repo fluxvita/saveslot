@@ -340,40 +340,34 @@ export function slotTableOf(physicalName: string): string | undefined {
 
 /**
  * The residue of one privacy deletion, as the place `residue` of its states
- * (04-contract-types §4.8 `DeletionState`, 02-architecture §7 «物理删除按时执行»):
- * - `retained`, since the confirmation, until the clean-up after the physical deletion (`due`, the
- *   deletion's expiry); `overdue` once executed with a clean-up not done covering it since;
- * - `retained` with `missing` and no `due` where it cannot be cleaned up in place (the store's
- *   `residueMode`, or a clean-up refused for want of a grant): it stays until the grants are given;
- * - `expired` once the progress has passed its tombstone, with no `since`: the progress records up
- *   to which tombstone, not when each deletion's was cleaned up.
+ * (04-contract-types §4.8 `DeletionState`, 02-architecture §7 «物理删除按时执行»), listed only while
+ * there is residue: once the deletion is executed (its tombstone written) and until the clean-up
+ * is done after it. `retained` since the execution: `due` the next try when a clean-up not done
+ * covered it, `overdue` then; where it cannot be cleaned up in place (the store's `residueMode`,
+ * or a clean-up refused for want of a grant), `missing` and no `due`. Not executed, or cleaned up
+ * (the progress past its tombstone): not listed.
  */
 export interface ResiduePlaceState {
   readonly place: "residue";
-  readonly state: "retained" | "expired";
-  readonly since?: Instant;
+  readonly state: "retained";
+  readonly since: Instant;
   readonly due?: Instant;
   readonly overdue?: true;
   readonly missing?: readonly ResidueGrant[];
 }
 
-/** The residue's state of one deletion, from what is known of it and of the store. */
+/** The residue's state of one deletion, from what is known of it and of the store; undefined: none. */
 export function residueStateOf(o: {
-  /** When the deletion was confirmed. */
-  readonly confirmedAt: Instant;
-  /** When it is due (the end of its grace period). */
-  readonly dueAt: Instant;
-  /** Its tombstone, once executed; null before. */
-  readonly tombstoneSeq: number | null;
+  /** Its tombstone and when it was written, once executed; null before. */
+  readonly executed: { readonly seq: number; readonly at: Instant } | null;
   /** The residue progress (`residueProgressOf`): the last tombstone cleaned up after, 0 for none. */
   readonly progress: number;
   readonly residueMode?: ResidueMode;
   /** The last clean-up on this store not done (`residueStatus`), if it was. */
   readonly notDone?: ResidueNotDone;
-}): ResiduePlaceState {
-  if (o.tombstoneSeq !== null && o.progress >= o.tombstoneSeq) {
-    return { place: "residue", state: "expired" };
-  }
+}): ResiduePlaceState | undefined {
+  if (o.executed === null || o.progress >= o.executed.seq) return undefined;
+  const since = o.executed.at;
   const refused =
     o.residueMode !== undefined && o.residueMode !== "in_place"
       ? o.residueMode.missing
@@ -384,22 +378,25 @@ export function residueStateOf(o: {
     return {
       place: "residue",
       state: "retained",
-      since: o.confirmedAt,
+      since,
       ...(refused.length > 0 ? { missing: refused } : {}),
     };
   }
-  // Overdue: a clean-up not done was for this tombstone (its plan from `fromSeq` to `upTo`).
-  const overdue =
-    o.tombstoneSeq !== null &&
+  // A clean-up not done was for this tombstone (its plan from `fromSeq` to `upTo`): overdue, due
+  // at its next try.
+  const covering =
     o.notDone !== undefined &&
-    o.notDone.fromSeq <= o.tombstoneSeq &&
-    o.tombstoneSeq <= o.notDone.upTo;
+    o.notDone.fromSeq <= o.executed.seq &&
+    o.executed.seq <= o.notDone.upTo
+      ? o.notDone
+      : undefined;
+  if (covering === undefined) return { place: "residue", state: "retained", since };
   return {
     place: "residue",
     state: "retained",
-    since: o.confirmedAt,
-    due: o.dueAt,
-    ...(overdue ? { overdue: true as const } : {}),
+    since,
+    ...(covering.nextAt !== null ? { due: covering.nextAt } : {}),
+    overdue: true,
   };
 }
 
