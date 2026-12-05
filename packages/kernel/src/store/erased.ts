@@ -1,10 +1,8 @@
-// The stretches of record time a tombstone erases from the rows it touches (the decision record
-// docs/zh-CN/process/decisions/version-table-after-erasure.md §1, §2, §4): which rows a deletion
-// touches and from which operation, worked out from metadata blocks only (the confirmation's
-// `positions`, the events' `target`s and `results/*/target`s), so that live and replayed stores
-// agree; and the stretches recorded (`erased_stretches`), for the reads and the write path.
-//
-// Interfaces for the tombstone's apply (C1a), the reads (C1b) and the write path (C1c).
+// The stretches of record time a tombstone erases from the rows it touches (03-deletion
+// «删除执行时的版本表»): which rows a deletion touches and from which operation, worked out from
+// metadata blocks only (the confirmation's `positions`, the events' `target`s and
+// `results/*/target`s), so that live and replayed stores agree; and the stretches recorded
+// (`erased_stretches`), for the tombstone's apply, the reads and the write path.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "./ports.ts";
@@ -18,15 +16,15 @@ export interface TouchedRow {
   readonly o: Seq;
 }
 
-/** The blocks of a `write.base` that are a contribution's (§1): only these touch its row. */
+/** The blocks of a `write.base` that are a contribution's ("the rows or entities touched"): only these touch its row. */
 const CONTRIBUTION = /^(?:(?:fields|sources|literal|span)\/f\d+\/\d+|span\/existence\/\d+)$/;
 
 /**
  * The rows and entities deletion `confirmed` (its `deletion.confirmed`'s seq, c) touches, each with
- * o (§1, §2): a row is touched when the confirmation's `positions` list a contribution block of a
+ * o ("the rows or entities touched", "the start o"): a row is touched when the confirmation's `positions` list a contribution block of a
  * `write.base` on it; o is the earliest such write's operation, or earlier, the operation of a
  * deletion confirmation or cancellation E whose `restated/*` blocks it lists, when E lists the row
- * in its `results/<k>/target` or touches it by §1 itself (a cancellation as the deletion it cancels).
+ * in its `results/<k>/target` or touches it by the first rule itself (a cancellation as the deletion it cancels).
  * Only rows with `o < c`. Sorted by table, then row.
  */
 export async function touchedByDeletion(
@@ -41,7 +39,7 @@ export async function touchedByDeletion(
     );
     return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
   };
-  /** The rows a list of positions touches by §1, with the earliest write's operation on each. */
+  /** The rows a list of positions touches by the first rule, with the earliest write's operation on each. */
   const byContribution = async (positions: readonly { seq: number; path: string }[]) => {
     const seqs = [...new Set(positions.filter((p) => CONTRIBUTION.test(p.path)).map((p) => p.seq))];
     const out = new Map<string, { table: string; row: string; o: number }>();
@@ -62,7 +60,7 @@ export async function touchedByDeletion(
   };
   const listed = await positionsOf(confirmed);
   const touched = await byContribution(listed);
-  // §2's second half: the events whose restatements the deletion lists.
+  // The start o's second half: the events whose restatements the deletion lists.
   const restatedIn = [
     ...new Set(listed.filter((p) => p.path.startsWith("restated/")).map((p) => p.seq)),
   ];
@@ -85,7 +83,7 @@ export async function touchedByDeletion(
           return [`${t.table}\u0000${t.row ?? t.entity}`];
         }),
       );
-      // A cancellation touches by §1 as the deletion it cancels: that deletion's positions.
+      // A cancellation touches by the first rule as the deletion it cancels: that deletion's positions.
       let ownSeq = seq;
       if (e.type === "deletion.cancelled") {
         const t = await tx.query<{ confirmed_seq: unknown }>(
@@ -94,7 +92,9 @@ export async function touchedByDeletion(
            WHERE c.seq = $1 AND c.path = 'target' AND c.body IS NOT NULL`,
           [seq],
         );
-        ownSeq = Number(t.rows[0]?.confirmed_seq ?? seq);
+        const cancelled = t.rows[0]?.confirmed_seq;
+        if (cancelled == null) throw new Error(`no deletion the cancellation ${seq} cancels`);
+        ownSeq = Number(cancelled);
       }
       const itsOwn = await byContribution(await positionsOf(ownSeq));
       for (const [key, x] of touched) {
@@ -135,6 +135,6 @@ export async function erasedStretches(
   return out;
 }
 
-/** Whether operation `op` falls in one of `stretches` (o ≤ op < c, §5). */
+/** Whether operation `op` falls in one of `stretches` (o ≤ op < c). */
 export const inErasedStretch = (stretches: readonly ErasedStretch[], op: number): boolean =>
   stretches.some((s) => s.from <= op && op < s.to);

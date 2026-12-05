@@ -1127,8 +1127,12 @@ async function physicalTablesOf(
     }
   }
   const names = [...found.keys()];
+  // The catalog read with this statement's snapshot, not `to_regclass`: that answers from the
+  // connection's catalog cache, which can still say "absent" after another process made it.
   const there = await tx.query<{ n: string }>(
-    `SELECT n FROM unnest($1::text[]) AS n WHERE to_regclass('"' || n || '__ver"') IS NOT NULL`,
+    `SELECT n FROM unnest($1::text[]) AS n WHERE EXISTS (
+       SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+       WHERE s.nspname = 'public' AND c.relname = n || '__ver')`,
     [names] as never,
   );
   for (const n of there.rows.map((x) => x.n).sort()) {
