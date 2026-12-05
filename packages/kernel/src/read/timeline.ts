@@ -15,6 +15,7 @@ import type { ReadEntry } from "../audit/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
 import { contentThrough, mapsBetween, slotVersions, versionAt } from "../schema/index.ts";
+import { erasedStretches } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
 import { versionOps } from "../store/version-ops.ts";
@@ -43,7 +44,7 @@ import {
 } from "./types.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER_AT = versionOps("v", "$2");
+const VER_AT = (physical: string) => versionOps("v", physical, "$2");
 
 /** An item's or entry's business time while it is worked out: `[from, to)`, `to` null when open. */
 interface Span {
@@ -192,6 +193,8 @@ export async function timelineInTx(
   });
   const upTo = position?.seq ?? latest;
   const events = (await baseEvents(tx, t.id, target.id)).filter((e) => e.op <= upTo);
+  // The stretches of record time executed deletions erased from the target.
+  const stretches = (await erasedStretches(tx, t.id, [target.id])).get(target.id) ?? [];
   // The premises declared on the row, by op; a restatement or clearing has no base write.
   const declaring = await declaringOps(tx, target.id, upTo, target.named.slot);
   const opIndexOf = (e: BaseEvent) =>
@@ -250,6 +253,9 @@ export async function timelineInTx(
     const f = t.fields.find((x) => x.id === fieldId);
     if (f === undefined) return undefined;
     const op = e.op;
+    // An operation in (o, c] of a stretch an executed deletion erased: its before is not given
+    // (04-contract «`history`»; 03-deletion «删除执行时的版本表»).
+    if (stretches.some((x) => x.from < op && op <= x.to)) return undefined;
     // An earlier base write of the same request on the field, over this point: its value is the
     // one before (the version table keeps only the state after the whole operation).
     for (const p of events) {
@@ -596,8 +602,8 @@ export async function timelineInTx(
 
   // The version, as of the first page's operation (the current one on a first page).
   const vr = await tx.query<{ v: unknown }>(
-    `SELECT max(${VER_AT.op}) AS v FROM ${versions} v
-     WHERE v.row_id = $1 AND ${VER_AT.where}`,
+    `SELECT max(${VER_AT(versions).op}) AS v FROM ${versions} v
+     WHERE v.row_id = $1 AND ${VER_AT(versions).where}`,
     [target.id, upTo],
   );
   const verOp = vr.rows[0]?.v;
@@ -628,6 +634,8 @@ export async function timelineInTx(
     total: keyed.length,
     ...(next !== undefined ? { next_position: next } : {}),
     entries: page,
+    // On every page: the target has a stretch of record time it cannot be read in.
+    ...(stretches.length > 0 ? { partially_deleted: true as const } : {}),
     ...(reads.length > 0
       ? {
           reads: reads.map((r) => ({

@@ -44,12 +44,13 @@ import {
   parseDateTime,
 } from "../request/index.ts";
 import { computedAtRead } from "../rules/index.ts";
+import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
 import { versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
-import { danglingOf, revokedTargets } from "./dangling.ts";
+import { danglingOf, erasedTargets, revokedTargets } from "./dangling.ts";
 import { rowDetails } from "./detail.ts";
 import { type CellEnds, stretchEnds } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
@@ -79,7 +80,7 @@ import {
 import { readableCell, segmentsOf } from "./versions.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER_AT = versionOps("v", "$2");
+const VER_AT = (physical: string) => versionOps("v", physical, "$2");
 
 export interface HistoryInput {
   readonly actor: PrincipalId;
@@ -497,8 +498,8 @@ async function versionAsOf(
 ): Promise<{ op: number; corrected: boolean } | undefined> {
   const { versions } = physical(t);
   const r = await tx.query<{ v: unknown; c: boolean | null }>(
-    `SELECT max(${VER_AT.op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
-     WHERE v.row_id = $1 AND ${VER_AT.where}`,
+    `SELECT max(${VER_AT(versions).op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+     WHERE v.row_id = $1 AND ${VER_AT(versions).where}`,
     [id, s],
   );
   const x = r.rows[0];
@@ -751,7 +752,14 @@ export async function asOfInTx(
     from?: string;
     to?: string | null;
   }[] = [];
-  if (recorded !== undefined) {
+  // A row inside a stretch an executed deletion erased (o ≤ X < c) has no cell at X: it is not
+  // listed, and the result says something was left out (data-model 03-deletion «删除执行时的版本表»).
+  const erased = inErasedStretch(
+    (await erasedStretches(tx, src.id, [target.id])).get(target.id) ?? [],
+    point.seq,
+  );
+  if (erased) partial = true;
+  if (recorded !== undefined && !erased) {
     const cells = await cellsAsOf(tx, src, target.id, point.seq);
     const ver = `h${recorded.op}.${restore}`;
     // Ref values naming a target revoked then (`dangling_ref`), in tables the caller can see.
@@ -772,6 +780,21 @@ export async function asOfInTx(
       // as merged (the decision on interval ends, §1, §2).
       const ends = stretchEnds(src, cells, segments);
       const revoked = await gone(segments.map((s) => s.values));
+      // Ref targets inside an erased stretch then: not revoked, and the row is partially deleted.
+      const erasedRefs = await erasedTargets(
+        tx,
+        src,
+        target.named.slot.tables,
+        segments.map((s) => ({ values: s.values })),
+        point.seq,
+      );
+      const refErased = (values: Readonly<Record<string, unknown>>) =>
+        src.fields.some(
+          (f) =>
+            f.type === "ref" &&
+            typeof values[f.id] === "string" &&
+            erasedRefs.has(values[f.id] as string),
+        );
       // Each stretch kept, with its ends; in order: by start, those whose start is withheld after
       // the others, in their real order (§4).
       const kept: {
@@ -851,7 +874,7 @@ export async function asOfInTx(
                 : {}),
               ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),
               // A value or an end a removed contribution gave then: not given (03-deletion «版本表»).
-              ...(s.withheld.length > 0 || fromWithheld || toWithheld
+              ...(s.withheld.length > 0 || fromWithheld || toWithheld || refErased(s.values)
                 ? { partially_deleted: true as const }
                 : {}),
             };
@@ -870,10 +893,13 @@ export async function asOfInTx(
       }
       const revoke = cells.find((c) => c.field_id === "existence" && c.revoked === true);
       const dangling = danglingOf(src, values, await gone([values]));
+      // A ref target inside an erased stretch then: not revoked, and the row is partially deleted.
+      const erasedRef =
+        (await erasedTargets(tx, src, target.named.slot.tables, [{ values }], point.seq)).size > 0;
       const marks: Marks = {
         ...(recorded.corrected ? { corrected: true as const } : {}),
         ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),
-        ...(withheld ? { partially_deleted: true as const } : {}),
+        ...(withheld || erasedRef ? { partially_deleted: true as const } : {}),
         // The revoke's own operation, not when its cell was last cut.
         ...(revoke !== undefined ? { revoked: { seq: Number(revoke.src_op) as never } } : {}),
       };

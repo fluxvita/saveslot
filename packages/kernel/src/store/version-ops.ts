@@ -16,24 +16,52 @@
  * not depend on the cell: the deletion events are taken once (by `events_type`) and each closed
  * cell looked up among them, not `events` once per cell.
  *
+ * At the start o of a stretch a tombstone erased (03-deletion «删除执行时的版本表»), a cell closed
+ * there by a confirmation or cancellation E gives E as a version only when E is a change of the row
+ * by its metadata: its results list the row with an outcome other than `sources_changed`
+ * (01-objects «版本标记 `ver`»). The cells E opened went with the stretch; what is left at o must
+ * not make an E that only changed the row's sources one of its versions.
+ *
  * A cancellation is listed because it changes the row or entity as a confirmation does (03-deletion
  * «重放规则», the `ver` row). One that only closes cells is not reached by a case: it puts back what
  * the deletion took out, so it opens cells as well as closing those the deletion opened; it is kept
  * so that the rule is the specification's, not that of the cases known.
  */
-const closedByDeletion = (v: string): string =>
+const closedByDeletion = (v: string, table: string): string =>
   `(${v}.rec_to IN (SELECT d.seq FROM events d
-     WHERE d.type IN ('deletion.confirmed', 'deletion.cancelled')))`;
+     WHERE d.type IN ('deletion.confirmed', 'deletion.cancelled'))
+   AND (NOT EXISTS (SELECT 1 FROM erased_stretches x
+          WHERE x.table_id = '${table}' AND x.row_id = ${v}.row_id AND x.rec_from = ${v}.rec_to)
+        OR EXISTS (SELECT 1 FROM content r
+          WHERE r.seq = ${v}.rec_to AND r.path LIKE 'results/%/target' AND r.body IS NOT NULL
+            AND r.body::jsonb ->> 'outcome' <> 'sources_changed'
+            AND r.body::jsonb ->> 'table' = '${table}'
+            AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = ${v}.row_id)))`;
 
 /**
- * SQL fragments for the versions of the cells of alias `v`, up to operation `upTo` (an SQL
+ * The base table ID a physical table's name carries (`t_<table>_v<n>`, quoted or not, its
+ * version table's too), checked by shape: it goes into SQL as a literal.
+ */
+export function tableIdOf(physical: string): string {
+  const m = /^"?t_(t[1-9][0-9]{0,8})_v[1-9][0-9]{0,8}(?:__ver)?"?$/.exec(physical);
+  if (m === null) throw new Error(`not a physical table name: ${JSON.stringify(physical)}`);
+  return m[1] as string;
+}
+
+/**
+ * SQL fragments for the versions of the cells of alias `v` of version table `physical` (its
+ * physical table's name, by which its base table is known), up to operation `upTo` (an SQL
  * expression; every operation when absent):
  * - `where`: the cell gives a version up to `upTo`;
  * - `op`: the version it gives (the later of the two when it gives both); NULL when it gives none.
  * `max(op)` over a row's cells filtered by `where` is its `ver`'s operation.
  */
-export function versionOps(v: string, upTo?: string): { where: string; op: string } {
-  const { opened: o, closed: c } = versionOpsApart(v, upTo);
+export function versionOps(
+  v: string,
+  physical: string,
+  upTo?: string,
+): { where: string; op: string } {
+  const { opened: o, closed: c } = versionOpsApart(v, physical, upTo);
   const opened = o.where;
   const closed = c.where;
   return {
@@ -49,7 +77,7 @@ export function versionOps(v: string, upTo?: string): { where: string; op: strin
  * it, without the row condition, for every row.
  */
 export function lastVerSql(table: string, everyRow = false): string {
-  const { where, op } = versionOps("v");
+  const { where, op } = versionOps("v", table);
   return `UPDATE "${table}" b SET last_ver = (SELECT max(${op}) FROM "${table}__ver" v
      WHERE v.row_id = b.row_id AND ${where})${everyRow ? "" : " WHERE b.row_id = $1"}`;
 }
@@ -60,6 +88,7 @@ export function lastVerSql(table: string, everyRow = false): string {
  */
 export function versionOpsApart(
   v: string,
+  physical: string,
   upTo?: string,
 ): { opened: { where: string }; closed: { where: string } } {
   return {
@@ -67,7 +96,7 @@ export function versionOpsApart(
       where: `(${v}.intent <> 'schema_switch'${upTo === undefined ? "" : ` AND ${v}.rec_from <= ${upTo}`})`,
     },
     closed: {
-      where: `(${closedByDeletion(v)}${upTo === undefined ? "" : ` AND ${v}.rec_to <= ${upTo}`})`,
+      where: `(${closedByDeletion(v, tableIdOf(physical))}${upTo === undefined ? "" : ` AND ${v}.rec_to <= ${upTo}`})`,
     },
   };
 }

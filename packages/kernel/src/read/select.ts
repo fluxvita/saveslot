@@ -24,7 +24,7 @@ import type { Condition, Literal, QueryPlan } from "./params.ts";
 import { type Actor, ReadError } from "./types.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
-const VER = versionOps("v");
+const VER = (physical: string) => versionOps("v", physical);
 
 /** A selected row: a row of an event or timeless table, or a segment of a state table's entity. */
 export interface SelectedRow {
@@ -59,6 +59,11 @@ export interface RowFacts {
   readonly premises?: PremiseFacts;
   /** The targets of the rows' ref values revoked as read (`revokedTargets`); absent: none asked. */
   readonly revokedTargets?: ReadonlySet<string>;
+  /**
+   * The targets of the rows' ref values inside a stretch an executed deletion erased, at the
+   * record time read (`erasedTargets`): the referencing row is `partially_deleted`.
+   */
+  readonly erasedTargets?: ReadonlySet<string>;
 }
 
 /** The changed premises of rows, and their declarers by ID as named now. */
@@ -407,8 +412,8 @@ export async function rowFacts(
   const flags = new Map<string, Flag[]>();
   if (unique.length === 0) return { ver, revokedBy, corrected, correctSpans: new Map(), flags };
   const vr = await tx.query<{ id: string; v: unknown; c: boolean }>(
-    `SELECT v.row_id AS id, max(${VER.op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
-     WHERE v.row_id = ANY($1) AND ${VER.where} GROUP BY v.row_id`,
+    `SELECT v.row_id AS id, max(${VER(versions).op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+     WHERE v.row_id = ANY($1) AND ${VER(versions).where} GROUP BY v.row_id`,
     [unique] as never,
   );
   for (const x of vr.rows) {

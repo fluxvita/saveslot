@@ -251,6 +251,11 @@ export interface QueryReadResult {
   /** The next page's position, unsigned (the service layer wraps it as `next_cursor`). */
   readonly next_position?: string;
   readonly rows: readonly Row[];
+  /**
+   * Read at a moment (a later page reads at its first page's), and a row of the table lies then in
+   * a stretch an executed deletion erased: such a row is not listed (03-deletion «删除执行时的版本表»).
+   */
+  readonly partially_deleted?: true;
   readonly warnings?: readonly ReadWarning[];
 }
 
@@ -373,6 +378,11 @@ export interface TimelineResult {
   readonly total: number;
   readonly next_position?: string;
   readonly entries: readonly TimelineEntry[];
+  /**
+   * The target has a stretch of record time an executed deletion erased: on every page; the
+   * operations in it have no `before` for the target.
+   */
+  readonly partially_deleted?: true;
   readonly reads?: readonly {
     readonly read: string;
     readonly seq: Seq;
@@ -429,4 +439,9 @@ export interface ChangesResult {
   readonly next_position?: string;
   /** Newest first. */
   readonly changes: readonly ChangeEntry[];
+  /**
+   * A row of the target has a stretch of record time an executed deletion erased sharing an
+   * operation with the window: that time is not without change, it cannot be read.
+   */
+  readonly partially_deleted?: true;
 }

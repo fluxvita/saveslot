@@ -579,6 +579,8 @@ type WhereOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "contains" | "is_nu
 interface QueryResult extends CommonResult, PageResult {
   table: TableName; slot: SlotName; sv: Sv;
   rows: Row[];
+  /** Read at a moment (a later page reads at its first page's), and a row of the table lies then in a stretch an executed deletion erased: such a row is not listed (data-model 03-deletion "Reading as of one moment"). */
+  partially_deleted?: true;
 }
 ```
 
@@ -708,6 +710,8 @@ interface TimelineResult extends CommonResult, PageResult {
   entries: TimelineEntry[];      // newest first
   /** The reads (of any connection) that read each version; seq is the version read. No query conditions are given. Given on the first page only. */
   reads?: Array<{ read: ReadId; seq: Seq; at: Instant; actor: Actor; task?: string }>;
+  /** The target has a stretch of record time an executed deletion erased (data-model 03-deletion "The version table when a deletion is executed"): given on every page. For operations numbered in (o, c] of a stretch [o, c), the row's before is not given; o keeps its own. */
+  partially_deleted?: true;
 }
 
 interface TimelineEntry {
@@ -766,7 +770,7 @@ interface AsOfResult extends CommonResult, PageResult {
   sv: Sv;                        // the schema version at that time, by which values are interpreted
   timezone: string;              // the slot's current time zone (same as timezone in catalog): instants in the result are shown in it
   rows: Row[];                   // ver is a HistoricalVer, historical: true; empty if the target did not exist at that time
-  /** Something was not given for a deletion still pending: a row carries partially_deleted, or a stretch is not listed (no value and no start given; or, with valid_at, only the end not given could decide whether it hits).
+  /** Something was not given for a deletion: a row carries partially_deleted, or a stretch is not listed (no value and no start given; or, with valid_at, only the end not given could decide whether it hits), these for a deletion still pending; or a row or entity lies at this moment in a stretch an executed deletion erased, and is not listed.
    *  Given when the result is empty too: that is not the target missing then. */
   partially_deleted?: true;
   other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // with as_of: {task}: the other reads of this target by the same task
@@ -785,13 +789,16 @@ interface ChangesResult extends CommonResult, PageResult {
   /** Newest first. One entry is the change one operation made to one row / entity. */
   changes: Array<{
     seq: Seq; recorded_at: Instant; actor: Actor;
-    intent: VersionIntent;       // includes deletion, deletion_cancelled: versions produced by a deletion confirmation or cancellation
+    intent: VersionIntent;       // includes deletion, deletion_cancelled: versions produced by a deletion confirmation or cancellation; deletion also for the entry at the start o of a stretch an executed deletion erased, whose seq, actor and recorded_at are then operation o's
     target: TargetRef;
-    /** Lists only the fields whose value actually changed; dropped fields do not appear. The operation that made this row / entity begin to exist always has an entry, and fields can be empty (it wrote values only to fields dropped later); an entry with empty fields can only be an addition. Event tables, timeless tables: one object per field. State tables: each field is an array ordered by interval, each segment with its own interval (the same shape as TimelineField[] in timeline). "*" is whether this row / this segment exists, given when a revoke or the undo of a revoke changes it. */
+    /** Lists only the fields whose value actually changed; dropped fields do not appear. The operation that made this row / entity begin to exist always has an entry, and fields can be empty (it wrote values only to fields dropped later); an entry with empty fields can only be an addition. Event tables, timeless tables: one object per field. State tables: each field is an array ordered by interval, each segment with its own interval (the same shape as TimelineField[] in timeline). "*" is whether this row / this segment exists, given when a revoke or the undo of a revoke changes it: on event and timeless tables a single object with both sides, on state tables an array by segment, each with before.
+     *  A stretch an executed deletion erased has one entry at each end (04-contract "`history`"): the one at its start o has only "*", a single object with before only; the one at the confirmation c has "*" as a single object with after only (not per segment on a state table either), plus the after of each field with a value. Readers recognize them by these two shapes of "*". */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: Interval }>>;
-    /** A field's before or after came from a contribution a deletion removed (in its grace period or carried out): that side is not given (data-model "Deletion · Version table"). */
+    /** A field's before or after came from a contribution a deletion removed (in its grace period or carried out): that side is not given (data-model "Deletion · Version table"). Also used for the two ends of a stretch an executed deletion erased (the entries at o and c). */
     partially_deleted?: true;
   }>;
+  /** A row or entity of the result's target has a stretch of record time [o, c) an executed deletion erased that shares an operation with the window (by the operation numbers of head events): that time is not without changes, it cannot be read. Given also when there is no entry. */
+  partially_deleted?: true;
 }
 ```
 
@@ -2257,7 +2264,7 @@ The accompanying fields of each error code:
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) | `deletion?: ItemId` (the `dc_` that has already been executed) |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is earlier than a deletion confirmation or cancellation that gave its target a new `ver`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4) |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is followed by deletion confirmations or cancellations that count as changes of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: only with `unsupported_format`, `newer_version` / `unrecognized` ([`04-contract.md`](04-contract.md)) |

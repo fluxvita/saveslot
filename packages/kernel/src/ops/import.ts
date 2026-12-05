@@ -6,10 +6,11 @@
 //      given to `apply`, its blocks in the three states.
 //
 // Not here: ③ `tenant.imported` (./import-event.ts), ④–⑥ the marker, the swap and the anchor
-// (./import-finish.ts). Apply takes `deletion.confirmed` and `deletion.cancelled`, a placeholder
-// read as a block it cannot read; not yet `deletion.executed`, so a file holding a tombstone stops
-// at it as `replay_failed` (the event is not in this version's apply); the staging storage is then
-// left for the host to discard and the tenant stays empty.
+// (./import-finish.ts). Apply takes `deletion.confirmed`, `deletion.cancelled` and
+// `deletion.executed` (a tombstone: its blocks already cleared in the file, the touched rows'
+// stretches erased as at the source), a placeholder read as a block it cannot read. An event apply
+// refuses stops the import as `replay_failed`; the staging storage is then left for the host to
+// discard and the tenant stays empty.
 //
 // The staging storage is written in batches of events, each its own transaction: a file is not
 // held in memory, and a rejected import leaves a staging storage the host discards as a whole. The

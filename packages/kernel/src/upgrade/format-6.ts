@@ -3,9 +3,11 @@
 // part of the one step, in one transaction:
 //
 // 0. the kernel's functions (`saveslot_text_sha256`);
-// 1. every physical base table's definition;
-// 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 1. `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
+//    tombstone was applied before format 6; before `last_ver`, whose definition reads it;
+// 2. every physical base table's definition;
+// 3. `last_ver` on timeless tables;
+// 4. the kernel's indexes on every base table and its version table.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -14,7 +16,11 @@
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { indexSet } from "../apply/indexes.ts";
-import { KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
+import {
+  ERASED_STRETCHES_DDL,
+  ERASED_STRETCHES_INDEX,
+  KERNEL_FUNCTIONS_DDL,
+} from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
@@ -54,15 +60,25 @@ export async function physicalDefinitions(
 async function run(tx: UpgradeTx): Promise<void> {
   // The kernel's functions, before any index calls them.
   await tx.query(KERNEL_FUNCTIONS_DDL);
+  // Part 1. A format 5 store has applied no tombstone (`deletion.executed` had no apply before
+  // format 6), so the stretches start empty; a tombstone in its log would want step 3 of the
+  // decision run on it, which this step does not do: refused rather than left out.
+  const tombstones = await tx.query(
+    "SELECT 1 FROM events WHERE type = 'deletion.executed' LIMIT 1",
+  );
+  if (tombstones.rows.length > 0)
+    throw new Error("a tombstone in a format 5 log: its erased stretches are not worked out here");
+  await tx.query(ERASED_STRETCHES_DDL);
+  await tx.query(ERASED_STRETCHES_INDEX);
   const defs = await physicalDefinitions(tx);
-  // Part 2: the column added last and nullable, as a table built in format 6 has it; its value as
+  // Part 3: the column added last and nullable, as a table built in format 6 has it; its value as
   // `apply` keeps it.
   for (const [name, t] of defs) {
     if (t.time.type !== "none") continue;
     await tx.query(`ALTER TABLE "${name}" ADD COLUMN last_ver BIGINT`);
     await tx.query(lastVerSql(name, true));
   }
-  // Part 3.
+  // Part 4.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
 }
 
