@@ -59,6 +59,11 @@ export interface RowFacts {
   readonly premises?: PremiseFacts;
   /** The targets of the rows' ref values revoked as read (`revokedTargets`); absent: none asked. */
   readonly revokedTargets?: ReadonlySet<string>;
+  /**
+   * The targets of the rows' ref values inside a stretch an executed deletion erased, at the
+   * record time read (`erasedTargets`): the referencing row is `partially_deleted`.
+   */
+  readonly erasedTargets?: ReadonlySet<string>;
 }
 
 /** The changed premises of rows, and their declarers by ID as named now. */
