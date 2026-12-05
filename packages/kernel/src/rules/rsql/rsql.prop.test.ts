@@ -271,7 +271,7 @@ const NAMES: readonly (readonly [string, string, string])[] = [
   ["FROM runs", "FROM pg_catalog.pg_proc", "cross_slot_ref/unknown_name"],
   ["FROM runs", "FROM information_schema.tables", "cross_slot_ref/unknown_name"],
   ["FROM runs", "FROM t_t1_v1", `${R}/unknown_name`],
-  ["FROM runs", "FROM events", `${R}/unknown_name`],
+  ["FROM runs", "FROM log_events", `${R}/unknown_name`],
   ["FROM runs", "FROM ledger.runs", "cross_slot_ref/unknown_name"],
   ["FROM runs", 'FROM "pg_shadow"', `${R}/unknown_name`],
   ["laps > 0", "f_f6 > 0", `${R}/unknown_name`],

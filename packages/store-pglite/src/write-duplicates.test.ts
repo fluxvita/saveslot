@@ -83,17 +83,17 @@ const meal = (set: Record<string, unknown>) => ({ intent: "insert", table: "meal
 /** The `duplicate` blocks and flagged items logged since `after`. */
 async function logged(after: number) {
   const dup = await rows(
-    `SELECT e.seq, e.target_row, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'duplicate'
+    `SELECT e.seq, e.target_row, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'duplicate'
      WHERE e.type = 'write.base' AND e.seq > $1 ORDER BY e.seq`,
     [after],
   );
   const items = await rows(
-    `SELECT e.seq, t.body AS target FROM events e JOIN content t ON t.seq = e.seq AND t.path = 'target'
+    `SELECT e.seq, t.body AS target FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
      WHERE e.type = 'item.created' AND e.seq > $1 ORDER BY e.seq`,
     [after],
   );
   const matched = await rows(
-    `SELECT e.seq, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path LIKE 'matched/%'
+    `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'matched/%'
      WHERE e.type = 'item.created' AND e.seq > $1 ORDER BY e.seq, c.path`,
     [after],
   );
@@ -338,7 +338,7 @@ describe("a confirmed deletion: rows compared as it leaves them (04 «和谁比�
     Number(
       (
         await rows(
-          `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'source.recorded' AND c.path = 'text' AND c.body LIKE $1`,
           [`%${text}%`],
         )
@@ -346,7 +346,7 @@ describe("a confirmed deletion: rows compared as it leaves them (04 «和谁比�
     );
   const compiled = async (name: string) => {
     const r = await rows(
-      `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.state = 'current'`,
     );
     return (JSON.parse(r[0]?.["body"] as string).tables as Any[]).find((t) => t.name === name);
@@ -365,7 +365,7 @@ describe("a confirmed deletion: rows compared as it leaves them (04 «和谁比�
     Number(
       (
         await rows(
-          "SELECT min(seq) AS seq FROM events WHERE type = 'write.base' AND target_row = $1",
+          "SELECT min(seq) AS seq FROM log_events WHERE type = 'write.base' AND target_row = $1",
           [row],
         )
       )[0]?.["seq"],
@@ -468,7 +468,7 @@ describe("an empty value written where a field never had one moves nothing (10-t
       const r2 = (await w([meal({ note: "same", day: "2026-10-02" })])).ops[0].target.row;
       const bases = () =>
         rows(
-          "SELECT count(*)::int AS n FROM events WHERE type = 'write.base' AND target_row = $1",
+          "SELECT count(*)::int AS n FROM log_events WHERE type = 'write.base' AND target_row = $1",
           [r1],
         );
       expect(await bases()).toEqual([{ n: 1 }]);

@@ -184,7 +184,7 @@ describe("baseTableDdl: the physical tables of a base table", () => {
 describe("baseTableDdl checks the names it puts into SQL itself", () => {
   const t = COMPILED_V1.tables[3];
   it.each([
-    ["a quoted table name", { ...t, physical: { table: 't_t4_v1"; DROP TABLE events; --' } }],
+    ["a quoted table name", { ...t, physical: { table: 't_t4_v1"; DROP TABLE log_events; --' } }],
     ["a name of another table", { ...t, physical: { table: "t_t5_v1" } }],
     [
       "a table ID of ten digits",

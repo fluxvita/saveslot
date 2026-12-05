@@ -51,8 +51,8 @@ export async function actorsAsOf(
     body: string | null;
   }>(
     `SELECT e.seq, e.type, c.path, c.body
-       FROM events e
-       LEFT JOIN content c ON c.seq = e.seq AND c.path IN ('principal', 'name', 'user')
+       FROM log_events e
+       LEFT JOIN log_content c ON c.seq = e.seq AND c.path IN ('principal', 'name', 'user')
       WHERE e.type = ANY($1) AND e.seq <= $2
       ORDER BY e.seq, c.path`,
     [TYPES, pos] as never,

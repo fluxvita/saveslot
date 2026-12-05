@@ -441,7 +441,7 @@ describe("a result replayed after its slot left the range (04-contract `resolve`
     } as never);
     const source = await store.read(async (tx) => {
       const r = await tx.query<{ source_id: string }>(
-        `SELECT so.source_id FROM sources so JOIN content c ON c.seq = so.seq
+        `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
          WHERE c.path = 'text' AND c.body LIKE '%GYM-WORDS%'`,
       );
       return r.rows[0]?.source_id as string;
@@ -573,12 +573,12 @@ describe("apply stops on a principal.scope_changed the kernel never writes (09 Â
 /** A new storage holding `from`'s log, every event of it applied from the start. */
 async function replayed(from: TenantStore, name: string): Promise<TenantStore> {
   const replica = await open(name);
-  const events = await from.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
-  const content = await from.read((tx) => tx.query("SELECT * FROM content ORDER BY seq, path"));
+  const events = await from.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
+  const content = await from.read((tx) => tx.query("SELECT * FROM log_content ORDER BY seq, path"));
   await replica.write(async (tx) => {
     for (const rows of [
-      ["events", events.rows],
-      ["content", content.rows],
+      ["log_events", events.rows],
+      ["log_content", content.rows],
     ] as const) {
       for (const r of rows[1]) {
         const cols = Object.keys(r);

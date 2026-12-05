@@ -21,11 +21,11 @@ export async function copyLog(
   maxParams = MAX_PARAMS,
 ): Promise<number> {
   const { events, content } = await from.read(async (tx) => ({
-    events: (await tx.query("SELECT * FROM events ORDER BY seq")).rows,
-    content: (await tx.query("SELECT * FROM content ORDER BY seq, path")).rows,
+    events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows,
+    content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows,
   }));
-  await insertRows(into, "events", events, maxParams);
-  await insertRows(into, "content", content, maxParams);
+  await insertRows(into, "log_events", events, maxParams);
+  await insertRows(into, "log_content", content, maxParams);
   return events.length;
 }
 

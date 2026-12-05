@@ -206,7 +206,7 @@ function refsIn(v: JsonValue, out: { deps: Ref[]; carried: Ref[] }) {
 /** Every present data block of the log, with its event's type and operation. */
 async function dataBlocks(tx: ReadTx) {
   const r = await tx.query<{ seq: unknown; op: unknown; type: string; path: string; body: string }>(
-    `SELECT e.seq, e.op, e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT e.seq, e.op, e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE c.body IS NOT NULL ORDER BY e.seq, c.path COLLATE "C"`,
   );
   return r.rows
@@ -468,7 +468,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // What each operation's base writes cite, read from their blocks: by operation, by op and
       // field (`sources/<f>/*`), by op (`valid_sources`); the sources recorded in each operation.
       const cites = await tx.query<{ seq: unknown; op: unknown; path: string; body: string }>(
-        `SELECT e.seq, e.op, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+        `SELECT e.seq, e.op, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
          WHERE e.type IN ('write.base', 'source.recorded') AND c.body IS NOT NULL
            AND (c.path IN ('target', 'valid_sources', 'op_sources') OR c.path LIKE 'sources/%')`,
       );

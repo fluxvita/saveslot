@@ -15,7 +15,7 @@
 // - Content blocks: a present block whose checksum does not match its bytes, or a block with
 //   neither content nor a removal mark, is a mismatch; a block removed by a tombstone is counted
 //   apart (§3.3). Positions only, never content.
-// - Index columns (02-architecture §8 `events`: type, actor, recorded time, operation number and
+// - Index columns (02-architecture §8 `log_events`: type, actor, recorded time, operation number and
 //   slot from the header; table, row or entity and referenced event from the `target` block):
 //   events whose stored columns differ, listed apart and not counted as breaks — the derived index
 //   is what is wrong, and it can be recomputed from the header and `target` (02-integrity-and-records
@@ -51,7 +51,7 @@ export interface LogVerifyResult {
   readonly index_mismatch: readonly { readonly seq: Seq }[];
 }
 
-/** One row of `events`, with the `target` block's stored text (null when absent or removed). */
+/** One row of `log_events`, with the `target` block's stored text (null when absent or removed). */
 export interface StoredEventRow {
   readonly seq: Seq;
   readonly header: string;
@@ -71,7 +71,7 @@ export interface StoredEventRow {
   readonly positions_body: string | null;
 }
 
-/** One row of `content`. */
+/** One row of `log_content`. */
 export interface StoredBlockRow {
   readonly seq: Seq;
   readonly path: string;

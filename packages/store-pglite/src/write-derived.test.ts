@@ -767,14 +767,16 @@ describe("the log replayed from an empty storage gives every table again", () =>
         { create: true },
       );
       try {
-        const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+        const events = await s.store.read((tx) =>
+          tx.query("SELECT * FROM log_events ORDER BY seq"),
+        );
         const content = await s.store.read((tx) =>
-          tx.query("SELECT * FROM content ORDER BY seq, path"),
+          tx.query("SELECT * FROM log_content ORDER BY seq, path"),
         );
         await replica.write(async (tx) => {
           for (const rows of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const) {
             for (const r of rows[1]) {
               const cols = Object.keys(r);

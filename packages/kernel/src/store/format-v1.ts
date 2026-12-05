@@ -27,7 +27,9 @@
  * moment) and its state `failed` (a migration that failed). 5: `base_sources.given_seq` and
  * `given_path` (where an item's latest judgement and content are, once a deletion restated it) and
  * `pending_blocks` (the blocks a pending deletion lists). 6: the kernel's indexes on base and version
- * tables from the compiled definition (../apply/indexes.ts) and timeless tables' `last_ver`. A store
+ * tables from the compiled definition (../apply/indexes.ts), timeless tables' `last_ver`, and the
+ * log's tables `log_events` and `log_content` in place of `events` and `content`, hashes and
+ * checksums stored as bytes (../upgrade/log-tables.ts). A store
  * of format 5 or later is upgraded in place (../upgrade); an older one is refused, not migrated.
  */
 export const STORAGE_FORMAT_VERSION = 6;
@@ -61,13 +63,22 @@ export const SESSION_SETTINGS = [
 
 export const KERNEL_TABLES: readonly KernelTable[] = [
   // ---- (a) facts ----
+  // The log's own tables (§8 «存储格式 v1»: `log_events`, `log_content`). An event header hash and a
+  // block checksum are stored as 32 bytes when they are 64 lowercase hex characters (all the kernel
+  // writes), else as their text in the nullable column beside (corruption, an old defect): read
+  // back, both give the same text (log-columns.ts), so what export writes and what verify reports
+  // do not depend on the column (§8 «存储格式 v1», "哈希与校验和的写法"). The step from format 5 has
+  // its own copy of this DDL (../upgrade/log-tables.ts).
   {
-    name: "events",
+    name: "log_events",
     class: "fact",
-    ddl: `CREATE TABLE events (
+    ddl: `CREATE TABLE log_events (
   seq BIGINT PRIMARY KEY CHECK (seq >= 1),
   header ${T} NOT NULL,             -- JCS text of the event header; authoritative
-  header_hash ${T} NOT NULL,        -- SHA-256 of the header bytes, lowercase hex
+  header_hash BYTEA                 -- SHA-256 of the header bytes, when stored as 64 lowercase hex
+    CHECK (octet_length(header_hash) = 32),
+  header_hash_text ${T}             -- the stored hash text when it is not that
+    CHECK (header_hash_text !~ '^[0-9a-f]{64}$'),
   -- Index columns, derived from the header; verify checks them against it.
   type ${T} NOT NULL,
   actor ${T} NOT NULL,
@@ -77,27 +88,32 @@ export const KERNEL_TABLES: readonly KernelTable[] = [
   -- Index columns derived from the metadata block "target".
   target_table ${T},
   target_row ${T},                  -- row or entity ID
-  target_event BIGINT               -- referenced event seq (origin_event, by_event)
+  target_event BIGINT,              -- referenced event seq (origin_event, by_event)
+  CHECK ((header_hash IS NULL) <> (header_hash_text IS NULL))
 );
-CREATE INDEX events_op ON events (op);
-CREATE INDEX events_type ON events (type);
-CREATE INDEX events_slot ON events (slot, seq);
-CREATE INDEX events_target_row ON events (target_table, target_row, seq);
-CREATE INDEX events_target_event ON events (target_event);`,
+CREATE INDEX log_events_op ON log_events (op);
+CREATE INDEX log_events_type ON log_events (type);
+CREATE INDEX log_events_slot ON log_events (slot, seq);
+CREATE INDEX log_events_target_row ON log_events (target_table, target_row, seq);
+CREATE INDEX log_events_target_event ON log_events (target_event);`,
   },
   {
-    name: "content",
+    name: "log_content",
     class: "fact",
-    ddl: `CREATE TABLE content (
+    ddl: `CREATE TABLE log_content (
   seq BIGINT NOT NULL,
   path ${T} NOT NULL,
   body ${T},                        -- JCS text of the block; content for data blocks
-  checksum ${T},                    -- SHA-256 of the body bytes
+  checksum BYTEA                    -- SHA-256 of the body bytes, when stored as 64 lowercase hex;
+    CHECK (octet_length(checksum) = 32), -- content (computed from it)
+  checksum_text ${T}                -- the stored checksum text when it is not that; content
+    CHECK (checksum_text !~ '^[0-9a-f]{64}$'),
   removed_by BIGINT,                -- seq of the tombstone that cleared the block
   key_id ${T},                      -- reserved for encryption
   placeholder_of BIGINT,            -- staging storage of an import only: pending-deletion placeholder
   PRIMARY KEY (seq, path),
-  CHECK ((body IS NULL) = (checksum IS NULL)),
+  CHECK (checksum IS NULL OR checksum_text IS NULL),
+  CHECK ((body IS NULL) = (checksum IS NULL AND checksum_text IS NULL)),
   CHECK (removed_by IS NULL OR body IS NULL),
   CHECK (placeholder_of IS NULL OR (body IS NULL AND removed_by IS NULL))
 );`,

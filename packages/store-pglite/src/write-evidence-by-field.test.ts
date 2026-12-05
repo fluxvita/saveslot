@@ -961,14 +961,14 @@ describe("base_sources: the interval's sources of a field write (02-architecture
     const dir = mkdtempSync(join(tmpdir(), "saveslot-base-sources-replay-"));
     const into = await testBackend().open({ kind: "pglite", dir }, { create: true });
     try {
-      const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+      const events = await s.store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
       const content = await s.store.read((tx) =>
-        tx.query("SELECT * FROM content ORDER BY seq, path"),
+        tx.query("SELECT * FROM log_content ORDER BY seq, path"),
       );
       await into.write(async (tx) => {
         for (const [table, rs] of [
-          ["events", events.rows],
-          ["content", content.rows],
+          ["log_events", events.rows],
+          ["log_content", content.rows],
         ] as const) {
           for (const r of rs) {
             const cols = Object.keys(r as object);
@@ -1265,15 +1265,17 @@ describe("a revoke's operation sources (09 §5.7 `op_sources`; 03-deletion «来
       const dir = mkdtempSync(join(tmpdir(), "saveslot-revoke-op-sources-replay-"));
       const into = await testBackend().open({ kind: "pglite", dir }, { create: true });
       try {
-        const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+        const events = await s.store.read((tx) =>
+          tx.query("SELECT * FROM log_events ORDER BY seq"),
+        );
         const content = await s.store.read((tx) =>
-          tx.query("SELECT * FROM content ORDER BY seq, path"),
+          tx.query("SELECT * FROM log_content ORDER BY seq, path"),
         );
         const last = (await s.store.read(readTail))?.seq ?? 0;
         await into.write(async (tx) => {
           for (const [table, rs] of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const) {
             for (const r0 of rs) {
               const x = { ...(r0 as Record<string, unknown>) };
@@ -1310,7 +1312,7 @@ describe("a revoke's operation sources (09 §5.7 `op_sources`; 03-deletion «来
       const { row, r } = await revokedNote([say("cross it off")]);
       const baseSeq = (await eventsOfOp(r.seq)).find((e) => e.type === "write.base")?.seq as number;
       await s.store.write((tx) =>
-        tx.query("DELETE FROM content WHERE seq = $1 AND path = 'op_sources'", [baseSeq]),
+        tx.query("DELETE FROM log_content WHERE seq = $1 AND path = 'op_sources'", [baseSeq]),
       );
       expect(await starOf({ table: "ledger.notes", row }, r.seq)).toEqual({
         result: "applied",

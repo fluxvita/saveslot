@@ -108,9 +108,11 @@ const versions = async () =>
     await rows("SELECT sv, state FROM schema_versions WHERE slot_id = $1 ORDER BY sv", [slotId])
   ).map((r) => [Number(r["sv"]), r["state"]]);
 const lastOp = async () =>
-  (await rows("SELECT type FROM events WHERE op = (SELECT max(op) FROM events) ORDER BY seq")).map(
-    (x) => x["type"],
-  );
+  (
+    await rows(
+      "SELECT type FROM log_events WHERE op = (SELECT max(op) FROM log_events) ORDER BY seq",
+    )
+  ).map((x) => x["type"]);
 
 beforeAll(async () => {
   s = await openReusable("saveslot-schema-resolve-");
@@ -195,10 +197,10 @@ describe("confirm", () => {
         "schema.switched",
       ]);
       const [head] = await rows(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'op_sources'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'op_sources'
          WHERE e.type = 'item.resolved'`,
       );
-      const source = await rows("SELECT seq FROM events WHERE type = 'source.recorded'");
+      const source = await rows("SELECT seq FROM log_events WHERE type = 'source.recorded'");
       expect(JSON.parse(head?.["body"] as string)).toEqual([Number(source[0]?.["seq"])]);
     },
     T,
@@ -320,7 +322,7 @@ describe("the item and the request", () => {
         "schema.rejected",
       ]);
       const sources = await rows(
-        `SELECT e.seq, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+        `SELECT e.seq, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
          WHERE e.type = 'source.recorded' ORDER BY e.seq`,
       );
       expect(sources.map((x) => JSON.parse(x["body"] as string).kind)).toEqual([
@@ -328,7 +330,7 @@ describe("the item and the request", () => {
         "api_call",
       ]);
       const [head] = await rows(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'op_sources'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'op_sources'
          WHERE e.type = 'item.resolved'`,
       );
       expect(JSON.parse(head?.["body"] as string)).toEqual(sources.map((x) => Number(x["seq"])));
@@ -565,10 +567,10 @@ describe("a table dropped", () => {
         "premise.changed",
       ]);
       const [switched] = await rows(
-        "SELECT seq FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+        "SELECT seq FROM log_events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
       );
       const [changed] = await rows(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'targets/0'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'targets/0'
          WHERE e.type = 'premise.changed'`,
       );
       expect(JSON.parse(changed?.["body"] as string)).toEqual({
@@ -591,7 +593,7 @@ describe("a table dropped", () => {
           })) as Any
         ).rows.find((r: Any) => r.row === row).marks.premise_changed;
       const [switchedOp] = await rows(
-        "SELECT op FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+        "SELECT op FROM log_events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
       );
       expect(await markOf()).toEqual([
         {
@@ -736,10 +738,10 @@ describe("a table dropped", () => {
         "item.superseded",
       ]);
       const [switched] = await rows(
-        "SELECT seq FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+        "SELECT seq FROM log_events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
       );
       const [superseded] = await rows(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
          WHERE e.type = 'item.superseded' ORDER BY e.seq DESC LIMIT 1`,
       );
       expect(JSON.parse(superseded?.["body"] as string)).toEqual({
@@ -913,7 +915,7 @@ describe("as_of reads the version switched to by then (08 «状态机»: a versi
       const d = await draft(rename("memo"));
       // The draft's operation, and a write after it, before the confirmation.
       const [own] = await rows(
-        "SELECT op FROM events WHERE type = 'schema.compiled' ORDER BY seq DESC LIMIT 1",
+        "SELECT op FROM log_events WHERE type = 'schema.compiled' ORDER BY seq DESC LIMIT 1",
       );
       const draftOp = Number(own?.["op"]);
       const later = (
@@ -926,7 +928,7 @@ describe("as_of reads the version switched to by then (08 «状态机»: a versi
         history(s.store, ctx(), { table: "expenses", row, mode: "as_of", as_of: seq });
       await decide({ id: d.item.id, decision: "confirm", item_ver: d.item.item_ver });
       const [confirm] = await rows(
-        "SELECT op FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+        "SELECT op FROM log_events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
       );
       // Compiled at the draft, switched at the confirmation: in between, version 1 was in effect.
       // Named as version 1 has them, though version 2 is current.
@@ -1001,7 +1003,7 @@ describe("as_of reads the version switched to by then (08 «状态机»: a versi
     "before the slot's first version took effect: the first version's sv and names, no rows",
     async () => {
       const [created] = await rows(
-        "SELECT min(e.op) AS op FROM events e WHERE e.type = 'schema.switched'",
+        "SELECT min(e.op) AS op FROM log_events e WHERE e.type = 'schema.switched'",
       );
       const w = await write(s.store, ctx(), {
         sv: 1,
@@ -1034,7 +1036,7 @@ describe("as_of reads the version switched to by then (08 «状态机»: a versi
       (auto.tables[0] as Any).description = "every expense";
       expect(await draft(auto)).toMatchObject({ outcome: "applied", sv: 2 });
       const [switched] = await rows(
-        "SELECT op FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+        "SELECT op FROM log_events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
       );
       const op = Number(switched?.["op"]);
       const asOf = (seq: number) =>
@@ -1124,12 +1126,12 @@ describe("replayed", () => {
       const replica = await openReusable("saveslot-schema-resolve-replica-");
       try {
         const last = (await tail()) as number;
-        const events = await rows("SELECT * FROM events ORDER BY seq");
-        const content = await rows("SELECT * FROM content ORDER BY seq, path");
+        const events = await rows("SELECT * FROM log_events ORDER BY seq");
+        const content = await rows("SELECT * FROM log_content ORDER BY seq, path");
         await replica.store.write(async (tx) => {
           for (const [table, all] of [
-            ["events", events],
-            ["content", content],
+            ["log_events", events],
+            ["log_content", content],
           ] as const) {
             for (const e of all) {
               const cols = Object.keys(e);

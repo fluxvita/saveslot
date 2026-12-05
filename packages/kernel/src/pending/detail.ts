@@ -81,7 +81,7 @@ export async function itemEntries(
     item: string;
   }>(
     `SELECT e.seq, e.type, c.path, c.body, t.body::jsonb ->> 'item' AS item
-     FROM events e JOIN content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+     FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
      JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.body IS NOT NULL
      WHERE e.type IN ('item.created', 'item.merged', 'item.refreshed')
        AND ($2::bigint IS NULL OR e.op <= $2)
@@ -166,7 +166,7 @@ export async function itemEntries(
     if (x.originEvent !== undefined) events.add(x.originEvent);
   }
   const ev = await tx.query<{ seq: unknown; op: unknown }>(
-    "SELECT seq, op FROM events WHERE seq = ANY($1)",
+    "SELECT seq, op FROM log_events WHERE seq = ANY($1)",
     [[...events]] as never,
   );
   const opOfEvent = new Map(ev.rows.map((x) => [Number(x.seq), Number(x.op)]));
@@ -175,7 +175,7 @@ export async function itemEntries(
     for (const b of [...x.current, ...x.impact])
       if (typeof b["op"] === "number") ops.add(b["op"] as number);
   const ac = await tx.query<{ seq: unknown; actor: string }>(
-    "SELECT seq, actor FROM events WHERE seq = ANY($1)",
+    "SELECT seq, actor FROM log_events WHERE seq = ANY($1)",
     [[...ops]] as never,
   );
   const actorOfOp = new Map(ac.rows.map((x) => [Number(x.seq), x.actor]));

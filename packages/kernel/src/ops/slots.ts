@@ -59,7 +59,7 @@ const notEmpty = (message: string, extra: Record<string, string> = {}) =>
  */
 async function assertEmpty(tx: ReadTx, slot: SlotId): Promise<void> {
   const types = await tx.query<{ type: string }>(
-    "SELECT DISTINCT type FROM events WHERE slot = $1",
+    "SELECT DISTINCT type FROM log_events WHERE slot = $1",
     [slot],
   );
   const data = types.rows.find((r) => !NOT_DATA.has(r.type) && !ITEM_EVENT.test(r.type));
@@ -67,7 +67,7 @@ async function assertEmpty(tx: ReadTx, slot: SlotId): Promise<void> {
     throw notEmpty("the slot has records; deleting a slot with records is for a later version");
   // Items: a schema change item is no record, but one still open would point at a slot gone.
   const items = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.slot = $1 AND e.type LIKE 'item.%'`,
     [slot],
   );
@@ -99,7 +99,7 @@ async function removed(
   slot: SlotId,
 ): Promise<{ result: RemoveSlotResult; op: number } | undefined> {
   const r = await tx.query<{ at: string; op: unknown; path: string; body: string | null }>(
-    `SELECT e.at, e.op, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT e.at, e.op, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.slot = $1 AND e.type = 'slot.removed' AND c.path IN ('target', 'name')`,
     [slot],
   );

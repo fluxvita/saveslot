@@ -294,7 +294,9 @@ export async function reasonOf(
   if (intents.has("deletion") || intents.has("deletion_cancelled")) return "deleted";
   // A deletion confirmation or a cancellation that only closed cells opened none at `since`: it
   // is a version all the same (store/version-ops.ts), and the reason is still the deletion.
-  const kind = await tx.query<{ type: string }>("SELECT type FROM events WHERE seq = $1", [since]);
+  const kind = await tx.query<{ type: string }>("SELECT type FROM log_events WHERE seq = $1", [
+    since,
+  ]);
   const type = kind.rows[0]?.type;
   if (type === "deletion.confirmed" || type === "deletion.cancelled") return "deleted";
   if (t.time.type !== "state") return intents.has("correct") ? "correct" : "update";
@@ -303,7 +305,7 @@ export async function reasonOf(
   // after it, a change of plan; both, retroactive.
   // That operation's entry time, as its head recorded it (`ctx.today` on a date table).
   const ctxRow = await tx.query<{ body: string | null }>(
-    "SELECT body FROM content WHERE seq = $1 AND path = 'ctx'",
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'ctx'",
     [since],
   );
   const c = JSON.parse(ctxRow.rows[0]?.body ?? "{}") as { now?: string; today?: string };

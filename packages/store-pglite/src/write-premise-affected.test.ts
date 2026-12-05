@@ -200,7 +200,7 @@ const blocksOf = async (seq: number) =>
     (
       await s.store.read((tx) =>
         tx.query<{ path: string; body: string | null }>(
-          "SELECT path, body FROM content WHERE seq = $1 ORDER BY path",
+          "SELECT path, body FROM log_content WHERE seq = $1 ORDER BY path",
           [seq],
         ),
       )
@@ -233,7 +233,7 @@ const _basesOf = async (op: number) =>
   (
     await s.store.read((tx) =>
       tx.query<{ seq: unknown }>(
-        "SELECT seq FROM events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
+        "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
         [op],
       ),
     )
@@ -270,7 +270,7 @@ afterEach(() => {
 const _changedIn = async (op: number) => {
   const r = await s.store.read((tx) =>
     tx.query<{ seq: unknown }>(
-      "SELECT seq FROM events WHERE op = $1 AND type = 'premise.changed'",
+      "SELECT seq FROM log_events WHERE op = $1 AND type = 'premise.changed'",
       [op],
     ),
   );

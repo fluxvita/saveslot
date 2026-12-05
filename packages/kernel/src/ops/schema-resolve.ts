@@ -112,15 +112,15 @@ async function draftOf(tx: ReadTx, item: string): Promise<Draft> {
     `SELECT v.draft_id AS draft, v.sv, v.state, st.body AS submitted, c.body AS compiled, ch.body AS changes,
             dr.body AS document
      FROM pending_items p
-     JOIN content t ON t.path = 'target' AND t.body IS NOT NULL AND (t.body::jsonb ->> 'item') = p.id
-     JOIN events ie ON ie.seq = t.seq AND ie.type = 'item.created'
+     JOIN log_content t ON t.path = 'target' AND t.body IS NOT NULL AND (t.body::jsonb ->> 'item') = p.id
+     JOIN log_events ie ON ie.seq = t.seq AND ie.type = 'item.created'
      JOIN schema_versions v ON v.slot_id = p.slot_id AND v.draft_id = (t.body::jsonb ->> 'draft')
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
-     JOIN events ce ON ce.seq = v.compiled_seq
-     JOIN events se ON se.op = ce.op AND se.type = 'schema.draft_submitted'
-     JOIN content st ON st.seq = se.seq AND st.path = 'target'
-     JOIN content dr ON dr.seq = se.seq AND dr.path = 'draft'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN log_events ce ON ce.seq = v.compiled_seq
+     JOIN log_events se ON se.op = ce.op AND se.type = 'schema.draft_submitted'
+     JOIN log_content st ON st.seq = se.seq AND st.path = 'target'
+     JOIN log_content dr ON dr.seq = se.seq AND dr.path = 'draft'
      WHERE p.id = $1`,
     [item],
   );
@@ -229,7 +229,7 @@ export async function itemsSuperseded(
   if (ids.length > 0) {
     const u = await tx.query<{ item: string; unit: string | null }>(
       `SELECT c.body::jsonb ->> 'item' AS item, c.body::jsonb ->> 'unit' AS unit
-       FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+       FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
        WHERE e.type = 'item.created' AND e.slot = $1 AND c.body IS NOT NULL
          AND c.body::jsonb ->> 'item' = ANY($2)`,
       [before.slot, ids] as never,
@@ -330,7 +330,7 @@ async function readSchemaResolution(
   slot: EffectSlot | undefined,
 ): Promise<ResolveReceipt> {
   const r = await tx.query<{ type: string; body: string | null }>(
-    `SELECT e.type, c.body FROM events e LEFT JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.type, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.op = $1 AND e.type IN ('item.resolved', 'schema.switched', 'schema.migration_started')
      ORDER BY e.seq`,
     [op],
@@ -361,10 +361,10 @@ async function readSchemaResolution(
   let renamed: string | undefined;
   if (to !== undefined) {
     const v = await tx.query<{ compiled: string | null; changes: string | null }>(
-      `SELECT c.body AS compiled, ch.body AS changes FROM events e
+      `SELECT c.body AS compiled, ch.body AS changes FROM log_events e
        JOIN schema_versions v ON v.slot_id = e.slot AND v.sv = $2
-       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-       JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+       JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       JOIN log_content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
        WHERE e.op = $1 AND e.type = 'schema.switched'`,
       [op, to.to_version],
     );

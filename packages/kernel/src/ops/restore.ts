@@ -79,7 +79,7 @@ async function restoredEventOf(
 ): Promise<{ readonly seq: Seq; readonly restoreCount: number } | undefined> {
   return store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; header: string }>(
-      "SELECT seq, header FROM events WHERE type = 'tenant.restored' ORDER BY seq DESC",
+      "SELECT seq, header FROM log_events WHERE type = 'tenant.restored' ORDER BY seq DESC",
     );
     for (const row of r.rows) {
       const h = JSON.parse(row.header) as { restore_id?: string; restore_count?: number };

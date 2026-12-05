@@ -385,20 +385,22 @@ describe("K12: replaying the log from an empty storage gives the same state", ()
   beforeAll(async () => {
     replica = await open("replica");
     // Copy the log as stored, then hand it to apply in order, in one transaction.
-    const events = await store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
-    const content = await store.read((tx) => tx.query("SELECT * FROM content ORDER BY seq, path"));
+    const events = await store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
+    const content = await store.read((tx) =>
+      tx.query("SELECT * FROM log_content ORDER BY seq, path"),
+    );
     await replica.write(async (tx) => {
       for (const e of events.rows) {
         const cols = Object.keys(e);
         await tx.query(
-          `INSERT INTO events (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
+          `INSERT INTO log_events (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
           Object.values(e) as never,
         );
       }
       for (const c of content.rows) {
         const cols = Object.keys(c);
         await tx.query(
-          `INSERT INTO content (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
+          `INSERT INTO log_content (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
           Object.values(c) as never,
         );
       }
@@ -540,12 +542,14 @@ describe("principal.revoked by the connection itself and by system (09 §5.3)", 
     async () => {
       const replica = await open("revokers-replica");
       try {
-        const events = await s.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
-        const content = await s.read((tx) => tx.query("SELECT * FROM content ORDER BY seq, path"));
+        const events = await s.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
+        const content = await s.read((tx) =>
+          tx.query("SELECT * FROM log_content ORDER BY seq, path"),
+        );
         await replica.write(async (tx) => {
           for (const rows of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const) {
             for (const r of rows[1]) {
               const cols = Object.keys(r);

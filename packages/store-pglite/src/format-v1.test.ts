@@ -91,13 +91,13 @@ describe("storage format v1 on PGlite", () => {
 
   it("rejects a content block whose body and checksum disagree", async () => {
     await expect(
-      db.query("INSERT INTO content (seq, path, body) VALUES (1, 'text', '{}')"),
+      db.query("INSERT INTO log_content (seq, path, body) VALUES (1, 'text', '{}')"),
     ).rejects.toThrow(/check constraint/);
     await expect(
       db.query(
-        "INSERT INTO content (seq, path, body, checksum, removed_by) VALUES (1, 'text', '{}', 'x', 9)",
+        "INSERT INTO log_content (seq, path, body, checksum_text, removed_by) VALUES (1, 'text', '{}', 'x', 9)",
       ),
     ).rejects.toThrow(/check constraint/);
-    await db.query("INSERT INTO content (seq, path, removed_by) VALUES (1, 'text', 9)");
+    await db.query("INSERT INTO log_content (seq, path, removed_by) VALUES (1, 'text', 9)");
   });
 });

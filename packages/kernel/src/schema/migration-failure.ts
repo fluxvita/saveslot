@@ -32,8 +32,8 @@ export async function versionOf(
 }> {
   const r = await tx.query<{ compiled: string; changes: string | null }>(
     `SELECT c.body AS compiled, ch.body AS changes FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     LEFT JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     LEFT JOIN log_content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
      WHERE v.slot_id = $1 AND v.sv = $2`,
     [slot, sv],
   );
@@ -53,7 +53,7 @@ export async function versionOf(
 export async function writtenTables(tx: ReadTx, tables: readonly string[]): Promise<Set<string>> {
   if (tables.length === 0) return new Set();
   const r = await tx.query<{ t: string }>(
-    "SELECT DISTINCT target_table AS t FROM events WHERE type = 'write.base' AND target_table = ANY($1)",
+    "SELECT DISTINCT target_table AS t FROM log_events WHERE type = 'write.base' AND target_table = ANY($1)",
     [[...tables]] as never,
   );
   return new Set(r.rows.map((x) => x.t));
@@ -120,7 +120,7 @@ export async function firstUnconverted(
       body: string;
     }>(
       `SELECT e.seq, e.op, e.target_row AS row, c.path, c.body
-       FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
+       FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
        WHERE e.type = 'write.base' AND e.target_table = $1 AND c.path LIKE 'fields/%'
          AND split_part(c.path, '/', 2) = ANY($2) AND c.body IS NOT NULL
        ORDER BY e.seq, c.path`,

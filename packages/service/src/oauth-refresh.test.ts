@@ -153,7 +153,7 @@ async function authenticates(token: string): Promise<string> {
 async function revocations(principal: string): Promise<Record<string, unknown>[]> {
   const r = await bed.tenant.read((tx) =>
     tx.query<{ header: string }>(
-      `SELECT e.header FROM events e JOIN content p ON p.seq = e.seq AND p.path = 'principal'
+      `SELECT e.header FROM log_events e JOIN log_content p ON p.seq = e.seq AND p.path = 'principal'
         WHERE e.type = 'principal.revoked' AND p.body::text LIKE $1 ORDER BY e.seq`,
       [`%${principal}%`],
     ),

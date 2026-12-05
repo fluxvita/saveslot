@@ -216,7 +216,7 @@ async function standing(tx: ReadTx, id: string): Promise<MigrationStepResult> {
   if (m.state === "switched") return { outcome: "switched", migration: id, to: m.to };
   // The reason it failed for, from its event.
   const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.type = 'schema.migration_failed' AND c.body::jsonb ->> 'migration_id' = $1`,
     [id],
   );
@@ -579,8 +579,8 @@ export async function resumeMigrations(
 export async function migrationOfItem(tx: ReadTx, item: string): Promise<string | undefined> {
   const r = await tx.query<{ id: string }>(
     `SELECT m.id FROM migrations m
-     JOIN events e ON e.type = 'item.created'
-     JOIN content c ON c.seq = e.seq AND c.path = 'target'
+     JOIN log_events e ON e.type = 'item.created'
+     JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE c.body IS NOT NULL AND c.body::jsonb ->> 'item' = $1
        AND m.draft_id = c.body::jsonb ->> 'draft'`,
     [item],

@@ -81,7 +81,7 @@ const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ??
 const sourceOf = (text: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown }>(
-      `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+      `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
        WHERE e.type = 'source.recorded' AND c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -91,7 +91,7 @@ const sourceOf = (text: string) =>
 const compiled = (name: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ body: string }>(
-      `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.state = 'current'`,
     );
     const tables = JSON.parse(r.rows[0]?.body as string).tables as Any[];
@@ -221,7 +221,7 @@ describe("a deletion confirmed: the rows as its results say, the blocks it lists
       const said = await sourceOf("lunch was 45");
       const base = await s.store.read(async (tx) => {
         const r = await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE type = 'write.base' AND target_row = $1",
+          "SELECT seq FROM log_events WHERE type = 'write.base' AND target_row = $1",
           [row],
         );
         return Number(r.rows[0]?.seq);

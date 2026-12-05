@@ -35,7 +35,7 @@ export async function logEnd(store: TenantStore, ctx: OpsContext): Promise<LogEn
   return store.read(async (tx) => {
     await begin(tx, ctx);
     const r = await tx.query<{ seq: string | number; at: string }>(
-      "SELECT seq, at FROM events ORDER BY seq DESC LIMIT 1",
+      "SELECT seq, at FROM log_events ORDER BY seq DESC LIMIT 1",
     );
     const last = r.rows[0];
     return last === undefined ? null : { seq: Number(last.seq), recorded_at: last.at };

@@ -22,7 +22,7 @@ const NONE: RestorePoint = { restoreCount: 0, seq: null, point: null };
 
 /**
  * The latest restore or import event (before `$1` when `before`). The two types are taken first,
- * by `events_type`, and only then sorted: written as `… ORDER BY seq DESC LIMIT 1`, the planner may
+ * by `log_events_type`, and only then sorted: written as `… ORDER BY seq DESC LIMIT 1`, the planner may
  * walk the whole key of `events` backwards looking for one, as soon as its statistics put the two
  * types at more than a few rows. They are rare, so ANALYZE's sample can miss them, and the guess
  * then goes wrong by the hundreds (at a million rows, a walk of 0.6 s for no row). MATERIALIZED
@@ -30,7 +30,7 @@ const NONE: RestorePoint = { restoreCount: 0, seq: null, point: null };
  */
 const LATEST_RESTORE = (before: boolean): string =>
   `WITH r AS MATERIALIZED (
-     SELECT seq, header FROM events WHERE type IN ('tenant.restored', 'tenant.imported')
+     SELECT seq, header FROM log_events WHERE type IN ('tenant.restored', 'tenant.imported')
        ${before ? "AND seq < $1" : ""})
    SELECT seq, header FROM r ORDER BY seq DESC LIMIT 1`;
 
@@ -65,7 +65,7 @@ export async function restoreCount(tx: ReadTx): Promise<number> {
 /** Every restore and import in the log, oldest first (the restore points `seenOfVer` reads at). */
 export async function restoreHistory(tx: ReadTx): Promise<readonly RestorePoint[]> {
   const r = await tx.query<{ seq: unknown; header: string }>(
-    `SELECT seq, header FROM events WHERE type IN ('tenant.restored', 'tenant.imported')
+    `SELECT seq, header FROM log_events WHERE type IN ('tenant.restored', 'tenant.imported')
      ORDER BY seq`,
   );
   return r.rows.map((row) => {

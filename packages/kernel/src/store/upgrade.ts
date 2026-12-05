@@ -58,13 +58,31 @@ export function sqlStep(s: SqlUpgradeStep): UpgradeStep {
 }
 
 /**
- * A step refused by the guard, or one that found itself on the wrong backend: a fault of this
- * version, not the database's. It carries no SQLSTATE (02-architecture §8 «失败»).
+ * What a step's proof found different (02-architecture §8 «失败», «对升级机制的要求»): which kind
+ * of thing (`class`, the step's own vocabulary, e.g. ../upgrade/log-tables.ts `LogProofClass`) and
+ * at which event (`seq`; null when the difference is not at one event). Never a value.
+ */
+export interface UpgradeMismatch {
+  readonly class: string;
+  readonly seq: number | null;
+}
+
+/**
+ * A step refused by the guard, one that found itself on the wrong backend, or one whose proof that
+ * it changed nothing failed (`mismatch`): a fault of this version or of the store, not the
+ * database's. It carries no SQLSTATE (02-architecture §8 «失败»). The backends pass `mismatch` on
+ * with their `upgrade_failed`.
  */
 export class UpgradeStepError extends Error {
   override readonly name = "UpgradeStepError";
   /** Its own kind, not a SQLSTATE: a backend reports none for it. */
   readonly code = "upgrade_step";
+  readonly mismatch: UpgradeMismatch | undefined;
+
+  constructor(message: string, opts: { mismatch?: UpgradeMismatch } = {}) {
+    super(message);
+    this.mismatch = opts.mismatch;
+  }
 }
 
 /**

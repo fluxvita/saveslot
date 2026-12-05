@@ -29,7 +29,7 @@ beforeAll(async () => {
     // Stand-in base writes (only the index columns are read here), each creating a row of one of
     // seven tables, and every fifth followed by a write that only updates it.
     await tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, target_table, target_row)
+      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, target_table, target_row)
        SELECT g, '{}', 'h', 'write.base', 'u', '2026-11-12T08:00:00.000Z', g,
          't' || (g % $2::int), 'r' || (CASE WHEN g % 5 = 0 THEN g - 1 ELSE g END)
        FROM generate_series(1, $1::int) g`,
@@ -40,7 +40,7 @@ beforeAll(async () => {
        SELECT 'r' || g, 't' || (g % $2::int), g FROM generate_series(1, $1::int) g WHERE g % 5 <> 0`,
       [EVENTS, TABLES] as never,
     );
-    await tx.query("ANALYZE events");
+    await tx.query("ANALYZE log_events");
     await tx.query("ANALYZE row_origins");
   });
 }, T);
@@ -65,7 +65,7 @@ const rows = (sql: string, params: unknown[]) =>
   );
 
 /** The join on the origin's event alone (no index of `row_origins` serves it): rows only. */
-const BY_ORIGIN = `SELECT o.row_id, e.op, e.seq FROM events e JOIN row_origins o ON o.origin_seq = e.seq
+const BY_ORIGIN = `SELECT o.row_id, e.op, e.seq FROM log_events e JOIN row_origins o ON o.origin_seq = e.seq
   WHERE e.op > $2 AND e.op <= $3 AND e.type = 'write.base' AND o.table_id = $1`;
 
 /** A window of 200 operations near the end of the log, on one of the tables. */
@@ -77,7 +77,7 @@ describe("the rows created in a changes window", () => {
     async () => {
       const p = await plan(CREATIONS_SQL, WINDOW);
       expect(p).not.toMatch(/Seq Scan on row_origins/);
-      expect(p).not.toMatch(/Seq Scan on events/);
+      expect(p).not.toMatch(/Seq Scan on log_events/);
       expect(p).toMatch(/row_origins_pkey/);
       const made = await rows(CREATIONS_SQL, WINDOW);
       // The window's events on t1 that created a row (every fifth only updated one).

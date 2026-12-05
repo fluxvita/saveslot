@@ -78,7 +78,7 @@ async function deleteSource(words: string): Promise<void> {
   const id = (
     await s.store.read((tx) =>
       tx.query<{ source_id: string }>(
-        `SELECT so.source_id FROM sources so JOIN content c ON c.seq = so.seq
+        `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
          WHERE c.path = 'text' AND c.body LIKE $1`,
         [`%${words}%`],
       ),
@@ -239,7 +239,7 @@ describe("a task a deletion lists is of no known task to the fallbacks, and neve
           (
             await s.store.read((tx) =>
               tx.query<{ n: unknown }>(
-                "SELECT count(*) AS n FROM events WHERE op = $1 AND type = $2",
+                "SELECT count(*) AS n FROM log_events WHERE op = $1 AND type = $2",
                 [op, type],
               ),
             )

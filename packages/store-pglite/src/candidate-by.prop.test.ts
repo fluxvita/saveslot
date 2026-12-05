@@ -208,7 +208,7 @@ async function cellsOf(table: TableName, id: string): Promise<Cell[]> {
         : "v.valid_from::text AS vf, v.valid_to::text AS vt";
   const r = await s.store.read((tx) =>
     tx.query<Record<string, unknown>>(
-      `SELECT v.*, ${time}, (SELECT e.op FROM events e WHERE e.seq = v.src_event) AS src_op
+      `SELECT v.*, ${time}, (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op
        FROM "t_${t.id}_v1__ver" v WHERE v.row_id = $1 AND v.rec_to IS NULL`,
       [id],
     ),

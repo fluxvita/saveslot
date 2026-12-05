@@ -63,7 +63,7 @@ async function involved(
   }
   if ((refs.operations ?? []).length > 0) {
     const r = await tx.query<{ slot: string | null }>(
-      "SELECT DISTINCT slot FROM events WHERE seq = ANY($1) AND slot IS NOT NULL",
+      "SELECT DISTINCT slot FROM log_events WHERE seq = ANY($1) AND slot IS NOT NULL",
       [[...(refs.operations ?? [])]] as never,
     );
     for (const x of r.rows) {
@@ -190,8 +190,8 @@ export async function schemaUpdatedNoticesWith(
 async function changedBetween(tx: ReadTx, s: VisibleSlot, from: number): Promise<string[]> {
   const r = await tx.query<{ sv: unknown; compiled: string | null; changes: string | null }>(
     `SELECT v.sv, c.body AS compiled, ch.body AS changes FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
      WHERE v.slot_id = $1 AND v.state IN ('current', 'retired') AND v.sv <= $2 ORDER BY v.sv DESC`,
     [s.slot, s.sv],
   );

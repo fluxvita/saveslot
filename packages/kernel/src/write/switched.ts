@@ -150,7 +150,7 @@ async function switchRecords(
   }>(
     `SELECT b.event_seq, coalesce(e.op, e.seq) AS op, b.field_id, b.k, b.valid_from, b.valid_to,
        b.schema_const_sv
-     FROM base_sources b JOIN events e ON e.seq = b.event_seq
+     FROM base_sources b JOIN log_events e ON e.seq = b.event_seq
      WHERE b.row_id = $1 AND b.n = 0 AND b.source_kind = 'schema_const' AND e.type = 'schema.switched'
      ORDER BY b.event_seq, b.field_id COLLATE "C", b.k`,
     [row],

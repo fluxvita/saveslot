@@ -192,9 +192,9 @@ export async function writerHadRead(
   const latest = await restorePoint(tx);
   if (latest.seq !== null && latest.seq > item.versionOp) return false;
   const r = await tx.query<{ n: unknown }>(
-    `SELECT count(*) AS n FROM events h
-     JOIN events c ON c.op = h.seq AND c.type = 'item.created'
-     JOIN content t ON t.seq = c.seq AND t.path = 'target' AND t.body IS NOT NULL
+    `SELECT count(*) AS n FROM log_events h
+     JOIN log_events c ON c.op = h.seq AND c.type = 'item.created'
+     JOIN log_content t ON t.seq = c.seq AND t.path = 'target' AND t.body IS NOT NULL
      WHERE h.seq = $1 AND h.type = 'write.head' AND h.actor = $2
        AND (t.body::jsonb ->> 'item') = $3
        AND ${taskKnown("h.seq")} AND ${taskOfOperation("h.seq")} IS NOT DISTINCT FROM $4::text`,

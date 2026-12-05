@@ -73,7 +73,7 @@ export async function readPendingTargets(tx: ReadTx): Promise<PendingTargets> {
       target_table: string | null;
       target_row: string | null;
     }>(
-      `SELECT e.seq, e.target_table, e.target_row FROM events e WHERE e.seq = ANY($1)
+      `SELECT e.seq, e.target_table, e.target_row FROM log_events e WHERE e.seq = ANY($1)
          AND e.target_row IS NOT NULL`,
       [seqs] as never,
     );

@@ -47,7 +47,7 @@ export interface PriorLog {
 /** Reads the slot's deletions and their events. */
 export async function priorDeletions(tx: ReadTx, slot: string): Promise<PriorLog> {
   const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-    `SELECT seq, type, op FROM events WHERE slot = $1
+    `SELECT seq, type, op FROM log_events WHERE slot = $1
        AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed') ORDER BY seq`,
     [slot],
   );

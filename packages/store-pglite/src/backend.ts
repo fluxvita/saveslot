@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import {
   formatV1Ddl,
+  hashText,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
   type PurgeOutcome,
@@ -24,13 +25,13 @@ import {
   type ReadTx,
   SESSION_SETTINGS,
   type SnapshotRef,
-  type SqlUpgradeStep,
   type SqlValue,
   STORAGE_FORMAT_VERSION,
   type StorageBackend,
   type TenantRef,
   type TenantStore,
   type Tx,
+  type UpgradeStepSpec,
 } from "@fluxvita/saveslot-kernel";
 import { PgliteStoreError } from "./errors.ts";
 import { fsyncPath, fsyncTree } from "./fsutil.ts";
@@ -84,11 +85,12 @@ export interface PgliteBackendOptions {
   /**
    * Tests only: the format this backend takes for the kernel's, and the upgrade steps to it, in
    * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (a test's own format, steps and failures; each
-   * step its statements, made a step by the kernel's `sqlStep` in the DB worker).
+   * step as data, made a step by the kernel's `upgradeStepOf` in the DB worker: its statements, or
+   * the kernel's step from format 5 with a fault).
    */
   readonly formatUpgrade?: {
     readonly format: number;
-    readonly steps: readonly SqlUpgradeStep[];
+    readonly steps: readonly UpgradeStepSpec[];
     /** Awaited before each step, once `upgrade_step` is told: holds a step where a test wants it. */
     readonly beforeStep?: (from: number) => Promise<void>;
   };
@@ -146,11 +148,10 @@ const WORKER_URL = new URL(
 
 function fromWire(e: WireError): Error {
   if (e.code) {
-    return new PgliteStoreError(
-      e.code,
-      e.message,
-      e.sqlState !== undefined ? { sqlState: e.sqlState } : {},
-    );
+    return new PgliteStoreError(e.code, e.message, {
+      ...(e.sqlState !== undefined ? { sqlState: e.sqlState } : {}),
+      ...(e.mismatch !== undefined ? { mismatch: e.mismatch } : {}),
+    });
   }
   if (e.sqlState) return new PgliteStoreError("query_failed", e.message, { sqlState: e.sqlState });
   return new Error(e.message);
@@ -217,7 +218,7 @@ export class PgliteBackend implements StorageBackend {
   readonly #checkpointAfterBytes: number;
   readonly #analyze: AnalyzeMode;
   readonly #format: number;
-  readonly #upgradeSteps: "kernel" | readonly SqlUpgradeStep[];
+  readonly #upgradeSteps: "kernel" | readonly UpgradeStepSpec[];
   readonly #beforeStep: ((from: number) => Promise<void>) | undefined;
   readonly #onEvent: PgliteBackendOptions["onEvent"];
   readonly #purgeSteps: PgliteBackendOptions["purgeSteps"];
@@ -384,13 +385,26 @@ export class PgliteBackend implements StorageBackend {
   }
 }
 
-/** The two ends `UpgradeAhead` gives, read in one read transaction of the worker just opened. */
+/**
+ * The two ends `UpgradeAhead` gives, read in one read transaction of the worker just opened, on
+ * the store before its upgrade: the log's tables are `events` and `content` up to format 5,
+ * `log_events` and `log_content` from 6 (told apart by which is there), a hash as its text either
+ * way (02-architecture §8 «存储格式 v1»).
+ */
 async function readMarks(worker: WorkerClient, epoch: number): Promise<UpgradeAhead["marks"]> {
   await worker.call({ kind: "begin", mode: "read", epoch });
   try {
+    const six = await worker.call<QueryReply>({
+      kind: "query",
+      sql: "SELECT to_regclass('public.log_events') IS NOT NULL AS six",
+      params: [],
+    });
     const log = await worker.call<QueryReply>({
       kind: "query",
-      sql: "SELECT seq, header_hash FROM events ORDER BY seq DESC LIMIT 1",
+      sql:
+        six.rows[0]?.["six"] === true
+          ? `SELECT e.seq, ${hashText("e", "header_hash")} AS header_hash FROM log_events e ORDER BY e.seq DESC LIMIT 1`
+          : "SELECT seq, header_hash FROM events ORDER BY seq DESC LIMIT 1",
       params: [],
     });
     const reads = await worker.call<QueryReply>({

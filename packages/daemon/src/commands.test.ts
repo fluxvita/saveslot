@@ -191,7 +191,7 @@ describe("init", () => {
       try {
         const r = await st.read((tx) =>
           tx.query<{ seq: unknown; header_hash: string }>(
-            "SELECT seq, header_hash FROM events ORDER BY seq DESC LIMIT 1",
+            "SELECT seq, encode(header_hash, 'hex') AS header_hash FROM log_events ORDER BY seq DESC LIMIT 1",
           ),
         );
         return { format: st.formatVersion, end: r.rows[0] };
