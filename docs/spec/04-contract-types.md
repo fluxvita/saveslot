@@ -1188,14 +1188,19 @@ interface DeletionDetail extends ItemBase {
 }
 
 interface DeletionState {
-  place: "store" | "backups";
-  /** store: logically_deleted → physically_deleted. backups: retained → expired. */
+  place: "store" | "backups" | "residue";
+  /** store: logically_deleted → physically_deleted. backups: retained → expired.
+   *  residue (copies left in the database's files after the physical erasure, architecture §7 "How residue is cleaned up"): listed only while there are some, or they cannot be cleaned up; state is retained.
+   *  On a deployment that cleans up in place: listed after this deletion was executed (its tombstone written) and before the residue cleanup is done, since being the execution; with the cleanup not done and being retried, overdue, due being the next try;
+   *  refused for want of a grant at a cleanup after the execution, no due, and missing. On a deployment that cannot clean up in place: listed from the confirmation, since being the confirmation, no due, and missing, so the confirmation receipt shows it, staying until it is supplied.
+   *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left. */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
-  due?: Instant;                       // the expected time of the next state; not given for backups when there are no managed backups
-  overdue?: true;                      // past its expiry but not yet physically erased
+  due?: Instant;                       // the expected time of the next state; not given for backups when there are no managed backups; residue: the next try of a cleanup not done
+  overdue?: true;                      // past its expiry but not yet physically erased; residue: the residue cleanup not done, being retried
   deferred_to_next_start?: true;       // local mode: postponed to the next start when the service was not running
   managed?: boolean;                   // backups: false = not managed by saveslot (for example system-level backups)
+  missing?: Array<"pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle">;  // residue: what the deployment lacks for the in-place cleanup (architecture §7 "Privileges residue cleanup needs on PostgreSQL")
 }
 ```
 

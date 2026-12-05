@@ -611,6 +611,7 @@ export async function status(
       data,
       socket,
       pending,
+      ...(h.residue !== undefined ? { residue: h.residue } : {}),
     }),
   );
   return h.state === "ready" ? 0 : 7;
