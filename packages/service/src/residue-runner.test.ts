@@ -189,7 +189,7 @@ describe("ResidueRunner", () => {
   );
 
   it(
-    "an error (here the store's opening): failed, logged with the store's code and the SQLSTATE only, not tried again",
+    "an error (here the store's opening): failed, logged with the store's code and the SQLSTATE only, kept as failed, tried again after the back-off",
     async () => {
       const { store } = await storeAnswering([{ ok: true }]);
       const events: [string, Readonly<Record<string, string>>][] = [];
@@ -216,8 +216,194 @@ describe("ResidueRunner", () => {
         ["residue_cleanup_failed", { tenant: TENANT, code: "query_failed", sql_state: "XX000" }],
       ]);
       expect(JSON.stringify(events)).not.toContain("deleted text");
-      expect(scheduled).toEqual([]);
+      // Kept as failed from the execution's tombstone, tried again a minute later.
+      expect(runner.notDone(TENANT)).toEqual({
+        why: "failed",
+        fromSeq: 9,
+        at: NOW,
+        nextAt: "2026-12-05T08:01:00.000Z",
+        delayMs: 60_000,
+      });
+      expect(scheduled).toEqual([60_000]);
       void store;
+    },
+    T,
+  );
+
+  it(
+    "not done, then the retry fails: kept as failed, from the same tombstone, with the next try ahead; done after it: no longer kept",
+    async () => {
+      const { store } = await storeAnswering([TIMEOUT, { ok: true }]);
+      let fail = false;
+      let clock = NOW;
+      const scheduled: { ms: number; run: () => void }[] = [];
+      const runner = new ResidueRunner({
+        open: async (_t, fn) => {
+          if (fail) {
+            fail = false;
+            throw Object.assign(new Error("connection reset"), { code: "connection_lost" });
+          }
+          return fn(store);
+        },
+        ctxFor,
+        now: () => clock,
+        warn: () => {},
+        schedule: (ms, run) => {
+          scheduled.push({ ms, run });
+          return { cancel() {} };
+        },
+      });
+      const first = await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 9 }] });
+      expect(first).toMatchObject({ outcome: "not_done" });
+      const from = (first as { fromSeq: number }).fromSeq;
+      // The retry, at its time, fails: not the stale "not done" with a next try now past.
+      clock = "2026-12-05T08:01:00.000Z";
+      fail = true;
+      scheduled[0]?.run();
+      await expect.poll(() => runner.notDone(TENANT)?.why).toBe("failed");
+      expect(runner.notDone(TENANT)).toEqual({
+        why: "failed",
+        fromSeq: from,
+        at: clock,
+        nextAt: "2026-12-05T08:02:00.000Z",
+        delayMs: 60_000,
+      });
+      expect(scheduled.map((x) => x.ms)).toEqual([60_000, 60_000]);
+      scheduled[1]?.run();
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a transient error: tried again after the back-off, which doubles while it keeps failing, and done then",
+    async () => {
+      const { store, calls } = await storeAnswering([{ ok: true }]);
+      let failures = 2;
+      const scheduled: { ms: number; run: () => void }[] = [];
+      const events: string[] = [];
+      const runner = new ResidueRunner({
+        open: async (_t, fn) => {
+          if (failures > 0) {
+            failures--;
+            throw Object.assign(new Error("terminating connection"), { sqlState: "57P01" });
+          }
+          return fn(store);
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: (e) => events.push(e),
+        schedule: (ms, run) => {
+          scheduled.push({ ms, run });
+          return { cancel() {} };
+        },
+      });
+      expect(await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 9 }] })).toEqual({
+        outcome: "failed",
+      });
+      scheduled[0]?.run();
+      await expect.poll(() => scheduled.length).toBe(2);
+      expect(scheduled.map((x) => x.ms)).toEqual([60_000, 120_000]);
+      scheduled[1]?.run();
+      await expect.poll(() => calls.n).toBe(1);
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+      expect(events).toEqual(["residue_cleanup_failed", "residue_cleanup_failed"]);
+      expect(scheduled).toHaveLength(2);
+    },
+    T,
+  );
+
+  it(
+    "the lock let go with an error: logged with the step, the run's outcome as it was",
+    async () => {
+      const { store } = await storeAnswering([{ ok: true }]);
+      const { runner, events } = runnerOver(store, {
+        tryLock: async () => async () => {
+          throw Object.assign(new Error("server closed the connection"), {
+            code: "query_failed",
+            sqlState: "08006",
+          });
+        },
+      });
+      expect(await runner.run(TENANT)).toMatchObject({ outcome: "done" });
+      expect(events).toEqual([
+        [
+          "residue_cleanup_failed",
+          { tenant: TENANT, step: "unlock", code: "query_failed", sql_state: "08006" },
+        ],
+      ]);
+      expect(runner.notDone(TENANT)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a store whose clean-up fails (PGlite's worker ended): the retry opens it again and starts over from the progress, done",
+    async () => {
+      const dir = join(root, String(n++));
+      const first = await testBackend().open({ kind: "pglite", dir }, { create: true });
+      await first.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+           VALUES (1, '{}', 'h', 'deletion.executed', 'system', '2026-12-05T07:00:00.000Z', 1, NULL)`,
+        );
+        await tx.query(
+          "INSERT INTO content (seq, path, body, checksum) VALUES (1, 'positions', '[]', 'x')",
+        );
+      });
+      await first.close();
+      const progress = (st: TenantStore) =>
+        st.read(
+          async (tx) =>
+            (await tx.query<{ s: unknown }>("SELECT tombstone_seq AS s FROM residue_progress"))
+              .rows[0]?.s,
+        );
+      let opens = 0;
+      const scheduled: (() => void)[] = [];
+      const runner = new ResidueRunner({
+        // Opened afresh each run, as the pool opens a store whose worker failed.
+        open: async (_t, fn) => {
+          const st = await testBackend().open({ kind: "pglite", dir }, { create: false });
+          opens++;
+          try {
+            if (opens > 1) return await fn(st);
+            const failing = new Proxy(st, {
+              get(target, k) {
+                if (k === "purgeResidue")
+                  return async () => {
+                    throw Object.assign(new Error("worker ended"), { code: "worker_failed" });
+                  };
+                const v = Reflect.get(target, k, target);
+                return typeof v === "function" ? v.bind(target) : v;
+              },
+            }) as TenantStore;
+            return await fn(failing);
+          } finally {
+            await st.close();
+          }
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: () => {},
+        schedule: (_ms, run) => {
+          scheduled.push(run);
+          return { cancel() {} };
+        },
+      });
+      expect(await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 1 }] })).toEqual({
+        outcome: "failed",
+      });
+      const between = await testBackend().open({ kind: "pglite", dir }, { create: false });
+      try {
+        expect(await progress(between)).toBeUndefined();
+      } finally {
+        await between.close();
+      }
+      scheduled[0]?.();
+      await expect.poll(() => runner.notDone(TENANT) === undefined && opens === 2).toBe(true);
+      const after = await testBackend().open({ kind: "pglite", dir }, { create: false });
+      open.push(after);
+      expect(Number(await progress(after))).toBe(1);
     },
     T,
   );

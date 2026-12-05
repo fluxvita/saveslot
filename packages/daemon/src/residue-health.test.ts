@@ -15,6 +15,12 @@ const HELD = {
     { kind: "slot", name: "cdc" },
   ],
 };
+const FAILED = {
+  from: 42,
+  why: "failed",
+  at: "2026-12-05T08:00:00.000Z",
+  next_at: "2026-12-05T08:02:00.000Z",
+};
 const MISSING = {
   from: 42,
   why: "purge_permission",
@@ -29,6 +35,10 @@ describe("the residue clean-up not done", () => {
     );
     expect(residueLine(MISSING)).toBe(
       "clean-up not done since tombstone 42 (purge_permission, 2026-12-05T08:00:00.000Z); missing pg_maintain, wal_recycle: not done in place until supplied",
+    );
+    // A run that failed: no "not done", the service log named, and the next try.
+    expect(residueLine(FAILED)).toBe(
+      "clean-up failed since tombstone 42 (2026-12-05T08:00:00.000Z; residue_cleanup_failed in the service log); tried again at 2026-12-05T08:02:00.000Z",
     );
   });
 
