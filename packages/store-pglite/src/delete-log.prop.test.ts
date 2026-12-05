@@ -948,7 +948,7 @@ const giverStates = (
  */
 async function changesDaysInAsOf(
   store: PgliteTenantStore,
-  seen: { daysChecked: number; giverDays: number },
+  seen: { daysChecked: number; giverDays: number; endsLeftOut: number },
 ) {
   const ctx = READ_CTX();
   const ch: Json = await history(store, ctx, {
@@ -971,6 +971,8 @@ async function changesDaysInAsOf(
     for (const [name, value] of Object.entries(e.fields as Record<string, Json>)) {
       for (const p of Array.isArray(value) ? value : []) {
         for (const end of ENDS) {
+          // An end left out: its key absent (an open end is null, not absent).
+          if (p.valid !== undefined && !(end in p.valid)) seen.endsLeftOut++;
           const day = p.valid?.[end];
           if (typeof day !== "string") continue;
           seen.daysChecked++;
@@ -1130,6 +1132,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     cancelled: 0,
     /** Days of `changes` entries checked against `as_of` (state table). */
     daysChecked: 0,
+    /** Ends of `changes` entries left out (from removed content), among those checked. */
+    endsLeftOut: 0,
     /** Of those, days `as_of` leaves out that a cell giving them states itself (`giverStates`). */
     giverDays: 0,
   };
@@ -1668,7 +1672,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // default 60 runs about a third of the deletions, eight a revoke's.
     if (isState && RUNS >= 60)
       expect({
-        reached: seen.intervalSource > 0 && seen.revokeInterval > 0 && seen.daysChecked > 0,
+        reached:
+          seen.intervalSource > 0 &&
+          seen.revokeInterval > 0 &&
+          seen.daysChecked > 0 &&
+          seen.endsLeftOut > 0,
         counts,
       }).toEqual({
         reached: true,
