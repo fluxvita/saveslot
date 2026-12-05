@@ -1,0 +1,168 @@
+// Reads after a deletion is executed (data-model 03-deletion «删除执行时的版本表»; 04-contract
+// «`history`»): a row inside a stretch of record time an executed deletion erased is not listed when
+// read at a moment in it, and the result is marked `partially_deleted`.
+//
+// The executed state is made here by the step 3 rules of the decision record on the version table
+// after erasure, applied to the version table by hand (`erase`), and the stretch recorded in
+// `erased_stretches`: what the tombstone's apply leaves. Fictional IDs and data.
+
+import {
+  createOpsContext,
+  createTenant,
+  history,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"8".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read loosely in a test
+type Any = any;
+
+const doc = {
+  slot: "diary",
+  base_version: null,
+  timezone: "Asia/Shanghai",
+  tables: [
+    {
+      name: "notes",
+      kind: "base",
+      description: "notes",
+      time: { type: "none" },
+      fields: [{ name: "what", type: "text", required: true, description: "what" }],
+    },
+  ],
+};
+
+let s: ReusableStore;
+let minute = 0;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" } as never,
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-read-erased-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), { document: structuredClone(doc) });
+}, T);
+
+const w = (params: unknown): Promise<Any> =>
+  write(s.store, ctx(), { sv: 1, ...(params as object) });
+const h = (params: unknown): Promise<Any> => history(s.store, ctx(), params);
+const rows = <R>(sql: string, params: unknown[] = []) =>
+  s.store.read(async (tx) => (await tx.query<R>(sql, params as never)).rows);
+const opOf = (r: Any) => Number(String(r.ops[0].ver).slice(1).split(".")[0]);
+
+/**
+ * The stretch [o, c) of a row's record time erased as the tombstone's apply does (the decision
+ * record's step 3), on every physical version table of the table, and recorded.
+ */
+async function erase(table: string, row: string, o: number, c: number): Promise<void> {
+  await s.store.write(async (tx) => {
+    const vers = (
+      await tx.query<{ t: string }>(
+        `SELECT tablename AS t FROM pg_tables WHERE schemaname = current_schema()
+         AND tablename LIKE $1`,
+        [`t\\_${table}\\_v%\\_\\_ver`],
+      )
+    ).rows.map((x) => x.t);
+    for (const v of vers) {
+      const cells = (
+        await tx.query<Record<string, unknown>>(`SELECT * FROM "${v}" WHERE row_id = $1`, [row])
+      ).rows;
+      const out: Record<string, unknown>[] = [];
+      for (const x of cells) {
+        const from = Number(x["rec_from"]);
+        const to = x["rec_to"] === null ? null : Number(x["rec_to"]);
+        const alive = (at: number) => to === null || to > at;
+        if (to !== null && to <= o) out.push(x);
+        else if (from < o) {
+          out.push({ ...x, rec_to: o });
+          if (alive(c)) out.push({ ...x, rec_from: c, intent: "deletion" });
+        } else if (from < c) {
+          if (alive(c)) out.push({ ...x, rec_from: c, intent: "deletion" });
+        } else out.push(x);
+      }
+      await tx.query(`DELETE FROM "${v}" WHERE row_id = $1`, [row]);
+      for (const r of out) {
+        const cols = Object.keys(r);
+        await tx.query(
+          `INSERT INTO "${v}" (${cols.map((k) => `"${k}"`).join(", ")}) VALUES (${cols
+            .map((_, i) => `$${i + 1}`)
+            .join(", ")})`,
+          Object.values(r) as never,
+        );
+      }
+    }
+    await tx.query(
+      "INSERT INTO erased_stretches (table_id, row_id, rec_from, rec_to) VALUES ($1, $2, $3, $4)",
+      [table, row, o, c],
+    );
+  });
+}
+
+describe("as_of inside an erased stretch", () => {
+  it(
+    "the row is not listed at a moment in [o, c), and the result is marked; before o and from c it reads",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "one" } }] });
+      const row = a.ops[0].target.row as string;
+      const b = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: a.ops[0].ver, set: { what: "two" } }],
+      });
+      const d = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: b.ops[0].ver, set: { what: "three" } }],
+      });
+      const other = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
+      const [o, c] = [opOf(b), opOf(other)];
+      const [table] = (
+        await rows<{ id: string }>("SELECT DISTINCT table_id AS id FROM catalog")
+      ).map((x) => x.id);
+      await erase(table as string, row, o, c);
+
+      const at = (seq: number) => h({ table: "notes", row, mode: "as_of", as_of: seq });
+      const before = await at(opOf(a));
+      expect(before.rows.map((r: Any) => r.values.what)).toEqual(["one"]);
+      expect(before.partially_deleted).toBeUndefined();
+      for (const x of [o, opOf(d), c - 1]) {
+        const inside = await at(x);
+        expect({ x, rows: inside.rows, mark: inside.partially_deleted }).toEqual({
+          x,
+          rows: [],
+          mark: true,
+        });
+      }
+      const after = await at(c);
+      expect(after.rows.map((r: Any) => r.values.what)).toEqual(["three"]);
+      expect(after.partially_deleted).toBeUndefined();
+      // The other row is read as before at any moment.
+      const elsewhere = await h({
+        table: "notes",
+        row: other.ops[0].target.row,
+        mode: "as_of",
+        as_of: c,
+      });
+      expect(elsewhere.rows.map((r: Any) => r.values.what)).toEqual(["else"]);
+    },
+    T,
+  );
+});
