@@ -7,6 +7,7 @@
 // checks on a real log.
 export { matchPath } from "@fluxvita/saveslot-contract-core";
 export { withConfirmations } from "./apply/confirmation.fixture.ts";
+export { eraseStretch, eraseStretchIn } from "./apply/erase.ts";
 // The kernel's index set of a base table, for checks of an upgrade and a switch on a store
 // (store-pglite format-6-upgrade.test).
 export { indexSet } from "./apply/indexes.ts";
