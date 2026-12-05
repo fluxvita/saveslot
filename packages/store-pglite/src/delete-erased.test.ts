@@ -375,6 +375,54 @@ describe("the version table when a deletion is carried out (version-table-after-
   );
 
   it(
+    "a state entity's later write deleted first, its insert next: replayed from empty after either order, or the later deletion alone",
+    async () => {
+      // #a inserts from 10-01 (words A); #b sets 10-01..10-15 (words B); D1 deletes B, D2 deletes
+      // A, both confirmed. D2 is confirmed after D1, so in a replay D1's confirmation meets A's
+      // blocks already cleared by D2's tombstone: its recorded results are not what the replay
+      // would recompute there.
+      const play = async (order: "12" | "21" | "2") => {
+        await fresh();
+        const first = await w(
+          [
+            {
+              intent: "insert",
+              table: "budget",
+              valid_from: "2026-10-01",
+              set: { amount: "5000" },
+            },
+          ],
+          "budget is 5000 from october",
+        );
+        const entity = first.ops[0].target.entity as string;
+        await w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              valid_from: "2026-10-01",
+              valid_to: "2026-10-15",
+              set: { amount: "4000" },
+            },
+          ],
+          "4000 for two weeks",
+        );
+        const d1 = await deleteSaid("4000 for two weeks");
+        const d2 = await deleteSaid("budget is 5000 from october");
+        const runs = { "12": [d1, d2], "21": [d2, d1], "2": [d2] }[order];
+        for (const d of runs) await execute(d.deletion.id);
+        await replaysTheSame();
+        return byPlace({ tables: await dump(), stretches: await stretches() });
+      };
+      const both = await play("12");
+      expect(await play("21")).toEqual(both);
+      await play("2");
+    },
+    T,
+  );
+
+  it(
     "the cost: a correction not deleted within the stretch is no longer read as one (marks.corrected)",
     async () => {
       // #1 insert; #2 sets the place (its words deleted, o); #3 corrects the amount (kept, alive at
