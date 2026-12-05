@@ -283,6 +283,52 @@ describe("the step from format 5 to 6 on a store with data", () => {
   );
 });
 
+describe("a tombstone in a format 5 log", () => {
+  it(
+    "refused: upgrade_failed, the store left at format 5 with nothing of the step (02-architecture §8 «升级机制»)",
+    async () => {
+      const { dir, s } = await made([MEALS]);
+      await w(s, [meal({ day: "2026-11-01", note: "noodles" })]);
+      await toFormat5(s);
+      // A format 5 store holds no tombstone; one is put in its log as a row of the index columns,
+      // the step reading no more of it than its type.
+      const five = await atFormat5().open(ref(dir));
+      try {
+        await five.write((tx) =>
+          tx.query(
+            `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+             SELECT max(seq) + 1, '{}', '', 'deletion.executed', 'system', max(at), max(seq) + 1
+             FROM events`,
+          ),
+        );
+      } finally {
+        await five.close();
+      }
+
+      const failed = await current()
+        .open(ref(dir))
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(failed).toBeInstanceOf(PgliteStoreError);
+      expect((failed as PgliteStoreError).code).toBe("upgrade_failed");
+
+      const after = await atFormat5().open(ref(dir));
+      try {
+        expect(await added(after)).toEqual({ format: 5, indexes: [], lastVer: [], functions: [] });
+        const stretches = await after.read((tx) =>
+          tx.query("SELECT to_regclass('erased_stretches') AS t"),
+        );
+        expect(stretches.rows).toEqual([{ t: null }]);
+      } finally {
+        await after.close();
+      }
+    },
+    T,
+  );
+});
+
 describe("a switch on a written table aligns its indexes", () => {
   let s: ReusableStore;
   let scratch: ReusableStore;
