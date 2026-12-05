@@ -1195,10 +1195,12 @@ interface DeletionState {
    *  residue（物理删除之后留在库文件里的副本，architecture §7「残留清理的做法」）：只在有残留、或清不掉残留时列出，state 为 retained。
    *  能原地清理的部署：这项删除执行（写下墓碑）之后、残留清理做完之前列出，since 是执行的时刻；清理没成、在重试的，带 overdue，due 是下一次尝试的时刻；
    *  执行之后清理才因缺授权被拒的，不带 due，带 missing。做不了原地清理的部署：从确认起就列出，since 是确认的时刻，不带 due，带 missing，确认回执里就看得到，一直留到补齐。
-   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。 */
+   *  能原地清理的部署上，没执行的删除不列它；清完之后都不再列：states 里没有 residue 这一处，就是没有残留了。
+   *  backups：saveslot 不知道备份的保留期，所以只给 retained、managed: false，不给 due（不报失效日期）；备份里的副本要等部署方或托管方的保留期过了才消失。
+   *  已撤回的删除什么都没删，哪一处都不列（states 为空）。 */
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
-  due?: Instant;                       // 下一状态预计的时刻；backups 没有托管备份时不给；residue：清理没成时下一次尝试的时刻
+  due?: Instant;                       // 下一状态预计的时刻；backups 不给；residue：清理没成时下一次尝试的时刻
   overdue?: true;                      // 已到期但尚未物理删除；residue：残留清理没成、在重试
   deferred_to_next_start?: true;       // 本机模式：服务没在运行时推迟到下次启动
   managed?: boolean;                   // backups：false = 不由 saveslot 管理（如系统级备份）

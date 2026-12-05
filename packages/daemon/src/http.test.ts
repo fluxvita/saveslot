@@ -249,6 +249,8 @@ describe("HTTP's own", () => {
       body: JSON.stringify({ kind: "privacy", sources: [id] }),
     });
     expect(preview.status).toBe(200);
+    // The local service: the erasure falls to the next start if it is not running then.
+    expect(JSON.parse(preview.body)["local_deferred"]).toBe(true);
     const confirm = (JSON.parse(preview.body) as { confirm: string }).confirm;
     // Paging a preview by its handle: refused as this version's too, before the request's shape
     // (07-scope-v1 §7): a cursor as well as a limit.
@@ -279,7 +281,14 @@ describe("HTTP's own", () => {
       body: JSON.stringify({ confirm }),
     });
     expect(done.status).toBe(202);
-    expect(JSON.parse(done.body)).toMatchObject({ kind: "privacy" });
+    expect(JSON.parse(done.body)).toMatchObject({
+      kind: "privacy",
+      local_deferred: true,
+      states: [
+        { place: "store", state: "logically_deleted", deferred_to_next_start: true },
+        { place: "backups", state: "retained", managed: false },
+      ],
+    });
     const again = await http({
       method: "POST",
       path: "/v1/deletions",

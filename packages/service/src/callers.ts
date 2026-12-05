@@ -31,6 +31,11 @@ export interface ServedTenant {
    * connection gone throws `RetryOnLostConnection`, and the use lends it once more (opened again).
    */
   readonly retryOnLost?: boolean;
+  /**
+   * The local mode: a deletion's erasure falls to the next start when the service is not running
+   * at its expiry (02-architecture §7 «物理删除按时执行»), which its preview and receipt say.
+   */
+  readonly local?: true;
 }
 
 export interface ConnectionIssuer {
@@ -84,6 +89,7 @@ export function localServedTenant(tenant: LocalTenant, credentials: Credentials)
     tenant: tenant.tenant,
     store: tenant.store,
     anchor: tenant.anchor,
+    local: true,
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
       revoke: (ctx, id) => revokeLocalConnection({ tenant, ctx, id }),

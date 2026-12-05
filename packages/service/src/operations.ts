@@ -351,6 +351,7 @@ async function deletionPreview(
         binding: v.binding as unknown as DeletionBinding,
         ...(v.expired ? { expired: true } : {}),
         visibility: ctx.visibility,
+        ...(o.tenant.local === true ? { local: true } : {}),
       }),
     );
     return shown(again.preview, params["confirm"] as string, v.expiresAt);
@@ -375,7 +376,7 @@ async function deletionPreview(
   const out = await previewDeletion(
     store,
     { sources: ids as string[] },
-    { visibility: ctx.visibility },
+    { visibility: ctx.visibility, ...(o.tenant.local === true ? { local: true } : {}) },
   );
   const signed = o.cursors.signConfirm(
     out.binding as unknown as Record<string, unknown>,
@@ -514,6 +515,7 @@ export async function runOperation(o: {
                 handle: params["confirm"] as string,
                 ...(v.expired ? { expired: true } : {}),
                 ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+                ...(o.tenant.local === true ? { local: true } : {}),
               }),
             ),
           );

@@ -82,6 +82,7 @@ import {
   planDeletion,
   previewRows,
 } from "./deletion-plan.ts";
+import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { randomCrockford } from "./ids.ts";
 
 /** The grace period of a privacy deletion (03-deletion «撤回与宽限期»: 24 hours). */
@@ -224,6 +225,8 @@ export interface DeletionPreview {
    */
   readonly group_keys_cleared?: readonly { readonly table: string; readonly count: number }[];
   readonly not_deleted: readonly NotDeleted[];
+  /** Local mode: the erasure falls to the next start when the service is not running at expiry. */
+  readonly local_deferred?: true;
 }
 
 export interface PreviewOutcome {
@@ -252,6 +255,8 @@ export interface DeletionReceipt
   readonly derived: readonly DerivedChange[];
   /** First receipt: all the derived values it changes; a replayed one: none (`omitted`). */
   readonly derived_total: number;
+  /** Each place's state now (./deletion-states.ts). */
+  readonly states: readonly PlaceState[];
   readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
   /** A replayed receipt rebuilt from the event: the rows' details are not (04-contract-types §5.4). */
@@ -437,9 +442,9 @@ async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome
 export async function previewDeletion(
   store: TenantStore,
   params: { readonly sources: readonly string[] },
-  o: { readonly visibility?: Visibility } = {},
+  o: { readonly visibility?: Visibility; readonly local?: boolean } = {},
 ): Promise<PreviewOutcome> {
-  return withPlan(store, async (tx, derive) =>
+  const out = await withPlan(store, async (tx, derive) =>
     outcomeOf(
       tx,
       await derive(
@@ -450,6 +455,15 @@ export async function previewDeletion(
       ),
     ),
   );
+  return { ...out, preview: withLocal(out.preview, o.local) };
+}
+
+/**
+ * Local mode's note (04-contract-types `DeletionPreviewResult.local_deferred`): if the service is
+ * not running when the deletion falls due, the erasure is carried out at the next start.
+ */
+function withLocal(p: DeletionPreview, local: boolean | undefined): DeletionPreview {
+  return local === true ? { ...p, local_deferred: true } : p;
 }
 
 /**
@@ -460,6 +474,20 @@ export async function previewDeletion(
  * preview and the same binding: the handle stays the one given, its expiry as it was.
  */
 export async function repreviewDeletion(
+  store: TenantStore,
+  input: {
+    readonly binding: DeletionBinding;
+    readonly expired?: boolean;
+    readonly visibility?: Visibility;
+    /** Local mode (`local_deferred`). */
+    readonly local?: boolean;
+  },
+): Promise<PreviewOutcome> {
+  const out = await repreviewIn(store, input);
+  return { ...out, preview: withLocal(out.preview, input.local) };
+}
+
+async function repreviewIn(
   store: TenantStore,
   input: {
     readonly binding: DeletionBinding;
@@ -519,6 +547,7 @@ export const itemVerOf = (id: string, seq: Seq, rc: number) => `iv_${id.slice(3)
 function receiptOf(
   preview: DeletionPreview,
   d: { readonly id: string; readonly seq: Seq; readonly dueAt: string; readonly rc: number },
+  states: readonly PlaceState[],
   /** Each listed row or entity still there after the deletion, with its version's operation. */
   vers: ReadonlyMap<string, number>,
   replayed: boolean,
@@ -551,6 +580,7 @@ function receiptOf(
     rows_total: rows.length,
     derived: derived.slice(0, DERIVED_SHOWN),
     derived_total: derived.length,
+    states,
     retained_metadata: RETAINED_METADATA,
     ...(replayed ? { replayed: true as const } : {}),
   };
@@ -801,8 +831,16 @@ export async function confirmDeletion(
     readonly expired?: boolean;
     /** The caller's explicit idempotency key (04-contract «幂等»). */
     readonly idempotencyKey?: string;
+    /** Local mode (`local_deferred`, `deferred_to_next_start`). */
+    readonly local?: boolean;
   },
 ): Promise<DeletionReceipt> {
+  const statesInput = {
+    id: input.binding.deletion,
+    now: ctx.now,
+    ...(input.local !== undefined ? { local: input.local } : {}),
+    ...(store.residueMode !== undefined ? { residueMode: store.residueMode } : {}),
+  };
   const content = JSON.stringify({ confirm: input.handle });
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, {
     content,
@@ -863,7 +901,13 @@ export async function confirmDeletion(
         };
         return {
           receipt: {
-            ...receiptOf(preview, { ...was, rc }, vers, true),
+            ...receiptOf(
+              withLocal(preview, input.local),
+              { ...was, rc },
+              await deletionStatesOf(tx, statesInput),
+              vers,
+              true,
+            ),
             now_awaiting: lists.now_awaiting.slice(0, LIST_LIMIT),
             now_awaiting_total: lists.now_awaiting.length,
             now_effective_total: lists.now_effective_total,
@@ -941,13 +985,17 @@ export async function confirmDeletion(
       );
       return {
         receipt: receiptOf(
-          previewOf(
-            plan,
-            await writersOf(tx, impactOps(items)),
-            await notDeletedOf(tx, input.binding.sources),
-            items,
+          withLocal(
+            previewOf(
+              plan,
+              await writersOf(tx, impactOps(items)),
+              await notDeletedOf(tx, input.binding.sources),
+              items,
+            ),
+            input.local,
           ),
           { id, seq, dueAt, rc },
+          await deletionStatesOf(tx, statesInput),
           vers,
           false,
           items.flatMap((out) => out.opened.map((o) => o.id)),
