@@ -309,7 +309,7 @@ export async function clearBlocks(
   let cleared = 0;
   for (const p of positions) {
     const r = await tx.query(
-      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1
+      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
        WHERE seq = $2 AND path = $3 AND removed_by IS NULL`,
       [tombstone, p.seq, p.path],
     );
@@ -327,7 +327,8 @@ function* slices<T>(rows: readonly T[]): Generator<readonly T[]> {
  * Clears the data blocks of a wholly deleted slot for its tombstone (09 §5.9 «整个 slot 的删除»):
  * every data block of every event whose header `slot` is `slot` and whose `seq` is at most `upto`,
  * emptied with the tombstone's `seq` recorded; metadata blocks stay, as with any deletion. A block
- * already removed keeps the tombstone that removed it first, so a second call clears nothing.
+ * already removed keeps the tombstone that removed it first, so a second call clears nothing. An
+ * import's placeholder (`placeholder_of`, staging storage only) becomes an ordinary removed block.
  * Returns how many blocks this call cleared.
  */
 export async function clearSlotBlocks(
@@ -345,7 +346,7 @@ export async function clearSlotBlocks(
   let cleared = 0;
   for (const bs of slices(data)) {
     const u = await tx.query(
-      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1
+      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
        FROM unnest(CAST($2 AS bigint[]), CAST($3 AS text[])) AS u(seq, path)
        WHERE content.seq = u.seq AND content.path = u.path AND content.removed_by IS NULL`,
       [tombstone, bs.map((x) => n(x.seq)), bs.map((x) => x.path)] as never,

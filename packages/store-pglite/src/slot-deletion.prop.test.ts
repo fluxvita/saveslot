@@ -238,7 +238,8 @@ async function run(sc: Scenario) {
   const listed: { deletion: string; kind: string; seq: number; due_at: string; state: string }[] =
     [];
   for (const [i, x] of sc.steps.entries()) {
-    if (sc.cancelled === i) {
+    // Before one of the steps, whichever the number falls on: always, when there is one.
+    if (sc.cancelled !== undefined && sc.cancelled % sc.steps.length === i) {
       // An earlier whole-slot deletion of S, confirmed and cancelled: S is written on after it.
       const next = ((await live.store.read((tx) => readTail(tx)))?.seq ?? 0) + 1;
       const seq = await append([
@@ -502,7 +503,24 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
     async () => {
       const seed = SEED ?? Math.floor(Math.random() * 2 ** 31);
       console.log(`seed ${seed}`);
+      // Every kind at once, in every run: S written before and after an earlier deletion of it
+      // was cancelled, a deletion by source pending in it, a slot of its name after.
+      const every: Scenario = {
+        steps: [
+          { slot: "S", kind: "insert", n: 1 },
+          { slot: "K", kind: "insert", n: 2 },
+          { slot: "S", kind: "insert", n: 3 },
+          { slot: "S", kind: "update", n: 0 },
+        ],
+        change: 3,
+        grace: 1,
+        after: 1,
+        cancelled: 2,
+        bySource: true,
+        sameName: true,
+      };
       await fc.assert(fc.asyncProperty(scenario, run), {
+        examples: [[every]],
         numRuns: RUNS,
         seed,
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
@@ -513,6 +531,8 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
         share: withData / samples >= 0.5 ? "at least 0.5" : withData / samples,
       }).toEqual({ share: "at least 0.5" });
       console.log(`samples ${samples}: ${cancelled} cancelled first, ${bySource} by source`);
+      // The fixed example made each at least once.
+      if (!process.env["PROP_PATH"]) expect(Math.min(cancelled, bySource)).toBeGreaterThan(0);
     },
     T,
   );
