@@ -6,6 +6,7 @@
 
 import {
   META_KEYS,
+  OLDEST_UPGRADABLE_FORMAT,
   runUpgradeStep,
   type SqlUpgradeStep,
   STORAGE_FORMAT_VERSION,
@@ -191,12 +192,14 @@ describe.skipIf(cell === undefined)("against a server", () => {
       async () => {
         const db = await made();
         await pg.sql(db, "UPDATE meta SET value = $1 WHERE key = $2", [
-          String(F - 1),
+          String(OLDEST_UPGRADABLE_FORMAT - 1),
           META_KEYS.storageFormat,
         ]);
-        expect(await codeOf(backend([], F + 1, [step(F - 1), step(F)]).open(pg.ref(db), {}))).toBe(
-          "format_too_old",
-        );
+        expect(
+          await codeOf(
+            backend([], F + 1, [step(OLDEST_UPGRADABLE_FORMAT - 1), step(F)]).open(pg.ref(db), {}),
+          ),
+        ).toBe("format_too_old");
       },
       T,
     );
@@ -274,16 +277,18 @@ describe.skipIf(cell === undefined)("against a server", () => {
       async () => {
         const db = await made();
         await pg.sql(db, "UPDATE meta SET value = $1 WHERE key = $2", [
-          String(F - 1),
+          String(OLDEST_UPGRADABLE_FORMAT - 1),
           META_KEYS.storageFormat,
         ]);
         await pg.sql(db, "UPDATE meta SET value = $1 WHERE key = $2", [
           JSON.stringify(["SET TIME ZONE 'Asia/Shanghai'"]),
           META_KEYS.sessionSettings,
         ]);
-        expect(await codeOf(backend([], F + 1, [step(F - 1), step(F)]).open(pg.ref(db), {}))).toBe(
-          "format_too_old",
-        );
+        expect(
+          await codeOf(
+            backend([], F + 1, [step(OLDEST_UPGRADABLE_FORMAT - 1), step(F)]).open(pg.ref(db), {}),
+          ),
+        ).toBe("format_too_old");
       },
       T,
     );

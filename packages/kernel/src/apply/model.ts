@@ -396,6 +396,12 @@ export type Change =
       readonly table_id: string;
       readonly seq: Seq;
     }
+  /**
+   * A timeless table's row: its `last_ver` set again from its version table, after its cells
+   * changed (02-architecture §8 «存储格式 v1»: the operation of the row's `ver`, by the one
+   * definition reads use). Nothing when the row is not there.
+   */
+  | { readonly kind: "last_ver"; readonly table: string; readonly row_id: string }
   /** A row's or entity's rows of a business table, replaced by its settled current version. */
   | {
       readonly kind: "rows_replace";

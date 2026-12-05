@@ -56,12 +56,26 @@ async function readSample(home: string, expected: SampleExpected): Promise<void>
   try {
     const session = readFileSync(sessionFile(home), "utf8").trim();
     const now = await expectedOf(home, session, { switched: expected.switched === true });
-    // Reads made since the sample was packed are more reads, and nothing else.
-    expect({ ...now, reads_at_least: expected.reads_at_least }).toEqual(expected);
+    // Reads made since the sample was packed are more reads, and nothing else; the format it was
+    // packed in is its own (a sample of an older one is upgraded when opened: checked below).
+    expect({
+      ...now,
+      reads_at_least: expected.reads_at_least,
+      storage_format: expected.storage_format,
+    }).toEqual(expected);
     expect(now.reads_at_least).toBeGreaterThanOrEqual(expected.reads_at_least);
-    // K12: the log replayed into an empty storage gives the tables the sample holds.
     const t = s.tenant;
     if (t === undefined) throw new Error("the sample's tenant is not open");
+    // Opened by this version, the store is of this version's format.
+    const format = await t.store.read(async (tx) => {
+      const r = await tx.query<{ value: string }>(
+        "SELECT value FROM meta WHERE key = 'storage_format'",
+      );
+      return Number(r.rows[0]?.value);
+    });
+    expect(format).toBe(CURRENT_FORMAT);
+    // K12: the log replayed into an empty storage gives the tables the sample holds, their indexes
+    // included (a sample of an older format: those its upgrade built).
     const r = await new TenantReconciler({
       scratch: localReconcileScratch({ home, backend: testBackend() }),
     }).reconcile(t.tenant, (fn) => fn(t.store));

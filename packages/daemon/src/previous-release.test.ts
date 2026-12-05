@@ -9,8 +9,11 @@
 // - once every process was stopped and this build upgraded the control database, the previous
 //   release refuses to start, and changes nothing;
 // - a tenant whose log holds an event shape this build added (`principal.scope_changed`, a
-//   `schema.compiled` of `v` = 2) stops the previous release's kernel at that event when it
-//   replays the log, rather than being read as something else (09-event-format §1.6).
+//   `schema.compiled` of `v` = 2) is refused by the previous release when it opens the tenant's
+//   storage, before any replay could meet that event: this build's storage format is newer
+//   (02-architecture §8). An export's manifest carries no storage format: the previous release's
+//   kernel importing this build's export of such a tenant stops at that event (09-event-format
+//   §1.6).
 //
 // The previous release is the published package, installed outside the repository; its directory
 // (the one holding its node_modules) is SAVESLOT_TEST_PREVIOUS, and its version
@@ -25,7 +28,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { CONTROL_FORMAT } from "@fluxvita/saveslot-service";
+import { CONTROL_FORMAT, writeUserSession } from "@fluxvita/saveslot-service";
 import { openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testCell, testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
@@ -85,40 +88,20 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** How a replay by the previous release's kernel ended: completed, or stopped at an event. */
-type Replayed =
-  | { readonly completed: true }
-  | {
-      readonly stopped: {
-        readonly name: string;
-        readonly reason?: string;
-        readonly seq?: number;
-        readonly message: string;
-      };
-    };
-
 /**
- * The previous release's kernel replaying a tenant's log into an empty storage (`log.reconcile`'s
- * replay), in a Node process of its own: its packages are loaded as published, and nothing of this
- * build's is in that process.
+ * The previous release's server backend opening a tenant's storage (`LIVE`), in a Node process of
+ * its own: what it says, or that it opened it.
  */
-const REPLAY = `
-const [kernel, store] = await Promise.all([import(process.env.KERNEL), import(process.env.STORE)]);
+const OPEN_TENANT = `
+const store = await import(process.env.STORE);
 const backend = new store.PostgresBackend({ cells: { main: JSON.parse(process.env.CELL) } });
-const live = await backend.open({ kind: "postgres", cell: "main", database: process.env.LIVE });
-const scratch = await backend.open(
-  { kind: "postgres", cell: "main", database: process.env.SCRATCH },
-  { create: true },
-);
 let out;
 try {
-  await kernel.reconcileLog({ live, scratch });
-  out = { completed: true };
-} catch (e) {
-  out = { stopped: { name: e.name, reason: e.reason, seq: e.seq, message: e.message } };
-} finally {
+  const live = await backend.open({ kind: "postgres", cell: "main", database: process.env.LIVE });
   await live.close();
-  await scratch.close();
+  out = { opened: true };
+} catch (e) {
+  out = { refused: { name: e.name, code: e.code, message: e.message } };
 }
 process.stdout.write(JSON.stringify(out));
 `;
@@ -137,12 +120,40 @@ try {
 }
 `;
 
+/**
+ * The previous release's kernel importing the export file `FILE` into an empty local staging
+ * storage in `DIR` (`importIntoStaging`), in a Node process of its own: how the import ended, and
+ * the last event it applied.
+ */
+const IMPORT_FILE = `
+import { createReadStream } from "node:fs";
+const [kernel, store] = await Promise.all([import(process.env.KERNEL), import(process.env.PGLITE)]);
+const staging = await new store.PgliteBackend().open({ kind: "pglite", dir: process.env.DIR }, { create: true });
+let out;
+try {
+  await kernel.importIntoStaging({ staging, body: createReadStream(process.env.FILE) });
+  out = { imported: true };
+} catch (e) {
+  out = { rejected: { name: e.name, reason: e.reason, kind: e.kind, seq: e.seq } };
+}
+const last = await staging.read((tx) => tx.query("SELECT max(seq)::int8 AS s FROM events"));
+out.applied = Number(last.rows[0]?.s ?? 0);
+await staging.close();
+process.stdout.write(JSON.stringify(out));
+`;
+
 /** The previous release as installed: its version, its command, and its libraries' code run. */
 interface Previous {
   readonly version: string;
   readonly bin: string;
   /** Runs `script` (a module) in a Node process of its own; gives the JSON it writes. */
   run(script: string, env: Record<string, string>): Promise<unknown>;
+  /**
+   * The same, the module given as a file: needed where the previous release starts a worker
+   * thread (its PGlite DB Worker), which inherits the process's flags (`--input-type` is taken
+   * only with `-e`).
+   */
+  runFile(file: string, env: Record<string, string>): Promise<unknown>;
 }
 
 function loadPrevious(dir: string): Previous {
@@ -160,34 +171,38 @@ function loadPrevious(dir: string): Previous {
   return {
     version,
     bin,
-    run: (script, env) =>
-      new Promise((resolve, reject) => {
-        const c = spawn(process.execPath, ["--input-type=module", "-e", script], {
-          env: {
-            PATH: process.env["PATH"] ?? "",
-            KERNEL: entry("saveslot-kernel"),
-            SERVICE: entry("saveslot-service"),
-            STORE: entry("saveslot-store-postgres"),
-            ...env,
-          },
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        let out = "";
-        let err = "";
-        c.stdout.setEncoding("utf8").on("data", (d: string) => {
-          out += d;
-        });
-        c.stderr.setEncoding("utf8").on("data", (d: string) => {
-          err += d;
-        });
-        c.on("error", reject);
-        c.on("close", (code) =>
-          code === 0
-            ? resolve(JSON.parse(out))
-            : reject(new Error(`the previous release's script ended (${code}): ${err}`)),
-        );
-      }),
+    run: (script, env) => runNode(["--input-type=module", "-e", script], env),
+    runFile: (file, env) => runNode([file], env),
   };
+  function runNode(argv: readonly string[], env: Record<string, string>): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const c = spawn(process.execPath, argv, {
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          KERNEL: entry("saveslot-kernel"),
+          SERVICE: entry("saveslot-service"),
+          STORE: entry("saveslot-store-postgres"),
+          PGLITE: entry("saveslot-store-pglite"),
+          ...env,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      let err = "";
+      c.stdout.setEncoding("utf8").on("data", (d: string) => {
+        out += d;
+      });
+      c.stderr.setEncoding("utf8").on("data", (d: string) => {
+        err += d;
+      });
+      c.on("error", reject);
+      c.on("close", (code) =>
+        code === 0
+          ? resolve(JSON.parse(out))
+          : reject(new Error(`the previous release's script ended (${code}): ${err}`)),
+      );
+    });
+  }
 }
 
 describe.skipIf(previous === undefined)(
@@ -518,14 +533,14 @@ describe.skipIf(previous === undefined)(
       T,
     );
 
-    // How that release's kernel tells each (09-event-format §1.6): a `v` it does not know of a type
-    // it knows is `unknown_version`; a type it does not know at all is not a valid event to it.
+    // The previous release does not get as far as these events: it refuses the tenant's storage,
+    // of a newer format, when it opens it.
     it.each([
-      ["robin", "schema.compiled", 2, "unknown_version", "unknown format version 2"],
-      ["sam", "principal.scope_changed", 1, "invalid", "unknown event type"],
+      ["robin", "schema.compiled", 2],
+      ["sam", "principal.scope_changed", 1],
     ] as const)(
-      "%s's tenant, whose log holds a %s of v %i: the previous release's kernel stops at that event when it replays the log (%s)",
-      async (name, type, v, reason, says) => {
+      "%s's tenant, whose log holds a %s of v %i: the previous release refuses its storage when it opens it (format_too_new), before any replay meets that event",
+      async (name, type, v) => {
         const database = tenants.get(name) as string;
         const at = (
           await pg.sql(
@@ -536,26 +551,86 @@ describe.skipIf(previous === undefined)(
         ).rows[0];
         expect(at).toBeDefined();
         expect(JSON.parse(String(at?.["header"]))["v"]).toBe(v);
-        const seq = Number(at?.["seq"]);
-        // Nothing of either new shape is earlier in the log: the replay meets this one first.
-        const earlier = await pg.sql(
-          database,
-          "SELECT count(*)::int4 AS n FROM events WHERE seq < $1 AND (type = 'principal.scope_changed' OR (type = 'schema.compiled' AND header LIKE '%\"v\":2%'))",
-          [seq],
-        );
-        expect(earlier.rows[0]?.["n"]).toBe(0);
-
-        const scratch = pg.name();
-        const replayed = (await prev.run(REPLAY, {
+        const format = async () =>
+          (await pg.sql(database, "SELECT value FROM meta WHERE key = 'storage_format'")).rows[0]?.[
+            "value"
+          ];
+        const before = await format();
+        const opened = (await prev.run(OPEN_TENANT, {
           CELL: JSON.stringify(pg.cell),
           LIVE: database,
-          SCRATCH: scratch,
-        })) as Replayed;
-        expect(replayed).toMatchObject({ stopped: { name: "ApplyError", seq, reason } });
-        expect(JSON.stringify(replayed)).toContain(says);
-        // Applied up to the event before it, and nothing after.
-        const applied = await pg.sql(scratch, "SELECT max(seq)::int8 AS s FROM events");
-        expect(Number(applied.rows[0]?.["s"] ?? 0)).toBeLessThan(seq);
+        })) as { refused?: { code: string; message: string } };
+        expect(opened.refused?.code).toBe("format_too_new");
+        expect(opened.refused?.message).toContain("newer than the supported format");
+        expect(await format()).toBe(before);
+      },
+      T,
+    );
+
+    // An export carries no storage format in its manifest: the previous release's kernel reads
+    // the file and stops at the first event it cannot take (09-event-format §1.6), both as a file
+    // of a newer saveslot (`unsupported_format`): a version it does not know of a type it knows
+    // (`newer_version`, when it applies it), a type it does not know at all (`unrecognized`, when
+    // it reads it).
+    it.each([
+      ["robin", "schema.compiled", "unsupported_format", "newer_version"],
+      ["sam", "principal.scope_changed", "unsupported_format", "unrecognized"],
+    ] as const)(
+      "%s's tenant exported by this build, holding a %s it added: the previous release's import stops at that event (%s, %s)",
+      async (name, type, reason, kind) => {
+        const database = tenants.get(name) as string;
+        const seq = Number(
+          (
+            await pg.sql(
+              database,
+              "SELECT min(seq)::int8 AS s FROM events WHERE type = $1 AND (type <> 'schema.compiled' OR header LIKE '%\"v\":2%')",
+              [type],
+            )
+          ).rows[0]?.["s"],
+        );
+        // Exported as a user exports a tenant: through this build's server, with a session of the
+        // owner's written by this build.
+        const file = join(root(), `${name}.export.jsonl`);
+        const owner = String(
+          (await pg.sql(control, "SELECT owner FROM tenants WHERE database = $1", [database]))
+            .rows[0]?.["owner"],
+        );
+        const db = await openControlDatabase(pg.cell, control);
+        let token: string;
+        try {
+          token = await db.write((tx) =>
+            writeUserSession(tx, owner as never, { expiresAt: SESSION_ENDS }),
+          );
+        } finally {
+          await db.close();
+        }
+        const server = await thisServer();
+        try {
+          const exported = await httpRequest(thisListen(), {
+            method: "GET",
+            path: "/v1/export",
+            token,
+          });
+          expect(exported.status).toBe(200);
+          writeFileSync(file, exported.body);
+        } finally {
+          expect(await server.stop()).toBe(0);
+        }
+        const script = join(root(), "import-file.mjs");
+        writeFileSync(script, IMPORT_FILE);
+        const r = (await prev.runFile(script, {
+          FILE: file,
+          DIR: join(root(), `${name}-staging`),
+        })) as { rejected?: Record<string, unknown>; applied: number };
+        expect(r.rejected).toEqual({
+          name: "ImportRejected",
+          reason,
+          kind,
+          seq,
+        });
+        // A batch of events is replayed in one transaction, so the batch holding it is not kept
+        // either: nothing at or after it is applied.
+        expect(r.applied).toBeLessThan(seq);
       },
       T,
     );

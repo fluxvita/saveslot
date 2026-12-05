@@ -73,9 +73,6 @@ export class UpgradeStepError extends Error {
  */
 export const OLDEST_UPGRADABLE_FORMAT = 5;
 
-/** The steps, from OLDEST_UPGRADABLE_FORMAT to the kernel's format: none while that is 5. */
-export const UPGRADE_STEPS: readonly UpgradeStep[] = [];
-
 /**
  * The words a statement begins with, upper-cased: whitespace, `;` (the grammar drops an empty
  * statement, so `;COMMIT` is a COMMIT), `--` comments (ended by a carriage return or a line feed,
@@ -195,7 +192,7 @@ export function guardedTx(tx: UpgradeTx, from: number, start: Identity): Upgrade
 export function upgradePath(
   from: number,
   to: number,
-  steps: readonly UpgradeStep[] = UPGRADE_STEPS,
+  steps: readonly UpgradeStep[],
 ): readonly UpgradeStep[] {
   const path: UpgradeStep[] = [];
   for (let f = from; f < to; f++) {

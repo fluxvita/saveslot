@@ -5,6 +5,7 @@
 
 import {
   META_KEYS,
+  OLDEST_UPGRADABLE_FORMAT,
   PurgePermissionError,
   SESSION_SETTINGS,
   STORAGE_FORMAT_VERSION,
@@ -411,7 +412,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
         await withStore(db, async () => {});
         const set = (v: string) =>
           pg.sql(db, "UPDATE meta SET value = $1 WHERE key = $2", [v, META_KEYS.storageFormat]);
-        await set(String(STORAGE_FORMAT_VERSION - 1));
+        await set(String(OLDEST_UPGRADABLE_FORMAT - 1));
         expect(await codeOf(backend.open(pg.ref(db), {}))).toBe("format_too_old");
         await set(String(STORAGE_FORMAT_VERSION + 1));
         expect(await codeOf(backend.open(pg.ref(db), {}))).toBe("format_too_new");

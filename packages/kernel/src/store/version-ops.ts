@@ -43,6 +43,18 @@ export function versionOps(v: string, upTo?: string): { where: string; op: strin
 }
 
 /**
+ * The statement that sets `last_ver` of timeless table `table`'s row `$1` from its version table:
+ * the operation of its `ver` (`versionOps`), NULL when no cell gives one (a row left with only a
+ * schema switch's cells). `apply` runs it after a row's cells change; the upgrade to format 6 runs
+ * it, without the row condition, for every row.
+ */
+export function lastVerSql(table: string, everyRow = false): string {
+  const { where, op } = versionOps("v");
+  return `UPDATE "${table}" b SET last_ver = (SELECT max(${op}) FROM "${table}__ver" v
+     WHERE v.row_id = b.row_id AND ${where})${everyRow ? "" : " WHERE b.row_id = $1"}`;
+}
+
+/**
  * The two kinds apart, for the set of a row's versions: `opened.where` selects the cells whose
  * `rec_from` is a version, `closed.where` those whose `rec_to` is one (up to `upTo`, as above).
  */
