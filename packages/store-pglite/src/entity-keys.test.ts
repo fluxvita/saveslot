@@ -186,6 +186,17 @@ async function sameAsReference(what: string): Promise<void> {
             await similarKeys(tx, t, probe, [], createKeyCache()),
             `${what}: similar keys`,
           ).toEqual(await similarKeysWhole(tx, t, probe));
+        // With this request's entities first: a stored one by its ID alone (its key read from
+        // the index), and a new one with its key.
+        const stored0 = [...stored.keys()][0];
+        const here = [
+          { entity: `e_${"8".repeat(26)}` as never, key: loud, revoked: false },
+          ...(stored0 === undefined ? [] : [{ entity: stored0, revoked: true }]),
+        ];
+        expect(
+          await similarKeys(tx, t, loud, here, createKeyCache()),
+          `${what}: similar keys with this request's`,
+        ).toEqual(await similarKeysWhole(tx, t, loud, here));
       }
       const entities = (
         await tx.query<{ row_id: string }>("SELECT row_id FROM row_origins WHERE table_id = $1", [
@@ -455,6 +466,102 @@ describe("entity_keys through a deletion", () => {
           (m) => (m as { field?: string }).field !== "last_rec_from",
         ),
       ).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("entity_keys read by pages", () => {
+  it(
+    "more than a page of the latest written with no key field readable: passed over page after page until the older ones fill the places",
+    async () => {
+      await w("old", [budget("old", "1"), budget("older", "2")]);
+      const many = await w(
+        "many",
+        Array.from({ length: 40 }, (_, i) => budget(`hidden-${String(i).padStart(2, "0")}`, "1")),
+      );
+      const c = await compiled();
+      const category = c.budgets.fields.find((f: Any) => f.name === "category").id as string;
+      const tail = (await s.store.read((tx) => readTail(tx)))?.seq as number;
+      // Every key block of the 40 listed, as a confirmed deletion lists them.
+      await s.store.write(async (tx) => {
+        for (const o of many.ops) {
+          const r = await tx.query<{ o: unknown }>(
+            "SELECT origin_seq AS o FROM row_origins WHERE row_id = $1",
+            [o.target.entity],
+          );
+          await tx.query(
+            "INSERT INTO pending_blocks (seq, path, deletion_seq) VALUES ($1, $2, $3)",
+            [Number(r.rows[0]?.o), `fields/${category}/0`, tail],
+          );
+        }
+      });
+      await s.store.read(async (tx) => {
+        expect((await existingKeys(tx, c.budgets, 1)).length).toBe(1);
+        expect(await existingKeys(tx, c.budgets, 10)).toEqual(
+          await existingKeysWhole(tx, c.budgets, 10),
+        );
+        expect([...(await existingKeys(tx, c.budgets, 10))].sort()).toEqual(["old", "older"]);
+      });
+      await sameAsReference("pages");
+    },
+    T,
+  );
+});
+
+describe("entity_keys through a switch that changes the catalog only", () => {
+  it(
+    "a description changed: where each entity was last written set again, the same; as the reference and a replay, before and after more writes",
+    async () => {
+      // The latest written is not the first by entity ID (IDs grow with time): an order lost to
+      // the switch would show.
+      await w("ann", [budget("ann", "1")]);
+      const b = await w("bob", [budget("bob", "2")]);
+      await w("bob again", [budget("bob", "3", { ver: b.ops[0].ver })]);
+      const before = await compiled();
+      const was = await s.store.read((tx) => existingKeys(tx, before.budgets, 10));
+      expect(was).toEqual(["bob", "ann"]);
+      const d = (await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [
+            {
+              ...BUDGETS,
+              id: before.budgets.id,
+              description: "a budget by category, over time",
+              fields: before.budgets.fields,
+            },
+            { ...LIMITS, id: before.limits.id, fields: before.limits.fields },
+          ],
+        },
+      })) as Any;
+      if (d.outcome === "pending")
+        await resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision: "confirm",
+          item_ver: d.item.item_ver,
+        } as never);
+      const after = await compiled();
+      expect(after.budgets.description).toBe("a budget by category, over time");
+      expect(after.budgets.physical.table).toBe(before.budgets.physical.table);
+      expect(await s.store.read((tx) => existingKeys(tx, after.budgets, 10))).toEqual(was);
+      await sameAsReference("catalog only");
+      const more = (await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "cat" }],
+        idempotency_key: `k-${++n}`,
+        ops: [budget("cat", "4")],
+      })) as Any;
+      expect(more.status).toBe("saved");
+      expect(await s.store.read((tx) => existingKeys(tx, after.budgets, 10))).toEqual([
+        "cat",
+        "bob",
+        "ann",
+      ]);
+      await sameAsReference("catalog only, then a write");
+      expect(await replayDiffers()).toEqual([]);
     },
     T,
   );
