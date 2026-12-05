@@ -48,5 +48,20 @@ describe("readKnownApps", () => {
     );
     await expect(readKnownApps(configWith(bad))).rejects.toThrow(KnownAppsRefused);
     await expect(readKnownApps(configWith(bad))).rejects.toThrow(`${bad}: app 1 (A): icon must be`);
+    const link = file(
+      "link.json",
+      JSON.stringify([
+        {
+          name: "A",
+          icon: "data:image/png;base64,iVBORw0KGgo=",
+          hosts: ["a.example"],
+          operator: "Example Data Ltd.",
+          notice: { en: "See http://a.example/privacy" },
+        },
+      ]),
+    );
+    await expect(readKnownApps(configWith(link))).rejects.toThrow(
+      `${link}: app 1 (A): notice en link must be an https URL`,
+    );
   });
 });
