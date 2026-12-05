@@ -21,6 +21,7 @@ import {
   readTail,
   reconcileLog,
   schemaDraft,
+  sources,
   touchedByDeletion,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -252,22 +253,24 @@ describe("a deletion carried out", () => {
   it(
     "two deletions listing the same block: the second tombstone does not list what the first cleared",
     async () => {
-      const r1 = await w(
-        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
-        "lunch was 45",
-      );
-      const row = r1.ops[0].target.row as string;
-      await w(
-        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
-        "no, lunch was 35",
-      );
-      const a = await deleteSaid("no, lunch was 35");
-      const b = await deleteSaid("lunch was 45");
+      // One write on two pieces of evidence, each the value's source: deleting either takes the
+      // item away, so both deletions list its block.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [
+          { kind: "user_message", text: "lunch was 45" },
+          { kind: "user_message", text: "the receipt says 45" },
+        ],
+        ops: [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+      });
+      const a = await deleteSaid("lunch was 45");
+      const b = await deleteSaid("the receipt says 45");
       const listedA = await positionsOf(a.seq);
       const listedB = await positionsOf(b.seq);
       const shared = listedB.filter((p) =>
         listedA.some((q) => q.seq === p.seq && q.path === p.path),
       );
+      expect(shared).not.toEqual([]);
       const first = await execute(a.deletion.id);
       const second = await execute(b.deletion.id);
       const t = JSON.parse(
@@ -281,6 +284,33 @@ describe("a deletion carried out", () => {
       }
       for (const p of listedB) expect((await blockState(p))?.["empty"]).toBe(true);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "its source read as removed (04-contract «sources»): the tombstone's time and reason, nothing of its content or what it produced",
+    async () => {
+      const text = "a lunch of 27 at the corner";
+      await w([{ intent: "insert", table: "lunches", set: { amount: "27" } }], text);
+      const id = await sourceId(text);
+      const receipt = await deleteSaid(text);
+      const { seq } = await execute(receipt.deletion.id);
+      const at = (await rows("SELECT at FROM events WHERE seq = $1", [seq]))[0]?.["at"];
+      const removed = { state: "removed", at, reason: "expiry" };
+      const got = (await sources(s.store, ctx(), { mode: "get", id } as never)) as Any;
+      expect(got).toMatchObject({ id, deletion: removed });
+      for (const k of ["text", "file", "produced", "stated_at"]) expect(got).not.toHaveProperty(k);
+      const listed = (await sources(s.store, ctx(), {} as never)) as Any;
+      const mine = listed.sources.find((x: Any) => x.id === id);
+      expect(mine).toMatchObject({ deletion: removed });
+      expect(mine).not.toHaveProperty("excerpt");
+      expect(JSON.stringify([got, listed])).not.toContain("corner");
+      const found = (await sources(s.store, ctx(), {
+        mode: "search",
+        q: "corner",
+      } as never)) as Any;
+      expect(found.sources).toEqual([]);
     },
     T,
   );
