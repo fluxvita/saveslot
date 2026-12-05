@@ -1167,7 +1167,7 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
           )
         ).rows[0]?.t;
         const q = async (where: string, params: unknown[]) =>
-          (await tx.query(`SELECT 1 FROM "${t}" WHERE ${where}`, params)).rows.length;
+          (await tx.query(`SELECT 1 FROM "${t}" WHERE ${where}`, params as never)).rows.length;
         return {
           recorded: await q("rec_from > $1", [d.seq]),
           given: await q("src_event = $1 AND rec_from > $2", [written, d.seq]),
