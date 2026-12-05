@@ -8,7 +8,9 @@
 // confirmation, premises (one changed since), rows by source key, a reference field, a derived
 // table, evidence, and reads of what was written. The switch variant goes on with a schema switch
 // confirmed by the user: a timeless table that was written dropped (kept as a retired table) and
-// another table's `duplicate_keys` changed, then a write the new keys flag.
+// another table's `duplicate_keys` changed, then a write the new keys flag. The revoked variant goes
+// on with a budget made by its key, then revoked whole (a state table with `entity_key` holding an
+// entity revoked as a whole).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -426,13 +428,13 @@ export function unpackLocalSample(sample: string, to: string): SampleExpected {
   return JSON.parse(readFileSync(join(sample, "expected.json"), "utf8")) as SampleExpected;
 }
 
-/** The variants of a sample: the plain history, and the one with a schema switch. */
+/** The variants of a sample: the plain history, the one with a schema switch, the revoked one. */
 export const SAMPLE_VARIANTS = ["", "-switch", "-revoked"] as const;
 
 /**
  * The samples of `mode` in the repository, with each one's storage format and its directory under
- * SAMPLES_DIR: `<format>/local` or `<format>/local-switch`; a server sample `<format>/server-<version>`
- * (the release it was made from) or `…-switch`, with the formats of the control database's groups
+ * SAMPLES_DIR: `<format>/local`, `<format>/local-switch` or `<format>/local-revoked`; a server sample
+ * `<format>/server-<version>` (the release it was made from), `…-switch` or `…-revoked`, with the formats of the control database's groups
  * of tables it holds, as its `expected.json` records them.
  */
 export function sampledFormats(mode: "local" | "server"): {
