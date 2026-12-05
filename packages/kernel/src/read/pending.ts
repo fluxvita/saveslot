@@ -62,8 +62,10 @@ import {
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
+import { type DeletionStates, deletionItemOf } from "./deletion-item.ts";
 import { taskOf } from "./history.ts";
 import { type Piece, piecesOver, rowCellsAsOf, rowOf } from "./item-state.ts";
+import { closedItemVersion } from "./item-version.ts";
 import { rebuildEstimate } from "./migration-estimate.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { type KeySpec, rangeOf } from "./rows.ts";
@@ -71,6 +73,9 @@ import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
 import { seesWhole } from "./sources.ts";
 import { actors } from "./timeline.ts";
+
+export { closedItemVersion };
+
 import { type Actor, invalid, notImplemented, ReadError } from "./types.ts";
 
 export interface PendingInput {
@@ -80,6 +85,8 @@ export interface PendingInput {
   readonly visibility: Visibility;
   readonly params: unknown;
   readonly read: ReadId;
+  /** A `deletion` item's states (../ops/deletion-states.ts); without it such a detail is not read. */
+  readonly deletionStates?: DeletionStates;
 }
 
 const TYPES = new Set([
@@ -319,25 +326,6 @@ async function itemPlace(
   return { place: { slot: { ...place.slot, sv, compiled: then, tables }, table }, sv };
 }
 
-/**
- * The version a closed item is in: the one in effect before `closedAt`, the operation that closed
- * it, and that version's definition. A slot with an item has a version in effect then; none, or a
- * version without its definition, is the store at odds with itself, not a reason to answer in
- * another version.
- */
-export function closedItemVersion(
-  versions: readonly SlotVersion[],
-  closedAt: number,
-): { readonly sv: number; readonly compiled: SlotVersion["compiled"] } {
-  const before = versions.filter((v) => v.switchedSeq <= closedAt - 1);
-  const v = before.at(-1);
-  if (v === undefined)
-    throw new ReadError("internal", "a closed item with no version in effect before it closed", {
-      reason: "inconsistent",
-    });
-  return { sv: v.sv, compiled: v.compiled };
-}
-
 /** An item's reason: every item event gives one (09-event-format §5.8 `item.created`). */
 function reasonOf(x: ItemRow): ItemCreatedReason {
   if (x.reason === null) throw new ReadError("internal", `item ${x.id} without its reason`);
@@ -386,7 +374,7 @@ export async function pendingInTx(
     operation: "pending" as const,
   };
   return detail
-    ? detailOf(tx, get(params, "id"), slots, restore, latest, base, input.visibility)
+    ? detailOf(tx, get(params, "id"), slots, restore, latest, base, input)
     : listOf(tx, params, slots, restore, latest, input.now, base, input.visibility);
 }
 
@@ -527,8 +515,9 @@ async function detailOf(
   restore: number,
   latest: number,
   base: Base,
-  visibility: Visibility,
+  input: PendingInput,
 ) {
+  const visibility = input.visibility;
   if (typeof id === "string" && JOB_ID.test(id))
     throw new ReadError("not_in_this_version", "jobs are not in this version", {
       reason: "parameter",
@@ -537,6 +526,37 @@ async function detailOf(
   if (typeof id !== "string" || !ITEM_ID.test(id)) throw invalid("malformed", "id");
   const r = await tx.query<ItemRow>(`${ITEMS} WHERE p.id = $1`, [id]);
   const x = r.rows[0];
+  if (x === undefined) {
+    // A `deletion` item is the deletion's (./deletion-item.ts), not a row of `pending_items`.
+    const d = await deletionItemOf(tx, {
+      id,
+      slots,
+      restore,
+      now: input.now,
+      states:
+        input.deletionStates ??
+        (() => {
+          throw new ReadError("internal", "a deletion item's states read without their source");
+        }),
+    });
+    if (d !== undefined) {
+      const slot = slots.find((s) => s.slot === d.slotId) as VisibleSlot;
+      const open = d.out.status === "open";
+      const entry: ReadEntry = {
+        ...base,
+        pos: latest as never,
+        slot: slot.slot,
+        sv: slot.sv,
+        shape: canonicalize({ item: id }),
+        rows: [],
+        coarse: [],
+        lastRead: open
+          ? [{ kind: "item", target: id, op: d.versionOp, restoreCount: restore }]
+          : [],
+      };
+      return { result: d.out, entry };
+    }
+  }
   const place = x === undefined ? undefined : placeOf(x, slots);
   // Out of the visible range is as not there.
   if (x === undefined || place === undefined)

@@ -493,7 +493,10 @@ export async function runOperation(o: {
             onDatabaseError: (e) => o.warn("sql_database_error", { code: sqlStateOf(e) ?? "" }),
           });
         case "pending":
-          return decisionsFor(o.call.scopes, await pending(store, ctx, params, fit));
+          return decisionsFor(
+            o.call.scopes,
+            await pending(store, ctx, params, fit, o.tenant.local === true ? { local: true } : {}),
+          );
         case "policy.get":
           return policyGet(store, ctx, params);
         case "sources":

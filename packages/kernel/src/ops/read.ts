@@ -29,6 +29,7 @@ import {
 } from "../read/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
+import { deletionStatesOf } from "./deletion-states.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId } from "./ids.ts";
 
@@ -242,6 +243,8 @@ export async function pending(
   ctx: OpsContext,
   params: unknown,
   fit?: Fit,
+  /** Local mode: a `deletion` item's store state says the erasure falls to the next start. */
+  o: { readonly local?: boolean } = {},
 ): Promise<PendingReadResult> {
   const { result, entry } = await measured(
     store,
@@ -254,6 +257,13 @@ export async function pending(
         visibility: ctx.visibility,
         params: p,
         read: newReadId(),
+        deletionStates: (tx, id) =>
+          deletionStatesOf(tx, {
+            id,
+            now: ctx.now,
+            ...(o.local !== undefined ? { local: o.local } : {}),
+            ...(store.residueMode !== undefined ? { residueMode: store.residueMode } : {}),
+          }),
       }),
     // The list is a page of items; an item's detail is no page.
     (r) => ("items" in r ? length(r["items"]) : undefined),

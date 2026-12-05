@@ -286,6 +286,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "read/former.ts": { why: META, readers: { formerVersions: 1 } },
     "read/history.ts": { why: META, readers: { shownAs: 1 } },
     "read/notices.ts": { why: META, readers: { changedBetween: 2 } },
+    // A deletion item's confirmation `target` and `results/<k>/target` (its sources and rows, by
+    // ID), and the `target` of what closed it (which deletion, the tombstone's reason): metadata.
+    "read/deletion-item.ts": { why: META, readers: { deletionItemOf: 2 } },
     "read/pending.ts": {
       why: META,
       readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, schemaChangeOf: 3 },
