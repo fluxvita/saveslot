@@ -10,6 +10,7 @@ import {
   createOpsContext,
   createTenant,
   history,
+  pending,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -238,6 +239,38 @@ describe("a ref target inside an erased stretch, read at a moment in it", () => 
       // Before the stretch the row reads with no mark.
       const before = await h({ table: "items", row: item, mode: "as_of", as_of: opOf(i) });
       expect(before.rows[0].marks?.partially_deleted).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("an item's detail read inside an erased stretch", () => {
+  it(
+    "previous at its merge base and the side in effect: no value, marked; before the erasure, as written",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "first" } }] });
+      const row = a.ops[0].target.row as string;
+      await w({
+        ops: [
+          { intent: "update", table: "notes", row, ver: a.ops[0].ver, set: { what: "second" } },
+        ],
+      });
+      // Against the first version, after another write: a candidate, a conflict item.
+      const c = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: a.ops[0].ver, set: { what: "third" } }],
+      });
+      const id = c.ops[0].fields.what.item as string;
+      const detail = (): Promise<Any> => pending(s.store, ctx(), { id }) as Promise<Any>;
+      const before = await detail();
+      expect(before.previous.partially_deleted).toBeUndefined();
+      expect(before.effective.partially_deleted).toBeUndefined();
+
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
+      await erase(await tableId("notes"), row, opOf(a), opOf(later));
+      const after = await detail();
+      expect(after.previous.partially_deleted).toBe(true);
+      expect(after.previous.values ?? {}).toEqual({});
+      expect(after.effective.partially_deleted).toBe(true);
     },
     T,
   );
