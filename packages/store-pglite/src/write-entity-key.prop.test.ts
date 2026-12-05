@@ -12,7 +12,8 @@
 // unlike the entity's key was refused; each key has one entity at most; a creation's similar_keys
 // are the keys written alike as the model works them out (`keymatch@1` on its keys); its
 // existing_keys are those, then the request's earlier new keys, then the model's keys, the latest
-// changed first, as text that writes back. Every fourth sample, the log replayed into an empty storage gives the same tables.
+// changed first, as text that writes back. After each request the entity key index is the
+// whole-table reading's (keys and order). Every fourth sample, the log replayed into an empty storage gives the same tables.
 
 import {
   appendOperation,
@@ -28,7 +29,10 @@ import {
 import {
   COMPILED_V1,
   createSlotEvents,
+  existingKeys,
+  existingKeysWhole,
   matchKey,
+  tableKeys,
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
@@ -692,6 +696,26 @@ describe.each(TABLES)("writing by entity_key: $table", (t: Keyed) => {
             at,
             stored: [...held.values()].map((h) => h.entity).sort(),
           });
+          // The entity key index as the whole-table reading of the creating events gives it: a
+          // row a creating event, its key, and the most recently written order (K12 cannot see an
+          // upkeep `apply` misses: the replay misses it too).
+          const def = COMPILED.tables.find((x) => x.id === t.id) as never;
+          const index = await store.read(async (tx) => ({
+            rows: Object.fromEntries(
+              (
+                await tx.query<{ entity_id: string; key_values: string }>(
+                  "SELECT entity_id, key_values FROM entity_keys WHERE table_id = $1",
+                  [t.id],
+                )
+              ).rows.map((x) => [x.entity_id, JSON.parse(x.key_values)]),
+            ),
+            order: await existingKeys(tx, def, 1000),
+          }));
+          const reference = await store.read(async (tx) => ({
+            rows: Object.fromEntries(await tableKeys(tx, def)),
+            order: await existingKeysWhole(tx, def, 1000),
+          }));
+          expect({ at, index }).toEqual({ at, index: reference });
         }
 
         // Replaying the log into an empty storage gives the same business and version tables.

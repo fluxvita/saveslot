@@ -791,6 +791,95 @@ describe("entity_keys", () => {
     },
     T,
   );
+
+  it(
+    "a table rebuilt by a switch and a keyed table it retired: each row from the latest physical table of its table; as a replay and the whole-table reading",
+    async () => {
+      const state = { type: "state", granularity: "date" };
+      const keyed = (name: string) => ({
+        name,
+        kind: "base",
+        description: name,
+        time: state,
+        fields: [
+          { name: "name", type: "text", required: true, description: "the name" },
+          { name: "amount", type: "text", description: "how much" },
+        ],
+        entity_key: ["name"],
+      });
+      const { dir, s } = await made([keyed("budgets"), keyed("trips")]);
+      const by = (table: string, name: string, amount: string, more: object = {}) => ({
+        intent: "update",
+        table,
+        entity_key: { name },
+        set: { amount },
+        valid_from: "2026-10-01",
+        ...more,
+      });
+      const food = await w(s, [by("budgets", "food", "1")]);
+      await w(s, [by("budgets", "rent", "2")]);
+      await w(s, [by("trips", "paris", "3")]);
+      await w(s, [by("trips", "rome", "4")]);
+      // Version 2: budgets rebuilt (a required field with a constant), trips dropped (retired).
+      const defs = await s.read((tx) => physicalDefinitions(tx));
+      const budgets = [...defs.values()].find((t) => t.name === "budgets") as Any;
+      await draft(s, {
+        slot: "food",
+        base_version: 1,
+        timezone: "Asia/Shanghai",
+        tables: [
+          {
+            ...keyed("budgets"),
+            id: budgets.id,
+            fields: [
+              ...budgets.fields,
+              {
+                name: "tier",
+                type: "integer",
+                required: true,
+                description: "tier",
+                backfill: { const: 0 },
+              },
+            ],
+          },
+        ],
+        drop_tables: ["trips"],
+      });
+      const now = await s.read((tx) => physicalDefinitions(tx));
+      expect([...now.keys()].sort()).toEqual(["t_t1_v1", "t_t1_v2", "t_t2_v1"]);
+      // Written after the switch: only the new physical table has it, so a row taken from the
+      // retired one would put food behind rent.
+      const later = (await write(s, ctx("w"), {
+        sv: 2,
+        ops: [by("budgets", "food", "5", { ver: food.ops[0].ver })],
+      })) as Any;
+      expect(later.status, JSON.stringify(later)).toBe("saved");
+      await toFormat5(s);
+
+      const t = await current().open(ref(dir));
+      const scratch = await current().open(ref(tenantDir()), { create: true });
+      try {
+        const r = await reconcileLog({ live: t, scratch });
+        expect(r.mismatches).toEqual([]);
+        expect(r.tables.find((x) => x.name === "entity_keys")?.rows).toBe(4);
+        const all = await t.read((tx) => physicalDefinitions(tx));
+        await t.read(async (tx) => {
+          for (const name of ["t_t1_v2", "t_t2_v1"]) {
+            const def = all.get(name) as Any;
+            for (const k of (await tableKeys(tx, def)).values())
+              expect(await entitiesByKey(tx, def, k)).toEqual(await entitiesByKeyWhole(tx, def, k));
+            expect(await existingKeys(tx, def, 10)).toEqual(await existingKeysWhole(tx, def, 10));
+          }
+          expect(await existingKeys(tx, all.get("t_t1_v2") as Any, 10)).toEqual(["food", "rent"]);
+          expect(await existingKeys(tx, all.get("t_t2_v1") as Any, 10)).toEqual(["rome", "paris"]);
+        });
+      } finally {
+        await t.close();
+        await scratch.close();
+      }
+    },
+    T,
+  );
 });
 
 // Part 8 of the step: a store of format 5 whose deletions restated items as having no value. 0.3.0
