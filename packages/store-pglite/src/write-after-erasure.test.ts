@@ -989,6 +989,51 @@ describe("a changed premise seen in the stretch is not taken back", () => {
   );
 });
 
+describe("a write in the stretch whose blocks on the row were all removed is no change", () => {
+  it(
+    "a same-value corroboration by the deleted statement: the ver before it is current before and after",
+    async () => {
+      const build = async () => {
+        const r7 = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "12", place: "home" } }],
+          "lunch at home",
+        );
+        const row = r7.ops[0].target.row as string;
+        // Another writer corroborates the place with S: the same value, the ver as it was.
+        await write(s.store, ctx(O), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "home indeed, said by S" }],
+          ops: [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver: r7.ops[0].ver,
+              set: { place: "home" },
+              evidence_by_field: { place: [0] },
+            },
+          ],
+        } as never);
+        const deletion = await deleteSaid("home indeed, said by S");
+        return { deletion, x: { row, ver: r7.ops[0].ver as string } };
+      };
+      const probe = (x: { row: string; ver: string }) =>
+        answer(() =>
+          w(
+            [{ intent: "update", table: "lunches", row: x.row, ver: x.ver, set: { amount: "15" } }],
+            "15",
+          ),
+        );
+      const [before, after] = await twice(build, probe);
+      // 01-objects «版本标记 `ver`»: "When the deleted statement only corroborated a row with the
+      // same value, that write's blocks on the row are all removed and it is not a change".
+      expect(before).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+});
+
 describe("same value and conflicts read the log, not the cells", () => {
   it(
     "an older ver in the stretch: the value seen again is no change, an untouched field merges",
