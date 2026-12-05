@@ -169,7 +169,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connections list / revoke` |
 | 打印放进宿主长期记忆或规则文件的文案与接入收尾话术 | `saveslot snippet` |
 | 处理待处理事项 | `saveslot pending`、`saveslot pending show`、`saveslot pending resolve` |
-| 删除与撤回（0.2.0 尚未提供） | `saveslot delete`、`saveslot delete cancel` |
+| 删除（0.4.0 起：预览、确认、按预览的句柄执行）与撤回（尚未提供） | `saveslot delete`、`saveslot delete preview`、`saveslot delete apply`、`saveslot delete cancel` |
 | 查数据、看历史 | `saveslot query`、`saveslot history`、`saveslot sql`、`saveslot sources` |
 | 看谁读过什么 | `saveslot reads` |
 | 校验、对拍（对拍 0.2.0 尚未提供） | `saveslot verify`、`saveslot verify --replay` |
@@ -179,7 +179,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 - **命令行不做业务写入。** 没有 `saveslot write`。写入需要把一句话变成意图、行、值和证据，这是 Agent 的事。人想改数据，对 Agent 说，那句话就是证据。
 - **命令行不直接碰数据目录。** 除了初始化那一次，所有命令都经 saveslot 服务。这样单写者和读取留痕都不会被绕过。
-- **确认时绑定的是人刚看到的那一份。** 处理事项时，命令行先把详情展示出来，再用展示时拿到的事项版本去执行；删除时用的是刚展示的那份预览的句柄，确认要求输入完整的 `delete`，不接受按一下 `y`（删除 0.2.0 尚未提供，见上表）。
+- **确认时绑定的是人刚看到的那一份。** 处理事项时，命令行先把详情展示出来，再用展示时拿到的事项版本去执行；删除时用的是刚展示的那份预览的句柄，确认要求输入完整的 `delete`，不接受按一下 `y`（删除 0.4.0 起提供，见上表）。
 
 规格：[`../spec/06-cli.md`](../spec/06-cli.md)。
 

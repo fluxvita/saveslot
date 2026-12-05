@@ -160,6 +160,7 @@ const OWN_OPTIONS = {
   add: { type: "string", multiple: true },
   remove: { type: "string", multiple: true },
   all: { type: "boolean" },
+  source: { type: "string", multiple: true },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -170,6 +171,7 @@ const ownList = (o: Options, k: string): string[] =>
   Array.isArray(o.own[k]) ? (o.own[k] as string[]) : [];
 const ownFlag = (o: Options, k: string): boolean => o.own[k] === true;
 
+import { type DeleteIO, deleteApply, deleteBySources, deletePreview } from "./delete.ts";
 import { exportCommand } from "./export.ts";
 import type { Terminal } from "./export-crypto.ts";
 import { importCommand } from "./import.ts";
@@ -1148,6 +1150,17 @@ const detailNotYet: Command["hint"] = (e, o) =>
     ? TEXTS.detailedNotYet
     : undefined;
 
+/** A deletion's handle expired, or the tenant was restored since (06 §5.3): preview again. */
+const previewAgain: Command["hint"] = (e) =>
+  e.code === "handle_expired" && e.body["reason"] !== "executed" ? TEXTS.previewAgain : undefined;
+
+/** What `saveslot delete` asks with, and how it writes the preview on stderr (06 §6.1). */
+const deleteIO = (o: Options, io: CliIO, env: Env): DeleteIO => ({
+  ...(io.stdinIsTTY !== undefined ? { stdinIsTTY: io.stdinIsTTY } : {}),
+  ...(io.ask !== undefined ? { ask: io.ask } : {}),
+  say: (lines) => io.err(`${render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`),
+});
+
 /** The filters `sources` list and search take (06 §4.7), and the page. */
 const sourcesFilters = (o: Options) => {
   const slot = ownString(o, "slot");
@@ -1272,6 +1285,36 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
       const r = await (await client()).pending({ id: id as `pi_${string}` });
       return { json: r, lines: pendingDetail(r, new Date()) };
     }),
+  ],
+  [
+    "delete",
+    command(
+      ["source", "yes"],
+      async (o, client, io, env) =>
+        deleteBySources(
+          o.args,
+          ownList(o, "source"),
+          ownFlag(o, "yes"),
+          client,
+          deleteIO(o, io, env),
+        ),
+      previewAgain,
+      TEXTS.deleteUnknown,
+    ),
+  ],
+  [
+    "delete preview",
+    command(["source"], async (o, client) => deletePreview(o.args, ownList(o, "source"), client)),
+  ],
+  [
+    "delete apply",
+    command(
+      ["yes"],
+      async (o, client, io, env) =>
+        deleteApply(o.args, ownFlag(o, "yes"), client, deleteIO(o, io, env)),
+      previewAgain,
+      TEXTS.deleteUnknown,
+    ),
   ],
   [
     "reads",

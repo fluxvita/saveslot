@@ -308,6 +308,31 @@ describe("pending and resolve", () => {
       body: { document: { slot: "health" } },
     });
   });
+
+  it("deletion_preview and delete post to the deletions' routes, the key in its header", async () => {
+    expect(
+      req(
+        await sent(() =>
+          client.deletionPreview({ kind: "privacy", sources: ["s_1"], task: "t-3" }),
+        ),
+      ),
+    ).toEqual({
+      method: "POST",
+      url: "/v1/deletions/preview",
+      task: "t-3",
+      key: undefined,
+      body: { kind: "privacy", sources: ["s_1"] },
+    });
+    expect(
+      req(await sent(() => client.delete({ confirm: "dc_x.y", idempotency_key: "k-3" }))),
+    ).toEqual({
+      method: "POST",
+      url: "/v1/deletions",
+      task: undefined,
+      key: "k-3",
+      body: { confirm: "dc_x.y" },
+    });
+  });
 });
 
 describe("administration", () => {
