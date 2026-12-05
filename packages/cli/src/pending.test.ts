@@ -334,7 +334,7 @@ describe("pending (06 §5.1)", () => {
         terminal,
       ).split("\n");
     expect(detail({ rows_affected: 0, derived_changed: [], estimated_seconds: 12 })).toContain(
-      "  confirming pauses saveslot for about 12 s while the tables are rebuilt (estimated on the data when the draft was submitted)",
+      "  once confirmed, the new version takes effect in about 12 s, reads and writes going on meanwhile (estimated on the data when the draft was submitted)",
     );
     expect(detail({ rows_affected: 0, derived_changed: [] }).join("\n")).not.toContain("pauses");
   });

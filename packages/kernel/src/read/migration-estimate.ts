@@ -1,7 +1,7 @@
-// How long a draft's migration would hold the tenant (04-contract-types `SchemaImpact`
-// `estimated_seconds`; 08-schema-migration «构建与切换（一个写事务）»: the tenant's reads and
-// writes queue while it runs). Shown before the change is confirmed, so the user knows what
-// confirming does; the decision record `schema-migration-one-transaction.md` says where.
+// About how long until a draft's new version takes effect (04-contract-types `SchemaImpact`
+// `estimated_seconds`; 08-schema-migration «分批构建»: built in batches, the tenant's reads and
+// writes going on meanwhile). Shown before the change is confirmed, so the user knows what
+// confirming does; the decision record `rebuild-a-table-online-in-batches.md` says where.
 //
 // A rough count, by what a rebuild goes through: the version-table cells of each table the new
 // version rebuilds (a table kept with another physical table that has cells), as of the draft's

@@ -246,11 +246,12 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     out.push(
       t`  impact (an estimate made when the draft was submitted): ${untrusted(JSON.stringify(x["impact"] ?? {}))}`,
     );
-    // A migration's pause (08 «构建与切换（一个写事务）»): reads and writes of the tenant wait for it.
+    // How long until the new version takes effect (04-contract-types `SchemaImpact`), built in
+    // batches with reads and writes going on (08 «分批构建»).
     const seconds = obj(x["impact"])["estimated_seconds"];
     if (typeof seconds === "number")
       out.push(
-        t`  confirming pauses saveslot for about ${num(seconds)} s while the tables are rebuilt (estimated on the data when the draft was submitted)`,
+        t`  once confirmed, the new version takes effect in about ${num(seconds)} s, reads and writes going on meanwhile (estimated on the data when the draft was submitted)`,
       );
     // A failed build: the first value that does not convert, as of now (04-contract-types
     // `MigrationStatus`), never the value.

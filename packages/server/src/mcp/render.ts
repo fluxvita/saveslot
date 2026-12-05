@@ -2420,10 +2420,11 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
     const d = obj(y);
     return t`${tableOf(d["table"])} ${count(d["rows"])} rows`;
   });
-  // A migration's pause (08 «构建与切换（一个写事务）»): reads and writes of the tenant wait for it.
+  // How long until the new version takes effect (04-contract-types `SchemaImpact`), built in batches
+  // with reads and writes going on (08 «分批构建»).
   const pause =
     typeof impact["estimated_seconds"] === "number"
-      ? t`; confirming pauses saveslot for about ${count(impact["estimated_seconds"])} s while the tables are rebuilt (estimated on the data as of the draft)`
+      ? t`; once confirmed, the new version takes effect in about ${count(impact["estimated_seconds"])} s, reads and writes going on meanwhile (estimated on the data as of the draft)`
       : [];
   return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }

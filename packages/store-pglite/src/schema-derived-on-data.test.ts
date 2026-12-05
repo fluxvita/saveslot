@@ -359,7 +359,7 @@ describe("a derived table reading a base table the same draft adds", () => {
 
 describe("a derived table added by a draft that rebuilds a written table", () => {
   // A field added to `runs`, which has rows: the confirmation starts a migration, and the derived
-  // table is filled in the migration's switch, on the rebuilt table (08 «构建与切换（一个写事务）»).
+  // table is filled in the migration's switch, on the rebuilt table (08 «切换事务»).
   const withNote = {
     ...RUNS,
     fields: [...RUNS.fields, { name: "note", type: "text", description: "a note" }],
@@ -484,7 +484,11 @@ describe("a derived table added by a draft that rebuilds a written table", () =>
         { sv: 2, state: "failed" },
       ]);
       const failed = (await eventsAfter(0)).find((e) => e.type === "schema.migration_failed");
-      expect(failed?.target).toMatchObject({ reason: "build_failed" });
+      expect(failed?.target).toEqual({
+        migration_id: expect.any(String),
+        reason: "build_failed",
+        cause: "rule_eval_failed",
+      });
       expect(
         (await eventsAfter(0)).filter(
           (e) => e.type === "schema.switched" && e.target?.to_version === 2,

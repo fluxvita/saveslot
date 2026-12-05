@@ -837,7 +837,7 @@ async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
 /**
  * A `schema_change` item's contents (04-contract-types §4.8 `SchemaChangeDetail`): its draft, the
  * version the draft compiles to, the changes by names, and the impact as estimated when the draft
- * was submitted (with the pause its migration would hold the tenant for, `estimated_seconds`,
+ * was submitted (with about how long until its new version takes effect, `estimated_seconds`,
  * ./migration-estimate.ts). Usage is not computed in this version: no `consumers` (as the receipt).
  * `migration` once confirmed, while its migration builds or after it failed.
  */
