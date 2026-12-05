@@ -253,6 +253,7 @@ export async function runImport(o: {
       anchor: o.anchor,
       tenant: o.tenant,
       importId: o.importId,
+      ...(o.beforeEnd !== undefined ? { beforeEnd: o.beforeEnd } : {}),
     });
   }
   const tail = await o.target.read((tx) => readTail(tx));
