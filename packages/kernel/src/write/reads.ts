@@ -360,36 +360,49 @@ export async function deletionChanges(
   after: number,
   before: number,
 ): Promise<{ op: number; deletion: string }[]> {
-  // The deletion events in the range first, by `events`' key; then their targets and the targets
-  // of their results, each by `content`'s key (`readableContentOf`).
+  // The deletion events in the range first, by `events`' key; then, by `content`'s key
+  // (`readableContentOf`), only the result targets naming this row, filtered in the query: a
+  // deletion may list many rows, and only this one's is read. A result target that cannot be read
+  // is met as well: a damaged log, as a deletion's own target.
   const deletions = await tx.query<{ seq: unknown }>(
     `SELECT seq FROM events WHERE seq > $1 AND seq < $2 AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
     [after, before],
   );
   if (deletions.rows.length === 0) return [];
-  const r = await tx.query<{ seq: unknown; path: string; body: string | null }>(
-    `SELECT seq, path, body FROM ${readableContentOf("$1", "(x.path = 'target' OR x.path LIKE 'results/%/target')")} c
-     ORDER BY seq`,
-    [deletions.rows.map((x) => Number(x.seq))] as never,
+  const seqs = deletions.rows.map((x) => Number(x.seq));
+  const r = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT seq, body FROM ${readableContentOf(
+      "$1",
+      `x.path LIKE 'results/%/target' AND (x.body IS NULL
+         OR x.body::jsonb ->> 'row' = $2 OR x.body::jsonb ->> 'entity' = $2)`,
+    )} c ORDER BY seq`,
+    [seqs, row] as never,
   );
-  const ids = new Map<number, string>();
   const changed = new Set<number>();
   for (const x of r.rows) {
-    const seq = Number(x.seq);
-    const t = x.body === null ? undefined : (JSON.parse(x.body) as Record<string, unknown>);
-    if (x.path === "target") {
-      if (typeof t?.["deletion"] !== "string") {
-        throw new WriteError("internal", "a deletion event without its deletion ID", {
-          reason: "inconsistent",
-        });
-      }
-      ids.set(seq, t["deletion"]);
-    } else if (
-      t !== undefined &&
-      (t["entity"] === row || t["row"] === row) &&
-      t["outcome"] !== "sources_changed"
-    )
-      changed.add(seq);
+    if (x.body === null) {
+      throw new WriteError("internal", "a deletion's result target that cannot be read", {
+        reason: "inconsistent",
+      });
+    }
+    const t = JSON.parse(x.body) as Record<string, unknown>;
+    if (t["outcome"] !== "sources_changed") changed.add(Number(x.seq));
+  }
+  if (changed.size === 0) return [];
+  // The deletion IDs of those that changed it, from their own targets.
+  const ids = new Map<number, string>();
+  const t = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT seq, body FROM ${readableContentOf("$1", "x.path = 'target'")} c`,
+    [[...changed]] as never,
+  );
+  for (const x of t.rows) {
+    const b = x.body === null ? undefined : (JSON.parse(x.body) as Record<string, unknown>);
+    if (typeof b?.["deletion"] !== "string") {
+      throw new WriteError("internal", "a deletion event without its deletion ID", {
+        reason: "inconsistent",
+      });
+    }
+    ids.set(Number(x.seq), b["deletion"]);
   }
   return [...changed].sort((x, y) => x - y).map((op) => ({ op, deletion: ids.get(op) as string }));
 }
