@@ -39,6 +39,7 @@ import type { UserId } from "./control-plane.ts";
 import type { DerivedKeys } from "./cursor.ts";
 import { Counts } from "./expiring.ts";
 import {
+  type BeginLoginOptions,
   type CurrentUser,
   escapeHtml,
   type IdentityProvider,
@@ -166,10 +167,20 @@ export class LocalIdentity implements IdentityProvider {
       : { user: row.user_id as UserId, session: row.id, name: row.name, expiresAt: row.expires_at };
   }
 
-  async beginLogin(_req: IdentityRequest, returnTo: string): Promise<IdentityResponse> {
+  async beginLogin(
+    _req: IdentityRequest,
+    returnTo: string,
+    options?: BeginLoginOptions,
+  ): Promise<IdentityResponse> {
     const to = safeReturnTo(returnTo);
     if (to === undefined) return { kind: "page", status: 400, html: "", headers: PAGE_HEADERS };
-    return { kind: "redirect", location: `/account/login?return_to=${encodeURIComponent(to)}` };
+    return {
+      kind: "redirect",
+      location: `/account/login?return_to=${encodeURIComponent(to)}`,
+      ...(options?.switchAccount === true
+        ? { headers: [["cache-control", "no-store"]], cookies: [this.#cookie("", 0)] }
+        : {}),
+    };
   }
 
   async handle(req: IdentityRequest): Promise<IdentityResponse | undefined> {
