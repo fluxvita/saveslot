@@ -82,14 +82,15 @@ export interface DeletionRow {
    */
   readonly clearedLater?: boolean;
   /**
-   * A contribution block of one of its `write.base` events was cleared by a tombstone later in the
-   * log than this event (./apply.ts `clearedLater`, `ahead`), or `clearedLater`: only in a replay
-   * from empty storage. The row before this event is then not the row the event first met (the
-   * cleared items are absent), so what compares the row before with the row after is not looked
-   * at: a row touched and not listed may change, and a piece outside the stretches listed may. The
-   * stretches its result lists, its gaps and its outcome are held as ever.
+   * A restatement an earlier deletion confirmation or cancellation gave on this row was cleared by
+   * a tombstone later in the log than this event, on a row with a contribution block cleared ahead
+   * (./apply.ts `clearedLater`, `stale`): only in a replay from empty storage. The judgement that
+   * restatement gave is missing until this event restates the item, so the row before this event
+   * is not the row the event first met, and what compares the row before with the row after is not
+   * looked at: a row touched and not listed may change, and a piece outside the stretches listed
+   * may. The stretches its result lists, its gaps and its outcome are held as ever.
    */
-  readonly clearedAhead?: boolean;
+  readonly staleBefore?: boolean;
   /**
    * Its `write.base` events in log order: operation and blocks (pending ones too), and `removed`,
    * the paths of its blocks a tombstone cleared (no body to read).
@@ -693,11 +694,11 @@ function planRows(
       changes.push(...settledChanges);
       continue;
     }
-    // A contribution block of the row cleared ahead (`clearedAhead`): the row before this event is
-    // not the one it first met, so the two checks comparing before with after are not made, here
+    // An earlier deletion's restatement on the row cleared ahead (`staleBefore`): the row before this
+    // event is not the one it first met, so the two checks comparing before with after are not made, here
     // (a row touched and not listed does not change) and below (outside the stretches listed each
     // piece keeps its giver). What the result lists, its gaps and its outcome are held as ever.
-    if (result === undefined && row.clearedAhead) {
+    if (result === undefined && row.staleBefore) {
       changes.push(...settledChanges);
       continue;
     }
@@ -737,7 +738,7 @@ function planRows(
     // event or timeless row that does not exist once settled has its fields' values kept but not
     // spoken of: not looked at. Not on a row cleared ahead (above).
     const existsNow = isState ? settled.rows.length > 0 : settled.rows.some((x) => !x.revoked);
-    if (!row.clearedAhead && (isState || existsNow)) {
+    if (!row.staleBefore && (isState || existsNow)) {
       const fields = new Set<string>([
         ...row.openCells.map((c) => c.field),
         ...settled.cells.map((c) => c.field),

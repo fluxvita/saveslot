@@ -1036,7 +1036,7 @@ async function readDeletion(
       table,
       rowId,
       clearedLater: cleared.later,
-      clearedAhead: cleared.ahead || cleared.later,
+      staleBefore: cleared.stale,
       contentGiven,
       contentHeld,
       lastRestated,
@@ -1174,9 +1174,10 @@ async function physicalTablesOf(
  * only (`results/<k>/target`, `positions`, a cancellation's `target`); never a tombstone's own
  * blocks, which a replay in batches may not have appended yet.
  *
- * - `ahead`: a contribution block (../store/erased.ts `CONTRIBUTION`) of one of the row's
- *   `write.base` events is cleared ahead, by any deletion: the row before this event is not the
- *   row the event first met (the items of those blocks are absent, 09 §3.2).
+ * A row is `ahead` when a contribution block (../store/erased.ts `CONTRIBUTION`) of one of its
+ * `write.base` events is cleared ahead, by any tombstone (the items of those blocks are absent
+ * before this event, 09 §3.2); only such a row can be either of:
+ *
  * - `later`: a deletion confirmed after this event touches the row, and its confirmation settles
  *   the row again. Told from: (i) such a contribution block that neither this event lists (`own`)
  *   nor a deletion pending at this event does (`pending_blocks`, the deletion a cancellation
@@ -1187,6 +1188,10 @@ async function physicalTablesOf(
  *   positions — a cancellation's: those of the deletion it cancels — list a contribution block of
  *   the row); a cleared restatement cannot tell which item it restates; (iii) a block of this
  *   event's own result for the row (`results/<k>/…`).
+ * - `stale`: not `later`, and such an earlier event's `restated/*` is cleared ahead, by whichever
+ *   tombstone (this event's own too, when this event lists it): the judgement it gave an item of
+ *   the row is missing in the replay until this event restates the item, so the row before this
+ *   event is not the row the event first met.
  */
 async function clearedLater(
   tx: ReadTx,
@@ -1196,7 +1201,7 @@ async function clearedLater(
   seqs: readonly number[],
   own: ReadonlySet<string>,
   cancelled: Seq | undefined,
-): Promise<{ ahead: boolean; later: boolean }> {
+): Promise<{ later: boolean; stale: boolean }> {
   const seq = ev.seq;
   const pendingHere = `EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq
       AND p.path = c.path AND p.deletion_seq <> $3)`;
@@ -1220,9 +1225,9 @@ async function clearedLater(
     if (t["table"] === tableId && (t["row"] ?? t["entity"]) === rowId) mine = m[1];
   }
   const ownResult = mine !== undefined && gone.some((p) => p.startsWith(`results/${mine}/`));
-  if (contributions.some(byLater) || ownResult) return { ahead, later: true };
-  if (!ahead) return { ahead, later: false };
-  if (gone.some((p) => /^restated\/\d+$/.test(p))) return { ahead, later: true };
+  if (contributions.some(byLater) || ownResult) return { later: true, stale: false };
+  if (!ahead) return { later: false, stale: false };
+  if (gone.some((p) => /^restated\/\d+$/.test(p))) return { later: true, stale: false };
   const ofRestated = await tx.query<Cleared>(
     `SELECT c.seq, c.path, ${pendingHere} AS pending FROM events e JOIN content c ON c.seq = e.seq
      WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $2
@@ -1241,7 +1246,7 @@ async function clearedLater(
              AND (pos ->> 'path') ~ $6))`,
     [[...seqs], seq, cancelled ?? -1, tableId, rowId, CONTRIBUTION.source] as never,
   );
-  return { ahead, later: ofRestated.rows.some(byLater) };
+  return { later: ofRestated.rows.some(byLater), stale: ofRestated.rows.length > 0 };
 }
 
 /**
