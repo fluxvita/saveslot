@@ -29,6 +29,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CONTROL_FORMAT, writeUserSession } from "@fluxvita/saveslot-service";
+import { PgliteBackend } from "@fluxvita/saveslot-store-pglite";
 import { openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testCell, testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
@@ -139,6 +140,23 @@ try {
 const last = await staging.read((tx) => tx.query("SELECT max(seq)::int8 AS s FROM events"));
 out.applied = Number(last.rows[0]?.s ?? 0);
 await staging.close();
+process.stdout.write(JSON.stringify(out));
+`;
+
+/**
+ * The previous release's local backend opening the store in `DIR` (its PGlite data directory's
+ * parent), in a Node process of its own: what it says, or that it opened it.
+ */
+const OPEN_LOCAL = `
+const store = await import(process.env.PGLITE);
+let out;
+try {
+  const s = await new store.PgliteBackend().open({ kind: "pglite", dir: process.env.DIR });
+  await s.close();
+  out = { opened: true };
+} catch (e) {
+  out = { refused: { name: e.name, code: e.code, message: e.message } };
+}
 process.stdout.write(JSON.stringify(out));
 `;
 
@@ -631,6 +649,60 @@ describe.skipIf(previous === undefined)(
         // A batch of events is replayed in one transaction, so the batch holding it is not kept
         // either: nothing at or after it is applied.
         expect(r.applied).toBeLessThan(seq);
+      },
+      T,
+    );
+  },
+);
+
+describe.skipIf(previous === undefined)(
+  "the previous release and a local store this build wrote",
+  () => {
+    it(
+      "the previous release refuses a store of format 6 when it opens it, and changes nothing",
+      async () => {
+        const prev = loadPrevious(previous as string);
+        const dir = join(root(), "local-store");
+        // PgliteBackend itself: in the run on PostgreSQL the tests' backend is PostgreSQL.
+        const made = await new PgliteBackend().open({ kind: "pglite", dir }, { create: true });
+        await made.close();
+        /** The store as this build reads it: `meta` but for the owner's epoch, its relations and functions. */
+        const state = async () => {
+          const s = await new PgliteBackend().open({ kind: "pglite", dir });
+          try {
+            return await s.read(async (tx) => ({
+              meta: (
+                await tx.query(
+                  "SELECT key, value FROM meta WHERE key <> 'ownership_epoch' ORDER BY key",
+                )
+              ).rows,
+              relations: (
+                await tx.query(
+                  "SELECT relname, relkind FROM pg_class WHERE relnamespace = 'public'::regnamespace ORDER BY 1",
+                )
+              ).rows,
+              functions: (
+                await tx.query(
+                  "SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1",
+                )
+              ).rows,
+            }));
+          } finally {
+            await s.close();
+          }
+        };
+        const before = await state();
+        expect(before.meta).toContainEqual({ key: "storage_format", value: "6" });
+        // From a file, not `-e`: the previous release's DB Worker is a thread of that process, and
+        // inherits its flags (`--input-type` is taken only with `-e`).
+        const script = join(root(), "open-local.mjs");
+        writeFileSync(script, OPEN_LOCAL);
+        const r = (await prev.runFile(script, { DIR: dir })) as {
+          refused?: { code: string; message: string };
+        };
+        expect(r.refused?.code).toBe("format_too_new");
+        expect(r.refused?.message).toContain("storage format 6 is newer");
+        expect(await state()).toEqual(before);
       },
       T,
     );
