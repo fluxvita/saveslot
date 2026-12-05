@@ -8,7 +8,9 @@
 // 2. every physical base table's definition;
 // 3. `last_ver` on timeless tables;
 // 4. the kernel's indexes on every base table and its version table;
-// 8. (after the part for removing a whole slot) the source table rows of the items a deletion
+// 8. after the part for removing a whole slot, and before any part that writes `base_sources` in
+//    another encoding (parts 5 to 7, and those after 8, come with other changes): the source table
+//    rows of the items a deletion
 //    restated as having no value, written as `apply` now writes them.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
@@ -75,7 +77,9 @@ export async function physicalDefinitions(
  * item already so written is written the same again.
  *
  * Reads the log's `content` table as format 5 names it: when the log's tables are renamed in this
- * step too, whichever change comes later reads them by their new names.
+ * step too, whichever change comes later reads them by their new names. Writes `base_sources` in
+ * format 5's encoding (`BASE_SOURCE_COLUMNS`), so it runs before a part that encodes that table
+ * anew; such a part then takes these rows as it takes every other.
  */
 export async function noValueSources(tx: UpgradeTx): Promise<void> {
   const items = await tx.query<{ event_seq: unknown; row_id: string; field_id: string; k: number }>(
