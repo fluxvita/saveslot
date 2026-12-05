@@ -155,8 +155,16 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
   {
     // Must see pending blocks.
     "store/readable-content.ts": {
-      why: "the definition every other reader goes through; rawContentOf, the definition of a direct read limited to some events (each use counted where it is); and which block gave a version cell its value (cellWithheld): a restatement's identity (event, field, k) only, never its value, and whether a block was cleared (removed_by), both of blocks a deletion may list; and where a cell's ends came from (cellEnds): the same restatement's identity, the interval (never the value) of the block giving it, the item's target and the modes its head recorded for its ends, blocks a deletion may list",
-      readers: { READABLE_CONTENT: 1, rawContentOf: 1, cellWithheld: 2, cellEnds: 4 },
+      why: "the definition every other reader goes through; rawContentOf, the definition of a direct read limited to some events (each use counted where it is); and which block gave a version cell its value (giverOf, for cellWithheld and cellGiver): a restatement's identity (event, field, k) only, never its value, and whether a block was cleared (removed_by, cellWithheld), both of blocks a deletion may list; and where a cell's ends came from (cellEnds): the same restatement's identity, the interval (never the value) of the block giving it, the item's target and the modes its head recorded for its ends, blocks a deletion may list; and for a cell no contribution gave that a deletion's confirmation or cancellation recorded, which of its blocks put the cell's ends: its `results` for the cell's row and target (their addresses and the row named in `results/<k>/target`, never a value), blocks a deletion may list; and existence a write-back restored, which has no cell (restoredExistence): the `status` and `restored` of `existence/<k>` on a row's `write.base`, the interval of its `span/existence/<k>` and of a deletion's or cancellation's restatement of it, and their addresses (an existence item has no value), blocks a deletion may list; and the field items in effect that may lie under a revoke with no cell there (underItems): the `status` of `fields/<f>/<k>` (never its value), the interval of `span/<f>/<k>` and of a field restatement, the item's `target` (its op index) and the interval parameter its head recorded (`ops/<i>/valid`), and their addresses, blocks a deletion may list",
+      readers: {
+        READABLE_CONTENT: 1,
+        rawContentOf: 1,
+        giverOf: 1,
+        cellWithheld: 1,
+        cellEnds: 6,
+        restoredExistence: 3,
+        underItems: 5,
+      },
     },
     "apply/apply.ts": {
       why: "apply: a deletion's and a cancellation's own rows and the content they restore; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf); else metadata",
