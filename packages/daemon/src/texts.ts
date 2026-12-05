@@ -50,7 +50,8 @@ const NOT_ALONE =
 
 /**
  * The residue clean-up not done, in one line (`saveslot status`, `saveslot doctor`): from which
- * tombstone, why, when it is tried again, and what held it or what is missing.
+ * tombstone, why, when it is tried again, and what held it or what is missing. A run that failed
+ * (`why: "failed"`) points to the service log, which has the error's code.
  */
 export function residueLine(r: NonNullable<HealthBody["residue"]>): string {
   const held = (r.holders ?? [])
@@ -66,7 +67,9 @@ export function residueLine(r: NonNullable<HealthBody["residue"]>): string {
     )
     .join("; ");
   return [
-    `clean-up not done since tombstone ${r.from} (${r.why}, ${r.at})`,
+    r.why === "failed"
+      ? `clean-up failed since tombstone ${r.from} (${r.at}; residue_cleanup_failed in the service log)`
+      : `clean-up not done since tombstone ${r.from} (${r.why}, ${r.at})`,
     r.missing !== undefined && r.missing.length > 0
       ? `missing ${r.missing.join(", ")}: not done in place until supplied`
       : undefined,

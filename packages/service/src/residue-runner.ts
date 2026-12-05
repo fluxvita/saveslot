@@ -6,8 +6,13 @@
 // run that cannot have it leaves this round to the process that holds it). Local mode needs no lock
 // across processes: one process at a time has a home's tenant open.
 //
-// The outcome not done is kept here by tenant (the store object the kernel keeps it on may be
-// closed and opened again by the pool), for the local service's `/health` and through it
+// An error (a statement, the store's opening, the lock) is no "not done": it is logged
+// (`residue_cleanup_failed`) and the run is made again after the same back-off as a clean-up not
+// done, in both modes (PGlite's store, ended as a worker failure, is opened again by that run, which
+// starts over from the progress, unmoved by the failed one).
+//
+// The outcome not done, or failed, is kept here by tenant (the store object the kernel keeps it on
+// may be closed and opened again by the pool), for the local service's `/health` and through it
 // `saveslot status` and `saveslot doctor`.
 
 import {
@@ -32,6 +37,10 @@ export const RESIDUE_LOCK_CLASS = 0x5265_7369;
  * a second run in the same process would have it again (a session's lock is its own), which the
  * runner's own guard keeps from happening. Gone with the connection (a break): another process may
  * then run the tenant's clean-up meanwhile, which is safe (02-architecture §7).
+ *
+ * `db` must be one session: the lock and its release are two calls, which pair up only on the same
+ * connection. Give it the process's own control connection, not a `ControlDb` that wraps or pools
+ * connections.
  */
 export function controlResidueLock(
   db: ControlDb,
@@ -71,19 +80,38 @@ export interface ResidueRunnerOptions {
   readonly schedule?: (ms: number, run: () => void) => { cancel(): void };
 }
 
+/**
+ * A run that failed (`residue_cleanup_failed`), as kept for `/health`: since which tombstone the
+ * residue is not cleaned up, when it failed, and when it is tried again.
+ */
+export interface ResidueFailed {
+  readonly why: "failed";
+  readonly fromSeq: number;
+  readonly at: string;
+  readonly nextAt: string;
+  readonly delayMs: number;
+}
+
+/** The last clean-up of a tenant, when it was not done or failed. */
+export type ResidueReport = ResidueNotDone | ResidueFailed;
+
 /** What one run came to, as the runner reports it. */
 export type ResidueRun =
   | PurgeResidueResult
   /** Another run of this tenant is under way: in this process, or in another (its lock). */
   | { readonly outcome: "busy" }
-  /** An error, logged (`residue_cleanup_failed`); not tried again until the tenant is opened again. */
+  /** An error, logged (`residue_cleanup_failed`); tried again after the back-off. */
   | { readonly outcome: "failed" };
 
 export class ResidueRunner {
   readonly #o: ResidueRunnerOptions;
   readonly #running = new Set<string>();
   readonly #retries = new Map<string, { cancel(): void }>();
-  readonly #notDone = new Map<string, ResidueNotDone>();
+  readonly #notDone = new Map<string, ResidueReport>();
+  /** The first tombstone each tenant's executions put that is not yet cleaned up, as far as known. */
+  readonly #from = new Map<string, number>();
+  /** The back-off of each tenant whose last run failed. */
+  readonly #failDelay = new Map<string, number>();
   /** Tenants asked for while a run of theirs was under way here: run once more when it ends. */
   readonly #pending = new Set<string>();
   /** The back-off of each tenant whose lock another process held, as a clean-up not done's. */
@@ -101,9 +129,12 @@ export class ResidueRunner {
    */
   async afterDue(
     tenant: string,
-    due: { readonly executed: readonly unknown[] },
+    due: { readonly executed: readonly { readonly id: string; readonly seq: number }[] },
   ): Promise<ResidueRun | undefined> {
     if (due.executed.length === 0) return undefined;
+    const first = Math.min(...due.executed.map((x) => x.seq));
+    const was = this.#from.get(tenant);
+    this.#from.set(tenant, was === undefined ? first : Math.min(was, first));
     return this.run(tenant);
   }
 
@@ -113,7 +144,8 @@ export class ResidueRunner {
    * Another process holding the lock: tried again after a back-off, as a clean-up not done is
    * (02-architecture §7 «物理删除按时执行»). An error (a statement, the store's opening, the lock)
    * is a fault, not "not done": logged without the database's words (`residue_cleanup_failed`,
-   * with the store's code and the SQLSTATE), not tried again until the tenant is opened again.
+   * with the store's code and the SQLSTATE), kept for `/health` as failed, and tried again after
+   * the back-off of a clean-up not done, doubling while it keeps failing.
    */
   async run(tenant: string): Promise<ResidueRun> {
     if (this.#stop.signal.aborted) return { outcome: "stopped" };
@@ -125,12 +157,8 @@ export class ResidueRunner {
     try {
       return await this.#runOnce(tenant);
     } catch (e) {
-      const { code, sqlState } = e as { code?: unknown; sqlState?: unknown };
-      this.#o.warn("residue_cleanup_failed", {
-        tenant,
-        ...(typeof code === "string" ? { code } : {}),
-        ...(typeof sqlState === "string" ? { sql_state: sqlState } : {}),
-      });
+      this.#logFailed(tenant, e);
+      this.#failed(tenant);
       return { outcome: "failed" };
     } finally {
       this.#running.delete(tenant);
@@ -165,21 +193,53 @@ export class ResidueRunner {
         }),
       );
       if (r.outcome === "not_done") {
+        this.#failDelay.delete(tenant);
+        this.#from.set(tenant, r.fromSeq);
         this.#notDone.set(tenant, r);
         if (r.nextAt !== null) this.#again(tenant, r.nextAt);
       } else if (r.outcome === "done" || r.outcome === "nothing") {
+        this.#failDelay.delete(tenant);
+        this.#from.delete(tenant);
         this.#notDone.delete(tenant);
       }
       return r;
     } finally {
-      // A release that fails leaves the session's lock with this process: it is let go with the
-      // connection. This process's own runs are kept to one by `#running` (one runner a process).
-      await release?.().catch(() => {});
+      // A release that fails leaves the session's lock with this process until its connection
+      // ends: another process gets `busy` for this tenant meanwhile. Logged, not thrown: the run's
+      // outcome stands. This process's own runs are kept to one by `#running` (one runner a process).
+      await release?.().catch((e: unknown) => this.#logFailed(tenant, e, "unlock"));
     }
   }
 
-  /** The last clean-up of `tenant` not done, if the last was not (for `/health`). */
-  notDone(tenant: string): ResidueNotDone | undefined {
+  /** `residue_cleanup_failed`: the store's code and the SQLSTATE only, never the database's words. */
+  #logFailed(tenant: string, e: unknown, step?: "unlock"): void {
+    const { code, sqlState } = (e ?? {}) as { code?: unknown; sqlState?: unknown };
+    this.#o.warn("residue_cleanup_failed", {
+      tenant,
+      ...(step !== undefined ? { step } : {}),
+      ...(typeof code === "string" ? { code } : {}),
+      ...(typeof sqlState === "string" ? { sql_state: sqlState } : {}),
+    });
+  }
+
+  /**
+   * A run of `tenant` failed: kept as failed from the first tombstone known not cleaned up (none
+   * known: nothing kept, as none can be named), and tried again after the back-off.
+   */
+  #failed(tenant: string): void {
+    const delayMs = nextResidueDelay(this.#failDelay.get(tenant) ?? null);
+    this.#failDelay.set(tenant, delayMs);
+    const at = this.#o.now();
+    const nextAt = later(at, delayMs);
+    const fromSeq = this.#notDone.get(tenant)?.fromSeq ?? this.#from.get(tenant);
+    if (fromSeq === undefined) this.#notDone.delete(tenant);
+    else this.#notDone.set(tenant, { why: "failed", fromSeq, at, nextAt, delayMs });
+    this.#retries.get(tenant)?.cancel();
+    this.#again(tenant, nextAt);
+  }
+
+  /** The last clean-up of `tenant` not done or failed, if the last was so (for `/health`). */
+  notDone(tenant: string): ResidueReport | undefined {
     return this.#notDone.get(tenant);
   }
 
