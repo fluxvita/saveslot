@@ -444,7 +444,7 @@ interface CatalogList extends CommonResult, PageResult {
   slots: Array<{
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
-    migration?: MigrationStatus;                 // while a migration is in progress, or when the last migration failed and no new draft has come since (state: "failed", with cause; never failure)
+    migration?: MigrationStatus;                 // while a migration is in progress, or when the last migration failed and no new draft has compiled since (state: "failed", with cause; never failure)
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
   }>;

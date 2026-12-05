@@ -445,7 +445,7 @@ interface CatalogList extends CommonResult, PageResult {
   slots: Array<{
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
-    migration?: MigrationStatus;                 // 迁移进行中，或最近一次迁移失败、之后还没有新草稿时（state: "failed"，带 cause；不带 failure）
+    migration?: MigrationStatus;                 // 迁移进行中，或最近一次迁移失败、之后还没有编译通过的新草稿时（state: "failed"，带 cause；不带 failure）
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     tables: Array<{ table: TableName; kind: "base" | "derived"; description: UntrustedText; aliases?: UntrustedText[] }>;
   }>;

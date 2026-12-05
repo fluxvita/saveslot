@@ -126,7 +126,7 @@ Read records belong to (c): they are large in volume, have their own retention p
 - **The data can be taken away.** Export is the log. Replaying it on the embedded database on a local machine and on PostgreSQL on a server gives the same state.
 - **It can check itself.** Replay the log from an empty database and compare it row by row with the live tables. This finds defects in the kernel itself, and also finds that someone changed the database directly, bypassing saveslot.
 - **History and provenance come built in.** "What was it at some moment" and "on what grounds is this value" need no separate mechanism.
-- **Changing table structure is the same action.** Tables of the new version are built by replaying the log into the new structure.
+- **Changing table structure is the same action.** Tables of the new version are what replaying the log into the new structure gives; online they are built in batches with the same conversion, while the old version stays in use.
 
 > Three things in this section are not provided yet in 0.2.0: the replay comparison used for self-checking (`saveslot verify --replay`); migrations that rebuild physical tables, the kind that replays the log into a new structure; and the clean-up of read records at expiry (0.2.0 does not clean up read records; they only grow). See [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7.
 
