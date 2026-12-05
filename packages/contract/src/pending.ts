@@ -276,7 +276,14 @@ export interface SchemaChangeDetail extends ItemBase {
 
 /** 04-contract-types §4.8 `DeletionState`. */
 export interface DeletionState {
-  place: "store" | "backups";
+  /**
+   * store: logically_deleted → physically_deleted. backups: retained → expired. residue (copies in
+   * the database's files after the physical deletion): listed only while there are some or they
+   * cannot be cleaned up, `retained`. Where the deployment cleans up in place: from the execution
+   * (since then) until the clean-up after it is done. Where it cannot clean up in place: from the
+   * confirmation (since then, with `missing`, no `due`) until the grants are supplied.
+   */
+  place: "store" | "backups" | "residue";
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
   since: Instant;
   /** When the next state is expected. */
@@ -286,6 +293,11 @@ export interface DeletionState {
   deferred_to_next_start?: true;
   /** backups: false = not managed by saveslot. */
   managed?: boolean;
+  /**
+   * residue: what the deployment lacks for the in-place clean-up; given, the residue stays (no due)
+   * until it is supplied. residue's due: the next try of a clean-up not done (overdue then).
+   */
+  missing?: Array<"pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle">;
 }
 
 /** 04-contract-types §4.8 `DeletionDetail`. */

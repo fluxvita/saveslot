@@ -4,6 +4,7 @@
 // Words: to a person, "connection instance" (the MCP texts tell the agent of "a connection"); in a
 // sentence, "the saveslot service", and "saveslot service:" only as the label of a status line.
 
+import type { HealthBody } from "@fluxvita/saveslot-server";
 import type { HandleKeyFileError } from "@fluxvita/saveslot-service";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
@@ -46,6 +47,38 @@ const TABLES = {
 
 const NOT_ALONE =
   "another saveslot server runs on this control database, or another saveslot server start was starting at the same moment.";
+
+/**
+ * The residue clean-up not done, in one line (`saveslot status`, `saveslot doctor`): from which
+ * tombstone, why, when it is tried again, and what held it or what is missing. A run that failed
+ * (`why: "failed"`) points to the service log, which has the error's code.
+ */
+export function residueLine(r: NonNullable<HealthBody["residue"]>): string {
+  const held = (r.holders ?? [])
+    .map((h) =>
+      [
+        h.kind,
+        h.database ?? "(no database)",
+        h.pid !== undefined ? `pid ${h.pid}` : undefined,
+        h.name,
+      ]
+        .filter((x) => x !== undefined)
+        .join(" "),
+    )
+    .join("; ");
+  return [
+    r.why === "failed"
+      ? `clean-up failed since tombstone ${r.from} (${r.at}; residue_cleanup_failed in the service log)`
+      : `clean-up not done since tombstone ${r.from} (${r.why}, ${r.at})`,
+    r.missing !== undefined && r.missing.length > 0
+      ? `missing ${r.missing.join(", ")}: not done in place until supplied`
+      : undefined,
+    held !== "" ? `held by ${held}` : undefined,
+    r.next_at !== undefined ? `tried again at ${r.next_at}` : undefined,
+  ]
+    .filter((x) => x !== undefined)
+    .join("; ");
+}
 
 export const TEXTS = {
   initDone: (home: string) =>
@@ -161,6 +194,8 @@ export const TEXTS = {
     /** How far this computer's clock is behind the log's end, when it is by more than the limit. */
     readonly behindMs: number | undefined;
     readonly logEnd: string | undefined;
+    /** The last residue clean-up not done, when the service says one is. */
+    readonly residue?: HealthBody["residue"];
   }) =>
     [
       ...(s.evalClock !== undefined
@@ -190,6 +225,7 @@ export const TEXTS = {
       `  data      ${s.data ?? "unknown"}`,
       `  socket    ${s.socket}`,
       `  pending   ${s.pending === undefined ? "unknown" : s.pending}`,
+      ...(s.residue !== undefined ? [`  residue   ${residueLine(s.residue)}`] : []),
       ...(s.behindMs !== undefined
         ? [
             `warning: this computer's clock is ${Math.floor(s.behindMs / 60_000)} minutes behind the log's end (${s.logEnd}). New events are recorded at the log's end until the clock catches up; check the system clock.`,

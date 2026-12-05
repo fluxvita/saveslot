@@ -1,0 +1,509 @@
+// When the residue clean-up runs (02-architecture §7 «物理删除按时执行»): after an execution of due
+// deletions that put tombstones, again at `nextAt` until done, one run per tenant at a time, and
+// none once going down. The backend's outcome is stood in for: what it does is its own tests'.
+
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createOpsContext, type PurgeOutcome, type TenantStore } from "@fluxvita/saveslot-kernel";
+import { afterAll, describe, expect, it } from "vitest";
+import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
+import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
+import { controlResidueLock, ResidueRunner } from "./residue-runner.ts";
+
+const T = 60_000;
+const TENANT = `tn_${"6".repeat(26)}`;
+const NOW = "2026-12-05T08:00:00.000Z";
+const root = mkdtempSync(join(tmpdir(), "sst-residue-runner-"));
+const open: TenantStore[] = [];
+let n = 0;
+afterAll(async () => {
+  for (const s of open) await s.close().catch(() => {});
+  await rm(root, { recursive: true, force: true });
+});
+
+const ctxFor = (tenant: string, now: string) =>
+  createOpsContext({
+    tenant,
+    actor: "system",
+    trigger: "purgeResidue",
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 0,
+    idempotency_key_window: 0,
+    now,
+    confirmation: null,
+  });
+
+/**
+ * A store with one stand-in tombstone, whose clean-up answers each call with the next of
+ * `outcomes` (the last again once they run out), or waits for `gate` first when given.
+ */
+async function storeAnswering(outcomes: PurgeOutcome[], gate?: Promise<void>) {
+  const real = await testBackend().open(
+    { kind: "pglite", dir: join(root, String(n++)) },
+    { create: true },
+  );
+  open.push(real);
+  await real.write(async (tx) => {
+    const seq = Number(
+      (await tx.query<{ n: string }>("SELECT coalesce(max(seq), 0) + 1 AS n FROM events")).rows[0]
+        ?.n,
+    );
+    await tx.query(
+      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+       VALUES ($1, '{}', 'h', 'deletion.executed', 'system', '2026-12-05T07:00:00.000Z', $1, NULL)`,
+      [seq],
+    );
+    await tx.query(
+      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'positions', '[]', 'x')",
+      [seq],
+    );
+  });
+  let i = 0;
+  const calls = { n: 0 };
+  const store = new Proxy(real, {
+    get(target, k) {
+      if (k === "purgeResidue") {
+        return async () => {
+          calls.n++;
+          await gate;
+          return outcomes[Math.min(i++, outcomes.length - 1)];
+        };
+      }
+      const v = Reflect.get(target, k, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  }) as TenantStore;
+  return { store, calls };
+}
+
+/** A runner over `store`, its scheduled runs kept to be fired by the case. */
+function runnerOver(
+  store: TenantStore,
+  more: { tryLock?: (t: string) => Promise<(() => Promise<void>) | undefined> } = {},
+) {
+  const scheduled: { ms: number; run: () => void; cancelled: boolean }[] = [];
+  const events: [string, Readonly<Record<string, string>>][] = [];
+  let opened = 0;
+  const runner = new ResidueRunner({
+    open: async (_tenant, fn) => {
+      opened++;
+      return fn(store);
+    },
+    ctxFor,
+    now: () => NOW,
+    warn: (e, f) => events.push([e, f]),
+    schedule: (ms, run) => {
+      const s = { ms, run, cancelled: false };
+      scheduled.push(s);
+      return {
+        cancel: () => {
+          s.cancelled = true;
+        },
+      };
+    },
+    ...more,
+  });
+  return { runner, scheduled, events, opened: () => opened };
+}
+
+const TIMEOUT: PurgeOutcome = { ok: false, why: "snapshot_timeout", holders: [] };
+
+describe("ResidueRunner", () => {
+  it(
+    "an execution that put no tombstone: nothing run, the tenant not opened",
+    async () => {
+      const { store } = await storeAnswering([{ ok: true }]);
+      const { runner, opened } = runnerOver(store);
+      expect(await runner.afterDue(TENANT, { executed: [] })).toBeUndefined();
+      expect(opened()).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "not done: kept, and run again at nextAt; done then: no longer kept, nothing more scheduled",
+    async () => {
+      const { store, calls } = await storeAnswering([TIMEOUT, { ok: true }]);
+      const { runner, scheduled, events } = runnerOver(store);
+      expect(await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 9 }] })).toMatchObject({
+        outcome: "not_done",
+        why: "snapshot_timeout",
+        nextAt: "2026-12-05T08:01:00.000Z",
+      });
+      expect(runner.notDone(TENANT)).toMatchObject({ why: "snapshot_timeout" });
+      expect(events.map(([e]) => e)).toEqual(["residue_cleanup_not_done"]);
+      // One run waits, a minute from now.
+      expect(scheduled.map((s) => s.ms)).toEqual([60_000]);
+      scheduled[0]?.run();
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+      expect(calls.n).toBe(2);
+      expect(scheduled).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "one run of a tenant at a time: a second while one runs is busy, and is made once the first ends",
+    async () => {
+      let open = () => {};
+      const gate = new Promise<void>((r) => {
+        open = r;
+      });
+      const { store, calls } = await storeAnswering([{ ok: true }], gate);
+      const { runner, opened } = runnerOver(store);
+      const first = runner.run(TENANT);
+      await expect.poll(() => calls.n).toBe(1);
+      expect(await runner.run(TENANT)).toEqual({ outcome: "busy" });
+      open();
+      expect(await first).toMatchObject({ outcome: "done" });
+      // Its plan may have been read before what the second was for: run once more (here it finds
+      // nothing left: the first cleaned up past the tombstone).
+      await expect.poll(() => opened()).toBe(2);
+      expect(calls.n).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "the lock across processes held elsewhere: busy, the tenant not opened; had: let go after",
+    async () => {
+      const { store } = await storeAnswering([{ ok: true }]);
+      const held = runnerOver(store, { tryLock: async () => undefined });
+      expect(await held.runner.run(TENANT)).toEqual({ outcome: "busy" });
+      expect(held.opened()).toBe(0);
+      // Tried again after the back-off of a clean-up not done: a minute.
+      expect(held.scheduled.map((x) => x.ms)).toEqual([60_000]);
+      let released = 0;
+      const had = runnerOver(store, {
+        tryLock: async () => async () => {
+          released++;
+        },
+      });
+      expect(await had.runner.run(TENANT)).toMatchObject({ outcome: "done" });
+      expect(released).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "an error (here the store's opening): failed, logged with the store's code and the SQLSTATE only, kept as failed, tried again after the back-off",
+    async () => {
+      const { store } = await storeAnswering([{ ok: true }]);
+      const events: [string, Readonly<Record<string, string>>][] = [];
+      const scheduled: number[] = [];
+      const runner = new ResidueRunner({
+        open: async () => {
+          throw Object.assign(new Error("value 'the deleted text' is refused"), {
+            code: "query_failed",
+            sqlState: "XX000",
+          });
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: (e, f) => events.push([e, f]),
+        schedule: (ms) => {
+          scheduled.push(ms);
+          return { cancel() {} };
+        },
+      });
+      expect(await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 9 }] })).toEqual({
+        outcome: "failed",
+      });
+      expect(events).toEqual([
+        ["residue_cleanup_failed", { tenant: TENANT, code: "query_failed", sql_state: "XX000" }],
+      ]);
+      expect(JSON.stringify(events)).not.toContain("deleted text");
+      // Kept as failed from the execution's tombstone, tried again a minute later.
+      expect(runner.notDone(TENANT)).toEqual({
+        why: "failed",
+        fromSeq: 9,
+        at: NOW,
+        nextAt: "2026-12-05T08:01:00.000Z",
+        delayMs: 60_000,
+      });
+      expect(scheduled).toEqual([60_000]);
+      void store;
+    },
+    T,
+  );
+
+  it(
+    "not done, then the retry fails: kept as failed, from the same tombstone, with the next try ahead; done after it: no longer kept",
+    async () => {
+      const { store } = await storeAnswering([TIMEOUT, { ok: true }]);
+      let fail = false;
+      let clock = NOW;
+      const scheduled: { ms: number; run: () => void }[] = [];
+      const runner = new ResidueRunner({
+        open: async (_t, fn) => {
+          if (fail) {
+            fail = false;
+            throw Object.assign(new Error("connection reset"), { code: "connection_lost" });
+          }
+          return fn(store);
+        },
+        ctxFor,
+        now: () => clock,
+        warn: () => {},
+        schedule: (ms, run) => {
+          scheduled.push({ ms, run });
+          return { cancel() {} };
+        },
+      });
+      const first = await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 9 }] });
+      expect(first).toMatchObject({ outcome: "not_done" });
+      const from = (first as { fromSeq: number }).fromSeq;
+      // The retry, at its time, fails: not the stale "not done" with a next try now past.
+      clock = "2026-12-05T08:01:00.000Z";
+      fail = true;
+      scheduled[0]?.run();
+      await expect.poll(() => runner.notDone(TENANT)?.why).toBe("failed");
+      expect(runner.notDone(TENANT)).toEqual({
+        why: "failed",
+        fromSeq: from,
+        at: clock,
+        nextAt: "2026-12-05T08:02:00.000Z",
+        delayMs: 60_000,
+      });
+      expect(scheduled.map((x) => x.ms)).toEqual([60_000, 60_000]);
+      scheduled[1]?.run();
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a transient error: tried again after the back-off, which doubles while it keeps failing, and done then",
+    async () => {
+      const { store, calls } = await storeAnswering([{ ok: true }]);
+      let failures = 2;
+      const scheduled: { ms: number; run: () => void }[] = [];
+      const events: string[] = [];
+      const runner = new ResidueRunner({
+        open: async (_t, fn) => {
+          if (failures > 0) {
+            failures--;
+            throw Object.assign(new Error("terminating connection"), { sqlState: "57P01" });
+          }
+          return fn(store);
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: (e) => events.push(e),
+        schedule: (ms, run) => {
+          scheduled.push({ ms, run });
+          return { cancel() {} };
+        },
+      });
+      expect(await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 9 }] })).toEqual({
+        outcome: "failed",
+      });
+      scheduled[0]?.run();
+      await expect.poll(() => scheduled.length).toBe(2);
+      expect(scheduled.map((x) => x.ms)).toEqual([60_000, 120_000]);
+      scheduled[1]?.run();
+      await expect.poll(() => calls.n).toBe(1);
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+      expect(events).toEqual(["residue_cleanup_failed", "residue_cleanup_failed"]);
+      expect(scheduled).toHaveLength(2);
+    },
+    T,
+  );
+
+  it(
+    "the lock let go with an error: logged with the step, the run's outcome as it was",
+    async () => {
+      const { store } = await storeAnswering([{ ok: true }]);
+      const { runner, events } = runnerOver(store, {
+        tryLock: async () => async () => {
+          throw Object.assign(new Error("server closed the connection"), {
+            code: "query_failed",
+            sqlState: "08006",
+          });
+        },
+      });
+      expect(await runner.run(TENANT)).toMatchObject({ outcome: "done" });
+      expect(events).toEqual([
+        [
+          "residue_cleanup_failed",
+          { tenant: TENANT, step: "unlock", code: "query_failed", sql_state: "08006" },
+        ],
+      ]);
+      expect(runner.notDone(TENANT)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a store whose clean-up fails (PGlite's worker ended): the retry opens it again and starts over from the progress, done",
+    async () => {
+      const dir = join(root, String(n++));
+      const first = await testBackend().open({ kind: "pglite", dir }, { create: true });
+      await first.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+           VALUES (1, '{}', 'h', 'deletion.executed', 'system', '2026-12-05T07:00:00.000Z', 1, NULL)`,
+        );
+        await tx.query(
+          "INSERT INTO content (seq, path, body, checksum) VALUES (1, 'positions', '[]', 'x')",
+        );
+      });
+      await first.close();
+      const progress = (st: TenantStore) =>
+        st.read(
+          async (tx) =>
+            (await tx.query<{ s: unknown }>("SELECT tombstone_seq AS s FROM residue_progress"))
+              .rows[0]?.s,
+        );
+      let opens = 0;
+      const scheduled: (() => void)[] = [];
+      // The retry's run ends with its open: awaited, not polled for (a store opened afresh and a
+      // real clean-up take seconds on a slow machine).
+      let retried = () => {};
+      const retryEnded = new Promise<void>((r) => {
+        retried = r;
+      });
+      const runner = new ResidueRunner({
+        // Opened afresh each run, as the pool opens a store whose worker failed.
+        open: async (_t, fn) => {
+          const st = await testBackend().open({ kind: "pglite", dir }, { create: false });
+          opens++;
+          try {
+            if (opens > 1) return await fn(st);
+            const failing = new Proxy(st, {
+              get(target, k) {
+                if (k === "purgeResidue")
+                  return async () => {
+                    throw Object.assign(new Error("worker ended"), { code: "worker_failed" });
+                  };
+                const v = Reflect.get(target, k, target);
+                return typeof v === "function" ? v.bind(target) : v;
+              },
+            }) as TenantStore;
+            return await fn(failing);
+          } finally {
+            await st.close();
+            if (opens === 2) retried();
+          }
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: () => {},
+        schedule: (_ms, run) => {
+          scheduled.push(run);
+          return { cancel() {} };
+        },
+      });
+      expect(await runner.afterDue(TENANT, { executed: [{ id: "d", seq: 1 }] })).toEqual({
+        outcome: "failed",
+      });
+      const between = await testBackend().open({ kind: "pglite", dir }, { create: false });
+      try {
+        expect(await progress(between)).toBeUndefined();
+      } finally {
+        await between.close();
+      }
+      scheduled[0]?.();
+      await retryEnded;
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+      expect(opens).toBe(2);
+      const after = await testBackend().open({ kind: "pglite", dir }, { create: false });
+      open.push(after);
+      expect(Number(await progress(after))).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "going down: a run waiting is cancelled, and none starts after",
+    async () => {
+      const { store, calls } = await storeAnswering([TIMEOUT]);
+      const { runner, scheduled } = runnerOver(store);
+      await runner.run(TENANT);
+      runner.stop();
+      expect(scheduled[0]?.cancelled).toBe(true);
+      expect(await runner.run(TENANT)).toEqual({ outcome: "stopped" });
+      expect(calls.n).toBe(1);
+    },
+    T,
+  );
+});
+
+// The lock across processes: two sessions of one control database, as two server processes.
+describe.skipIf(TEST_BACKEND !== "postgres")("controlResidueLock", () => {
+  it(
+    "held by one session: the other cannot have it until it is let go; the same session has it again",
+    async () => {
+      const dir = join(root, String(n++));
+      const db = await testBackend().open({ kind: "pglite", dir }, { create: true });
+      open.push(db);
+      const other = await secondConnection(dir);
+      try {
+        const mine = controlResidueLock(db);
+        const theirs = controlResidueLock(other);
+        const release = await mine(TENANT);
+        expect(release).toBeDefined();
+        expect(await theirs(TENANT)).toBeUndefined();
+        // Another tenant is a key of its own.
+        const elsewhere = await theirs(`tn_${"5".repeat(26)}`);
+        expect(elsewhere).toBeDefined();
+        await elsewhere?.();
+        // A session's lock is its own: the runner's guard, not the lock, keeps one process to one run.
+        const again = await mine(TENANT);
+        expect(again).toBeDefined();
+        await again?.();
+        await release?.();
+        const now = await theirs(TENANT);
+        expect(now).toBeDefined();
+        await now?.();
+      } finally {
+        await other.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a release that fails (its session gone): logged as residue_cleanup_failed with step unlock, the run done; the lock gone with the session",
+    async () => {
+      const dir = join(root, String(n++));
+      const db = await testBackend().open({ kind: "pglite", dir }, { create: true });
+      open.push(db);
+      const { store } = await storeAnswering([{ ok: true }]);
+      // The process's control connection, as one session; ended once the clean-up is done.
+      const control = await secondConnection(dir);
+      const other = await secondConnection(dir);
+      try {
+        const events: [string, Readonly<Record<string, string>>][] = [];
+        const runner = new ResidueRunner({
+          open: async (_t, fn) => {
+            const r = await fn(store);
+            await control.close();
+            return r;
+          },
+          ctxFor,
+          now: () => NOW,
+          warn: (e, f) => events.push([e, f]),
+          tryLock: controlResidueLock(control),
+          schedule: () => ({ cancel() {} }),
+        });
+        expect(await runner.run(TENANT)).toMatchObject({ outcome: "done" });
+        expect(events).toEqual([
+          ["residue_cleanup_failed", expect.objectContaining({ tenant: TENANT, step: "unlock" })],
+        ]);
+        expect(runner.notDone(TENANT)).toBeUndefined();
+        // Not let go by the call, but by the session's end: another process has it now.
+        const theirs = await controlResidueLock(other)(TENANT);
+        expect(theirs).toBeDefined();
+        await theirs?.();
+      } finally {
+        await control.close().catch(() => {});
+        await other.close();
+      }
+    },
+    T,
+  );
+});
