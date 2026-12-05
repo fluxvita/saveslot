@@ -181,6 +181,8 @@ const SPEC_PATHS: ReadonlyArray<readonly [string, string, "meta" | "data"]> = [
   ["deletion.confirmed", "target", "meta"],
   ["deletion.confirmed", "positions", "meta"],
   ["deletion.confirmed", "summary", "data"],
+  ["deletion.confirmed", "max_ids", "meta"],
+  ["deletion.confirmed", "deletions", "meta"],
   ["deletion.confirmed", "results/0/target", "meta"],
   ["deletion.confirmed", "results/0/fields/f3/0", "data"],
   ["deletion.confirmed", "results/0/existence", "data"],
@@ -198,6 +200,9 @@ const SPEC_PATHS: ReadonlyArray<readonly [string, string, "meta" | "data"]> = [
   ["deletion.cancelled", "kept_effective/0", "meta"],
   ["deletion.executed", "target", "meta"],
   ["deletion.executed", "positions", "meta"],
+  ["deletion.executed", "confirmed", "meta"],
+  ["deletion.executed", "max_ids", "meta"],
+  ["deletion.executed", "deletions/0", "meta"],
   // §5.10
   ["premise.changed", "targets/0", "meta"],
 ];

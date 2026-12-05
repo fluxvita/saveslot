@@ -77,6 +77,7 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
     `SELECT s.id, s.name, s.timezone, s.current_sv, s.policy_version, c.body
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
      JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE s.frozen_by IS NULL
      ORDER BY s.id`,
   );
   return r.rows
@@ -391,7 +392,8 @@ export async function requestKeyHit(
   since: string,
 ): Promise<{ op: OpNumber; fingerprint: string | null } | undefined> {
   const r = await tx.query<{ op: unknown; fingerprint: string | null }>(
-    "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2",
+    // The key's latest operation: one used again past its window keeps a row for each.
+    "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2 ORDER BY op DESC LIMIT 1",
     [key, since],
   );
   const x = r.rows[0];

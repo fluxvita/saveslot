@@ -238,7 +238,8 @@ export interface ExportParams {
 
 /** 04-contract-types §8.4 `ExportHeader`: the first line of an export. */
 export interface ExportHeader {
-  saveslot_export: 1;
+  /** 2 for a file with `slot_deletions`, 1 otherwise. */
+  saveslot_export: 1 | 2;
   tenant_id: string;
   event_format: number;
   restore_count: number;
@@ -252,6 +253,21 @@ export interface ExportHeader {
   events: number;
   exported_at: Instant;
   pending_deletions: "placeholder" | "included";
+  /** Only when there are slots deleted whole (09 §8): each such deletion, ascending by `confirmed`. */
+  slot_deletions?: ExportSlotDeletion[];
+}
+
+/** 04-contract-types §8.4 `ExportSlotDeletion`: a whole-slot deletion an export lists. */
+export interface ExportSlotDeletion {
+  deletion: string;
+  slot_id: string;
+  state: "executed" | "pending";
+  /** The `seq` of its confirmation event. */
+  confirmed: number;
+  /** The `seq` of its tombstone; only when `state` is `executed`. */
+  executed?: number;
+  /** The confirmation's `target.upto`. */
+  covers_upto: number;
 }
 
 /**

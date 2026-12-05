@@ -9,6 +9,7 @@ export * from "./event/enums.ts";
 export * from "./event/event.ts";
 export * from "./event/header.ts";
 export * from "./event/parse.ts";
+export { deletionEventVersion, wholeSlotTarget } from "./event/shapes-deletion.ts";
 export * from "./event/values.ts";
 export * from "./event/vocabulary.ts";
 export * from "./jcs.ts";

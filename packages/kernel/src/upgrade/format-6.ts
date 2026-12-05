@@ -5,7 +5,10 @@
 // 0. the kernel's functions (`saveslot_text_sha256`);
 // 1. every physical base table's definition;
 // 2. `last_ver` on timeless tables;
-// 3. the kernel's indexes on every base table and its version table.
+// 3. the kernel's indexes on every base table and its version table;
+// 7. a whole slot's deletion (09-event-format «整个 slot 的删除»): `slots.frozen_by`,
+//    `deletions.slot_id` and `closed_by`, the table `deleted_slot_ids`, and `request_keys` keyed by
+//    key and operation. (Parts 4 to 6 of the plan come with their own changes, before this one.)
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -14,7 +17,7 @@
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { indexSet } from "../apply/indexes.ts";
-import { KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
+import { KERNEL_FUNCTIONS_DDL, KERNEL_TABLES } from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
@@ -64,6 +67,19 @@ async function run(tx: UpgradeTx): Promise<void> {
   }
   // Part 3.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
+  // Part 7: the columns added last and nullable, as a store made in format 6 has them; the new
+  // table as it is made; `request_keys` keyed by key and operation (its columns as they were). The
+  // step is taken with every process stopped (0.4.0 stops every process), so no reader of the old
+  // key is running.
+  await tx.query(`ALTER TABLE slots ADD COLUMN frozen_by TEXT COLLATE "C"`);
+  await tx.query(
+    `ALTER TABLE deletions ADD COLUMN slot_id TEXT COLLATE "C", ADD COLUMN closed_by TEXT COLLATE "C"`,
+  );
+  const deleted = KERNEL_TABLES.find((t) => t.name === "deleted_slot_ids");
+  if (deleted === undefined) throw new Error("no deleted_slot_ids in the storage definition");
+  await tx.query(deleted.ddl);
+  await tx.query("ALTER TABLE request_keys DROP CONSTRAINT request_keys_pkey");
+  await tx.query("ALTER TABLE request_keys ADD PRIMARY KEY (key, op)");
 }
 
 export const STEP_5_TO_6: UpgradeStep = { from: 5, run };

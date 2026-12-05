@@ -413,6 +413,8 @@ function rows(ops: PreparedOperation[]): { events: StoredEventRow[]; blocks: Sto
           body: b.body,
           checksum: b.checksum,
           removed_by: null,
+          event_slot: e.slot,
+          event_type: e.type,
         });
       }
     }

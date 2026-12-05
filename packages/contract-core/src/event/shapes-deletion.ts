@@ -9,6 +9,7 @@ import {
   DELETION_KINDS,
   DELETION_ORIGINS,
   DELETION_OUTCOMES,
+  LISTED_DELETION_STATES,
   RESTATED_STATUSES,
   TOMBSTONE_REASONS,
 } from "./enums.ts";
@@ -86,15 +87,53 @@ const itemIds: ShapeChecker = (v, at, issues) => {
 
 export const DELETION_SHAPES: Record<string, ShapeChecker> = {
   DeletionConfirmedTarget(v, at, issues) {
-    if (!keys(v, at, ["deletion", "kind", "due_at", "sources", "origin"], [], issues)) return;
+    if (!keys(v, at, ["deletion", "kind", "due_at", "sources", "origin"], ["upto"], issues)) return;
     check(id("item", v["deletion"]), at, "deletion", issues);
     check(oneOf(DELETION_KINDS, v["kind"]), at, "kind", issues);
     check(str(v["due_at"]) && isInstant(v["due_at"]), at, "due_at", issues);
+    // A whole slot's deletion names no source and has `upto`; a deletion by source names one or
+    // more and has no `upto` (§5.9 «整个 slot 的删除»).
+    const whole = v["kind"] === "slot";
+    if (whole) check("upto" in v && seq(v["upto"]), at, "upto", issues);
+    else check(!("upto" in v), at, "upto only on a whole slot's deletion", issues);
     const sources = v["sources"];
-    list(sources, `${at}.sources`, issues, (x, a, is) => check(seq(x), a, "seq", is), true);
+    list(sources, `${at}.sources`, issues, (x, a, is) => check(seq(x), a, "seq", is), !whole);
+    if (whole && Array.isArray(sources))
+      check(sources.length === 0, `${at}.sources`, "not empty on a whole slot's deletion", issues);
     if (Array.isArray(sources))
       check(new Set(sources).size === sources.length, `${at}.sources`, "duplicate seq", issues);
     check(oneOf(DELETION_ORIGINS, v["origin"]), at, "origin", issues);
+  },
+  MaxIds(v, at, issues) {
+    if (!keys(v, at, ["table", "rule"], [], issues)) return;
+    check(v["table"] === null || id("table", v["table"]), at, "table", issues);
+    check(v["rule"] === null || id("rule", v["rule"]), at, "rule", issues);
+  },
+  DeletionRefs(v, at, issues) {
+    list(v, at, issues, (x, a, is) => {
+      if (!keys(x, a, ["deletion", "kind"], [], is)) return;
+      check(id("item", x["deletion"]), a, "deletion", is);
+      check(oneOf(DELETION_KINDS, x["kind"]), a, "kind", is);
+    });
+    if (Array.isArray(v)) {
+      const ids = v.map((x) => (isObject(x) ? x["deletion"] : undefined));
+      check(new Set(ids).size === ids.length, at, "duplicate deletion", issues);
+    }
+  },
+  ConfirmedRef(v, at, issues) {
+    if (!keys(v, at, ["seq", "due_at"], [], issues)) return;
+    check(seq(v["seq"]), at, "seq", issues);
+    check(str(v["due_at"]) && isInstant(v["due_at"]), at, "due_at", issues);
+  },
+  ListedDeletion(v, at, issues) {
+    if (!keys(v, at, ["deletion", "kind", "seq", "due_at", "state"], [], issues)) return;
+    check(id("item", v["deletion"]), at, "deletion", issues);
+    check(oneOf(DELETION_KINDS, v["kind"]), at, "kind", issues);
+    check(seq(v["seq"]), at, "seq", issues);
+    check(str(v["due_at"]) && isInstant(v["due_at"]), at, "due_at", issues);
+    check(oneOf(LISTED_DELETION_STATES, v["state"]), at, "state", issues);
+    // An earlier whole-slot deletion of the slot ended by being cancelled: it was never executed.
+    if (v["kind"] === "slot") check(v["state"] === "cancelled", at, "state", issues);
   },
   Positions(v, at, issues) {
     list(v, at, issues, blockAddress);
@@ -228,9 +267,10 @@ export const DELETION_SHAPES: Record<string, ShapeChecker> = {
     );
   },
   DeletionExecutedTarget(v, at, issues) {
-    if (!keys(v, at, ["deletion", "reason"], [], issues)) return;
+    if (!keys(v, at, ["deletion", "reason"], ["upto"], issues)) return;
     check(id("item", v["deletion"]), at, "deletion", issues);
     check(oneOf(TOMBSTONE_REASONS, v["reason"]), at, "reason", issues);
+    if ("upto" in v) check(seq(v["upto"]), at, "upto", issues);
   },
 };
 
@@ -329,6 +369,42 @@ const indexed = (paths: ReadonlySet<string>, prefix: string, issues: Issues) => 
   noHoles(present, prefix, issues);
 };
 
+/**
+ * Whether a deletion event's `target` is a whole slot's (§5.9 «整个 slot 的删除»): `kind: "slot"` on
+ * a confirmation, `upto` on a tombstone. The event is at `v` = 2 exactly then (deletionEventVersion).
+ */
+export const wholeSlotTarget = (type: string, target: Json): boolean =>
+  isObject(target) &&
+  (type === "deletion.confirmed"
+    ? target["kind"] === "slot"
+    : type === "deletion.executed" && "upto" in target);
+
+/** The format version a deletion event is written at (§1.6, §5.9): 2 for a whole slot's form. */
+export const deletionEventVersion = (type: string, target: Json): 1 | 2 =>
+  wholeSlotTarget(type, target) ? 2 : 1;
+
+/** The blocks only a whole slot's form has, and those only the other form has (§5.9). */
+function wholeSlotBlocks(
+  paths: ReadonlySet<string>,
+  blocks: Readonly<Record<string, Json>>,
+  whole: boolean,
+  only: readonly string[],
+  issues: Issues,
+) {
+  const positions = blocks["positions"];
+  if (whole) {
+    check(Array.isArray(positions) && positions.length === 0, "positions", "not empty", issues);
+    for (const p of only) check(paths.has(p), p, "required on a whole slot's deletion", issues);
+    for (const p of paths)
+      if (/^(results|restated|recreated)\//.test(p))
+        issues.push(`${p}: not on a whole slot's deletion`);
+  } else {
+    for (const p of paths)
+      if (only.includes(p) || p.startsWith("deletions/"))
+        issues.push(`${p}: only on a whole slot's deletion`);
+  }
+}
+
 export const DELETION_EVENT_RULES: Readonly<Record<string, EventRule>> = {
   "deletion.confirmed"(paths, blocks, issues, at) {
     oneRequestId(paths, blocks, issues, at);
@@ -336,6 +412,15 @@ export const DELETION_EVENT_RULES: Readonly<Record<string, EventRule>> = {
     results(paths, blocks, issues);
     indexed(paths, "restated", issues);
     indexed(paths, "recreated", issues);
+    const target = blocks["target"];
+    const whole = wholeSlotTarget("deletion.confirmed", target);
+    wholeSlotBlocks(paths, blocks, whole, ["max_ids", "deletions"], issues);
+    if (whole) {
+      // The position covers the confirming operation's own events, this head included.
+      const upto = isObject(target) ? target["upto"] : undefined;
+      check(typeof upto !== "number" || upto >= at.seq, "target.upto", "before the event", issues);
+      return;
+    }
     // Its own summary is cleared with the content it summarizes.
     const positions = blocks["positions"];
     if (paths.has("summary") && Array.isArray(positions)) {
@@ -355,5 +440,28 @@ export const DELETION_EVENT_RULES: Readonly<Record<string, EventRule>> = {
     indexed(paths, "recreated", issues);
     indexed(paths, "kept_superseded", issues);
     indexed(paths, "kept_effective", issues);
+  },
+  "deletion.executed"(paths, blocks, issues, at) {
+    const target = blocks["target"];
+    const whole = wholeSlotTarget("deletion.executed", target);
+    wholeSlotBlocks(paths, blocks, whole, ["confirmed", "max_ids"], issues);
+    if (!whole) return;
+    indexed(paths, "deletions", issues);
+    const c = blocks["confirmed"];
+    const upto = isObject(target) ? target["upto"] : undefined;
+    if (isObject(c) && typeof c["seq"] === "number") {
+      check(c["seq"] < at.seq, "confirmed.seq", "not before the tombstone", issues);
+      check(
+        typeof upto !== "number" || upto >= c["seq"],
+        "target.upto",
+        "before its confirmation",
+        issues,
+      );
+    }
+    const ids = [...paths]
+      .filter((p) => p.startsWith("deletions/"))
+      .map((p) => blocks[p])
+      .map((b) => (isObject(b) ? b["deletion"] : undefined));
+    check(new Set(ids).size === ids.length, "deletions", "duplicate deletion", issues);
   },
 };

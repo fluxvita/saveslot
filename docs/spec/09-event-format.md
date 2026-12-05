@@ -64,13 +64,13 @@ Every identifier in an event is an opaque string, allocated by saveslot, and con
 | `tn_…` | Tenant ID | Globally unique |
 | `u_…`, `ci_…`; the fixed value `system` | Principal ID: a user, a connection, the kernel itself | Globally unique |
 | `n_…` | Node ID (`node_id`) | Globally unique; see §2.2 |
-| `sl_…` | slot ID | Unique within a tenant |
-| `t1`, `f2`, `r1` | Table ID (unique within a tenant), field ID (unique within a table), rule ID (unique within a tenant) | Short IDs that increase; deleted ones are not reused; the numeric part starts from 1, has no leading zero, and has at most 9 digits |
+| `sl_…` | slot ID | Unique within a tenant; the IDs of removed slots and of slots deleted whole are not used again (a new `slot_id` is checked for duplicates against those that appear in the schema version table and in the event headers of the tombstones of whole-slot deletions, §5.12 "the `slot_id`s used") |
+| `t1`, `f2`, `r1` | Table ID (unique within a tenant), field ID (unique within a table), rule ID (unique within a tenant) | Short IDs that increase; deleted ones are not reused; the numeric part starts from 1, has no leading zero, and has at most 9 digits. A new table number or rule number is the larger of the largest number that appears in the compiled results of all versions and the tenant's **numbering floor** (§5.12), plus one (compared by the numeric part): the compiled results of a slot deleted whole are emptied with the deletion, and the largest numbers it used are kept by the numbering floor (§5.9), so the numbers it used are not allocated again either |
 | `r_…` | Row ID (UUIDv7) | Event tables, timeless tables |
 | `e_…` | Entity ID (UUIDv7) | State tables |
 | `p_…` | The `partition_id` of a derived row | |
 | Source data | Referenced by the `seq` of the `source.recorded` event that produced it; the external `s_…` ID is recorded in that event | |
-| `pi_…` | Pending item ID; the deletion ID is the same as it | |
+| `pi_…` | Pending item ID; the deletion ID of a per-source deletion is the same as it (the ID of a whole-slot deletion has the same form but is no item's ID) | |
 | `d_…`, `m_…` | schema draft ID, migration ID | |
 | `rs_…` | The ID of a restore (`restore_id`) | |
 
@@ -165,6 +165,7 @@ Which paths each event type has, and the JSON shape of each path, are listed one
 - Only a `deletion.executed` (tombstone) event can empty a content block; when `apply` processes a tombstone, it empties the content and checksum of every block the tombstone lists, and records the `seq` of the tombstone.
 - An emptied block still occupies its address, and its state is "removed by #n" (n is the `seq` of the tombstone). The mark holds no content, and no checksum or length of the original content.
 - During replay, when `apply` meets a block "removed by #n", it treats the block as not existing. When replaying events earlier than the tombstone, it does not need to look ahead.
+- **The exception: deleting a whole slot.** It restates nothing about how things look after the deletion, and once it is executed its blocks are all emptied: the slot's tables cannot be built and its values cannot be applied, so replay must know from the slot's first event that it was deleted whole. Every replay, before applying anything, first obtains the set of "slots deleted whole": in a store, it reads the tombstones whose target is a whole slot (the `deletion.executed` events whose `target` carries `upto`), reading only their event headers and metadata blocks; in an export file, it reads the manifest (§8). What it looks ahead at is only the event headers and metadata of this one kind of tombstone; the three states of a block (§3.3) and how blocks are written in an export do not change. How the events of these slots are handled: §5.9, "Deleting a whole slot".
 
 ### 3.3 The three states of a block
 
@@ -173,6 +174,8 @@ Which paths each event type has, and the JSON shape of each path, are listed one
 | Present | Content + checksum | `{"v": <content>, "sum": <checksum>}` |
 | Removed | Content and checksum are empty, `removed_by` = the `seq` of the tombstone | `{"removed_by": <seq of the tombstone>}` |
 | Pending deletion (within the grace period, not exported by default) | Content + checksum (still in storage, only unreadable) | `{"pending_deletion": <seq of the deletion confirmed event>}`. When the same block is listed by two pending deletions, the earliest one is written |
+
+**A whole-slot deletion** has no position list (§5.9, "Deleting a whole slot"): while it is pending (after the confirmation, before the tombstone or the cancellation), every data block of every event of the slot is pending deletion (they are all within its `upto`). In storage this is told from `frozen_by` in `slots`; no `pending_blocks` rows are recorded for it block by block, and the lowest level of block reading filters by it as well. An export writes these blocks as `{"pending_deletion": n}`, with n the earliest one as in the table above: a block also listed by a pending per-source deletion in this slot is written with that per-source deletion's confirmation `seq` (which is always earlier than the whole-slot confirmation: from the confirmation on the slot is frozen, and no new per-source deletion can be confirmed in it), and the others with the confirmation `seq` of the whole-slot deletion.
 
 When there is no removal mark but the content cannot be found, or the content does not match the checksum, `verify` reports a "mismatch"; "removed" is reported separately and does not count as a mismatch.
 
@@ -323,6 +326,8 @@ Example: `take_candidate`, taking the 32 of the example above.
 
 **Expiry**: `deletion.executed` (head, the tombstone), this one only. It does not change the current business state. The tombstone added for a placeholder pending-deletion entry at import (§5.2 `tenant.imported`) is such an event too.
 
+**Deleting a whole slot** (§5.9, "Deleting a whole slot"): the confirmation is `deletion.confirmed` (head) and one `item.superseded` for each item closed, with no `item.created`, `item.refreshed`, `premise.changed` or `write.derived`: no value outside the slot changed. The cancellation is `deletion.cancelled` only, with the items restored in its `restored_items`. Expiry is likewise a single tombstone.
+
 Example: deleting the sentence of the correction (the lunch amount returns to 45).
 
 | `seq` | `type` | `op` | `actor` | Description |
@@ -462,7 +467,15 @@ It has no content blocks. `verify` accepts the gap in `seq` between `restored_to
 
 The event appended after an export has been loaded into an empty tenant (import is available only to user sessions, see [`04-contract.md`](04-contract.md) section 17). A head event; `actor` is the user principal that started the import, registered by this event, in the same way as the genesis event registers the user principal.
 
-How import works: the events in the export file are appended one by one as they are and handed to `apply` (the bytes of the event header are the same as in the export, and content blocks are applied according to the three states in the export, §3.3); then this event is appended; then, for each placeholder pending deletion in the export, one tombstone is added (`deletion.executed`, `trigger: "import"`, `reason: "import_placeholder"`, §5.9). Which deletions count as placeholders is judged per block: in the concatenated file, if any block in a deletion's position list is a placeholder (`pending_deletion`), a tombstone is added for that deletion; the manifest's `pending_deletions` is not consulted. Tombstones are added in ascending order of the `seq` of the corresponding deletion confirmation event. For deletions whose pending content was explicitly included in the export, the deletions are still pending at the target and continue to the expiry time recorded in the events. Contract operations are not re-executed one by one: that would re-judge them and reassign `seq` and IDs, and the result would not be the same log.
+How import works: the events in the export file are appended one by one as they are and handed to `apply` (the bytes of the event header are the same as in the export, and content blocks are applied according to the three states in the export, §3.3); then this event is appended; then, for each placeholder pending deletion in the export, one tombstone is added (`deletion.executed`, `trigger: "import"`, `reason: "import_placeholder"`, §5.9). The slots listed in the manifest's `slot_deletions` (§8; for continuation segments, the union over the segments) were deleted whole: their events are checked on the chain and not applied (§5.9, "Deleting a whole slot"). Which deletions get a tombstone is judged on the whole concatenated file, not on one segment:
+
+- **A per-source deletion** is judged per block: if any block in a deletion's position list is a placeholder (`pending_deletion`), a tombstone is added for that deletion; the manifest's `pending_deletions` is not consulted. **Except those whose slot is listed in `slot_deletions`** (either kind): they get no tombstone of their own, they are listed by that slot's tombstone (§5.9), and the log has only that one tombstone.
+- **A whole-slot deletion** has no position list and is judged by the manifest: each entry of `slot_deletions` of the kind exported as placeholders (`state` is `pending`) gets one tombstone, whose metadata is copied from this deletion's confirmation event in the file (§5.9, "Deleting a whole slot"); except one whose tombstone is already in the file, and one that was cancelled (below). The slot does not exist in the target from the start, and this deletion can no longer be cancelled.
+- **A deletion whose tombstone is already in the file gets none** (an earlier segment exported in the grace period, with placeholders, a later one exported after the execution): the deletion has already been executed, and adding one would give the same deletion a second tombstone. The same for both kinds of deletion.
+- **A placeholder deletion that was cancelled later is refused**: a deletion is cancelled in the file, and the file has placeholder blocks of it (an earlier segment exported with placeholders in the grace period, a later one exported after the cancellation). After the cancellation this content should be there, but the file does not have it and it cannot be got back. The import reports `import_rejected`, naming the deletion (the `seq` of its confirmation event); exporting again from a position before this deletion was confirmed, or exporting with the pending content included, makes it importable. **The exception**: when these placeholder blocks are all covered by another deletion that leaves a tombstone in this import, the content should not be there anyway, and the import is not refused. Two kinds leave a tombstone: one executed, with its tombstone in the file; one still pending at the end of the file and exported as placeholders, for which the import adds a tombstone. The same for both kinds of deletion; what a whole-slot deletion covers is every block of the slot whose `seq` is not greater than its `upto`.
+- **A cancelled deletion gets no tombstone**: when a deletion is cancelled in the concatenated file, no tombstone is added for it, even when the manifest of a segment lists it as `pending`; where the exception in the previous item applies and the import is not refused, it is simply skipped. The same for both kinds of deletion. So after the import each deletion has at most one tombstone, and a cancelled deletion stays cancelled in the deletions table.
+
+Tombstones are added in ascending order of the `seq` of the corresponding deletion confirmation event. For deletions whose pending content was explicitly included in the export, the deletions are still pending at the target and continue to the expiry time recorded in the events. Contract operations are not re-executed one by one: that would re-judge them and reassign `seq` and IDs, and the result would not be the same log.
 
 Specific to the event header:
 
@@ -521,7 +534,7 @@ Changes a connection's slot range. `actor` is one of two:
 
 Both writings have the same block shape and the same `apply`, and both are `v` = 1. `v` = 1 changes only the range: `scopes` is still recorded in full, and must equal the connection's current `scopes`. When changing the scope is opened up later, the `v` of this type goes up by one, so that a kernel that knows only `v` = 1 stops instead of quietly granting, from the `scopes` in the block, a permission it does not allow. Changing to the range it already has produces no event; a revoked or disabled connection cannot be changed and produces no event either.
 
-`apply`: overwrites this principal's scopes and slot range in `principals` with the `scopes` and `slots` in the block (an omitted `slots` overwrites to all). What it was before is found in the most recent `principal.registered` or `principal.scope_changed` for this principal before it. `apply` stops when any of these appears in the log (the kernel does not write such events): `actor` is neither a user principal nor `system` with `trigger: "restore"` (`system` with no `trigger` or with another value both count); `principal` was not registered before this event, is not a connection, or was already revoked or disabled; `scopes` differs from the connection's current `scopes` (the current ones are always a legal writing, so duplicates, a wrong order and a missing `saveslot.read` are all covered by this item); `actor` is a user principal and `slots` is an empty array; `slots` is not in ascending ID order, has duplicates, or holds a slot ID that has not appeared in the log before this event or has been removed (`slot.removed`).
+`apply`: overwrites this principal's scopes and slot range in `principals` with the `scopes` and `slots` in the block (an omitted `slots` overwrites to all). What it was before is found in the most recent `principal.registered` or `principal.scope_changed` for this principal before it. `apply` stops when any of these appears in the log (the kernel does not write such events): `actor` is neither a user principal nor `system` with `trigger: "restore"` (`system` with no `trigger` or with another value both count); `principal` was not registered before this event, is not a connection, or was already revoked or disabled; `scopes` differs from the connection's current `scopes` (the current ones are always a legal writing, so duplicates, a wrong order and a missing `saveslot.read` are all covered by this item); `actor` is a user principal and `slots` is an empty array; `slots` is not in ascending ID order, has duplicates, or holds a slot ID that has not appeared in the log before this event or has been removed (`slot.removed`). The ID of a slot deleted whole is not among these: a connection instance's range may keep it (the slot does not exist for reads, writes or the catalog, so keeping it grants nothing), and a full state that carries it in a range change does not stop `apply`.
 
 Narrowing a range does not reach back: a request whose range was fixed at authentication and is being processed finishes with the old range (contract section 12), so after this event the log may still hold events in which this connection wrote into a slot that has just been taken out. `apply` and `verify` do not check `actor` against the range: the range check at write time is done in the service layer and in the operations, and is not an invariant of the log.
 
@@ -604,7 +617,7 @@ Removes an empty slot (the contract's `slots.remove`). A head event; `actor` is 
 | `target` | meta | `{"slot_id": <slot ID>, "sv": <the current version at removal>}`. `slot_id` is the same as the event header's `slot` |
 | `name` | data | `{"name": <the slot's name at removal>}`. The name the user chose. Provenance: none, outside the cascade of any privacy deletion (same as the `name` of `principal.registered`) |
 
-Only an empty slot can be removed. Whether it is empty is judged from the log at write time (contract §17), and `apply` does not judge it again. `apply`: deletes the `slots` row, this slot's catalog (`catalog`) and row counts (`counts`), and DROPs the physical tables of its current version (the base tables with their version tables, and the derived tables). It **keeps** the slot's versions in the schema version table: the table numbers and the `slot_id` are not used again (the table numbers of a new slot are assigned after the largest number already in the schema version table, and a new `slot_id` is checked for duplicates against those that appear there); it keeps the request key of the operation that created it (a resend of that `schema_draft` within the window returns the original receipt and does not create another); `principals` does not change (the connection's slot range still holds this ID, and it is filtered out on reads and authorization); the read record does not change. When `target.slot_id` differs from the event header, when the slot does not exist, or when its current version is not `target.sv`, `apply` stops.
+Only an empty slot can be removed. Whether it is empty is judged from the log at write time (contract §17), and `apply` does not judge it again. `apply`: deletes the `slots` row, this slot's catalog (`catalog`) and row counts (`counts`), and DROPs the physical tables of its current version (the base tables with their version tables, and the derived tables). It **keeps** the slot's versions in the schema version table: the table numbers and the `slot_id` are not used again (by §1.4: new table numbers are assigned after the larger of the largest number already in the schema version table and the numbering floor, and a new `slot_id` is checked for duplicates against those that appear in the schema version table and those recorded in `deleted_slot_ids` (the header `slot` of whole-slot tombstones)); it keeps the request key of the operation that created it (a resend of that `schema_draft` within the window returns the original receipt and does not create another); `principals` does not change (the connection's slot range still holds this ID, and it is filtered out on reads and authorization); the read record does not change. When `target.slot_id` differs from the event header, when the slot does not exist, or when its current version is not `target.sv`, `apply` stops.
 
 ### 5.5 The schema lifecycle
 
@@ -1362,12 +1375,12 @@ A head event. A person or an agent handled an item. It carries the blocks of §5
 
 #### `deletion.confirmed`
 
-A head event. A privacy deletion is confirmed and enters the grace period. It carries `ctx` (also when produced by `system`); one confirmed by a caller also carries the other blocks of §5.1. **A deletion concerns only one slot**: the `sources` all belong to the slot that the `slot` of the event header names, and a caller splits a deletion across slots into several deletions. When a caller confirmed it, `actor` is the confirmer; when the restore procedure regenerated it from the deletion register, `actor` is `system` and `trigger` is `restore`.
+A head event. A privacy deletion is confirmed and enters the grace period. It carries `ctx` (also when produced by `system`); one confirmed by a caller also carries the other blocks of §5.1. **A deletion concerns only one slot**: the `sources` all belong to the slot that the `slot` of the event header names, and a caller splits a deletion across slots into several deletions. A deletion whose target is a whole slot (`target.kind` is `slot`) does not list positions block by block; how it is written is in "Deleting a whole slot" below. When a caller confirmed it, `actor` is the confirmer; when the restore procedure regenerated it from the deletion register, `actor` is `system` and `trigger` is `restore`.
 
 | path | kind | content | source |
 |---|---|---|---|
 | `target` | metadata | see below | — |
-| `positions` | metadata | the content blocks to be emptied at expiry: `[{"seq": 26, "path": "text"}, {"seq": 27, "path": "fields/f3/0"}, {"seq": 42, "path": "summary"}]` (42 is this event itself: `summary` is listed in its own position list) | — |
+| `positions` | metadata | the content blocks to be emptied at expiry: `[{"seq": 26, "path": "text"}, {"seq": 27, "path": "fields/f3/0"}, {"seq": 42, "path": "summary"}]` (42 is this event itself: `summary` is listed in its own position list). An empty array for a whole-slot deletion | — |
 | `summary` | data | `{"hash": <hash>}`: the hash of the impact summary (the one the confirmation handle is bound to) | the content being deleted; it lists itself in `positions` |
 | `results/<k>/target` | metadata | one affected row or entity: `{"table": …, "row": …, "outcome": <enum>}` (a state table writes `entity`) | — |
 | `results/<k>/fields/<field ID>/<j>` | data | one segment of that field after the deletion, see below | the contribution that `carried` in the block refers to, plus the `deps` of the block |
@@ -1375,6 +1388,8 @@ A head event. A privacy deletion is confirmed and enters the grace period. It ca
 | `restated/<k>` | data | a contribution that this deletion **restates**: its judgement result after the replay, see below | the contribution it points to, plus the `deps` and `carried` of the block |
 | `recreated/<k>` | metadata | a change of the first-creation mark: `{"event": <seq of the write.base>, "created": <boolean>}` | — |
 | `superseded_items` | metadata | the list of IDs of the items superseded by the deletion | — |
+| `max_ids` | metadata | only in a whole-slot deletion: the highest table ID and the highest rule ID this slot used, `{"table": "t12" \| null, "rule": "r3" \| null}` (written as in §1.4; `null` when none was used). "Used" has the same basis as number allocation (§1.4): every number that appears in the compiled result of any version of this slot counts, including those held by rejected, superseded and failed drafts | — |
+| `deletions` | metadata | only in a whole-slot deletion: every other deletion in this slot at confirmation, of both kinds, cancelled ones included (for example an earlier whole-slot deletion of this slot that was cancelled): `[{"deletion": "pi_…", "kind": "privacy" \| "slot"}]`, in ascending order of the `seq` of their confirmation events; an empty array when there are none | — |
 
 `target`:
 
@@ -1385,10 +1400,11 @@ A head event. A privacy deletion is confirmed and enters the grace period. It ca
 
 | key | meaning |
 |---|---|
-| `deletion` | the deletion ID, which is also the ID of the `deletion` item during the grace period |
-| `kind` | `privacy`. For the reserved values see §10 |
+| `deletion` | the deletion ID; for a per-source deletion, also the ID of the `deletion` item during the grace period |
+| `kind` | `privacy` (a per-source privacy deletion) / `slot` (a whole-slot deletion). For the reserved values see §10 |
 | `due_at` | the time at which the grace period expires |
-| `sources` | the sources being deleted (the `seq` of `source.recorded`) |
+| `sources` | the sources being deleted (the `seq` of `source.recorded`). An empty array for a whole-slot deletion |
+| `upto` | only in a whole-slot deletion: the upper bound of `seq` of the position, see "Deleting a whole slot" |
 | `origin` | `request` / `restored_unconfirmed` (in the register but not in the restored log: regenerated with a new grace period) / `restored_pending` (the register says pending: keeps the original expiry time) / `restored_executed` (the register says executed: `due_at` is the `at` of this event, and the tombstone follows immediately) |
 
 The `outcome` of `results/<k>/target`: `deleted` (the whole row is deleted) / `kept_fields_cleared` (kept, some fields become empty) / `fields_reverted` (some fields go back to an earlier value) / `resegmented` (a state table is segmented again) / `sources_changed` (the values did not change; the row is listed because its giver, its judgement result, or the block that gives them is given again: for example only the contribution that gives it was replaced; the revoke that gives a gap was resolved again and the gap is still in the same place; or an item was merely restated unchanged).
@@ -1494,7 +1510,7 @@ The `ver` of an affected row or entity is replaced with this operation number.
   - Key index `external_keys`: when the key field item of a `write.base` (`fields/<key field ID>/0`) appears in `positions`, the entry for the key held by that row, or for the key it yielded (when it is the `key_from` row), becomes "frozen", and the holder does not change. Freezing is inferred from `positions`, not from the difference before and after of the key field value in `results`: in a replay from the start the deleted block is no longer there, and the difference may be "empty → empty". What freezing records is a **set of deletion IDs**: when several pending deletions freeze the same key, one is recorded for each. No block is added.
   - `superseded_items`: the state of the items is applied by the `item.superseded` events that follow.
   - The blocks listed in `positions` cannot be read from now on (logical deletion), and stay in storage until expiry.
-  - Add a row to `deletions` (pending); the `deletion` item during the grace period is derived from this row.
+  - Add a row to `deletions` (pending); for a per-source deletion, the `deletion` item during the grace period is derived from this row (a whole-slot deletion has no such item, see "Deleting a whole slot" below).
   - The source data being deleted (`target.sources`) is recorded as pending deletion in the source data register: later writes can no longer use it as evidence (`pending_deletion_source`). It is set back when the deletion is cancelled.
 
 #### `deletion.cancelled`
@@ -1521,14 +1537,41 @@ A head event, `actor: "system"`. `trigger`: for expiry it is `deletion_expiry`, 
 
 | path | kind | content |
 |---|---|---|
-| `target` | metadata | `{"deletion": "pi_…", "reason": "expiry" \| "restore_backfill" \| "import_placeholder"}` |
-| `positions` | metadata | the content blocks emptied this time: `[{"seq": …, "path": …}]` |
+| `target` | metadata | `{"deletion": "pi_…", "reason": "expiry" \| "restore_backfill" \| "import_placeholder"}`. A whole-slot deletion also carries `upto`, taken from this deletion's confirmation event |
+| `positions` | metadata | the content blocks emptied this time: `[{"seq": …, "path": …}]`. An empty array for a whole-slot deletion |
+| `confirmed` | metadata | only in a whole-slot deletion: `{"seq": <the seq of this deletion's confirmation event>, "due_at": <its expiry time>}` |
+| `max_ids` | metadata | only in a whole-slot deletion: the `max_ids` copied from the confirmation event, of the same shape |
+| `deletions/<k>` | metadata | only in a whole-slot deletion: one block for each item in the confirmation event's `deletions`, in the same order, `{"deletion": "pi_…", "kind": "privacy" \| "slot", "seq": <the seq of its confirmation event>, "due_at": <its expiry time>, "state": "executed" \| "cancelled"}`. An item whose `kind` is `slot` is always `cancelled` |
 
 - The tombstone contains no text that describes the deleted content and no value computed from it.
 - `positions` is in general equal to the `positions` of the corresponding `deletion.confirmed`; blocks already emptied by an earlier tombstone are skipped and not listed again.
 - **The tombstone supplied at import** (`reason: "import_placeholder"`): by default the export replaces the blocks pending deletion within the grace period with placeholders (§8), and this content is not in the file. Right after `tenant.imported`, the import supplies one tombstone for each such deletion, placed after it; these deletions cannot be cancelled at the target, and the corresponding `deletion` items close as expired. In this way the store holds only two real states, "present" and "removed", and leaves no placeholder that appears cancellable but cannot be cancelled.
 - A tombstone never expires.
 - `apply`: empty every block listed in `positions` and record `removed_by` = the `seq` of this event; clear, from the physical tables of each version (including retired tables), the version table, `pending_entries`, `partitions`, the request key index, the full-text index, and the valid time in `premise_decls`, the content derived from these blocks; for every key that `positions` involves, remove the ID of this deletion from the frozen set, then recompute the holder according to [`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md) "How the holder is decided" (when what was removed is the key contribution of the write that backfilled the key, the entry points back to the `key_from` row, provided its key contribution is still there; otherwise the entry is removed); while the set still holds IDs of other deletions, it stays frozen; `deletions` is set to executed. The current business state does not change.
+
+#### Deleting a whole slot
+
+A deletion whose target is a whole slot (`target.kind` is `slot`) empties all the data blocks of one slot, and deletes its physical tables and everything of it in the materialized state (for the grounds see [`../zh-CN/process/decisions/delete-a-slot-with-its-records.md`](../zh-CN/process/decisions/delete-a-slot-with-its-records.md) (Chinese)). It still uses the three events above, written differently:
+
+- **The position is a slot and an upper bound of `seq`, `upto`**: every data block of every event whose header `slot` is this slot and whose `seq` is not greater than `upto`. The blocks are not listed one by one, and `positions` is an empty array. The slot is the `slot` in the confirmation's event header and is not written a second time. `upto` is the `seq` of the last event of the confirming operation itself: the `task`, `request_key`, `idempotency` and `summary` the confirming operation carries are all within it. The position goes only up to `upto`. After the confirmation and before the tombstone, only two kinds of event can still be appended in this slot: the tombstones of per-source deletions already pending before, when they expire (metadata only), and the `deletion.cancelled` that cancels this deletion. The latter is an operation of a caller and may carry `request_key`, `task` and `idempotency`; they come after `upto` and are not in the position, and once the deletion is cancelled it is not executed, so there is no tombstone to clear them.
+- **`deletion.confirmed`**: `target` carries `kind: "slot"` and `upto`, and `sources` is an empty array; there are no `results`, `restated` or `recreated`: no value outside the slot changed, and no row needs to be restated. It also carries `max_ids` and `deletions`: from the confirmation on the slot is frozen, and a migration in progress keeps the confirmation out, so neither changes until the execution. `deletions` lists both kinds of deletion: the confirmation and cancellation of an earlier whole-slot deletion of this slot that was cancelled are events of this slot, which replay does not apply, so its row in the deletions table can only be rebuilt from this deletion's tombstone. The items closed are listed in `superseded_items` as before.
+- **`deletion.executed`**: `target.upto` is always taken from this deletion's confirmation event in the log, for expiry, the restore backfill and the tombstone added at import alike. The tombstone also carries everything replay needs, so replay need not go back to read any event of the slot: `confirmed`, the `max_ids` copied from the confirmation event, and one block `deletions/<k>` for each deletion in the list. Per-source deletions in this slot still pending when the tombstone is applied are executed with it, get no tombstone of their own, and are listed here as `executed`; those cancelled (per-source deletions, and earlier whole-slot deletions that were cancelled) are listed as `cancelled`.
+- **`deletion.cancelled`** keeps its shape: cancelling a whole-slot deletion has no rows or contributions to restate, so there are no `results`, `restated` or `recreated`, and the items restored to open are in `restored_items`. Which kind of deletion it cancels is told from the deletion ID.
+- **`v`**: a `deletion.confirmed` or `deletion.executed` written this way has `v` = 2 (§1.6). Those two events of a per-source deletion still have `v` = 1, with unchanged bytes; the `v` of `deletion.cancelled` does not change.
+
+`apply`:
+
+- **Confirmation**: from now on the slot is frozen (`frozen_by` in `slots` records the ID of this deletion) and does not exist for reads, writes or the catalog, and its blocks are all pending deletion (§3.3); the items closed are applied by the `item.superseded` events that follow; `deletions` gets a row (kind `slot`, pending, with `slot_id` filled in). No `deletion` item is derived from this row: everything in this slot does not exist for callers. `max_ids` and `deletions` are used only at the tombstone. When the slot is already frozen, `apply` stops.
+- **Cancellation**: `frozen_by` is cleared, the slot goes back to how it was before the confirmation, `deletions` is set to cancelled, and `restored_items` are set back to open. Nothing was physically deleted during the grace period, so the cancellation has nothing to bring back. When `frozen_by` is not this deletion, `apply` stops.
+- **Tombstone**: empty every block the position names and record `removed_by` = the `seq` of this event (blocks already emptied by an earlier tombstone are left as they are); delete the slot's physical tables (the base tables, version tables, derived tables and indexes of every version) and everything of it in the materialized state: its rows in `slots`, `schema_versions`, `migrations`, `catalog`, `counts`, `base_sources`, `block_deps`, `row_origins`, `sources`, `partitions`, `derived_reads`, `pending_items` and `pending_entries` (including the `deletion` items of the per-source deletions in it), `flags`, the rows of `request_keys` for this slot's operations (it is keyed by (request key, operation number), so a row of another operation that reused the same key after the window is left alone), the `pending_blocks` of the per-source deletions in it, `external_keys`, `premise_decls`, `premise_edges`, the read records (`read_log`, `read_log_rows`, `last_read`) and the full-text index (for the tables see [`02-architecture.md`](02-architecture.md) §8 "Storage format v1"). What remains are four things at tenant level (§5.12): the row of this deletion in `deletions`, executed, with its expiry time and confirmation `seq` taken from `confirmed`; one row for each `deletions/<k>`, of the kind its `kind` gives, in the state listed, with its expiry time and confirmation `seq` taken from that block, and with `slot_id` and the ID of this deletion, which closed it, filled in (where the row is already there, only its state changes and these two columns are filled); the numbering floor: for table numbers and rule numbers each, the larger of the floor so far and the number in `max_ids`; and this `slot_id`, recorded as used. When the slot is there and `frozen_by` is not this deletion, `apply` stops. The tombstone does all this in one transaction: for a large slot it is a large transaction, holding the tenant's write lock and writing WAL in proportion to the slot's rows, and writes to the tenant wait for it meanwhile; this is the present cost, and executing in batches is left for later.
+- **When the slot is not in the materialized state**, the confirmation freezes nothing and the tombstone deletes nothing; `apply` does not stop and does the rest (the rows of the deletions table, the numbering floor, the `slot_id` used). This differs from `slot.removed`, which stops on a slot that does not exist (§5.4). There are two such cases: in replay the events of a slot deleted whole are not applied, so at its tombstone the slot is not there anyway (below); and the confirmation and tombstone the restore procedure adds from the deletion register for a slot that is not in the restored log at all (the backup predates its creation).
+
+**Replay: a slot deleted whole is not applied.** Every replay (`apply` from an empty store, import, `verify --replay`, replay comparison) first obtains, before applying anything, the set of slots deleted whole (§3.2): in a store, the event header `slot` of the tombstones in the log whose `target` carries `upto`; in an export file, the manifest's `slot_deletions` (both kinds, §8).
+
+- The events of the slots in the set are checked on the event header chain and not applied. **The only exception is this deletion's own tombstone**: it is applied as above, and everything it needs is in its own metadata; it reads no other event. Slots do not depend on each other (derivation rules and `ref` do not cross slots, and only read-only restricted SQL queries do), so not applying them changes no other result.
+- The tombstone added at import for a whole-slot deletion exported as placeholders (`import_placeholder`, §5.2) carries the same metadata, taken from the file: `upto` and `max_ids` are copied from the confirmation event, and `confirmed` is the confirmation event's `seq` and its `target.due_at`; the list is taken from the confirmation event's `deletions` (metadata, present in a placeholder export too), the `kind` of each item is copied, its confirmation `seq` and expiry time are taken from its own confirmation event, those cancelled in the file are listed as `cancelled` and the others as `executed`. All of this reads only event headers and metadata blocks.
+- Only during the grace period, when there is no tombstone yet and the content is all there (a replay in a store; an import of an export that included the pending content), is the replay applied as usual, by the confirmation and cancellation above.
+- `verify`: these blocks are reported as "removed", not as mismatches (§3.3).
 
 ### 5.10 Premises
 
@@ -1586,21 +1629,25 @@ The judgement is made online, once, at the time: comparing "the value now" with 
 | the principal register (including scope, slot range, state) | `user`, `system` of `tenant.genesis`; `principal.*`; `user` and deactivation of `tenant.imported` |
 | the current restore count | `restore_count` of the latest `tenant.restored` or `tenant.imported` (0 if there is neither) |
 | the current tenant ID | `tenant` of the latest `tenant.genesis` or `tenant.imported` |
-| slots, the current version pointer, the current policy | `compiled` of `schema.compiled`; `target` of `schema.switched`; `slot.policy_set`; `slot.removed` (removes) |
+| slots, the current version pointer, the current policy | `compiled` of `schema.compiled`; `target` of `schema.switched`; `slot.policy_set`; `slot.removed` (removes); `deletion.confirmed` with `target.kind` `slot` (freezes, recorded in `frozen_by`), `deletion.cancelled` (unfreezes) and the tombstone of a whole-slot deletion (removes) |
+| the `slot_id`s used | those that appear in the schema version table; the event header `slot` of the tombstones of whole-slot deletions (`deleted_slot_ids`) |
+| the numbering floor (one for table numbers, one for rule numbers) | `max_ids` of the tombstones of whole-slot deletions (the larger of each; no floor when there is none; `deleted_slot_ids`) |
 | the schema version table, the migration state, the structural part of the catalog | `schema.*`; `slot.removed` (removes its catalog, and the schema version table stays) |
 | the current version of business tables, the version table, the row count counters | `target`, `fields/*/*` (`applied`), `existence/*` of `write.base`; `span/*/*`, `span/existence/*` of `write.base`; `results/*`, `restated/*` of `deletion.confirmed` / `deletion.cancelled`; `schema.switched` (converts the writes of the old version according to `compiled`); `deletion.executed` (empties); `slot.removed` (removes the physical tables and the counters) |
 | the provenance table (including the current interval of each contribution, the register of the first creation, the corroboration end points) | `status` of `fields/*/*` and `existence/*`, `span/*/*`, `span/existence/*`, `sources/*/*`, `valid_sources`, `op_sources`, `target.created`, `revert` (the register of "already reverted") of `write.base`; `ops/<i>/valid` of `write.head` (to tell an explicit end point), `ops/<i>/target.by_external_key` (which contributions are sync contributions, for the sync baseline); `restated/*`, `recreated/*` of `deletion.*`; `schema.switched` (converts the items of the old version according to `compiled`, and registers the contributions that a constant `backfill` supplies) |
 | the block dependency index | the `deps` of each data block, and the `carried` in `sources/*/*`, `results/*`, `restated/*` |
 | derived tables, the group mapping, the derived read set | `write.derived` (including those that fill tables in a switch); `schema.switched` (a derived table whose rule version changed gets an empty new physical table, and its earlier mappings are no longer held) |
-| pending items and their entries | `item.*`; `deletion.confirmed` / `deletion.cancelled` (the `deletion` item itself, `superseded_items`, `restored_items`) |
+| pending items and their entries | `item.*`; `deletion.confirmed` / `deletion.cancelled` (the `deletion` item of a per-source deletion itself, `superseded_items`, `restored_items`) |
 | the data flags `disputed`, `awaiting`, `flagged` | the `target` and `scope_valid` of open items |
 | the key index `external_keys` (external key → row, with state "present", "frozen" and the set of deletion IDs that froze it, and the "yielded" rows) | `compiled` of `schema.compiled` (the `external_key` of the table); the key field items of `write.base`; `ops/<i>/target.key_from` of `write.head` (when the key field item is present in the same operation); `positions` (freezing) and `results/*` of `deletion.confirmed`; `deletion.cancelled` (unfreezing); `deletion.executed` (recomputes the holder); `schema.switched` (rebuilt according to the table of the new version) |
 | the premise declarations `premise_decls` | `ops/<i>/premises/<j>`, `ops/<i>/premise_valid/<j>` of `write.head`; `premise.changed`; `positions` of `deletion.confirmed` (a declaration whose `premise_valid` is listed gets its range changed to the whole timeline); `deletion.cancelled` (the range is restored); `deletion.executed` (empties the valid time) |
 | the premise coverage `premise_edges` | `write.base` (finds the declarations of this op by `target.op_index` and registers the items of this event); `ops/<i>/premise_covers`, `ops/<i>/premises_cleared` of `write.head`; `restated/*` of deletion events (the newly assigned indexes). Only grows and is rewritten, never deleted from |
 | the request key index | `request_key`, `idempotency` of each head event |
-| the deletions table | `target` of `deletion.*` |
+| the deletions table | `target` of `deletion.*`; `confirmed` and `deletions/<k>` of the tombstone of a whole-slot deletion. The deletions table has two nullable columns: `slot_id`, and `closed_by` (the ID of the whole-slot deletion that closed the row). A row of kind `slot` fills `slot_id`; the rows of every deletion a whole-slot tombstone lists fill both (§5.9, "Deleting a whole slot"); in other rows these two columns are empty |
 | the source data register, the full-text index | `source.recorded` |
 | the profile and value examples of the catalog | computed from the current business tables, not given directly by events |
+
+The tombstone of a whole-slot deletion removes everything of that slot in the materialized state, which the rows above do not each repeat (§5.9, "Deleting a whole slot"); the other events of a slot deleted whole are not applied and rebuild nothing.
 
 ### 5.13 The algorithm of the result checksum
 
@@ -1737,10 +1784,12 @@ Reserved values: `evidence_deleted`, `migration_failed`.
 | `mode` of `valid` | `given`, `now`, `open`, `next_change`, `corrected_span` |
 | `cause` of `write.base` | `request`, `resolve` |
 | `scope` of `existence` | `whole`, `interval` |
-| `kind` of `deletion.confirmed` | `privacy` |
+| `kind` of `deletion.confirmed` | `privacy`, `slot` |
 | `origin` of `deletion.confirmed` | `request`, `restored_unconfirmed`, `restored_pending`, `restored_executed` |
 | `origin` of `deletion.cancelled` | `request`, `restore_cancel` |
 | `reason` of `deletion.executed` | `expiry`, `restore_backfill`, `import_placeholder` |
+| `kind` of `deletions` of `deletion.confirmed` and of `deletions/<k>` of `deletion.executed` | `privacy`, `slot` |
+| `state` of `deletions/<k>` of `deletion.executed` | `executed`, `cancelled` |
 | `export.pending_deletions` of `tenant.imported` | `placeholder`, `included` |
 | Deletion result `outcome` | `deleted`, `kept_fields_cleared`, `fields_reverted`, `resegmented`, `sources_changed` (the value did not change; the row is listed because the giver, the judgement result or the block that gave them was given again, §5.9) |
 | `outcome` of `schema.compiled` | `applied`, `pending` |
@@ -1759,7 +1808,7 @@ Reserved values: `evidence_deleted`, `migration_failed`.
 | `auto_apply` of `slot.policy_set` | The eight change-class values, see §5.4 |
 | The fixed value of an item's `target.unit` | `"existence"` (when the target is "existence", `unit` is written `["existence"]`; in use in the first version, not a reserved value) |
 | Enumerations in the compiled definition (§7) | The table `kind`, `time.type`, `granularity`, `rule.time_dependency`, `rule.scope.kind`, `rounding`, `ref.target`: the values are listed in the tables of §7 |
-| `pending_deletions` of the export manifest (§8) | The values are listed in §8 |
+| `pending_deletions` and the `state` of `slot_deletions` of the export manifest (§8) | The values are listed in §8 |
 
 **Which keys count as enumerations**: every key written as `a | b` or as "values: …" in the tables and shape descriptions of §5, §7 and §8 is an enumeration and is subject to the rule in §1.6, "stop on a value that is not recognized". This section is their index; the definition in each section prevails.
 
@@ -1874,7 +1923,7 @@ An export is all the events of this tenant, from `seq` 1 (when resuming, from af
 - The file is **NDJSON**: one JSON object per line, UTF-8, line terminator `0x0A`. Each line is itself serialized with JCS: a line that is not equal to its own JCS serialization (other whitespace, line terminator, key order, the same key twice) is rejected on import as an unrecognized format. A line is at most 16 MiB (in bytes; far above any single event); an import reports `too_large` (`import_line`) for a longer one.
 - **The first line is the manifest**, and each line after it is one event.
 - An export file may be wrapped as a whole in an age file (the CLI's optional encryption); the wrapping is not part of the export format, and once unwrapped it is the NDJSON defined in this section.
-- An export can be loaded into an empty tenant (import, see §5.2 `tenant.imported`): several resumed files are joined in order and replayed event by event, unchanged.
+- An export can be loaded into an empty tenant (import, see §5.2 `tenant.imported`): several resumed files are joined in order and replayed event by event, unchanged. The slots deleted whole must be gathered from the manifests of all segments (`slot_deletions`) before any event is applied, and the manifests of the later segments are in the middle of the input, so the whole input is staged first, the manifests of all segments are read, and then the replay starts from the beginning; an import does not know whether more segments follow until the input ends, so a single segment is staged the same way.
 
 The manifest:
 
@@ -1884,9 +1933,19 @@ The manifest:
  "tenant_id": "tn_…", "upto": 43, "upto_hash": "5b1e…a7"}
 ```
 
+When there are slots deleted whole, the manifest carries `slot_deletions` and `saveslot_export` is 2:
+
+```json
+{"event_format": 1, "events": 950, "exported_at": "2026-12-01T08:00:00.000Z",
+ "pending_deletions": "placeholder", "restore_count": 0, "saveslot_export": 2,
+ "slot_deletions": [{"confirmed": 903, "covers_upto": 905, "deletion": "pi_…",
+                     "executed": 912, "slot_id": "sl_7RMV…", "state": "executed"}],
+ "tenant_id": "tn_…", "upto": 950, "upto_hash": "7c4d…b2"}
+```
+
 | Key | Meaning |
 |---|---|
-| `saveslot_export` | The version of the export file format |
+| `saveslot_export` | The version of the export file format: 2 for a file with `slot_deletions`, 1 otherwise. A version that knows only 1 reports `unsupported_format` (a newer version) for 2, and does not take it for a file that lacks this key. A file with 1 may still hold whole-slot deletion events with `v` = 2 (one that was cancelled, or a pending one exported with `included`): a version that knows only `v` = 1 stops at such an event and likewise reports `unsupported_format` (a newer version, §1.6) |
 | `tenant_id`, `event_format` | The current tenant ID (the one in the latest `tenant.genesis` or `tenant.imported`); the version of the event format |
 | `restore_count` | The tenant's restore count at export time. On import, `restore_count` of `tenant.imported` is this plus 1; when several resumed files are concatenated and imported, it is that of the last segment (the resumed segment is newer) |
 | `after` | Present only when resuming: this file contains only events whose `seq` is greater than it. A file with `after` cannot be replayed on its own and must follow the previous segment. For a segment that follows the previous one: if `saveslot_export` or `event_format` is a version the import does not recognize, `unsupported_format` is reported (as for the first segment); for recognized versions, `tenant_id` must equal the first segment's and `restore_count` must not be smaller than the previous one's, otherwise `segment_order` is reported; `pending_deletions` may differ between segments (each block carries its own state). The first segment has at least the genesis event; importing a first segment whose `events` is 0 reports `incomplete` |
@@ -1894,6 +1953,7 @@ The manifest:
 | `upto_hash` | The hash of the event header of event number `upto`, written like `prev_hash` (§2.1). No next event's `prev_hash` vouches for the last event header, so this vouches for it and is checked against it: on import, at the end of each segment, the hash of the segment's last event header is compared (for a segment without events, that of the previous segment's last one); if they differ, `chain_broken` is reported, at position `upto` |
 | `exported_at` | The time of the export |
 | `pending_deletions` | `placeholder` (default: blocks awaiting deletion within the grace period are replaced by a placeholder) / `included` (explicitly requested by the user session to be included) |
+| `slot_deletions` | Present only when there are slots deleted whole; the key is absent otherwise: `[{"deletion", "slot_id", "state", "confirmed", "executed", "covers_upto"}]`, in ascending order of `confirmed`, listing the two kinds of whole-slot deletion at export time. `deletion` is the deletion ID; `confirmed` is the `seq` of its confirmation event; `covers_upto` is the upper bound of its position (the confirmation event's `target.upto`, §5.9, "Deleting a whole slot"), unrelated to the manifest's top-level `upto`. `state` `executed`: executed, and `executed` is the `seq` of its tombstone; `state` `pending`: pending and exported as placeholders, with no `executed`. A `pending` entry is listed only when this segment wrote blocks of the slot as placeholders (`pending_deletions` is `placeholder`, and this segment wrote at least one block of the slot as a placeholder); a segment that wrote no block of the slot does not list it, and at import the segment that did write them decides for this deletion. From it, replay knows before applying anything which slots are not applied (§3.2). When what is listed does not match the file, the import reports `incomplete`: an entry is listed but the file, concatenated up to this segment, has no confirmation event of this deletion, or its slot or `target.upto` differs from the entry's; for an `executed` entry, the event at `executed` is not this deletion's tombstone; for a `pending` entry, no block of this slot in this segment is a placeholder; this segment has a whole-slot tombstone that is not listed; this segment wrote blocks of a slot as placeholders, and in the file concatenated up to this segment that slot has a pending whole-slot deletion (confirmed, with no cancellation and no tombstone) that is not listed. When several resumed segments are concatenated and imported, the union over the segments is taken, and each segment is checked |
 
 An event line (each line serialized with JCS, keys in lexicographic order: `c` before `h`; the example below is split across lines for readability):
 
@@ -1916,7 +1976,7 @@ The example was exported within the grace period (the deletion was confirmed at 
 
 Reader verification: for each line, compute the event header hash of `h` and check it against the `prev_hash` of the next line; for each `{"v", "sum"}`, check the checksum. A gap in `seq` must be explained by a `tenant.restored` that follows.
 
-After replaying an export with placeholders, the business state at the end of the log matches the live one (what it looks like after the deletion is written in `deletion.confirmed`); the historical content at the placeholders is not available, and that deletion can no longer be cancelled. On import, tombstones are therefore added immediately for these deletions (§5.9).
+After replaying an export with placeholders, the business state at the end of the log matches the live one (what it looks like after the deletion is written in `deletion.confirmed`); the historical content at the placeholders is not available, and that deletion can no longer be cancelled. On import, tombstones are therefore added immediately for these deletions (§5.9). For a whole-slot deletion exported as placeholders, the slot does not exist after the import, from the start (§5.2).
 
 ---
 
@@ -2000,6 +2060,18 @@ The "existence" item `existence/<k>` is a metadata block (only a state and a ran
 > 7. How deletion is carried out: the relation between the 24-hour grace period and the statutory deletion deadline; how the time of physical erasure and the backup retention period are communicated to users.
 >
 > For each item answered "may not be retained", the corresponding change and its cost are in the "If retention is not allowed" column of each subsection. Only "this event was in the log" (`seq`, `prev_hash`) cannot be removed.
+
+### 9.7 After a whole slot is deleted
+
+A whole-slot deletion (§5.9, "Deleting a whole slot") does not delete along provenance but by "belongs to this slot": every data block of every event of this slot is emptied. The things of §9.4 that a per-source deletion cannot reach, the text in this slot's schema drafts and compiled results, the slot's name, and the `task`, `request_key` and `idempotency` that operations without source data report about themselves, are all reached here. What remains:
+
+| What remains | What can be inferred |
+|---|---|
+| The event header of each event of this slot (§9.1) | That there was a slot (an opaque ID only), and when, and by which principal, how many operations of which types were done |
+| The metadata blocks of these events (§9.2): table IDs, row IDs, field IDs, intents, the kinds of items and how they were handled, the version numbers used in judging | How many tables and rows were involved, the intents of the writes, that there was a conflict and how it was handled |
+| The metadata of the deletion events: `upto`, `max_ids`, `deletions` and its items | That there was this deletion and other deletions in this slot (per-source deletions, and earlier whole-slot deletions that were cancelled), with their expiry times; the highest table ID and the highest rule ID this slot used |
+
+What cannot be inferred: what it was called, what its tables and fields were called, any value, any sentence of original text. The table numbers, rule numbers and `slot_id` it used are not allocated again (§1.4), so the numbers in the event headers and metadata blocks left behind never point to something created later. Outside this deletion: the names of connections (they do not belong to any slot, §9.4); anything of other slots.
 
 ---
 

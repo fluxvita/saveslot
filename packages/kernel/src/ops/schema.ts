@@ -166,7 +166,8 @@ export async function schemaDraft(
     const since = new Date(Date.parse(ctx.now) - window).toISOString();
     const hit = (
       await tx.query<{ op: unknown; fingerprint: string | null }>(
-        "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2",
+        // The key's latest operation: one used again past its window keeps a row for each.
+        "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2 ORDER BY op DESC LIMIT 1",
         [key, since],
       )
     ).rows[0];

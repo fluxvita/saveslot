@@ -216,6 +216,9 @@ export const VOCABULARY = {
     { path: "summary", kind: "data", shape: "Summary" },
     ...DELETION_RESULT_BLOCKS,
     { path: "superseded_items", kind: "meta", shape: "ItemIdList" },
+    // A whole slot's deletion only (§5.9 «整个 slot 的删除»).
+    { path: "max_ids", kind: "meta", shape: "MaxIds" },
+    { path: "deletions", kind: "meta", shape: "DeletionRefs" },
   ],
   "deletion.cancelled": [
     { path: "ctx", kind: "meta", shape: "SlotCtx", always: true },
@@ -231,6 +234,10 @@ export const VOCABULARY = {
   "deletion.executed": [
     { path: "target", kind: "meta", shape: "DeletionExecutedTarget", always: true },
     { path: "positions", kind: "meta", shape: "Positions", always: true },
+    // A whole slot's tombstone only (§5.9 «整个 slot 的删除»).
+    { path: "confirmed", kind: "meta", shape: "ConfirmedRef" },
+    { path: "max_ids", kind: "meta", shape: "MaxIds" },
+    { path: "deletions/<n>", kind: "meta", shape: "ListedDeletion" },
   ],
   // §5.10
   "premise.changed": [{ path: "targets/<n>", kind: "meta", shape: "PremiseTarget" }],
