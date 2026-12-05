@@ -82,6 +82,7 @@ export * from "./schema/index.ts";
 export * from "./store/anchor.ts";
 export * from "./store/anchor-check.ts";
 export * from "./store/format-v1.ts";
+export { type HashColumn, hashParams, hashText, storedAsBytes } from "./store/log-columns.ts";
 export * from "./store/ports.ts";
 export {
   type RestorePoint,

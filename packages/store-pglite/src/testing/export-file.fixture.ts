@@ -20,7 +20,7 @@ export async function exportLinesOf(
   const after = o.after ?? 0;
   const upto = o.upto ?? Number.MAX_SAFE_INTEGER;
   const evs = await tx.query<{ seq: unknown; header: string }>(
-    "SELECT seq, header FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq",
+    "SELECT seq, header FROM log_events WHERE seq > $1 AND seq <= $2 ORDER BY seq",
     [after, upto],
   );
   const blocks = await tx.query<{
@@ -29,10 +29,10 @@ export async function exportLinesOf(
     body: string | null;
     checksum: string | null;
     removed_by: unknown;
-  }>("SELECT seq, path, body, checksum, removed_by FROM content WHERE seq > $1 AND seq <= $2", [
-    after,
-    upto,
-  ]);
+  }>(
+    "SELECT seq, path, body, COALESCE(checksum_text, encode(checksum, 'hex')) AS checksum, removed_by FROM log_content WHERE seq > $1 AND seq <= $2",
+    [after, upto],
+  );
   const bySeq = new Map<number, Record<string, unknown>>();
   for (const b of blocks.rows) {
     const c = bySeq.get(n(b.seq)) ?? {};

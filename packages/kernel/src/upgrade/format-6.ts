@@ -1,9 +1,13 @@
 // The step from storage format 5 to 6 (02-architecture §8 «格式版本、导出、导入与恢复»;
-// docs/zh-CN/process/decisions/table-indexes-format-6.md §5). Its parts come in a fixed order, each
-// part of the one step, in one transaction; other changes add parts of their own between and after
-// these, so they are named here by what they do and where they stand:
+// docs/zh-CN/process/decisions/table-indexes-format-6.md §5; log-tables-in-an-upgrade.md §5). Its
+// parts come in a fixed order, each part of the one step, in one transaction; other changes add
+// parts of their own between and after these, so they are named here by what they do and where
+// they stand:
 //
-// - the kernel's functions (`saveslot_text_sha256`), first;
+// - the log's own tables: `log_events` and `log_content` made from `events` and `content`, and the
+//   proof that the log says what it said (./log-tables.ts), first: the parts after it read the new
+//   tables, and nothing after it reads the old ones;
+// - the kernel's functions (`saveslot_text_sha256`);
 // - `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
 //   tombstone was applied before format 6; before `last_ver`, whose definition reads it;
 // - `deletion_versions` (01-objects «版本标记 `ver`»: a deletion that changed a row by its metadata is
@@ -15,8 +19,9 @@
 //   `deletions.slot_id` and `closed_by`, the table `deleted_slot_ids`, and `request_keys` keyed by
 //   key and operation; after the indexes;
 // - the source table rows of the items a deletion restated as having no value, written as `apply`
-//   now writes them: after the indexes and the part for removing a whole slot, before any part
-//   that writes `base_sources` in another encoding.
+//   now writes them: after the indexes and the part for removing a whole slot;
+// - the old `events` and `content` dropped, last, before the commit, in both modes (0.4.0 stops
+//   every process for its upgrade: no reader of them is left, 02-architecture §8 «升级机制»).
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -36,6 +41,7 @@ import {
 import type { SqlValue } from "../store/ports.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
+import { dropOldLogTables, type LogTablesFault, swapLogTables } from "./log-tables.ts";
 
 /**
  * Each physical base table still in the store (for the definitions, `last_ver` and the indexes),
@@ -53,11 +59,12 @@ export async function physicalDefinitions(
       )
     ).rows.map((r) => r.t),
   );
-  // The compiled definition is read as stored: a format 5 store has no removed block (no
-  // tombstone was ever applied before format 6), and one would be a fault, not a definition.
+  // The compiled definition is read as stored, from the new table the step's first part made: a
+  // format 5 store has no removed block (no tombstone was ever applied before format 6), and one
+  // would be a fault, not a definition.
   const r = await tx.query<{ slot_id: string; sv: number; body: string | null }>(
     `SELECT v.slot_id, v.sv, c.body FROM schema_versions v
-       LEFT JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       LEFT JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
       WHERE v.switched_seq IS NOT NULL ORDER BY v.slot_id, v.sv`,
   );
   const defs = new Map<string, CompiledBaseTable>();
@@ -84,15 +91,13 @@ export async function physicalDefinitions(
  * same on every row of the item. Any other item, an existence item among them, is not touched; an
  * item already so written is written the same again.
  *
- * Reads the log's `content` table as format 5 names it: when the log's tables are renamed in this
- * step too, whichever change comes later reads them by their new names. Writes `base_sources` in
- * format 5's encoding (`BASE_SOURCE_COLUMNS`), so it runs before a part that encodes that table
- * anew; such a part then takes these rows as it takes every other.
+ * Reads the blocks from `log_content`, which the step's first part made. Writes `base_sources` in
+ * its present encoding (`BASE_SOURCE_COLUMNS`).
  */
 export async function noValueSources(tx: UpgradeTx): Promise<void> {
   const items = await tx.query<{ event_seq: unknown; row_id: string; field_id: string; k: number }>(
     `SELECT DISTINCT b.event_seq, b.row_id, b.field_id, b.k
-       FROM base_sources b JOIN content c ON c.seq = b.given_seq AND c.path = b.given_path
+       FROM base_sources b JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path
       WHERE b.field_id <> 'existence' AND c.body IS NOT NULL
         AND (c.body::jsonb ? 'no_value' OR c.body::jsonb ? 'uncovered')
         AND NOT (c.body::jsonb ? 'value')
@@ -135,14 +140,20 @@ export async function noValueSources(tx: UpgradeTx): Promise<void> {
   }
 }
 
-async function run(tx: UpgradeTx): Promise<void> {
+/** The step, with a fault in its log tables' part when a test asks for one (`LogTablesFault`). */
+export function step5To6(fault?: LogTablesFault): UpgradeStep {
+  return { from: 5, run: (tx) => run(tx, fault) };
+}
+
+async function run(tx: UpgradeTx, fault: LogTablesFault | undefined): Promise<void> {
+  await swapLogTables(tx, fault);
   // The kernel's functions, before any index calls them.
   await tx.query(KERNEL_FUNCTIONS_DDL);
   // `erased_stretches`. A format 5 store has applied no tombstone (`deletion.executed` had no apply
   // before format 6), so the stretches start empty; a tombstone in its log would want step 3 of the
   // decision run on it, which this step does not do: refused rather than left out.
   const tombstones = await tx.query(
-    "SELECT 1 FROM events WHERE type = 'deletion.executed' LIMIT 1",
+    "SELECT 1 FROM log_events WHERE type = 'deletion.executed' LIMIT 1",
   );
   if (tombstones.rows.length > 0)
     throw new Error("a tombstone in a format 5 log: its erased stretches are not worked out here");
@@ -157,7 +168,7 @@ async function run(tx: UpgradeTx): Promise<void> {
     `INSERT INTO deletion_versions (table_id, row_id, op)
      SELECT DISTINCT r.body::jsonb ->> 'table',
             COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity'), e.seq
-       FROM events e JOIN content r ON r.seq = e.seq AND r.path LIKE 'results/%/target'
+       FROM log_events e JOIN log_content r ON r.seq = e.seq AND r.path LIKE 'results/%/target'
       WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND r.body IS NOT NULL
         AND r.body::jsonb ->> 'outcome' <> 'sources_changed'
         AND r.body::jsonb ->> 'table' IN (SELECT table_id FROM catalog)`,
@@ -187,6 +198,7 @@ async function run(tx: UpgradeTx): Promise<void> {
   await tx.query("ALTER TABLE request_keys ADD PRIMARY KEY (key, op)");
   // The source rows of items restated as having no value.
   await noValueSources(tx);
+  await dropOldLogTables(tx);
 }
 
-export const STEP_5_TO_6: UpgradeStep = { from: 5, run };
+export const STEP_5_TO_6: UpgradeStep = step5To6();

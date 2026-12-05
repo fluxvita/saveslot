@@ -161,7 +161,7 @@ async function slotOf(
 /** The slot's current policy block, as its latest `slot.policy_set` wrote it. */
 async function policyBlock(tx: ReadTx, slot: string): Promise<Record<string, unknown>> {
   const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM slots s JOIN content c ON c.seq = s.policy_seq AND c.path = 'policy'
+    `SELECT c.body FROM slots s JOIN log_content c ON c.seq = s.policy_seq AND c.path = 'policy'
      WHERE s.id = $1`,
     [slot],
   );

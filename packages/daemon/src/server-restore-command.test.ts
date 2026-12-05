@@ -109,8 +109,9 @@ async function logEnd(cp: ServerControlPlane, id: TenantId): Promise<number> {
   try {
     return await s.read(
       async (tx) =>
-        Number((await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM events")).rows[0]?.m) ||
-        0,
+        Number(
+          (await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM log_events")).rows[0]?.m,
+        ) || 0,
     );
   } finally {
     await s.close();

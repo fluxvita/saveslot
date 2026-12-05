@@ -1322,7 +1322,7 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
   const deletionOps = new Set(
     (
       await tx.query<{ seq: unknown }>(
-        "SELECT seq FROM events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')",
+        "SELECT seq FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')",
       )
     ).rows.map((r) => Number(r.seq)),
   );
@@ -1652,7 +1652,7 @@ async function definitionsAt(
   const out = new Map<string, CompiledSchema>();
   for (const w of wanted) {
     const r = await tx.query<{ body: string | null }>(
-      `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.slot_id = $1 AND v.sv = $2 AND v.state IN ('current', 'retired')`,
       [w.slot, w.sv],
     );
@@ -3606,7 +3606,7 @@ async function inRangeOrRefused(
   visible: readonly SeenSlot[],
 ): Promise<void> {
   const r = await tx.query<{ slot: string | null }>(
-    "SELECT slot FROM events WHERE op = $1 AND type = 'write.head'",
+    "SELECT slot FROM log_events WHERE op = $1 AND type = 'write.head'",
     [op],
   );
   const slot = r.rows[0]?.slot ?? undefined;
@@ -3708,7 +3708,7 @@ async function replayBeforeResolving(
   if (found.deletion !== undefined && explicit !== undefined) return undefined;
   // The original write: its slot, the version it was sent at, the tables it wrote.
   const head = await tx.query<{ slot: string | null; path: string; body: string | null }>(
-    `SELECT e.slot, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT e.slot, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.op = $1 AND e.type = 'write.head' AND (c.path = 'request' OR c.path LIKE 'ops/%/target')`,
     [found.op],
   );
@@ -3731,9 +3731,10 @@ async function replayBeforeResolving(
   // request's version has it (`namedAsWritten`, as `receiptNames` on the path after normalizing).
   const sv = request == null ? seen.sv : (JSON.parse(request) as { sv: number }).sv;
   const versions = await slotVersions(tx, seen.slot);
-  const at = await tx.query<{ seq: unknown }>("SELECT min(seq) AS seq FROM events WHERE op = $1", [
-    found.op,
-  ]);
+  const at = await tx.query<{ seq: unknown }>(
+    "SELECT min(seq) AS seq FROM log_events WHERE op = $1",
+    [found.op],
+  );
   const inEffect =
     versions.find((v) => v.sv === versionAt(versions, Number(at.rows[0]?.seq) as Seq))?.compiled ??
     seen.compiled;

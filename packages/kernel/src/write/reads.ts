@@ -82,7 +82,7 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
   }>(
     `SELECT s.id, s.name, s.timezone, s.current_sv, s.policy_version, c.body, p.body AS policy
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      LEFT JOIN ${READABLE_CONTENT} p ON p.seq = s.policy_seq AND p.path = 'policy'
      WHERE s.frozen_by IS NULL
      ORDER BY s.id`,
@@ -134,7 +134,7 @@ export async function eventsAt(
   o: RowEventsOptions = {},
 ): Promise<StoredEvent[]> {
   const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-    `SELECT seq, type, op FROM events WHERE ${where} ORDER BY seq`,
+    `SELECT seq, type, op FROM log_events WHERE ${where} ORDER BY seq`,
     args as never,
   );
   if (heads.rows.length === 0) return [];
@@ -193,7 +193,7 @@ export async function rowEvents(
       ? []
       : await eventsAt(
           tx,
-          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM content c
+          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM log_content c
              WHERE c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = ANY($1))`,
           [items],
           o,
@@ -271,7 +271,7 @@ export async function verFromWrite(
               WHERE v.row_id = $1 AND v.intent <> 'schema_switch'
              UNION SELECT d.op FROM deletion_versions d
               WHERE d.table_id = '${tableIdOf(verTable)}' AND d.row_id = $1) x
-       JOIN events e ON e.seq = x.v
+       JOIN log_events e ON e.seq = x.v
        WHERE e.actor = $2 AND ${taskKnown("e.seq")}
        ORDER BY same DESC, x.v DESC LIMIT ${PAGE} OFFSET ${offset}`,
       [row, actor, task],
@@ -305,7 +305,7 @@ export async function svFromWrite(
     same: boolean;
   }>(
     `SELECT e.seq, c.body, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
-     FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'request'
+     FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'request'
      -- A write head's request is metadata no deletion lists (09 §5.9: only a source's is).
      WHERE e.type = 'write.head' AND e.slot = $1 AND e.actor = $2
        AND ${taskKnown("e.seq")}
@@ -408,7 +408,7 @@ export async function deletionChanges(
   // (`READABLE_CONTENT`), its deletions' metadata included, and they are still the log's. A result
   // target that cannot be read is met as well: a damaged log, as a deletion's own target.
   const deletions = await tx.query<{ seq: unknown }>(
-    `SELECT seq FROM events WHERE seq > $1 AND seq < $2 AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    `SELECT seq FROM log_events WHERE seq > $1 AND seq < $2 AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
     [after, before],
   );
   if (deletions.rows.length === 0) return [];

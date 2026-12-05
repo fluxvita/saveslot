@@ -8,6 +8,7 @@
 // computes it again from the state it applies to and checks it.
 
 import { createHash } from "node:crypto";
+import { hashText } from "../store/log-columns.ts";
 import type { ReadTx } from "../store/ports.ts";
 
 /** An entry block of an item: where it is, and its checksum (none: removed by a tombstone). */
@@ -40,11 +41,11 @@ export function confirmationHash(
  */
 export async function confirmedChecksums(tx: ReadTx, item: string): Promise<EntryChecksum[]> {
   const r = await tx.query<{ seq: unknown; checksum: string | null }>(
-    `SELECT c.seq, c.checksum FROM pending_items p
-     JOIN content t ON t.path = 'target' AND t.body IS NOT NULL AND (t.body::jsonb ->> 'item') = p.id
-     JOIN events e ON e.seq = t.seq AND e.type = 'item.created'
+    `SELECT c.seq, ${hashText("c", "checksum")} AS checksum FROM pending_items p
+     JOIN log_content t ON t.path = 'target' AND t.body IS NOT NULL AND (t.body::jsonb ->> 'item') = p.id
+     JOIN log_events e ON e.seq = t.seq AND e.type = 'item.created'
      JOIN schema_versions v ON v.slot_id = p.slot_id AND v.draft_id = (t.body::jsonb ->> 'draft')
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE p.id = $1 AND p.type = 'schema_change'`,
     [item],
   );
@@ -56,8 +57,8 @@ export async function confirmedChecksums(tx: ReadTx, item: string): Promise<Entr
 /** The entry blocks of an item in effect, with their checksums. */
 export async function entryChecksums(tx: ReadTx, item: string): Promise<EntryChecksum[]> {
   const r = await tx.query<{ seq: unknown; path: string; checksum: string | null }>(
-    `SELECT e.content_seq AS seq, e.content_path AS path, c.checksum
-     FROM pending_entries e JOIN content c ON c.seq = e.content_seq AND c.path = e.content_path
+    `SELECT e.content_seq AS seq, e.content_path AS path, ${hashText("c", "checksum")} AS checksum
+     FROM pending_entries e JOIN log_content c ON c.seq = e.content_seq AND c.path = e.content_path
      WHERE e.item_id = $1`,
     [item],
   );

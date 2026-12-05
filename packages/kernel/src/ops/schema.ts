@@ -100,7 +100,7 @@ function receiptOf(
 /** The receipt of an earlier creation, read back from its operation's events. */
 async function replay(tx: ReadTx, op: number): Promise<SchemaDraftReceipt> {
   const r = await tx.query<{ type: string; path: string; body: string | null }>(
-    `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+    `SELECT e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.op = $1 AND e.type IN ('schema.draft_submitted', 'schema.compiled')`,
     [op],
   );
@@ -182,7 +182,7 @@ export async function schemaDraft(
           },
         );
       const kind = await tx.query<{ body: string | null }>(
-        `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
          WHERE e.op = $1 AND e.type = 'schema.draft_submitted'`,
         [Number(hit.op)],
       );

@@ -65,7 +65,10 @@ const text = (x: unknown) => JSON.stringify(x);
 const eventsOf = async (op: number, type: string) =>
   (
     await s.store.read((tx) =>
-      tx.query<{ seq: unknown }>("SELECT seq FROM events WHERE op = $1 AND type = $2", [op, type]),
+      tx.query<{ seq: unknown }>("SELECT seq FROM log_events WHERE op = $1 AND type = $2", [
+        op,
+        type,
+      ]),
     )
   ).rows.map((r) => Number(r.seq));
 /** The `source.recorded` whose text holds `t`. */
@@ -73,7 +76,7 @@ const sourceOf = async (t: string) =>
   (
     await s.store.read((tx) =>
       tx.query<{ seq: unknown; source_id: string }>(
-        `SELECT so.seq, so.source_id FROM sources so JOIN content c ON c.seq = so.seq
+        `SELECT so.seq, so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
          WHERE c.path = 'text' AND c.body LIKE $1`,
         [`%${t}%`],
       ),
@@ -87,7 +90,7 @@ const pend = (seq: number, paths?: readonly string[]) =>
   s.store.write((tx) =>
     tx.query(
       `INSERT INTO pending_blocks (seq, path, deletion_seq)
-       SELECT seq, path, $2 FROM content
+       SELECT seq, path, $2 FROM log_content
        WHERE seq = $1 AND body IS NOT NULL AND ($3::text[] IS NULL OR path = ANY($3)) AND path <> 'target'`,
       [seq, DELETION, paths === undefined ? null : [...paths]] as never,
     ),
@@ -242,7 +245,7 @@ describe("in a grace period, the log's pending content is not read", () => {
       const compiled = (
         await s.store.read((tx) =>
           tx.query<{ body: string }>(
-            `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq
+            `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq
              AND c.path = 'compiled' WHERE v.state = 'current'`,
           ),
         )

@@ -52,9 +52,9 @@ function backendSeeing(seen: Seen[], analyze: "stale" | "always" = "stale") {
 const append = async (s: PgliteTenantStore, n: number, settle = true) => {
   await s.write(async (tx) => {
     await tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op)
        SELECT e.last + g, '{}', 'h', 'write.base', 'u', '2026-01-01T00:00:00Z', e.last + g
-       FROM (SELECT coalesce(max(seq), 0) AS last FROM events) e, generate_series(1, $1::int) g`,
+       FROM (SELECT coalesce(max(seq), 0) AS last FROM log_events) e, generate_series(1, $1::int) g`,
       [n],
     );
   });
@@ -67,7 +67,7 @@ const statistics = (s: PgliteTenantStore) =>
     const r = await tx.query<{ counted: number; rows: number }>(
       `SELECT c.reltuples::float8 AS counted,
          (SELECT count(*) FROM pg_statistic WHERE starelid = c.oid)::int AS rows
-       FROM pg_class c WHERE c.oid = 'public.events'::regclass`,
+       FROM pg_class c WHERE c.oid = 'public.log_events'::regclass`,
     );
     return { counted: Number(r.rows[0]?.counted), rows: Number(r.rows[0]?.rows) };
   });
@@ -75,7 +75,9 @@ const statistics = (s: PgliteTenantStore) =>
 /** The log's last `seq`. */
 const end = (s: PgliteTenantStore) =>
   s.read(async (tx) => {
-    const r = await tx.query<{ n: number }>("SELECT coalesce(max(seq), 0)::int AS n FROM events");
+    const r = await tx.query<{ n: number }>(
+      "SELECT coalesce(max(seq), 0)::int AS n FROM log_events",
+    );
     return Number(r.rows[0]?.n);
   });
 
@@ -109,13 +111,13 @@ const tripMode = async (s: PgliteTenantStore, mode: "fail" | "slow" | "") => {
 };
 
 /** Puts the trip on `content` (by path) or on a scratch table of its own, 2,000 rows (an index). */
-const tripOn = async (s: PgliteTenantStore, table: "content" | "analyze_trip") => {
+const tripOn = async (s: PgliteTenantStore, table: "log_content" | "analyze_trip") => {
   await tripMode(s, "");
   await s.write(async (tx) => {
-    if (table === "content") {
+    if (table === "log_content") {
       // Statistics on an expression, not an index: ANALYZE with a column list (as content is
       // analyzed) skips expression indexes, but builds these.
-      await tx.exec("CREATE STATISTICS content_trip ON (analyze_trip(path)) FROM content");
+      await tx.exec("CREATE STATISTICS content_trip ON (analyze_trip(path)) FROM log_content");
       return;
     }
     await tx.exec(`
@@ -352,7 +354,7 @@ describe("content, with a lower statistics target", () => {
       );
       const h = await tx.query<{ n: number | null }>(
         `SELECT array_length(histogram_bounds::text::text[], 1) AS n FROM pg_stats
-         WHERE schemaname = 'public' AND tablename = 'content' AND attname = 'path'`,
+         WHERE schemaname = 'public' AND tablename = 'log_content' AND attname = 'path'`,
       );
       return { session: t.rows[0]?.v, bounds: h.rows[0]?.n ?? null };
     });
@@ -360,7 +362,7 @@ describe("content, with a lower statistics target", () => {
   const blocks = (s: PgliteTenantStore) =>
     s.write(async (tx) => {
       await tx.query(
-        `INSERT INTO content (seq, path, body, checksum)
+        `INSERT INTO log_content (seq, path, body, checksum_text)
          SELECT 1, 'p/' || lpad(g::text, 5, '0'), '{}', 'c' FROM generate_series(1, 5000) g`,
       );
     });
@@ -391,7 +393,7 @@ describe("content, with a lower statistics target", () => {
       try {
         await blocks(s);
         // The trip on content only: the other tables go through, content's own transaction fails.
-        await tripOn(s, "content");
+        await tripOn(s, "log_content");
         await tripMode(s, "fail");
         await append(s, 100);
         expect(seen.filter((x) => x.event === "analyze_failed")).toEqual([
@@ -407,21 +409,21 @@ describe("content, with a lower statistics target", () => {
   );
 
   it(
-    "no statistics of content.body or events.header (samples of the user's content); the others, and the row counts",
+    "no statistics of log_content.body or log_events.header (samples of the user's content); the others, and the row counts",
     async () => {
       const s = await backendSeeing([]).open(ref(tenantDir()), { create: true });
       try {
         await s.write(async (tx) => {
           await tx.query(
-            `INSERT INTO content (seq, path, body, checksum)
+            `INSERT INTO log_content (seq, path, body, checksum_text)
              SELECT 1, 'p/' || lpad(g::text, 5, '0'), '{"memo":"PRIVATE-' || (g % 3) || '"}', 'c'
              FROM generate_series(1, 5000) g`,
           );
           await tx.query(
-            `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+            `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op)
              SELECT e.last + g, '{"note":"PRIVATE-' || (g % 3) || '"}', 'h', 'write.base', 'u',
                '2026-01-01T00:00:00Z', e.last + g
-             FROM (SELECT coalesce(max(seq), 0) AS last FROM events) e, generate_series(1, 100) g`,
+             FROM (SELECT coalesce(max(seq), 0) AS last FROM log_events) e, generate_series(1, 100) g`,
           );
         });
         await settled(s);
@@ -430,17 +432,17 @@ describe("content, with a lower statistics target", () => {
             `SELECT c.relname || '.' || a.attname AS c FROM pg_statistic st
              JOIN pg_class c ON c.oid = st.starelid
              JOIN pg_attribute a ON a.attrelid = st.starelid AND a.attnum = st.staattnum
-             WHERE c.relname IN ('content', 'events') ORDER BY 1`,
+             WHERE c.relname IN ('log_content', 'log_events') ORDER BY 1`,
           );
           const counted = await tx.query<{ relname: string; n: number }>(
-            "SELECT relname, reltuples::float8 AS n FROM pg_class WHERE relname IN ('content', 'events')",
+            "SELECT relname, reltuples::float8 AS n FROM pg_class WHERE relname IN ('log_content', 'log_events')",
           );
           return { cols: cols.rows.map((x) => x.c), counted: counted.rows };
         });
-        expect(r.cols).not.toContain("content.body");
-        expect(r.cols).not.toContain("events.header");
+        expect(r.cols).not.toContain("log_content.body");
+        expect(r.cols).not.toContain("log_events.header");
         expect(r.cols).toEqual(
-          expect.arrayContaining(["content.path", "content.seq", "events.type"]),
+          expect.arrayContaining(["log_content.path", "log_content.seq", "log_events.type"]),
         );
         for (const x of r.counted) expect(Number(x.n), x.relname).toBeGreaterThanOrEqual(100);
       } finally {
@@ -453,11 +455,11 @@ describe("content, with a lower statistics target", () => {
 
 describe("what the statistics change", () => {
   // The latest restore or import (ops: the restore count): with no statistics the planner walks
-  // the whole key of `events` backwards looking for one, with them it takes `events_type`. 5,000
+  // the whole key of `log_events` backwards looking for one, with them it takes `log_events_type`. 5,000
   // rows: past where the plan turns (about 1,000 rows), and under ANALYZE's sample of 30,000 rows
   // a table, so the statistics are read from every row, not drawn.
   const LATEST_RESTORE =
-    "SELECT seq, header FROM events WHERE type IN ('tenant.restored', 'tenant.imported') ORDER BY seq DESC LIMIT 1";
+    "SELECT seq, header FROM log_events WHERE type IN ('tenant.restored', 'tenant.imported') ORDER BY seq DESC LIMIT 1";
   const plan = (rows: readonly Record<string, unknown>[]) =>
     rows.map((r) => String(r["QUERY PLAN"])).join("\n");
 
@@ -470,10 +472,10 @@ describe("what the statistics change", () => {
         // check that gathers them.
         const before = await s.write(async (tx) => {
           await tx.query(
-            `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+            `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op)
            SELECT g, '{}', 'h', (ARRAY['write.head', 'write.base', 'source'])[g % 3 + 1], 'u',
              '2026-01-01T00:00:00Z', g
-           FROM generate_series((SELECT coalesce(max(seq), 0) FROM events) + 1, 5000) g`,
+           FROM generate_series((SELECT coalesce(max(seq), 0) FROM log_events) + 1, 5000) g`,
           );
           return plan((await tx.query(`EXPLAIN ${LATEST_RESTORE}`)).rows);
         });
@@ -481,9 +483,9 @@ describe("what the statistics change", () => {
         const after = await s.read(async (tx) =>
           plan((await tx.query(`EXPLAIN ${LATEST_RESTORE}`)).rows),
         );
-        expect(before).toContain("Index Scan Backward using events_pkey on events");
-        expect(before).not.toContain("events_type");
-        expect(after).toContain("Index Scan using events_type on events");
+        expect(before).toContain("Index Scan Backward using log_events_pkey on log_events");
+        expect(before).not.toContain("log_events_type");
+        expect(after).toContain("Index Scan using log_events_type on log_events");
       } finally {
         await s.close();
       }

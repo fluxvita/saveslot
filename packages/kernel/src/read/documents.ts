@@ -30,10 +30,10 @@ export async function ruleTextsOf(tx: ReadTx, slot: SlotId): Promise<Map<string,
   const r = await tx.query<{ draft: string | null; compiled: string | null }>(
     `SELECT d.body AS draft, c.body AS compiled
      FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     JOIN events ce ON ce.seq = v.compiled_seq
-     JOIN events de ON de.op = ce.op AND de.type = 'schema.draft_submitted'
-     JOIN content d ON d.seq = de.seq AND d.path = 'draft'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_events ce ON ce.seq = v.compiled_seq
+     JOIN log_events de ON de.op = ce.op AND de.type = 'schema.draft_submitted'
+     JOIN log_content d ON d.seq = de.seq AND d.path = 'draft'
      WHERE v.slot_id = $1 AND v.state IN ('current', 'retired')
      ORDER BY v.sv DESC`,
     [slot],
@@ -86,11 +86,11 @@ export async function draftDocument(
   }>(
     `SELECT v.sv, v.state, d.body AS draft, t.body AS submitted, c.body AS compiled
      FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     JOIN events ce ON ce.seq = v.compiled_seq
-     JOIN events de ON de.op = ce.op AND de.type = 'schema.draft_submitted'
-     JOIN content d ON d.seq = de.seq AND d.path = 'draft'
-     JOIN content t ON t.seq = de.seq AND t.path = 'target'
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     JOIN log_events ce ON ce.seq = v.compiled_seq
+     JOIN log_events de ON de.op = ce.op AND de.type = 'schema.draft_submitted'
+     JOIN log_content d ON d.seq = de.seq AND d.path = 'draft'
+     JOIN log_content t ON t.seq = de.seq AND t.path = 'target'
      WHERE v.draft_id = $1 AND v.slot_id = $2`,
     [draft, slot.slot],
   );

@@ -420,7 +420,7 @@ export async function rowFacts(
   if (t.time.type !== "state") {
     const rv = await tx.query<{ id: string; v: unknown }>(
       // The revoke's own operation (its contribution's), not when the cell was last cut.
-      `SELECT v.row_id AS id, max((SELECT e.op FROM events e WHERE e.seq = v.src_event)) AS v
+      `SELECT v.row_id AS id, max((SELECT e.op FROM log_events e WHERE e.seq = v.src_event)) AS v
        FROM ${versions} v
        WHERE v.row_id = ANY($1) AND v.field_id = 'existence' AND v.revoked AND v.rec_to IS NULL
        GROUP BY v.row_id`,
@@ -459,7 +459,7 @@ export async function correctSpansOf(
          ? "v.rec_to IS NULL"
          : "v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)"
      } AND EXISTS (
-       SELECT 1 FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+       SELECT 1 FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
        WHERE e.seq = v.src_event AND e.type = 'write.base' AND c.body IS NOT NULL
          AND (c.body::jsonb ->> 'intent') = 'correct')`,
     (s === undefined ? [ids] : [ids, s]) as never,
@@ -545,13 +545,13 @@ export { restoreCount } from "../store/restore-point.ts";
  */
 export async function deletionChangedAt(tx: ReadTx): Promise<number> {
   const r = await tx.query<{ op: unknown }>(
-    `SELECT max(op) AS op FROM events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    `SELECT max(op) AS op FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')`,
   );
   return Number(r.rows[0]?.op ?? 0);
 }
 
 /** The log position: the latest operation number (0 for an empty log). */
 export async function logPosition(tx: ReadTx): Promise<number> {
-  const r = await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM events");
+  const r = await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events");
   return Number(r.rows[0]?.op ?? 0);
 }

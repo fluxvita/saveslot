@@ -16,7 +16,7 @@
 
 /**
  * Whether the cell `v` was closed by a deletion confirmation or a cancellation. The subquery does
- * not depend on the cell: the deletion events are taken once (by `events_type`) and each closed
+ * not depend on the cell: the deletion events are taken once (by `log_events_type`) and each closed
  * cell looked up among them, not `events` once per cell.
  *
  * At the start o of a stretch a tombstone erased (03-deletion «删除执行时的版本表»), a cell closed
@@ -31,11 +31,11 @@
  * so that the rule is the specification's, not that of the cases known.
  */
 const closedByDeletion = (v: string, table: string): string =>
-  `(${v}.rec_to IN (SELECT d.seq FROM events d
+  `(${v}.rec_to IN (SELECT d.seq FROM log_events d
      WHERE d.type IN ('deletion.confirmed', 'deletion.cancelled'))
    AND (NOT EXISTS (SELECT 1 FROM erased_stretches x
           WHERE x.table_id = '${table}' AND x.row_id = ${v}.row_id AND x.rec_from = ${v}.rec_to)
-        OR EXISTS (SELECT 1 FROM content r
+        OR EXISTS (SELECT 1 FROM log_content r
           WHERE r.seq = ${v}.rec_to AND r.path LIKE 'results/%/target' AND r.body IS NOT NULL
             AND r.body::jsonb ->> 'outcome' <> 'sources_changed'
             AND r.body::jsonb ->> 'table' = '${table}'

@@ -1064,7 +1064,7 @@ describe("a write sent while a migration builds", () => {
       expect((await building).map((x: Any) => x.outcome)).toEqual(["switched"]);
       const r: Any = await late;
       const [sw] = await one<{ seq: unknown }>(
-        "SELECT seq FROM events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
+        "SELECT seq FROM log_events WHERE type = 'schema.switched' ORDER BY seq DESC LIMIT 1",
       );
       expect(Number(r.seq)).toBeGreaterThan(Number((sw as { seq: unknown }).seq));
       expect(
@@ -1382,7 +1382,7 @@ describe("a request sent again across a switch that dropped its field: its first
     async () => {
       const first: Any = await write(s.store, ctx(), sent("k-dropped") as never);
       const [ids] = await one<{ slot: string; runs: string }>(
-        `SELECT s.id AS slot, (SELECT c.body::jsonb -> 'tables' FROM content c WHERE c.seq = v.compiled_seq AND c.path = 'compiled') AS runs
+        `SELECT s.id AS slot, (SELECT c.body::jsonb -> 'tables' FROM log_content c WHERE c.seq = v.compiled_seq AND c.path = 'compiled') AS runs
          FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.sv = 1`,
       );
       const runsId = ((ids as Any).runs as Any[]).find((t: Any) => t.name === "runs").id as string;
@@ -1543,8 +1543,9 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await w({ table: "runs", intent: "insert", set: { distance: { value: "5", unit: "km" } } });
         const slot = await draftMetres();
         await confirmOnly(slot, `m_${"7".repeat(15)}${round}`);
-        const before = (await one<{ seq: number }>("SELECT max(seq)::int AS seq FROM events"))[0]
-          ?.seq;
+        const before = (
+          await one<{ seq: number }>("SELECT max(seq)::int AS seq FROM log_events")
+        )[0]?.seq;
         const other = await testBackend().open({ kind: "pglite", dir: s.dir }, {});
         try {
           const [a, b] = await Promise.all([
@@ -1559,7 +1560,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         // One switch since the two opened, to version 2.
         expect(
           await one(
-            "SELECT count(*)::int AS n FROM events WHERE type = 'schema.switched' AND seq > $1",
+            "SELECT count(*)::int AS n FROM log_events WHERE type = 'schema.switched' AND seq > $1",
             [before],
           ),
         ).toEqual([{ n: 1 }]);

@@ -641,18 +641,20 @@ describe("replayed from an empty storage (K12)", () => {
       { create: true },
     );
     at.store = replica;
-    const events = await store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
-    const content = await store.read((tx) => tx.query("SELECT * FROM content ORDER BY seq, path"));
+    const events = await store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
+    const content = await store.read((tx) =>
+      tx.query("SELECT * FROM log_content ORDER BY seq, path"),
+    );
     const last = (await store.read(readTail))?.seq ?? 0;
     await replica.write(async (tx) => {
       for (const [table, rs] of [
-        ["events", events.rows],
-        ["content", content.rows],
+        ["log_events", events.rows],
+        ["log_content", content.rows],
       ] as const) {
         for (const r0 of rs) {
           const r = { ...(r0 as Record<string, unknown>) };
           if (
-            table === "content" &&
+            table === "log_content" &&
             removed.some(([seq, path]) => Number(r["seq"]) === seq && r["path"] === path)
           ) {
             Object.assign(r, { body: null, checksum: null, removed_by: last });

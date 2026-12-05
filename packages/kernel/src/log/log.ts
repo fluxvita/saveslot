@@ -13,6 +13,7 @@ import {
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { hashParams, hashText } from "../store/log-columns.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
 import {
@@ -41,7 +42,8 @@ const nOrNull = (v: unknown): number | null => (v === null || v === undefined ? 
 /** The last event of the log, or undefined when the log is empty. */
 export async function readTail(tx: ReadTx): Promise<LogTail | undefined> {
   const r = await tx.query<{ seq: unknown; header_hash: string; at: string }>(
-    "SELECT seq, header_hash, at FROM events ORDER BY seq DESC LIMIT 1",
+    `SELECT e.seq, ${hashText("e", "header_hash")} AS header_hash, e.at
+     FROM log_events e ORDER BY e.seq DESC LIMIT 1`,
   );
   const row = r.rows[0];
   return row === undefined
@@ -77,13 +79,13 @@ export async function continueOperation(
 async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> {
   for (const e of prepared.events) {
     await tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot,
-         target_table, target_row, target_event)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      `INSERT INTO log_events (seq, header, header_hash, header_hash_text, type, actor, at, op,
+         slot, target_table, target_row, target_event)
+       VALUES ($1, $2, decode($3, 'hex'), $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         e.seq,
         e.header,
-        e.hash,
+        ...hashParams(e.hash),
         e.type,
         e.actor,
         e.at,
@@ -95,12 +97,11 @@ async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> 
       ] satisfies SqlValue[],
     );
     for (const b of e.blocks) {
-      await tx.query("INSERT INTO content (seq, path, body, checksum) VALUES ($1, $2, $3, $4)", [
-        e.seq,
-        b.path,
-        b.body,
-        b.checksum,
-      ]);
+      await tx.query(
+        `INSERT INTO log_content (seq, path, body, checksum, checksum_text)
+         VALUES ($1, $2, $3, decode($4, 'hex'), $5)`,
+        [e.seq, b.path, b.body, ...hashParams(b.checksum)],
+      );
     }
   }
 }
@@ -118,13 +119,13 @@ export async function appendExported(tx: Tx, e: ExportedEvent): Promise<void> {
   const target = e.blocks.find((b) => b.path === "target");
   const index = targetIndex(target?.state === "present" ? target.value : undefined);
   await tx.query(
-    `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot,
-       target_table, target_row, target_event)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    `INSERT INTO log_events (seq, header, header_hash, header_hash_text, type, actor, at, op,
+       slot, target_table, target_row, target_event)
+     VALUES ($1, $2, decode($3, 'hex'), $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       e.seq,
       e.text,
-      e.hash,
+      ...hashParams(e.hash),
       h["type"] as string,
       h["actor"] as string,
       h["at"] as string,
@@ -137,13 +138,14 @@ export async function appendExported(tx: Tx, e: ExportedEvent): Promise<void> {
   );
   for (const b of e.blocks) {
     await tx.query(
-      `INSERT INTO content (seq, path, body, checksum, removed_by, placeholder_of)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+      `INSERT INTO log_content (seq, path, body, checksum, checksum_text, removed_by,
+         placeholder_of)
+       VALUES ($1, $2, $3, decode($4, 'hex'), $5, $6, $7)`,
       [
         e.seq,
         b.path,
         b.state === "present" ? canonicalize(b.value as JcsValue) : null,
-        b.state === "present" ? b.sum : null,
+        ...hashParams(b.state === "present" ? b.sum : null),
         b.state === "removed" ? b.by : null,
         b.state === "placeholder" ? b.of : null,
       ] satisfies SqlValue[],
@@ -216,7 +218,7 @@ export interface StoredEvent {
  */
 export async function readEvents(tx: ReadTx, from: Seq, to: Seq): Promise<StoredEvent[]> {
   const evs = await tx.query<{ seq: unknown; header: string }>(
-    "SELECT seq, header FROM events WHERE seq BETWEEN $1 AND $2 ORDER BY seq",
+    "SELECT seq, header FROM log_events WHERE seq BETWEEN $1 AND $2 ORDER BY seq",
     [from, to],
   );
   const blocks = await tx.query<{
@@ -297,8 +299,8 @@ export async function readMetaBlocks(
 }
 
 /**
- * Clears content blocks by position for a tombstone (09 §3.2): the content and checksum are
- * emptied and the tombstone's `seq` recorded. A block already removed keeps the tombstone that
+ * Clears content blocks by position for a tombstone (09 §3.2): the content and checksum (either
+ * column it is in, 02-architecture §8 «存储格式 v1») are emptied and the tombstone's `seq` recorded. A block already removed keeps the tombstone that
  * removed it first. Returns how many blocks this call cleared.
  */
 export async function clearBlocks(
@@ -309,7 +311,7 @@ export async function clearBlocks(
   let cleared = 0;
   for (const p of positions) {
     const r = await tx.query(
-      `UPDATE content SET body = NULL, checksum = NULL, removed_by = $1, placeholder_of = NULL
+      `UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, removed_by = $1, placeholder_of = NULL
        WHERE seq = $2 AND path = $3 AND removed_by IS NULL`,
       [tombstone, p.seq, p.path],
     );
@@ -381,9 +383,10 @@ export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResu
   let after = 0;
   for (;;) {
     const r = await tx.query<Record<string, unknown>>(
-      `SELECT e.seq, e.header, e.header_hash, e.type, e.actor, e.at, e.op, e.slot,
+      `SELECT e.seq, e.header, ${hashText("e", "header_hash")} AS header_hash, e.type, e.actor,
+              e.at, e.op, e.slot,
               e.target_table, e.target_row, e.target_event
-       FROM events e WHERE e.seq > $1 ORDER BY e.seq LIMIT $2`,
+       FROM log_events e WHERE e.seq > $1 ORDER BY e.seq LIMIT $2`,
       [after, batch],
     );
     const first = r.rows[0];
@@ -396,7 +399,7 @@ export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResu
     if (first !== undefined && last !== undefined) {
       const c = await tx.query<{ seq: unknown; path: string; body: string | null }>(
         `SELECT seq, path, CASE WHEN path IN ('target', 'positions') THEN body END AS body
-         FROM content WHERE seq BETWEEN $1 AND $2`,
+         FROM log_content WHERE seq BETWEEN $1 AND $2`,
         [n(first["seq"]), n(last["seq"])],
       );
       for (const b of c.rows) {
@@ -443,9 +446,9 @@ export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResu
       event_slot: string | null;
       event_type: string;
     }>(
-      `SELECT c.seq, c.path, c.body, c.checksum, c.removed_by, e.slot AS event_slot,
-              e.type AS event_type
-       FROM content c JOIN events e ON e.seq = c.seq
+      `SELECT c.seq, c.path, c.body, ${hashText("c", "checksum")} AS checksum, c.removed_by,
+              e.slot AS event_slot, e.type AS event_type
+       FROM log_content c JOIN log_events e ON e.seq = c.seq
        WHERE (c.seq, c.path) > ($1, $2) ORDER BY c.seq, c.path LIMIT $3`,
       [cursor.seq, cursor.path, batch],
     );

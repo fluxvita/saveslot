@@ -81,7 +81,7 @@ export async function readCitations(
   const r = await tx.query<{ seq: unknown; op: unknown; path: string; body: string | null }>(
     `SELECT e.seq, e.op, c.path,
        CASE WHEN c.path LIKE 'fields/%' OR c.path LIKE 'existence/%' THEN NULL ELSE c.body END AS body
-     FROM events e JOIN content c ON c.seq = e.seq
+     FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.type = 'write.base' AND e.slot = $1 AND e.seq > $2 AND c.body IS NOT NULL
        AND (c.path IN ('target', 'valid_sources', 'op_sources') OR c.path LIKE 'sources/%'
          OR c.path LIKE 'fields/%' OR c.path LIKE 'existence/%')

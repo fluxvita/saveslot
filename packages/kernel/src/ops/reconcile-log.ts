@@ -157,24 +157,24 @@ interface Batch {
 /** The rows of the events after `from`, up to `batch` of them and on to their operation's end. */
 async function batchOf(tx: ReadTx, from: Seq, end: Seq, batch: number): Promise<Batch> {
   const ahead = await tx.query<{ seq: unknown }>(
-    "SELECT seq FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq OFFSET $3 LIMIT 1",
+    "SELECT seq FROM log_events WHERE seq > $1 AND seq <= $2 ORDER BY seq OFFSET $3 LIMIT 1",
     [from, end, batch - 1],
   );
   let to = end;
   const last = ahead.rows[0]?.seq;
   if (last !== undefined) {
     const r = await tx.query<{ to: unknown }>(
-      "SELECT max(seq) AS to FROM events WHERE op = (SELECT op FROM events WHERE seq = $1)",
+      "SELECT max(seq) AS to FROM log_events WHERE op = (SELECT op FROM log_events WHERE seq = $1)",
       [last as SqlValue],
     );
     to = Math.min(end, Number(r.rows[0]?.to));
   }
   const events = await tx.query<Record<string, unknown>>(
-    "SELECT * FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq",
+    "SELECT * FROM log_events WHERE seq > $1 AND seq <= $2 ORDER BY seq",
     [from, to],
   );
   const content = await tx.query<Record<string, unknown>>(
-    "SELECT * FROM content WHERE seq > $1 AND seq <= $2 ORDER BY seq, path",
+    "SELECT * FROM log_content WHERE seq > $1 AND seq <= $2 ORDER BY seq, path",
     [from, to],
   );
   return { to, events: events.rows, content: content.rows };
@@ -184,8 +184,8 @@ async function batchOf(tx: ReadTx, from: Seq, end: Seq, batch: number): Promise<
 async function copy(scratch: TenantStore, b: Batch, deleted: ReadonlySet<string>): Promise<Seq> {
   await scratch.write(async (tx) => {
     for (const [table, rows] of [
-      ["events", b.events],
-      ["content", b.content],
+      ["log_events", b.events],
+      ["log_content", b.content],
     ] as const) {
       for (const r of rows) {
         const cols = Object.keys(r);

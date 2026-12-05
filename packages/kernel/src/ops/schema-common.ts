@@ -101,7 +101,7 @@ export async function numbering(tx: ReadTx) {
   const names = await tx.query<{ name: string }>("SELECT name FROM slots");
   const compiled = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM schema_versions v
-     JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'`,
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'`,
   );
   const tables: string[] = [];
   const rules: string[] = [];

@@ -223,9 +223,9 @@ const count = async (table: string) =>
 async function registered(name: string): Promise<Record<string, unknown>[]> {
   const r = await tenant.read((tx) =>
     tx.query<{ body: string }>(
-      `SELECT p.body FROM events e
-         JOIN content p ON p.seq = e.seq AND p.path = 'principal'
-         JOIN content n ON n.seq = e.seq AND n.path = 'name'
+      `SELECT p.body FROM log_events e
+         JOIN log_content p ON p.seq = e.seq AND p.path = 'principal'
+         JOIN log_content n ON n.seq = e.seq AND n.path = 'name'
         WHERE e.type = 'principal.registered' AND n.body::text LIKE $1`,
       [`%${JSON.stringify(name).slice(1, -1)}%`],
     ),

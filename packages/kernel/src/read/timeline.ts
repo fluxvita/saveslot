@@ -66,7 +66,7 @@ interface BaseEvent {
 /** The base writes on the target, newest first, with their blocks. */
 async function baseEvents(tx: ReadTx, table: string, id: string): Promise<BaseEvent[]> {
   const heads = await tx.query<{ seq: unknown; op: unknown; at: string; actor: string }>(
-    `SELECT seq, op, at, actor FROM events
+    `SELECT seq, op, at, actor FROM log_events
      WHERE type = 'write.base' AND target_table = $1 AND target_row = $2 ORDER BY seq DESC`,
     [table, id],
   );
@@ -347,7 +347,7 @@ export async function timelineInTx(
     .map((e) => e.op);
   if (resolveOps.length > 0) {
     const r = await tx.query<{ op: unknown; body: string | null }>(
-      `SELECT e.op, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'op_sources'
+      `SELECT e.op, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'op_sources'
        WHERE e.type = 'item.resolved' AND e.op = ANY($1)`,
       [resolveOps] as never,
     );

@@ -440,14 +440,14 @@ describe("base_sources: every kind of source an item has (02-architecture §8)",
       try {
         await at(store, run, perStep[0] as LoggedEvent[]);
         await at(store, run, perStep[1] as LoggedEvent[]);
-        const events = await store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+        const events = await store.read((tx) => tx.query("SELECT * FROM log_events ORDER BY seq"));
         const content = await store.read((tx) =>
-          tx.query("SELECT * FROM content ORDER BY seq, path"),
+          tx.query("SELECT * FROM log_content ORDER BY seq, path"),
         );
         await into.write(async (tx) => {
           for (const [table, rs] of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const) {
             for (const r of rs) {
               const cols = Object.keys(r as object);

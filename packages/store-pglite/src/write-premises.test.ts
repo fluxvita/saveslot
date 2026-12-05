@@ -203,7 +203,7 @@ const blocksOf = async (seq: number) =>
     (
       await s.store.read((tx) =>
         tx.query<{ path: string; body: string | null }>(
-          "SELECT path, body FROM content WHERE seq = $1 ORDER BY path",
+          "SELECT path, body FROM log_content WHERE seq = $1 ORDER BY path",
           [seq],
         ),
       )
@@ -550,7 +550,9 @@ describe("restatement and clearing", () => {
       expect(w.ops[0]?.premise_covered).toBe(2);
       const types = (
         await s.store.read((tx) =>
-          tx.query<{ type: string }>("SELECT type FROM events WHERE op = $1 ORDER BY seq", [w.seq]),
+          tx.query<{ type: string }>("SELECT type FROM log_events WHERE op = $1 ORDER BY seq", [
+            w.seq,
+          ]),
         )
       ).rows.map((x) => x.type);
       expect(types).toEqual(["write.head", "source.recorded"]);
@@ -1268,7 +1270,7 @@ const basesOf = async (op: number) =>
   (
     await s.store.read((tx) =>
       tx.query<{ seq: unknown }>(
-        "SELECT seq FROM events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
+        "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
         [op],
       ),
     )

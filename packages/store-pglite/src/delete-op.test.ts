@@ -146,7 +146,7 @@ const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ??
 const sourceId = (text: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ source_id: string }>(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -155,7 +155,7 @@ const sourceId = (text: string) =>
 const sourceSeq = (text: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ seq: unknown }>(
-      `SELECT c.seq FROM content c JOIN events e ON e.seq = c.seq
+      `SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
        WHERE e.type = 'source.recorded' AND c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -174,13 +174,13 @@ const openItems = () =>
 const opEvents = (op: number) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; type: string }>(
-      "SELECT seq, type FROM events WHERE seq = $1 OR op = $1 ORDER BY seq",
+      "SELECT seq, type FROM log_events WHERE seq = $1 OR op = $1 ORDER BY seq",
       [op],
     );
     const out: { type: string; target: unknown; superseded?: unknown }[] = [];
     for (const e of r.rows) {
       const b = await tx.query<{ path: string; body: string }>(
-        "SELECT path, body FROM content WHERE seq = $1 AND path IN ('target', 'superseded_items') AND body IS NOT NULL",
+        "SELECT path, body FROM log_content WHERE seq = $1 AND path IN ('target', 'superseded_items') AND body IS NOT NULL",
         [Number(e.seq)],
       );
       const by = Object.fromEntries(b.rows.map((x) => [x.path, JSON.parse(x.body)]));
@@ -429,7 +429,7 @@ describe("a preview's sources: not visible, not there or pending deletion: not_f
       const { slot, table } = await s.store.read(async (tx) => {
         const r = await tx.query<{ slot_id: string; body: string }>(
           `SELECT v.slot_id, c.body FROM schema_versions v
-           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
            WHERE v.state = 'current'`,
         );
         const x = r.rows[0] as { slot_id: string; body: string };
@@ -516,7 +516,7 @@ describe("a handle a caller does not see all of: answered as one never given", (
       const { slot, table } = await s.store.read(async (tx) => {
         const r = await tx.query<{ slot_id: string; body: string }>(
           `SELECT v.slot_id, c.body FROM schema_versions v
-           JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+           JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
            WHERE v.state = 'current'`,
         );
         const x = r.rows[0] as { slot_id: string; body: string };
@@ -571,7 +571,7 @@ describe("a deletion previewed and confirmed", () => {
           async (tx) =>
             (
               await tx.query<{ body: string }>(
-                "SELECT body FROM content WHERE seq = $1 AND path = 'request_key'",
+                "SELECT body FROM log_content WHERE seq = $1 AND path = 'request_key'",
                 [seq],
               )
             ).rows[0]?.body,
@@ -697,7 +697,7 @@ describe("a deletion previewed and confirmed", () => {
       const head = (seq: number) =>
         s.store.read(async (tx) => {
           const r = await tx.query<{ path: string; body: string }>(
-            "SELECT path, body FROM content WHERE seq = $1 AND path IN ('task', 'idempotency', 'request_key')",
+            "SELECT path, body FROM log_content WHERE seq = $1 AND path IN ('task', 'idempotency', 'request_key')",
             [seq],
           );
           return Object.fromEntries(r.rows.map((x) => [x.path, JSON.parse(x.body)]));
@@ -767,7 +767,7 @@ describe("a deletion previewed and confirmed", () => {
       // The first write's base event: what the amount still rests on.
       const said = await s.store.read(async (tx) => {
         const r = await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE type = 'write.base' AND target_row = $1 ORDER BY seq LIMIT 1",
+          "SELECT seq FROM log_events WHERE type = 'write.base' AND target_row = $1 ORDER BY seq LIMIT 1",
           [row],
         );
         return Number(r.rows[0]?.seq);
@@ -795,7 +795,7 @@ describe("a deletion previewed and confirmed", () => {
       });
       // Due 24 hours after the confirmation.
       const at = await s.store.read(async (tx) => {
-        const r = await tx.query<{ at: string }>("SELECT at FROM events WHERE seq = $1", [
+        const r = await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = $1", [
           receipt.seq,
         ]);
         return r.rows[0]?.at as string;
@@ -1087,7 +1087,7 @@ const compiledOf = (name: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ body: string; slot_id: string }>(
       `SELECT c.body, v.slot_id FROM schema_versions v
-       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled' WHERE v.state = 'current'`,
+       JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled' WHERE v.state = 'current'`,
     );
     const tables = JSON.parse(r.rows[0]?.body as string).tables as Any[];
     return { table: tables.find((t) => t.name === name), slot: r.rows[0]?.slot_id as string };
@@ -1178,7 +1178,7 @@ describe("a row earlier deletions touched", () => {
       const receipt = await confirm(b.binding, "dc_b");
       const positions = await s.store.read(async (tx) => {
         const r = await tx.query<{ body: string }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
           [receipt.seq],
         );
         return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number }[];
@@ -1222,7 +1222,7 @@ describe("a row earlier deletions touched", () => {
       const first = await confirm(a.binding);
       const thirdBase = await s.store.read(async (tx) => {
         const r = await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE type = 'write.base' AND op = $1",
+          "SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1",
           [third.seq],
         );
         return Number(r.rows[0]?.seq);
@@ -1231,7 +1231,7 @@ describe("a row earlier deletions touched", () => {
         s.store.read(async (tx) =>
           (
             await tx.query<{ body: string }>(
-              "SELECT body FROM content WHERE seq = $1 AND path LIKE 'restated/%' AND body IS NOT NULL",
+              "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%' AND body IS NOT NULL",
               [seq],
             )
           ).rows.map((x) => JSON.parse(x.body) as { event: number; status: string }),
@@ -1303,7 +1303,7 @@ describe("a row earlier deletions touched", () => {
       const positionsOf = (seq: number) =>
         s.store.read(async (tx) => {
           const r = await tx.query<{ body: string }>(
-            "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+            "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
             [seq],
           );
           return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
@@ -1576,7 +1576,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
         (await query(s.store, ctx(), { table: "lunches" })).rows.map((x: Any) => x.values.amount),
       ).toEqual(["45"]);
       const bases = await s.store.read((tx) =>
-        tx.query("SELECT 1 FROM events WHERE seq > $1 AND type = 'write.base'", [at]),
+        tx.query("SELECT 1 FROM log_events WHERE seq > $1 AND type = 'write.base'", [at]),
       );
       expect(bases.rows).toEqual([]);
       // No operation on the row since the earlier deletion: a second one is worked out.
@@ -1671,7 +1671,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
       const { first } = await lunchDeletedOnce();
       const positions = await s.store.read(async (tx) => {
         const r = await tx.query<{ body: string }>(
-          "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+          "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
           [first.seq],
         );
         return JSON.parse(r.rows[0]?.body ?? "[]") as unknown[];
@@ -1991,7 +1991,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
       const given = await s.store.read(async (tx) =>
         (
           await tx.query<{ path: string; body: string }>(
-            `SELECT c.path, c.body FROM content c JOIN events e ON e.seq = c.seq
+            `SELECT c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
              WHERE e.op = $1 AND e.type = 'item.refreshed' AND c.path LIKE 'candidates/%'`,
             [receipt.seq],
           )
@@ -2622,7 +2622,7 @@ async function executeStandIn(id: string): Promise<void> {
   await s.store.write(async (tx) => {
     const d = (
       await tx.query<{ seq: unknown; slot: string | null }>(
-        `SELECT d.confirmed_seq AS seq, e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+        `SELECT d.confirmed_seq AS seq, e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
          WHERE d.id = $1`,
         [id],
       )
@@ -2630,25 +2630,25 @@ async function executeStandIn(id: string): Promise<void> {
     const confirmed = Number(d.seq);
     const body = (
       await tx.query<{ body: string }>(
-        "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
         [confirmed],
       )
     ).rows[0]?.body as string;
     const t = Number(
-      (await tx.query<{ n: unknown }>("SELECT max(seq) + 1 AS n FROM events")).rows[0]?.n,
+      (await tx.query<{ n: unknown }>("SELECT max(seq) + 1 AS n FROM log_events")).rows[0]?.n,
     );
     await tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
        VALUES ($1, '{}', 'h', 'deletion.executed', 'system', '2026-11-10T09:00:00.000Z', $1, $2)`,
       [t, d.slot],
     );
     await tx.query(
-      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'positions', $2, 'x')",
+      "INSERT INTO log_content (seq, path, body, checksum_text) VALUES ($1, 'positions', $2, 'x')",
       [t, body],
     );
     for (const p of JSON.parse(body) as { seq: number; path: string }[]) {
       await tx.query(
-        "UPDATE content SET body = NULL, checksum = NULL, removed_by = $3 WHERE seq = $1 AND path = $2",
+        "UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, removed_by = $3 WHERE seq = $1 AND path = $2",
         [p.seq, p.path, t],
       );
     }
@@ -2911,7 +2911,7 @@ describe("a deletion after the slot's policy changed", () => {
       const blocks = await s.store.read(async (tx) =>
         (
           await tx.query<{ type: string; path: string; body: string }>(
-            `SELECT e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+            `SELECT e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
              WHERE (e.seq = $1 OR e.op = $1) AND c.path IN ('ctx', 'target') ORDER BY e.seq, c.path`,
             [receipt.seq],
           )

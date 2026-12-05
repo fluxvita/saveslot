@@ -56,7 +56,7 @@ export class ImportInProgress extends Error {
 export async function importEventInLog(tx: ReadTx): Promise<boolean> {
   const latest = await restorePoint(tx);
   if (latest.seq === null) return false;
-  const r = await tx.query<{ type: string }>("SELECT type FROM events WHERE seq = $1", [
+  const r = await tx.query<{ type: string }>("SELECT type FROM log_events WHERE seq = $1", [
     latest.seq,
   ]);
   return r.rows[0]?.type === "tenant.imported";
@@ -176,13 +176,13 @@ export async function runImport(o: {
   const staged = await o.staging.read(async (tx) => {
     const tail = await readTail(tx);
     const r = await tx.query<{ seq: unknown; header: string }>(
-      "SELECT seq, header FROM events WHERE type = 'tenant.imported' ORDER BY seq DESC LIMIT 1",
+      "SELECT seq, header FROM log_events WHERE type = 'tenant.imported' ORDER BY seq DESC LIMIT 1",
     );
     const row = r.rows[0];
     // What follows the import's event: the tombstones of placeholders only.
     const after = await tx.query<{ type: string; header: string; target: string | null }>(
-      `SELECT e.type, e.header, c.body AS target FROM events e
-       LEFT JOIN content c ON c.seq = e.seq AND c.path = 'target'
+      `SELECT e.type, e.header, c.body AS target FROM log_events e
+       LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
        WHERE e.seq > $1 ORDER BY e.seq`,
       [o.importSeq],
     );

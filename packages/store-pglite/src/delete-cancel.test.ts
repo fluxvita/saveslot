@@ -94,7 +94,7 @@ const tail = async () => s.store.read(async (tx) => (await readTail(tx))?.seq ??
 const sourceId = (text: string) =>
   s.store.read(async (tx: ReadTx) => {
     const r = await tx.query<{ source_id: string }>(
-      `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
       [`%${text}%`],
     );
@@ -128,13 +128,13 @@ const itemState = (id: string) =>
 const opEvents = (op: number) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; type: string }>(
-      "SELECT seq, type FROM events WHERE seq = $1 OR op = $1 ORDER BY seq",
+      "SELECT seq, type FROM log_events WHERE seq = $1 OR op = $1 ORDER BY seq",
       [op],
     );
     const out: { type: string; target: unknown; restored?: unknown }[] = [];
     for (const e of r.rows) {
       const b = await tx.query<{ path: string; body: string }>(
-        "SELECT path, body FROM content WHERE seq = $1 AND path IN ('target', 'restored_items') AND body IS NOT NULL",
+        "SELECT path, body FROM log_content WHERE seq = $1 AND path IN ('target', 'restored_items') AND body IS NOT NULL",
         [Number(e.seq)],
       );
       const by = Object.fromEntries(b.rows.map((x) => [x.path, JSON.parse(x.body)]));
@@ -188,7 +188,7 @@ const idsOf = (name: string) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ slot_id: string; body: string }>(
       `SELECT v.slot_id, c.body FROM schema_versions v
-       JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
        WHERE v.state = 'current'`,
     );
     const x = r.rows[0] as { slot_id: string; body: string };
@@ -450,7 +450,7 @@ describe("the items a deletion changed, as they were", () => {
         Number(
           (
             await tx.query<{ n: unknown }>(
-              "SELECT count(*) AS n FROM content WHERE seq = $1 AND path LIKE 'restated/%'",
+              "SELECT count(*) AS n FROM log_content WHERE seq = $1 AND path LIKE 'restated/%'",
               [seq],
             )
           ).rows[0]?.n,

@@ -477,7 +477,8 @@ describe("each block lands in its state (09 §3.3)", () => {
       );
       const rows = await staging.store.read((tx) =>
         tx.query(
-          'SELECT path, body, checksum, removed_by, placeholder_of FROM content ORDER BY path COLLATE "C"',
+          `SELECT path, body, COALESCE(checksum_text, encode(checksum, 'hex')) AS checksum, removed_by, placeholder_of
+           FROM log_content ORDER BY path COLLATE "C"`,
         ),
       );
       expect(
@@ -492,7 +493,9 @@ describe("each block lands in its state (09 §3.3)", () => {
         { path: "c", body: null, checksum: null, removed_by: null, placeholder_of: 8 },
       ]);
       const ev = await staging.store.read((tx) =>
-        tx.query("SELECT seq, header, header_hash, type, actor, op, slot FROM events"),
+        tx.query(
+          "SELECT seq, header, COALESCE(header_hash_text, encode(header_hash, 'hex')) AS header_hash, type, actor, op, slot FROM log_events",
+        ),
       );
       expect(
         ev.rows.map((r) => ({

@@ -26,6 +26,7 @@ import {
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { hashText } from "../store/log-columns.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { pendingBy } from "../store/readable-content.ts";
 import { decodeCanonical } from "./encode.ts";
@@ -63,8 +64,8 @@ const BATCH = 500;
 /** The deletions confirmed and neither executed nor cancelled, by deletion ID. */
 async function pendingDeletions(tx: ReadTx, upto: Seq): Promise<string[]> {
   const r = await tx.query<{ type: string; body: string | null }>(
-    `SELECT e.type, c.body FROM events e
-     JOIN content c ON c.seq = e.seq AND c.path = 'target'
+    `SELECT e.type, c.body FROM log_events e
+     JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.seq <= $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')
      ORDER BY e.seq`,
     [upto],
@@ -192,7 +193,7 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
   if (!Number.isSafeInteger(after) || after < 0) {
     throw new ExportError("invalid_after_seq", "after_seq is not a count");
   }
-  const end = await tx.query<{ seq: unknown }>("SELECT max(seq) AS seq FROM events");
+  const end = await tx.query<{ seq: unknown }>("SELECT max(seq) AS seq FROM log_events");
   const upto = n(end.rows[0]?.seq ?? 0);
   if (upto === 0) throw new ExportError("corrupt_log", "the log is empty");
   if (after > upto) throw new ExportError("invalid_after_seq", "after_seq is beyond the log's end");
@@ -201,7 +202,7 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
   const pending = await pendingDeletions(tx, upto);
 
   const count = await tx.query<{ c: unknown }>(
-    "SELECT count(*) AS c FROM events WHERE seq > $1 AND seq <= $2",
+    "SELECT count(*) AS c FROM log_events WHERE seq > $1 AND seq <= $2",
     [after, upto],
   );
   const events = n(count.rows[0]?.c);
@@ -209,9 +210,9 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
   // The current tenant ID and restore count: from the latest genesis / imported event, and the
   // latest restored / imported event.
   const tenantRow = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM content c
+    `SELECT c.body FROM log_content c
      WHERE c.path = 'tenant' AND c.seq = (
-       SELECT max(seq) FROM events WHERE type IN ('tenant.genesis', 'tenant.imported') AND seq <= $1)`,
+       SELECT max(seq) FROM log_events WHERE type IN ('tenant.genesis', 'tenant.imported') AND seq <= $1)`,
     [upto],
   );
   const tenantBody = tenantRow.rows[0]?.body;
@@ -219,11 +220,11 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
     throw new ExportError("corrupt_log", "the log has no tenant block");
   }
   const tenantId = (JSON.parse(tenantBody) as { tenant_id: string }).tenant_id;
-  // The two types first, then the latest: not a walk of the key of `events` backwards on a wrong
+  // The two types first, then the latest: not a walk of the key of `log_events` backwards on a wrong
   // guess of how rare they are (store/restore-point.ts LATEST_RESTORE).
   const rc = await tx.query<{ header: string }>(
     `WITH r AS MATERIALIZED (
-       SELECT seq, header FROM events
+       SELECT seq, header FROM log_events
        WHERE type IN ('tenant.restored', 'tenant.imported') AND seq <= $1)
      SELECT header FROM r ORDER BY seq DESC LIMIT 1`,
     [upto],
@@ -235,7 +236,7 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
 
   // The header at `upto`: the last one has no next `prev_hash` to vouch for it (§8 `upto_hash`).
   const last = await tx.query<{ header_hash: string }>(
-    "SELECT header_hash FROM events WHERE seq = $1",
+    `SELECT ${hashText("e", "header_hash")} AS header_hash FROM log_events e WHERE e.seq = $1`,
     [upto],
   );
   const uptoHash = last.rows[0]?.header_hash;
@@ -297,7 +298,7 @@ export async function exportBatch(
     }
   }
   const evs = await tx.query<{ seq: unknown; header: string; type: string }>(
-    "SELECT seq, header, type FROM events WHERE seq > $1 AND seq <= $2 ORDER BY seq LIMIT $3",
+    "SELECT seq, header, type FROM log_events WHERE seq > $1 AND seq <= $2 ORDER BY seq LIMIT $3",
     [from, start.upto, batch],
   );
   const last = evs.rows[evs.rows.length - 1];
@@ -311,9 +312,10 @@ export async function exportBatch(
     placeholder_of: unknown;
     pending_by: unknown;
   }>(
-    `SELECT c.seq, c.path, c.body, c.checksum, c.removed_by, c.placeholder_of,
+    `SELECT c.seq, c.path, c.body, ${hashText("c", "checksum")} AS checksum, c.removed_by,
+       c.placeholder_of,
        ${pendingBy("c")} AS pending_by
-     FROM content c WHERE c.seq > $1 AND c.seq <= $2 ORDER BY c.seq, c.path COLLATE "C"`,
+     FROM log_content c WHERE c.seq > $1 AND c.seq <= $2 ORDER BY c.seq, c.path COLLATE "C"`,
     [from, n(last.seq)],
   );
   const typeOf = new Map(evs.rows.map((e) => [n(e.seq), e.type]));

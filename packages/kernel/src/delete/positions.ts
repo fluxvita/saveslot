@@ -302,7 +302,7 @@ async function tablesOf(
 ): Promise<Map<number, Map<string, { type: string; field?: string }>>> {
   const out = new Map<number, Map<string, { type: string; field?: string }>>();
   const r = await tx.query<{ sv: unknown; body: string }>(
-    `SELECT v.sv, c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+    `SELECT v.sv, c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1`,
     [slot],
   );
@@ -344,7 +344,7 @@ export async function readPositionIndex(
   const sourceBlocks = (
     await tx.query<{ seq: unknown; path: string }>(
       `SELECT c.seq, c.path
-       FROM events e
+       FROM log_events e
        JOIN ${rawContentOf("$1", "x.path IN ('text', 'file', 'request', 'stated_at')")} c ON c.seq = e.seq
        WHERE e.type = 'source.recorded' AND e.seq = ANY($1) AND c.body IS NOT NULL`,
       [sources as never],
@@ -364,7 +364,7 @@ export async function readPositionIndex(
 
   // The operations: of the deleted sources, and of the base writes citing them.
   const ofSources = (
-    await tx.query<{ op: unknown }>("SELECT DISTINCT op FROM events WHERE seq = ANY($1)", [
+    await tx.query<{ op: unknown }>("SELECT DISTINCT op FROM log_events WHERE seq = ANY($1)", [
       sources as never,
     ])
   ).rows.map((r) => Number(r.op));
@@ -373,8 +373,8 @@ export async function readPositionIndex(
   ];
   const recorded = (
     await tx.query<{ seq: unknown; op: unknown; body: string | null }>(
-      `SELECT e.seq, e.op, c.body FROM events e
-       LEFT JOIN content c ON c.seq = e.seq AND c.path = 'target'
+      `SELECT e.seq, e.op, c.body FROM log_events e
+       LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
        WHERE e.type = 'source.recorded' AND e.op = ANY($1) ORDER BY e.seq`,
       [ops as never],
     )
@@ -398,7 +398,7 @@ export async function readPositionIndex(
       `SELECT c.seq, c.path,
          CASE WHEN c.path LIKE 'ops/%/premises/%' OR c.path LIKE 'ops/%/premise_valid/%'
            OR c.path LIKE 'ops/%/target' OR c.path = 'request' THEN c.body ELSE NULL END AS body
-       FROM events e JOIN ${rawContentOf("$1")} c ON c.seq = e.seq
+       FROM log_events e JOIN ${rawContentOf("$1")} c ON c.seq = e.seq
        WHERE e.seq = ANY($1) AND e.seq = e.op AND c.body IS NOT NULL
        ORDER BY c.seq, c.path COLLATE "C"`,
       [ops as never],
@@ -455,7 +455,7 @@ export async function readPositionIndex(
       dep_kind: "deps" | "carried";
     }>(
       `SELECT d.seq, d.path, d.dep_event, d.dep_field, d.dep_k, d.dep_kind
-       FROM block_deps d JOIN content c ON c.seq = d.seq AND c.path = d.path
+       FROM block_deps d JOIN log_content c ON c.seq = d.seq AND c.path = d.path
        WHERE d.dep_event = ANY($1) AND c.body IS NOT NULL`,
       [depEvents as never],
     )
@@ -492,7 +492,7 @@ async function readOnlyCancelled(
 ): Promise<Map<string, { givers: string[]; restating: string[] }>> {
   // Only a cancelled deletion gives such an index: with none in the slot, nothing to read.
   const anyCancelled = await tx.query(
-    `SELECT 1 FROM deletions d JOIN events e ON e.seq = d.confirmed_seq
+    `SELECT 1 FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
      WHERE e.slot = $1 AND d.state = 'cancelled' LIMIT 1`,
     [slot],
   );
@@ -500,7 +500,7 @@ async function readOnlyCancelled(
   const rows = (
     await tx.query<{ seq: unknown; path: string; body: string; cancelled: unknown }>(
       `SELECT c.seq, c.path, c.body, (d.state = 'cancelled') AS cancelled
-       FROM events e JOIN content c ON c.seq = e.seq
+       FROM log_events e JOIN log_content c ON c.seq = e.seq
        LEFT JOIN deletions d ON d.confirmed_seq = e.seq
        WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
          AND c.path LIKE 'restated/%' AND c.body IS NOT NULL`,
@@ -552,7 +552,7 @@ export async function readDeletionPositions(
   const out = new Map<Seq, BlockAddress[]>();
   if (seqs.length === 0) return out;
   const r = await tx.query<{ seq: unknown; body: string | null }>(
-    `SELECT c.seq, c.body FROM events e JOIN ${rawContentOf("$1", "x.path = 'positions'")} c ON c.seq = e.seq
+    `SELECT c.seq, c.body FROM log_events e JOIN ${rawContentOf("$1", "x.path = 'positions'")} c ON c.seq = e.seq
      WHERE e.type = 'deletion.confirmed' AND e.seq = ANY($1) AND c.body IS NOT NULL`,
     [[...seqs] as never],
   );

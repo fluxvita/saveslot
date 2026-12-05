@@ -183,7 +183,7 @@ describe("a draft that waits for confirmation", () => {
       expect(await rows("SELECT current_sv FROM slots")).toEqual([{ current_sv: 1 }]);
       // The operation's events, in the order of 09 §4.5.
       const op = await rows(
-        "SELECT type FROM events WHERE op = (SELECT max(op) FROM events) ORDER BY seq",
+        "SELECT type FROM log_events WHERE op = (SELECT max(op) FROM log_events) ORDER BY seq",
       );
       expect(op.map((x) => x["type"])).toEqual([
         "schema.draft_submitted",
@@ -210,7 +210,7 @@ describe("a draft that waits for confirmation", () => {
         { id: first.item.id, state: "superseded" },
       ]);
       const op = await rows(
-        "SELECT seq, type FROM events WHERE op = (SELECT max(op) FROM events) ORDER BY seq",
+        "SELECT seq, type FROM log_events WHERE op = (SELECT max(op) FROM log_events) ORDER BY seq",
       );
       expect(op.map((x) => x["type"])).toEqual([
         "schema.draft_submitted",
@@ -221,7 +221,7 @@ describe("a draft that waits for confirmation", () => {
       ]);
       // The item.superseded names the schema.superseded beside it.
       const by = await rows(
-        `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+        `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
          WHERE e.type = 'item.superseded' AND c.path = 'target'`,
       );
       expect(JSON.parse(by[0]?.["body"] as string)).toEqual({
@@ -240,7 +240,7 @@ describe("a draft that waits for confirmation", () => {
       const compiledOf = async (sv: number) =>
         (
           await rows(
-            `SELECT c.body FROM schema_versions v JOIN content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+            `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
              WHERE v.sv = $1`,
             [sv],
           )
@@ -427,8 +427,8 @@ async function replayed(
   const replica = await openReusable("saveslot-schema-draft-change-replica-");
   try {
     const last = (await tail()) as number;
-    const events = await rows("SELECT * FROM events ORDER BY seq");
-    const content = await rows("SELECT * FROM content ORDER BY seq, path");
+    const events = await rows("SELECT * FROM log_events ORDER BY seq");
+    const content = await rows("SELECT * FROM log_content ORDER BY seq, path");
     edit?.(events, content);
     let stopped: unknown;
     try {
@@ -443,8 +443,8 @@ async function replayed(
             );
           }
         };
-        await insert("events", events);
-        await insert("content", content);
+        await insert("log_events", events);
+        await insert("log_content", content);
         await applyEvents(tx, await readEvents(tx, 1, last));
       });
     } catch (e) {
@@ -501,7 +501,7 @@ describe("a draft whose every change is automatic", () => {
         sv: 2,
       });
       const op = await rows(
-        "SELECT type FROM events WHERE op = (SELECT max(op) FROM events) ORDER BY seq",
+        "SELECT type FROM log_events WHERE op = (SELECT max(op) FROM log_events) ORDER BY seq",
       );
       expect(op.map((x) => x["type"])).toEqual([
         "schema.draft_submitted",

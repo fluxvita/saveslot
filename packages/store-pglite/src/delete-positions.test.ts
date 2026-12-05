@@ -135,7 +135,7 @@ beforeEach(async () => {
 const opEvents = (op: number) =>
   s.store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; type: string; path: string; body: string | null }>(
-      `SELECT e.seq, e.type, c.path, c.body FROM events e JOIN content c ON c.seq = e.seq
+      `SELECT e.seq, e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
        WHERE (e.seq = $1 OR e.op = $1) ORDER BY e.seq, c.path COLLATE "C"`,
       [op],
     );

@@ -63,7 +63,7 @@ export function changedSinceOf(versions: readonly SwitchedVersion[], sv: number)
 export async function switchedVersions(tx: ReadTx, slot: string): Promise<SwitchedVersion[]> {
   const r = await tx.query<{ sv: unknown; changes: string | null }>(
     `SELECT v.sv, ch.body AS changes FROM schema_versions v
-     JOIN content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN log_content ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
      WHERE v.slot_id = $1 AND v.state IN ('current', 'retired') ORDER BY v.sv`,
     [slot],
   );

@@ -450,12 +450,12 @@ async function write(store: TenantStore, schema: Schema, steps: readonly Step[])
         const tail = (await readTail(tx))?.seq ?? 0;
         const op = tail + 1;
         const base = await tx.query<{ seq: unknown }>(
-          "SELECT seq FROM events WHERE type = 'write.base' AND op = $1 ORDER BY seq LIMIT 1",
+          "SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1 ORDER BY seq LIMIT 1",
           [dep.op],
         );
         const event = Number(base.rows[0]?.seq);
         const items = await tx.query<{ path: string }>(
-          "SELECT path FROM content WHERE seq = $1 AND path LIKE 'fields/%'",
+          "SELECT path FROM log_content WHERE seq = $1 AND path LIKE 'fields/%'",
           [event],
         );
         const covers = items.rows.map((r) => {

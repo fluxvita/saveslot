@@ -263,8 +263,8 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
 async function policyOf(tx: ReadTx, slot: VisibleSlot): Promise<SlotPolicy> {
   const r = await tx.query<{ seq: unknown; at: string; actor: string; body: string | null }>(
     `SELECT e.seq, e.at, e.actor, c.body FROM slots s
-     JOIN events e ON e.seq = s.policy_seq
-     JOIN content c ON c.seq = e.seq AND c.path = 'policy'
+     JOIN log_events e ON e.seq = s.policy_seq
+     JOIN log_content c ON c.seq = e.seq AND c.path = 'policy'
      WHERE s.id = $1`,
     [slot.slot],
   );
@@ -273,7 +273,7 @@ async function policyOf(tx: ReadTx, slot: VisibleSlot): Promise<SlotPolicy> {
     throw new ReadError("internal", "the slot's policy is missing");
   const p = JSON.parse(row.body) as PolicyBlock & Record<string, unknown>;
   const actor = (await actors(tx, [row.actor])).get(row.actor) as Actor;
-  const op = await tx.query<{ op: unknown }>("SELECT op FROM events WHERE seq = $1", [
+  const op = await tx.query<{ op: unknown }>("SELECT op FROM log_events WHERE seq = $1", [
     Number(row.seq),
   ]);
   const tableName = (id: unknown) => slot.compiled.tables.find((x) => x.id === id)?.name ?? id;

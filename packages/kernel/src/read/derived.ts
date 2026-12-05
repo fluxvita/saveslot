@@ -121,7 +121,7 @@ function asBase(t: CompiledDerivedTable): CompiledBaseTable {
  */
 async function changedSince(tx: ReadTx, table: string, op: number): Promise<boolean> {
   const r = await tx.query(
-    `SELECT 1 FROM events
+    `SELECT 1 FROM log_events
      WHERE target_table = $1 AND target_row IS NULL AND seq > $2 AND op > $2
        AND type = 'write.derived'
      LIMIT 1`,

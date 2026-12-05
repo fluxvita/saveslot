@@ -285,7 +285,7 @@ async function corrections(tx: ReadTx, seqs: readonly number[]): Promise<Set<num
   if (seqs.length === 0) return out;
   const r = await tx.query<{ source_seq: unknown; body: string | null }>(
     `SELECT DISTINCT b.source_seq, c.body FROM base_sources b
-     JOIN content c ON c.seq = b.event_seq AND c.path = 'target'
+     JOIN log_content c ON c.seq = b.event_seq AND c.path = 'target'
      WHERE b.source_kind = 'value' AND b.source_seq = ANY($1)`,
     [[...seqs]] as never,
   );
@@ -453,7 +453,7 @@ export async function sourcesInTx(
     args.push(n);
     const r = await tx.query<Record<string, unknown>>(
       `SELECT s.seq, e.op, s.source_id, s.kind, s.level, s.slot_id, s.deletion_state, e.at, e.actor
-       FROM sources s JOIN events e ON e.seq = s.seq
+       FROM sources s JOIN log_events e ON e.seq = s.seq
        WHERE ${where} ORDER BY s.seq DESC LIMIT $${args.length}`,
       args as never,
     );
@@ -478,7 +478,7 @@ export async function sourcesInTx(
   // Every source the filters take, pending deletion or not, as of the first page's operation.
   const { args: countArgs, where: countWhere } = filtered(undefined);
   const counted = await tx.query<{ n: unknown }>(
-    `SELECT count(*) AS n FROM sources s JOIN events e ON e.seq = s.seq WHERE ${countWhere}`,
+    `SELECT count(*) AS n FROM sources s JOIN log_events e ON e.seq = s.seq WHERE ${countWhere}`,
     countArgs as never,
   );
   const candidates = Number(counted.rows[0]?.n ?? 0);
@@ -638,7 +638,7 @@ async function getOne(
     new ReadError("not_found", "no such source", { reason: "source", param: "id" });
   const r = await tx.query<Record<string, unknown>>(
     `SELECT s.seq, e.op, s.source_id, s.kind, s.level, s.slot_id, s.deletion_state, e.at, e.actor
-     FROM sources s JOIN events e ON e.seq = s.seq WHERE s.source_id = $1`,
+     FROM sources s JOIN log_events e ON e.seq = s.seq WHERE s.source_id = $1`,
     [id] as never,
   );
   const x = r.rows[0];
@@ -676,7 +676,7 @@ async function getOne(
   const tables = new Map(slot.tables.map((tb) => [tb.id as string, tb]));
   const p = await tx.query<Record<string, unknown>>(
     `SELECT e.op, e.target_table, b.row_id, b.field_id, b.source_kind
-     FROM base_sources b JOIN events e ON e.seq = b.event_seq
+     FROM base_sources b JOIN log_events e ON e.seq = b.event_seq
      WHERE b.source_seq = $1 AND b.source_kind IN ('value', 'operation', 'interval')
        AND NOT (b.source_kind IN ('operation', 'interval') AND EXISTS (
          SELECT 1 FROM base_sources v

@@ -675,7 +675,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           ...new Set(
             (
               await tx.query<{ body: string }>(
-                `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq
+                `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
                  WHERE e.type = 'write.base' AND e.target_row = $1 AND c.path LIKE 'sources/%'`,
                 [isState ? ENTITY : ROW],
               )
@@ -736,7 +736,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         ...new Set(
           (
             await tx.query<{ body: string }>(
-              `SELECT c.body FROM events e JOIN content c ON c.seq = e.seq
+              `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
                WHERE e.type = 'write.base' AND e.target_row = $1 AND c.path LIKE 'sources/%'`,
               [isState ? ENTITY : ROW],
             )
@@ -871,7 +871,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       const items = await tx.query<{ id: string; type: string; state: string }>(
         `SELECT i.id, i.type, i.state FROM pending_items i
          WHERE i.target_row = $1 AND (i.state = 'open' OR (i.state = 'superseded' AND EXISTS (
-           SELECT 1 FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'target'
+           SELECT 1 FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
            WHERE e.type = 'item.superseded' AND c.body LIKE '%"reason":"deleted"%'
              AND c.body LIKE '%"item":"' || i.id || '"%')))`,
         [rowId],
@@ -884,9 +884,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         const open = it.state === "open";
         if (it.type === "conflict") {
           const all = await tx.query<{ body: string }>(
-            `SELECT c.body FROM content c
+            `SELECT c.body FROM log_content c
              WHERE c.path LIKE 'candidates/%' AND c.body IS NOT NULL AND c.seq IN (
-               SELECT t.seq FROM content t WHERE t.path = 'target' AND t.body LIKE $1)`,
+               SELECT t.seq FROM log_content t WHERE t.path = 'target' AND t.body LIKE $1)`,
             [`%"item":"${it.id}"%`],
           );
           const ever = all.rows.flatMap((x) => {
@@ -895,7 +895,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           });
           const c = await tx.query<{ body: string }>(
             `SELECT c.body FROM pending_entries e
-             JOIN content c ON c.seq = e.content_seq AND c.path = e.content_path
+             JOIN log_content c ON c.seq = e.content_seq AND c.path = e.content_path
              WHERE e.item_id = $1 AND e.content_path LIKE 'candidates/%' AND c.body IS NOT NULL`,
             [it.id],
           );
@@ -911,7 +911,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           });
         } else if (it.type === "awaiting_confirmation") {
           const t = await tx.query<{ body: string }>(
-            `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+            `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
              WHERE e.type = 'item.created' AND c.path = 'target' AND c.body LIKE $1`,
             [`%"item":"${it.id}"%`],
           );
@@ -967,7 +967,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           [rowId],
         );
         const refreshed = await tx.query<{ body: string }>(
-          `SELECT c.body FROM content c JOIN events e ON e.seq = c.seq
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.op = $1 AND e.type = 'item.refreshed' AND c.path = 'target'`,
           [made.self],
         );
@@ -1085,7 +1085,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
               JSON.parse(
                 (
                   await tx.query<{ body: string }>(
-                    "SELECT body FROM content WHERE seq = $1 AND path = 'positions'",
+                    "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
                     [Number(earlierRow.confirmed_seq)],
                   )
                 ).rows[0]?.body ?? "[]",

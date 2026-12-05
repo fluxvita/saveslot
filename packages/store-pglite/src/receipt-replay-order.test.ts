@@ -102,7 +102,7 @@ describe("a replayed receipt", () => {
 
       // The span blocks of the update, by path; the first of them stored again after the others.
       const spans = await rows(
-        `SELECT c.seq, c.path FROM content c JOIN events e ON e.seq = c.seq
+        `SELECT c.seq, c.path FROM log_content c JOIN log_events e ON e.seq = c.seq
        WHERE e.op = $1 AND c.path LIKE 'span/%' ORDER BY c.path COLLATE "C"`,
         [first.seq],
       );
@@ -112,13 +112,13 @@ describe("a replayed receipt", () => {
       // own (an update in place keeps the old entry, and a read through the index the old place).
       await s.store.write(async (tx) => {
         const r = await tx.query<Record<string, unknown>>(
-          "DELETE FROM content WHERE seq = $1 AND path = $2 RETURNING *",
+          "DELETE FROM log_content WHERE seq = $1 AND path = $2 RETURNING *",
           [moved.seq, moved.path] as never,
         );
         const row = r.rows[0] as Record<string, unknown>;
         const cols = Object.keys(row);
         await tx.query(
-          `INSERT INTO content (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
+          `INSERT INTO log_content (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`,
           cols.map((c) => row[c]) as never,
         );
       });

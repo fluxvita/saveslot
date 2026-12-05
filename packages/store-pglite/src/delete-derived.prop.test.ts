@@ -207,16 +207,16 @@ async function derivedLog(upTo: number) {
   const r = await rows(
     `SELECT e.seq, e.op, t.body AS target, k.body AS key, k.removed_by AS key_removed,
             (k.seq IS NOT NULL) AS has_key, (c.seq IS NOT NULL AND c.removed_by IS NULL) AS has_checksum
-     FROM events e JOIN content t ON t.seq = e.seq AND t.path = 'target'
-     LEFT JOIN content k ON k.seq = e.seq AND k.path = 'key'
-     LEFT JOIN content c ON c.seq = e.seq AND c.path = 'checksum'
+     FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+     LEFT JOIN log_content k ON k.seq = e.seq AND k.path = 'key'
+     LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'checksum'
      WHERE e.type = 'write.derived' AND e.seq <= $1 ORDER BY e.seq`,
     [upTo],
   );
   // The switches: each gives up the derived table's mappings (its rule changed, or it was made).
   const entries: (DerivedEntry | SwitchEntry | DeletionEntry | CancellationEntry)[] = (
     await rows(
-      "SELECT seq, COALESCE(op, seq) AS op FROM events WHERE type = 'schema.switched' AND seq <= $1",
+      "SELECT seq, COALESCE(op, seq) AS op FROM log_events WHERE type = 'schema.switched' AND seq <= $1",
       [upTo],
     )
   ).map((x) => ({ seq: Number(x["seq"]), op: Number(x["op"]), switched: [dailyId] }));
@@ -224,12 +224,12 @@ async function derivedLog(upTo: number) {
   // blocks are pending no more, its list stays in its event).
   const keysOf = new Map<number, Set<number>>();
   for (const d of await rows(
-    "SELECT seq FROM events WHERE type = 'deletion.confirmed' AND seq <= $1",
+    "SELECT seq FROM log_events WHERE type = 'deletion.confirmed' AND seq <= $1",
     [upTo],
   )) {
     const seq = Number(d["seq"]);
     const pos = await rows(
-      "SELECT body FROM content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
+      "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
       [seq],
     );
     const listed = (
@@ -242,8 +242,8 @@ async function derivedLog(upTo: number) {
   }
   // The cancellations: the keys the deletion cancelled listed, released.
   for (const c of await rows(
-    `SELECT e.seq, d.confirmed_seq FROM events e
-     JOIN content t ON t.seq = e.seq AND t.path = 'target'
+    `SELECT e.seq, d.confirmed_seq FROM log_events e
+     JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
      JOIN deletions d ON d.id = (t.body::jsonb ->> 'deletion')
      WHERE e.type = 'deletion.cancelled' AND e.seq <= $1`,
     [upTo],
@@ -295,7 +295,7 @@ const takenAwayBy = async (opsDeleted: readonly number[]) =>
     ? []
     : (
         await rows(
-          "SELECT seq, target_table FROM events WHERE type = 'write.base' AND op = ANY($1)",
+          "SELECT seq, target_table FROM log_events WHERE type = 'write.base' AND op = ANY($1)",
           [opsDeleted],
         )
       ).map((x) => ({ table: x["target_table"] as string, seq: Number(x["seq"]) }));
@@ -303,7 +303,7 @@ const takenAwayBy = async (opsDeleted: readonly number[]) =>
 const sourceIdOfOp = async (op: number) =>
   (
     await rows(
-      "SELECT s.source_id FROM sources s JOIN events e ON e.seq = s.seq WHERE e.op = $1 OR e.seq = $1",
+      "SELECT s.source_id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1 OR e.seq = $1",
       [op],
     )
   )[0]?.["source_id"] as string | undefined;
@@ -538,7 +538,7 @@ async function run(plan: readonly Step[]): Promise<void> {
         });
         const listed = (
           await rows(
-            `SELECT p.seq, p.path FROM pending_blocks p JOIN events e ON e.seq = p.seq
+            `SELECT p.seq, p.path FROM pending_blocks p JOIN log_events e ON e.seq = p.seq
              WHERE p.deletion_seq = $1 AND e.type = 'write.derived'`,
             [seq],
           )

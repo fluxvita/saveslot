@@ -196,7 +196,7 @@ const blocksOf = async (seq: number) =>
     (
       await s.store.read((tx) =>
         tx.query<{ path: string; body: string | null }>(
-          "SELECT path, body FROM content WHERE seq = $1 ORDER BY path",
+          "SELECT path, body FROM log_content WHERE seq = $1 ORDER BY path",
           [seq],
         ),
       )
@@ -229,7 +229,7 @@ const basesOf = async (op: number) =>
   (
     await s.store.read((tx) =>
       tx.query<{ seq: unknown }>(
-        "SELECT seq FROM events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
+        "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
         [op],
       ),
     )
@@ -266,7 +266,7 @@ afterEach(() => {
 const changedIn = async (op: number) => {
   const r = await s.store.read((tx) =>
     tx.query<{ seq: unknown }>(
-      "SELECT seq FROM events WHERE op = $1 AND type = 'premise.changed'",
+      "SELECT seq FROM log_events WHERE op = $1 AND type = 'premise.changed'",
       [op],
     ),
   );
@@ -650,7 +650,9 @@ describe("the event in its operation", () => {
       });
       const types = (
         await s.store.read((tx) =>
-          tx.query<{ type: string }>("SELECT type FROM events WHERE op = $1 ORDER BY seq", [w.seq]),
+          tx.query<{ type: string }>("SELECT type FROM log_events WHERE op = $1 ORDER BY seq", [
+            w.seq,
+          ]),
         )
       ).rows.map((x) => x.type);
       expect(types.filter((x) => x === "premise.changed")).toHaveLength(1);
@@ -963,15 +965,17 @@ describe("the log the pipeline wrote, replayed", () => {
       expect(here.edges.some((e) => (e as { target: string }).target === "*")).toBe(true);
       const into = await openReusable("saveslot-premises-replay-");
       try {
-        const events = await s.store.read((tx) => tx.query("SELECT * FROM events ORDER BY seq"));
+        const events = await s.store.read((tx) =>
+          tx.query("SELECT * FROM log_events ORDER BY seq"),
+        );
         const content = await s.store.read((tx) =>
-          tx.query("SELECT * FROM content ORDER BY seq, path"),
+          tx.query("SELECT * FROM log_content ORDER BY seq, path"),
         );
         const last = await tail();
         await into.store.write(async (tx) => {
           for (const [table, rows] of [
-            ["events", events.rows],
-            ["content", content.rows],
+            ["log_events", events.rows],
+            ["log_content", content.rows],
           ] as const)
             for (const row of rows as Record<string, unknown>[]) {
               const cols = Object.keys(row);

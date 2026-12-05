@@ -196,8 +196,8 @@ describe("tenant.imported", () => {
       // The whole log replayed into an empty storage gives the same principals (K12): the same
       // store, emptied, takes the log back.
       const rows = await store.read(async (tx) => ({
-        events: (await tx.query("SELECT * FROM events ORDER BY seq")).rows,
-        content: (await tx.query("SELECT * FROM content ORDER BY seq, path")).rows,
+        log_events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows,
+        log_content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows,
       }));
       const replica = await open();
       expect(await replica.read(readTail)).toBeUndefined();

@@ -124,7 +124,7 @@ export async function deletionRow(tx: ReadTx, id: string): Promise<DeletionRow |
     slot: string;
   }>(
     `SELECT d.id, d.state, d.due_at, d.confirmed_seq, e.slot FROM deletions d
-     JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
+     JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1`,
     [id],
   );
   const x = r.rows[0];
@@ -572,7 +572,7 @@ async function replayedReceipt(
   rc: number,
 ): Promise<{ receipt: CancelReceipt; seq: Seq }> {
   const heads = await tx.query<{ seq: unknown }>(
-    "SELECT seq FROM events WHERE type = 'deletion.cancelled' AND slot = $1 AND seq > $2 ORDER BY seq",
+    "SELECT seq FROM log_events WHERE type = 'deletion.cancelled' AND slot = $1 AND seq > $2 ORDER BY seq",
     [d.slot, d.confirmed],
   );
   let seq: Seq | undefined;
@@ -590,7 +590,7 @@ async function replayedReceipt(
     });
   }
   const last = await tx.query<{ m: unknown }>(
-    "SELECT max(seq) AS m FROM events WHERE seq = $1 OR op = $1",
+    "SELECT max(seq) AS m FROM log_events WHERE seq = $1 OR op = $1",
     [seq],
   );
   const events = (await readEvents(tx, seq, Number(last.rows[0]?.m ?? seq) as Seq)).map((e) => ({

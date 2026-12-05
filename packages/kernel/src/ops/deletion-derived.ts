@@ -173,7 +173,7 @@ export async function derivedPositions(
   if (partitions.length > 0) {
     const h = await tx.query<{ partition_id: string; derived_seq: unknown; table_id: string }>(
       `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq, pt.derived_table_id AS table_id
-       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       FROM derived_reads d JOIN log_content c ON c.seq = d.derived_seq AND c.path = 'key'
        JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
        WHERE d.partition_id = ANY($1)
        ORDER BY d.partition_id, d.derived_seq DESC`,
@@ -211,7 +211,7 @@ export async function derivedPositions(
   const present = new Set<string>();
   for (const seq of new Set([...candidates.values()].map((c) => c.seq))) {
     const there = await tx.query<{ path: string }>(
-      `SELECT path FROM content WHERE seq = $1 AND path IN ('key', 'checksum')
+      `SELECT path FROM log_content WHERE seq = $1 AND path IN ('key', 'checksum')
          AND removed_by IS NULL AND placeholder_of IS NULL`,
       [seq],
     );
@@ -231,7 +231,7 @@ export async function derivedPositions(
  * it counts too: it lists more, never less.
  *
  * Driven by the blocks taken, not by the base writes: the pending ones from `pending_blocks`, the
- * removed ones from the `positions` of the tombstones (`deletion.executed`, by `events`' type index;
+ * removed ones from the `positions` of the tombstones (`deletion.executed`, by `log_events`' type index;
  * every removed block is listed by the tombstone that removed it, 09 §3.2), each joined to its
  * event by key; per base table the earliest `write.base` with one, compared with each read's
  * `read_pos`. One query for all of them; it reads block addresses only, never a body but the
@@ -247,14 +247,14 @@ async function readsTakenEarlier(tx: ReadTx, seqs: readonly number[]): Promise<S
        SELECT p.seq FROM pending_blocks p
        WHERE p.path LIKE 'fields/%' OR p.path LIKE 'span/%'
        UNION
-       SELECT (x ->> 'seq')::bigint FROM events t
-         JOIN content tc ON tc.seq = t.seq AND tc.path = 'positions' AND tc.body IS NOT NULL
+       SELECT (x ->> 'seq')::bigint FROM log_events t
+         JOIN log_content tc ON tc.seq = t.seq AND tc.path = 'positions' AND tc.body IS NOT NULL
          CROSS JOIN LATERAL jsonb_array_elements(tc.body::jsonb) x
        WHERE t.type = 'deletion.executed'
          AND (x ->> 'path' LIKE 'fields/%' OR x ->> 'path' LIKE 'span/%')
      ), earliest AS (
        SELECT e.target_table, min(e.seq) AS seq FROM taken
-         JOIN events e ON e.seq = taken.seq AND e.type = 'write.base'
+         JOIN log_events e ON e.seq = taken.seq AND e.type = 'write.base'
        WHERE e.target_table IN (SELECT base_table_id FROM reads)
        GROUP BY e.target_table
      )

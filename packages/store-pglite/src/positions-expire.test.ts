@@ -191,9 +191,9 @@ beforeEach(async () => {
 const standIn = (type: string) =>
   s.store.write((tx) =>
     tx.query(
-      `INSERT INTO events (seq, header, header_hash, type, actor, at, op, slot)
+      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
        SELECT max(seq) + 1, '{}', 'h', $1, 'system', '2026-11-15T04:30:00.000Z', max(seq) + 1, $2
-       FROM events`,
+       FROM log_events`,
       [type, ELSEWHERE],
     ),
   );

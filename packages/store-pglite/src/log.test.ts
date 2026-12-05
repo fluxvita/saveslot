@@ -134,7 +134,7 @@ describe("the log on PGlite", () => {
       // Bypassing the log: change a value without its checksum.
       await store.write((tx) =>
         tx.query(
-          `UPDATE content SET body = '{"status":"applied","value":"46"}' WHERE seq = 4 AND path = 'fields/f2/0'`,
+          `UPDATE log_content SET body = '{"status":"applied","value":"46"}' WHERE seq = 4 AND path = 'fields/f2/0'`,
         ),
       );
       // A tombstone (seq 8) lists the source request of operation 5 and clears it; a second
@@ -172,7 +172,7 @@ describe("the log on PGlite", () => {
       // The recomputed hash differs from the stored one: the chain breaks at that event. The
       // actor column, still the old actor, no longer matches the header either.
       await store.write((tx) =>
-        tx.query("UPDATE events SET header = replace(header, $1, $2) WHERE seq = 5", [
+        tx.query("UPDATE log_events SET header = replace(header, $1, $2) WHERE seq = 5", [
           CONN,
           `ci_${"9".repeat(26)}`,
         ]),
@@ -184,12 +184,12 @@ describe("the log on PGlite", () => {
       // Changing the hash and actor columns with it hides the change at that event: the break
       // shows at the next one, whose prev_hash no longer matches.
       await store.write(async (tx) => {
-        const r = await tx.query<{ header: string }>("SELECT header FROM events WHERE seq = 5");
+        const r = await tx.query<{ header: string }>("SELECT header FROM log_events WHERE seq = 5");
         const header = r.rows[0]?.header ?? "";
-        await tx.query("UPDATE events SET header_hash = $1, actor = $2 WHERE seq = 5", [
-          createHash("sha256").update(header, "utf8").digest("hex"),
-          `ci_${"9".repeat(26)}`,
-        ]);
+        await tx.query(
+          "UPDATE log_events SET header_hash = decode($1, 'hex'), actor = $2 WHERE seq = 5",
+          [createHash("sha256").update(header, "utf8").digest("hex"), `ci_${"9".repeat(26)}`],
+        );
       });
       res = await store.read((tx) => verifyLog(tx, 2));
       expect(res.chain).toEqual({ intact: false, broken_at: 6 });
@@ -197,9 +197,9 @@ describe("the log on PGlite", () => {
 
       // A required block lost as a whole row (05's ctx), and a removal mark naming no tombstone.
       await store.write(async (tx) => {
-        await tx.query("DELETE FROM content WHERE seq = 5 AND path = 'ctx'");
+        await tx.query("DELETE FROM log_content WHERE seq = 5 AND path = 'ctx'");
         await tx.query(
-          "UPDATE content SET body = NULL, checksum = NULL, removed_by = 3 WHERE seq = 7 AND path = 'target'",
+          "UPDATE log_content SET body = NULL, checksum = NULL, removed_by = 3 WHERE seq = 7 AND path = 'target'",
         );
       });
       res = await store.read((tx) => verifyLog(tx, 2));
