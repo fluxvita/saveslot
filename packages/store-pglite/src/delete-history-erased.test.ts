@@ -238,6 +238,53 @@ describe("history_erased: the rows that lose a stretch of record history at the 
   );
 
   it(
+    "an entity not listed whose item the deletion restates (an end the deleted write stopped, recomputed under later writes): not marked",
+    async () => {
+      const at = (from: string, to: string | undefined, amount: string) => ({
+        intent: "update",
+        table: "budget",
+        valid_from: from,
+        ...(to !== undefined ? { valid_to: to } : {}),
+        set: { amount },
+      });
+      const x = await w(
+        [{ ...at("2027-01-01", "2027-02-01", "1000"), intent: "insert" }],
+        "1000 in january",
+      );
+      const entity = x.ops[0].target.entity as string;
+      const deleted = await w(
+        [{ ...at("2027-06-10", "open", "4000"), entity }],
+        "4000 from june tenth",
+      );
+      // Its end is the deleted write's start, the first change after it.
+      const stopped = await w(
+        [{ ...at("2027-05-01", "next_change", "5000"), entity }],
+        "5000 from may until it changes",
+      );
+      // Both keep every change point there was, so neither waits for confirmation; between them
+      // they give every value from may on.
+      await w([{ ...at("2027-05-01", "2027-06-10", "3000"), entity }], "3000 until june tenth");
+      await w([{ ...at("2027-06-10", "open", "3500"), entity }], "3500 from june tenth");
+      const d = await deleteSaid("4000 from june tenth");
+      // Not listed: no value and no giver changed (3000 and 3500 still give every value).
+      expect(outcomeOf(d.receipt, entity)).toBeUndefined();
+      // Restated: the confirmation lists a block of the write whose end it stopped.
+      const positions = JSON.parse(
+        ((
+          await rows("SELECT body FROM content WHERE seq = $1 AND path = 'positions'", [
+            d.receipt.seq,
+          ])
+        )[0]?.["body"] as string) ?? "[]",
+      ) as { seq: number; path: string }[];
+      expect(positions.some((p) => p.path.startsWith("span/") && p.seq > stopped.seq)).toBe(true);
+      const listed = { target: { table: "budget", entity }, from: deleted.seq };
+      expect(d.preview.history_erased).toEqual([listed]);
+      expect(d.receipt.history_erased).toEqual([{ ...listed, to: d.receipt.seq }]);
+    },
+    T,
+  );
+
+  it(
     "a row revoked before and after, its insert deleted: listed for its existence as sources_changed, not marked",
     async () => {
       const first = await w(
