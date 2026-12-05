@@ -223,10 +223,13 @@ export async function derivedPositions(
 /**
  * Of the derived writes `seqs`, those whose read set holds a contribution a deletion not withdrawn
  * took away: on a base table the write reads (`derived_reads`), a `write.base` at or before its
- * `read_pos` with a contribution block (`fields/…`) listed by a deletion still pending or removed
+ * `read_pos` with a contribution block listed by a deletion still pending or removed: a field
+ * item's (`fields/…`), or an interval's (`span/…`), an existence interval's included (a deletion
+ * that takes only an interval revoke's interval source lists its `span/existence/<k>` and no
+ * `fields/…` block)
  * (09 §5.7: "它自己的读集里有贡献被删除", the deletion this one or an earlier one; judged by table and
  * position, not by group). One query for all of them; block addresses, `pending_blocks` and
- * `removed_by` only. Worst case, it reads the `fields/…` addresses of every base write on those
+ * `removed_by` only. Worst case, it reads the `fields/…` and `span/…` addresses of every base write on those
  * tables up to the latest `read_pos`.
  */
 async function readsTakenEarlier(tx: ReadTx, seqs: readonly number[]): Promise<Set<number>> {
@@ -234,7 +237,8 @@ async function readsTakenEarlier(tx: ReadTx, seqs: readonly number[]): Promise<S
   const r = await tx.query<{ derived_seq: unknown }>(
     `SELECT DISTINCT d.derived_seq FROM derived_reads d
      WHERE d.derived_seq = ANY($1) AND EXISTS (
-       SELECT 1 FROM events e JOIN content c ON c.seq = e.seq AND c.path LIKE 'fields/%'
+       SELECT 1 FROM events e JOIN content c ON c.seq = e.seq
+         AND (c.path LIKE 'fields/%' OR c.path LIKE 'span/%')
        WHERE e.type = 'write.base' AND e.target_table = d.base_table_id AND e.seq <= d.read_pos
          AND (c.removed_by IS NOT NULL
            OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)))`,
