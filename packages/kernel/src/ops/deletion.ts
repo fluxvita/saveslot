@@ -36,6 +36,7 @@
 import { createHash } from "node:crypto";
 import {
   type CompiledBaseTable,
+  type CompiledTable,
   canonicalize,
   type JsonValue,
   type PartitionId,
@@ -59,6 +60,7 @@ import {
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
+import { type TouchedRow, touchedBy, touchedByDeletion } from "../store/erased.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { versionOps } from "../store/version-ops.ts";
@@ -81,6 +83,7 @@ import {
   type PreviewRow,
   planDeletion,
   previewRows,
+  type RowPlan,
 } from "./deletion-plan.ts";
 import { randomCrockford } from "./ids.ts";
 
@@ -223,7 +226,97 @@ export interface DeletionPreview {
    * key values are cleared with them (04-contract-types `DeletionPreviewResult`). Absent when none.
    */
   readonly group_keys_cleared?: readonly { readonly table: string; readonly count: number }[];
+  /**
+   * The rows that lose a stretch of record history at the execution, the first `LIST_LIMIT`, with
+   * the total and the count per table (04-contract-types `DeletionPreviewResult`); none of the
+   * three without such a row.
+   */
+  readonly history_erased?: readonly HistoryErasedRow[];
+  readonly history_erased_total?: number;
+  readonly history_erased_tables?: readonly { readonly table: string; readonly count: number }[];
   readonly not_deleted: readonly NotDeleted[];
+}
+
+/**
+ * A row or entity that loses a stretch of record history at the execution (03-deletion
+ * «预览与回执要写明的内容», `history_erased`): `from`, the start o of its stretch; `to`, its end c,
+ * the receipt's seq (receipt only); `values_unchanged` when its values are certain not to change.
+ */
+export interface HistoryErasedRow {
+  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly from: Seq;
+  readonly to?: Seq;
+  readonly values_unchanged?: true;
+}
+
+type HistoryErased = Pick<
+  DeletionPreview,
+  "history_erased" | "history_erased_total" | "history_erased_tables"
+>;
+
+/**
+ * Whether a touched row's values are certain not to change because of the deletion, only its
+ * history going (03-deletion «预览与回执要写明的内容»): listed only as `sources_changed`, or not
+ * listed; but never a row of an event or timeless table revoked before and after, listed or not
+ * (apply settles it from the source table, and the values left on it may change), nor a row not
+ * listed with items the deletion restates (they give no current stretch, and the result says
+ * nothing of its values).
+ */
+export function valuesUnchanged(r: RowPlan): boolean {
+  const res = r.result.result;
+  if (!r.isState && !res.existedBefore && !res.existsAfter) return false;
+  if (res.listed) return r.result.outcome === "sources_changed";
+  return r.result.replay.restated.length === 0 && r.restatedAlone.length === 0;
+}
+
+/**
+ * `history_erased` of the deletion `plan` works out, confirmed at `c` (`plan.self`): the rows its
+ * positions touch ("被碰到的行或实体"), as the confirmation event will list them. `receipt`: each
+ * row also carries `to`, which is `c`.
+ */
+async function historyErasedOf(
+  tx: ReadTx,
+  plan: DeletionPlan,
+  c: Seq,
+  receipt: boolean,
+): Promise<HistoryErased> {
+  const touched = await touchedBy(tx, plan.positions, c);
+  const rows = new Map(plan.rows.map((r) => [`${r.table.id}\u0000${r.id}`, r]));
+  return historyErasedFrom(touched, plan.schema.tables, receipt ? c : undefined, (t) => {
+    const r = rows.get(`${t.table}\u0000${t.row}`);
+    return r !== undefined && valuesUnchanged(r);
+  });
+}
+
+/** `history_erased` and its counts from the touched rows (sorted by table ID, then row). */
+function historyErasedFrom(
+  touched: readonly TouchedRow[],
+  tables: readonly CompiledTable[],
+  to: Seq | undefined,
+  unchanged: (t: TouchedRow) => boolean,
+): HistoryErased {
+  if (touched.length === 0) return {};
+  const byId = new Map(tables.map((t) => [t.id as string, t]));
+  const counts = new Map<string, number>();
+  const all = touched.map((t): HistoryErasedRow => {
+    const table = byId.get(t.table);
+    const name = table?.name ?? t.table;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    const isState = table?.kind === "base" && table.time.type === "state";
+    return {
+      target: isState ? { table: name, entity: t.row } : { table: name, row: t.row },
+      from: t.o,
+      ...(to !== undefined ? { to } : {}),
+      ...(unchanged(t) ? { values_unchanged: true as const } : {}),
+    };
+  });
+  return {
+    history_erased: all.slice(0, LIST_LIMIT),
+    history_erased_total: all.length,
+    history_erased_tables: [...counts]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([table, count]) => ({ table, count })),
+  };
 }
 
 export interface PreviewOutcome {
@@ -294,6 +387,7 @@ function previewOf(
   writers: Writers,
   notDeleted: readonly NotDeleted[],
   items = plan.items,
+  history: HistoryErased = {},
 ): DeletionPreview {
   const rows = previewRows(plan);
   const nowEffective: NowEffective[] = [];
@@ -400,6 +494,7 @@ function previewOf(
     ...(cleared.size > 0
       ? { group_keys_cleared: [...cleared].map(([table, count]) => ({ table, count })) }
       : {}),
+    ...history,
     not_deleted: notDeleted,
   };
 }
@@ -419,6 +514,8 @@ async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome
         plan,
         await writersOf(tx, impactOps(plan.items)),
         await notDeletedOf(tx, plan.sourceIds),
+        plan.items,
+        await historyErasedOf(tx, plan, plan.self, false),
       ),
       slot: name,
     },
@@ -855,7 +952,21 @@ export async function confirmDeletion(
         );
         const lists = await replayedItems(tx, input.binding.slot, was.seq, rc);
         const preview: DeletionPreview = {
-          ...replayedPreview(input.binding, await notDeletedOf(tx, input.binding.sources)),
+          ...replayedPreview(
+            input.binding,
+            await notDeletedOf(tx, input.binding.sources),
+            // The touched rows and their stretches, from the deletion's own event as the
+            // tombstone reads them. Whether a row's values are unchanged is the plan's and is not
+            // rebuilt from the log: no row carries it, `rows` being in `omitted` (04-contract-types
+            // `DeleteResult`).
+            historyErasedFrom(
+              (await touchedByDeletion(tx, was.seq)).rows,
+              (await readSlots(tx)).find((x) => x.slot === input.binding.slot)?.compiled.tables ??
+                [],
+              was.seq,
+              () => false,
+            ),
+          ),
           totals: { sources: was.sources, rows: rows.length, derived: 0 },
           rows,
           superseded: lists.superseded.slice(0, LIST_LIMIT),
@@ -946,6 +1057,7 @@ export async function confirmDeletion(
             await writersOf(tx, impactOps(items)),
             await notDeletedOf(tx, input.binding.sources),
             items,
+            await historyErasedOf(tx, plan, seq, true),
           ),
           { id, seq, dueAt, rc },
           vers,
@@ -1185,7 +1297,11 @@ async function withPlan<T>(
  * What a replayed request's receipt lists besides the deletion: the sources are pending deletion
  * now, so the plan is not worked out again; the receipt names the deletion and its event.
  */
-function replayedPreview(b: DeletionBinding, notDeleted: readonly NotDeleted[]): DeletionPreview {
+function replayedPreview(
+  b: DeletionBinding,
+  notDeleted: readonly NotDeleted[],
+  history: HistoryErased = {},
+): DeletionPreview {
   return {
     slot: b.slot,
     kind: "privacy",
@@ -1198,6 +1314,7 @@ function replayedPreview(b: DeletionBinding, notDeleted: readonly NotDeleted[]):
     now_awaiting_total: 0,
     superseded: [],
     superseded_total: 0,
+    ...history,
     not_deleted: notDeleted,
   };
 }
