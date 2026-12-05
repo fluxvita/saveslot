@@ -360,6 +360,12 @@ describe("ResidueRunner", () => {
         );
       let opens = 0;
       const scheduled: (() => void)[] = [];
+      // The retry's run ends with its open: awaited, not polled for (a store opened afresh and a
+      // real clean-up take seconds on a slow machine).
+      let retried = () => {};
+      const retryEnded = new Promise<void>((r) => {
+        retried = r;
+      });
       const runner = new ResidueRunner({
         // Opened afresh each run, as the pool opens a store whose worker failed.
         open: async (_t, fn) => {
@@ -380,6 +386,7 @@ describe("ResidueRunner", () => {
             return await fn(failing);
           } finally {
             await st.close();
+            if (opens === 2) retried();
           }
         },
         ctxFor,
@@ -400,7 +407,9 @@ describe("ResidueRunner", () => {
         await between.close();
       }
       scheduled[0]?.();
-      await expect.poll(() => runner.notDone(TENANT) === undefined && opens === 2).toBe(true);
+      await retryEnded;
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+      expect(opens).toBe(2);
       const after = await testBackend().open({ kind: "pglite", dir }, { create: false });
       open.push(after);
       expect(Number(await progress(after))).toBe(1);
@@ -451,6 +460,47 @@ describe.skipIf(TEST_BACKEND !== "postgres")("controlResidueLock", () => {
         expect(now).toBeDefined();
         await now?.();
       } finally {
+        await other.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a release that fails (its session gone): logged as residue_cleanup_failed with step unlock, the run done; the lock gone with the session",
+    async () => {
+      const dir = join(root, String(n++));
+      const db = await testBackend().open({ kind: "pglite", dir }, { create: true });
+      open.push(db);
+      const { store } = await storeAnswering([{ ok: true }]);
+      // The process's control connection, as one session; ended once the clean-up is done.
+      const control = await secondConnection(dir);
+      const other = await secondConnection(dir);
+      try {
+        const events: [string, Readonly<Record<string, string>>][] = [];
+        const runner = new ResidueRunner({
+          open: async (_t, fn) => {
+            const r = await fn(store);
+            await control.close();
+            return r;
+          },
+          ctxFor,
+          now: () => NOW,
+          warn: (e, f) => events.push([e, f]),
+          tryLock: controlResidueLock(control),
+          schedule: () => ({ cancel() {} }),
+        });
+        expect(await runner.run(TENANT)).toMatchObject({ outcome: "done" });
+        expect(events).toEqual([
+          ["residue_cleanup_failed", expect.objectContaining({ tenant: TENANT, step: "unlock" })],
+        ]);
+        expect(runner.notDone(TENANT)).toBeUndefined();
+        // Not let go by the call, but by the session's end: another process has it now.
+        const theirs = await controlResidueLock(other)(TENANT);
+        expect(theirs).toBeDefined();
+        await theirs?.();
+      } finally {
+        await control.close().catch(() => {});
         await other.close();
       }
     },
