@@ -1091,7 +1091,7 @@ revert        {"as_of_op":10,"item":"pi_…","items":[{"event":22,"field":"f2"}]
 
 L 只在 `[11-10, 11-15)` 上被回掉，两侧的 3000 照旧。
 
-`apply`：
+`apply`（一项的 `fields/<字段 ID>/<k>` 被移除，或状态类表上它的 `span/<字段 ID>/<k>`、`span/existence/<k>` 被移除，它的别的块读得到也一样，在这次写入里不存在，§3.2；只在之后某个删除确认或撤回重述它的地方才又是一项，§5.9）：
 
 | 看什么 | 改什么 |
 |---|---|
@@ -1485,7 +1485,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 `apply`：
 
   - **业务表按来源表落账、以 `results/*` 核对**：先按下面 `base_sources` 一条改来源表，再把这次删除碰到的每一行或实体（有项的字段块或区间块列在 `positions` 里、有项被 `restated` 重述，或列在 `results` 里的）按它在来源表里的全部生效项落账，与 `write.base` 落账是同一个确定性计算（把生效项的值赋给它们的区间、规范化分段，不判定、不重放）；版本表在变了的单元格上加一个版本（意图记为 `deletion`），内容被重述改了的项（搬运项的新值、改成 `no_value` 的写回项）给出的单元格一并换新。落账的结果必须就是 `results` 说的样子，逐项核对：`results` 列出的每个字段的每一段，同一区间上的取值与给出者（`carried` 指向的项；值为空、没有来源的段只核对为空）；状态类表的实体，全部无值区间等于 `results/<k>/existence`；结局为 `deleted` 的行或实体落账后不存在（别的结局不核对存在与否：删除前后都不存在的行也可能因给出者变了而列出）。列出的行或实体里，没列到的字段与段保持原样：在列出的段与无值区间之外，每一段由哪一项给出（或没有项给出、是否记为无值），落账前后相同。碰到了而没列在 `results` 里的行或实体，落账后的单元格必须与原来相同；唯一的例外是删除前后都不存在（不存在或已撤销）的事件类表、无时间表的行，照来源表落账、不核对。任何一处不符，`apply` 以不一致停下，不另算一个样子。`results` 里的行或实体在重放到这里时不存在（创建它的写入的块全已移除，`apply` 当时没有建行），落账时随它的生效项新建。
-  - `base_sources`：去掉字段块列在 `positions` 里的项；`positions` 里列到的状态类表补值段（`schema.switched` 的 `backfill/*/*/*`）对应的 schema 常量贡献同样去掉；按 `restated/*` 写入每个被重述项的生效状态、区间与搬运引用，含 `no_value` 与 `uncovered` 的写回项（`dropped` 的去掉；`candidate`、`awaiting` 的不算生效；同一项两者都有时以 `restated` 为准）。因删除而生效的项在贡献先后里仍排在自己原来的位置。`block_deps` 随之更新。
+  - `base_sources`：去掉字段块列在 `positions` 里的项；`positions` 里列到的状态类表补值段（`schema.switched` 的 `backfill/*/*/*`）对应的 schema 常量贡献同样去掉；按 `restated/*` 写入每个被重述项的生效状态、区间与搬运引用，含 `no_value` 与 `uncovered` 的写回项（`dropped` 的去掉；`candidate`、`awaiting` 的不算生效；同一项两者都有时以 `restated` 为准）。重述为 `no_value` 或 `uncovered` 的项登记为没有值来源的项：它写入时的 `sources` 块不为它读（data-model 03-deletion「删除执行时的版本表」的重放一条）。因删除而生效的项在贡献先后里仍排在自己原来的位置。`block_deps` 随之更新。
   - 被回掉的是哪些项（回退记录 `revert`）不因重述而变；登记的范围按重述后的写回项区间重算（同 §5.7 `revert` 的 `apply`）。
   - `premise_decls`：`positions` 里列到某条声明的 `ops/<i>/premise_valid/<j>` 时，这条声明的范围从本事件起按整条时间线处理（业务时间的副本留到墓碑才清空）；状态的变化由同一操作里的 `premise.changed` 落账。
   - `counts`：整行删除、行因删除而出现或消失时更新行数。
