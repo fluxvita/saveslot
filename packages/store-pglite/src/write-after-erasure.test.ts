@@ -941,6 +941,54 @@ describe("a whole revoke, or its undo, in the stretch is a change", () => {
   );
 });
 
+describe("a changed premise seen in the stretch is not taken back", () => {
+  it(
+    "declared on a ver in the stretch, the place then cleared: the premise stays changed (the value seen cannot be compared)",
+    async () => {
+      // A deletion on a row a declaration names is refused in this version: the declaration comes
+      // after the deletion is confirmed (and, the second time, carried out).
+      const probe = async (x: { row: string; r10: Any; r13: Any }) => {
+        const other = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "9" } }],
+          "a snack of 9",
+        );
+        const decl = await w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row: other.ops[0].target.row,
+              ver: other.ops[0].ver,
+              set: { amount: "10" },
+              premises: [
+                { table: "lunches", row: x.row, fields: ["place"], ver: x.r10.ops[0].ver },
+              ],
+            },
+          ],
+          "10, as the lunch is at the cafe",
+        );
+        const declared = decl.ops[0].premises?.[0]?.state;
+        const read = (await query(s.store, ctx(), { table: "lunches" })) as Any;
+        const ver = read.rows.find((r: Any) => r.row === x.row)?.ver as string;
+        await w(
+          [{ intent: "update", table: "lunches", row: x.row, ver, set: { place: null } }],
+          "no place given",
+          O,
+        );
+        const [d] = await rows("SELECT state FROM premise_decls WHERE op = $1", [decl.seq]);
+        return { declared, state: d?.["state"] };
+      };
+      const [before, after] = await twice(cafeThenPark, probe);
+      // Changed as declared (#13 changed the place; after the execution, from c); the place
+      // cleared afterwards does not take it back: it is empty where the erased stretch reads empty
+      // too, which is no match, the value seen not being readable.
+      expect(before).toEqual({ declared: "changed", state: "changed" });
+      expect(after).toEqual({ declared: "changed", state: "changed" });
+    },
+    T,
+  );
+});
+
 describe("same value and conflicts read the log, not the cells", () => {
   it(
     "an older ver in the stretch: the value seen again is no change, an untouched field merges",
