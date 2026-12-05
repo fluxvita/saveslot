@@ -46,7 +46,7 @@ import {
 import { computedAtRead } from "../rules/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { cellEnds, cellWithheld, uncelledItems, withholdingIn } from "../store/readable-content.ts";
 import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
@@ -783,7 +783,14 @@ export async function asOfInTx(
       const segments = segmentsOf(src, cells);
       // Which ends came from content a deletion still pending removed: judged on the stretches
       // as merged (the decision on interval ends, §1, §2).
-      const ends = stretchEnds(src, cells, segments);
+      // With existence a write-back restored, which has no cell, in effect then (ends.ts
+      // `restoreVotes`); not part of the stretches themselves.
+      const restored = (await withholdingIn(tx))
+        ? (await uncelledItems(tx, src.id, [target.id], point.seq)).filter(
+            (c) => c.rec_from <= point.seq && (c.rec_to === null || c.rec_to > point.seq),
+          )
+        : [];
+      const ends = stretchEnds(src, [...cells, ...restored], segments);
       const revoked = await gone(segments.map((s) => s.values));
       // Ref targets inside an erased stretch then: not revoked, and the row is partially deleted.
       const erasedRefs = await erasedTargets(
