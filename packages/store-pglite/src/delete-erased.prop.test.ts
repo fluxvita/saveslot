@@ -345,12 +345,25 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
       if (r?.ops?.[0]?.ver !== undefined) x.ver = r.ops[0].ver;
       if (r !== undefined) x.fix = r.seq;
     } else if (st.kind === "undo") {
-      // Among the lunches with a correction to undo.
-      const x = pickOf(
-        live.lunches.filter((y) => y.fix !== undefined),
-        st.pick,
-      );
-      if (x?.fix === undefined) continue;
+      // Among the lunches with a correction to undo; with none, a lunch corrected first, so that
+      // an undo step with a lunch present undoes one (the guard below holds on every seed).
+      const x =
+        pickOf(
+          live.lunches.filter((y) => y.fix !== undefined),
+          st.pick,
+        ) ?? pickOf(live.lunches, st.pick);
+      if (x === undefined) continue;
+      if (x.fix === undefined) {
+        const c = await doWrite(say(false), {
+          intent: "correct",
+          table: "lunches",
+          row: x.row,
+          set: { amount: String(st.pick + 5) },
+        });
+        if (c === undefined) continue;
+        if (c.ops?.[0]?.ver !== undefined) x.ver = c.ops[0].ver;
+        x.fix = c.seq;
+      }
       const r = await doWrite(say(false), {
         table: "lunches",
         row: x.row,
