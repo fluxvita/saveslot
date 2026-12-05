@@ -20,6 +20,8 @@ import {
   type ClientFetchBounds,
   ClientFetchLimits,
 } from "./oauth-client-limits.ts";
+import { parseClientProfiles } from "./oauth-profiles.ts";
+import { exchangeRefreshToken } from "./oauth-refresh.ts";
 import {
   ACCESS_TOKEN_SECONDS,
   consentScopes,
@@ -301,7 +303,7 @@ describe("tables", () => {
   it.each([1, 2])(
     "a database of an earlier format (%i: before refresh tokens, before device codes): refused, not upgraded",
     async (earlier) => {
-      expect(OAUTH_FORMAT).toBe(4);
+      expect(OAUTH_FORMAT).toBe(5);
       await control.write((tx) =>
         tx.query("UPDATE control_meta SET value = $1 WHERE key = 'oauth_format'", [
           String(earlier),
@@ -1698,9 +1700,11 @@ describe("the OAuth tables upgraded from format 3", () => {
       try {
         await initControlPlane(db);
         await initOAuthTables(db);
-        // As format 3 left them: no source columns, indexes or constraint.
+        // As format 3 left them: no source columns, indexes or constraint, no profile columns.
         await db.write((tx) =>
-          tx.exec(`ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
+          tx.exec(`ALTER TABLE oauth_grants DROP COLUMN profile;
+            ALTER TABLE oauth_codes DROP COLUMN profile;
+            ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
             DROP INDEX oauth_grants_login; DROP INDEX oauth_grants_login_sid;
             ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid;
             ALTER TABLE oauth_codes DROP COLUMN login_sid;
@@ -1760,6 +1764,116 @@ describe("the OAuth tables upgraded from format 3", () => {
       } finally {
         await db.close();
       }
+    },
+    T,
+  );
+});
+
+describe("the OAuth tables upgraded from format 4", () => {
+  it(
+    "adds the profile columns, empty: a grant made before has the default profile",
+    async () => {
+      const db = await testBackend().open(
+        { kind: "pglite", dir: join(root, "upgrade-from-4") },
+        { create: true },
+      );
+      try {
+        await initControlPlane(db);
+        await initOAuthTables(db);
+        await db.write((tx) =>
+          tx.exec(`ALTER TABLE oauth_grants DROP COLUMN profile;
+            ALTER TABLE oauth_codes DROP COLUMN profile;
+            UPDATE control_meta SET value = '4' WHERE key = 'oauth_format';
+            INSERT INTO tenants (id, owner, cell, database, state)
+              VALUES ('${TENANT}', '${USER}', 'c1', 'd1', 'active');
+            INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at)
+              VALUES ('g-conn', 'connection', 'ci_1', '${TENANT}', '${ID}', '${EXT}', '${NOW}');`),
+        );
+        const told: unknown[] = [];
+        await upgradeTables(db, [OAUTH_TABLES], { now: later(120), onEvent: (e) => told.push(e) });
+        expect(told).toContainEqual(
+          expect.objectContaining({ event: "control_upgrade_step", tables: "oauth", step: "4->5" }),
+        );
+        const upgraded = await openOAuthStore(db);
+        const g = await upgraded.grant("g-conn");
+        expect(g?.clientId).toBe(ID);
+        expect(g).not.toHaveProperty("profile");
+      } finally {
+        await db.close();
+      }
+    },
+    T,
+  );
+});
+
+describe("client profiles (05-surfaces §15 «客户端配置»)", () => {
+  const FIXED = parseClientProfiles(
+    JSON.stringify({ fixed: { client_id_prefixes: ["https://client.example/oauth/"] } }),
+  );
+  const withProfiles = (): OAuthDeps => ({ ...deps(), profiles: FIXED });
+  const credentialOf = async (token: string) =>
+    (await cp().credential(tokenHash(token))) as NonNullable<
+      Awaited<ReturnType<ServerControlPlane["credential"]>>
+    >;
+  const refreshForm = (token: string) =>
+    new URLSearchParams({ grant_type: "refresh_token", refresh_token: token, client_id: ID });
+
+  it(
+    "a code issued to a matching client: its grant has the profile, and its credentials say so",
+    async () => {
+      const c = await issueCode(withProfiles(), {
+        client: CLIENT,
+        redirectUri: CLIENT.redirectUris[0] as string,
+        codeChallenge: CHALLENGE,
+        resource: EXT,
+        user: USER,
+        login: LOGIN,
+        tenant: TENANT,
+        scopes: ["saveslot.read"],
+        name: freshName(),
+        now: NOW,
+      });
+      const r = await redeemCode(deps(), form(c), NOW);
+      const cred = await credentialOf(r.access_token);
+      expect((await store().grant(cred.grant as string))?.profile).toBe("fixed");
+      expect(await checkAudience(store(), EXT)(cred)).toEqual({ profile: "fixed" });
+      // Another address is still refused, profile or not.
+      expect(await checkAudience(store(), "https://moved.example")(cred)).toBe("invalid");
+    },
+    T,
+  );
+
+  it(
+    "fixed at the grant: a setting changed afterwards changes neither a grant made before nor its refreshed tokens",
+    async () => {
+      // Made with no setting: the default profile, kept when the setting names the client later.
+      const before = await redeemCode(deps(), form(await code()), NOW);
+      const refreshed = await exchangeRefreshToken(
+        withProfiles(),
+        refreshForm(before.refresh_token),
+        later(10),
+      );
+      expect(await checkAudience(store(), EXT)(await credentialOf(refreshed.access_token))).toBe(
+        "ok",
+      );
+      // Made under the setting: the profile, kept when the setting no longer names the client.
+      const c = await issueCode(withProfiles(), {
+        client: CLIENT,
+        redirectUri: CLIENT.redirectUris[0] as string,
+        codeChallenge: CHALLENGE,
+        resource: EXT,
+        user: USER,
+        login: LOGIN,
+        tenant: TENANT,
+        scopes: ["saveslot.read"],
+        name: freshName(),
+        now: NOW,
+      });
+      const fixed = await redeemCode(deps(), form(c), NOW);
+      const again = await exchangeRefreshToken(deps(), refreshForm(fixed.refresh_token), later(10));
+      expect(await checkAudience(store(), EXT)(await credentialOf(again.access_token))).toEqual({
+        profile: "fixed",
+      });
     },
     T,
   );

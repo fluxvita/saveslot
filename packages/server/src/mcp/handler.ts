@@ -20,6 +20,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type CallEffect,
   type CallEnd,
+  type ClientProfile,
   ContractError,
   callRecord,
   contractError,
@@ -54,7 +55,8 @@ import {
 } from "../api.ts";
 import { HTTP_STATUS } from "../status.ts";
 import { BUDGET, budgetFor, plain } from "./budget.ts";
-import { instructionsFor } from "./instructions.ts";
+import { ALL_TOOLS, describeFixed } from "./fixed-profile.ts";
+import { fixedInstructions, instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
 import { renderError, renderResult } from "./render.ts";
 import { describe, mayCall, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
@@ -80,6 +82,8 @@ interface Caller {
   readonly ctx: ApiContext;
   /** Its tenant, lent for this request. */
   readonly tenant: ServedTenant;
+  /** The client profile of its credential's grant (05-surfaces §15 «客户端配置»). */
+  readonly profile: ClientProfile;
   /**
    * The request is (or holds) an `initialize` or a `server/discover`, the only results that give
    * `instructions` (05 §11): only then are the slots read to make them.
@@ -150,12 +154,17 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
   const listed = toolsFor(principal);
   const names = new Set<ToolName>(listed.map((t) => t.name));
   const scoped = principal.visibility.kind === "scoped";
+  // The fixed profile (05-surfaces §15 «客户端配置»): `instructions` and texts the same for every
+  // account and credential, schemas in the subset. Its tool list is still the credential's.
+  const fixed = caller.profile === "fixed";
   // The slots it sees, by name and table count: read outside any operation, so no read is
   // recorded (05 §9 «slot 清单» 7, §10.1 rule 1).
   const slots = () => slotList(tenant, principal.visibility);
-  const instructions = caller.handshake
-    ? instructionsFor(names, await slots(), { scoped })
-    : undefined;
+  const instructions = !caller.handshake
+    ? undefined
+    : fixed
+      ? fixedInstructions(ALL_TOOLS)
+      : instructionsFor(names, await slots(), { scoped });
   const server = new Server(
     { name: "saveslot", version },
     {
@@ -179,7 +188,7 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
     }),
   );
   server.setRequestHandler("tools/list", async () => ({
-    tools: listed.map((t) => describe(t, names)),
+    tools: listed.map((t) => (fixed ? describeFixed(t) : describe(t, names))),
   }));
   server.setRequestHandler("tools/call", async (request) => {
     const tool = listed.find((t) => t.name === request.params.name);
@@ -501,6 +510,7 @@ export function handleMcp(
                   principal: who,
                   ctx,
                   tenant,
+                  profile: resolved.profile ?? "default",
                   handshake: isHandshake(parsed),
                   lost,
                   closing,

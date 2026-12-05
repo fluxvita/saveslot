@@ -68,6 +68,7 @@ SELECT pg_reload_conf();
 | `SAVESLOT_ALLOWED_ORIGINS` | 可以在浏览器里直接调用 HTTP 接口的网页来源，逗号分隔；缺省为空，不允许任何网页跨源调用（`/mcp` 始终不允许） | `https://console.example.com` |
 | `SAVESLOT_SETUP_URL` | 可选：你写给用户的接入说明页。设了，只拿到 MCP 地址的 Agent 能从 OAuth 元数据里找到它 | `https://saveslot.example.com/setup` |
 | `SAVESLOT_KNOWN_APPS` | 可选：一个 JSON 文件，按名称、图标和主机列出应用。请求来自名单上某个应用的主机时，授权页显示名单上的名称和图标，不用应用自报的名称（格式见规格 06 §4.1） | `/etc/saveslot/known-apps.json` |
+| `SAVESLOT_CLIENT_PROFILES` | 可选：一个 JSON 文件，列出哪些 OAuth 客户端用默认以外的配置（这一版只有固定配置：`instructions` 与工具说明对所有账户相同，输入 schema 只用函数声明接受的写法），按客户端 ID 的地址前缀或回调主机认。配置在授权时定下，改了只影响之后的授权（格式见规格 06 §4.1） | `/etc/saveslot/client-profiles.json` |
 
 **saveslot 缺省只听本机的回环地址。** 它只说明文 HTTP：要是缺省就听全部网卡，照着文档起一个没加防火墙的实例，网络上的人就能在明文里截到令牌。反向代理和 saveslot 在同一台机器上时，回环地址正好够用。在容器里跑时，反向代理在容器外面，要把 `SAVESLOT_LISTEN` 显式写成 `0.0.0.0:8080`，再只把这个端口交给反向代理（例如只映射到宿主机的 `127.0.0.1`）。
 
