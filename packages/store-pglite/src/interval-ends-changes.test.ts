@@ -504,6 +504,67 @@ const giverStates = (
         "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
       )
     ).rows.map((x) => `"${x.t}"`)[0];
+    /**
+     * Whether `day` is an end the write stated itself for the item `field`/`k` of the write whose
+     * `write.base` is `event`, its contribution not taken away by a deletion still pending confirmed
+     * after the cell was recorded (`recFrom`): 03-deletion «版本表», an end the write stated is
+     * withheld only then; «Whether a contribution is present», its value source and the source of
+     * its interval parameters. Stated: the head's `ops/<i>/valid` gives the day, mode `given`. A
+     * carried value (an adopted candidate, a write-back) is not looked at here.
+     */
+    const statedKept = async (
+      recFrom: number,
+      event: number,
+      field: string,
+      k: number,
+      day: string,
+    ): Promise<boolean> => {
+      const base = await tx.query<{ path: string; body: string | null }>(
+        "SELECT path, body FROM content WHERE seq = $1 AND path IN ('target', 'valid_sources', $2)",
+        [event, `sources/${field}/${k}`],
+      );
+      const at = (p: string) => {
+        const x = base.rows.find((r) => r.path === p)?.body;
+        return x === null || x === undefined ? undefined : JSON.parse(x);
+      };
+      const i = at("target")?.op_index;
+      const intervalFrom = at("valid_sources");
+      const valueFrom = at(`sources/${field}/${k}`);
+      if (typeof i !== "number" || !Array.isArray(intervalFrom) || !Array.isArray(valueFrom))
+        return false;
+      if (valueFrom.some((x: { kind?: string; source?: unknown }) => x.kind !== "value"))
+        return false;
+      const head = (
+        await tx.query<{ h: number | null }>(
+          "SELECT max(seq)::int AS h FROM events WHERE type = 'write.head' AND seq < $1",
+          [event],
+        )
+      ).rows[0]?.h;
+      if (head === null || head === undefined) return false;
+      const valid = (
+        await tx.query<{ body: string | null }>(
+          "SELECT body FROM content WHERE seq = $1 AND path = $2",
+          [head, `ops/${i}/valid`],
+        )
+      ).rows[0]?.body;
+      if (valid === null || valid === undefined) return false;
+      const v = JSON.parse(valid);
+      const stated = [v.from, v.to].some(
+        (e: { mode?: string; value?: string } | undefined) =>
+          e?.mode === "given" && e.value === day,
+      );
+      if (!stated) return false;
+      const sources = [
+        ...new Set([...intervalFrom, ...valueFrom.map((x: { source?: unknown }) => x.source)]),
+      ];
+      if (!sources.every((x) => Number.isInteger(x))) return false;
+      const taken = await tx.query(
+        `SELECT 1 FROM pending_blocks WHERE deletion_seq > $1
+           AND (seq IN (${sources.join(", ")}) OR (seq = $2 AND path = $3) OR (seq = $4 AND path = $5))`,
+        [recFrom, head, `ops/${i}/valid`, event, `fields/${field}/${k}`],
+      );
+      return taken.rows.length === 0;
+    };
     const visit = async (at: number): Promise<boolean> => {
       const r = await tx.query<{
         field_id: string;
@@ -549,6 +610,19 @@ const giverStates = (
         const v = body?.valid ?? body?.seen_valid;
         const states = body?.status !== "dropped" && (v?.from === day || v?.to === day);
         if (states && !pending) return true;
+        // The block giving the cell is listed, but the day is an end the write stated itself and
+        // its contribution is not taken away: given (03-deletion «版本表», "Who gave an end").
+        if (
+          states &&
+          (await statedKept(
+            Number(c.rec_from),
+            Number(c.src_event),
+            c.src_field,
+            c.src_k ?? 0,
+            day,
+          ))
+        )
+          return true;
         if (!states && c.field_id === "existence" && c.revoked === true) {
           if (await visit(Number(c.rec_from) - 1)) return true;
         }
@@ -966,6 +1040,106 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       const days = await daysInAsOf(entity);
       expect(daysOf(days.changes)).not.toContain("2026-11-05");
       expect(text(days)).not.toContain("SECRET");
+    },
+    T,
+  );
+  it(
+    "the check: a day a deleted write stated itself is not a giver's, though the write stated it",
+    async () => {
+      const { entity, ver } = await base();
+      await w("DELETED-W a note for 11-01 to 11-07", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+        set: { note: "lunch" },
+      });
+      const d = await deleteSources("DELETED-W a note for 11-01 to 11-07");
+      // The block giving the note's cell is listed, the day is one the write stated, and the
+      // write's own source is taken away by that deletion, confirmed after the cell's record.
+      expect(await giverStates(entity, d.seq, await fieldIds("note"), "2026-11-07")).toBe(false);
+      const days = await daysInAsOf(entity);
+      expect(daysOf(days.changes)).not.toContain("2026-11-07");
+    },
+    T,
+  );
+  it(
+    "the check: a resolved end whose block a pending deletion lists is not a giver's, the write kept",
+    async () => {
+      const { entity, ver } = await base();
+      const x = await w("DELETED-X a note x from 11-07", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-07",
+        set: { note: "x" },
+      });
+      // No end given: resolved to 11-07, where X's note starts; the block recording it has X
+      // among its deps.
+      await w("a note lunch from 11-01", {
+        intent: "update",
+        entity,
+        ver: x.ops[0].ver,
+        valid_from: "2026-11-01",
+        set: { note: "lunch" },
+      });
+      const d = await deleteSources("DELETED-X a note x from 11-07");
+      expect(await giverStates(entity, d.seq, await fieldIds("note"), "2026-11-07")).toBe(false);
+      const days = await daysInAsOf(entity);
+      expect(daysOf(days.changes)).not.toContain("2026-11-07");
+    },
+    T,
+  );
+  it(
+    "the check: a cell recorded after the deletion that took a write away is not that write's",
+    async () => {
+      const { entity, ver } = await base();
+      const n = await w("DELETED-N a note for 11-01 to 11-07", {
+        intent: "update",
+        entity,
+        ver,
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-07",
+        set: { note: "lunch" },
+      });
+      const d = await deleteSources("DELETED-N a note for 11-01 to 11-07");
+      const later = await w("tea for 11-03 to 11-05", {
+        intent: "update",
+        entity,
+        ver: `v${d.seq}.0`,
+        valid_from: "2026-11-03",
+        valid_to: "2026-11-05",
+        set: { note: "tea" },
+      });
+      // A deletion confirmed before a cell's record takes the write's contribution out of the
+      // replay from then on: no cell recorded after it is given by that write, so the check's
+      // "confirmed after the record" has no cell to tell apart.
+      const after = await s.store.read(async (tx) => {
+        const written = (
+          await tx.query<{ b: number }>(
+            "SELECT min(seq)::int AS b FROM events WHERE type = 'write.base' AND seq > $1",
+            [n.seq],
+          )
+        ).rows[0]?.b;
+        const t = (
+          await tx.query<{ t: string }>(
+            "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE '%\\_\\_ver' AND table_name LIKE 't\\_%'",
+          )
+        ).rows[0]?.t;
+        const q = async (where: string, params: unknown[]) =>
+          (await tx.query(`SELECT 1 FROM "${t}" WHERE ${where}`, params)).rows.length;
+        return {
+          recorded: await q("rec_from > $1", [d.seq]),
+          given: await q("src_event = $1 AND rec_from > $2", [written, d.seq]),
+        };
+      });
+      expect(after.recorded).toBeGreaterThan(0);
+      expect(after.given).toBe(0);
+      expect(await giverStates(entity, later.seq, await fieldIds("note"), "2026-11-07")).toBe(
+        false,
+      );
+      await daysInAsOf(entity);
     },
     T,
   );
