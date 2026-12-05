@@ -292,12 +292,12 @@ export interface SchemaChangeDetail extends ItemBase {
 export interface DeletionState {
   /**
    * store: logically_deleted → physically_deleted. backups: retained → expired. residue (copies in
-   * the database's files after the physical deletion): retained → expired once cleaned up.
+   * the database's files after the physical deletion): listed only while there are some, from the
+   * execution (retained, since then) until the clean-up after it is done; not listed otherwise.
    */
   place: "store" | "backups" | "residue";
   state: "logically_deleted" | "physically_deleted" | "retained" | "expired";
-  /** Always given, but for residue expired: the progress records up to which tombstone, not when. */
-  since?: Instant;
+  since: Instant;
   /** When the next state is expected. */
   due?: Instant;
   overdue?: true;
@@ -307,7 +307,7 @@ export interface DeletionState {
   managed?: boolean;
   /**
    * residue: what the deployment lacks for the in-place clean-up; given, the residue stays (no due)
-   * until it is supplied.
+   * until it is supplied. residue's due: the next try of a clean-up not done (overdue then).
    */
   missing?: Array<"pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle">;
 }
