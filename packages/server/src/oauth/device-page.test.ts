@@ -41,13 +41,16 @@ const signIn = (i: number) => ({
   expiresAt: new Date(Date.parse(clock) + (ending.has(i) ? 59 : 3600) * 1000).toISOString(),
 });
 let loginsBegun: string[] = [];
+/** The client each sign-in begun was given, in order: undefined where none was. */
+let clientsBegun: (string | undefined)[] = [];
 const identity: IdentityProvider = {
   currentUser: async (req: IdentityRequest) => {
     const m = /^s-(\d)$/.exec(req.cookies.get("sid") ?? "");
     return m === null ? undefined : signIn(Number(m[1]));
   },
-  beginLogin: async (_req, returnTo) => {
+  beginLogin: async (_req, returnTo, o) => {
     loginsBegun.push(returnTo);
+    clientsBegun.push(o?.client);
     return {
       kind: "redirect",
       location: `/account/login?return_to=${encodeURIComponent(returnTo)}`,
@@ -110,6 +113,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   loginsBegun = [];
+  clientsBegun = [];
   ending = new Set();
   // A poll's session is issued from the login that approved the code.
   bed.logins.clear();
@@ -273,6 +277,22 @@ describe("the page", () => {
       const r = await getPage(undefined, "?user_code=BCDF-GHJK");
       expect(r.status).toBe(302);
       expect(loginsBegun).toEqual([`${VERIFY}?user_code=BCDF-GHJK`]);
+      // No device code has that user code: the sign-in names no client.
+      expect(clientsBegun).toEqual([undefined]);
+    },
+    T,
+  );
+
+  it(
+    "signed out with a pending code in the address: the sign-in names its client; the bare page, none",
+    async () => {
+      const d = await startDevice();
+      expect((await getPage(undefined, `?user_code=${d.user_code}`)).status).toBe(302);
+      expect((await getPage(undefined, `?user_code=${d.user_code.toLowerCase()}`)).status).toBe(
+        302,
+      );
+      expect((await getPage(undefined)).status).toBe(302);
+      expect(clientsBegun).toEqual(["saveslot-cli", "saveslot-cli", undefined]);
     },
     T,
   );

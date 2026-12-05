@@ -94,3 +94,17 @@ export function goodLogoutClaims(
     events: { [BACKCHANNEL_LOGOUT]: {} },
   };
 }
+
+/** The claims of a good client token at `nowMs`: asking which OAuth client started the login of `state`. */
+export function goodClientClaims(nowMs: number, state: string): Record<string, unknown> {
+  const iat = Math.floor(nowMs / 1000);
+  return {
+    iss: TEST_ISSUER,
+    aud: TEST_AUDIENCE,
+    iat,
+    exp: iat + 60,
+    jti: `client-${++jtis}-${iat}`,
+    purpose: "client",
+    nonce: state,
+  };
+}

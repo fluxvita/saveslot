@@ -128,9 +128,15 @@ export interface IdentityProvider {
   currentUser(req: IdentityRequest): Promise<CurrentUser | undefined>;
   /**
    * Sends a browser with no person to sign in, coming back to `returnTo` (a path of this service,
-   * checked by `safeReturnTo`).
+   * checked by `safeReturnTo`). `client` is the OAuth client of the authorization request that
+   * started it, when one did; the external login keeps it for the platform (02-architecture §12
+   * «发起登录的客户端»), the local accounts do not read it.
    */
-  beginLogin(req: IdentityRequest, returnTo: string): Promise<IdentityResponse>;
+  beginLogin(
+    req: IdentityRequest,
+    returnTo: string,
+    o?: { readonly client?: string },
+  ): Promise<IdentityResponse>;
   /**
    * The paths the provider answers. The server reads a request's form body only for these (a body
    * can be read once: another route's, such as the token endpoint's, is left alone) and calls

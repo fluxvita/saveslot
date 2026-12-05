@@ -776,6 +776,18 @@ export class OAuthStore {
     );
   }
 
+  /** The client of the pending, unexpired device code of a user code; undefined when none is. */
+  async pendingDeviceClient(userCode: string, now: string): Promise<string | undefined> {
+    const r = await this.#db.read((tx) =>
+      tx.query<{ client_id: string }>(
+        `SELECT client_id FROM oauth_device_codes
+           WHERE user_code = $1 AND state = 'pending' AND expires_at > $2`,
+        [userCode, now],
+      ),
+    );
+    return r.rows[0]?.client_id;
+  }
+
   /**
    * Answers a pending, unexpired device code for its user code: approved by `user` of `tenant`
    * under `login`, or denied. Whether there was such a code.

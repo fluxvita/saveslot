@@ -47,6 +47,8 @@ import {
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
 import {
+  GOOD_HEADER,
+  goodClientClaims,
   goodLogoutClaims,
   LOGOUT_HEADER,
   signAssertion,
@@ -1791,6 +1793,32 @@ describe("runServer: the identity provider", () => {
         expect(warned).toContainEqual([
           "external_logout_unknown_account",
           { issuer: "https://platform.example" },
+        ]);
+        // The platform's server asking which client started a login: a POSTed form, answered with
+        // JSON; a body past the form limit is a malformed request, 400.
+        const ask = (body: string) =>
+          send(s, {
+            method: "POST",
+            path: "/oauth/identity/client",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body,
+          });
+        expect((await send(s, { path: "/oauth/identity/client" })).status).toBe(405);
+        const clientToken = signAssertion(GOOD_HEADER, {
+          ...goodClientClaims(Date.parse(NOW), "no-such-state"),
+          iss: "https://platform.example",
+          aud: PUBLIC,
+        });
+        const unknown = await ask(`client_token=${clientToken}`);
+        expect([
+          unknown.status,
+          JSON.parse(unknown.body),
+          unknown.headers["cache-control"],
+        ]).toEqual([200, {}, "no-store"]);
+        const askedHuge = await ask(`client_token=${clientToken}&pad=${"a".repeat(16 * 1024)}`);
+        expect([askedHuge.status, JSON.parse(askedHuge.body)]).toEqual([
+          400,
+          { error: "invalid_request" },
         ]);
       } finally {
         await s.close();
