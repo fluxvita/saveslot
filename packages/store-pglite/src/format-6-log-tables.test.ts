@@ -3,9 +3,12 @@
 // store of format 5 with a deletion in its grace period, upgraded, says what it said (verify,
 // export, replay); one with mismatches is upgraded and carries them over as they were; and each
 // fault made in the new tables (or in the step's filtered reader) fails the step with its class
-// and `seq`, the store left of format 5 and upgraded at the next open. Fictional data.
+// and `seq`, the store left of format 5 and upgraded at the next open. After the upgrade, the
+// deletion's blocks stay unread until it is cancelled, and a block whose checksum format 5 held in
+// upper case is cleared whole and leaves nothing in the store's files. Fictional data.
 
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,9 +19,11 @@ import {
   createOpsContext,
   createTenant,
   exportLog,
+  history,
   type LogTablesFault,
   logVerify,
   previewDeletion,
+  query,
   reconcileLog,
   resolve,
   STORAGE_FORMAT_VERSION,
@@ -27,6 +32,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { requiredPaths } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
@@ -96,9 +102,15 @@ const MEALS = {
 /**
  * A store of format 6 in a new directory, open: a slot, meals written from three messages (one
  * corrected), and the first message's deletion confirmed, in its grace period (its blocks listed in
- * `pending_blocks`). Its anchor store beside it.
+ * `pending_blocks`). Its anchor store beside it, the deletion's ID, and the first meal's row.
  */
-async function made(): Promise<{ dir: string; s: PgliteTenantStore; anchor: AnchorStore }> {
+async function made(): Promise<{
+  dir: string;
+  s: PgliteTenantStore;
+  anchor: AnchorStore;
+  deletion: string;
+  row: string;
+}> {
   const root = tempDir("saveslot-log-tables-");
   const dir = join(root, "tenant");
   const anchor = openFileAnchorStore(join(root, "anchor.json"));
@@ -137,12 +149,21 @@ async function made(): Promise<{ dir: string; s: PgliteTenantStore; anchor: Anch
     return r.rows[0]?.source_id as string;
   });
   const { binding } = (await previewDeletion(s, { sources: [source] })) as Any;
-  await confirmDeletion(s, anchor, ctx(), { binding, handle: "dc_noodles" });
+  const confirmed = (await confirmDeletion(s, anchor, ctx(), {
+    binding,
+    handle: "dc_noodles",
+  })) as Any;
   const pending = await s.read(async (tx) =>
     Number((await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM pending_blocks")).rows[0]?.n),
   );
   expect(pending).toBeGreaterThan(0);
-  return { dir, s, anchor };
+  return {
+    dir,
+    s,
+    anchor,
+    deletion: confirmed.deletion.id as string,
+    row: first.ops[0].target.row as string,
+  };
 }
 
 /** What the log says, read through the normal path: verify, and the export both ways, clock fixed. */
@@ -172,6 +193,21 @@ const tables = (s: PgliteTenantStore) =>
       )
     ).rows.map((r) => r.t),
   );
+
+/** Every file under `dir` holding `marker`, by path relative to it. */
+function filesWith(dir: string, marker: string): string[] {
+  const needle = Buffer.from(marker);
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile() && readFileSync(p).includes(needle)) out.push(p.slice(dir.length + 1));
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
 
 const formatOf = (s: PgliteTenantStore) =>
   s.read(async (tx) =>
@@ -365,6 +401,117 @@ describe("the log's tables in the step from format 5 to 6", () => {
     T,
   );
 
+  it(
+    "a deletion in its grace period: after the upgrade, its words are read neither by query nor by history; cancelled, they are read again",
+    async () => {
+      const { dir, s, anchor, deletion, row } = await made();
+      const reads = async (t: TenantStore) =>
+        JSON.stringify({
+          query: await query(t, ctx(), { table: "meals" }),
+          history: await history(t, ctx(), { table: "meals", row }),
+        });
+      expect(await reads(s)).not.toContain("noodles");
+      await toFormat5(s);
+
+      const t = await current().open(ref(dir));
+      try {
+        expect(await formatOf(t)).toBe(F);
+        expect(await reads(t)).not.toContain("noodles");
+        await resolve(t, ctx(), { id: deletion, decision: "cancel" } as never, { anchor });
+        expect(await reads(t)).toContain("noodles");
+      } finally {
+        await t.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a block whose checksum format 5 held in upper case: after the real upgrade, clearing it empties its value and both checksum columns, and after the residue clean-up neither its value nor that checksum is in the store's files",
+    async () => {
+      const { dir, s } = await made();
+      const block = (
+        await s.read((tx) =>
+          tx.query<{ seq: unknown; path: string }>(
+            `SELECT seq, path FROM log_content c WHERE body IS NOT NULL AND path LIKE 'ops/%'
+              AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
+              ORDER BY seq, path LIMIT 1`,
+          ),
+        )
+      ).rows.map((r) => ({ seq: Number(r.seq), path: r.path }))[0];
+      if (block === undefined) throw new Error("no block");
+      // A value found nowhere else in the store, with its checksum in upper case.
+      const body = JSON.stringify(`XUPPER_${randomBytes(12).toString("hex")}`);
+      const upper = createHash("sha256").update(body, "utf8").digest("hex").toUpperCase();
+      await s.write((tx) =>
+        tx.query(
+          `UPDATE log_content SET body = $3, checksum = NULL, checksum_text = $4
+            WHERE seq = $1 AND path = $2`,
+          [block.seq, block.path, body, upper],
+        ),
+      );
+      // The checksum is its value's, in upper case: verify compares the text, so this block, and
+      // only it, is reported, before and after the upgrade alike.
+      expect((await logVerify(s, ctx())).checksum_mismatch).toEqual([block]);
+      await toFormat5(s);
+
+      const t = await current().open(ref(dir));
+      try {
+        expect(await formatOf(t)).toBe(F);
+        const held = await t.read((tx) =>
+          tx.query("SELECT checksum, checksum_text FROM log_content WHERE seq = $1 AND path = $2", [
+            block.seq,
+            block.path,
+          ]),
+        );
+        expect(held.rows).toEqual([{ checksum: null, checksum_text: upper }]);
+        // What a tombstone does to the blocks it lists (its own event, then `clearBlocks`).
+        await t.write(async (tx) => {
+          const slot = (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id;
+          const op = await appendOperation(tx, {
+            actor: "system",
+            now: "2026-11-30T08:00:00.000Z",
+            events: [
+              {
+                type: "deletion.executed",
+                slot,
+                trigger: "deletion_expiry",
+                blocks: {
+                  target: {
+                    deletion: `pi_${"8".repeat(16)}`,
+                    confirmed_event: 2,
+                    reason: "expiry",
+                  },
+                  positions: [block],
+                },
+              } as never,
+            ],
+          });
+          expect(await clearBlocks(tx, op.op, [block])).toBe(1);
+        });
+        const cleared = await t.read((tx) =>
+          tx.query(
+            "SELECT body, checksum, checksum_text FROM log_content WHERE seq = $1 AND path = $2",
+            [block.seq, block.path],
+          ),
+        );
+        expect(cleared.rows).toEqual([{ body: null, checksum: null, checksum_text: null }]);
+        expect(await t.purgeResidue(["log_content"])).toEqual({ ok: true });
+        expect({ value: filesWith(dir, body), checksum: filesWith(dir, upper) }).toEqual({
+          value: [],
+          checksum: [],
+        });
+      } finally {
+        await t.close();
+      }
+      expect({ value: filesWith(dir, body), checksum: filesWith(dir, upper) }).toEqual({
+        value: [],
+        checksum: [],
+      });
+    },
+    T,
+  );
+
   describe("a fault in the new tables or in the step's filtered reader", () => {
     /** The store of format 5 each case starts from, and the case's own copy of it. */
     let base: string;
@@ -391,9 +538,16 @@ describe("the log's tables in the step from format 5 to 6", () => {
             AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
             ORDER BY seq DESC, path LIMIT 1`,
         );
-        const pending = await one(
-          "SELECT seq, path FROM pending_blocks ORDER BY seq, path LIMIT 1",
-        );
+        // A data block, so an optional one: verify cannot tell it went missing.
+        const p = (
+          await tx.query<{ seq: unknown; path: string; type: string }>(
+            `SELECT p.seq, p.path, e.type FROM pending_blocks p JOIN log_events e ON e.seq = p.seq
+              ORDER BY p.seq, p.path LIMIT 1`,
+          )
+        ).rows[0];
+        if (p === undefined) throw new Error("no pending block");
+        expect(requiredPaths(p.type)).not.toContain(p.path);
+        const pending = { seq: Number(p.seq), path: p.path };
         const last = Number(
           (await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM log_events")).rows[0]?.m,
         );
@@ -458,7 +612,7 @@ describe("the log's tables in the step from format 5 to 6", () => {
     );
 
     it(
-      "a block a pending deletion lists dropped: block_presence at its event",
+      "an optional block a pending deletion lists dropped (verify cannot tell): block_presence at its event",
       async () => {
         expect(await failsWith({ kind: "drop_block", ...at.pending })).toEqual({
           class: "block_presence",
