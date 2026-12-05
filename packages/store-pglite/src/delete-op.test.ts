@@ -3017,6 +3017,70 @@ describe("a deletion as a change of a row: the row its result names, and the fal
   );
 
   it(
+    "a result target that cannot be read: a write to either row answers inconsistent",
+    async () => {
+      const x = await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "lunch X");
+      const rx = x.ops[0].target.row as string;
+      const both = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "X was 20 and Y was 9" }],
+        ops: [
+          { intent: "update", table: "lunches", row: rx, ver: x.ops[0].ver, set: { amount: "20" } },
+          { intent: "insert", table: "lunches", set: { amount: "9" } },
+        ],
+      } as never);
+      const xVer = (both as Any).ops[0].ver as string;
+      const ry = (both as Any).ops[1].target.row as string;
+      const yVer = (both as Any).ops[1].ver as string;
+      // Y's same value from another source: Y stays, its giver swapped by the deletion.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "Y was 9 indeed" }],
+        ops: [
+          {
+            intent: "update",
+            table: "lunches",
+            row: ry,
+            ver: yVer,
+            set: { amount: "9" },
+            evidence_by_field: { amount: [0] },
+          },
+        ],
+      } as never);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("X was 20 and Y was 9")],
+      });
+      const made = await confirm(binding);
+      expect(await outcomes(made.seq)).toEqual({
+        [rx]: "fields_reverted",
+        [ry]: "sources_changed",
+      });
+      // A damaged log: X's result target has no body. It is metadata no deletion lists, so the
+      // judgement cannot tell whether the deletion changed a row; it fails closed.
+      await s.store.write(async (tx) => {
+        await tx.query(
+          `UPDATE content SET body = NULL, checksum = NULL
+           WHERE seq = $1 AND path LIKE 'results/%/target' AND body::jsonb ->> 'row' = $2`,
+          [made.seq, rx] as never,
+        );
+      });
+      const answer = async (row: string, ver: string) => {
+        try {
+          await w([{ intent: "update", table: "lunches", row, ver, set: { amount: "30" } }], "30");
+          return "written";
+        } catch (e) {
+          return (e as Any).detail?.reason as string;
+        }
+      };
+      expect([await answer(rx, xVer), await answer(ry, yVer)]).toEqual([
+        "inconsistent",
+        "inconsistent",
+      ]);
+    },
+    T,
+  );
+
+  it(
     "the fallback, a giver swapped by a deletion another caller confirmed: the caller's version is current",
     async () => {
       const O = `u_${"4".repeat(26)}`;
