@@ -1824,12 +1824,22 @@ describe("writes refused while a migration builds (08 «迁移中的写入»)", 
       expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
         { value: "2", unit: "km" },
       ]);
+      const [undo] = await one<{ op: unknown }>(
+        "SELECT op FROM events WHERE seq = (SELECT max(seq) FROM events)",
+      );
       const r = await runMigration(s.store, { id, now: now() });
       expect([r.outcome, (r as Any).reason, (r as Any).cause]).toEqual([
         "failed",
         "build_failed",
         "constraint",
       ]);
+      // For the service log: where it does not hold and the operation that made it so, no value.
+      expect((r as Any).detail).toMatch(
+        new RegExp(
+          `: table t[0-9]+ field f[0-9]+ row ${r1.ops[0].target.row} by operation ${Number((undo as { op: unknown }).op)}$`,
+        ),
+      );
+      expect((r as Any).detail).not.toContain("km");
       expect(await one("SELECT sv, state FROM schema_versions ORDER BY sv")).toEqual([
         { sv: 1, state: "current" },
         { sv: 2, state: "failed" },

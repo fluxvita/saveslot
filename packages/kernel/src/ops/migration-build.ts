@@ -91,7 +91,7 @@ import {
 } from "./migration-build-state.ts";
 import { BACKFILL_ROWS_PER_BLOCK, backfillBlocks } from "./migration-positions.ts";
 import { brokenBy } from "./schema-change.ts";
-import { brokenRows } from "./schema-checks.ts";
+import { brokenRows, tightenViolations } from "./schema-checks.ts";
 import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
 import { itemsSuperseded, premisesDropped } from "./schema-resolve.ts";
 
@@ -775,7 +775,7 @@ async function switchBuild(
   if (broken > 0)
     throw new MigrationFailed(
       "constraint",
-      `${broken} position(s) breaking a constraint tightened without a backfill`,
+      `${broken} position(s) breaking a constraint tightened without a backfill${(await firstBroken(tx, p)) ?? ""}`,
     );
   const fills = fillBlocks(rebuilt, await rowFills(tx, m.id));
 
@@ -835,6 +835,34 @@ async function switchBuild(
   });
   await dropBuildState(tx, m.id);
   return { outcome: "switched", migration: m.id, to: m.to };
+}
+
+/**
+ * Where a constraint tightened without a backfill first does not hold, for the service log (08
+ * «迁移中的写入»): the table, the field and the row (or entity) by ID, and the operation that put
+ * the cell's value there, as `: table t1 field f2 row r_… by operation 7`; never the value. Read on
+ * the version switched from, current until the switch. Empty when none is found.
+ */
+async function firstBroken(tx: ReadTx, p: Plan): Promise<string | undefined> {
+  const checks = tightenedWithout(p.from.compiled, p.to.compiled);
+  for (const t of p.from.compiled.tables) {
+    if (t.kind !== "base") continue;
+    for (const k of checks.filter((x) => x.table === t.id)) {
+      const [v] = await tightenViolations(tx, t, t.id, [k]);
+      const at = v?.samples[0];
+      if (at === undefined) continue;
+      const row = "row" in at ? at.row : at.entity;
+      const r = await tx.query<{ op: unknown }>(
+        `SELECT e.op FROM ${physical(t).versions} v JOIN events e ON e.seq = v.rec_from
+         WHERE v.row_id = $1 AND v.field_id = $2 AND v.rec_to IS NULL
+         ORDER BY v.rec_from DESC LIMIT 1`,
+        [row, k.field.id],
+      );
+      const op = r.rows[0]?.op;
+      return `: table ${t.id} field ${k.field.id} row ${row}${op !== undefined ? ` by operation ${Number(op)}` : ""}`;
+    }
+  }
+  return undefined;
 }
 
 /** Whether mark `k` of the build state is `me`'s (the step it began is this one). */
