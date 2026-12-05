@@ -343,3 +343,97 @@ describe("timeline: two writes of one request on the same field, inside an erase
     T,
   );
 });
+
+describe("changes across an erased stretch", () => {
+  const changes = (params: Record<string, unknown>): Promise<Any> =>
+    h({ mode: "changes", ...params });
+  const ofRow = (r: Any, row: string) =>
+    r.changes.filter((e: Any) => e.target.row === row || e.target.entity === row);
+
+  it(
+    "a row: o and c in their fixed shapes, nothing between, the result marked",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "one" } }] });
+      const row = a.ops[0].target.row as string;
+      const b = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: a.ops[0].ver, set: { what: "two" } }],
+      });
+      const d = await w({
+        ops: [{ intent: "update", table: "notes", row, ver: b.ops[0].ver, set: { what: "three" } }],
+      });
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
+      const [o, c] = [opOf(b), opOf(later)];
+      await erase(await tableId("notes"), row, o, c);
+
+      const all = await changes({ table: "notes", row, since: 0 });
+      expect(all.partially_deleted).toBe(true);
+      expect(ofRow(all, row).map((e: Any) => Number(e.seq))).not.toContain(opOf(d));
+      const atO = ofRow(all, row).find((e: Any) => Number(e.seq) === o);
+      expect(atO).toMatchObject({
+        intent: "deletion",
+        partially_deleted: true,
+        fields: { "*": { before: true } },
+      });
+      expect(Object.keys(atO.fields)).toEqual(["*"]);
+      expect(atO.fields["*"].after).toBeUndefined();
+      const atC = ofRow(all, row).find((e: Any) => Number(e.seq) === c);
+      expect(atC).toMatchObject({
+        intent: "deletion",
+        partially_deleted: true,
+        fields: { "*": { after: true }, what: { after: "three" } },
+      });
+      expect(atC.fields["*"].before).toBeUndefined();
+      expect(atC.fields.what.before).toBeUndefined();
+
+      // Only c in the window (the operation before c as since): its entry, no result mark.
+      const onlyC = await changes({ table: "notes", row, since: c - 1, until: c });
+      expect(ofRow(onlyC, row).map((e: Any) => Number(e.seq))).toEqual([c]);
+      expect(onlyC.partially_deleted).toBeUndefined();
+      // Inside the stretch only: no entry, the result marked.
+      const inside = await changes({ table: "notes", row, since: o, until: opOf(d) });
+      expect(ofRow(inside, row)).toEqual([]);
+      expect(inside.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "a state entity: o's and c's star a single object, c's fields by stretch with their intervals",
+    async () => {
+      const t1 = await w({
+        ops: [
+          { intent: "insert", table: "topics", valid_from: "2026-11-01", set: { name: "garden" } },
+        ],
+      });
+      const topic = t1.ops[0].target.entity as string;
+      const t2 = await w({
+        ops: [
+          {
+            intent: "update",
+            table: "topics",
+            entity: topic,
+            ver: t1.ops[0].ver,
+            valid_from: "2026-11-05",
+            set: { name: "yard" },
+          },
+        ],
+      });
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "x" } }] });
+      const [o, c] = [opOf(t2), opOf(later)];
+      await erase(await tableId("topics"), topic, o, c);
+      const all = await changes({ table: "topics", entity: topic, since: 0 });
+      expect(all.partially_deleted).toBe(true);
+      const atO = ofRow(all, topic).find((e: Any) => Number(e.seq) === o);
+      expect(atO.fields["*"]).toEqual({ before: true });
+      const atC = ofRow(all, topic).find((e: Any) => Number(e.seq) === c);
+      expect(atC.fields["*"]).toEqual({ after: true });
+      expect(Array.isArray(atC.fields.name)).toBe(true);
+      expect(atC.fields.name.map((x: Any) => x.after)).toEqual(["garden", "yard"]);
+      for (const x of atC.fields.name) {
+        expect(x.before).toBeUndefined();
+        expect(x.valid).toBeDefined();
+      }
+    },
+    T,
+  );
+});
