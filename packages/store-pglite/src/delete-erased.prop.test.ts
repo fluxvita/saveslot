@@ -1,10 +1,12 @@
 // K12 after deletions are carried out (03-deletion «删除执行时的版本表»; 02-architecture «测试矩阵»,
 // "墓碑之后从头重放"): random writes on the three kinds of table (inserts, corrections, a stretch of
-// a state entity set, a revoke of a whole row, a value given by two pieces of evidence) with
-// deletions confirmed among them, then every pending deletion carried out in a random order. Then:
+// a state entity set, a state correction with its default interval, an undo of a correction, a
+// revoke of a whole row, a write given by two pieces of evidence) with deletions confirmed and
+// cancelled among them, then every pending deletion carried out in a random order. Then:
 //
 // - the log replayed from an empty storage gives the same tables, the version tables,
-//   `erased_stretches` and timeless tables' `last_ver` among them;
+//   `erased_stretches` and timeless tables' `last_ver` among them, in one batch and one operation
+//   per batch;
 // - the same plan carried out in another order (the confirmations as they were, the executions
 //   permuted) gives the same version tables and `erased_stretches`.
 //
@@ -22,6 +24,7 @@ import {
   previewDeletion,
   type ReadTx,
   reconcileLog,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -80,7 +83,10 @@ type Step =
       readonly pick: number;
       readonly amount: number;
       readonly place: boolean;
+      readonly two?: boolean;
     }
+  /** Undo the latest correction of a lunch (a write-back carrying the value before it). */
+  | { readonly kind: "undo"; readonly pick: number }
   | { readonly kind: "meal"; readonly day: number; readonly kcal: number; readonly two: boolean }
   | { readonly kind: "mealFix"; readonly pick: number; readonly kcal: number }
   | { readonly kind: "budget"; readonly day: number; readonly amount: number }
@@ -90,9 +96,14 @@ type Step =
       readonly from: number;
       readonly len: number;
       readonly amount: number;
+      readonly two?: boolean;
     }
+  /** A correction of a state entity with no interval: its default interval rests on others. */
+  | { readonly kind: "budgetCorrect"; readonly pick: number; readonly amount: number }
   | { readonly kind: "revoke"; readonly pick: number }
-  | { readonly kind: "delete"; readonly picks: readonly number[] };
+  | { readonly kind: "delete"; readonly picks: readonly number[] }
+  /** Cancel a pending deletion. */
+  | { readonly kind: "cancel"; readonly pick: number };
 
 /** Few distinct values: the same value written again (corroboration) is met. */
 const AMOUNT = fc.integer({ min: 1, max: 4 });
@@ -113,8 +124,10 @@ const steps = fc.array(
         pick: fc.nat(1),
         amount: AMOUNT,
         place: fc.boolean(),
+        two: fc.boolean(),
       }),
     },
+    { weight: 2, arbitrary: fc.record({ kind: fc.constant("undo" as const), pick: fc.nat(1) }) },
     {
       weight: 2,
       arbitrary: fc.record({
@@ -148,6 +161,15 @@ const steps = fc.array(
         from: fc.nat(DAYS.length - 1),
         len: fc.nat(2),
         amount: AMOUNT,
+        two: fc.boolean(),
+      }),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({
+        kind: fc.constant("budgetCorrect" as const),
+        pick: fc.nat(1),
+        amount: AMOUNT,
       }),
     },
     { weight: 1, arbitrary: fc.record({ kind: fc.constant("revoke" as const), pick: fc.nat(1) }) },
@@ -158,6 +180,7 @@ const steps = fc.array(
         picks: fc.array(fc.nat(3), { minLength: 1, maxLength: 2 }),
       }),
     },
+    { weight: 1, arbitrary: fc.record({ kind: fc.constant("cancel" as const), pick: fc.nat(2) }) },
   ),
   { minLength: 5, maxLength: 14 },
 );
@@ -189,7 +212,16 @@ const rows = async (q: string, params: unknown[] = []) =>
     unknown
   >[];
 
-const seen = { runs: 0, confirmed: 0, executed: 0, stretches: 0, refused: 0, twoStretches: 0 };
+const seen = {
+  runs: 0,
+  confirmed: 0,
+  executed: 0,
+  stretches: 0,
+  refused: 0,
+  twoStretches: 0,
+  undone: 0,
+  cancelled: 0,
+};
 
 /**
  * A refusal this version gives (not implemented, not found, …): the step is skipped. An internal
@@ -257,7 +289,11 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
   let n = 0;
   /** The sources said, by text; the rows of each table with their latest `ver`. */
   const said: string[] = [];
-  const live: Record<"lunches" | "meals" | "budget", { row: string; ver: string }[]> = {
+  /** The rows of each table with their latest `ver`, and a lunch's latest correction (its seq). */
+  const live: Record<
+    "lunches" | "meals" | "budget",
+    { row: string; ver: string; fix?: number | undefined }[]
+  > = {
     lunches: [],
     meals: [],
     budget: [],
@@ -300,13 +336,32 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
     } else if (st.kind === "lunchFix") {
       const x = pickOf(live.lunches, st.pick);
       if (x === undefined) continue;
-      const r = await doWrite(say(false), {
+      const r = await doWrite(say(st.two ?? false), {
         intent: "correct",
         table: "lunches",
         row: x.row,
         set: st.place ? { place: `p${st.amount}` } : { amount: String(st.amount) },
       });
       if (r?.ops?.[0]?.ver !== undefined) x.ver = r.ops[0].ver;
+      if (r !== undefined) x.fix = r.seq;
+    } else if (st.kind === "undo") {
+      // Among the lunches with a correction to undo.
+      const x = pickOf(
+        live.lunches.filter((y) => y.fix !== undefined),
+        st.pick,
+      );
+      if (x?.fix === undefined) continue;
+      const r = await doWrite(say(false), {
+        table: "lunches",
+        row: x.row,
+        ver: x.ver,
+        revert: { undo: x.fix },
+      });
+      if (r?.ops?.[0]?.ver !== undefined) x.ver = r.ops[0].ver;
+      if (r !== undefined) {
+        x.fix = undefined;
+        seen.undone++;
+      }
     } else if (st.kind === "meal") {
       const r = await doWrite(say(st.two), {
         intent: "insert",
@@ -335,7 +390,7 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
       const x = pickOf(live.budget, st.pick);
       if (x === undefined) continue;
       const to = st.from + 1 + st.len;
-      await doWrite(say(false), {
+      await doWrite(say(st.two ?? false), {
         intent: "update",
         table: "budget",
         entity: x.row,
@@ -343,10 +398,34 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
         ...(to < DAYS.length ? { valid_to: DAYS[to] } : {}),
         set: { amount: String(st.amount * 1000) },
       });
+    } else if (st.kind === "budgetCorrect") {
+      const x = pickOf(live.budget, st.pick);
+      if (x === undefined) continue;
+      await doWrite(say(false), {
+        intent: "correct",
+        table: "budget",
+        entity: x.row,
+        set: { amount: String(st.amount * 1000 + 500) },
+      });
     } else if (st.kind === "revoke") {
       const x = pickOf(live.lunches, st.pick);
       if (x === undefined) continue;
-      await doWrite(say(false), { intent: "revoke", table: "lunches", row: x.row });
+      const r = await doWrite(say(false), { intent: "revoke", table: "lunches", row: x.row });
+      if (r?.ops?.[0]?.ver !== undefined) x.ver = r.ops[0].ver;
+    } else if (st.kind === "cancel") {
+      const id = pickOf(pending, st.pick);
+      if (id === undefined) continue;
+      try {
+        await resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never);
+        pending.splice(pending.indexOf(id), 1);
+        seen.cancelled++;
+      } catch (e) {
+        if (refused(e)) {
+          seen.refused++;
+          continue;
+        }
+        throw e;
+      }
     } else {
       // Words not pending deletion already: those would be refused as not found.
       const open = said.filter((t) => !gone.has(t));
@@ -394,10 +473,17 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
     });
     seen.executed++;
   }
-  // K12: the log replayed from an empty storage gives the same tables.
-  await scratch.reset();
-  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
-  expect(r.mismatches).toEqual([]);
+  // K12: the log replayed from an empty storage gives the same tables, in one batch and one
+  // operation per batch (a replay in batches meets an event before a later batch's tombstone).
+  for (const batch of [undefined, 1]) {
+    await scratch.reset();
+    const r = await reconcileLog({
+      live: s.store,
+      scratch: scratch.store,
+      ...(batch !== undefined ? { batch } : {}),
+    });
+    expect([batch, r.mismatches]).toEqual([batch, []]);
+  }
   const st = await rows("SELECT row_id, count(*)::int AS n FROM erased_stretches GROUP BY row_id");
   seen.stretches += st.length;
   if (st.some((x) => (x["n"] as number) > 1)) seen.twoStretches++;
@@ -469,6 +555,59 @@ describe("deletions carried out: K12 and the order of execution", () => {
         [1, 0],
       ],
     );
+    // The shapes the replay rule is about, each fixed (03-deletion «删除执行时的版本表», "replay"):
+    // an interval block cleared alone (a state update a later correction's default interval rests
+    // on, its words deleted);
+    await run(
+      [
+        { kind: "budget", day: 0, amount: 5 },
+        { kind: "budgetSet", pick: 0, from: 3, len: 2, amount: 4 },
+        { kind: "budgetCorrect", pick: 0, amount: 4 },
+        { kind: "delete", picks: [1] },
+      ],
+      [[0], [0]],
+    );
+    // a write-back whose own blocks are cleared (an undo carrying the insert's value, the insert's
+    // words deleted);
+    await run(
+      [
+        { kind: "lunch", amount: 1, two: false },
+        { kind: "lunchFix", pick: 0, amount: 3, place: false },
+        { kind: "undo", pick: 0 },
+        { kind: "delete", picks: [2] },
+      ],
+      [[0], [0]],
+    );
+    // a later deletion listing only the earlier one's blocks and its restatement (the insert's two
+    // pieces of evidence deleted apart, an undo carrying its value);
+    await run(
+      [
+        { kind: "lunch", amount: 1, two: true },
+        { kind: "lunchFix", pick: 0, amount: 3, place: false },
+        { kind: "undo", pick: 0 },
+        { kind: "delete", picks: [3] },
+        { kind: "delete", picks: [2] },
+      ],
+      [
+        [0, 1],
+        [1, 0],
+      ],
+    );
+    // an earlier deletion's restatement cleared by the later one's tombstone (a correction back to
+    // the first value, the middle one's two pieces of evidence deleted apart).
+    await run(
+      [
+        { kind: "lunch", amount: 1, two: false },
+        { kind: "lunchFix", pick: 0, amount: 2, place: false, two: true },
+        { kind: "lunchFix", pick: 0, amount: 1, place: false },
+        { kind: "delete", picks: [2] },
+        { kind: "delete", picks: [1] },
+      ],
+      [
+        [0, 1],
+        [1, 0],
+      ],
+    );
     // The guards below count the generated runs only.
     for (const k of Object.keys(seen) as (keyof typeof seen)[]) seen[k] = 0;
     await fc.assert(
@@ -483,5 +622,8 @@ describe("deletions carried out: K12 and the order of execution", () => {
     expect(seen.executed).toBeGreaterThan(RUNS / 2);
     expect(seen.stretches).toBeGreaterThan(RUNS / 2);
     expect(seen.twoStretches).toBeGreaterThan(0);
+    // Undos and cancellations are generated and taken, not only refused.
+    expect(seen.undone).toBeGreaterThan(0);
+    expect(seen.cancelled).toBeGreaterThan(0);
   });
 });
