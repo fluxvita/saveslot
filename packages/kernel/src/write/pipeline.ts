@@ -1178,7 +1178,10 @@ async function keyHolder(
  * records as creating it was an op by external key (its head's `ops/<i>/target`), and that write
  * itself gave the item of its first key field (`fields/<first key field>/0`, in `base_sources`).
  * Without the second half, a deletion moving the first creation to a later hit by key, the key in
- * fact added later, would let the key be transferred a second time.
+ * fact added later, would let the key be transferred a second time. That second half cannot be
+ * reached in this version: a deletion on a table with an external key is refused whole
+ * (ops/deletion-plan.ts `refuseRowShapes`, `external_key`), so no deletion moves a keyed row's
+ * creation, and no test can tell it from its absence. Kept for when such deletions are allowed.
  */
 async function createdWithKey(tx: ReadTx, table: CompiledBaseTable, row: string): Promise<boolean> {
   const first = table.external_key?.[0];
