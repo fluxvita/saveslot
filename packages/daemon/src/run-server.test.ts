@@ -3355,7 +3355,11 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         const cfg = config();
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it.
-        await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) =>
+          tx.query(
+            "ALTER TABLE tenants DROP COLUMN import_holder, DROP COLUMN building_migrations",
+          ),
+        );
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
@@ -3510,7 +3514,11 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         const cfg = config();
         await CursorKeys.createFile(cfg.handleKeyFile);
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
-        await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
+        await c.store.write((tx) =>
+          tx.query(
+            "ALTER TABLE tenants DROP COLUMN import_holder, DROP COLUMN building_migrations",
+          ),
+        );
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),

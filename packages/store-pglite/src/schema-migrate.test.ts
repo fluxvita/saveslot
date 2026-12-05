@@ -2270,10 +2270,11 @@ describe("a request sent again across a switch that dropped its field: its first
 });
 
 // Two processes opening one tenant at once, each taking up the migration a crash left started
-// (08-schema-migration «失败与崩溃»; 02-architecture §7 «锁与格式核对»): the build and switch are one
-// write transaction, every write transaction takes the tenant's write lock first, and the second,
-// once it holds it, finds the migration over. On PostgreSQL only: PGlite has one connection to a
-// database.
+// (08-schema-migration «失败与崩溃»; 02-architecture §7 «锁与格式核对»): the build goes in batches, each
+// step a write transaction under the tenant's write lock and the batch or switch mark of the
+// process taking it. The other, finding that mark, leaves the build to it (building, waiting), or,
+// coming after the switch, finds the migration over. On PostgreSQL only: PGlite has one connection
+// to a database.
 describe.skipIf(TEST_BACKEND !== "postgres")(
   "two processes taking up one migration on opening",
   () => {
@@ -2291,8 +2292,13 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
             resumeMigrations(s.store, { now: now() }),
             resumeMigrations(other, { now: now() }),
           ]);
-          // Each tells how the migration stands once it held the lock: switched, by one of them.
-          expect([...a, ...b].map((x: Any) => x.outcome)).toEqual(["switched", "switched"]);
+          // One built it to the switch; the other found it switched, or left it to that one.
+          const told = [...a, ...b].map((x: Any) =>
+            x.outcome === "building" && x.waiting === true ? "left" : x.outcome,
+          );
+          expect(told).toContain("switched");
+          expect(told.length).toBe(2);
+          expect(told.every((x: string) => x === "switched" || x === "left")).toBe(true);
         } finally {
           await other.close();
         }
