@@ -796,7 +796,7 @@ interface ChangesResult extends CommonResult, PageResult {
     /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）。也用于已执行的删除抹掉的一段的两头（o、c 两条）。 */
     partially_deleted?: true;
   }>;
-  /** 结果的目标里有行或实体有一段被已执行的删除抹掉的记录时间 [o, c) 与窗口有公共的操作号（since < c − 1 且 until ≥ o）：那段时间不是没有变化，而是读不到。条目一条都没有时也带。 */
+  /** 结果的目标里有行或实体有一段被已执行的删除抹掉的记录时间 [o, c) 与窗口有共同的操作（按头事件的操作号）：那段时间不是没有变化，而是读不到。条目一条都没有时也带。 */
   partially_deleted?: true;
 }
 ```

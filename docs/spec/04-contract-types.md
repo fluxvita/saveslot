@@ -795,7 +795,7 @@ interface ChangesResult extends CommonResult, PageResult {
     /** A field's before or after came from a contribution a deletion removed (in its grace period or carried out): that side is not given (data-model "Deletion · Version table"). Also used for the two ends of a stretch an executed deletion erased (the entries at o and c). */
     partially_deleted?: true;
   }>;
-  /** A row or entity of the result's target has a stretch of record time [o, c) an executed deletion erased that shares an operation number with the window (since < c − 1 and until ≥ o): that time is not without changes, it cannot be read. Given also when there is no entry. */
+  /** A row or entity of the result's target has a stretch of record time [o, c) an executed deletion erased that shares an operation with the window (by the operation numbers of head events): that time is not without changes, it cannot be read. Given also when there is no entry. */
   partially_deleted?: true;
 }
 ```
