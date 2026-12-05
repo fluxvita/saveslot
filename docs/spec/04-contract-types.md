@@ -50,7 +50,7 @@ This document writes out the complete design. Parameters, values and operations 
 
 | Which part | What it includes | Where the types are |
 |---|---|---|
-| Privacy deletion | `deletion_preview`, `delete`, canceling a deletion (`cancel` on a `deletion` item); the fields and flags that exist only because of them (`pending_deletion`, `dangling_ref`), the item type `deletion`, the handle `dc_`, and the `deletion` field of `sources` | 4.7, 5.4; `Marks` (section 3), the rows of the `ErrorCode` table that concern deletion (`preview_outdated`, `pending_deletion_source`, `pending_deletion_target`, `executed` of `handle_expired`, and so on) |
+| Privacy deletion | `deletion_preview`, `delete`, canceling a deletion (`cancel` on a `deletion` item); deleting a whole slot (`kind: "slot"`, `slots.cancel_deletion`); the fields and flags that exist only because of them (`pending_deletion`, `dangling_ref`), the item type `deletion`, the handle `dc_`, and the `deletion` field of `sources` | 4.7, 5.4; `Marks` (section 3), the rows of the `ErrorCode` table that concern deletion (`preview_outdated`, `pending_deletion_source`, `pending_deletion_target`, `executed` of `handle_expired`, and so on) |
 | A migration that rebuilds a physical table | adding a field, removing a field, tightening a constraint, changing precision, and changing a unit on a table that has been written to; the state of the migration (`migration`; its progress and `migration_progress` are not given in the first version either) | 5.3 (`SchemaChange`, `SchemaImpact`, `MigrationStatus`); `draft_outdated` and the `table_written` and `migrate_failed` of `not_in_this_version` |
 | Comparison | `log.reconcile` | the `log.reconcile` part of 8.4 |
 | Changing the slot policy | `policy.set` | 8.2 |
@@ -896,6 +896,12 @@ type DeletionPreviewParams =
       sources: SourceId[];
       rows?: Target[];               // @later: remove all contributions to these rows
     })
+  | (CommonParams & {
+      /** Deleting a whole slot. Takes only slot_id: a name gets invalid_argument (param: "slot_id").
+       *  Needs saveslot.delete and the slot in the caller's range; the confirmation (delete) is for user sessions only. */
+      kind: "slot";
+      slot_id: SlotId;
+    })
   | (CommonParams & PageParams & {
       /** Produce the preview again for an existing dc_. Not exposed over MCP. */
       confirm: DeleteConfirm;
@@ -999,6 +1005,51 @@ When it goes back to a backfill value from a schema switch (there is no write to
 
 ```json
 { "currency": { "value": "CNY", "schema_const": { "sv": 3 }, "reason": "later_write_removed" } }
+```
+
+The preview result of **a whole-slot deletion** (`kind: "slot"`, data-model "Deleting a whole slot") has a shape of its own:
+
+```ts
+interface SlotDeletionPreviewResult extends CommonResult {
+  confirm: DeleteConfirm;
+  confirm_expires_at: Instant;
+  kind: "slot";
+  slot: { slot_id: SlotId; name: SlotName; sv: Sv };
+  totals: { tables: number; rows: number; sources: number };
+  /** The open items that will be closed at confirmation (supersession reason deleted; restored on cancellation). At most 50, with the total. */
+  items_closed: Array<{ item: ItemId; type: ItemType }>;
+  items_closed_total: number;
+  /** The privacy deletions in this slot not yet due: each is still executed at its expiry, not postponed by this deletion. */
+  pending_deletions: Array<{ deletion: ItemId; expires_at: Instant }>;
+  /** Connection instances limited to this slot only: not revoked, they can do nothing afterwards; the user decides whether to revoke them.
+   *  The list is given only to user sessions; a connection instance gets only the count: other principals' IDs and names are not given to connection instances. */
+  scoped_connections?: Array<{ id: ConnectionId; name: string }>;
+  scoped_connections_total: number;
+  /** When the grace period would end if confirmed now; at confirmation immediate can be chosen, with no grace period. */
+  grace_until: Instant;
+  /** What will not be deleted: external files, connection instance names, the metadata kept after deletion (event headers and metadata blocks). The schema text and the self-reported labels of operations are cleared here, so they are not listed. */
+  not_deleted: Array<{ kind: "external_file" | "retained_metadata" | "connection_names" }>;
+  local_deferred?: true;
+}
+```
+
+The result of `deletion_preview` is a `DeletionPreviewResult` or a `SlotDeletionPreviewResult` by `kind`; so is the new preview carried by `preview_outdated`.
+
+```json
+{ "kind": "slot", "slot_id": "sl_4KTZ8M2Q9VHB3XCD" }
+```
+```json
+{
+  "confirm": "dc_3Rt8…", "confirm_expires_at": "2026-12-01T10:10:00+08:00", "kind": "slot",
+  "slot": { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "sv": 3 },
+  "totals": { "tables": 4, "rows": 1832, "sources": 2210 },
+  "items_closed": [{ "item": "pi_7Q2W…", "type": "conflict" }], "items_closed_total": 1,
+  "pending_deletions": [],
+  "scoped_connections": [{ "id": "ci_01B…", "name": "iPhone · Ledger helper" }], "scoped_connections_total": 1,
+  "grace_until": "2026-12-08T10:00:00+08:00",
+  "not_deleted": [{ "kind": "external_file" }, { "kind": "retained_metadata" }, { "kind": "connection_names" }],
+  "local_deferred": true
+}
 ```
 
 ### 4.8 `pending`
@@ -1322,7 +1373,7 @@ interface WriteResult extends CommonResult {
    *  The caller reads them itself when needed (history / query). */
   omitted?: Array<"affected_reads" | "derived_values" | "before_values" | "skipped_spans" | "deleted_content"
                   | "unrecorded_ops" | "existing_keys" | "field_results" | "lists">;
-  original_deleted?: { deletion: ItemId };   // the original write hit by the replay has been deleted (its request key is listed by a pending deletion): nothing is written again, and the content is not echoed: ops is empty, omitted has deleted_content, only the original operation number and sv are given; when several deletions list it, the one confirmed first
+  original_deleted?: { deletion: ItemId };   // the original write hit by the replay has been deleted (its request key is listed by a pending deletion): nothing is written again, and the content is not echoed: ops is empty, omitted has deleted_content, only the original operation number and sv are given; when several deletions list it, the one confirmed first. A write whose slot is in the grace period of a whole-slot deletion does not come here: it gets `unknown_table` (04-contract section 5.4)
   job?: JobId;                   // @later
 }
 
@@ -1787,6 +1838,8 @@ Example (adding an optional field to `expenses`; under the default policy `add_o
 interface DeleteParams extends WriteCommonParams {
   /** The dc_… returned by deletion_preview. Executes only; does not preview. */
   confirm: DeleteConfirm;
+  /** Only for a whole-slot deletion: no grace period, due execution follows the confirmation at once. With a dc_ bound to a privacy deletion: invalid_argument (param: "immediate"). */
+  immediate?: true;
 }
 
 interface DeleteResult extends CommonResult {
@@ -1865,6 +1918,38 @@ Example:
   "retained_metadata": ["event_headers", "row_existence", "actors_and_intents"]
 }
 ```
+
+A whole-slot deletion (the `dc_` is bound to a `kind: "slot"` preview) is for user sessions only, and its receipt has a shape of its own:
+
+```ts
+interface SlotDeleteResult extends CommonResult {
+  /** The deletion ID is not the ID of any item: a whole-slot deletion has no deletion item. With immediate there is no cancellation, and no cancel_with. */
+  deletion: {
+    id: ItemId; expires_at: Instant;
+    cancel_with?: { op: "slots.cancel_deletion"; deletion: ItemId };
+  };
+  seq: Seq;
+  kind: "slot";
+  /** name is not given once the slot has been executed (it was cleared with the deletion): the immediate receipt, and a receipt replayed by the same dc_ after execution. */
+  slot: { slot_id: SlotId; name?: SlotName };
+  /** Only with immediate: executed = the execution has completed; deferred = confirmed, due execution completes it later (for example dropping the tables could not get its lock). */
+  execution?: "executed" | "deferred";
+  /** From totals to local_deferred: the preview content recomputed on the state at confirmation, with the same limits; items_closed are the items closed. */
+  totals: SlotDeletionPreviewResult["totals"];
+  items_closed: SlotDeletionPreviewResult["items_closed"];
+  items_closed_total: number;
+  pending_deletions: SlotDeletionPreviewResult["pending_deletions"];
+  scoped_connections?: SlotDeletionPreviewResult["scoped_connections"];
+  scoped_connections_total: number;
+  not_deleted: SlotDeletionPreviewResult["not_deleted"];
+  local_deferred?: true;
+  states: DeletionState[];
+  retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
+  replayed?: true;
+}
+```
+
+The result of `delete` is a `DeleteResult` or a `SlotDeleteResult` by `kind`.
 
 ---
 
@@ -2150,6 +2235,121 @@ Example:
 { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "spare", "sv": 1, "removed_at": "2026-11-19T10:00:00Z" }
 ```
 
+### 8.7 `slots.cancel_deletion`
+
+Given only to user sessions. Cancels a whole-slot deletion within its grace period ([`04-contract.md`](04-contract.md) section 17; data-model "Deleting a whole slot").
+
+```ts
+interface SlotsCancelDeletionParams {
+  /** The deletion ID: deletion.id of the delete receipt, or the deletion carried by name_pending_deletion when creating a slot of the same name.
+   *  By deletion ID, not by slot: after a cancellation the same slot may be confirmed for deletion again, and a cancellation by slot sent again would cancel the later one. */
+  deletion: ItemId;
+}
+
+/** How it is after the cancellation; cancelling one already cancelled returns the same result (no event recorded). */
+interface SlotsCancelDeletionResult {
+  deletion: ItemId;
+  seq: Seq;                     // the operation number of the cancellation event
+  /** name is not given once the slot has later been executed (confirmed again and executed after the cancellation); a resent request gets the same. */
+  slot: { slot_id: SlotId; name?: SlotName };
+  /** The items restored to open (those closed at confirmation). At most 50, with the total. */
+  items_restored: Array<{ item: ItemId; type: ItemType }>;
+  items_restored_total: number;
+  cancelled_at: Instant;
+}
+```
+
+Example:
+
+```json
+{ "deletion": "pi_8VQ3…" }
+```
+```json
+{ "deletion": "pi_8VQ3…", "seq": 1290, "slot": { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger" },
+  "items_restored": [{ "item": "pi_7Q2W…", "type": "conflict" }], "items_restored_total": 1,
+  "cancelled_at": "2026-12-02T08:00:00+08:00" }
+```
+
+### 8.8 `slots.deletion_status`
+
+Given only to user sessions; not in MCP; the session is checked before the deletion ID is looked up. Queries a whole-slot deletion by deletion ID ([`04-contract.md`](04-contract.md) section 17); it can still be queried after execution and after cancellation. Over HTTP it shares `GET /v1/deletions/{id}` with the status of a privacy deletion, dispatched by kind, so the result carries `kind: "slot"`.
+
+```ts
+interface SlotsDeletionStatusParams {
+  deletion: ItemId;             // as in SlotsCancelDeletionParams
+}
+
+interface SlotsDeletionStatusResult {
+  kind: "slot";
+  deletion: ItemId;
+  slot_id: SlotId;
+  /** Given only before execution: after execution the slot's name has been cleared with the deletion. */
+  name?: SlotName;
+  state: "pending" | "cancelled" | "executed";
+  confirmed_at: Instant;
+  expires_at: Instant;          // for an immediate deletion, the instant of confirmation
+  cancelled_at?: Instant;       // when cancelled
+  executed_at?: Instant;        // when executed: the recording instant of the tombstone
+  /** Past its expiry and not yet executed (for example dropping the tables keeps failing to get its lock). */
+  overdue?: true;
+  /** The status and time at each place, the same shape as in the delete receipt. */
+  states: DeletionState[];
+}
+```
+
+Example:
+
+```json
+{ "deletion": "pi_8VQ3…" }
+```
+```json
+{ "kind": "slot", "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "state": "executed",
+  "confirmed_at": "2026-12-01T10:00:00+08:00", "expires_at": "2026-12-08T10:00:00+08:00",
+  "executed_at": "2026-12-08T10:00:04+08:00",
+  "states": [
+    { "place": "store", "state": "physically_deleted", "since": "2026-12-08T10:00:04+08:00" },
+    { "place": "backups", "state": "retained", "since": "2026-12-01T10:00:00+08:00", "managed": false }
+  ] }
+```
+
+### 8.9 `slots.list_deletions`
+
+Given only to user sessions; not in MCP; a connection instance gets `insufficient_scope`. Lists the tenant's whole-slot deletions ([`04-contract.md`](04-contract.md) section 17), including those the user holds no receipt for.
+
+```ts
+interface SlotsListDeletionsParams {
+  state?: "pending" | "cancelled" | "executed";   // not given = all
+  limit?: number;
+  cursor?: Cursor;
+}
+
+interface SlotsListDeletionsResult extends PageResult {
+  /** Newest confirmation first. */
+  deletions: Array<{
+    deletion: ItemId;
+    slot_id: SlotId;
+    /** Given while the slot still exists (pending, or cancelled and not executed since); not after execution. */
+    name?: SlotName;
+    state: "pending" | "cancelled" | "executed";
+    confirmed_at: Instant;
+    expires_at: Instant;
+    cancelled_at?: Instant;
+    executed_at?: Instant;
+    overdue?: true;
+  }>;
+}
+```
+
+Example:
+
+```json
+{ "state": "pending" }
+```
+```json
+{ "deletions": [{ "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "state": "pending",
+  "confirmed_at": "2026-12-01T10:00:00+08:00", "expires_at": "2026-12-08T10:00:00+08:00" }] }
+```
+
 ## 9. Errors
 
 ```ts
@@ -2237,9 +2437,9 @@ The accompanying fields of each error code:
 
 | `code` | `reason` | Other accompanying fields |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first) |
+| `invalid_argument` | `missing` / `malformed` (including a given `valid_to` that is not later than the start of the interval: also when the start is not given and "now" is used) / `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target` (the target of `undo` is an insert or a first creation, a candidate or awaiting-confirmation write that never took effect, the operation number of a schema switch, or there is no change that can be undone: only a same-value corroboration was made, all are no-ops, and so on; see data-model "What write n is") / `event_table_valid_at` / `no_value_now` (a correction without an interval on a state table, where the field has no value at the point "now") / `no_time_table` / `not_state_table` / `state_table` (write: `row` was given on a state table) / `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table` (the `changes` of `history` targets a derived table; `query` gave `valid_at` / `valid_during` on a derived table) / `pending_deletion_source` / `pending_deletion_target` (resolving an item or `undo` on a row / entity affected by a deletion during the grace period; with `target: TargetRef`, `deletions: ItemId[]` (sorted by operation number), `expires_at: Instant` (the latest expiry among them)) / `cross_slot` (the sources of a preview span slots; a premise points to a table visible in another slot; the ops of a write fall in different slots; the `source_ref` of evidence points to source data visible in another slot. `param` tells which one) / `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots` (`slots` is an empty array at issuing or when changing the range) / `connection_inactive` (`connections.update` changing the range: the connection is revoked or disabled) / `slot_not_empty` (`slots.remove`: the slot has records under its name, or has an open schema change item) / `migration_in_progress` (`delete`: a whole-slot deletion, with a migration in progress in the slot) / `name_pending_deletion` (creating a slot, or a `rename_slot` draft at submission or confirmation: a slot of the same name is in the grace period of a whole-slot deletion; answered so only to a user session, with `deletion` and `expires_at`) / `duplicate_name` (`connections.issue`, `update`: duplicate connection name; write: two ops in the same request have the same temporary name `as`) / `tenant_not_empty` (the target tenant of the import is not empty) / writes by external key: `insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / premises of a write: `premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target` (two premises of the same op resolve to the same target) / `premise_target_pending` (the premise points to a row newly created by this request, and that creation did not take effect at the end of the request; with `as?` and `op`) / `no_change` (`schema_draft`: the draft has no change compared with the slot's current version) | `param`; `candidates?: string[]` (the candidate table names of `ambiguous_table`); for `candidate_required`, `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>` (the candidates of the item: index, the write it belongs to, the writer); `example?: object` (a complete correct example of that mode or that parameter); `allowed_values?: string[]` (when the parameter takes a limited set of values: the values accepted in the first version); for `duplicate_external_key`, `ops: number[]` (the indexes of the two ops with the same key); for `premise_duplicate_target`, `premises: number[]` (the indexes of the two premises pointing to the same target); for `external_key_in_use`, `deletions?: ItemId[]` (the key is frozen: all the deletions that freeze it) or `holder?: RowId` (the row that holds it and is not revoked); for `external_key_not_transferable` and `external_key_transferred`, `holder: RowId` (the row that holds, or now holds, this key); for `slot_not_empty` only because of an open schema change item, `cause: "open_schema_change"` and `item: ItemId` (which item to handle first); with `name_pending_deletion`, `deletion: ItemId` and `expires_at: Instant` |
 | `unknown_table` / `unknown_field` | — | `name`, `nearest: string[]` (only visible names, at most 3; an object whose alias equals `name` after the folding comparison of `keymatch@1` has its name first; the rest by edit distance after folding from small to large, ties by the `C` ordering of the name) |
-| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed); `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
+| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `deletion` (`slots.cancel_deletion`, `slots.deletion_status`: there is no such whole-slot deletion; `slots.cancel_deletion` given a per-source deletion ID also carries the extra field `use: "resolve_cancel"`) / `route` (HTTP: no such endpoint) | `deletions?: ItemId[]` (when a row is removed entirely by a deletion during the grace period: all pending deletions that touch its contributions, sorted by operation number; content is not echoed). Rows and source data whose slot is in the grace period of a whole-slot deletion get the same `not_found` as non-existent: no `deletions`, and `unknown` in `sources[]` with no `deletion`; `sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`, `revoked_by: Seq` (restore with `revert: {undo}`) |
 | `derived_readonly` | — | `table`, `base_tables: TableName[]` |
 | `validation_failed` | `write` / `schema` | `details[]`, `current_sv?` (the detail codes of `write` include `rule_eval_failed` and `migrate_failed`: during a migration, a write carrying the old `sv` failed to evaluate against the new version, and this write is rejected instead of making the switch fail) |
@@ -2251,8 +2451,8 @@ The accompanying fields of each error code:
 | `draft_outdated` | `base_version` / `migrating` / `table_written` (at confirmation, the table whose structure the draft changes has been written) / `migrate_failed` (at confirmation, `migrate` failed to evaluate against writes made after the trial run) / `name_taken` (at confirmation, the slot name the draft changes to is already used by another slot) / `backfill_required` (at confirmation, a constraint the draft tightened without giving a `backfill` is violated by values written in the meantime) / `rule_eval_failed` (at confirmation, a derived table the switch is to fill by the new rule fails to evaluate over the current base data) | `current_sv`; for `migrating`, `migration: MigrationStatus`; for `backfill_required`, `details` (the same shape as the `backfill_required` detail of `schema_draft`) |
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail` (with the new `item_ver`) |
-| `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at` |
-| `preview_outdated` | — | `preview: DeletionPreviewResult` (with the new `dc_`) |
+| `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed; also `slots.cancel_deletion` on a whole-slot deletion past its grace period): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at`; `slots.cancel_deletion` gives only `expires_at` |
+| `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult` (with the new `dc_`) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
@@ -2279,9 +2479,12 @@ Which operations return which error codes:
 | `write` | `unknown_table`, `unknown_field`, `not_found` (including the row a premise points to), `revoked`, `derived_readonly`, `validation_failed`, `read_first`, `schema_incompatible`, `too_large` (including `premise_entries`, `premise_fan_in`) |
 | `resolve` | `not_found`, `item_closed`, `confirmation_mismatch`, `read_first`, `draft_outdated` (`table_written` / `migrate_failed` / `name_taken` / `backfill_required` / `rule_eval_failed`: the `confirm` of a `schema_change`), and those the triggered write may return |
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` |
-| `delete` | `handle_expired`, `preview_outdated` |
+| `delete` | `handle_expired`, `preview_outdated`; a whole-slot deletion also `invalid_argument` (`migration_in_progress`), `insufficient_scope` (`required_scope: "user_session"`) |
 | `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` or `connections.update` that does not exist: `slot`); `connections.update`: `invalid_argument` (`mutually_exclusive`, `missing`, `empty_slots`, `connection_inactive`, `duplicate_name`) |
 | `slots.remove` | `not_found` (`slot`) |
+| `slots.cancel_deletion` | `insufficient_scope` (a connection instance, before the ID is looked up), `not_found` (`deletion`), `item_closed` (`expired`) |
+| `slots.deletion_status` | `insufficient_scope` (a connection instance, before the ID is looked up), `not_found` (`deletion`) |
+| `slots.list_deletions` | `insufficient_scope` (a connection instance), `handle_expired` |
 | `policy.get` | `not_found` (`slot`) |
 | `policy.set` | `not_found` (`slot`), `invalid_argument` (`auto_apply`: an unknown or repeated category), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |
 | `log.reconcile` | `rate_limited` (`busy`: the same tenant already has one running) |
