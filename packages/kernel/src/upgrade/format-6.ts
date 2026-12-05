@@ -14,7 +14,7 @@
 // well (an exception to K3, 02-architecture §2): `log.reconcile` compares it.
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
-import { setEntityKeys, versionsOfTable } from "../apply/entity-keys.ts";
+import { keyVersionsOf, setEntityKeys } from "../apply/entity-keys.ts";
 import { indexSet } from "../apply/indexes.ts";
 import { keyedTable } from "../apply/key-fields.ts";
 import { ENTITY_KEYS_DDL, KERNEL_FUNCTIONS_DDL } from "../store/format-v1.ts";
@@ -79,7 +79,7 @@ async function run(tx: UpgradeTx): Promise<void> {
     if (had === undefined || builtIn(t) > builtIn(had)) keyed.set(t.id, t);
   }
   for (const t of keyed.values())
-    await setEntityKeys(tx, t, t.physical.table, await versionsOfTable(tx, t.id));
+    await setEntityKeys(tx, t, t.physical.table, await keyVersionsOf(tx, t.id));
 }
 
 /** The version a physical base table was built in: its name's `_v<n>`. */

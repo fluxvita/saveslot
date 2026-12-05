@@ -59,12 +59,7 @@ import {
   type StoredItem,
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
-import {
-  KeyConversionError,
-  setEntityKeys,
-  setLastRecFrom,
-  versionsOfTable,
-} from "./entity-keys.ts";
+import { KeyConversionError, keyVersionsOf, setEntityKeys, setLastRecFrom } from "./entity-keys.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
@@ -1599,6 +1594,9 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
     case "slot_remove":
       for (const t of c.tables) {
         await tx.query("DELETE FROM counts WHERE table_id = $1", [t]);
+        // Kept for the rule's sake (02-architecture §8 «存储格式 v1»): only a slot no write ever
+        // reached is removed (ops/slots.ts `assertEmpty`), so no table of it, current or retired,
+        // has a row here.
         await tx.query("DELETE FROM entity_keys WHERE table_id = $1", [t]);
       }
       await tx.query("DELETE FROM catalog WHERE slot_id = $1", [c.slot]);
@@ -1852,7 +1850,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "entity_key":
       await keyed(seq, async () =>
-        setEntityKeys(tx, c.table, c.table.physical.table, await versionsOfTable(tx, c.table.id), [
+        setEntityKeys(tx, c.table, c.table.physical.table, await keyVersionsOf(tx, c.table.id), [
           c.entity,
         ]),
       );
@@ -1863,7 +1861,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
     case "entity_keys_switch":
       for (const x of c.tables) {
         if (x.rebuilt) {
-          const versions = await versionsOfTable(tx, x.table.id);
+          const versions = await keyVersionsOf(tx, x.table.id);
           await keyed(seq, () => setEntityKeys(tx, x.table, x.table.physical.table, versions));
         } else await setLastRecFrom(tx, x.table.id, x.table.physical.table);
       }
