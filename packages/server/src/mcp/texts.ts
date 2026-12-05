@@ -356,7 +356,7 @@ export const PENDING = {
 export const WRITE = {
   title: "Save, update or correct this user's records",
   description: [
-    "Write one or more records to base tables of one slot. Not all or nothing: an error refuses the whole request, but an op that conflicts with a change made since your read, or has to wait for confirmation, is held back alone and the other ops take effect. When they must stand only together, undo that write with `revert`.",
+    "Write one or more records to base tables of one slot. Not all or nothing: an error refuses the whole request, but the part of an op that becomes a conflict candidate (as when the row changed after the `ver` you read) or has to wait for confirmation is held back, and everything else takes effect. The receipt is then `pending` and gives each field's result (`applied`, `candidate`, `awaiting`, ...): read it rather than sending the op again. To take back what took effect, give one `revert` per row or entity written; it does not settle the conflict or confirmation items the held-back part left.",
     "The intent is one of four: `insert` a new record; `update` when something changed or more is known; `correct` when the value was recorded wrongly in the first place; `revoke` when the record should not exist (its history is kept).",
     { text: "A `correct` also finds the tasks that read the wrong value.", later: "P2" },
     "When changing an existing row, bring back the `ver` and `sv` you read.",
@@ -394,7 +394,7 @@ export const WRITE = {
       { text: 'A source already stored: `{kind: "source_ref", id}`.', later: "P2" },
     ],
     ops: [
-      'One or more operations on one slot, in order. An error refuses them all; an op that conflicts or waits for confirmation leaves the others in effect. Each: `intent`; `table`; `row` (`r_…`, an existing row of an event table or a table without time), or `entity` / `entity_key` (a state table); `ver` as read; `set` (field name → value; a value with a unit as `{value, unit}`; `null` clears an optional field); for state tables `valid_from` (included) and `valid_to` (not included; `next_change` by default, or `open`); `revert: {undo: n, include_later?}` instead of `set`; `evidence_refs` (indexes into the request\'s `evidence`). Tell "it changed" (`update`) from "it was recorded wrongly" (`correct`).',
+      'One or more operations on one slot, in order. An error refuses them all; the part of an op that conflicts or waits for confirmation is held back and the rest takes effect, as the receipt gives per field. Each: `intent`; `table`; `row` (`r_…`, an existing row of an event table or a table without time), or `entity` / `entity_key` (a state table); `ver` as read; `set` (field name → value; a value with a unit as `{value, unit}`; `null` clears an optional field); for state tables `valid_from` (included) and `valid_to` (not included; `next_change` by default, or `open`); `revert: {undo: n, include_later?}` instead of `set`; `evidence_refs` (indexes into the request\'s `evidence`). Tell "it changed" (`update`) from "it was recorded wrongly" (`correct`).',
       "`external_key`: the record's key in the system it comes from.",
       {
         text: '`as`: a temporary name for a new row, used later in the request as `"@p1"`.',
