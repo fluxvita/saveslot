@@ -27,6 +27,7 @@ export {
   reconcileBuilding,
   resumeMigrations,
   runMigration,
+  withdrawCutMarks,
 } from "./migration-build.ts";
 export type { MarkOwner } from "./migration-build-state.ts";
 export * from "./notices.ts";

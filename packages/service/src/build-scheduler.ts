@@ -16,6 +16,7 @@ import {
   type MigrationStepResult,
   reconcileBuilding,
   type TenantStore,
+  withdrawCutMarks,
 } from "@fluxvita/saveslot-kernel";
 import type { BuildingDirectory, TenantId } from "./control-plane.ts";
 import type { ControlDb } from "./server-control-plane.ts";
@@ -81,7 +82,7 @@ export interface BuildSchedulerOptions {
   readonly onResult?: (tenant: TenantId, r: MigrationStepResult) => void;
   /** What went wrong outside a step's result: its code, no message. */
   readonly onError?: (
-    what: "scan" | "step" | "lock" | "record",
+    what: "scan" | "step" | "lock" | "record" | "withdraw",
     error: unknown,
     at?: { readonly tenant: TenantId; readonly migration: string },
   ) => void;
@@ -99,6 +100,14 @@ export class BuildScheduler {
   readonly #held = new Map<string, Held>();
   /** The builds a newer process made: not tried again while this process runs. */
   readonly #newer = new Set<string>();
+  /**
+   * The builds this process went on with when the control database's connection broke, with who
+   * began their marks then: those marks are withdrawn once it is back (`reconnected`).
+   */
+  readonly #cut = new Map<
+    string,
+    { readonly tenant: TenantId; readonly migration: string; readonly owner: MarkOwner }
+  >();
   readonly #running = new Set<Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
   #scanning: Promise<void> | undefined;
@@ -228,8 +237,34 @@ export class BuildScheduler {
    * go without releasing anything, and tried again by the turns once it is back.
    */
   connectionLost(): void {
-    for (const h of this.#held.values()) h.live = false;
+    const owner = this.#o.owner();
+    for (const [key, h] of this.#held) {
+      h.live = false;
+      this.#cut.set(key, { tenant: h.tenant, migration: h.migration, owner });
+    }
     this.#held.clear();
+  }
+
+  /**
+   * The control database's connection is back (02-architecture §7 «推进中的构建»): the marks this
+   * process began on the builds it went on with when it broke are withdrawn, each under its
+   * tenant's write lock, whoever holds the build's lock by now. The step they began was cut and is
+   * not counted. One that cannot be withdrawn now (the tenant not lent) is tried again at the next
+   * reconnection, or counted by the next step, as a crash's.
+   */
+  async reconnected(): Promise<void> {
+    const cut = [...this.#cut];
+    this.#cut.clear();
+    await Promise.all(
+      cut.map(async ([key, c]) => {
+        try {
+          await this.#o.use(c.tenant, (t) => withdrawCutMarks(t.store, c.migration, c.owner));
+        } catch (e) {
+          if (!this.#cut.has(key)) this.#cut.set(key, c);
+          this.#o.onError?.("withdraw", e, { tenant: c.tenant, migration: c.migration });
+        }
+      }),
+    );
   }
 
   /** No more turns; the steps under way end (a step is not cut), and the locks are let go. */

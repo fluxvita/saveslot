@@ -325,6 +325,25 @@ export function reconcileBuilding(
   });
 }
 
+/**
+ * The marks `owner` began on migration `id`'s build withdrawn, under the tenant's write lock: the
+ * step they began was cut by the control database's break, which is not counted (02-architecture
+ * §7 «推进中的构建»; 08 «重试的上限计的是没有进展的次数»). Done once reconnected, whoever holds the
+ * build's lock by then; a mark someone else began is left. How many were withdrawn.
+ */
+export function withdrawCutMarks(
+  store: TenantStore,
+  id: string,
+  owner: MarkOwner,
+): Promise<number> {
+  return store.write(async (tx) => {
+    let n = 0;
+    for (const kind of ["batch", "switch"] as const)
+      if (await withdrawMark(tx, id, kind, owner)) n++;
+    return n;
+  });
+}
+
 /** A point of a step where a test injects a failure or waits. */
 export type MigrationStepPoint = "versions" | "positions" | "build" | "switch";
 

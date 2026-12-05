@@ -565,6 +565,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       state = "ready";
       serving = true;
       warn("control_database_reconnected", { ms: String(Math.round(performance.now() - started)) });
+      // The marks of the steps the break cut, withdrawn under each tenant's write lock.
+      void builds?.reconnected();
       return;
     }
   };

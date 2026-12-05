@@ -1139,6 +1139,65 @@ describe("TenantPool and BuildScheduler: a migration left started", () => {
     },
     T,
   );
+
+  it(
+    "the control database's connection broke and came back: the marks this process began under it withdrawn, another's left",
+    async () => {
+      const m = `m_${"3".repeat(16)}`;
+      const e = await leftStarted(m);
+      const p = pool();
+      // The build started, then a batch mark of this process's first connection, and a switch
+      // mark of another process, as their steps were cut.
+      await p.use(e.id, (t) => migrationStep(t.store, { id: m, now: NOW }));
+      const mark = (process: string) => JSON.stringify({ at: NOW, connection: 1, process });
+      await p.use(e.id, (t) =>
+        t.store.write((tx) =>
+          tx.query("UPDATE migration_builds SET batch_mark = $1, switch_mark = $2", [
+            mark("test"),
+            mark("other"),
+          ]),
+        ),
+      );
+      const marks = () =>
+        p.use(e.id, (t) =>
+          t.store.read(
+            async (tx) =>
+              (
+                await tx.query<{ batch_mark: string | null; switch_mark: string | null }>(
+                  "SELECT batch_mark, switch_mark FROM migration_builds",
+                )
+              ).rows,
+          ),
+        );
+      const { l } = locks();
+      // The step the scheduler lends this tenant for waits until the test lets it go on.
+      let go = () => {};
+      const gate = new Promise<void>((r) => {
+        go = r;
+      });
+      let lent = 0;
+      let connection = 1;
+      const b = scheduler(p, l, {
+        owner: () => ({ process: "test", connection }),
+        use: async (tenant, fn) => {
+          if (tenant === e.id && lent++ === 0) await gate;
+          return p.use(tenant, fn);
+        },
+      });
+      await b.scan();
+      expect(b.held.filter((x) => x.startsWith(e.id))).toEqual([`${e.id} ${m}`]);
+      b.connectionLost();
+      expect(b.held.filter((x) => x.startsWith(e.id))).toEqual([]);
+      // Back on the second connection: the first one's mark withdrawn under the write lock.
+      connection = 2;
+      await b.reconnected();
+      expect(await marks()).toEqual([{ batch_mark: null, switch_mark: mark("other") }]);
+      go();
+      await b.stop();
+      await p.closeAll();
+    },
+    T,
+  );
 });
 
 // At most `maxOpen` tenants hold a connection (02-architecture §7 «连接»): the idle tenant unused for
