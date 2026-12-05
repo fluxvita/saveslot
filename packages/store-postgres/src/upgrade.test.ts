@@ -1,18 +1,23 @@
 // The in-place upgrade of a store on a PostgreSQL server (02-architecture §8 «格式版本、导出、导入与恢复»;
 // kernel store/upgrade.ts): opened by a version of a later format, a store is upgraded, its format
 // read again under the tenant's lock first, each step a write transaction under that lock whose
-// last statement sets the format. The kernel has no step yet (format 5 is the only one); these cases give
-// the backend a format and steps of their own (PostgresBackendOptions `formatUpgrade`).
+// last statement sets the format. Most cases give the backend a format and steps of their own
+// (PostgresBackendOptions `formatUpgrade`); one runs the kernel's step from format 5 with a fault in
+// its log tables' part, to see how a failed proof that the log is unchanged is told.
 
 import {
+  createOpsContext,
+  createTenant,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
   runUpgradeStep,
   type SqlUpgradeStep,
   STORAGE_FORMAT_VERSION,
   sqlStep,
+  type UpgradeStepSpec,
   type UpgradeTx,
 } from "@fluxvita/saveslot-kernel";
+import { toFormat5InTx } from "@fluxvita/saveslot-kernel/testing";
 import { describe, expect, it } from "vitest";
 import { PostgresBackend, type PostgresTenantStore } from "./backend.ts";
 import { Connection } from "./connection.ts";
@@ -48,7 +53,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
   const pg = testPostgres(cell);
 
   /** A backend of format `format` with `steps`, its events kept in `seen`. */
-  const backend = (seen: Seen[] = [], format?: number, steps: readonly SqlUpgradeStep[] = []) =>
+  const backend = (seen: Seen[] = [], format?: number, steps: readonly UpgradeStepSpec[] = []) =>
     new PostgresBackend({
       cells: { [CELL]: pg.cell },
       ...(format !== undefined ? { formatUpgrade: { format, steps } } : {}),
@@ -289,6 +294,94 @@ describe.skipIf(cell === undefined)("against a server", () => {
             backend([], F + 1, [step(OLDEST_UPGRADABLE_FORMAT - 1), step(F)]).open(pg.ref(db), {}),
           ),
         ).toBe("format_too_old");
+      },
+      T,
+    );
+  });
+
+  // The kernel's step from format 5 to 6 proves the log unchanged; when the proof fails, the error
+  // and the event say which class of mismatch and at which `seq`, never a value, and there is no
+  // SQLSTATE: it is not a statement that failed (02-architecture §8 «失败»).
+  describe("the step from format 5 to 6, its proof that the log is unchanged failing", () => {
+    const TENANT = `tn_${"5".repeat(26)}`;
+
+    /** A store with a tenant made (events in its log), taken back to format 5, closed. */
+    async function atFormat5(): Promise<string> {
+      const db = pg.name();
+      const s = await pg.backend.open(pg.ref(db), { create: true });
+      try {
+        await createTenant(
+          s,
+          createOpsContext({
+            tenant: TENANT,
+            actor: `u_${"3".repeat(26)}`,
+            trigger: null,
+            task: "w",
+            visibility: { kind: "all" },
+            idempotency_window: 600_000,
+            idempotency_key_window: 86_400_000,
+            now: "2026-11-06T07:00:00.000Z",
+            confirmation: null,
+          }),
+        );
+        await s.write((tx) => toFormat5InTx(tx));
+      } finally {
+        await s.close();
+      }
+      return db;
+    }
+
+    const logTablesIn = async (db: string) =>
+      (
+        await pg.sql(
+          db,
+          `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public'
+            AND tablename IN ('events', 'content', 'log_events', 'log_content') ORDER BY 1`,
+        )
+      ).rows.map((r) => r["t"]);
+
+    it(
+      "a header changed in the new table: upgrade_failed with the class and seq, no SQLSTATE, told without a value; left of format 5, upgraded at the next open",
+      async () => {
+        const db = await atFormat5();
+        expect([await formatIn(db), await logTablesIn(db)]).toEqual([5, ["content", "events"]]);
+        const seen: Seen[] = [];
+        const failed = await backend(seen, F, [
+          { from: 5, logTablesFault: { kind: "alter_header", seq: 1 } },
+        ])
+          .open(pg.ref(db), {})
+          .then(
+            async (opened) => {
+              await opened.close();
+              return undefined;
+            },
+            (e: unknown) => e,
+          );
+        expect(failed).toBeInstanceOf(PostgresStoreError);
+        const e = failed as PostgresStoreError;
+        expect({ code: e.code, step: e.step, sqlState: e.sqlState, mismatch: e.mismatch }).toEqual({
+          code: "upgrade_failed",
+          step: "5->6",
+          sqlState: undefined,
+          mismatch: { class: "header", seq: 1 },
+        });
+        expect(seen.at(-1)).toEqual({
+          event: "upgrade_failed",
+          fields: { database: db, step: "5->6", mismatch: "header", seq: 1 },
+        });
+        // The header names the tenant: neither the error nor the event quotes it.
+        expect(e.message).not.toContain(TENANT);
+        expect(JSON.stringify(seen)).not.toContain(TENANT);
+        // Rolled back whole: format 5, its old tables, no new ones.
+        expect([await formatIn(db), await logTablesIn(db)]).toEqual([5, ["content", "events"]]);
+
+        // The kernel's own step, without the fault: upgraded at the next open.
+        const t = await pg.backend.open(pg.ref(db), {});
+        await t.close();
+        expect([await formatIn(db), await logTablesIn(db)]).toEqual([
+          F,
+          ["log_content", "log_events"],
+        ]);
       },
       T,
     );
