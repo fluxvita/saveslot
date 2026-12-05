@@ -112,7 +112,12 @@ const appendApply = (events: NewEvent[]) =>
 const lastSeq = async () =>
   Number((await rows<{ seq: unknown }>("SELECT max(seq) AS seq FROM events"))[0]?.seq);
 
-const confirm = async (slot: string, deletion = DEL, maxIds = { table: "t2", rule: null }) => {
+const confirm = async (
+  slot: string,
+  deletion = DEL,
+  maxIds = { table: "t2", rule: null },
+  extra: Record<string, unknown> = {},
+) => {
   const seq = (await lastSeq()) + 1;
   const t = now();
   return appendApply([
@@ -133,6 +138,7 @@ const confirm = async (slot: string, deletion = DEL, maxIds = { table: "t2", rul
         positions: [],
         max_ids: maxIds,
         deletions: [],
+        ...extra,
       },
     },
   ]);
@@ -152,7 +158,14 @@ const cancel = (slot: string, deletion = DEL) => {
 };
 const tombstone = (
   slot: string,
-  o: { upto: number; confirmed: number; deletion?: string; maxIds?: object; listed?: object[] },
+  o: {
+    upto: number;
+    confirmed: number;
+    deletion?: string;
+    maxIds?: object;
+    listed?: object[];
+    dueAt?: string;
+  },
 ) =>
   s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
@@ -167,7 +180,7 @@ const tombstone = (
           blocks: {
             target: { deletion: o.deletion ?? DEL, reason: "expiry", upto: o.upto },
             positions: [],
-            confirmed: { seq: o.confirmed, due_at: "2026-11-12T03:00:00.000Z" },
+            confirmed: { seq: o.confirmed, due_at: o.dueAt ?? "2026-11-12T03:00:00.000Z" },
             max_ids: (o.maxIds ?? { table: "t2", rule: null }) as never,
             ...Object.fromEntries((o.listed ?? []).map((d, k) => [`deletions/${k}`, d])),
           },
@@ -881,6 +894,96 @@ describe("a request key used again past its window", () => {
       expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
         [],
       );
+    },
+    T,
+  );
+});
+
+describe("the tombstone against its confirmation, and what it clears", () => {
+  it(
+    "the confirming operation's own task and idempotency key are cleared, its request key row gone",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const c = (
+        await confirm(diary, DEL, undefined, {
+          task: "tidy-up",
+          idempotency: { key: "delete-diary-1", fingerprint: "a".repeat(64) },
+        })
+      ).events[0]?.seq as number;
+      expect(await rows("SELECT key FROM request_keys WHERE op = $1", [c])).toEqual([
+        { key: "delete-diary-1" },
+      ]);
+      const tb = (await tombstone(diary, { upto: c, confirmed: c })).events[0]?.seq as number;
+      expect(
+        await rows<{ path: string; by: number; held: boolean }>(
+          `SELECT path, removed_by::int AS by, (body IS NOT NULL) AS held FROM content
+           WHERE seq = $1 AND path IN ('task', 'idempotency') ORDER BY path`,
+          [c],
+        ),
+      ).toEqual([
+        { path: "idempotency", by: tb, held: false },
+        { path: "task", by: tb, held: false },
+      ]);
+      expect(await rows("SELECT key FROM request_keys WHERE op = $1", [c])).toEqual([]);
+      const v = await s.store.read((tx) => verifyLog(tx));
+      expect(v.checksum_mismatch).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "log.verify finds a data block of the slot, up to upto, that the tombstone left held",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const w = await lastSeq();
+      const [kept] = await rows<{ path: string; body: string; checksum: string }>(
+        `SELECT path, body, checksum FROM content WHERE seq = $1 AND path LIKE 'fields/%'`,
+        [w],
+      );
+      expect(kept).toBeDefined();
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      await tombstone(diary, { upto: c, confirmed: c });
+      expect((await s.store.read((tx) => verifyLog(tx))).checksum_mismatch).toEqual([]);
+      // Put one cleared block back, with its own checksum: only the tombstone says it should be gone.
+      await s.store.write((tx) =>
+        tx.query(
+          "UPDATE content SET body = $3, checksum = $4, removed_by = NULL WHERE seq = $1 AND path = $2",
+          [w, kept?.path, kept?.body, kept?.checksum] as never,
+        ),
+      );
+      expect((await s.store.read((tx) => verifyLog(tx))).checksum_mismatch).toEqual([
+        { seq: w, path: kept?.path },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a tombstone whose upto, confirmed seq or due time is not its confirmation's stops apply, nothing changed",
+    async () => {
+      const diary = await slotId("diary");
+      await note("one");
+      const c = (await confirm(diary)).events[0]?.seq as number;
+      // Another slot written in the grace period: a position after the confirmation.
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "ledger.spend", set: { what: "tea" } }],
+      });
+      const before = await lastSeq();
+      for (const o of [
+        { upto: c + 1, confirmed: c },
+        { upto: c, confirmed: c - 1 },
+        { upto: c, confirmed: c, dueAt: "2026-11-13T03:00:00.000Z" },
+      ])
+        await expect(tombstone(diary, o)).rejects.toThrow(/does not name its confirmation/);
+      expect(await lastSeq()).toBe(before);
+      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: DEL },
+      ]);
+      await tombstone(diary, { upto: c, confirmed: c });
+      expect(await rows("SELECT 1 FROM slots WHERE id = $1", [diary])).toEqual([]);
     },
     T,
   );

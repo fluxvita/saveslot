@@ -34,7 +34,13 @@ import {
   wholeSlotTarget,
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
-import { clearBlocks, clearSlotBlocks, readEvents, type StoredEvent } from "../log/log.ts";
+import {
+  clearBlocks,
+  clearSlotBlocks,
+  readEvents,
+  readMetaBlocks,
+  type StoredEvent,
+} from "../log/log.ts";
 import {
   type DerivedRow,
   derivedLayout,
@@ -2153,6 +2159,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
           seq,
           `slot ${c.slot} is not frozen by ${c.deletion}, whose tombstone this is`,
         );
+      await sameConfirmation(tx, seq, c);
       await purgeSlot(tx, c.slot, c.tables);
       return;
     }
@@ -2606,6 +2613,44 @@ async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Prom
     ["DELETE FROM read_log WHERE read_id = ANY($1)", [only]],
   ];
   for (const [sql, args] of steps) await tx.query(sql, args as never);
+}
+
+/**
+ * A whole slot's tombstone against its deletion's row, where the row is there (a live apply; a
+ * replay never applied the confirmation, 09 §5.9 «整个 slot 的删除»): the tombstone names the
+ * confirmation's `seq`, `due_at` and `target.upto`, or apply stops. A lower `upto` would leave
+ * blocks of the slot uncleared; another `seq` or `due_at` would leave the row as the confirmation
+ * set it, where a replay writes the tombstone's, and the two would differ.
+ */
+async function sameConfirmation(
+  tx: Tx,
+  seq: Seq,
+  c: Extract<Change, { kind: "slot_purge" }>,
+): Promise<void> {
+  const r = await tx.query<{ confirmed_seq: unknown; due_at: string; slot_id: string | null }>(
+    "SELECT confirmed_seq, due_at, slot_id FROM deletions WHERE id = $1",
+    [c.deletion],
+  );
+  const row = r.rows[0];
+  if (row === undefined) return;
+  if (row.slot_id !== c.slot)
+    throw new ApplyError(
+      "inconsistent",
+      seq,
+      `deletion ${c.deletion} is of slot ${String(row.slot_id)}, not ${c.slot}`,
+    );
+  const confirmed = Number(row.confirmed_seq) as Seq;
+  const target = (await readMetaBlocks(tx, [confirmed])).get(confirmed)?.get("target");
+  const upto =
+    target !== null && typeof target === "object" && !Array.isArray(target)
+      ? (target as Obj)["upto"]
+      : undefined;
+  if (confirmed !== c.confirmed_seq || row.due_at !== c.due_at || upto !== c.upto)
+    throw new ApplyError(
+      "inconsistent",
+      seq,
+      `the tombstone of ${c.deletion} does not name its confirmation (seq, due_at, upto)`,
+    );
 }
 
 /**
