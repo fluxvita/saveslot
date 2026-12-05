@@ -40,8 +40,9 @@ import { decodeColumns, type NormalizedField, type NormalizedPremise } from "../
 import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.ts";
 import { dateInZone, type Interval, type IntervalSet, nextDay, startOfDay } from "../time/index.ts";
+import { rowChangedAfter, stretchesOf, stretchOf, touchedIn } from "./erased-versions.ts";
 import { entitiesByKey } from "./keys.ts";
-import { rowTable, rowVersionsEver } from "./reads.ts";
+import { rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
 
 /** How many declarations in force may point at one target (02-integrity «上限»). */
 let fanInLimit = 1000;
@@ -390,6 +391,11 @@ export async function resolvePremises(
       };
     // The version seen. A row this request creates: the request's own, at its end; no ver to give.
     const versions = own ? new Set<number>() : await rowVersionsEver(tx, t.id, id);
+    // An operation in one of the row's erased stretches that touched it is one of its versions
+    // too (the decision on the version table after erasure, §7, fifth point, as the first).
+    if (!own)
+      for (const v of await touchedIn(tx, t.id, id, await stretchesOf(tx, t.id, id)))
+        versions.add(v);
     let ver: ResolvedPremise["ver"];
     if (own) {
       if (p.ver !== undefined)
@@ -459,6 +465,16 @@ async function stateWhenWritten(
   // Where the ver reads (04-contract §15): its own operation, or the restore point.
   const from =
     seenOfVer({ op: r.ver.op, restoreCount: r.ver.restore_count }, ctx.current)?.seen ?? r.ver.op;
+  // Seen in one of the row's erased stretches (the decision on the version table after erasure,
+  // §7, fifth point): its values there are not readable to compare. Current (nothing changed the
+  // row after it): current; else changed, from the stretch's end, the confirmation.
+  const stretches = await stretchesOf(tx, t.id, id);
+  const stretch = stretchOf(stretches, from);
+  if (stretch !== undefined) {
+    const now = await rowVersions(tx, verTableOf(t), id);
+    if (!(await rowChangedAfter(tx, t.id, id, now, stretches, from))) return r;
+    return { ...r, state: "changed", reason: "deleted", since: stretch.to as unknown as OpNumber };
+  }
   const later = [...versions].filter((v) => v > from).sort((a, b) => a - b);
   if (later.length === 0) return r;
   const scope = scopeOf(r, t, ctx);
