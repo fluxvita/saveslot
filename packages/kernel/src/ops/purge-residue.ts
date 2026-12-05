@@ -56,10 +56,16 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     content: "purge",
     // (b) materialized state
     principals: { kept: "connection names are not cleared by a privacy deletion" },
-    // A whole slot's tombstone deletes the slot's rows of these three: a slot's name and its
-    // schema are not what a privacy deletion takes away.
+    // A whole slot's tombstone deletes the slot's rows of these kept tables: `slots`,
+    // `schema_versions`, `migrations`, `block_deps`, `pending_blocks`, `row_origins`, `sources`,
+    // `derived_reads`, `pending_items`, `pending_entries` and `premise_edges` (and of the local
+    // read records and `field_name_usage` below); it upserts `deletions` and inserts
+    // `deleted_slot_ids`. A slot's name and the `task` its operations report are deleted content of
+    // such a deletion (event format §9.7), and their old row versions stay where the clean-up does
+    // not reach in this version: whether it covers a whole slot's deletion is settled with the step
+    // that writes these events.
     slots: {
-      kept: "the schema document is not in a deletion's cascade; a slot's name is not deleted content",
+      kept: "the schema document is not in a deletion's cascade by source",
     },
     schema_versions: { kept: "positions and states" },
     migrations: { kept: "IDs and states" },
