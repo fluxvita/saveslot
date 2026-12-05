@@ -73,6 +73,13 @@ export interface StoredItem {
 export interface DeletionRow {
   readonly table: CompiledBaseTable;
   readonly rowId: string;
+  /**
+   * A block its settling reads was cleared by the tombstone of a deletion confirmed after this
+   * event (./apply.ts `clearedLater`): only in a replay from empty storage. The row then settles
+   * as the replay gives it, not held to the results recorded (03-deletion «删除执行时的版本表»,
+   * "replay").
+   */
+  readonly clearedLater?: boolean;
   /** Its `write.base` events in log order: operation and blocks (pending ones too). */
   readonly events: readonly { readonly seq: Seq; readonly op: Seq; readonly blocks: Obj }[];
   /** Its items in the source table, by `"<event>/<target>/<k>"`. */
@@ -196,7 +203,9 @@ function itemsAfter(
         throw notYet(seq, "of a key field");
     }
     for (const r of restated.values()) {
-      if (r.event === ev.seq && !blocks.has(key(r.event, r.target, r.k)))
+      // A row whose blocks a later deletion's tombstone cleared: the item restated may be one of
+      // them, absent in this replay (§3.2) as the later deletion leaves it.
+      if (r.event === ev.seq && !blocks.has(key(r.event, r.target, r.k)) && !row.clearedLater)
         throw notYet(seq, `restating an item it numbers anew (${r.event}/${r.target}/${r.k})`);
     }
     // In the order the write path takes them: by block path (`fields/…` and `existence/…`).
@@ -210,9 +219,9 @@ function itemsAfter(
       const ownPath = target === "existence" ? `existence/${idx}` : `fields/${target}/${idx}`;
       // Always there: the items are those of the event's blocks still readable (`blocks` above), so
       // every `?? own` below has a block to fall back on. An item whose own block a tombstone cleared
-      // is not one of them, and a restatement of it is refused above (as numbering an item anew);
-      // nothing is cleared in this version (`deletion.executed` is not applied yet). When it is,
-      // such an item's content comes from a restatement alone, and this is to be revisited.
+      // is not one of them, and a restatement of it is refused above (as numbering an item anew),
+      // but on a row a later deletion's tombstone cleared, in a replay (`clearedLater`), where it is
+      // left out as that deletion leaves it.
       const own = ev.blocks[ownPath] as Obj;
       const r = restated.get(k);
       const stored = row.stored.get(k);
@@ -463,6 +472,74 @@ export function planDeletionConfirmed(seq: Seq, present: Obj, input: DeletionInp
   ];
 }
 
+/** What a `deletion.executed` reads (./apply.ts `readExecution`). */
+export interface ExecutionInput {
+  /** The deletion carried out: pending until this tombstone. */
+  readonly id: string;
+  /** Its `deletion.confirmed`'s seq. */
+  readonly confirmed: Seq;
+  /** Its sources: removed now. */
+  readonly sources: readonly Seq[];
+  /** The partitions whose mapping a `key` block the tombstone lists holds. */
+  readonly holders: readonly string[];
+  /** The operations whose `request_key` or `idempotency` block the tombstone lists. */
+  readonly requestOps: readonly Seq[];
+  /**
+   * The rows and entities the deletion touches, each with o (../store/erased.ts
+   * `touchedByDeletion`) and its table's physical tables that are still there.
+   */
+  readonly touched: readonly {
+    readonly table: string;
+    readonly row: string;
+    readonly o: Seq;
+    readonly physical: readonly { readonly name: string; readonly timeless: boolean }[];
+  }[];
+}
+
+/**
+ * The changes of a `deletion.executed` (09 §5.9 «`deletion.executed`（墓碑）»; 03-deletion «删除之后»):
+ * the blocks it lists cleared and its `seq` recorded (a block cleared already is skipped); what
+ * the materialized state derived from them cleared with them: the pending items' entries, the
+ * request keys, a partition's mapping whose holding `key` it clears; on the version tables, each
+ * touched row's cells over its stretch [o, c) (03-deletion «删除执行时的版本表»); its sources removed; its
+ * blocks pending no more; the deletion carried out. The current business state does not change.
+ * Pure; throws {@link ApplyError}.
+ */
+export function planDeletionExecuted(seq: Seq, present: Obj, input: ExecutionInput): Change[] {
+  const t = present["target"] as Obj;
+  if (t["deletion"] !== input.id) {
+    throw inconsistent(seq, `the tombstone names ${String(t["deletion"])}, not ${input.id}`);
+  }
+  const positions = ((present["positions"] as { seq: Seq; path: string }[] | undefined) ?? []).map(
+    (p) => ({ seq: p.seq, path: p.path }),
+  );
+  return [
+    // Read before the blocks are cleared: the entries, keys and mappings derived from them.
+    { kind: "entries_at_drop", positions },
+    ...(input.requestOps.length > 0
+      ? [{ kind: "request_keys_drop", ops: [...input.requestOps] } as Change]
+      : []),
+    ...(input.holders.length > 0
+      ? [{ kind: "group_key_clear", partitions: [...input.holders] } as Change]
+      : []),
+    { kind: "blocks_clear", tombstone: seq, positions },
+    // The version tables: a touched row's stretch of record time, not cell by cell.
+    ...input.touched.map(
+      (x): Change => ({
+        kind: "stretch_erase",
+        table_id: x.table,
+        row_id: x.row,
+        o: x.o,
+        c: input.confirmed,
+        physical: x.physical,
+      }),
+    ),
+    { kind: "pending_release", deletion_seq: input.confirmed },
+    { kind: "sources_state", seqs: [...input.sources], state: "removed" },
+    { kind: "deletion_execute", id: input.id },
+  ];
+}
+
 /** What a cancellation reads besides the rows it touches. */
 export interface CancellationInput extends DeletionInput {
   /** The `deletion.confirmed` it cancels. */
@@ -544,6 +621,17 @@ function planRows(
     );
     const result = results.find((x) => x.id === row.rowId);
     const isState = row.table.time.type === "state";
+    // A block its settling reads was cleared by a deletion D' confirmed after this event and
+    // carried out (only in a replay from empty storage): what this event recorded was worked out
+    // with that block, so the row is not held to it; it settles as the replay gives it. D' lists
+    // a block of this row, so it touches it from a write before this event: its stretch [o', c')
+    // covers this event's operation, its tombstone removes every cell this event opens or closes
+    // here, and its confirmation, after this one, settles the row again (its source table rows,
+    // its business rows, its count). Every other row is held to the results as ever.
+    if (row.clearedLater) {
+      changes.push(...settledChanges);
+      continue;
+    }
     if (result === undefined) {
       // Touched, not listed: the row must settle to the cells it has. The one exception is an event
       // or timeless row that did not exist before and does not after (revoked, its fields' values

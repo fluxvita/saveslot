@@ -26,8 +26,9 @@
 //   ever by what is not its content (ID, kind, level, slot, recorded time, actor, `correction`),
 //   with `deletion: { state: "pending", item, expires_at }`; its own blocks (`text`, `file`,
 //   `request`, `stated_at`) are read through READABLE_CONTENT and so not given, nor what it
-//   produced. A search, by those blocks, never finds it. A removed one (a carried-out deletion,
-//   not applied in this version) fails the call that reads it (`internal`, `not_implemented`).
+//   produced. A search, by those blocks, never finds it. A removed one (a deletion carried out) is
+//   given the same way, with `deletion: { state: "removed", at, reason }`: the tombstone that
+//   cleared its blocks, its time and its `reason`.
 // - A slot the caller sees only in part (some of its tables): none of its sources, in any mode,
 //   as if there were none (`get`: `not_found`, as above). A source's text may name any table.
 // - Recorded in the read log as `sources`: the mode and the opaque IDs (the slot filtered by, the
@@ -48,14 +49,14 @@ import {
   parseDateTime,
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { readableContentOf } from "../store/readable-content.ts";
+import { rawContentOf, readableContentOf } from "../store/readable-content.ts";
 import { isCorrection } from "./correction.ts";
 import { taskOf } from "./history.ts";
 import { digest, limitOf, positionOf } from "./page.ts";
 import { encodePosition, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
-import { type Actor, invalid, notImplemented, ReadError } from "./types.ts";
+import { type Actor, invalid, ReadError } from "./types.ts";
 
 /** At most this many sources are looked at by one `search` call. */
 export const SEARCH_SCAN = 2000;
@@ -93,12 +94,14 @@ export interface SourcesListItem {
   readonly deletion?: SourceDeletion;
 }
 
-/** 04-contract-types `SourceDeletion`: only `pending` in this version. */
-export interface SourceDeletion {
-  readonly state: "pending";
-  readonly item: ItemId;
-  readonly expires_at: string;
-}
+/** 04-contract-types `SourceDeletion`: pending (in the grace period) or removed. */
+export type SourceDeletion =
+  | { readonly state: "pending"; readonly item: ItemId; readonly expires_at: string }
+  | {
+      readonly state: "removed";
+      readonly at: string;
+      readonly reason: "expiry" | "restore_backfill" | "import_placeholder";
+    };
 
 export interface SourcesListResult {
   readonly mode: "list" | "search";
@@ -202,9 +205,34 @@ export const searchForm = (s: string): string =>
 /** The first `EXCERPT` code points. */
 const excerptOf = (s: string): string => Array.from(s).slice(0, EXCERPT).join("");
 
-/** A removed source: not in this version (its removal's time and reason come with execution). */
-function refuseRemoved(row: { readonly state: string }): void {
-  if (row.state === "removed") throw notImplemented("sources", "a removed source");
+/**
+ * The tombstone of each of these removed sources: the earliest one that cleared a block of it, its
+ * time and `reason`. A removed source none cleared: the store disagrees with itself.
+ */
+async function removals(
+  tx: ReadTx,
+  rows: readonly { readonly state: string; readonly seq: number }[],
+): Promise<Map<number, { at: string; reason: string }>> {
+  const out = new Map<number, { at: string; reason: string }>();
+  const seqs = rows.filter((x) => x.state === "removed").map((x) => x.seq);
+  if (seqs.length === 0) return out;
+  const r = await tx.query<{ seq: unknown; at: string; body: string | null }>(
+    `SELECT DISTINCT ON (c.seq) c.seq, e.at, t.body FROM ${rawContentOf("$1", "x.removed_by IS NOT NULL")} c
+     JOIN events e ON e.seq = c.removed_by
+     JOIN content t ON t.seq = c.removed_by AND t.path = 'target'
+     ORDER BY c.seq, c.removed_by`,
+    [seqs] as never,
+  );
+  for (const x of r.rows) {
+    const reason = (JSON.parse(x.body ?? "{}") as { reason?: unknown }).reason;
+    if (typeof reason !== "string")
+      throw new ReadError("internal", "a removed source's tombstone gives no reason");
+    out.set(Number(x.seq), { at: x.at, reason });
+  }
+  for (const seq of seqs) {
+    if (!out.has(seq)) throw new ReadError("internal", "a removed source no tombstone cleared");
+  }
+  return out;
 }
 
 /** A source pending deletion with no deletion listing its blocks: the store disagrees with itself. */
@@ -239,8 +267,12 @@ export async function pendingDeletions(
 
 const deletionOf = (
   pendingBy: ReadonlyMap<number, { item: string; expiresAt: string }>,
+  removedBy: ReadonlyMap<number, { at: string; reason: string }>,
   seq: number,
 ): { deletion?: SourceDeletion } => {
+  const gone = removedBy.get(seq);
+  if (gone !== undefined)
+    return { deletion: { state: "removed", at: gone.at, reason: gone.reason as never } };
   const d = pendingBy.get(seq);
   return d === undefined
     ? {}
@@ -531,7 +563,10 @@ export async function sourcesInTx(
     }
   }
 
-  for (const { row } of taken) refuseRemoved(row);
+  const removedBy = await removals(
+    tx,
+    taken.map((x) => x.row),
+  );
   const pendingBy = await pendingDeletions(
     tx,
     taken.map((x) => x.row.seq),
@@ -561,7 +596,7 @@ export async function sourcesInTx(
       ...(f !== undefined
         ? { file: { name: String(f["name"]), mime: String(f["mime"]), size: Number(f["size"]) } }
         : {}),
-      ...deletionOf(pendingBy, row.seq),
+      ...deletionOf(pendingBy, removedBy, row.seq),
     };
   });
   // The next page starts after the last given; a search cut by its scan, after the last looked at.
@@ -621,7 +656,7 @@ async function getOne(
   };
   const slot = bySlot.get(row.slot);
   if (slot === undefined) throw notFound();
-  refuseRemoved(row);
+  const removedBy = await removals(tx, [row]);
   const pendingBy = await pendingDeletions(tx, [row.seq]);
   pendingKnown(row, pendingBy);
   // A source not present gives none of its own blocks, whatever they say.
@@ -707,9 +742,10 @@ async function getOne(
           },
         }
       : {}),
-    // A source pending deletion: what it produced is not given either (04-contract-types).
-    ...(groups.size > 0 && !pendingBy.has(row.seq) ? { produced: [...groups.values()] } : {}),
-    ...deletionOf(pendingBy, row.seq),
+    // A source pending deletion or removed: what it produced is not given either
+    // (04-contract-types).
+    ...(groups.size > 0 && row.state === "present" ? { produced: [...groups.values()] } : {}),
+    ...deletionOf(pendingBy, removedBy, row.seq),
   };
   return { result, entry: entryOf({ pos: latest, slot: slot.slot, source: row.id as SourceId }) };
 }

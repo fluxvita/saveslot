@@ -445,7 +445,7 @@
   - 报错里回显调用方写的名字（`name`、`param` 里的各段）各截到 200 个字符。
   - `!=` 的结果含该字段为空的行（空与任何值都不相等）；`<`、`<=`、`>`、`>=` 不含空。
 - 默认只返回未撤销的行；`include_revoked: true` 时已撤销的行带 `marks.revoked`。状态类表上撤销是无值区间，没有"已撤销的行"，`include_revoked` 不多给任何东西。
-- 默认排序：事件类表按发生时间倒序，同一时间按行 ID 升序；状态类表按实体 ID 升序、再按 `valid_from` 升序；无时间表按最近改动倒序，同一次改动按行 ID 升序；派生表按分组键升序。给了 `order` 时先按它，再按这组默认的键。空值在升序、降序里都排在最后；文本按码点比较。`cursor` 以这组键为准：下一页从上一页最后一行的键之后开始。
+- 默认排序：事件类表按发生时间倒序，同一时间按行 ID 升序；状态类表按实体 ID 升序、再按 `valid_from` 升序；无时间表按最近改动倒序，同一次改动按行 ID 升序；派生表按分组键升序。一项删除执行时碰到的行或实体，`ver` 至少是那项删除的确认（data-model 03-deletion「删除执行时的版本表」），所以执行之后它在无时间表的这个次序里、在 `existing_keys` 与 `similar_keys` 按最近写入的次序里都排到前面。给了 `order` 时先按它，再按这组默认的键。空值在升序、降序里都排在最后；文本按码点比较。`cursor` 以这组键为准：下一页从上一页最后一行的键之后开始。
 - `total` 数的是返回的行，即合并（`coalesce`）之后的段；一个实体的几段可以分在两页。
 - 状态类表一段一行；`ver` 按实体给，同一实体的各段相同。时间参数见第 4 节。
 - 行上可能带 `premise_changed`（第 7 节）。`detail` 见第 13 节。
@@ -494,7 +494,7 @@
 
 - `list`（默认）、`search`（`q` 必填；第一版是子串匹配）、`get`（`id` 必填）。`from` / `to` 按记录时间，`[from, to)`。`kind` 的取值含 saveslot 生成的 `api_call`；被纠错写入用作值来源的带 `correction: true`。只返回可见 slot 的源数据；`slot` 过滤指向不存在或不可见的 slot 报 `not_found`（`slot`），不可见的源数据 ID 报 `not_found`。调用方对某个 slot 的可见范围不是整个 slot（只到其中一部分表）时，第一版里这个 slot 的源数据对它一律不存在：`list` 与 `search` 不给，`get` 报与不存在相同的 `not_found`，按名字过滤这个 slot 得到空列表（slot 本身仍可见）——源数据属于 slot，原文与 `api_call` 的请求里可以提到这个 slot 的任何表（[`08-open-questions.md`](08-open-questions.md)）。`list` 与 `search` 按 `seq` 倒序（日志里的先后，不按记录时刻：时钟回拨时记录时刻不单调），翻页的键也是它。`search` 比对原文、`file_ref` 的名字与摘录、`api_call` 的请求文本，不比 slot 名与写入者；两边先做 NFC，只折叠 ASCII 字母 A–Z（与名字的比较同一口径，不做 Unicode 大小写折叠），`q` 为空或 NFC 之后为空报 `invalid_argument`；一次调用扫过的条数有上限，所以一页可能不满却仍给出下一页。`total`：`list` 是满足过滤条件的全部源数据（宽限期内待删除的也算）；`search` 是全部命中，只在满足过滤条件的源数据一次调用就能扫完时给，这时每一页都扫过全部、给出同一个数；扫不完时不给 `total`，还有没有下一页只看 `next_cursor`。待删除的原文读不到，不计入 `search` 的命中。
 - `get` 返回原文或文件引用、所属 slot、记录时间、写入者，以及它产生了哪些数据（只列调用方可见的表）。`api_call` 没有原文：`get` 的 `text` 给它的请求的 JCS 文本，列表的 `excerpt` 给这段文本的前 200 个字符。`correction: true` 指它是某次意图为 `correct` 的写入的值来源。三种模式都记入 read_log，只记操作、模式与 ID，搜索词不记。
-- **宽限期内待删除的**不返回内容，带 `deletion: {state: "pending", item, expires_at}`；**已物理删除的**带 `deletion: {state: "removed", at, reason}`。列表里同样处理。待删除的照给的只有不属于它内容的部分：ID、种类、来源级别、slot、记录时间、写入者、`correction`；它自己的块（原文、文件、请求、陈述时间 `stated_at`）不给，`get` 也不给 `produced`。`search` 按原文匹配，待删除的原文读不到，所以搜不到它；排序只按记录次序、`from` / `to` 只按记录时间，读不到的 `stated_at` 不参与定位置与筛选。**这一版的限制**：这一版不落账删除的执行，源数据不会处于已物理删除的状态；内核遇到这样一条时，读到它的那次调用报 `not_in_this_version`（`reason` 是 `not_implemented`），不给它的任何内容。
+- **宽限期内待删除的**不返回内容，带 `deletion: {state: "pending", item, expires_at}`；**已物理删除的**带 `deletion: {state: "removed", at, reason}`。列表里同样处理。待删除的照给的只有不属于它内容的部分：ID、种类、来源级别、slot、记录时间、写入者、`correction`；它自己的块（原文、文件、请求、陈述时间 `stated_at`）不给，`get` 也不给 `produced`。`search` 按原文匹配，待删除的原文读不到，所以搜不到它；排序只按记录次序、`from` / `to` 只按记录时间，读不到的 `stated_at` 不参与定位置与筛选。已物理删除的照待删除的一样只给不属于它内容的部分，带 `deletion: {state: "removed", at, reason}`：`at` 与 `reason` 是清掉它的那条墓碑的时间与原因；它的原文已清空，`search` 搜不到它。
 
 ### `deletion_preview`
 

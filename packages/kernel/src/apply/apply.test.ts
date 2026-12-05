@@ -202,7 +202,7 @@ describe("apply stops, never skips", () => {
     expect(reason(head("literal@1"))).toBe("applied");
   });
 
-  it("on a type it does not apply yet (deletion); a malformed one as invalid", () => {
+  it("a tombstone with no pending deletion read for it, as inconsistent; a malformed one as invalid", () => {
     const tombstone = (target: { [k: string]: string | number }) => {
       const ev = event(
         "deletion.executed",
@@ -216,8 +216,9 @@ describe("apply stops, never skips", () => {
       };
     };
     const deletion = `pi_${"7".repeat(16)}`;
+    // Planned alone, nothing read from the store: no pending deletion to carry out (09 §5.9).
     expect(reason(tombstone({ deletion, reason: "expiry" }))).toBe(
-      "not_implemented @10: apply stopped at seq 10: apply of deletion.executed is not implemented yet",
+      "inconsistent @10: apply stopped at seq 10: no deletion to carry out",
     );
     expect(reason(tombstone({ deletion, confirmed_event: 2, reason: "expiry" }))).toBe(
       "invalid @10: apply stopped at seq 10: invalid event: target: unknown key confirmed_event",

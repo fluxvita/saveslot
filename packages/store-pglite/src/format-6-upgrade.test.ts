@@ -122,7 +122,8 @@ const meal = (set: Record<string, unknown>) => ({ intent: "insert", table: "meal
 /**
  * Takes a store of format 6 back to the shape of format 5: format 5's DDL is format 6's minus
  * exactly the kernel's indexes on the base tables and their version tables (`<table>__i_…`), the
- * column `last_ver` of timeless tables and the function `saveslot_text_sha256`. There is no code of
+ * column `last_ver` of timeless tables, the function `saveslot_text_sha256` and the table
+ * `erased_stretches`. There is no code of
  * format 5 left to make such a store, so it is made of one of format 6. Closes the store.
  */
 async function toFormat5(s: PgliteTenantStore): Promise<void> {
@@ -138,6 +139,7 @@ async function toFormat5(s: PgliteTenantStore): Promise<void> {
     );
     for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
     await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
+    await tx.query("DROP TABLE erased_stretches");
     await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
   });
   await s.close();
@@ -275,6 +277,56 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
       } finally {
         await t.close();
+      }
+    },
+    T,
+  );
+});
+
+describe("a tombstone in a format 5 log", () => {
+  it(
+    "refused: upgrade_failed, the store left at format 5 with nothing of the step (02-architecture §8 «升级机制»)",
+    async () => {
+      const { dir, s } = await made([MEALS]);
+      await w(s, [meal({ day: "2026-11-01", note: "noodles" })]);
+      await toFormat5(s);
+      // A format 5 store holds no tombstone; one is put in its log as a row of the index columns,
+      // the step reading no more of it than its type.
+      const five = await atFormat5().open(ref(dir));
+      try {
+        await five.write((tx) =>
+          tx.query(
+            `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+             SELECT max(seq) + 1, '{}', '', 'deletion.executed', 'system', max(at), max(seq) + 1
+             FROM events`,
+          ),
+        );
+      } finally {
+        await five.close();
+      }
+
+      const failed = await current()
+        .open(ref(dir))
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(failed).toBeInstanceOf(PgliteStoreError);
+      expect((failed as PgliteStoreError).code).toBe("upgrade_failed");
+      // Refused for the tombstone, not for anything else the step meets.
+      expect(String((failed as Error).message) + String((failed as Error).cause ?? "")).toMatch(
+        /a tombstone in a format 5 log/,
+      );
+
+      const after = await atFormat5().open(ref(dir));
+      try {
+        expect(await added(after)).toEqual({ format: 5, indexes: [], lastVer: [], functions: [] });
+        const stretches = await after.read((tx) =>
+          tx.query("SELECT to_regclass('erased_stretches') AS t"),
+        );
+        expect(stretches.rows).toEqual([{ t: null }]);
+      } finally {
+        await after.close();
       }
     },
     T,

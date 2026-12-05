@@ -33,7 +33,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
-import { readEvents, type StoredEvent } from "../log/log.ts";
+import { clearBlocks, readEvents, type StoredEvent } from "../log/log.ts";
 import {
   type DerivedRow,
   derivedLayout,
@@ -43,6 +43,7 @@ import {
   RuleEvaluationError,
 } from "../rules/index.ts";
 import { isKnownLiteralChecker, isKnownRulesetVersion } from "../rules/version.ts";
+import { touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
@@ -54,11 +55,14 @@ import {
   type CancellationInput,
   type DeletionInput,
   type DeletionRow,
+  type ExecutionInput,
   planDeletionCancelled,
   planDeletionConfirmed,
+  planDeletionExecuted,
   type StoredItem,
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
+import { eraseStretchIn } from "./erase.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
@@ -137,6 +141,8 @@ export interface PlanInputs {
   readonly deletion?: DeletionInput;
   /** A `deletion.cancelled`: the rows it touches, the deletion it cancels, the items it puts back. */
   readonly cancellation?: CancellationInput;
+  /** A `deletion.executed`: the deletion it carries out and what its blocks gave. */
+  readonly execution?: ExecutionInput;
 }
 
 /** The events of an operation just appended, for apply in the same transaction. */
@@ -227,6 +233,16 @@ export function planEvent(ev: ApplyEvent, inputs: PlanInputs = {}): Change[] {
           inputs.cancellation ??
             (() => {
               throw new ApplyError("inconsistent", ev.seq, "no deletion to cancel");
+            })(),
+        )
+      : undefined) ??
+    (type === "deletion.executed"
+      ? planDeletionExecuted(
+          ev.seq,
+          present,
+          inputs.execution ??
+            (() => {
+              throw new ApplyError("inconsistent", ev.seq, "no deletion to carry out");
             })(),
         )
       : undefined) ??
@@ -632,6 +648,7 @@ async function readInputs(
     };
   }
   if (p.type === "deletion.cancelled") return { cancellation: await readCancellation(tx, ev, p) };
+  if (p.type === "deletion.executed") return { execution: await readExecution(tx, ev, p) };
   if (p.type === "write.derived") {
     const derived = await readDerived(tx, ev, p, opts.recomputed);
     return derived === undefined ? {} : { derived };
@@ -717,6 +734,13 @@ async function readDerived(
         : undefined;
   let recomputed: DerivedInput["recomputed"];
   if (keyFault !== undefined) recomputed = { error: keyFault };
+  // No group key (planDerived's `noGroupKey`): its `key` block removed, or the mapping cleared.
+  // The group has no content left in the state the log gives: no rows, recomputing nothing.
+  else if (
+    key === undefined &&
+    (registered === undefined ? removedOf(ev).has("key") : registered.groupKey === null)
+  )
+    recomputed = { rows: [] };
   else if (key !== undefined) {
     const e = evaluateRule(schema, table.id);
     if (key.length !== (table.rule.scope.kind === "tenant" ? 0 : table.rule.scope.key.length)) {
@@ -987,9 +1011,15 @@ async function readDeletion(
       contentHeld.set(k, at);
       if (Number(g.seq) !== cancel?.seq) contentGiven.set(k, at);
     }
+    const own = new Set(
+      ((p.present["positions"] as { seq: Seq; path: string }[] | undefined) ?? []).map(
+        (x) => `${x.seq} ${x.path}`,
+      ),
+    );
     rows.push({
       table,
       rowId,
+      clearedLater: await clearedLater(tx, ev.seq, tableId, rowId, seqs, own),
       contentGiven,
       contentHeld,
       lastRestated,
@@ -1006,6 +1036,155 @@ async function readDeletion(
     });
   }
   return cancel === undefined ? { rows } : { rows, listed };
+}
+
+/**
+ * What a `deletion.executed` reads (./deletion.ts `planDeletionExecuted`): the deletion it carries
+ * out, pending (its confirmation's seq and sources); the partitions whose mapping a `key` block it
+ * lists holds (the partition's latest `write.derived` with a `key` block, while it has a mapping:
+ * ../ops/deletion-derived.ts `derivedPositions`); the operations whose request key it lists. Read
+ * before the blocks are cleared. What this version does not clear is refused (`not_implemented`):
+ * a premise declaration's business time, a key a deletion froze (neither is reached: a deletion
+ * on such a row is refused at its confirmation).
+ */
+async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<ExecutionInput> {
+  const id = (p.present["target"] as Obj)["deletion"] as string;
+  const d = await tx.query<{ confirmed_seq: unknown; state: string }>(
+    "SELECT confirmed_seq, state FROM deletions WHERE id = $1",
+    [id],
+  );
+  const row = d.rows[0];
+  if (row === undefined || row.state !== "pending") {
+    throw new ApplyError("inconsistent", ev.seq, `no pending deletion ${id} to carry out`);
+  }
+  const confirmed = Number(row.confirmed_seq) as Seq;
+  const tgt = await tx.query<{ body: string }>(
+    "SELECT body FROM content WHERE seq = $1 AND path = 'target'",
+    [confirmed],
+  );
+  const sources = (JSON.parse(tgt.rows[0]?.body ?? "{}") as { sources?: Seq[] }).sources ?? [];
+  const positions = (p.present["positions"] as { seq: Seq; path: string }[] | undefined) ?? [];
+  const notYet = (what: string) =>
+    new ApplyError("not_implemented", ev.seq, `a tombstone ${what} is not applied yet`);
+  if (positions.some((x) => /^ops\/\d+\/premise_valid\//.test(x.path))) {
+    throw notYet("clearing a premise declaration's business time");
+  }
+  const frozen = await tx.query<{ frozen_by: string | null }>(
+    "SELECT frozen_by FROM external_keys WHERE frozen_by IS NOT NULL",
+  );
+  if (frozen.rows.some((x) => (JSON.parse(x.frozen_by ?? "[]") as string[]).includes(id))) {
+    throw notYet("of a deletion that froze an external key");
+  }
+  const keys = positions.filter((x) => x.path === "key").map((x) => Number(x.seq));
+  const holders: string[] = [];
+  if (keys.length > 0) {
+    const parts = await tx.query<{ partition_id: string }>(
+      "SELECT DISTINCT partition_id FROM derived_reads WHERE derived_seq = ANY($1)",
+      [keys] as never,
+    );
+    const h = await tx.query<{ partition_id: string; derived_seq: unknown }>(
+      `SELECT DISTINCT ON (d.partition_id) d.partition_id, d.derived_seq
+       FROM derived_reads d JOIN content c ON c.seq = d.derived_seq AND c.path = 'key'
+       JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
+       WHERE d.partition_id = ANY($1) AND d.derived_seq < $2
+       ORDER BY d.partition_id, d.derived_seq DESC`,
+      [parts.rows.map((x) => x.partition_id), ev.seq] as never,
+    );
+    for (const x of h.rows) {
+      if (keys.includes(Number(x.derived_seq))) holders.push(x.partition_id);
+    }
+  }
+  const requestOps = [
+    ...new Set(
+      positions
+        .filter((x) => x.path === "request_key" || x.path === "idempotency")
+        .map((x) => x.seq),
+    ),
+  ];
+  const { rows: touchedRows } = await touchedByDeletion(tx, confirmed);
+  const physical = await physicalTablesOf(tx, new Set(touchedRows.map((x) => x.table)));
+  const touched = touchedRows.map((x) => ({ ...x, physical: physical.get(x.table) ?? [] }));
+  return { id, confirmed, sources, holders: holders.sort(), requestOps, touched };
+}
+
+/**
+ * The physical tables of base tables `ids` that are still there (03-deletion «删除执行时的版本表»:
+ * every physical version table of the table, retired ones included): each table's `physical.table`
+ * in every version of its slot current or retired, whose tables exist. By table ID, sorted.
+ */
+async function physicalTablesOf(
+  tx: ReadTx,
+  ids: ReadonlySet<string>,
+): Promise<Map<string, { name: string; timeless: boolean }[]>> {
+  const out = new Map<string, { name: string; timeless: boolean }[]>();
+  if (ids.size === 0) return out;
+  const r = await tx.query<{ body: string | null }>(
+    `SELECT c.body FROM schema_versions s JOIN content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+     WHERE s.state IN ('current', 'retired')
+       AND s.slot_id IN (SELECT slot_id FROM catalog WHERE table_id = ANY($1))`,
+    [[...ids]] as never,
+  );
+  const found = new Map<string, { id: string; timeless: boolean }>();
+  for (const x of r.rows) {
+    if (x.body == null) continue;
+    for (const t of (JSON.parse(x.body) as CompiledSchema).tables) {
+      if (t.kind !== "base" || !ids.has(t.id)) continue;
+      found.set(t.physical.table, { id: t.id, timeless: t.time.type === "none" });
+    }
+  }
+  const names = [...found.keys()];
+  // The catalog read with this statement's snapshot, not `to_regclass`: that answers from the
+  // connection's catalog cache, which can still say "absent" after another process made it.
+  const there = await tx.query<{ n: string }>(
+    `SELECT n FROM unnest($1::text[]) AS n WHERE EXISTS (
+       SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+       WHERE s.nspname = 'public' AND c.relname = n || '__ver')`,
+    [names] as never,
+  );
+  for (const n of there.rows.map((x) => x.n).sort()) {
+    const t = found.get(n) as { id: string; timeless: boolean };
+    out.set(t.id, [...(out.get(t.id) ?? []), { name: n, timeless: t.timeless }]);
+  }
+  return out;
+}
+
+/**
+ * Whether a block this row's settling reads was cleared by the tombstone of a deletion confirmed
+ * after event `seq` (03-deletion «删除执行时的版本表», "replay"): a block of its `write.base` events,
+ * or a `restated/*` block of an earlier deletion confirmation or cancellation whose results list
+ * the row; not one this event lists itself (`own`), which it takes away anyway. Only in a replay
+ * from empty storage, where the log carries that later tombstone already: such a deletion's
+ * `deletions` row is not there yet (or confirmed after `seq`). A block cleared by a deletion
+ * confirmed before `seq` was pending when this event was first applied, and is read no more there
+ * too: not counted. Addresses, `removed_by` and metadata blocks only.
+ */
+async function clearedLater(
+  tx: ReadTx,
+  seq: Seq,
+  tableId: string,
+  rowId: string,
+  seqs: readonly number[],
+  own: ReadonlySet<string>,
+): Promise<boolean> {
+  /** The tombstone clearing block `c` is of a deletion confirmed after `$at`. */
+  const later = (at: string) => `EXISTS (SELECT 1 FROM content t
+      LEFT JOIN deletions d ON d.id = (t.body::jsonb ->> 'deletion')
+      WHERE t.seq = c.removed_by AND t.path = 'target'
+        AND (d.confirmed_seq IS NULL OR d.confirmed_seq > ${at}))`;
+  const ofEvents = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT c.seq, c.path FROM ${rawContentOf("$1", "x.removed_by > $2")} c WHERE ${later("$2")}`,
+    [[...seqs], seq] as never,
+  );
+  const ofRestated = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT c.seq, c.path FROM events e JOIN content c ON c.seq = e.seq
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $1
+       AND c.path LIKE 'restated/%' AND c.removed_by > $1 AND ${later("$1")}
+       AND EXISTS (SELECT 1 FROM content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
+         AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $2
+         AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $3)`,
+    [seq, tableId, rowId] as never,
+  );
+  return [...ofEvents.rows, ...ofRestated.rows].some((x) => !own.has(`${Number(x.seq)} ${x.path}`));
 }
 
 /**
@@ -1580,6 +1759,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
     case "slot_remove":
       for (const t of c.tables) {
         await tx.query("DELETE FROM counts WHERE table_id = $1", [t]);
+        await tx.query("DELETE FROM erased_stretches WHERE table_id = $1", [t]);
       }
       await tx.query("DELETE FROM catalog WHERE slot_id = $1", [c.slot]);
       await one(tx, seq, "DELETE FROM slots WHERE id = $1", [c.slot], `no slot ${c.slot}`);
@@ -1798,6 +1978,47 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.id, c.deletion_kind, c.due_at, c.confirmed_seq],
       );
       return;
+    case "deletion_execute":
+      await one(
+        tx,
+        seq,
+        "UPDATE deletions SET state = 'executed' WHERE id = $1 AND state = 'pending'",
+        [c.id],
+        `no pending deletion ${c.id}`,
+      );
+      return;
+    case "blocks_clear":
+      await clearBlocks(tx as Tx, c.tombstone, c.positions);
+      return;
+    case "entries_at_drop":
+      for (const p of c.positions) {
+        await tx.query("DELETE FROM pending_entries WHERE content_seq = $1 AND content_path = $2", [
+          p.seq,
+          p.path,
+        ]);
+        // A cleared block's dependencies: a replay finds the block removed and records none.
+        await tx.query("DELETE FROM block_deps WHERE seq = $1 AND path = $2", [p.seq, p.path]);
+      }
+      return;
+    case "stretch_erase":
+      // The stretch first: which closed cells give a version reads it (../store/version-ops.ts).
+      await tx.query(
+        "INSERT INTO erased_stretches (table_id, row_id, rec_from, rec_to) VALUES ($1, $2, $3, $4)",
+        [c.table_id, c.row_id, c.o, c.c],
+      );
+      for (const t of c.physical) {
+        await eraseStretchIn(tx, `${t.name}__ver`, c.row_id, c.o, c.c);
+        if (t.timeless) await tx.query(lastVerSql(t.name), [c.row_id]);
+      }
+      return;
+    case "request_keys_drop":
+      await tx.query("DELETE FROM request_keys WHERE op = ANY($1)", [[...c.ops]] as never);
+      return;
+    case "group_key_clear":
+      await tx.query("UPDATE partitions SET group_key = NULL WHERE partition_id = ANY($1)", [
+        [...c.partitions],
+      ] as never);
+      return;
     case "deletion_cancel":
       await one(
         tx,
@@ -1984,6 +2205,15 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await tx.query(
         "INSERT INTO partitions (derived_table_id, partition_id, group_key) VALUES ($1, $2, $3)",
         [c.table_id, c.partition, c.group_key],
+      );
+      return;
+    case "partition_rekey":
+      await one(
+        tx,
+        seq,
+        "UPDATE partitions SET group_key = $3 WHERE derived_table_id = $1 AND partition_id = $2 AND group_key IS NULL",
+        [c.table_id, c.partition, c.group_key],
+        `no partition ${c.partition} with its key cleared`,
       );
       return;
     case "derived_set":
