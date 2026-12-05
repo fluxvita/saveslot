@@ -33,6 +33,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
   "SAVESLOT_KNOWN_APPS",
+  "SAVESLOT_CLIENT_PROFILES",
 ] as const;
 export type ServerVariable = (typeof SERVER_VARIABLES)[number];
 
@@ -80,6 +81,12 @@ export interface ServerConfig {
    * starts. Absent: no app is shown as known.
    */
   readonly knownAppsFile?: string;
+  /**
+   * The file naming the OAuth clients served a profile other than the default
+   * (`SAVESLOT_CLIENT_PROFILES`, an absolute path; 05-surfaces §15 «客户端配置»), read when the
+   * server starts. Absent: every client has the default profile.
+   */
+  readonly clientProfilesFile?: string;
   /**
    * The external login's three settings, all set; absent, the identity provider is the local
    * accounts. The address and the key file are checked when they are read (server-identity.ts).
@@ -414,6 +421,10 @@ export function readServerConfig(
     if (!isAbsolute(s)) throw new Bad("not an absolute path");
     return s;
   });
+  const clientProfilesFile = take("SAVESLOT_CLIENT_PROFILES", false, (s) => {
+    if (!isAbsolute(s)) throw new Bad("not an absolute path");
+    return s;
+  });
   const dcr =
     take("SAVESLOT_OAUTH_DCR", false, (s) => {
       if (s === "on") return true;
@@ -449,6 +460,7 @@ export function readServerConfig(
     ...(callRecords ? { callRecords: true as const } : {}),
     ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(knownAppsFile !== undefined ? { knownAppsFile } : {}),
+    ...(clientProfilesFile !== undefined ? { clientProfilesFile } : {}),
     ...(dcr ? {} : { dynamicRegistrationOff: true as const }),
   };
 }

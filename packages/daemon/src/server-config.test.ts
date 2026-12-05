@@ -119,6 +119,7 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_SETUP_URL", "https://saveslot.example.com/setup#top", "has a fragment"],
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
     ["SAVESLOT_KNOWN_APPS", "apps.json", "not an absolute path"],
+    ["SAVESLOT_CLIENT_PROFILES", "profiles.json", "not an absolute path"],
     ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
   ] as const)("%s = %s: %s", (variable, value, what) => {
     expect(problems({ ...GOOD, [variable]: value })).toEqual([
@@ -349,6 +350,14 @@ describe("the server mode's configuration", () => {
       readServerConfig({ ...GOOD, SAVESLOT_KNOWN_APPS: "/etc/saveslot/known-apps.json" })
         .knownAppsFile,
     ).toBe("/etc/saveslot/known-apps.json");
+  });
+
+  it("the client profiles: absent by default, an absolute path taken as written", () => {
+    expect(readServerConfig(GOOD)).not.toHaveProperty("clientProfilesFile");
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_CLIENT_PROFILES: "/etc/saveslot/client-profiles.json" })
+        .clientProfilesFile,
+    ).toBe("/etc/saveslot/client-profiles.json");
   });
 
   it("rate limiting at 0 is off, and a burst then means nothing", () => {
