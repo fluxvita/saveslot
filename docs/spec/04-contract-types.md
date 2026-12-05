@@ -933,7 +933,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   /** Advance notice: rows whose premise is the values that will be changed carry premise_changed (reason: deleted) after the deletion; they are not deleted themselves. rows has at most 50 rows, and count is the total. Not given when there are none. */
   premise_affected?: PremiseAffected;
   /** Rows that will lose a stretch of record history at the execution (data-model 03-deletion "The version table when a deletion is executed"): from the earliest deleted write of the row until this deletion is confirmed.
-   *  from is the start of the stretch; values_unchanged: the values do not change because of this deletion, only the history goes; a row where this is not certain does not carry it (data-model 03-deletion "What the preview and the receipt must state"). At most 50 entries, with the total and the count per table. None of the three is given when there is no such row. */
+   *  from is the start of the stretch; values_unchanged: the values do not change because of this deletion, only the history goes; a row where this is not certain does not carry it (data-model 03-deletion "What the preview and the receipt must state"), so its absence does not say that the values change. At most 50 entries, with the total and the count per table. None of the three is given when there is no such row. */
   history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
   history_erased_total?: number;
   history_erased_tables?: Array<{ table: TableName; count: number }>;
@@ -1820,7 +1820,8 @@ interface DeleteResult extends CommonResult {
   orphaned_sources: DeletionPreviewResult["orphaned_sources"];
   orphaned_sources_total: number;
   premise_affected?: PremiseAffected;   // dependent rows whose premise value the deletion changed: premise_changed (reason: deleted) is already attached
-  /** As in the preview; each row also carries to: the end of the stretch, which is this receipt's seq. At the execution these rows' ver becomes at least seq, and the ver given in rows is still accepted. */
+  /** As in the preview; each row also carries to: the end of the stretch, which is this receipt's seq. At the execution these rows' ver becomes at least seq, and the ver given in rows is still accepted.
+   *  In the receipt of an idempotent replay, values_unchanged cannot be rebuilt from the log and is not given on any row; omitted then contains rows, which tells it apart from "not certain". */
   history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
   history_erased_total?: number;
   history_erased_tables?: DeletionPreviewResult["history_erased_tables"];
@@ -1832,7 +1833,7 @@ interface DeleteResult extends CommonResult {
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
-   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated. */
+   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver, and each row of history_erased only its target, from and to: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated. */
   omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
