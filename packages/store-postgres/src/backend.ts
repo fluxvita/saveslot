@@ -39,6 +39,7 @@ import {
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
+  type PurgeHolder,
   type PurgeOutcome,
   PurgePermissionError,
   type QueryResult,
@@ -63,7 +64,6 @@ import {
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
 import { withCreationTurn } from "./maintenance.ts";
-import { deadNotRemovable, skipWarning } from "./residue-check.ts";
 import { affectedRows } from "./values.ts";
 
 export interface PostgresBackendOptions {
@@ -76,6 +76,8 @@ export interface PostgresBackendOptions {
   readonly formatUpgrade?: { readonly format: number; readonly steps: readonly SqlUpgradeStep[] };
   /** Tests only: how long the residue clean-up waits for other sessions' snapshots (default a minute). */
   readonly purgeSnapshotWaitMs?: number;
+  /** Tests only: called before each step of the residue clean-up, which waits for it, with the step's name. */
+  readonly purgeBeforeStep?: (step: string) => Promise<void>;
   /**
    * Where the backend reports an upgrade at open, each with the tenant's database: `upgrading`
    * (from, to) before its first step, `upgrade_step` (from, to: the step's) before each, `upgraded`
@@ -186,6 +188,7 @@ export class PostgresBackend implements StorageBackend {
   readonly #upgradeSteps: readonly UpgradeStep[];
   readonly #onEvent: PostgresBackendOptions["onEvent"];
   readonly #purgeSnapshotWaitMs: number;
+  readonly #purgeBeforeStep: PostgresBackendOptions["purgeBeforeStep"];
 
   /** `make` is for tests: the driver's client is made by it instead. */
   constructor(opts: PostgresBackendOptions, make?: MakeClient) {
@@ -195,6 +198,7 @@ export class PostgresBackend implements StorageBackend {
     this.#upgradeSteps = opts.formatUpgrade?.steps.map(sqlStep) ?? UPGRADE_STEPS;
     this.#onEvent = opts.onEvent;
     this.#purgeSnapshotWaitMs = opts.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
+    this.#purgeBeforeStep = opts.purgeBeforeStep;
   }
 
   /**
@@ -337,6 +341,7 @@ export class PostgresBackend implements StorageBackend {
         formatVersion,
         residueMode: await residueModeOf(conn),
         purgeSnapshotWaitMs: this.#purgeSnapshotWaitMs,
+        ...(this.#purgeBeforeStep !== undefined ? { purgeBeforeStep: this.#purgeBeforeStep } : {}),
         ...tenant,
       });
     } catch (e) {
@@ -735,15 +740,59 @@ async function residueModeOf(conn: Connection): Promise<ResidueMode> {
 }
 
 /**
- * Whether another session of this database, or a process of no database, holds a snapshot or a
- * transaction ID: the dead statistics rows it could still see would stay. Only `backend_xmin` and
- * `backend_xid`, shown to every role (02-architecture §7 «残留清理的做法», step 3).
+ * What can still see rows a deletion made dead, each read apart (02-architecture §7 «残留清理的做法»),
+ * by whether it is older than a reference transaction ID `$1`: such a holder makes VACUUM FULL copy
+ * those rows into the new file. A running transaction's ID (`backend_xid`) and a prepared
+ * transaction, of whichever database: VACUUM FULL takes a snapshot of its own, whose xmin is the
+ * oldest transaction ID running on the whole instance. A snapshot (`backend_xmin`) of a session of
+ * this database or of a process of no database (a walsender a standby's feedback holds back); one of
+ * another database does not count here. Any replication slot's `xmin` and `catalog_xmin`, of
+ * whichever database: the server holds the catalogs of every database (pg_statistic among them)
+ * back to the oldest `catalog_xmin` of all its slots. More than PostgreSQL itself counts (a plain
+ * VACUUM's xmin, `catalog_xmin` before a user table's rewrite): at worst a longer wait, never a row
+ * kept. Only what every role sees: those columns of pg_stat_activity are shown whatever the role's
+ * privileges. XIDs wrap: older is by `age`, not by `<`.
  */
-const SNAPSHOT_HELD_SQL = `SELECT EXISTS (
-  SELECT 1 FROM pg_stat_activity
-  WHERE pid <> pg_backend_pid()
-    AND coalesce(datname, current_database()) = current_database()
-    AND (backend_xmin IS NOT NULL OR backend_xid IS NOT NULL)) AS held`;
+const HORIZON_SOURCES = [
+  {
+    view: "pg_stat_activity",
+    sql: `SELECT 'session' AS kind, datname AS database, pid, NULL AS name, ${utc("xact_start")} AS since
+      FROM pg_stat_activity,
+        LATERAL (VALUES (backend_xid, true), (backend_xmin, coalesce(datname, current_database()) = current_database())) h(x, here)
+      WHERE pid <> pg_backend_pid() AND here AND x IS NOT NULL AND age(x) > age($1::xid)
+      GROUP BY pid, datname, xact_start ORDER BY max(age(x)) DESC LIMIT 10`,
+  },
+  {
+    view: "pg_prepared_xacts",
+    sql: `SELECT 'prepared' AS kind, database, NULL::int AS pid, gid AS name, ${utc("prepared")} AS since
+      FROM pg_prepared_xacts WHERE age(transaction) > age($1::xid)
+      ORDER BY age(transaction) DESC LIMIT 10`,
+  },
+  {
+    view: "pg_replication_slots",
+    sql: `SELECT 'slot' AS kind, database, active_pid AS pid, slot_name::text AS name, NULL AS since
+      FROM pg_replication_slots, LATERAL (VALUES (xmin), (catalog_xmin)) h(x)
+      WHERE x IS NOT NULL AND age(x) > age($1::xid)
+      GROUP BY slot_name, database, active_pid ORDER BY max(age(x)) DESC LIMIT 10`,
+  },
+] as const;
+/** A timestamp column as ISO 8601 in UTC, whatever the session's time zone; NULL stays NULL. */
+function utc(column: string): string {
+  return `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
+/** A row of `HORIZON_SOURCES` as the port's `PurgeHolder`, the columns the server left NULL left out. */
+function holderOf(row: Record<string, unknown>): PurgeHolder {
+  const { kind, database, pid, name, since } = row;
+  return {
+    kind: kind as PurgeHolder["kind"],
+    ...(typeof database === "string" ? { database } : {}),
+    ...(typeof pid === "number" ? { pid } : {}),
+    ...(typeof name === "string" ? { name } : {}),
+    ...(typeof since === "string" ? { since } : {}),
+  };
+}
+/** The next transaction ID not yet given: every transaction committed before has a smaller one. */
+const REFERENCE_XID_SQL = "SELECT xid(pg_snapshot_xmax(pg_current_snapshot()))::text AS x";
 /** How long the residue clean-up waits for those snapshots, and how often it looks. */
 const SNAPSHOT_WAIT_MS = 60_000;
 const SNAPSHOT_POLL_MS = 50;
@@ -757,6 +806,7 @@ export class PostgresTenantStore implements TenantStore {
   /** Which residue clean-up the role and the instance allow, as checked at open. */
   readonly residueMode: ResidueMode;
   readonly #purgeSnapshotWaitMs: number;
+  readonly #purgeBeforeStep: ((step: string) => Promise<void>) | undefined;
   readonly #conn: Connection;
   #state: State = "open";
   #tail: Promise<unknown> = Promise.resolve();
@@ -767,12 +817,14 @@ export class PostgresTenantStore implements TenantStore {
     formatVersion: number;
     residueMode: ResidueMode;
     purgeSnapshotWaitMs?: number;
+    purgeBeforeStep?: (step: string) => Promise<void>;
     database: string;
     cell: string;
   }) {
     this.#conn = init.conn;
     this.residueMode = init.residueMode;
     this.#purgeSnapshotWaitMs = init.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
+    this.#purgeBeforeStep = init.purgeBeforeStep;
     this.formatVersion = init.formatVersion;
     this.database = init.database;
     this.cell = init.cell;
@@ -843,13 +895,23 @@ export class PostgresTenantStore implements TenantStore {
 
   /**
    * The in-place residue clean-up (02-architecture §7 «残留清理的做法»; the kernel port's
-   * `purgeResidue`), each statement on the store's connection between the tenant's transactions:
-   * each of `tables` rewritten; ANALYZE of every table and column (autovacuum gathers statistics
-   * on the content columns too, so the old ones are replaced, then cleared); a wait, at most a
-   * minute, until no other session of this database holds a snapshot (`snapshot_timeout`
-   * otherwise); the statistics rewritten; the write-ahead log; the check. A name that is not one of
-   * this database's tables is refused before any step runs. A statement refused for want of a
-   * grant throws `PurgePermissionError`; the caller turns to a rebuild (`residueMode`).
+   * `purgeResidue`), each statement on the store's connection between the tenant's transactions.
+   * Nothing the server says in words is read: whether a step was done is told by the files and the
+   * privileges, whether it could keep deleted rows by transaction IDs.
+   * The spec's steps:
+   * 1. A reference transaction ID, after the deletion committed; a wait, at most a minute, until
+   *    nothing older can still see rows (`HORIZON_SOURCES`).
+   * 2. Each of `tables` rewritten, its file changed, or the step was skipped for want of a grant.
+   * 3. ANALYZE (autovacuum gathers statistics on the content columns too, so the old ones are
+   *    replaced), the role first checked to hold MAINTAIN on each table and on pg_statistic.
+   * 4. Another reference, after ANALYZE made the old statistics rows dead, and the same wait.
+   * 5. pg_statistic rewritten, its file changed.
+   * 6. The write-ahead log.
+   * 7. `wal_recycle` read before step 1 and after step 6.
+   * Both waits done in time: done. A wait that runs out: `snapshot_timeout`; a source that cannot be
+   * read: `horizon_unreadable`, never done without it. A name that is not one of this database's
+   * tables is refused before any step runs; a step refused for want of a grant, or skipped for want
+   * of one, throws `PurgePermissionError`, and the caller turns to a rebuild (`residueMode`).
    */
   async purgeResidue(tables: readonly string[]): Promise<PurgeOutcome> {
     const names = [...new Set(tables)].sort();
@@ -866,37 +928,107 @@ export class PostgresTenantStore implements TenantStore {
     if (unknown.length > 0) {
       throw new Error(`purgeResidue: not tables of this database: ${unknown.join(", ")}`);
     }
-    // A VACUUM or ANALYZE that skips a relation for want of a grant only warns: the warnings must
-    // reach this session whatever the role's or the database's default.
-    await this.#purgeStep("settings", "SET client_min_messages = warning");
-    try {
-      // `wal_recycle` changes with a reload and no statement fails without it: read now, before
-      // any step, and again before the check (02-architecture §7 «残留清理的做法», step 6).
-      await this.#walRecycleOff();
-      for (const t of names)
-        await this.#purgeStep("rewrite", `VACUUM FULL public."${t.replaceAll('"', '""')}"`);
-      await this.#purgeStep("analyze", "ANALYZE");
-      const until = performance.now() + this.#purgeSnapshotWaitMs;
-      for (;;) {
-        const r = await this.#purgeStep("wait_snapshots", SNAPSHOT_HELD_SQL, []);
-        if (r.result.rows[0]?.["held"] !== true) break;
-        if (performance.now() >= until) return { ok: false, why: "snapshot_timeout" };
-        await new Promise((f) => setTimeout(f, SNAPSHOT_POLL_MS));
+    // `wal_recycle` changes with a reload and no statement fails without it: read now, before any
+    // step, and again at the end (02-architecture §7 «残留清理的做法», step 7).
+    await this.#walRecycleOff();
+    const before = await this.#waitHorizon("wait_snapshots");
+    if (before !== undefined) return before;
+    for (const t of names) await this.#rewrite("rewrite", `public."${t.replaceAll('"', '""')}"`);
+    await this.#mayMaintain(names);
+    await this.#purgeStep("analyze", "ANALYZE");
+    const statistics = await this.#waitHorizon("wait_snapshots");
+    if (statistics !== undefined) return statistics;
+    await this.#rewrite("rewrite_statistics", "pg_catalog.pg_statistic");
+    await this.#purgeStep("checkpoint", "CHECKPOINT");
+    await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
+    await this.#purgeStep("checkpoint", "CHECKPOINT");
+    await this.#purgeStep("checkpoint", "CHECKPOINT");
+    await this.#walRecycleOff();
+    return { ok: true };
+  }
+
+  /**
+   * Waits, at most `#purgeSnapshotWaitMs`, until nothing older than a reference taken now can still
+   * see rows (`HORIZON_SOURCES`): undefined then. Ran out: `snapshot_timeout`, with those still
+   * holding it, for the operator to find (the last look's, each view's oldest first). A source that cannot
+   * be read: `horizon_unreadable`, with the view and its SQLSTATE; a connection gone throws.
+   */
+  async #waitHorizon(step: string): Promise<PurgeOutcome | undefined> {
+    const ref = (await this.#purgeStep(step, REFERENCE_XID_SQL, [])).result.rows[0]?.["x"];
+    if (typeof ref !== "string") throw new Error("the server gave no reference transaction ID");
+    const until = performance.now() + this.#purgeSnapshotWaitMs;
+    for (;;) {
+      const holders: PurgeHolder[] = [];
+      for (const { view, sql } of HORIZON_SOURCES) {
+        try {
+          const r = await this.#purgeStep(step, sql, [ref]);
+          for (const row of r.result.rows) holders.push(holderOf(row));
+        } catch (e) {
+          // Refused (no privilege on the view, the view revoked or gone): not a connection gone,
+          // which throws as any step's does.
+          if (e instanceof PurgePermissionError) {
+            return { ok: false, why: "horizon_unreadable", view, sqlState: "42501" };
+          }
+          const { code, sqlState } = e as { code?: unknown; sqlState?: unknown };
+          if (code === "query_failed") {
+            return {
+              ok: false,
+              why: "horizon_unreadable",
+              view,
+              ...(typeof sqlState === "string" ? { sqlState } : {}),
+            };
+          }
+          throw e;
+        }
       }
-      await this.#purgeStep("rewrite_statistics", "VACUUM FULL pg_statistic");
-      await this.#purgeStep("checkpoint", "CHECKPOINT");
-      await this.#purgeStep("switch_wal", "SELECT pg_switch_wal()");
-      await this.#purgeStep("checkpoint", "CHECKPOINT");
-      await this.#purgeStep("checkpoint", "CHECKPOINT");
-      await this.#walRecycleOff();
-      const check = await this.#purgeStep("check", "VACUUM (VERBOSE) pg_statistic");
-      const n = deadNotRemovable(check.notices);
-      if (n === undefined)
-        throw new Error("VACUUM (VERBOSE) pg_statistic reported no count of dead rows");
-      return n === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
-    } finally {
-      // Back to the session's default; a connection gone already has nothing to reset.
-      await this.#purgeStep("settings", "RESET client_min_messages").catch(() => {});
+      if (holders.length === 0) return undefined;
+      if (performance.now() >= until) return { ok: false, why: "snapshot_timeout", holders };
+      await new Promise((f) => setTimeout(f, SNAPSHOT_POLL_MS));
+    }
+  }
+
+  /**
+   * `VACUUM FULL` of `relation`, which writes it to a new file: the same file after it means
+   * PostgreSQL skipped it, which it does for want of a grant with only a warning.
+   */
+  async #rewrite(step: string, relation: string): Promise<void> {
+    const node = async () =>
+      (
+        await this.#purgeStep(step, "SELECT pg_relation_filenode($1::regclass)::text AS f", [
+          relation,
+        ])
+      ).result.rows[0]?.["f"];
+    const was = await node();
+    await this.#purgeStep(step, `VACUUM FULL ${relation}`);
+    if ((await node()) === was) {
+      throw new PurgePermissionError(
+        `the role may not run the residue clean-up's ${step}: ${relation} was not rewritten`,
+        step,
+      );
+    }
+  }
+
+  /**
+   * The role may ANALYZE each of `tables` and rewrite pg_statistic (MAINTAIN, which their owner
+   * and pg_maintain have): ANALYZE skips a table it may not, with only a warning.
+   */
+  async #mayMaintain(tables: readonly string[]): Promise<void> {
+    const relations = [
+      ...tables.map((t) => `public."${t.replaceAll('"', '""')}"`),
+      "pg_catalog.pg_statistic",
+    ];
+    for (const relation of relations) {
+      const r = await this.#purgeStep(
+        "analyze",
+        "SELECT has_table_privilege(current_user, $1::regclass, 'MAINTAIN') AS may",
+        [relation],
+      );
+      if (r.result.rows[0]?.["may"] !== true) {
+        throw new PurgePermissionError(
+          `the role may not run the residue clean-up's analyze: no MAINTAIN on ${relation}`,
+          "analyze",
+        );
+      }
     }
   }
 
@@ -920,27 +1052,17 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   /**
-   * One statement of `purgeResidue`, queued between the tenant's transactions, with the notices it
-   * gave. Refused for want of a grant (SQLSTATE 42501): `PurgePermissionError`, naming the step. So
-   * is a VACUUM that skipped its table: PostgreSQL does not refuse a VACUUM of a table the role may
-   * not vacuum, it warns and goes on, so the table would not be rewritten.
+   * One statement of `purgeResidue`, queued between the tenant's transactions. Refused for want of
+   * a grant (SQLSTATE 42501): `PurgePermissionError`, naming the step. A VACUUM PostgreSQL skips for
+   * want of a grant is not refused, only warned of: `#rewrite` tells it by the file.
    */
-  #purgeStep(step: string, sql: string, params?: readonly SqlValue[]) {
+  async #purgeStep(step: string, sql: string, params?: readonly SqlValue[]) {
+    await this.#purgeBeforeStep?.(step);
     return this.#enqueue(async () => {
       this.#ensureUsable();
       try {
-        if (params !== undefined) return { result: await this.#conn.run(sql, params), notices: [] };
-        const r = await this.#conn.runWithNotices(sql);
-        const skipped = skipWarning(r.notices);
-        if (skipped !== undefined) {
-          throw new PurgePermissionError(
-            `the role may not run the residue clean-up's ${step}: ${skipped}`,
-            step,
-          );
-        }
-        return r;
+        return { result: await this.#conn.run(sql, params) };
       } catch (e) {
-        if (e instanceof PurgePermissionError) throw e;
         if (e instanceof Gone && this.#state === "open") this.#state = "failed";
         if (e instanceof Refused && e.sqlState === "42501") {
           throw new PurgePermissionError(

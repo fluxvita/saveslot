@@ -50,17 +50,44 @@ export interface SnapshotRef {
   readonly id: string;
 }
 
+/**
+ * What held a wait of the residue clean-up (PostgreSQL), as the server shows it, for the operator to
+ * find: a session or a process (`pid`), a prepared transaction (`name` its GID), a replication slot
+ * (`name` its name, `pid` the process using it, if any). `database` absent: of no database.
+ * `since` (ISO 8601, UTC): when its transaction began, or it was prepared, where the role may read
+ * it.
+ */
+export interface PurgeHolder {
+  readonly kind: "session" | "prepared" | "slot";
+  readonly database?: string;
+  readonly pid?: number;
+  readonly name?: string;
+  readonly since?: string;
+}
+
 /** What an in-place residue clean-up came to (`TenantStore.purgeResidue`). */
 export type PurgeOutcome =
   | { readonly ok: true }
   | {
       readonly ok: false;
       /**
-       * `dead_not_removable`: after it, `VACUUM (VERBOSE) pg_statistic` still reported dead rows
-       * not yet removable (a snapshot keeps them). `snapshot_timeout`: another session of this
-       * database held a snapshot or a transaction ID through the wait (PostgreSQL).
+       * Something that could still see the deleted rows held on through a wait (PostgreSQL): a
+       * session's snapshot or transaction, a prepared transaction, a replication slot, of this
+       * database or of another. `holders`: those still holding it when the wait ran out, the
+       * oldest first, at most ten of each kind.
        */
-      readonly why: "dead_not_removable" | "snapshot_timeout";
+      readonly why: "snapshot_timeout";
+      readonly holders: readonly PurgeHolder[];
+    }
+  | {
+      readonly ok: false;
+      /**
+       * A view the wait reads could not be read (PostgreSQL): never taken as done without it. Which
+       * view, and the SQLSTATE it was refused with.
+       */
+      readonly why: "horizon_unreadable";
+      readonly view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots";
+      readonly sqlState?: string;
     };
 
 /** A step of the residue clean-up refused for want of a grant (PostgreSQL): `purge_permission`. */
@@ -120,10 +147,10 @@ export interface TenantStore {
    * Removes plaintext residue after a physical deletion, in place (02-architecture §7
    * «残留清理的做法»): rewrites `tables`, then the statistics, then the write-ahead log, each step
    * one statement from a list fixed in the backend. `tables` are this tenant's physical tables the
-   * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure: the
-   * check after it found statistics rows a snapshot still kept, or another session held one past
-   * the wait; the caller tries again later. A statement that fails throws; one refused for want of
-   * a grant (PostgreSQL) throws a `PurgePermissionError`.
+   * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure:
+   * something that could still see the deleted rows held on past a wait, or what the wait reads
+   * could not be read (PostgreSQL); the caller tries again later. A statement that fails throws;
+   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`.
    */
   purgeResidue(tables: readonly string[]): Promise<PurgeOutcome>;
   /** Physical snapshot, only to speed things up; treated as a backup. Not in v1. */

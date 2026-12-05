@@ -70,13 +70,7 @@ export type MaintainStep =
   | { readonly op: "analyze" }
   | { readonly op: "rewrite_statistics" }
   | { readonly op: "checkpoint" }
-  | { readonly op: "switch_wal" }
-  | { readonly op: "check" };
-
-/** What a `maintain` step reports: for `check`, the statistics rows dead but not yet removable. */
-export interface MaintainReply {
-  readonly notRemovable?: number;
-}
+  | { readonly op: "switch_wal" };
 
 export type Request =
   | { readonly kind: "create"; readonly params: CreateParams }
