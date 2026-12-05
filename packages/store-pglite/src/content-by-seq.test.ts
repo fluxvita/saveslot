@@ -1,10 +1,10 @@
-// Some events' blocks are read by `content`'s primary key, one event at a time
+// Some events' blocks are read by `log_content`'s primary key, one event at a time
 // (kernel store/readable-content.ts `readableContentOf`, `rawContentOf`): the plan does not turn on
-// the planner's estimate of how many blocks an event has. `content` is analyzed from a small
+// the planner's estimate of how many blocks an event has. `log_content` is analyzed from a small
 // sample, and on a large store that estimate was off by orders of magnitude: `seq = ANY` of a few
 // thousand events then scanned the whole table. Here the estimate is set by hand
 // (`n_distinct`) so that the plain `seq = ANY` read scans, as it did, and the two reads compared:
-// the same rows, and the reads by key never scan `content`.
+// the same rows, and the reads by key never scan `log_content`.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,7 +33,7 @@ beforeAll(async () => {
     { create: true },
   );
   await s.write(async (tx) => {
-    // Blocks of stand-in events (no kernel event is read here, only `content`'s rows), stored out
+    // Blocks of stand-in events (no kernel event is read here, only `log_content`'s rows), stored out
     // of `seq` order, as a store with deletions and long histories comes to be: so that an index
     // scan over most of the table costs the planner more than reading it whole.
     await tx.query(
@@ -59,7 +59,7 @@ afterAll(async () => {
 
 /**
  * The plan of `sql` with `params`, as text. The cache the planner assumes is made smaller than the
- * table, as on a large store (`content` there was 4.8 GB): with a table that fits in it, the
+ * table, as on a large store (`log_content` there was 4.8 GB): with a table that fits in it, the
  * planner takes even an index scan of all of it for cheap.
  */
 const plan = (sql: string, params: unknown[]) =>

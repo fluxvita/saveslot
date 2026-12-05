@@ -4,7 +4,7 @@
 // restore point that event gives is `restored_to` for a restore, `imported_upto` for an import.
 // The read path, the write path, a receipt's count in `resolve` and whether a writer's receipt
 // still stands all take them from here. It is in `store`, beside the format that defines the
-// `events` table, because `store` is the module all of them may depend on (02-architecture §11).
+// `log_events` table, because `store` is the module all of them may depend on (02-architecture §11).
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "./ports.ts";
@@ -23,7 +23,7 @@ const NONE: RestorePoint = { restoreCount: 0, seq: null, point: null };
 /**
  * The latest restore or import event (before `$1` when `before`). The two types are taken first,
  * by `log_events_type`, and only then sorted: written as `… ORDER BY seq DESC LIMIT 1`, the planner may
- * walk the whole key of `events` backwards looking for one, as soon as its statistics put the two
+ * walk the whole key of `log_events` backwards looking for one, as soon as its statistics put the two
  * types at more than a few rows. They are rare, so ANALYZE's sample can miss them, and the guess
  * then goes wrong by the hundreds (at a million rows, a walk of 0.6 s for no row). MATERIALIZED
  * keeps the planner from merging the two steps back into that walk.

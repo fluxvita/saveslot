@@ -117,9 +117,9 @@ export interface RowEventsOptions {
 
 /**
  * The blocks of the events given, by their sequence numbers, as everything but a deletion's replay
- * reads them: `content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
- * not the log's. (Joined with `events` on another column instead, the planner scans the whole of
- * `content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
+ * reads them: `log_content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
+ * not the log's. (Joined with `log_events` on another column instead, the planner scans the whole of
+ * `log_content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
  * order of sequence number and path, as the log's own read (../log/log.ts `readEvents`): a receipt
  * takes its objects' key order from its blocks' order, and a replayed receipt gives the first one's
  * (04-contract §14), whatever order the database would scan them in.
@@ -401,9 +401,9 @@ export async function deletionChanges(
   before: number,
   listed = false,
 ): Promise<{ op: number; deletion: string }[]> {
-  // The deletion events in the range first, by `events`' key; then, by `content`'s key
+  // The deletion events in the range first, by `log_events`' key; then, by `log_content`'s key
   // (`rawContentOf`), only the result targets naming this row, filtered in the query: a deletion
-  // may list many rows, and only this one's is read. They are metadata, read from `content` itself:
+  // may list many rows, and only this one's is read. They are metadata, read from `log_content` itself:
   // a slot frozen by a whole-slot deletion has every block of its events pending
   // (`READABLE_CONTENT`), its deletions' metadata included, and they are still the log's. A result
   // target that cannot be read is met as well: a damaged log, as a deletion's own target.

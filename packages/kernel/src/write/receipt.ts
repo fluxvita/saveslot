@@ -575,7 +575,7 @@ export async function actorsOf(tx: ReadTx, ops: readonly number[]): Promise<Map<
 
 /**
  * The events of operation `op`, with their blocks: the blocks by the events' sequence numbers
- * (./reads.ts `BLOCKS_OF_EVENTS_SQL`), not by a join on `op`, which scans the whole of `content`.
+ * (./reads.ts `BLOCKS_OF_EVENTS_SQL`), not by a join on `op`, which scans the whole of `log_content`.
  */
 export const operationEvents = (tx: ReadTx, op: OpNumber): Promise<StoredEvent[]> =>
   eventsAt(tx, "op = $1", [op]);

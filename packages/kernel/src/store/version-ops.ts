@@ -17,7 +17,7 @@
 /**
  * Whether the cell `v` was closed by a deletion confirmation or a cancellation. The subquery does
  * not depend on the cell: the deletion events are taken once (by `log_events_type`) and each closed
- * cell looked up among them, not `events` once per cell.
+ * cell looked up among them, not `log_events` once per cell.
  *
  * At the start o of a stretch a tombstone erased (03-deletion «删除执行时的版本表»), a cell closed
  * there by a confirmation or cancellation E gives E as a version only when E is a change of the row

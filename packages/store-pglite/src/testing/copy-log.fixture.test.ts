@@ -37,7 +37,7 @@ afterAll(async () => {
   await into?.close();
 }, T);
 
-/** `events` and `content`, every row in `seq` order as JSON text. */
+/** `log_events` and `log_content`, every row in `seq` order as JSON text. */
 async function log(tx: ReadTx) {
   const big = (_: string, v: unknown) => (typeof v === "bigint" ? `${v}n` : v);
   const rows = async (sql: string) => (await tx.query(sql)).rows.map((r) => JSON.stringify(r, big));

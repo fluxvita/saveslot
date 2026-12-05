@@ -258,7 +258,7 @@ async function derivedLog(upTo: number) {
   for (const x of r) {
     const t = JSON.parse(x["target"] as string);
     const seq = Number(x["seq"]);
-    // A pending key block's body is there in `content` (only `READABLE_CONTENT` hides it).
+    // A pending key block's body is there in `log_content` (only `READABLE_CONTENT` hides it).
     const key =
       x["key"] === null || x["key"] === undefined
         ? undefined
