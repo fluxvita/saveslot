@@ -790,12 +790,18 @@ describe("the order of the checks, and what the decision takes", () => {
   );
 
   it(
-    "a deletion item's detail is not given in this version: not_found (07-scope-v1 §7)",
+    "a deletion item's detail by its ID: the item the cancellation takes, open with `cancel`",
     async () => {
       await lunch();
       const receipt = await deleteWords("no, lunch was 35");
-      const e = await thrown(() => pending(s.store, ctx(), { id: receipt.deletion.id }));
-      expect(e?.code).toBe("not_found");
+      const d: Any = await pending(s.store, ctx(), { id: receipt.deletion.id });
+      expect([d.id, d.type, d.status, d.item_ver, d.decisions]).toEqual([
+        receipt.deletion.id,
+        "deletion",
+        "open",
+        receipt.deletion.item_ver,
+        ["cancel"],
+      ]);
     },
     T,
   );

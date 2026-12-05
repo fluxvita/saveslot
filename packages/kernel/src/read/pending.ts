@@ -443,7 +443,10 @@ async function listOf(
   });
   // The `deletion` items (./deletion-item.ts): the deletions confirmed up to the first page's
   // operation, in their state now; open while pending, resolved once cancelled or carried out.
-  // About the slot as a whole: listed only with every table of it in the range.
+  // About the slot as a whole: listed only with every table of it in the range. The bound by the
+  // first page's operation is the items' own; a later page does not meet a deletion confirmed
+  // after it today, as that expires the position (`deletion_changed`), but the list does not lean
+  // on that rule.
   if (type === undefined || type === "deletion") {
     const d = await tx.query<{ id: string; state: string; at: string; slot: string }>(
       `SELECT d.id, d.state, e.at, e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq

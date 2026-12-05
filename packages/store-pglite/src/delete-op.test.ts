@@ -1485,7 +1485,8 @@ describe("the shapes this version refuses, before anything is appended", () => {
         "30",
       );
       const [item] = await openItems();
-      const list: Any = await pending(s.store, ctx(), {});
+      // The conflict, not blocked (the deletion's own item is listed too, by type `deletion`).
+      const list: Any = await pending(s.store, ctx(), { type: "conflict" });
       expect(list.items.map((x: Any) => [x.id, x.blocked])).toEqual([[item, undefined]]);
       const detail: Any = await pending(s.store, ctx(), { id: item });
       expect([detail.blocked, detail.decisions.length > 0]).toEqual([undefined, true]);
