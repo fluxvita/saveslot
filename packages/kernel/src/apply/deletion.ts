@@ -761,7 +761,15 @@ export function planSlotTombstone(
     .sort((a, b) => Number(a.slice(10)) - Number(b.slice(10)))
     .map((p) => present[p] as Obj);
   return [
-    { kind: "slot_purge", slot, deletion, tables: input.tables },
+    {
+      kind: "slot_purge",
+      slot,
+      deletion,
+      tables: input.tables,
+      upto: t["upto"] as Seq,
+      confirmed_seq: confirmed["seq"] as Seq,
+      due_at: confirmed["due_at"] as string,
+    },
     { kind: "slot_blocks_clear", slot, upto: t["upto"] as Seq, by: seq },
     { kind: "drop", statements: [...input.drops] },
     {

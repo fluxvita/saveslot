@@ -178,6 +178,8 @@ export class LogVerifier {
   private readonly tombstones = new Map<Seq, Set<string>>();
   /** A whole slot's tombstone `seq` → its slot and `upto` (09 §5.9 «整个 slot 的删除»). */
   private readonly slotTombstones = new Map<Seq, { readonly slot: string; readonly upto: Seq }>();
+  /** A wholly deleted slot → the highest `upto` its tombstones name. */
+  private readonly slotUpto = new Map<string, Seq>();
 
   /** Feeds the next event row; rows must come in ascending `seq`. */
   addEvent(row: StoredEventRow): void {
@@ -219,8 +221,10 @@ export class LogVerifier {
         t !== null && typeof t === "object" && !Array.isArray(t)
           ? (t as Record<string, unknown>)["upto"]
           : undefined;
-      if (typeof upto === "number" && row.slot !== null)
+      if (typeof upto === "number" && row.slot !== null) {
         this.slotTombstones.set(row.seq, { slot: row.slot, upto });
+        this.slotUpto.set(row.slot, Math.max(upto, this.slotUpto.get(row.slot) ?? 0));
+      }
       this.tombstones.set(
         row.seq,
         tombstonePositions(
@@ -247,7 +251,10 @@ export class LogVerifier {
     );
   }
 
-  /** Feeds a content row, in any order. */
+  /**
+   * Feeds a content row, in any order, once every event row is fed: a block a whole slot's
+   * tombstone should have cleared is known by the tombstones.
+   */
   addBlock(row: StoredBlockRow): void {
     if (row.removed_by !== null) {
       const whole = this.slotTombstones.get(row.removed_by);
@@ -263,7 +270,13 @@ export class LogVerifier {
     }
     if (row.body === null || row.checksum === null || sha256Hex(row.body) !== row.checksum) {
       this.mismatches.push({ seq: row.seq, path: row.path });
+      return;
     }
+    // A data block of a wholly deleted slot, up to the tombstone's `upto`, still held: the
+    // tombstone left it uncleared (09 §5.9 «整个 slot 的删除»).
+    const upto = row.event_slot === null ? undefined : this.slotUpto.get(row.event_slot);
+    if (upto !== undefined && row.seq <= upto && !isMetaBlock(row.event_type, row.path))
+      this.mismatches.push({ seq: row.seq, path: row.path });
   }
 
   result(): LogVerifyResult {

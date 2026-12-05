@@ -393,13 +393,19 @@ export type Change =
   /**
    * A whole slot's tombstone (09 §5.9 «整个 slot 的删除»): everything of the slot in the
    * materialized state deleted, its tables (`tables`, every version's) by ID and its events by
-   * `events.slot`; apply stops when the slot is there and `deletion` is not what froze it.
+   * `events.slot`; apply stops when the slot is there and `deletion` is not what froze it, and
+   * when the deletion's row is there and the tombstone does not name its confirmation as the row
+   * and the confirmation do (`confirmed_seq`, `due_at`, the confirmation's `target.upto`).
    */
   | {
       readonly kind: "slot_purge";
       readonly slot: string;
       readonly deletion: string;
       readonly tables: readonly string[];
+      /** The tombstone's `target.upto` and `confirmed`: what its confirmation must have. */
+      readonly upto: Seq;
+      readonly confirmed_seq: Seq;
+      readonly due_at: string;
     }
   /**
    * A deletion's row as a whole slot's tombstone leaves it: inserted, or its state and the two

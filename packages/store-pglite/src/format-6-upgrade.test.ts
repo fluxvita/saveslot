@@ -183,9 +183,11 @@ const added = (s: PgliteTenantStore) =>
       ).rows,
     requestKey: (
       await tx.query<{ c: string }>(
-        `SELECT a.attname AS c FROM pg_index i JOIN pg_attribute a
-           ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-          WHERE i.indrelid = 'request_keys'::regclass AND i.indisprimary ORDER BY a.attname`,
+        // In the key's own order: `(op, key)` is another key.
+        `SELECT a.attname AS c FROM pg_constraint k JOIN pg_attribute a
+           ON a.attrelid = k.conrelid AND a.attnum = ANY(k.conkey)
+          WHERE k.conrelid = 'request_keys'::regclass AND k.contype = 'p'
+          ORDER BY array_position(k.conkey, a.attnum)`,
       )
     ).rows.map((r) => r.c),
     functions: (
