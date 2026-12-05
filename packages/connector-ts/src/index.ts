@@ -11,6 +11,7 @@ export {
   ConnectorPlatform,
 } from "./protocol/manifest.ts";
 export { SlotRecord, type WriteResult } from "./record/slot-record.ts";
+export { commonFields } from "./schema/common-fields.ts";
 export type * from "./schema/definition.ts";
 export { type ConnectorProvider, SchemaBuilder } from "./schema/schema-builder.ts";
 export {

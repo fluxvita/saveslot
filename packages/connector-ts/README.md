@@ -134,6 +134,7 @@ class MailProvider implements ConnectorProvider {
 |---|---|---|
 | `name` | Yes | Letters, digits and underscores, starting with a letter, at most 63 characters; unique in the slot regardless of case |
 | `description` | Yes | What one row is |
+| `labels` | No | What the table is called in people's languages, by BCP 47 language tag: `{ en: "Messages", "zh-CN": "邮件" }`; see [Names in people's languages](#names-in-peoples-languages) |
 | `time` | Yes | `{ type: "event", field }`: each row is one thing that happened at `field` (a required `date` or `zoned_datetime`); `{ type: "state", granularity }`: entities whose values change over time; `{ type: "none" }`: no time |
 | `fields` | Yes | The fields |
 | `entityKey` | State tables | An entity's natural key (required fields) |
@@ -146,6 +147,7 @@ class MailProvider implements ConnectorProvider {
 | `name` | Yes | As for table names |
 | `type` | Yes | `text`, `integer`, `decimal`, `boolean`, `enum`, `date`, `zoned_datetime`, `quantity`, `ref` |
 | `description` | Yes | What the field holds |
+| `labels` | No | What the field is called in people's languages, as for tables |
 | `required` | No | Whether every row must have it |
 | `unit` | `quantity` | From the unit vocabulary, e.g. `km`, `min`, `CNY` |
 | `values` | `enum` | The allowed values |
@@ -153,6 +155,25 @@ class MailProvider implements ConnectorProvider {
 | `ref` | `ref` | The table pointed at in the same slot: `{ table, target: "row" \| "entity" }` |
 
 Aliases come with a later version of the service, which refuses them today; this version of the SDK leaves them out. See [Current limits](#current-limits).
+
+#### Names in people's languages
+
+`labels` say what a table or a field is called in people's languages, so a host can show "Weight" or "体重" rather than `kg` when someone reads a source's records or picks what to take from it. Keys are BCP 47 language tags (`en`, `zh-CN`, `zh-Hant`), values 1–200 characters; `defineSchema` throws `invalid_schema` otherwise. Give at least `en`: a host falls back to it, then to the description.
+
+Fields many sources share are ready in `commonFields`, with their labels: `startAt` (`start_at`, when the record started), `endAt` (`end_at`), `sourceApp` (`source_app`, the app that wrote it) and `device` (`device`). Use one as it is, or changed:
+
+```ts
+import { commonFields } from "@fluxvita/saveslot-connector-ts";
+
+fields: [
+  { name: "record_id", type: "text", required: true, description: "The store's ID", labels: { en: "ID", "zh-CN": "编号" } },
+  { ...commonFields.startAt, required: true },
+  commonFields.endAt,
+  commonFields.sourceApp,
+],
+```
+
+Labels are for connector-core, which keeps them with the layout and gives them to the host. A slot's own schema has no labels: when the SDK talks to the service itself, the service refuses the key, and `init` creates the slot again without any labels.
 
 ### 3. Map your records
 
@@ -298,7 +319,7 @@ A `key` on the call still makes a retry of the same records safe, but is not nee
 
 1. Calls `defineSchema`.
 2. Reads the slot; this also checks the service accepts the credential.
-3. If the slot does not exist, creates it with all its tables in one schema draft.
+3. If the slot does not exist, creates it with all its tables in one schema draft. A service that refuses `labels` (the service itself: only connector-core keeps them) gets the draft again without them.
 4. Checks each declared table is there with its declared fields and its declared source key (none when none is declared); if not, rejects with `schema_mismatch` listing what differs, and changes nothing. It compares names only, not field types or whether a field is required: a field of another type in an existing slot shows at `write`, as the service's refusal.
 
 This version cannot change a slot that exists (add a table, a field or a source key): the service refuses that until a later version. Declare what the slot has, or write to a new slot.

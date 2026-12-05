@@ -17,12 +17,22 @@ export type FieldType =
   | "quantity"
   | "ref";
 
+/**
+ * What a table or a field is called in people's languages, by BCP 47 language tag (`en`, `zh-CN`):
+ * `{ en: "Weight", "zh-CN": "体重" }`. A host shows them when someone reads a source's records or
+ * picks what to take from a source. They go to connector-core with the schema draft; a slot's own
+ * schema has no labels, so the service itself does not keep them.
+ */
+export type Labels = Readonly<Record<string, string>>;
+
 export interface FieldDefinition {
   /** Letters, digits and underscores, starting with a letter, at most 63 characters. */
   readonly name: string;
   readonly type: FieldType;
   /** What the field holds. Required. */
   readonly description: string;
+  /** What the field is called in people's languages. */
+  readonly labels?: Labels;
   readonly required?: boolean;
   /** `quantity`: the unit, from the unit vocabulary (`km`, `min`, `CNY`, …). */
   readonly unit?: string;
@@ -48,6 +58,8 @@ export interface TableDefinition {
   readonly name: string;
   /** What one row is. Required. */
   readonly description: string;
+  /** What the table is called in people's languages. */
+  readonly labels?: Labels;
   readonly time: TableTime;
   readonly fields: readonly FieldDefinition[];
   /** State tables: the natural key of an entity (required fields). */
@@ -79,11 +91,33 @@ export function newSlotDocument(o: {
   };
 }
 
+/** The same document without any `labels`: for a service that keeps none. */
+export function withoutLabels(
+  document: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const tables = Array.isArray(document["tables"]) ? document["tables"] : [];
+  return {
+    ...document,
+    tables: tables.map((t: Record<string, unknown>) => {
+      const { labels: _, ...table } = t;
+      const fields = Array.isArray(table["fields"]) ? table["fields"] : [];
+      return {
+        ...table,
+        fields: fields.map((f: Record<string, unknown>) => {
+          const { labels: __, ...field } = f;
+          return field;
+        }),
+      };
+    }),
+  };
+}
+
 function tableDocument(t: TableDefinition): Record<string, unknown> {
   return {
     name: t.name,
     kind: "base",
     description: t.description,
+    ...(t.labels === undefined ? {} : { labels: t.labels }),
     time: t.time,
     fields: t.fields,
     ...(t.entityKey === undefined ? {} : { entity_key: t.entityKey }),
