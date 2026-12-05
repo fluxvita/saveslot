@@ -462,7 +462,7 @@ async function exportStream(
     if (
       manifest === null ||
       typeof manifest !== "object" ||
-      manifest.saveslot_export !== 1 ||
+      (manifest.saveslot_export !== 1 && manifest.saveslot_export !== 2) ||
       !Number.isSafeInteger(manifest.events) ||
       !Number.isSafeInteger(manifest.upto)
     ) {

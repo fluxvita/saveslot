@@ -152,6 +152,47 @@ export async function appendExported(tx: Tx, e: ExportedEvent): Promise<void> {
 }
 
 /**
+ * The events `from <= seq <= to` an import appended (`appendExported`), as apply reads them: each
+ * block in the state the file gave it, a placeholder read as removed by the deletion it names, the
+ * state the tombstone for it gives the block in the end (09 §5.2). Read from `content` itself: an
+ * import's blocks are the file's, not held back by the deletions its replay has applied so far.
+ */
+export async function readAppended(
+  tx: ReadTx,
+  from: Seq,
+  to: Seq,
+): Promise<{ seq: Seq; header: Record<string, JsonValue>; blocks: Map<string, BlockState> }[]> {
+  const evs = await tx.query<{ seq: unknown; header: string }>(
+    "SELECT seq, header FROM events WHERE seq BETWEEN $1 AND $2 ORDER BY seq",
+    [from, to],
+  );
+  const blocks = await tx.query<{
+    seq: unknown;
+    path: string;
+    body: string | null;
+    removed_by: unknown;
+    placeholder_of: unknown;
+  }>(
+    `SELECT seq, path, body, removed_by, placeholder_of FROM content
+     WHERE seq BETWEEN $1 AND $2 ORDER BY seq, path COLLATE "C"`,
+    [from, to],
+  );
+  const bySeq = new Map<number, Map<string, BlockState>>();
+  for (const b of blocks.rows) {
+    const m = bySeq.get(n(b.seq)) ?? new Map<string, BlockState>();
+    bySeq.set(n(b.seq), m);
+    if (b.body !== null)
+      m.set(b.path, { state: "present", value: JSON.parse(b.body) as JsonValue });
+    else m.set(b.path, { state: "removed", by: n(b.removed_by ?? b.placeholder_of) });
+  }
+  return evs.rows.map((e) => ({
+    seq: n(e.seq),
+    header: JSON.parse(e.header) as Record<string, JsonValue>,
+    blocks: bySeq.get(n(e.seq)) ?? new Map(),
+  }));
+}
+
+/**
  * A content block as read back (09 §3.3): present; pending, listed by a deletion not yet run and
  * read no more (`by`: the earliest `deletion.confirmed` listing it); or removed by a tombstone.
  */

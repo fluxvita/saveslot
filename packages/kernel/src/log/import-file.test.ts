@@ -171,6 +171,7 @@ describe("a file that is right", () => {
       events: 4,
       segments: 1,
       placeholders: [],
+      deletedSlots: new Set(),
     });
   });
 
@@ -185,6 +186,7 @@ describe("a file that is right", () => {
       events: 4,
       segments: 2,
       placeholders: [],
+      deletedSlots: new Set(),
     });
   });
 
@@ -245,7 +247,10 @@ describe("refused", () => {
     // Above the version this program knows: a file a newer saveslot wrote (kind newer_version),
     // whatever else its manifest holds.
     const newer = rejected("unsupported_format", undefined, undefined, "newer_version");
-    expect(read(fileOf(LINES, { saveslot_export: 2 }))).toEqual(newer);
+    expect(read(fileOf(LINES, { saveslot_export: 3 }))).toEqual(newer);
+    // Format 2 is known: without its list of slots deleted whole it is no manifest of the format.
+    expect(read(fileOf(LINES, { saveslot_export: 2 }))).toEqual(rejected("unsupported_format"));
+    expect(read(fileOf(LINES, { slot_deletions: [] }))).toEqual(rejected("unsupported_format"));
     expect(read(fileOf(LINES, { event_format: 2 }))).toEqual(newer);
     expect(read(fileOf(LINES, { event_format: 3, extra: 1 }))).toEqual(newer);
     for (const old of [0, 1.5, "2"]) {
@@ -444,7 +449,7 @@ describe("a target block's event position (an index column before apply reads th
 describe("a later segment of an export format or event format the reader does not know", () => {
   it("is unsupported_format, as a first segment's would be, not segment_order", () => {
     const first = fileOf(LINES.slice(0, 2));
-    for (const other of [{ saveslot_export: 2 }, { event_format: 2 }]) {
+    for (const other of [{ saveslot_export: 3 }, { event_format: 2 }]) {
       expect(read([...first, ...fileOf(LINES.slice(2), { after: 2, ...other })])).toEqual(
         rejected("unsupported_format", undefined, undefined, "newer_version"),
       );
