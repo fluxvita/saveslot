@@ -10,8 +10,10 @@
 //   receipt gives `item_ver`); its `sv` the slot's version when it was last open;
 // - its states as the receipt gives them (../ops/deletion-states.ts, which the caller passes in:
 //   the residue's part is the operations' to work out).
-// Its `totals.derived` is not counted yet (0): the derived values its confirmation changed are
-// worked out from the log in a later change.
+// Its `totals.derived` is the number of derived writes its confirmation appended (one for each
+// derived partition, `derivedWritesOf`), as a replayed receipt gives it: the values they changed
+// are not in the log (a derived write is recomputed, not copied), so the first receipt's count of
+// derived values changed is not rebuilt, and the two are not to be compared.
 
 import type { Instant, ItemId, TombstoneReason } from "@fluxvita/saveslot-contract-core";
 import { itemVer } from "../pending/detail.ts";
@@ -56,6 +58,20 @@ export interface DeletionItemOut {
   readonly overdue?: true;
   readonly totals: { sources: number; rows: number; derived: number };
   readonly states: readonly PlaceStateOut[];
+}
+
+/**
+ * The number of derived writes (`write.derived`, one for each derived partition) of the operation
+ * the event at `seq` is in: what a deletion's replayed receipt and its item give as
+ * `totals.derived`. Their headers stay through the deletion's execution.
+ */
+export async function derivedWritesOf(tx: ReadTx, seq: number): Promise<number> {
+  const r = await tx.query<{ n: unknown }>(
+    `SELECT count(*) AS n FROM events
+       WHERE type = 'write.derived' AND op = (SELECT op FROM events WHERE seq = $1)`,
+    [seq],
+  );
+  return Number(r.rows[0]?.n ?? 0);
 }
 
 /** The deletion item `id` as the caller sees it, with its version's operation; undefined: none. */
@@ -158,7 +174,7 @@ export async function deletionItemOf(
       kind: "privacy",
       expires_at: d.due_at as Instant,
       ...(open && !inGrace ? { overdue: true as const } : {}),
-      totals: { sources, rows, derived: 0 },
+      totals: { sources, rows, derived: await derivedWritesOf(tx, confirmed) },
       states: await o.states(tx, o.id),
     },
   };

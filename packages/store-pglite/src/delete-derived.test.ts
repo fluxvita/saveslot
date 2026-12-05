@@ -14,6 +14,7 @@ import {
   createOpsContext,
   createTenant,
   type DeletionBinding,
+  pending,
   previewDeletion,
   query,
   type ReadTx,
@@ -671,6 +672,69 @@ describe("a deletion on a table a derived table reads, cancelled", () => {
       const listed = await derivedListed((receipt as Any).seq as number);
       expect(listed).not.toContainEqual([holder?.seq, "key"]);
       await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a deletion's count of derived changes: the first receipt's, a replay's and the item's", () => {
+  it(
+    "the first receipt counts the derived values changed; a replay and the item the derived writes, one for each partition",
+    async () => {
+      // A meal of 0 on a day with another: its deletion leaves the day's total as it was, yet the
+      // partition gets its derived write. So the two counts differ: 0 values, 1 write.
+      await meal("2026-11-01", 500, "breakfast 500 on the first");
+      await meal("2026-11-01", 0, "water 0 on the first");
+      await meal("2026-11-02", 300, "snack 300 on the second");
+      const sources = await Promise.all(["water 0", "snack 300"].map(sourceId));
+      const p = (await previewDeletion(s.store, { sources })) as Any;
+      const confirm = () =>
+        confirmDeletion(s.store, anchor, ctx(), {
+          binding: p.binding as DeletionBinding,
+          handle: "dc_count",
+        }) as Promise<Any>;
+      const first = await confirm();
+      expect(await derivedOf(first.seq)).toHaveLength(2);
+      // First receipt: the values changed (the second's total), as the preview counts them.
+      expect([p.preview.totals.derived, first.totals.derived, first.derived_total]).toEqual([
+        1, 1, 1,
+      ]);
+      expect(first.derived).toHaveLength(1);
+      expect(first.omitted).toBeUndefined();
+      // Replayed: the derived writes of its operation, the values not rebuilt.
+      const again = await confirm();
+      expect(again.replayed).toBe(true);
+      expect([again.totals.derived, again.derived_total, again.derived]).toEqual([2, 2, []]);
+      expect(again.omitted).toContain("derived_values");
+      // The item: as the replay counts them.
+      const item = (await pending(s.store, ctx(), { id: first.deletion.id }, undefined, {})) as Any;
+      expect(item.type).toBe("deletion");
+      expect(item.totals).toEqual({ sources: 2, rows: 2, derived: 2 });
+    },
+    T,
+  );
+
+  it(
+    "a deletion no derived table reads: no derived writes, none counted, nothing omitted for them",
+    async () => {
+      await switchTo([MEALS, DAILY, DRINKS], 1);
+      await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "tea 40 on the first" }],
+        ops: [{ intent: "insert", table: "drinks", set: { date: "2026-11-01", kcal: 40 } }],
+      });
+      const p = (await previewDeletion(s.store, { sources: [await sourceId("tea 40")] })) as Any;
+      const confirm = () =>
+        confirmDeletion(s.store, anchor, ctx(), {
+          binding: p.binding as DeletionBinding,
+          handle: "dc_none",
+        }) as Promise<Any>;
+      const first = await confirm();
+      const again = await confirm();
+      expect([first.totals.derived, again.totals.derived, again.derived_total]).toEqual([0, 0, 0]);
+      expect(again.omitted).not.toContain("derived_values");
+      const item = (await pending(s.store, ctx(), { id: first.deletion.id }, undefined, {})) as Any;
+      expect(item.totals.derived).toBe(0);
     },
     T,
   );

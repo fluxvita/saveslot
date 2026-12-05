@@ -1185,6 +1185,8 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  /** derived 是确认那次的派生写入条数（每个派生分区一条），与确认重发时的回执相同；不是首次回执的派生值改动条数，两者不能直接比较
+   *  （日志不记派生值的改前改后值，data-model「删除 · 预览与回执要写明的内容」的总量）。 */
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }
@@ -1828,14 +1830,17 @@ interface DeleteResult extends CommonResult {
   premise_affected?: PremiseAffected;   // 删除让前提的值变了的依赖行：已带上 premise_changed（reason: deleted）
   local_deferred?: true;
   derived: DerivedChange[];
+  /** 首次回执：受影响的派生值改动条数。确认重发（replayed）：derived 为空，这里与 totals.derived 都是这次确认的派生写入条数（每个分区一条），
+   *  有派生写入时 omitted 含 derived_values；口径与首次回执不同，同 WriteResult 的重放。 */
   derived_total: number;
   states: DeletionState[];
   /** 删除后仍保留的元数据。 */
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
-   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。 */
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
+   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）。 */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }

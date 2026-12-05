@@ -56,6 +56,7 @@ import {
   impactOut,
   type Naming,
 } from "../pending/index.ts";
+import { derivedWritesOf } from "../read/deletion-item.ts";
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
@@ -253,14 +254,17 @@ export interface DeletionReceipt
   readonly rows_total: number;
   /** The derived values the deletion changes, the first `DERIVED_SHOWN` (first receipt only). */
   readonly derived: readonly DerivedChange[];
-  /** First receipt: all the derived values it changes; a replayed one: none (`omitted`). */
+  /**
+   * First receipt: all the derived values it changes; a replayed one: the derived writes it
+   * appended, one for each partition (`derived` empty, `omitted` with `derived_values`).
+   */
   readonly derived_total: number;
   /** Each place's state now (./deletion-states.ts). */
   readonly states: readonly PlaceState[];
   readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
   /** A replayed receipt rebuilt from the event: the rows' details are not (04-contract-types §5.4). */
-  readonly omitted?: readonly ("rows" | "lists")[];
+  readonly omitted?: readonly ("rows" | "lists" | "derived_values")[];
 }
 
 /** The ops an opened item's impact entries name: whose writers the impact gives. */
@@ -892,9 +896,12 @@ export async function confirmDeletion(
           was.seq,
         );
         const lists = await replayedItems(tx, input.binding.slot, was.seq, rc);
+        // The derived writes it appended, one for each partition: the values they changed are not
+        // in the log, so neither the first receipt's count of them nor `derived` is rebuilt.
+        const derivedWritten = await derivedWritesOf(tx, was.seq);
         const preview: DeletionPreview = {
           ...replayedPreview(input.binding, await notDeletedOf(tx, input.binding.sources)),
-          totals: { sources: was.sources, rows: rows.length, derived: 0 },
+          totals: { sources: was.sources, rows: rows.length, derived: derivedWritten },
           rows,
           superseded: lists.superseded.slice(0, LIST_LIMIT),
           superseded_total: lists.superseded.length,
@@ -911,7 +918,12 @@ export async function confirmDeletion(
             now_awaiting: lists.now_awaiting.slice(0, LIST_LIMIT),
             now_awaiting_total: lists.now_awaiting.length,
             now_effective_total: lists.now_effective_total,
-            omitted: lists.now_effective_known ? ["rows"] : ["rows", "lists"],
+            derived_total: derivedWritten,
+            omitted: [
+              "rows",
+              ...(lists.now_effective_known ? [] : (["lists"] as const)),
+              ...(derivedWritten > 0 ? (["derived_values"] as const) : []),
+            ],
           },
           effect: { effect: "replayed", seq: was.seq, restores: rc },
         };

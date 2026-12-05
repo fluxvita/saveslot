@@ -1183,6 +1183,8 @@ interface DeletionDetail extends ItemBase {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
+  /** derived is the number of derived writes of the confirmation (one for each derived partition), as in the receipt of a resent confirmation; not the number of
+   *  derived values changed that the first receipt gives, and the two are not directly comparable (the log does not record derived values before and after; data-model "Deletion · What the preview and the receipt must state", the totals). */
   totals: { sources: number; rows: number; derived: number };
   states: DeletionState[];
 }
@@ -1824,14 +1826,17 @@ interface DeleteResult extends CommonResult {
   premise_affected?: PremiseAffected;   // dependent rows whose premise value the deletion changed: premise_changed (reason: deleted) is already attached
   local_deferred?: true;
   derived: DerivedChange[];
+  /** First receipt: the number of derived values affected. A resent confirmation (replayed): derived is empty, and this and totals.derived are both the number of derived writes
+   *  of the confirmation (one for each partition), with derived_values in omitted when there are any; counted differently from the first receipt, as in a WriteResult replay. */
   derived_total: number;
   states: DeletionState[];
   /** Metadata retained after the deletion. */
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
-   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated. */
-  omitted?: Array<"rows" | "derived" | "lists" | "premise_affected">;
+   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
+   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total). */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }
