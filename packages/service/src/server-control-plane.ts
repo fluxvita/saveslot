@@ -66,10 +66,10 @@ export interface ControlDb {
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
  * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
  * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
- * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»); 5 adds
+ * adds `control_meta`'s `server_generation` row (§7 «控制面库断开») and
  * `tenants.building_migrations` (the migrations building on the tenant, §5, §7 «推进迁移»).
  */
-export const CONTROL_FORMAT = 5;
+export const CONTROL_FORMAT = 4;
 
 /**
  * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
@@ -80,7 +80,7 @@ const SERVER_GENERATION_ROW =
   "INSERT INTO control_meta (key, value) VALUES ('server_generation', '0') ON CONFLICT (key) DO NOTHING";
 
 /**
- * The column format 5 adds: the same statement where the tables are made and where they upgrade.
+ * The column format 4 adds too: the same statement where the tables are made and where they upgrade.
  * No default, so no table is rewritten; empty (`NULL`) until each tenant's next opening sets it by
  * its log.
  */
@@ -101,8 +101,8 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // No default: the column is added without rewriting the table; no row holds an import yet.
   { from: 1, run: "ALTER TABLE tenants ADD COLUMN import_holder text" },
   { from: 2, run: CREDENTIALS_GRANT_INDEX },
-  { from: 3, run: SERVER_GENERATION_ROW },
-  { from: 4, run: BUILDING_MIGRATIONS_COLUMN },
+  // One raise per release: 0.3.0 made format 3, so what 0.4.0 adds all goes in the step to 4.
+  { from: 3, run: `${SERVER_GENERATION_ROW}; ${BUILDING_MIGRATIONS_COLUMN}` },
 ];
 
 const DDL = `

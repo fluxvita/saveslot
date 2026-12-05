@@ -210,9 +210,9 @@ describe("saveslot server init: a control database of an older format (06-cli §
       const r = await server(["init"], { env: env(keyFile), openControl: db.open });
       expect(r).toMatchObject({ code: 0, err: "" });
       expect(r.out).toContain(
-        "Upgraded the control database's control plane tables from format 1 to 5",
+        "Upgraded the control database's control plane tables from format 1 to 4",
       );
-      expect(await formatOf(db.store)).toBe("5");
+      expect(await formatOf(db.store)).toBe("4");
       const again = await server(["init"], { env: env(keyFile), openControl: db.open });
       expect(again.code).toBe(0);
       expect(again.out).not.toContain("Upgraded");
@@ -246,7 +246,7 @@ describe("saveslot server init: a control database of an older format (06-cli §
           tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
         );
         expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
-        expect(await formatOf(db.store)).toBe("5");
+        expect(await formatOf(db.store)).toBe("4");
         // Of this format, a running server does not stop init.
         await holder.write((tx) =>
           tx.query("SELECT pg_try_advisory_lock($1)", [SERVER_LOCK.toString()]),
