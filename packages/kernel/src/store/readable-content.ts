@@ -475,8 +475,10 @@ export async function underItems(
       const next = givings[i + 1];
       const vf = x.vf ?? null;
       const vt = x.vt ?? null;
-      // The head's mode for an end, only where it is the end the head stated.
-      const from_mode = x.fm === "now" || (x.fm === "given" && x.fv === vf) ? x.fm : null;
+      // The head's mode for an end, only where it is the end the head stated: `given` with the same
+      // day, `open` for an open end. Any other (`now`, whose day is not written here, or a piece of
+      // a write cut by others) is resolved, judged by its interval block: withheld more, not less.
+      const from_mode = x.fm === "given" && x.fv === vf ? x.fm : null;
       const to_mode =
         (x.tm === "open" && vt === null) || (x.tm === "given" && x.tv === vt) ? x.tm : null;
       out.push({

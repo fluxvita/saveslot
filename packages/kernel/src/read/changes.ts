@@ -326,8 +326,9 @@ export async function changesInTx(
   const columns = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
 
   // The rows an operation of the window opened or closed a cell of, and their cells in effect at
-  // any point of it (on a state table, and before it: a revoke's end is read just before the
-  // revoke's own operation, which may lie before the window).
+  // any point of it (on a state table where a deletion was ever confirmed, and before it: a revoke's
+  // end is read just before the revoke's own operation, which may lie before the window; with no
+  // deletion nothing is withheld and the cells before are not needed).
   const byRow = new Map<string, Cell[]>();
   // Existence a write-back restored, which has no cell, by row: it votes on the ends it cuts (ends.ts
   // `restoreVotes`). Only where a deletion was ever confirmed: otherwise nothing is withheld.
@@ -347,7 +348,7 @@ export async function changesInTx(
            ${cellWithheld("v", withholding)} AS withheld, ${cellGiver("v", withholding)} AS giver,
            ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
          FROM ${versions} v
-         WHERE row_id = ANY($3) AND rec_from <= $2 AND (${state ? "TRUE" : "rec_to IS NULL"} OR rec_to > $1)`,
+         WHERE row_id = ANY($3) AND rec_from <= $2 AND (${state && withholding ? "TRUE" : "rec_to IS NULL"} OR rec_to > $1)`,
         [since, until, touched.rows.map((x) => x.row_id)] as never,
       );
       for (const row of r.rows) {
