@@ -73,6 +73,13 @@ export interface StoredItem {
 export interface DeletionRow {
   readonly table: CompiledBaseTable;
   readonly rowId: string;
+  /**
+   * A block its settling reads was cleared by the tombstone of a deletion confirmed after this
+   * event (./apply.ts `clearedLater`): only in a replay from empty storage. The row then settles
+   * as the replay gives it, not held to the results recorded (03-deletion «删除执行时的版本表»,
+   * "replay").
+   */
+  readonly clearedLater?: boolean;
   /** Its `write.base` events in log order: operation and blocks (pending ones too). */
   readonly events: readonly { readonly seq: Seq; readonly op: Seq; readonly blocks: Obj }[];
   /** Its items in the source table, by `"<event>/<target>/<k>"`. */
@@ -196,7 +203,9 @@ function itemsAfter(
         throw notYet(seq, "of a key field");
     }
     for (const r of restated.values()) {
-      if (r.event === ev.seq && !blocks.has(key(r.event, r.target, r.k)))
+      // A row whose blocks a later deletion's tombstone cleared: the item restated may be one of
+      // them, absent in this replay (§3.2) as the later deletion leaves it.
+      if (r.event === ev.seq && !blocks.has(key(r.event, r.target, r.k)) && !row.clearedLater)
         throw notYet(seq, `restating an item it numbers anew (${r.event}/${r.target}/${r.k})`);
     }
     // In the order the write path takes them: by block path (`fields/…` and `existence/…`).
@@ -612,6 +621,17 @@ function planRows(
     );
     const result = results.find((x) => x.id === row.rowId);
     const isState = row.table.time.type === "state";
+    // A block its settling reads was cleared by a deletion D' confirmed after this event and
+    // carried out (only in a replay from empty storage): what this event recorded was worked out
+    // with that block, so the row is not held to it; it settles as the replay gives it. D' lists
+    // a block of this row, so it touches it from a write before this event: its stretch [o', c')
+    // covers this event's operation, its tombstone removes every cell this event opens or closes
+    // here, and its confirmation, after this one, settles the row again (its source table rows,
+    // its business rows, its count). Every other row is held to the results as ever.
+    if (row.clearedLater) {
+      changes.push(...settledChanges);
+      continue;
+    }
     if (result === undefined) {
       // Touched, not listed: the row must settle to the cells it has. The one exception is an event
       // or timeless row that did not exist before and does not after (revoked, its fields' values
