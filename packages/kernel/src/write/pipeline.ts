@@ -117,6 +117,7 @@ import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
 import type { ValueOut } from "../time/zone.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
+import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
 import { WriteError } from "./errors.ts";
 import { type OpenedFlagged, settleFlagged } from "./flagged.ts";
 import {
@@ -157,7 +158,7 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
-  deletionsSince,
+  deletionChanges,
   type Fallback,
   readUnderAnotherTask,
   rowEvents,
@@ -235,6 +236,18 @@ async function fallback(
 > {
   const read = await lastRead(tx, input.reads, { actor: input.actor, task, ...q });
   const own = await fromWrite();
+  // The caller wrote the row in one of its erased stretches, later than what it read and than its
+  // own writes outside them: what that write saw is not guessed (the decision on the version table
+  // after erasure, §7, fourth point), the caller reads first.
+  if (q.kind === "ver") {
+    const erased = await ownWriteInStretch(tx, q.target, input.actor, task);
+    if (
+      erased !== undefined &&
+      erased > (read?.op ?? -1) &&
+      erased > ("found" in own ? own.found : -1)
+    )
+      return { reason: "no_read" };
+  }
   if (read !== undefined && (!("found" in own) || read.op >= own.found)) {
     return { found: read.op, restoreCount: read.restoreCount, origin: { read: read.read } };
   }
@@ -1159,18 +1172,33 @@ async function keyHolder(
 
 /**
  * Whether a row holding a key got it when it was created by that key (04-write-and-read
- * «给没有来源键的行补键»: only such a row yields its key), not by a later op giving it the key:
- * the op that first gave its first key field a value located the row by external key.
+ * «给没有来源键的行补键»: only such a row yields its key), not by a later op giving it the key. Read
+ * without the version table (the decision on the version table after erasure, §7, sixth point: a
+ * tombstone may have moved its earliest cell to a confirmation): the `write.base` `row_origins`
+ * records as creating it was an op by external key (its head's `ops/<i>/target`), and that write
+ * itself gave the item of its first key field (`fields/<first key field>/0`, in `base_sources`).
+ * Without the second half, a deletion moving the first creation to a later hit by key, the key in
+ * fact added later, would let the key be transferred a second time.
  */
 async function createdWithKey(tx: ReadTx, table: CompiledBaseTable, row: string): Promise<boolean> {
   const first = table.external_key?.[0];
   if (first === undefined) return false;
-  const since = await tx.query<{ v: unknown }>(
-    `SELECT min(rec_from) AS v FROM "${table.physical.table}__ver"
-     WHERE row_id = $1 AND field_id = $2 AND "f_${first}" IS NOT NULL`,
-    [row, first],
+  const origin = await tx.query<{ origin_seq: unknown }>(
+    "SELECT origin_seq FROM row_origins WHERE row_id = $1",
+    [row],
   );
-  const op = since.rows[0]?.v;
+  const base = origin.rows[0]?.origin_seq;
+  if (base === null || base === undefined) return false;
+  const gave = await tx.query(
+    `SELECT 1 FROM base_sources WHERE event_seq = $1 AND row_id = $2 AND field_id = $3 AND k = 0`,
+    [Number(base), row, first],
+  );
+  if (gave.rows.length === 0) return false;
+  const opOf = await tx.query<{ op: unknown }>(
+    "SELECT COALESCE(op, seq) AS op FROM events WHERE seq = $1",
+    [Number(base)],
+  );
+  const op = opOf.rows[0]?.op;
   if (op === null || op === undefined) return false;
   const head = (await readEvents(tx, Number(op) as Seq, Number(op) as Seq))[0];
   if (head === undefined || head.header["type"] !== "write.head") return false;
@@ -2361,7 +2389,6 @@ async function writeIn(
     let seenCurrent = false;
     // A ver given under an earlier restore count, recorded as given (04-contract §15).
     let verToken: { op: number; restoreCount: number } | undefined;
-    const latest = (versions: ReadonlySet<number>) => Math.max(-1, ...versions);
     if (isNew) seen = (op - 1) as OpNumber;
     else if (work.createdHere) seen = op;
     // A write by key hitting a row: no ver, no fallback; judge takes each field's baseline position
@@ -2369,9 +2396,14 @@ async function writeIn(
     else if (external !== undefined) seen = (op - 1) as OpNumber;
     else if (o.ver !== undefined) {
       const versions = await rowVersions(tx, verTable, id);
+      const stretches = await stretchesOf(tx, table.id, id);
       const read = seenOfVer(o.ver, current);
-      // One of the row's versions in any table its table has had; current, in the current one.
-      if (read === undefined || !verOfRow(o.ver, await rowVersionsEver(tx, table.id, id), read)) {
+      // One of the row's versions in any table its table has had, or an operation in one of its
+      // erased stretches that touched it (the decision on the version table after erasure, §7);
+      // current, in the current one.
+      const ever = await rowVersionsEver(tx, table.id, id);
+      for (const v of await touchedIn(tx, table.id, id, stretches)) ever.add(v);
+      if (read === undefined || !verOfRow(o.ver, ever, read)) {
         throw new WriteError("invalid_argument", "the ver is not a version of this row or entity", {
           reason: "not_this_target",
           param: `${param}/ver`,
@@ -2379,7 +2411,10 @@ async function writeIn(
       }
       seen = read.seen as OpNumber;
       seenExplicit = true;
-      seenCurrent = o.ver.restoreCount === restore && o.ver.op === latest(versions);
+      // Current: nothing changed the row after it (a deletion that did not change it aside).
+      seenCurrent =
+        o.ver.restoreCount === restore &&
+        !(await rowChangedAfter(tx, table.id, id, versions, stretches, o.ver.op));
       if (o.ver.restoreCount !== restore) verToken = o.ver;
     } else if (o.kind === "undo") seen = (op - 1) as OpNumber;
     else {
@@ -2406,7 +2441,15 @@ async function writeIn(
       }
       seen = read.seen as OpNumber;
       seenCurrent =
-        given.restoreCount === restore && f.found === latest(await rowVersions(tx, verTable, id));
+        given.restoreCount === restore &&
+        !(await rowChangedAfter(
+          tx,
+          table.id,
+          id,
+          await rowVersions(tx, verTable, id),
+          await stretchesOf(tx, table.id, id),
+          f.found,
+        ));
       if (given.restoreCount !== restore) verToken = given;
       warnings.push({
         code: "ver_fallback",
@@ -2426,7 +2469,7 @@ async function writeIn(
       o.kind !== "undo" &&
       !seenCurrent
     ) {
-      const missed = await deletionsSince(tx, await rowVersions(tx, verTable, id), seen, op);
+      const missed = await deletionChanges(tx, id, seen, op);
       if (missed.length > 0) {
         throw new WriteError(
           "internal",

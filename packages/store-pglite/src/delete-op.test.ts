@@ -2927,3 +2927,209 @@ describe("a deletion after the slot's policy changed", () => {
     T,
   );
 });
+
+describe("a deletion as a change of a row: the row its result names, and the fallback", () => {
+  const C = `u_${"3".repeat(26)}`;
+  const ctxAs = (actor: string) =>
+    createOpsContext({
+      tenant: TENANT,
+      actor,
+      trigger: null,
+      task: "w",
+      visibility: { kind: "all" },
+      idempotency_window: 600_000,
+      idempotency_key_window: 86_400_000,
+      now: now(),
+      confirmation: null,
+    });
+  /** The `ver` a write head recorded for its op `i`: whether it was current. */
+  const verCurrent = async (seq: number) =>
+    s.store.read(async (tx) => {
+      const r = await tx.query<{ body: string }>(
+        `SELECT body FROM content WHERE seq = $1 AND path = 'ops/0/target'`,
+        [seq],
+      );
+      return (JSON.parse((r.rows[0] as { body: string }).body) as Any).ver?.current;
+    });
+  const outcomes = async (seq: number) =>
+    s.store.read(async (tx) => {
+      const r = await tx.query<{ body: string }>(
+        `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+        [seq],
+      );
+      return Object.fromEntries(
+        r.rows.map((x) => {
+          const t = JSON.parse(x.body) as Any;
+          return [t.row ?? t.entity, t.outcome];
+        }),
+      );
+    });
+
+  it(
+    "one deletion listing two rows: a row it only swapped the giver of is not changed by the other's revert",
+    async () => {
+      const x = await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "lunch X");
+      const rx = x.ops[0].target.row as string;
+      // One source on both rows: X's amount changed by it, Y added by it.
+      const both = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "X was 20 and Y was 9" }],
+        ops: [
+          { intent: "update", table: "lunches", row: rx, ver: x.ops[0].ver, set: { amount: "20" } },
+          { intent: "insert", table: "lunches", set: { amount: "9" } },
+        ],
+      } as never);
+      const ry = (both as Any).ops[1].target.row as string;
+      const yVer = (both as Any).ops[1].ver as string;
+      // Y's same value from another source: a corroboration, the ver as it was.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "Y was 9 indeed" }],
+        ops: [
+          {
+            intent: "update",
+            table: "lunches",
+            row: ry,
+            ver: yVer,
+            set: { amount: "9" },
+            evidence_by_field: { amount: [0] },
+          },
+        ],
+      } as never);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("X was 20 and Y was 9")],
+      });
+      const made = await confirm(binding);
+      expect(await outcomes(made.seq)).toEqual({
+        [rx]: "fields_reverted",
+        [ry]: "sources_changed",
+      });
+      // Y with its ver from before the deletion: current (X's revert is no change of Y).
+      const r = await w(
+        [{ intent: "update", table: "lunches", row: ry, ver: yVer, set: { amount: "10" } }],
+        "Y was 10",
+      );
+      expect(r.ops[0].fields.amount.result).toBe("applied");
+      expect(r.ops[0].fields.amount.merged).toBeUndefined();
+      expect(await verCurrent(r.seq)).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "a result target that cannot be read: a write to either row answers inconsistent",
+    async () => {
+      const x = await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "lunch X");
+      const rx = x.ops[0].target.row as string;
+      const both = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "X was 20 and Y was 9" }],
+        ops: [
+          { intent: "update", table: "lunches", row: rx, ver: x.ops[0].ver, set: { amount: "20" } },
+          { intent: "insert", table: "lunches", set: { amount: "9" } },
+        ],
+      } as never);
+      const xVer = (both as Any).ops[0].ver as string;
+      const ry = (both as Any).ops[1].target.row as string;
+      const yVer = (both as Any).ops[1].ver as string;
+      // Y's same value from another source: Y stays, its giver swapped by the deletion.
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "Y was 9 indeed" }],
+        ops: [
+          {
+            intent: "update",
+            table: "lunches",
+            row: ry,
+            ver: yVer,
+            set: { amount: "9" },
+            evidence_by_field: { amount: [0] },
+          },
+        ],
+      } as never);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("X was 20 and Y was 9")],
+      });
+      const made = await confirm(binding);
+      expect(await outcomes(made.seq)).toEqual({
+        [rx]: "fields_reverted",
+        [ry]: "sources_changed",
+      });
+      // A damaged log: X's result target has no body. It is metadata no deletion lists, so the
+      // judgement cannot tell whether the deletion changed a row; it fails closed.
+      await s.store.write(async (tx) => {
+        await tx.query(
+          `UPDATE content SET body = NULL, checksum = NULL
+           WHERE seq = $1 AND path LIKE 'results/%/target' AND body::jsonb ->> 'row' = $2`,
+          [made.seq, rx] as never,
+        );
+      });
+      const answer = async (row: string, ver: string) => {
+        try {
+          await w([{ intent: "update", table: "lunches", row, ver, set: { amount: "30" } }], "30");
+          return "written";
+        } catch (e) {
+          return (e as Any).detail?.reason as string;
+        }
+      };
+      expect([await answer(rx, xVer), await answer(ry, yVer)]).toEqual([
+        "inconsistent",
+        "inconsistent",
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "the fallback, a giver swapped by a deletion another caller confirmed: the caller's version is current",
+    async () => {
+      const O = `u_${"4".repeat(26)}`;
+      // O adds the pair from S; the caller changes b (a write of its own, its words kept) and
+      // corroborates a from T; C deletes S: a's giver swapped to T, b as it was.
+      const added = await write(s.store, ctxAs(O), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "the pair is 1 and 1, said by S" }],
+        ops: [{ intent: "insert", table: "pairs", set: { a: "1", b: "1" } }],
+      } as never);
+      const row = (added as Any).ops[0].target.row as string;
+      const mine = await w(
+        [
+          {
+            intent: "update",
+            table: "pairs",
+            row,
+            ver: (added as Any).ops[0].ver,
+            set: { b: "2" },
+          },
+        ],
+        "b is 2",
+      );
+      await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "a is 1 indeed" }],
+        ops: [
+          {
+            intent: "update",
+            table: "pairs",
+            row,
+            ver: mine.ops[0].ver,
+            set: { a: "1" },
+            evidence_by_field: { a: [0] },
+          },
+        ],
+      } as never);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("the pair is 1 and 1, said by S")],
+      });
+      const made = await confirmDeletion(s.store, anchor, ctxAs(C), { binding, handle: "dc_c" });
+      expect(await outcomes(made.seq)).toEqual({ [row]: "sources_changed" });
+      // No ver: the fallback takes the caller's own write of b (the confirmation is another's);
+      // after it only the deletion, no change of the row: current.
+      const r = await w([{ intent: "update", table: "pairs", row, set: { b: "3" } }], "b is 3");
+      expect(r.ops[0].fields.b.result).toBe("applied");
+      expect(r.ops[0].fields.b.merged).toBeUndefined();
+      expect(await verCurrent(r.seq)).toBe(true);
+    },
+    T,
+  );
+});

@@ -1,0 +1,5 @@
+---
+"@fluxvita/saveslot-kernel": patch
+---
+
+After a privacy deletion is carried out, a `ver` that was a version of a row before it gets the same answer to a write as before: an operation in the stretch of record time the deletion erased from the row is still its version when it touched the row, and whether the version seen is current is told from the event heads there, since the version cells are gone. Two answers change, on purpose: an operation in the stretch whose write opened no cell (a candidate) becomes one of the row's versions, and a candidate in the stretch after the version seen makes it an older version (`merged: true`). A write with no `ver` whose caller last wrote the row inside such a stretch, later than what it read, is refused with `read_first` (`no_read`) until it reads the row again; a deletion the caller confirmed counts as its own write of the row only where it changed the row. A premise whose `v…` version falls in the stretch is current when nothing changed the row after it and changed from the deletion's confirmation otherwise, and a changed one seen there is no longer taken back.
