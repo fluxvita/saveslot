@@ -489,7 +489,7 @@ Related to deployment and integration:
 | A developer SDK (embedding saveslot in someone else's agent) | There is only one form, the saveslot service |
 | Table-level and field-level data permissions | Four action permissions × slot range |
 | Slots shared by several people | One tenant is one user |
-| Encryption | saveslot does no application-layer encryption; the cloud service's storage is encrypted at the infrastructure layer, and the operator can read it; for self-hosting and local mode it is determined by disk encryption. Deletion relies on physical erasure. An export file can be encrypted with a passphrase (section 6) |
+| Encryption | saveslot does no application-layer encryption; encryption at rest is the deployer's choice in server mode and the disk encryption's in local mode, and the operator of a server, the cloud service included, can read the data. Deletion relies on physical erasure. An export file can be encrypted with a passphrase (section 6) |
 | Confirmation pop-ups (MCP elicitation) | The agent obtains the user's agreement in the conversation before calling |
 | Deleting a whole account or a whole slot | Privacy deletion one item at a time; in local mode, delete the data directory and the configuration directory (chapter 8, section 8) |
 | Connectors (programs that periodically sync external systems) | Not part of saveslot; the first version provides the credential range, external keys and resend recognition that they need (section 2) |
