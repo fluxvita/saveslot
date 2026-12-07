@@ -1285,7 +1285,7 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
         timeline: `v${x.c}.0`,
       });
       // After the execution: c as before; as of the operation before c, inside the stretch,
-      // nothing (03-deletion «按一个时刻读»).
+      // nothing (03-deletion «删除执行时的版本表»).
       expect(after).toMatchObject({
         query: `v${x.c}.0`,
         asOfC: [`h${x.c}.0`],
