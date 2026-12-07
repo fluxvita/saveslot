@@ -128,6 +128,20 @@ export const stretchOf = (
 ): ErasedStretch | undefined => stretches.find((s) => s.from <= op && op < s.to);
 
 /**
+ * Where the row's cells are readable again after operation `op` inside its stretches: the end of
+ * the union of the stretches holding it, followed from stretch to stretch while the end found lies
+ * in another (two deletions' stretches overlap: [10, 19) and [13, 20) give 20). `undefined` when no
+ * stretch holds `op`.
+ */
+export function readableAfter(stretches: readonly ErasedStretch[], op: number): number | undefined {
+  let end = stretchOf(stretches, op)?.to;
+  if (end === undefined) return undefined;
+  for (let s = stretchOf(stretches, end); s !== undefined; s = stretchOf(stretches, end))
+    end = s.to;
+  return end;
+}
+
+/**
  * Whether the row changed after operation `seen` (§7, second point): outside its erased stretches
  * by its cells (`rowChangedSince`: a deletion that did not change it aside), inside them by
  * `changesIn`. `versions`: the row's versions in its current version table.
