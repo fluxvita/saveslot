@@ -704,3 +704,95 @@ describe("listed apart: now_removes_others (§4)", () => {
     T,
   );
 });
+describe("an undo of what a confirmation put in effect, in the replay (§2.1)", () => {
+  const confirmByUser = (r: Any): Promise<Any> =>
+    resolve(s.store, ctx(), {
+      id: r.pending[0].id,
+      decision: "confirm",
+      item_ver: r.pending[0].item_ver,
+    }) as Promise<Any>;
+
+  it(
+    "A undoes its undo the user confirmed; deleting another write of A's on the row leaves it awaiting",
+    async () => {
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "notes", set: { title: "plan", body: "x" } }],
+        "A wrote it",
+      );
+      const id = row(a);
+      const a2 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a), set: { body: "y" } }],
+        "A changed the body",
+      );
+      const a3 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, ver: ver(a2), set: { body: "z" } }],
+        "A changed it again",
+      );
+      const u = await w(
+        A,
+        [{ table: "notes", row: id, ver: ver(a3), revert: { undo: a2.seq, include_later: true } }],
+        "A undoes its change",
+      );
+      expect(u.pending[0].reason).toBe("undo_includes_later");
+      await confirmByUser(u);
+      const a4 = await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, set: { title: "plan 2" } }],
+        "A renamed it",
+      );
+      expect(itemOf(a4)).toBeUndefined();
+      const again = await w(
+        A,
+        [{ table: "notes", row: id, revert: { undo: u.seq } }],
+        "A undoes it",
+      );
+      const item = itemOf(again) as string;
+      expect(again.pending[0].reason).toBe("other_writer");
+      const p = await preview("A renamed it");
+      expect(p.preview.now_effective).toEqual([]);
+      await confirm(p.binding);
+      expect(await itemState(item)).toBe("open");
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "A's undo of B's write, confirmed by the user, undone by a third connection; deleting A's rename leaves it awaiting",
+    async () => {
+      const { id, b } = await (async () => {
+        const a = await w(
+          A,
+          [{ intent: "insert", table: "notes", set: { title: "plan" } }],
+          "A wrote it",
+        );
+        const b = await w(
+          B,
+          [{ intent: "update", table: "notes", row: row(a), ver: ver(a), set: { body: "final" } }],
+          "B wrote the body",
+        );
+        return { id: row(a), b };
+      })();
+      const u = await w(A, [{ table: "notes", row: id, revert: { undo: b.seq } }], "A undoes B");
+      expect(u.pending[0].reason).toBe("other_writer");
+      await confirmByUser(u);
+      await w(
+        A,
+        [{ intent: "update", table: "notes", row: id, set: { title: "plan 2" } }],
+        "A renamed it",
+      );
+      const c = await w(C, [{ table: "notes", row: id, revert: { undo: u.seq } }], "C undoes it");
+      const item = itemOf(c) as string;
+      expect(c.pending[0].reason).toBe("other_writer");
+      const p = await preview("A renamed it");
+      expect(p.preview.now_effective).toEqual([]);
+      await confirm(p.binding);
+      expect(await itemState(item)).toBe("open");
+      await replaysTheSame();
+    },
+    T,
+  );
+});

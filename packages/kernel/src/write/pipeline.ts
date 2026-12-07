@@ -66,6 +66,7 @@ import {
   type Judgement,
   judgeOp,
   type Limit,
+  opsOf,
   proposalImpact,
   type RowState,
   reaches,
@@ -1440,15 +1441,20 @@ async function holdsFirstNow(
 }
 
 /**
- * The revert `n` an awaiting undo `t` would take back, when its registrations are still in effect
- * at `at` (§2 "n 是一次回掉时，它写回的项，含只做登记的"): confirming the undo lifts them.
+ * The operations an awaiting undo `t` of a revert `n` would lift registrations of, when they are
+ * still in effect at `at` (§2 "n 是一次回掉时，它写回的项，含只做登记的"): `n`'s own, and those a
+ * confirmation of `n` made, each its writer (`opsOf`, §2.1).
  */
 function registeredUndone(state: RowState, t: TrackedItem, at: Limit): OpNumber[] {
   if (!isUndoProposal(state, t)) return [];
   const opened = state.records.find((r) => r.event === t.origin);
   const n = opened?.kind === "undo" ? opened.revert.before : undefined;
   if (n === undefined) return [];
-  return state.items.some((x) => state.registrations(x, at).some((g) => g.op === n)) ? [n] : [];
+  const ops = opsOf(state, n);
+  const out = new Set<OpNumber>();
+  for (const x of state.items)
+    for (const g of state.registrations(x, at)) if (ops.has(g.op)) out.add(g.op);
+  return [...out].sort((x, y) => x - y);
 }
 
 /**

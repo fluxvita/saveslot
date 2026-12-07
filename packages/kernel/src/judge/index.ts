@@ -22,6 +22,7 @@ export {
 export type * from "./model.ts";
 export { seenOf } from "./model.ts";
 export {
+  opsOf,
   removedBy,
   removedByChange,
   removedByRevoke,
