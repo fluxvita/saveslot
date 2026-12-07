@@ -11,14 +11,16 @@
 // - Asked: a preview that changed under the question (`preview_outdated`) is shown again and asked
 //   again with its new handle; an expired handle is previewed again by its sources, when the
 //   command has them. Without a terminal, those are errors, 3, with the new handle (06 §6.3).
-// - Cancelling and the deletion's status come later (07-scope-v1 §7).
+// - `delete cancel <pi_…>`: `resolve` (`cancel` on the deletion item), within the grace period,
+//   asked `y/N` first unless `--yes` (06 §5.3, §5.4); no item version is bound. Its receipt.
+// - The deletion's status comes later (07-scope-v1 §7).
 
 import {
   type Client,
   ContractCallError,
   type DeletionPreviewResult,
 } from "@fluxvita/saveslot-client";
-import { deleteReceipt, deletionPreview, deletionScale } from "./render/deletion.ts";
+import { cancelReceipt, deleteReceipt, deletionPreview, deletionScale } from "./render/deletion.ts";
 import { type Line, render, t, words } from "./render/text.ts";
 import { TEXTS } from "./texts.ts";
 import { NotDone, UsageError } from "./usage.ts";
@@ -40,6 +42,9 @@ interface Done {
   readonly json: unknown;
   readonly lines: Line[];
 }
+
+/** An item's ID, as `pending resolve` takes it: the exact shape, so a mistyped one is a usage error. */
+export const ITEM_ID = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
 
 /** The sources given with `--source`: at least one, each a source's ID. */
 function sourcesOf(given: readonly string[]): `s_${string}`[] {
@@ -74,8 +79,8 @@ export async function deleteBySources(
   io: DeleteIO,
   page: DeletePage = {},
 ): Promise<Done> {
-  // `delete cancel <pi_…>` and `delete status <pi_…>` come later: said so, not taken for sources.
-  if (args[0] === "cancel" || args[0] === "status") throw new UsageError(TEXTS.deleteNotYet);
+  // `delete status <pi_…>` comes later: said so, not taken for sources.
+  if (args[0] === "status") throw new UsageError(TEXTS.deleteNotYet);
   if (args.length > 0) throw new UsageError(TEXTS.deleteArgs);
   const sources = sourcesOf(given);
   if (yes) throw new NotDone(TEXTS.deleteYesNeedsApply);
@@ -114,6 +119,32 @@ export async function deleteApply(
     first = now;
   }
   return confirmed(ask, first, client, io, undefined);
+}
+
+/**
+ * `saveslot delete cancel <pi_…>` (06 §5.3, §5.4): asked `y/N` on a terminal, as the cancellation
+ * judges again the writes made on what the deletion changed; `--yes` asks nothing. The contract
+ * binds no item version to it, so nothing is read first.
+ */
+export async function deleteCancel(
+  args: readonly string[],
+  yes: boolean,
+  client: () => Promise<Client>,
+  io: DeleteIO,
+): Promise<Done> {
+  const [id, ...extra] = args;
+  if (id === undefined || extra.length > 0 || !ITEM_ID.test(id)) {
+    throw new UsageError(TEXTS.deleteCancelArgs);
+  }
+  if (!yes) {
+    if (io.stdinIsTTY !== true || io.ask === undefined) {
+      throw new NotDone(TEXTS.deleteCancelNoTerminal);
+    }
+    const answer = await io.ask(`${TEXTS.deleteCancelAsk} ${id}? [y/N] `);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await (await client()).resolve({ id: id as `pi_${string}`, decision: "cancel" });
+  return { json: r, lines: cancelReceipt(r) };
 }
 
 /** The question, when stdin is a terminal to ask on; not done (8) otherwise. */

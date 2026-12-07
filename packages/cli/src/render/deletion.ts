@@ -12,8 +12,9 @@ import {
   ITEM_TYPES,
   NOT_DELETED_KINDS,
   RETAINED_METADATA,
+  type ResolveResult,
 } from "@fluxvita/saveslot-client";
-import { cliPhases, impactOf } from "./pending.ts";
+import { impactOf, premiseAffectedLines } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
 import { code, confirmHandle, join, type Line, num, type Part, t, time } from "./text.ts";
 import {
@@ -364,11 +365,9 @@ export function deleteReceipt(d: DeleteResult): Line[] {
   out.push(
     t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${time(String(del["expires_at"] ?? ""))}`,
   );
-  if (cliPhases.open.has("P3")) {
-    out.push(
-      t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}: saveslot delete cancel ${idOf(del["id"])}`,
-    );
-  }
+  out.push(
+    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}: saveslot delete cancel ${idOf(del["id"])}`,
+  );
   out.push(
     t`Deleted ${sources(totalOf(r, "sources"))}; ${rows(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,
   );
@@ -394,4 +393,50 @@ export function deleteReceipt(d: DeleteResult): Line[] {
   );
   if (kept.length > 0) out.push(t`Kept after the deletion: ${join(kept, t`; `)}`);
   return [...out, ...warningsAndNotices(d)];
+}
+
+/**
+ * The receipt of `saveslot delete cancel` (06 §4.6, §5.3; 04-contract-types `ResolveResult.cancelled`):
+ * the deletion cancelled, each row with its new `ver` or that it no longer exists, the writes pending
+ * again as before the deletion, the items put back undecided, the derived values recomputed. A
+ * repeated request's receipt is rebuilt from the log and does not list the writes or derived values.
+ * `kept_superseded`, `kept_effective` and `rejudged` are not written: they are always empty in this
+ * version (07-scope-v1 §7, "Cancelling a deletion provided from 0.4.0 on"); whoever lets re-judging in renders them here.
+ */
+export function cancelReceipt(r: ResolveResult): Line[] {
+  const x = r as unknown as R;
+  const c = obj(x["cancelled"]);
+  const out: Line[] = [];
+  if (x["replayed"] === true) {
+    out.push(t`This deletion was cancelled already: its receipt again; nothing new was done`);
+  }
+  out.push(t`Cancelled: ${idOf(x["id"])} · version ${idOf(x["item_ver"])}`);
+  for (const row of arr(c["rows"])) {
+    const w = obj(row);
+    out.push(
+      str(w["ver"]) !== undefined
+        ? t`${targetOf(w["target"])} · ver ${idOf(w["ver"])}`
+        : t`${targetOf(w["target"])} does not exist after the cancellation`,
+    );
+  }
+  const reverted = arr(c["reverted"]);
+  if (reverted.length > 0) {
+    out.push(t`Pending again, as before the deletion:`);
+    for (const v of reverted) {
+      const w = obj(v);
+      out.push(t`  ${op(w["seq"])} ${targetOf(w["target"])}`);
+    }
+  }
+  for (const id of arr(c["restored"])) out.push(t`Put back undecided: ${idOf(id)}`);
+  for (const d of arr(c["derived"])) {
+    const w = obj(d);
+    out.push(
+      t`Recomputed: ${tableOf(w["table"])} ${namedValues(w["key"])} ${fieldOf(w["field"])} ${fieldValue(w["before"])} → ${fieldValue(w["after"])}`,
+    );
+  }
+  out.push(...premiseAffectedLines(c));
+  if (x["replayed"] === true && arr(x["omitted"]).length > 0) {
+    out.push(t`A repeated receipt does not list the writes pending again or the derived values`);
+  }
+  return [...out, ...warningsAndNotices(r)];
 }

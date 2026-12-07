@@ -9,7 +9,7 @@ import type {
 } from "@fluxvita/saveslot-client";
 import { describe, expect, it } from "vitest";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
-import { cliPhases, openFor, pendingDetail, pendingList, resolveResult } from "./render/pending.ts";
+import { openFor, pendingDetail, pendingList, resolveResult } from "./render/pending.ts";
 import { type Boundary, type Line, render } from "./render/text.ts";
 
 const cp = (...points: number[]) => String.fromCodePoint(...points);
@@ -448,7 +448,7 @@ describe("pending (06 §5.1)", () => {
     };
     const lines = render(pendingDetail(one as never, NOW), terminal).split("\n");
     expect(lines.at(-1)).toBe(
-      "  no decision for now: its target is affected by a deletion still pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): decide after it has run",
+      "  no decision for now: its target is affected by a deletion still pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): decide after it has run; cancelling it (saveslot delete cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
     );
     expect(lines.some((l) => l.startsWith("  choices"))).toBe(false);
     const two = {
@@ -460,21 +460,8 @@ describe("pending (06 §5.1)", () => {
         .split("\n")
         .at(-1),
     ).toBe(
-      "  no decision for now: its target is affected by deletions still pending (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z): decide after they have all run",
+      "  no decision for now: its target is affected by deletions still pending (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z): decide after they have all run; cancelling them (saveslot delete cancel pi_4KWKRM296X61WJ8V, saveslot delete cancel pi_5KWKRM296X61WJ8V) brings back what they removed",
     );
-    // Cancelling comes with P3 (`saveslot delete`): then each is named.
-    cliPhases.open = new Set(["P3"]);
-    try {
-      expect(
-        render(pendingDetail(two as never, NOW), terminal)
-          .split("\n")
-          .at(-1),
-      ).toBe(
-        "  no decision for now: its target is affected by deletions still pending (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z): decide after they have all run; cancelling them (saveslot delete cancel pi_4KWKRM296X61WJ8V, saveslot delete cancel pi_5KWKRM296X61WJ8V) brings back what they removed",
-      );
-    } finally {
-      cliPhases.open = new Set();
-    }
   });
 
   it("resolved and superseded items say how they closed; no choices left", () => {

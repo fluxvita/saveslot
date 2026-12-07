@@ -84,6 +84,7 @@ export const TEXTS = {
       "  delete --source <s_…>…    preview deleting these sources, then confirm by typing delete",
       "  delete preview --source <s_…>…   the preview and its handle dc_… (valid 10 minutes)",
       "  delete apply <dc_…> [--yes]   a preview's deletion: shown and confirmed; --yes: neither",
+      "  delete cancel <pi_…> [--yes]  cancel a deletion within its grace period",
       "  reads [--connection <name or ID>] [--since 10m]",
       "  sources [list | search <words> | get <s_…>] [--slot s] [--kind k] [--from t] [--to t]",
       "  verify                    check the log: chain, checksums, index, gaps",
@@ -407,7 +408,16 @@ export const TEXTS = {
   ),
   deleteApplyArgs: s("give one confirmation handle: saveslot delete apply <dc_…>"),
   deleteNotYet: s(
-    "saveslot delete cancel and saveslot delete status are not in this version: a confirmed deletion cannot be cancelled with the CLI yet",
+    "saveslot delete status is not in this version: a deletion's grace period shows on its receipt",
+  ),
+  deleteCancelArgs: s("give one deletion's ID: saveslot delete cancel <pi_…>"),
+  deleteCancelAsk: s("Cancel the deletion, putting back what it deleted:"),
+  deleteCancelNoTerminal: s(
+    "not run: stdin is no terminal to ask on. To cancel without a question: saveslot delete cancel <pi_…> --yes",
+  ),
+  graceEnded: s("its grace period ended"),
+  cancelUnknown: s(
+    "the connection broke before the answer: it is not known whether the deletion was cancelled. Run saveslot delete cancel <pi_…> again: one cancelled already gives its receipt again",
   ),
   deleteYesNeedsApply: s(
     "not run: --yes deletes only by a preview's handle. Get the preview and its handle with saveslot delete preview --source <s_…>… --json, then run saveslot delete apply <dc_…> --yes",

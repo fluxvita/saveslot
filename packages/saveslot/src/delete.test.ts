@@ -2,7 +2,8 @@
 // JSON; a deletion by source shown, refused on `y`, confirmed by typing delete; a handle outdated
 // by a write since its preview, refused without a terminal with the new handle (3), confirmed by
 // that one with --yes; the same handle again, its receipt replayed; sources not there or pending
-// deletion named; a deletion this version refuses.
+// deletion named; a deletion this version refuses; a deletion cancelled, the row back, the same
+// cancellation again replayed.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,12 +135,39 @@ describe("saveslot delete", () => {
     expect(yes.code).toBe(0);
     expect(yes.err).toContain(`meals ${m.row} whole row deleted`);
     expect(yes.out).toMatch(/^Deleted: pi_\S+ \(#\d+\) · its grace period ends \S+Z$/m);
-    expect(yes.out).not.toContain("saveslot delete cancel");
+    expect(yes.out).toMatch(/^It can be cancelled until \S+Z: saveslot delete cancel pi_\S+$/m);
     expect(yes.out).toContain("Kept after the deletion:");
     const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
       rows: { row: string }[];
     };
     expect(q.rows.map((x) => x.row)).not.toContain(m.row);
+  });
+
+  it("cancel: asked y/N, the row back with a new ver; again, replayed", async () => {
+    const m = await meal("a lunch to keep after all", "2026-11-14");
+    const p = JSON.parse(
+      (await saveslot(["delete", "preview", "--source", m.source, "--json"])).out,
+    ) as { confirm: string };
+    const d = JSON.parse(
+      (await saveslot(["delete", "apply", p.confirm, "--yes", "--json"])).out,
+    ) as { deletion: { id: string } };
+    const id = d.deletion.id;
+    const no = await saveslot(["delete", "cancel", id], ["n"]);
+    expect(no.code).toBe(8);
+    const yes = await saveslot(["delete", "cancel", id], ["y"]);
+    expect(yes.code).toBe(0);
+    expect(yes.asked).toHaveLength(1);
+    expect(yes.out.split("\n")[0]).toMatch(new RegExp(`^Cancelled: ${id} · version iv_\\S+$`));
+    expect(yes.out).toMatch(new RegExp(`^meals ${m.row} · ver \\S+$`, "m"));
+    const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
+      rows: { row: string }[];
+    };
+    expect(q.rows.map((x) => x.row)).toContain(m.row);
+    const again = await saveslot(["delete", "cancel", id, "--yes"]);
+    expect(again.code).toBe(0);
+    expect(again.out.split("\n")[0]).toBe(
+      "This deletion was cancelled already: its receipt again; nothing new was done",
+    );
   });
 
   it("a write since the preview: apply --yes refused with the new handle (3); that one deletes; again, replayed", async () => {

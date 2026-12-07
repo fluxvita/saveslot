@@ -169,7 +169,7 @@ What people do with the command line:
 | Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connections list / revoke` |
 | Print the text for the host's long-term memory or rules file and the connecting message | `saveslot snippet` |
 | Handle pending items | `saveslot pending`, `saveslot pending show`, `saveslot pending resolve` |
-| Delete (from 0.4.0: preview, confirm, apply a preview's handle) and cancel (not provided yet) | `saveslot delete`, `saveslot delete preview`, `saveslot delete apply`, `saveslot delete cancel` |
+| Delete and cancel within the grace period (from 0.4.0: preview, confirm, apply a preview's handle, cancel) | `saveslot delete`, `saveslot delete preview`, `saveslot delete apply`, `saveslot delete cancel` |
 | Query data, see history | `saveslot query`, `saveslot history`, `saveslot sql`, `saveslot sources` |
 | See who read what | `saveslot reads` |
 | Verify, replay comparison (the replay comparison is not provided yet in 0.2.0) | `saveslot verify`, `saveslot verify --replay` |

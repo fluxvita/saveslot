@@ -169,7 +169,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connections list / revoke` |
 | 打印放进宿主长期记忆或规则文件的文案与接入收尾话术 | `saveslot snippet` |
 | 处理待处理事项 | `saveslot pending`、`saveslot pending show`、`saveslot pending resolve` |
-| 删除（0.4.0 起：预览、确认、按预览的句柄执行）与撤回（尚未提供） | `saveslot delete`、`saveslot delete preview`、`saveslot delete apply`、`saveslot delete cancel` |
+| 删除与宽限期内撤回（0.4.0 起：预览、确认、按预览的句柄执行、撤回） | `saveslot delete`、`saveslot delete preview`、`saveslot delete apply`、`saveslot delete cancel` |
 | 查数据、看历史 | `saveslot query`、`saveslot history`、`saveslot sql`、`saveslot sources` |
 | 看谁读过什么 | `saveslot reads` |
 | 校验、对拍（对拍 0.2.0 尚未提供） | `saveslot verify`、`saveslot verify --replay` |

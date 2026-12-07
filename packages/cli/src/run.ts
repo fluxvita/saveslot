@@ -176,7 +176,9 @@ import {
   type DeletePage,
   deleteApply,
   deleteBySources,
+  deleteCancel,
   deletePreview,
+  ITEM_ID,
 } from "./delete.ts";
 import { exportCommand } from "./export.ts";
 import type { Terminal } from "./export-crypto.ts";
@@ -439,12 +441,7 @@ async function resolveCommand(
 ): Promise<Output> {
   const [pid, decision, ...extra] = o.args;
   // The ID goes into the question as it is: only an ID of its exact shape is taken.
-  if (
-    pid === undefined ||
-    decision === undefined ||
-    extra.length > 0 ||
-    !/^pi_[0-9A-HJKMNP-TV-Z]{16}$/.test(pid)
-  ) {
+  if (pid === undefined || decision === undefined || extra.length > 0 || !ITEM_ID.test(pid)) {
     throw new UsageError(TEXTS.resolveArgs);
   }
   if (!DECISIONS_NOW.has(decision)) throw new UsageError(TEXTS.decisionNotYet);
@@ -1322,6 +1319,16 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
     "delete preview",
     command(["source"], async (o, client) =>
       deletePreview(o.args, ownList(o, "source"), client, deletePage(o)),
+    ),
+  ],
+  [
+    "delete cancel",
+    command(
+      ["yes"],
+      async (o, client, io, env) =>
+        deleteCancel(o.args, ownFlag(o, "yes"), client, deleteIO(o, io, env)),
+      undefined,
+      TEXTS.cancelUnknown,
     ),
   ],
   [
