@@ -775,6 +775,67 @@ describe("found in the author's review", () => {
   const ofRow = (r: Any, row: string) => r.changes.filter((e: Any) => e.target.row === row);
 
   it(
+    "a later page of query in the real flow: its first page before the confirmation, read after the execution, handle_expired",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-read-erased-page-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const said = (text: string) => [{ kind: "user_message", text }];
+        await w({
+          evidence: said("a note a"),
+          ops: [{ intent: "insert", table: "notes", set: { what: "a" } }],
+        });
+        const b = await w({
+          evidence: said("a note b"),
+          ops: [{ intent: "insert", table: "notes", set: { what: "b" } }],
+        });
+        await w({
+          evidence: said("no, b is bb"),
+          ops: [
+            { intent: "correct", table: "notes", row: b.ops[0].target.row, set: { what: "bb" } },
+          ],
+        });
+        const q = (params: Record<string, unknown>): Promise<Any> =>
+          query(s.store, ctx(), { table: "notes", order: [{ field: "what" }], ...params } as never);
+        const first = await q({ limit: 1 });
+        expect(first.next_position).toBeDefined();
+        const [source] = (
+          await rows<{ source_id: string }>(
+            `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+             WHERE c.path = 'text' AND position('no, b is bb' in c.body) > 0`,
+          )
+        ).map((x) => x.source_id);
+        const { binding } = await previewDeletion(s.store, { sources: [source as string] });
+        const d = (await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: "dc_read_erased_page",
+        })) as Any;
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: d.deletion.id,
+          now: "2026-11-05T04:00:00.000Z",
+        } as never);
+        expect((await rows("SELECT row_id FROM erased_stretches")).length).toBe(1);
+        // 04-contract §15: a position from before a deletion confirmation expires; so a later page
+        // never reads inside a stretch in this version (03-deletion «按一个时刻读»).
+        let thrown: Any;
+        try {
+          await q({ limit: 1, position: first.next_position });
+        } catch (e) {
+          thrown = e;
+        }
+        expect({ code: thrown?.code, reason: thrown?.detail?.reason }).toEqual({
+          code: "handle_expired",
+          reason: "deletion_changed",
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    T,
+  );
+
+  it(
     "a later page of query, read at its first page's moment, leaves out a row inside an erased stretch and marks the result",
     async () => {
       const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "a" } }] });
