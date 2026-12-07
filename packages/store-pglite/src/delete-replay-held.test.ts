@@ -123,10 +123,12 @@ const replay = async (): Promise<unknown[] | string> => {
 };
 
 /**
- * Changes one result block deletion event `seq` gives `rowId`, keeping the event valid: a value it
- * gives with its sources; on a state table, its gaps; else its outcome, said deleted. What it changed.
+ * Changes what deletion event `seq` gives `rowId`, keeping the event valid. `change`: one result
+ * block, a value it gives with its sources; on a state table, its gaps; else its outcome, said
+ * deleted (every level but the third checks these). `drop`: every result block of the row, which
+ * is then touched and not listed (only the first level checks that it does not change). What it did.
  */
-const tamper = async (seq: number, rowId: string): Promise<string> => {
+const tamper = async (seq: number, rowId: string, how: Tamper = "change"): Promise<string> => {
   const t = await rows(
     "SELECT path, body FROM content WHERE seq = $1 AND path LIKE 'results/%/target' AND body IS NOT NULL",
     [seq],
@@ -137,6 +139,10 @@ const tamper = async (seq: number, rowId: string): Promise<string> => {
   });
   if (hit === undefined) throw new Error(`event ${seq} gives no result for ${rowId}`);
   const n = (hit["path"] as string).split("/")[1];
+  if (how === "drop") {
+    await upd("DELETE FROM content WHERE seq = $1 AND path LIKE $2", [seq, `results/${n}/%`]);
+    return "dropped";
+  }
   const f = await rows(
     "SELECT path, body FROM content WHERE seq = $1 AND path LIKE $2 AND body IS NOT NULL ORDER BY path",
     [seq, `results/${n}/fields/%`],
@@ -233,13 +239,14 @@ const twoRows = async () => {
 };
 
 type Held = "held" | "relaxed";
+type Tamper = "change" | "drop";
 interface Case {
   readonly setup: () => Promise<void>;
   readonly deletes: readonly (readonly string[])[];
   readonly cancels?: readonly number[];
   readonly exec: readonly number[];
   /** [the deletion (its index) or the cancellation whose result is changed, the row, expected]. */
-  readonly tampers: readonly (readonly [number | "cancel", () => string, Held])[];
+  readonly tampers: readonly (readonly [number | "cancel", () => string, Held, Tamper?])[];
 }
 const A = () => entA;
 const A2 = () => entB;
@@ -262,7 +269,12 @@ const cases: Record<string, Case> = {
     },
     deletes: [["V1"]],
     exec: [0],
-    tampers: [[0, A, "held"]],
+    // The first level, though blocks of the row are cleared ahead (all in the deletion's own
+    // positions): without its result the row is touched and not listed, and does change.
+    tampers: [
+      [0, A, "held"],
+      [0, A, "held", "drop"],
+    ],
   },
   "a write-back's blocks in the deletion's own positions": {
     setup: async () => {
@@ -270,7 +282,29 @@ const cases: Record<string, Case> = {
     },
     deletes: [["U0"]],
     exec: [0],
-    tampers: [[0, L, "held"]],
+    tampers: [
+      [0, L, "held"],
+      [0, L, "held", "drop"],
+    ],
+  },
+  // The second level: at the later deletion, the earlier one's restatement on the row is cleared
+  // ahead (by the later one's own tombstone). Live nothing changes there, so the later deletion
+  // gives the row no result: it is touched and not listed, and in the replay it changes there. It
+  // replays as it is only because the second level does not hold it to staying as it is; at the
+  // first level it stops (the rows of the first level above, their results dropped, stop).
+  "a stale judgement, the later carried out": {
+    setup: async () => {
+      const a = await w([{ intent: "insert", table: "lunches", set: { amount: "10" } }], "A0");
+      rowA = a.ops[0].target.row;
+      await w(
+        [{ intent: "correct", table: "lunches", row: rowA, set: { amount: "20" } }],
+        ["A1a", "A1b"],
+      );
+      await w([{ intent: "correct", table: "lunches", row: rowA, set: { amount: "10" } }], "A2");
+    },
+    deletes: [["A1a"], ["A1b"]],
+    exec: [1],
+    tampers: [],
   },
   // Blocks cleared by a deletion confirmed before the later one: the later held, the earlier not.
   "a state entity, both carried out": {
@@ -414,6 +448,41 @@ const cases: Record<string, Case> = {
     exec: [1, 2],
     tampers: [[1, L, "held"]],
   },
+  "an earlier event on another row whose restatement a later deletion clears, the later first": {
+    setup: async () => {
+      rowB = await undoCarried(["K1a", "K1b"], "K2", "K3 undo");
+      const x = await w([{ intent: "insert", table: "lunches", set: { amount: "20" } }], "J0");
+      rowA = x.ops[0].target.row;
+      await w([{ intent: "correct", table: "lunches", row: rowA, set: { amount: "35" } }], "J1");
+    },
+    deletes: [["K1a"], ["J1"], ["K1b"]],
+    exec: [2, 1],
+    tampers: [[1, L, "held"]],
+  },
+  // An earlier deletion touching two rows, its restatement on the first cleared by a later one:
+  // at an event between them touching only the second row, the second row is relaxed too when a
+  // block of it is cleared ahead (the width the spec states, 03-deletion «删除执行时的版本表»:
+  // a cleared restatement cannot tell its row); with that event not carried out, it is held.
+  "an earlier deletion on two rows, the event between on the second, both later ones carried out": {
+    setup: async () => {
+      rowA = await undoCarried(["G1a", "G1b"], "G2", "G3 undo");
+      rowB = await undoCarried("H0", "H1", "H2 undo");
+      await w([{ intent: "correct", table: "lunches", row: rowB, set: { place: "y" } }], "H4");
+    },
+    deletes: [["G1a", "H0"], ["H4"], ["G1b"]],
+    exec: [1, 2],
+    tampers: [[1, L2, "relaxed"]],
+  },
+  "an earlier deletion on two rows, the event between on the second, the last alone carried out": {
+    setup: async () => {
+      rowA = await undoCarried(["G1a", "G1b"], "G2", "G3 undo");
+      rowB = await undoCarried("H0", "H1", "H2 undo");
+      await w([{ intent: "correct", table: "lunches", row: rowB, set: { place: "y" } }], "H4");
+    },
+    deletes: [["G1a", "H0"], ["H4"], ["G1b"]],
+    exec: [2],
+    tampers: [[1, L2, "held"]],
+  },
   // An earlier event's restatement cleared by a later deletion, the event between restating
   // nothing on the row.
   "an earlier restatement cleared by a later deletion, the middle one carried out alone": {
@@ -548,10 +617,10 @@ describe("which rows a deletion event is held to its results on, in a replay", (
       async () => {
         await play(c);
         expect(await replay()).toEqual([]);
-        for (const [which, row, expected] of c.tampers) {
+        for (const [which, row, expected, how] of c.tampers) {
           const { ds, cancelled } = await play(c);
           const at = which === "cancel" ? (cancelled as number) : (ds[which]?.seq as number);
-          await tamper(at, row());
+          await tamper(at, row(), how);
           const r = await replay();
           const got: Held | string =
             typeof r === "string" && r.startsWith(`apply stopped at seq ${at}:`)
@@ -559,7 +628,7 @@ describe("which rows a deletion event is held to its results on, in a replay", (
               : JSON.stringify(r) === "[]" || Array.isArray(r)
                 ? "relaxed"
                 : r;
-          expect([which, got]).toEqual([which, expected]);
+          expect([which, how ?? "change", got]).toEqual([which, how ?? "change", expected]);
         }
       },
       T,
