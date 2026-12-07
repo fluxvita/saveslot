@@ -12,6 +12,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import { code, literals } from "./source-sql.fixture.ts";
 
 const SRC = import.meta.dirname;
 
@@ -23,47 +24,6 @@ function sources(dir: string): string[] {
       ? [p]
       : [];
   });
-}
-
-/** The text without comments, line breaks kept (so line numbers hold). */
-function code(text: string): string {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
-    .replace(/\/\/[^\n]*/g, "");
-}
-
-/**
- * The string and template literals of `c` (comments already taken out), each with where it starts.
- * A template's `${…}` parts are kept in its text, nested literals and braces included.
- */
-function literals(c: string): { at: number; text: string }[] {
-  const out: { at: number; text: string }[] = [];
-  let i = 0;
-  while (i < c.length) {
-    const q = c[i];
-    if (q !== "`" && q !== '"' && q !== "'") {
-      i++;
-      continue;
-    }
-    const at = i;
-    i++;
-    let depth = 0;
-    while (i < c.length) {
-      const ch = c[i];
-      if (ch === "\\") i += 2;
-      else if (q === "`" && ch === "$" && c[i + 1] === "{") {
-        depth++;
-        i += 2;
-      } else if (depth > 0 && ch === "}") {
-        depth--;
-        i++;
-      } else if (depth === 0 && ch === q) break;
-      else i++;
-    }
-    out.push({ at, text: c.slice(at, i + 1) });
-    i++;
-  }
-  return out;
 }
 
 /**
