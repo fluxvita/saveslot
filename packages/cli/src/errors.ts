@@ -126,6 +126,16 @@ export function describeError(
         ...(typeof x["sql_reason"] === "string"
           ? [t`${words(TEXTS.detailSqlReason)} ${untrusted(x["sql_reason"])}`]
           : []),
+        // A provider's reason for `link_refused`: outside text, inside the boundary (05 §5).
+        ...(typeof x["provider_reason"] === "string"
+          ? [
+              t`${words(TEXTS.detailProviderReason)} ${untrusted(x["provider_reason"])}${
+                x["provider_reason_truncated"] === true
+                  ? t` ${words(TEXTS.detailProviderReasonCut)}`
+                  : []
+              }`,
+            ]
+          : []),
       ];
       lines.push([
         ...t`  ${code(String(x["code"] ?? ""), DETAIL_CODES)}`,

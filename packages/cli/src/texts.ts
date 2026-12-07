@@ -349,6 +349,9 @@ export const TEXTS = {
   detailMin: s("at least"),
   /** Why a rule's SQL was refused (04-contract-types §9 ValidationDetail `sql_reason`). */
   detailSqlReason: s("SQL refused as"),
+  /** The reason a provider of linked tables gave for refusing (ValidationDetail `provider_reason`). */
+  detailProviderReason: s("the provider says"),
+  detailProviderReasonCut: s("(cut)"),
   /** The rule an alias breaks (ValidationDetail `reason` of `alias_invalid`). */
   aliasRule: {
     count: s("too many aliases on one table or field"),

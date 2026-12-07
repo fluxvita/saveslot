@@ -169,6 +169,26 @@ describe("an error's text (06 §6.3)", () => {
     expect(lines).toContain(`    ${TEXTS.detailSuggestion} 「zoned_datetime」`);
   });
 
+  it("a linked table refused by its provider: the provider's reason inside the boundary, cut said", () => {
+    const e = new ContractCallError(422, {
+      code: "validation_failed",
+      reason: "schema",
+      message: "a linked table's target does not resolve",
+      details: [
+        {
+          path: "tables/1/link/target",
+          code: "link_refused",
+          provider_reason: "withdrawn a minute ago",
+          provider_reason_truncated: true,
+        },
+      ],
+    });
+    const lines = text(e).split("\n");
+    expect(lines).toContain(
+      `  link_refused (${TEXTS.detailProviderReason} 「withdrawn a minute ago」 ${TEXTS.detailProviderReasonCut})${TEXTS.detail} path 「tables/1/link/target」`,
+    );
+  });
+
   it("a write's stretches without a value: open at the start, all time, a moment; the values inside", () => {
     const gap = (valid: Record<string, unknown>) => ({
       op: 1,
