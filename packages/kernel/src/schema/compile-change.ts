@@ -94,7 +94,7 @@ import {
   unitOf,
   unsupportedKey,
   validate,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/schema";
 import type { DerivedRuleResult } from "../rules/index.ts";
 import { convertValue, type NumberShape } from "../values/index.ts";
 import { compiledWarnings, compileRule, ruleError } from "./compile.ts";

@@ -9,7 +9,10 @@ import type {
   CompiledSchema,
 } from "@fluxvita/saveslot-contract-core";
 import { parseEvent } from "@fluxvita/saveslot-contract-core";
-import type { CompileChangeInput, CompileChangeResult } from "@fluxvita/saveslot-schema-core";
+import type {
+  CompileChangeInput,
+  CompileChangeResult,
+} from "@fluxvita/saveslot-schema-core/schema";
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadRsql } from "../rules/index.ts";
 import { compileChange } from "./compile-change.ts";

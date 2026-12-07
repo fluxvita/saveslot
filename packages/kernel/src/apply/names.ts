@@ -3,4 +3,4 @@
 // lowest module the others reach (schema and request re-export it). `rules` keeps its own: it
 // imports `store` only.
 
-export { fold } from "@fluxvita/saveslot-schema-core";
+export { fold } from "@fluxvita/saveslot-schema-core/fold";

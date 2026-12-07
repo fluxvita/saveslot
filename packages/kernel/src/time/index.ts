@@ -18,7 +18,7 @@ export {
   valuesOut,
   zonedText,
   zoneName,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/time";
 export type { FromParam, ToParam, ValidParam } from "./given-ends.ts";
 export * from "./interval.ts";
 export * from "./query.ts";

@@ -19,4 +19,4 @@ export {
   type Rational,
   rationalOf,
   round,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/values";

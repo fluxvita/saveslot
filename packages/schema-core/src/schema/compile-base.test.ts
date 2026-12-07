@@ -47,6 +47,18 @@ describe("checkNewSlotDocument", () => {
     expect(codes).toEqual(expect.arrayContaining(["unit_unknown", "unknown_type"]));
   });
 
+  it("reports a key v1 does not support before something not compiled yet", () => {
+    const doc = { ...trips(), base_version: 3, extends: "travel_base" };
+    expect(checkNewSlotDocument(doc, [])).toEqual({
+      ok: false,
+      error: { code: "not_in_this_version", param: "extends" },
+    });
+    expect(checkNewSlotDocument({ ...trips(), base_version: 3 }, [])).toEqual({
+      ok: false,
+      error: { code: "not_implemented", what: "a draft changing a slot", param: "base_version" },
+    });
+  });
+
   it("refuses a slot name the tenant has, without ASCII case", () => {
     expect(checkNewSlotDocument(trips(), ["Travel"])).toEqual({
       ok: false,

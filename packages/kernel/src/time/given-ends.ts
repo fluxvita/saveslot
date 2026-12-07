@@ -3,9 +3,9 @@
 // ends; the parameters' types are schema-core's, with the request that takes them.
 
 import type { BizPoint } from "@fluxvita/saveslot-contract-core";
-import type { ValidParam } from "@fluxvita/saveslot-schema-core";
+import type { ValidParam } from "@fluxvita/saveslot-schema-core/time";
 
-export type { FromParam, ToParam, ValidParam } from "@fluxvita/saveslot-schema-core";
+export type { FromParam, ToParam, ValidParam } from "@fluxvita/saveslot-schema-core/time";
 
 /** The start and the explicit end of raw parameters, as resolved with "now". */
 export function givenEnds(valid: ValidParam | undefined, now: BizPoint): BizPoint[] {

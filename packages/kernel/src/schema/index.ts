@@ -18,10 +18,11 @@ export type {
   DocSlot,
   DocTable,
   DocTime,
+  FIELD_TYPE_SET,
   SchemaDetail,
   SchemaDetailCode,
   TightenedCheck,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/schema";
 export {
   compareDecimal,
   compileField,
@@ -34,7 +35,7 @@ export {
   unitCandidates,
   unitCodes,
   unitOf,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/schema";
 export {
   contentThrough,
   mapsBetween,

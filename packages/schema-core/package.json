@@ -16,6 +16,31 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./request": {
+      "source": "./src/request/index.ts",
+      "types": "./dist/request/index.d.ts",
+      "default": "./dist/request/index.js"
+    },
+    "./schema": {
+      "source": "./src/schema/index.ts",
+      "types": "./dist/schema/index.d.ts",
+      "default": "./dist/schema/index.js"
+    },
+    "./time": {
+      "source": "./src/time/index.ts",
+      "types": "./dist/time/index.d.ts",
+      "default": "./dist/time/index.js"
+    },
+    "./values": {
+      "source": "./src/values/index.ts",
+      "types": "./dist/values/index.d.ts",
+      "default": "./dist/values/index.js"
+    },
+    "./fold": {
+      "source": "./src/fold.ts",
+      "types": "./dist/fold.d.ts",
+      "default": "./dist/fold.js"
     }
   },
   "files": [

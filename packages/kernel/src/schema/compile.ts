@@ -44,7 +44,7 @@ import {
   type Ids,
   type SchemaDetail,
   unitOf,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/schema";
 import {
   CURRENT_RSQL_VERSION,
   compileDerivedRule,

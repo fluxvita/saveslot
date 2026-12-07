@@ -3,7 +3,7 @@
 // without its aliases. Fictional names.
 
 import { parseEvent } from "@fluxvita/saveslot-contract-core";
-import type { CompileNewSlotInput, CompileResult } from "@fluxvita/saveslot-schema-core";
+import type { CompileNewSlotInput, CompileResult } from "@fluxvita/saveslot-schema-core/schema";
 import { compileNewSlot } from "./compile.ts";
 
 export const SLOT_ID = `sl_${"4".repeat(16)}` as const;

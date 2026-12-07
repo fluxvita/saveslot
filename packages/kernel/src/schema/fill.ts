@@ -14,7 +14,7 @@ import type {
   CompiledTable,
   JsonValue,
 } from "@fluxvita/saveslot-contract-core";
-import { fold } from "@fluxvita/saveslot-schema-core";
+import { fold } from "@fluxvita/saveslot-schema-core/schema";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);

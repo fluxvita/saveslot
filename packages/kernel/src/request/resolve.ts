@@ -21,7 +21,7 @@ import {
   refuse,
   requestContent,
   tag,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/request";
 
 /**
  * The decisions of this version: a conflict item's three, an awaiting item's two, a flagged item's

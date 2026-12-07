@@ -7,6 +7,7 @@ export type {
   ChangedFields,
   EvidenceSegment,
   ExampleValue,
+  FromParam,
   Intent,
   NormalizedField,
   NormalizedOp,
@@ -17,15 +18,16 @@ export type {
   NormalizeWriteResult,
   RequestError,
   TableVersions,
+  ToParam,
+  ValidParam,
   WriteValidationDetail,
   WriteWarning,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/request";
 export {
   checkSvCompatibility,
   decimalText,
   echoName,
   echoPath,
-  fold,
   get,
   has,
   instantText,
@@ -52,9 +54,11 @@ export {
   tag,
   type ValueResult,
   validDate,
-} from "@fluxvita/saveslot-schema-core";
+} from "@fluxvita/saveslot-schema-core/request";
 // Shared with `read` (02-architecture §4: names, values and business time in query parameters by
 // the same rules as in writes).
+// One folding of names, as `schema` gives it.
+export { fold } from "@fluxvita/saveslot-schema-core/schema";
 export {
   canonical,
   compare,
