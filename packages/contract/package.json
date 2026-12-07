@@ -27,6 +27,9 @@
     },
     "./linked-provider/fake": {
       "source": "./src/linked-provider/fake-provider.fixture.ts"
+    },
+    "./linked-provider/resolution-cases": {
+      "source": "./src/linked-provider/resolution-cases.fixture.ts"
     }
   },
   "files": [

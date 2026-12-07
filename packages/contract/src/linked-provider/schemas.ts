@@ -80,7 +80,7 @@ const resolutionProperties = {
   fields: { type: "array", items: field, minItems: 1 },
   time,
   structure_version: nonEmpty,
-  default_window_days: { type: "integer", minimum: 1 },
+  default_window_hours: { type: "integer", minimum: 1 },
 };
 const resolution: Schema = {
   type: "object",
@@ -156,7 +156,7 @@ export const LINKED_PROVIDER_SCHEMAS = {
   resolve: {
     request: schema("resolve.request", {
       type: "object",
-      properties: { tenant: nonEmpty, target: nonEmpty, caller },
+      properties: { tenant: nonEmpty, target: nonEmpty, caller, slot: nonEmpty },
       required: ["tenant", "target", "caller"],
       additionalProperties: false,
     }),
@@ -205,11 +205,17 @@ export const LINKED_PROVIDER_SCHEMAS = {
               type: "array",
               items: {
                 type: "object",
-                properties: { from: moment, to: moment, reason: str },
+                properties: {
+                  from: moment,
+                  to: moment,
+                  fields: { type: "array", items: nonEmpty, minItems: 1 },
+                  reason: str,
+                },
                 required: ["reason"],
                 additionalProperties: false,
               },
             },
+            truncated: { enum: ["rows", "bytes"] },
           },
           ["rows"],
         ),

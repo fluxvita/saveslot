@@ -37,7 +37,13 @@ export type FakeDefect =
   /** Gives every field whatever `fields` asks for. */
   | "ignores_fields"
   /** Leaves a target it does not have out of a catalog answer. */
-  | "catalog_drops_target";
+  | "catalog_drops_target"
+  /** Answers a read of one field with rows that have none. */
+  | "empty_subset_rows"
+  /** Cuts an answer at the limit without saying it is cut. */
+  | "no_truncated_mark"
+  /** Compares only the key's characters but the last, so a key one character off passes. */
+  | "key_compared_in_part";
 
 const TENANT = "tn_FAKEPROVIDERTENANT000000";
 const VERSION = "2";
@@ -50,7 +56,7 @@ const RESOLUTION = {
   ],
   time: { type: "event", field: "start_at" },
   structure_version: VERSION,
-  default_window_days: 30,
+  default_window_hours: 720,
 };
 const ROWS = [
   {
@@ -144,7 +150,7 @@ export async function fakeLinkedProvider(
         if (body["structure_version"] !== VERSION && !has("any_version"))
           return answer({ outcome: "structure_unavailable", current_version: VERSION });
         const range = (body["range"] ?? {}) as { from?: string; to?: string };
-        const limits = body["limits"] as { rows: number };
+        const limits = body["limits"] as { rows: number; bytes: number };
         const fields = new Set(body["fields"] as string[]);
         const inRange = ROWS.filter((r) => {
           if (has("outside_range")) return true;
@@ -157,14 +163,28 @@ export async function fakeLinkedProvider(
         const withNull: Record<string, unknown>[] = has("null_time_row")
           ? [...inRange, { ...(inRange[0] ?? ROWS[1]), start_at: null }]
           : inRange;
-        const rows = withNull.slice(0, has("extra_rows") ? limits.rows + 1 : limits.rows).map((r) =>
-          Object.fromEntries(
-            Object.entries(r)
-              .filter(([k]) => has("ignores_fields") || fields.has(k))
-              .map(([k, v]) => [k, has("number_value") && k === "wakings" ? Number(v) : v]),
-          ),
+        const shaped = withNull.map((r) =>
+          has("empty_subset_rows") && fields.size === 1
+            ? {}
+            : Object.fromEntries(
+                Object.entries(r)
+                  .filter(([k]) => has("ignores_fields") || fields.has(k))
+                  .map(([k, v]) => [k, has("number_value") && k === "wakings" ? Number(v) : v]),
+              ),
         );
-        return answer({ outcome: "rows", rows });
+        let rows = shaped.slice(0, has("extra_rows") ? limits.rows + 1 : limits.rows);
+        let truncated: "rows" | "bytes" | undefined =
+          rows.length < shaped.length ? "rows" : undefined;
+        // Within `limits.bytes`: rows dropped from the end until the rows fit.
+        while (rows.length > 0 && JSON.stringify(rows).length > limits.bytes) {
+          rows = rows.slice(0, -1);
+          truncated = "bytes";
+        }
+        return answer({
+          outcome: "rows",
+          rows,
+          ...(truncated !== undefined && !has("no_truncated_mark") ? { truncated } : {}),
+        });
       }
       case "POST channels":
         return answer({
@@ -237,7 +257,11 @@ export async function fakeLinkedProvider(
       };
       const checked =
         !has("no_key_check") && (!has("capabilities_key_only") || path === "capabilities");
-      if (checked && req.headers.authorization !== `Bearer ${key}`) return send(401);
+      const given = req.headers.authorization ?? "";
+      const keyOk = has("key_compared_in_part")
+        ? given.slice(0, -1) === `Bearer ${key}`.slice(0, -1) && given.length >= key.length + 6
+        : given === `Bearer ${key}`;
+      if (checked && !keyOk) return send(401);
       const out = handle(req.method ?? "", path, (body ?? {}) as Record<string, unknown>);
       if (out === undefined) return has("unknown_call_ok") ? send(200, {}) : send(404);
       send(200, out);

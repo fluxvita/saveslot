@@ -3,5 +3,6 @@
 // provider at any base URL. Its fake provider, for tests, is the `./linked-provider/fake` export.
 
 export * from "./conformance.ts";
+export * from "./resolution.ts";
 export * from "./schemas.ts";
 export { assertKnownKeywords, validate } from "./validate.ts";

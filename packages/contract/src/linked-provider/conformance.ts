@@ -4,10 +4,12 @@
 // resolves for them and one it does not have, a channel it has and one it does not.
 //
 // Each case is a call saveslot makes, with what its answer must be: its shape by the interface's
-// JSON Schema (schemas.ts), then what a schema cannot say (a resolution saveslot can compile, a
-// row's values by the types of the fields it resolved to, no more rows than asked for, none
-// outside the range asked for). It needs nothing but `fetch`: no test runner, no saveslot.
+// JSON Schema (schemas.ts), then what a schema cannot say (a resolution held to the rules saveslot
+// compiles one by, resolution.ts; a row's values by the types of the fields it resolved to; no more
+// rows than asked for, none outside the range asked for, a cut answer said to be cut). It needs
+// nothing but `fetch`: no test runner, no saveslot.
 
+import { resolutionProblems } from "./resolution.ts";
 import {
   LINKED_PROVIDER_CALLS,
   LINKED_PROVIDER_INTERFACE_VERSION,
@@ -22,7 +24,12 @@ export interface ConformanceScenario {
     readonly kind: "user" | "connection";
     readonly all_slots: boolean;
   };
-  /** A target the provider resolves for this tenant and caller, with rows in `range`. */
+  /** The slot a table is added to, as `resolve` is told it; `"conformance"` when not given. */
+  readonly slot?: string;
+  /**
+   * A target the provider resolves for this tenant and caller, with at least two rows in `range`
+   * (so that a read of one row is cut, and says so).
+   */
   readonly target: string;
   /** A target the provider does not have. */
   readonly missingTarget: string;
@@ -51,40 +58,27 @@ export interface ConformanceCase {
 type R = Record<string, unknown>;
 const isObj = (v: unknown): v is R => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** What saveslot checks of a resolution before it compiles one (linked-tables decision §3). */
-export function resolutionProblems(r: R, at = "/resolution"): string[] {
-  const out: string[] = [];
-  const fields = Array.isArray(r["fields"]) ? (r["fields"] as R[]) : [];
-  const names = new Set<string>();
-  for (const [i, f] of fields.entries()) {
-    const name = String(f["name"]);
-    if (names.has(name))
-      out.push(`${at}/fields/${i}: a second field named ${JSON.stringify(name)}`);
-    names.add(name);
-    if (f["type"] === "enum" && !Array.isArray(f["values"]))
-      out.push(`${at}/fields/${i}: an enum without its values`);
-    if (f["type"] !== "enum" && f["values"] !== undefined)
-      out.push(`${at}/fields/${i}: values on a field that is not an enum`);
-    if (f["type"] === "quantity" && f["unit"] === undefined)
-      out.push(`${at}/fields/${i}: a quantity without its unit`);
-    if ((f["type"] === "decimal" || f["type"] === "quantity") && f["scale"] === undefined)
-      out.push(`${at}/fields/${i}: a ${String(f["type"])} without its scale`);
-  }
-  const time = isObj(r["time"]) ? r["time"] : {};
-  if (time["type"] === "event") {
-    const t = fields.find((f) => f["name"] === time["field"]);
-    if (t === undefined || (t["type"] !== "date" && t["type"] !== "zoned_datetime"))
-      out.push(`${at}/time: the time field is not a date or zoned_datetime field of the table`);
-  }
-  return out;
-}
-
 const INTEGER = /^-?(0|[1-9]\d*)$/;
 const DECIMAL = /^-?(0|[1-9]\d*)(\.(\d+))?$/;
-const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-/** 04-contract-types §1.3 `ZonedDateTime`: RFC 3339 with an offset, and the zone's name in brackets if known. */
+const DATE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+/**
+ * 04-contract-types §1.3 `ZonedDateTime` as given in a read: the wall-clock time with seconds, the
+ * milliseconds only when not 0, the offset as `±HH:MM` (UTC as `+00:00`, never `Z`), and the zone's
+ * name in brackets. The kernel does not rewrite a provider's value into this form.
+ */
 const ZONED =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?([Zz]|[+-]\d{2}:\d{2})(\[[A-Za-z0-9_+\-/]+\])?$/;
+  /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.(?!000)\d{3})?[+-]([01]\d|2[0-3]):[0-5]\d\[[A-Za-z0-9_+\-/]+\]$/;
+/** An `integer`'s bounds: a signed 64-bit integer (04-contract-types §1.4). */
+const INTEGER_MIN = -(2n ** 63n);
+const INTEGER_MAX = 2n ** 63n - 1n;
+
+/** Whether `YYYY-MM-DD` is a day of the calendar (no 31 February). */
+export function isCalendarDate(s: string): boolean {
+  const m = DATE.exec(s);
+  if (m === null) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
 
 /** What does not hold of a value, by its field as resolved (04-contract-types §1.4). */
 export function valueProblems(f: R, v: unknown, at: string): string[] {
@@ -100,7 +94,12 @@ export function valueProblems(f: R, v: unknown, at: string): string[] {
       case "text":
         return typeof v === "string";
       case "integer":
-        return typeof v === "string" && INTEGER.test(v);
+        return (
+          typeof v === "string" &&
+          INTEGER.test(v) &&
+          BigInt(v) >= INTEGER_MIN &&
+          BigInt(v) <= INTEGER_MAX
+        );
       case "decimal":
         return typeof v === "string" && scaled(v);
       case "boolean":
@@ -108,9 +107,11 @@ export function valueProblems(f: R, v: unknown, at: string): string[] {
       case "enum":
         return typeof v === "string" && Array.isArray(f["values"]) && f["values"].includes(v);
       case "date":
-        return typeof v === "string" && DATE.test(v);
-      case "zoned_datetime":
-        return typeof v === "string" && ZONED.test(v);
+        return typeof v === "string" && isCalendarDate(v);
+      case "zoned_datetime": {
+        const m = typeof v === "string" ? ZONED.exec(v) : null;
+        return m !== null && isCalendarDate(m[1] as string);
+      }
       case "quantity":
         return (
           isObj(v) &&
@@ -138,12 +139,17 @@ export function dateInRange(date: string, range: { from: string; to?: string }):
   return date >= dayOf(range.from) && (range.to === undefined || date < dayOf(range.to));
 }
 
+const slotOf = (s: ConformanceScenario): string => s.slot ?? "conformance";
+
+/** The key with its last character changed: as long as it, and not it. */
+const otherLast = (k: string): string => k.slice(0, -1) + (k.endsWith("x") ? "y" : "x");
+
 /** The calls with a body of their shape, as the key case sends them. */
 const KEYED_BODIES = (
   s: ConformanceScenario,
 ): readonly [string, "GET" | "POST", R | undefined][] => [
   ["capabilities", "GET", undefined],
-  ["resolve", "POST", { tenant: s.tenant, target: s.target, caller: s.caller }],
+  ["resolve", "POST", { tenant: s.tenant, target: s.target, caller: s.caller, slot: slotOf(s) }],
   [
     "read",
     "POST",
@@ -240,12 +246,14 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
   });
 
   await run(
-    "the key: every call without it, or with another, is refused (401 or 403)",
+    "the key: every call without it, or with another (longer, as long, shorter), is refused (401 or 403)",
     async (p) => {
       for (const [path, method, body] of KEYED_BODIES(s))
         for (const [what, key] of [
           ["no key", null],
-          ["another key", `${o.key}-not-it`],
+          ["the key and more", `${o.key}-not-it`],
+          ["a key of the same length, its last character changed", otherLast(o.key)],
+          ["the key without its last character", o.key.slice(0, -1)],
         ] as const) {
           const { status } = await send(path, {
             method,
@@ -264,7 +272,11 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
 
   let resolution: R | undefined;
   await run("resolve: the target, to a resolution saveslot can compile", async (p) => {
-    const a = await call("resolve", { tenant: s.tenant, target: s.target, caller: s.caller }, p);
+    const a = await call(
+      "resolve",
+      { tenant: s.tenant, target: s.target, caller: s.caller, slot: slotOf(s) },
+      p,
+    );
     if (a === undefined) return;
     if (a["outcome"] !== "resolved") return void p.push(`outcome ${String(a["outcome"])}`);
     resolution = a["resolution"] as R;
@@ -288,7 +300,9 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
       const fields = (resolution["fields"] as R[]).map((x) => String(x["name"]));
       const byName = new Map((resolution["fields"] as R[]).map((x) => [String(x["name"]), x]));
       const time = resolution["time"] as R;
-      for (const limit of [1, 1000]) {
+      /** The rows of the read of 1000: all there are in the range, unless it says it was cut. */
+      let all: number | undefined;
+      for (const limit of [1000, 1]) {
         const a = await call(
           "read",
           {
@@ -307,7 +321,14 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
           return void p.push(`outcome ${String(a["outcome"])}, not rows`);
         const rows = a["rows"] as R[];
         if (rows.length > limit) p.push(`${rows.length} rows, more than the ${limit} asked for`);
-        if (limit === 1 && rows.length === 0) p.push("no rows in the scenario's range");
+        if (limit === 1000) {
+          if (rows.length < 2)
+            p.push(`${rows.length} rows in the scenario's range, not two or more`);
+          if (a["truncated"] === undefined) all = rows.length;
+        } else if (all !== undefined && all > rows.length && a["truncated"] !== "rows")
+          p.push(
+            `${rows.length} of ${all} rows given for a limit of ${limit}, and not truncated: "rows"`,
+          );
         for (const [i, row] of rows.entries()) {
           for (const [k, v] of Object.entries(row)) {
             const fd = byName.get(k);
@@ -346,9 +367,14 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
         p,
       );
       if (sub === undefined || sub["outcome"] !== "rows") return;
-      for (const [i, row] of (sub["rows"] as R[]).entries())
+      for (const [i, row] of (sub["rows"] as R[]).entries()) {
         for (const k of Object.keys(row))
           if (k !== one) p.push(`/rows/${i}/${k}: given though only ${one} was asked for`);
+        if (!Object.hasOwn(row, one)) p.push(`/rows/${i}: no ${one}, though it was asked for`);
+      }
+      const given = (sub["rows"] as R[]).length;
+      if (all !== undefined && given < all && sub["truncated"] === undefined)
+        p.push(`${given} of ${all} rows given within 1024 bytes, and not said to be truncated`);
       const size = new TextEncoder().encode(JSON.stringify(sub)).length;
       if (size > 1024 + 65_536)
         p.push(`an answer of ${size} bytes, over the 1024 asked for and its margin`);
@@ -414,7 +440,7 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
     if (a === undefined) return;
     if (a["outcome"] !== "tables") return void p.push(`outcome ${String(a["outcome"])}`);
     for (const [i, t] of (a["tables"] as R[]).entries())
-      p.push(...resolutionProblems(t, `/tables/${i}`));
+      p.push(...resolutionProblems(t, `/tables/${i}`, ["table", "target"]));
   });
 
   await run(
