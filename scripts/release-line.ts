@@ -34,7 +34,31 @@ export const EXPECTED_EXPORTS: Readonly<Record<string, readonly string[]>> = {
     "displayName",
     "CoreError",
   ],
+  "connector-ts": [
+    "ConnectorClient",
+    "SchemaBuilder",
+    "SlotRecord",
+    "SaveslotError",
+    "ConnectorPlatform",
+    "commonFields",
+    "SDK_VERSION",
+  ],
 };
+
+/**
+ * A line whose package also writes its version in its source, where it cannot read its
+ * package.json at run time (connector-ts runs in React Native too): `version` writes it there.
+ */
+export const VERSION_CONSTANTS: Readonly<Record<string, { file: string; name: string }>> = {
+  "connector-ts": { file: "packages/connector-ts/src/version.ts", name: "SDK_VERSION" },
+};
+
+/** `text` with the constant `name` set to `version`. */
+export function withVersion(text: string, name: string, version: string): string {
+  const pattern = new RegExp(`(export const ${name} = )"[^"]*";`);
+  if (!pattern.test(text)) throw new Error(`no ${name} to write the version in`);
+  return text.replace(pattern, `$1${JSON.stringify(version)};`);
+}
 
 /** A line's name, or undefined when there is no such line. */
 export function lineOf(name: string): string | undefined {
@@ -117,7 +141,18 @@ function version(root: string, line: string): void {
   const args = ["exec", "changeset", "version"];
   for (const name of ignoredFor(root, line)) args.push("--ignore", name);
   const r = spawnSync("pnpm", args, { cwd: root, stdio: "inherit" });
-  process.exit(r.status ?? 1);
+  if (r.status !== 0) process.exit(r.status ?? 1);
+  const constant = VERSION_CONSTANTS[line];
+  const name = packageOf(line);
+  const p = workspacePackages(root).find((x) => x.manifest.name === name);
+  if (constant !== undefined && p !== undefined) {
+    const v = (
+      JSON.parse(readFileSync(join(root, p.dir, "package.json"), "utf8")) as { version: string }
+    ).version;
+    const file = join(root, constant.file);
+    writeFileSync(file, withVersion(readFileSync(file, "utf8"), constant.name, v));
+    console.log(`${constant.file}: ${constant.name} = ${v}`);
+  }
 }
 
 function smoke(root: string, line: string, keep: boolean): number {

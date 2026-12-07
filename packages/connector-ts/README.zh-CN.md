@@ -12,9 +12,13 @@
 
 ## 安装
 
-还没有发布到 npm：目前是本仓库的私有包，以后单独发布。从本仓库使用（workspace 依赖，或指向 `packages/connector-ts` 的路径）。
+```sh
+npm install @fluxvita/saveslot-connector-ts
+```
 
-需要 Node.js 24 或更高版本。
+它有自己的版本线，从 0.1.0 开始，和 saveslot 的包（服务和命令行）分开发布。1.0 之前，小版本可能改接口，补丁版本不会。需要 Node.js 24 系列的 24.22.1 或以上，或 26.12.1 或以上；只用运行时的 `fetch`。
+
+**搭配哪个 connector-core。** 0.1.x 配合 [`@fluxvita/saveslot-connector-core`](../connector-core/README.zh-CN.md) 0.1.x 使用，它接受 `revoke`、保存 `labels`。直接连服务时，`revoke` 会被拒绝，`labels` 会被去掉（见 [`init()`](#init)）。0.0.1 是加 `revoke` 之前的版本，两者都没有。
 
 ## 需要从服务拿到什么
 

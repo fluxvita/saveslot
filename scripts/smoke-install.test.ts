@@ -225,7 +225,10 @@ describe("release set", () => {
       [[ENTRY, KERNEL]],
     );
     expect(releaseProblems(root, own)).toEqual([]);
-    expect(OWN_LINES).toEqual({ [CORE]: "connector-core" });
+    expect(OWN_LINES).toEqual({
+      [CORE]: "connector-core",
+      "@fluxvita/saveslot-connector-ts": "connector-ts",
+    });
   });
 
   it("reports a package on its own line that is private, in the fixed group, or depended on by it", () => {
