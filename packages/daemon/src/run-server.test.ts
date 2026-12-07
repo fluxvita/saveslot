@@ -3489,6 +3489,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
+        await c.store.write((tx) => tx.query("DROP INDEX anchor_deletions_due"));
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -3644,6 +3645,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
         );
+        await c.store.write((tx) => tx.query("DROP INDEX anchor_deletions_due"));
         await c.store.write((tx) =>
           tx.query("UPDATE control_meta SET value = '1' WHERE key = 'format'"),
         );
@@ -4679,6 +4681,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
       // Back to format 3, which has no generation yet: the start upgrades it to 4.
       await db.write(async (tx) => {
         await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
+        await tx.query("DROP INDEX anchor_deletions_due");
         await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
       });
       // No handle key file: the start fails after the upgrade.
