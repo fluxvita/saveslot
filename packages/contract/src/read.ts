@@ -314,10 +314,19 @@ export interface LinkedRead {
   table: TableName;
   /** The business time range asked of the provider, start included, end not; none when timeless. */
   range?: { from: Instant; to?: Instant };
-  /** No business time condition was given: `range` is the default window of this many days. */
-  default_window_days?: number;
-  /** What the provider filtered out for the caller: the stretches and why (outside text). */
-  filtered?: Array<{ from?: Instant; to?: Instant; reason: string; reason_truncated?: true }>;
+  /** No business time condition was given: `range` is the default window of this many hours. */
+  default_window_hours?: number;
+  /**
+   * What the provider filtered out for the caller: the stretches, the fields withheld (by the
+   * table's field names), and why (outside text).
+   */
+  filtered?: Array<{
+    from?: Instant;
+    to?: Instant;
+    fields?: string[];
+    reason: string;
+    reason_truncated?: true;
+  }>;
 }
 
 export interface QueryResult extends CommonResult, PageResult {

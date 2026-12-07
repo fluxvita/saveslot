@@ -58,7 +58,7 @@ import {
 import { type ReadTx, type SqlValue, sqlStateOf } from "../store/ports.ts";
 import { startOfDay } from "../time/index.ts";
 import { formerVersions } from "./former.ts";
-import { LINKED_DEFAULT_WINDOW_DAYS } from "./linked.ts";
+import { linkedWindow } from "./linked.ts";
 import { digest } from "./page.ts";
 import { checkRange, rangeOf } from "./rows.ts";
 import {
@@ -130,7 +130,7 @@ export interface LinkedSqlRef {
   };
   readonly table: CompiledLinkedTable;
   readonly range?: { readonly from: Instant; readonly to?: Instant };
-  readonly defaultWindowDays?: number;
+  readonly defaultWindowHours?: number;
 }
 
 /** What was fetched for one linked table: its rows by field ID, as columns hold them, and its read. */
@@ -140,7 +140,7 @@ export interface LinkedSqlFetch {
   readonly read: {
     readonly table: string;
     readonly range?: { readonly from: Instant; readonly to?: Instant };
-    readonly default_window_days?: number;
+    readonly default_window_hours?: number;
     readonly filtered?: readonly Readonly<Record<string, unknown>>[];
   };
 }
@@ -801,13 +801,7 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
       };
       one = { slot, table: t, range: { from: end(ref.time.from), to: end(ref.time.to) } };
     } else if (t.time.type === "event") {
-      const days = Math.min(LINKED_DEFAULT_WINDOW_DAYS, t.link.default_window_days ?? Infinity);
-      one = {
-        slot,
-        table: t,
-        range: { from: instantText(Date.parse(at) - days * 86_400_000) as Instant, to: at },
-        defaultWindowDays: days,
-      };
+      one = { slot, table: t, ...linkedWindow(t, at as Instant) };
     } else one = { slot, table: t };
     byTable.set(t.id, [...(byTable.get(t.id) ?? []), one]);
   }
@@ -823,12 +817,12 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
           .map((r) => r.to as string)
           .sort()
           .at(-1) as Instant);
-    const all = refs.every((r) => r.defaultWindowDays !== undefined);
+    const all = refs.every((r) => r.defaultWindowHours !== undefined);
     return {
       slot: first.slot,
       table: first.table,
       range: { from, ...(to !== undefined ? { to } : {}) },
-      ...(all ? { defaultWindowDays: first.defaultWindowDays as number } : {}),
+      ...(all ? { defaultWindowHours: first.defaultWindowHours as number } : {}),
     };
   });
 }

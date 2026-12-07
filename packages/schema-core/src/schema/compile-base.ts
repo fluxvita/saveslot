@@ -165,8 +165,8 @@ export function compileLinkedTable(
       provider: t.link.provider,
       target: t.link.target,
       structure_version: r.structure_version,
-      ...(r.default_window_days !== undefined
-        ? { default_window_days: r.default_window_days }
+      ...(r.default_window_hours !== undefined
+        ? { default_window_hours: r.default_window_hours }
         : {}),
     },
     time: time.type === "event" ? { type: "event", field: timeField as FieldId } : { type: "none" },

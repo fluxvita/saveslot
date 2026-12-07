@@ -621,7 +621,7 @@ export const SAMPLES: Readonly<
       linked: {
         table: "health.sleep",
         range: { from: "2026-11-23T03:00:00.000Z", to: "2026-12-07T03:00:00.000Z" },
-        default_window_days: 14,
+        default_window_hours: 336,
         filtered: [{ from: "2026-12-05T00:00:00.000Z", reason: "not shared with agents" }],
       },
     },

@@ -37,7 +37,7 @@ const SLEEP_V1: LinkedResolution = {
   ],
   time: { type: "event", field: "start_at" },
   structure_version: "1",
-  default_window_days: 14,
+  default_window_hours: 336,
 };
 /** The same table in a newer layout: `score` gone, `deep_minutes` added. */
 const SLEEP_V2: LinkedResolution = {
@@ -143,7 +143,7 @@ describe("a linked table added", () => {
           provider: "channels",
           target: "sleep-v1",
           structure_version: "1",
-          default_window_days: 14,
+          default_window_hours: 336,
         },
         time: { type: "event" },
       });

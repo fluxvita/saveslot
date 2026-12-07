@@ -32,7 +32,7 @@ import {
   parseDateTime,
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { nextDay, startOfDay, valueOut } from "../time/index.ts";
+import { nextDay, startOfDay, valueOut, zonedText } from "../time/index.ts";
 import { limitOf } from "./page.ts";
 import {
   bool,
@@ -55,9 +55,43 @@ import {
   type Values,
 } from "./types.ts";
 
-/** The default window, in days, when no business time condition is given (08 «接口的数值与细则»). */
-export const LINKED_DEFAULT_WINDOW_DAYS = 30;
-const DAY_MS = 86_400_000;
+/** The default window, in hours, when no business time condition is given (08 «接口的数值与细则»): 30 days. */
+export const LINKED_DEFAULT_WINDOW_HOURS = 720;
+const HOUR_MS = 3_600_000;
+
+/** The default window of a linked table: the kernel's, or the provider's when it is shorter. */
+export function linkedWindowHours(t: CompiledLinkedTable): number {
+  return Math.min(LINKED_DEFAULT_WINDOW_HOURS, t.link.default_window_hours ?? Infinity);
+}
+
+/** The default window's range, ending at `now`. */
+export function linkedWindow(
+  t: CompiledLinkedTable,
+  now: Instant,
+): { readonly range: { from: Instant; to: Instant }; readonly defaultWindowHours: number } {
+  const hours = linkedWindowHours(t);
+  return {
+    range: { from: instantText(Date.parse(now) - hours * HOUR_MS) as Instant, to: now },
+    defaultWindowHours: hours,
+  };
+}
+
+/**
+ * The range as the provider is asked it (02 «调用与形状», `read`): on a table whose event time is a
+ * `date`, each end written with the slot zone's offset at it, so that the provider, reading each
+ * end's date in its own offset, gets the slot's day; other tables' ends as they are.
+ */
+export function providerRange(
+  t: CompiledLinkedTable,
+  range: { readonly from: Instant; readonly to?: Instant } | undefined,
+  zone: string,
+): { readonly from: string; readonly to?: string } | undefined {
+  if (range === undefined || t.time.type !== "event") return range;
+  const field = t.time.field;
+  if (t.fields.find((f) => f.id === field)?.type !== "date") return range;
+  const inZone = (i: Instant) => zonedText(i, zone).replace(/\[[^\]]*\]$/, "");
+  return { from: inZone(range.from), ...(range.to !== undefined ? { to: inZone(range.to) } : {}) };
+}
 
 /** What the provider gave for one linked table in this call (ops/read.ts fetched it). */
 export interface LinkedFetch {
@@ -65,6 +99,7 @@ export interface LinkedFetch {
   readonly filtered: readonly {
     readonly from?: string;
     readonly to?: string;
+    readonly fields?: readonly string[];
     readonly reason: string;
     readonly reason_truncated?: true;
   }[];
@@ -73,8 +108,8 @@ export interface LinkedFetch {
 /** The range asked of the provider: none for a timeless table. */
 export interface LinkedRange {
   readonly range?: { readonly from: Instant; readonly to?: Instant };
-  /** No business time condition was given: the range is the default window of this many days. */
-  readonly defaultWindowDays?: number;
+  /** No business time condition was given: the range is the default window of this many hours. */
+  readonly defaultWindowHours?: number;
 }
 
 /** A row the provider gave that does not fit the compiled definition. */
@@ -125,12 +160,7 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
     if (to <= from) throw invalid("malformed", "valid_during/1");
     return { range: { from: instantText(from) as Instant, to: instantText(to) as Instant } };
   }
-  const days = Math.min(LINKED_DEFAULT_WINDOW_DAYS, t.link.default_window_days ?? Infinity);
-  const end = Date.parse(now);
-  return {
-    range: { from: instantText(end - days * DAY_MS) as Instant, to: now },
-    defaultWindowDays: days,
-  };
+  return linkedWindow(t, now);
 }
 
 /** The linked table as a base table, for the parameter checks shared with base tables. */
@@ -362,8 +392,8 @@ export async function queryLinked(
     linked: {
       table: qualified,
       ...(asked.range !== undefined ? { range: asked.range } : {}),
-      ...(asked.defaultWindowDays !== undefined
-        ? { default_window_days: asked.defaultWindowDays }
+      ...(asked.defaultWindowHours !== undefined
+        ? { default_window_hours: asked.defaultWindowHours }
         : {}),
       ...(fetched.filtered.length > 0 ? { filtered: fetched.filtered.map((f) => ({ ...f })) } : {}),
     },

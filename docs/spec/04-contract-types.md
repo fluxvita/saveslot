@@ -584,10 +584,10 @@ interface LinkedRead {
   table: TableName;
   /** The business time range asked of the provider, start included, end not (no to when valid_during's end is null); none on a timeless table. */
   range?: { from: Instant; to?: Instant };
-  /** The caller gave no business time condition, and range is the default window: this many days. */
-  default_window_days?: number;
-  /** What the provider filtered out for this caller: the stretches and why, never the values. */
-  filtered?: Array<{ from?: Instant; to?: Instant; reason: UntrustedText; reason_truncated?: true }>;
+  /** The caller gave no business time condition, and range is the default window: this many hours. */
+  default_window_hours?: number;
+  /** What the provider filtered out for this caller: the stretches, the fields withheld (the table's field names), and why; never the values. */
+  filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
 }
 
 interface QueryResult extends CommonResult, PageResult {
@@ -2348,8 +2348,8 @@ Which operations return which error codes:
 |---|---|
 | General (all operations) | `invalid_argument`, `unauthenticated`, `insufficient_scope`, `rate_limited`, `not_in_this_version`, `unavailable`, `internal` |
 | `catalog` | `unknown_table`, `not_found` (`slot`; `draft`), `too_large` (`result_budget`), `handle_expired` |
-| `query` | `unknown_table`, `unknown_field`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `validation_failed` (`link_target_not_found`) |
-| `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `validation_failed` (`link_target_not_found`) |
+| `query` | `unknown_table`, `unknown_field`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
+| `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
 | `history` | `unknown_table`, `unknown_field`, `not_found` (including `as_of: {read}` pointing to a read that is not visible), `read_first`, `handle_expired` |
 | `sources` | `not_found` (including `slot`), `handle_expired` |
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |

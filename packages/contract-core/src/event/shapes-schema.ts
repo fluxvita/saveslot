@@ -383,11 +383,11 @@ function linkedTable(
   if ("aliases" in v) strings(v["aliases"], `${at}.aliases`, issues);
   const l = v["link"];
   const lat = `${at}.link`;
-  if (keys(l, lat, ["provider", "target", "structure_version"], ["default_window_days"], issues)) {
+  if (keys(l, lat, ["provider", "target", "structure_version"], ["default_window_hours"], issues)) {
     for (const k of ["provider", "target", "structure_version"]) check(text(l[k]), lat, k, issues);
-    if ("default_window_days" in l) {
-      const d = l["default_window_days"];
-      check(int(d) && (d as number) >= 1, lat, "default_window_days", issues);
+    if ("default_window_hours" in l) {
+      const d = l["default_window_hours"];
+      check(int(d) && (d as number) >= 1, lat, "default_window_hours", issues);
     }
   }
   const tables = new Set(fieldsOf.keys());

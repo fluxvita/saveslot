@@ -954,9 +954,10 @@ function linkedOf(x: unknown): Line[] {
   const asked = isObj(x["range"])
     ? t`${stored(String(range["from"]))} to ${range["to"] !== undefined ? stored(String(range["to"])) : t`now and on`}`
     : t`no time range (a table with no time)`;
+  const hours = int(x["default_window_hours"]);
   const window =
-    int(x["default_window_days"]) !== undefined
-      ? t` (no time condition given: the last ${num(int(x["default_window_days"]) as number)} days; pass valid_during for another range)`
+    hours !== undefined
+      ? t` (no time condition given: the last ${hours % 24 === 0 ? t`${num(hours / 24)} days` : t`${num(hours)} hours`}; pass valid_during for another range)`
       : [];
   const out: Line[] = [
     t`Fetched from its provider just now, for ${asked}${window}; rows of a linked table have no ver and may differ next time.`,
@@ -967,8 +968,9 @@ function linkedOf(x: unknown): Line[] {
       g["from"] !== undefined || g["to"] !== undefined
         ? t` ${g["from"] !== undefined ? stored(String(g["from"])) : t`…`} to ${g["to"] !== undefined ? stored(String(g["to"])) : t`…`}`
         : [];
+    const withheld = arr(g["fields"]).map((n) => String(n));
     out.push(
-      t`Not shown to you by the provider${span}: ${stored(String(g["reason"] ?? ""))}${g["reason_truncated"] === true ? t` (cut)` : []}`,
+      t`Not shown to you by the provider${span}${withheld.length > 0 ? t`, fields ${stored(withheld.join(", "))}` : []}: ${stored(String(g["reason"] ?? ""))}${g["reason_truncated"] === true ? t` (cut)` : []}`,
     );
   }
   return out;

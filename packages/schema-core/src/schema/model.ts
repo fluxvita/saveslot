@@ -380,7 +380,7 @@ export interface LinkedTableResolution {
   }[];
   readonly time: { readonly type: "event"; readonly field: string } | { readonly type: "none" };
   readonly structure_version: string;
-  readonly default_window_days?: number;
+  readonly default_window_hours?: number;
 }
 
 export type DocAnyTable = DocTable | DocDerivedTable | DocLinkedTable;

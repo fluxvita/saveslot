@@ -29,6 +29,7 @@ import {
   pendingInTx,
   pendingItemTypeInTx,
   policyGetInTx,
+  providerRange,
   type QueryReadResult,
   queryInTx,
   queryLinked,
@@ -124,7 +125,10 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
  */
 async function fetchLinked(
   ctx: OpsContext,
-  named: { readonly slot: { readonly name: string }; readonly table: NamedTable["table"] },
+  named: {
+    readonly slot: { readonly name: string; readonly timezone: string };
+    readonly table: NamedTable["table"];
+  },
   asked: LinkedRange,
   providers: LinkedProviders,
 ): Promise<LinkedFetch> {
@@ -135,16 +139,24 @@ async function fetchLinked(
     throw new ReadError("unavailable", "no provider of linked tables is configured", {
       reason: "linked_not_configured",
     });
-  const a = await provider.read({
-    tenant: ctx.tenant as TenantId,
-    target: t.link.target,
-    structure_version: t.link.structure_version,
-    caller: callerOf(ctx.actor, ctx.visibility),
-    ...(asked.range !== undefined ? { range: asked.range } : {}),
-    fields: t.fields.map((f) => f.name),
-    // One more than the limit: more than it is too large, not cut.
-    limits: { rows: LINKED_ROWS_MAX + 1, bytes: LINKED_BYTES_MAX },
-  });
+  // Anything the provider throws is its defect, nothing of it passed on (02 «提供方给回的东西内核用不了»).
+  let a: Awaited<ReturnType<typeof provider.read>>;
+  try {
+    a = await provider.read({
+      tenant: ctx.tenant as TenantId,
+      target: t.link.target,
+      structure_version: t.link.structure_version,
+      caller: callerOf(ctx.actor, ctx.visibility),
+      ...(asked.range !== undefined
+        ? { range: providerRange(t, asked.range, named.slot.timezone) as { from: string } }
+        : {}),
+      fields: t.fields.map((f) => f.name),
+      // One more than the limit: more than it is too large, not cut.
+      limits: { rows: LINKED_ROWS_MAX + 1, bytes: LINKED_BYTES_MAX },
+    });
+  } catch {
+    throw new LinkedResolutionMalformed("provider_error");
+  }
   switch (a.outcome) {
     case "unreachable":
       throw new ReadError("unavailable", "the provider of linked tables was not reached", {
@@ -155,6 +167,11 @@ async function fetchLinked(
       throw new ReadError("unavailable", "the provider of linked tables does not support this", {
         reason: "linked_unsupported",
       });
+    // The deployment's key refused, an answer not of the interface's shape: `internal`, the
+    // problem in the service log.
+    case "key_refused":
+    case "answer_shape":
+      throw new LinkedResolutionMalformed(a.outcome);
     case "structure_unavailable":
       throw new ReadError(
         "invalid_argument",
@@ -168,22 +185,33 @@ async function fetchLinked(
         } as never,
       );
     case "target_not_found":
-      throw new ReadError("validation_failed", "the linked table's target is gone", {
-        reason: "schema",
-        details: [{ code: "link_target_not_found", table: qualified }],
+      throw new ReadError("invalid_argument", "the linked table's target is gone", {
+        reason: "linked_target_not_found",
+        param: "table",
+        table: qualified,
       } as never);
     default:
       break;
   }
   const bytes = Buffer.byteLength(JSON.stringify(a.rows), "utf8");
-  if (a.rows.length > LINKED_ROWS_MAX || bytes > LINKED_BYTES_MAX)
+  // Cut by the provider at the rows or bytes asked for (one row more than the limit, the byte
+  // limit): more than the limits, never given as a complete answer (04-contract «读外部只读表»).
+  if (a.truncated !== undefined || a.rows.length > LINKED_ROWS_MAX || bytes > LINKED_BYTES_MAX)
     throw new ReadError("too_large", "the linked table's rows are over the limits", {
       reason: "linked",
       table: qualified,
       limit_rows: LINKED_ROWS_MAX,
       limit_bytes: LINKED_BYTES_MAX,
     } as never);
-  return { rows: a.rows, filtered: a.filtered };
+  // Withheld fields by the table's own field names only: anything else the provider wrote is
+  // dropped, not passed on.
+  const names = new Set(t.fields.map((f) => f.name));
+  const filtered = a.filtered.map((f) => {
+    const { fields, ...rest } = f;
+    const kept = fields?.filter((x) => names.has(x)) ?? [];
+    return kept.length > 0 ? { ...rest, fields: kept } : rest;
+  });
+  return { rows: a.rows, filtered };
 }
 
 /** Whether `now` is the definition `was` was fetched for: the same slot version and table. */
@@ -468,7 +496,7 @@ export async function sql(
   for (const r of refs) {
     const asked: LinkedRange = {
       ...(r.range !== undefined ? { range: r.range } : {}),
-      ...(r.defaultWindowDays !== undefined ? { defaultWindowDays: r.defaultWindowDays } : {}),
+      ...(r.defaultWindowHours !== undefined ? { defaultWindowHours: r.defaultWindowHours } : {}),
     };
     const f = await fetchLinked(ctx, r, asked, options.linked ?? NO_LINKED_PROVIDERS);
     rows += f.rows.length;
@@ -499,7 +527,9 @@ export async function sql(
       read: {
         table: `${r.slot.name}.${r.table.name}`,
         ...(r.range !== undefined ? { range: r.range } : {}),
-        ...(r.defaultWindowDays !== undefined ? { default_window_days: r.defaultWindowDays } : {}),
+        ...(r.defaultWindowHours !== undefined
+          ? { default_window_hours: r.defaultWindowHours }
+          : {}),
         ...(f.filtered.length > 0 ? { filtered: f.filtered.map((x) => ({ ...x })) } : {}),
       },
     });

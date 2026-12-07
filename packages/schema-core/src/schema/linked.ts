@@ -3,7 +3,7 @@
 // the provider is outside, its answer untyped input. It is held to the rules a schema document's
 // fields are held to (names, folding, reserved names, lengths, counts, types, scales, enum values,
 // descriptions), and to the interface's (an event or timeless time, a bounded structure version, a
-// whole-day window). The first problem found is given by a fixed code, never the provider's text:
+// window of whole hours). The first problem found is given by a fixed code, never the provider's text:
 // the caller reports it as `internal` with `linked_problem`, in the service log only.
 
 import { fold } from "../fold.ts";
@@ -138,10 +138,10 @@ export function linkedResolutionProblem(r: unknown): LinkedResolutionProblem | u
     /\p{Cc}/u.test(sv)
   )
     return "structure_version";
-  const w = r["default_window_days"];
+  const w = r["default_window_hours"];
   if (w !== undefined && (typeof w !== "number" || !Number.isSafeInteger(w) || w < 1))
     return "default_window";
-  const known = new Set(["fields", "time", "structure_version", "default_window_days"]);
+  const known = new Set(["fields", "time", "structure_version", "default_window_hours"]);
   if (Object.keys(r).some((k) => !known.has(k))) return "answer_shape";
   return undefined;
 }

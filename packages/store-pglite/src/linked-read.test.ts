@@ -36,7 +36,16 @@ const SLEEP: LinkedResolution = {
   ],
   time: { type: "event", field: "start_at" },
   structure_version: "1",
-  default_window_days: 14,
+  default_window_hours: 336,
+};
+/** A table by day: its event time a date. */
+const STEPS: LinkedResolution = {
+  fields: [
+    { name: "day", type: "date", description: "the day" },
+    { name: "steps", type: "integer", description: "steps that day" },
+  ],
+  time: { type: "event", field: "day" },
+  structure_version: "1",
 };
 const NIGHTS = [
   {
@@ -57,7 +66,10 @@ let answer: () => Promise<LinkedReadAnswer>;
 const asked: Any[] = [];
 const provider: LinkedProvider = {
   ...unsupportedProvider(),
-  resolve: async () => ({ outcome: "resolved", resolution: SLEEP }),
+  resolve: async ({ target }) => ({
+    outcome: "resolved",
+    resolution: target === "watch/steps" ? STEPS : SLEEP,
+  }),
   read: async (input) => {
     asked.push(input);
     return answer();
@@ -121,6 +133,12 @@ beforeEach(async () => {
             description: "nights, from the watch",
             link: { provider: "channels", target: "watch/sleep" },
           },
+          {
+            name: "steps",
+            kind: "linked",
+            description: "steps by day, from the watch",
+            link: { provider: "channels", target: "watch/steps" },
+          },
         ],
       },
     },
@@ -144,7 +162,7 @@ describe("query of a linked table", () => {
       expect(r.linked).toEqual({
         table: "health.sleep",
         range: { from: "2026-11-23T03:00:00.000Z", to: NOW },
-        default_window_days: 14,
+        default_window_hours: 336,
       });
       expect(asked).toHaveLength(1);
       expect(asked[0]).toMatchObject({
@@ -223,9 +241,23 @@ describe("query of a linked table", () => {
       });
       answer = async () => ({ outcome: "target_not_found" });
       expect(await refused(read({ table: "sleep" }))).toMatchObject({
-        code: "validation_failed",
-        detail: { details: [{ code: "link_target_not_found", table: "health.sleep" }] },
+        code: "invalid_argument",
+        detail: { reason: "linked_target_not_found", table: "health.sleep" },
       });
+      // Cut by the provider at the rows or bytes asked: more than the limits, never complete.
+      for (const truncated of ["rows", "bytes"] as const) {
+        answer = async () => ({ outcome: "rows", rows: NIGHTS, filtered: [], truncated });
+        expect(await refused(read({ table: "sleep" }))).toMatchObject({
+          code: "too_large",
+          detail: { reason: "linked", table: "health.sleep", limit_rows: 5_000 },
+        });
+      }
+      answer = async () => ({ outcome: "key_refused" });
+      expect((await refused(read({ table: "sleep" }))).problem).toBe("key_refused");
+      answer = async () => {
+        throw new Error("the provider's own words");
+      };
+      expect((await refused(read({ table: "sleep" }))).problem).toBe("provider_error");
       answer = async () => ({
         outcome: "rows",
         rows: Array.from({ length: 5_001 }, () => NIGHTS[0] as Any),
@@ -250,6 +282,42 @@ describe("query of a linked table", () => {
       const e = await refused(read({ table: "sleep" }));
       expect(e).toBeInstanceOf(LinkedResolutionMalformed);
       expect((e as LinkedResolutionMalformed).problem).toBe("answer_shape");
+    },
+    T,
+  );
+
+  it(
+    "fields withheld are said by the table's own field names, any other name dropped",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: NIGHTS,
+        filtered: [{ fields: ["deep", "heart_rate"], reason: "not shared with agents" }],
+      });
+      const r = await read({ table: "sleep" });
+      expect(r.linked.filtered).toEqual([{ fields: ["deep"], reason: "not shared with agents" }]);
+    },
+    T,
+  );
+
+  it(
+    "a table by day: the range's ends asked with the slot zone's offset, so each end's date is the slot's",
+    async () => {
+      answer = async () => ({
+        outcome: "rows",
+        rows: [{ day: "2026-12-01", steps: "8000" }],
+        filtered: [],
+      });
+      const r = await read({ table: "steps", valid_during: ["2026-12-01", "2026-12-03"] });
+      expect(asked[0].range).toEqual({
+        from: "2026-12-01T00:00:00+08:00",
+        to: "2026-12-03T00:00:00+08:00",
+      });
+      expect(r.linked.range).toEqual({
+        from: "2026-11-30T16:00:00.000Z",
+        to: "2026-12-02T16:00:00.000Z",
+      });
+      expect(r.rows).toHaveLength(1);
     },
     T,
   );

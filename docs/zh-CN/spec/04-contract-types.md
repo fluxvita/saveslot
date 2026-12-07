@@ -585,10 +585,10 @@ interface LinkedRead {
   table: TableName;
   /** 向提供方要的业务时间范围，含起不含止（valid_during 的止为 null 时没有 to）；无时间类的表没有。 */
   range?: { from: Instant; to?: Instant };
-  /** 调用方没给业务时间条件，range 是缺省窗口：这么多天。 */
-  default_window_days?: number;
-  /** 提供方给这个调用方过滤掉的部分：范围与原因，不给值。 */
-  filtered?: Array<{ from?: Instant; to?: Instant; reason: UntrustedText; reason_truncated?: true }>;
+  /** 调用方没给业务时间条件，range 是缺省窗口：这么多小时。 */
+  default_window_hours?: number;
+  /** 提供方给这个调用方过滤掉的部分：范围、扣下的字段（这张表的字段名）与原因，不给值。 */
+  filtered?: Array<{ from?: Instant; to?: Instant; fields?: FieldName[]; reason: UntrustedText; reason_truncated?: true }>;
 }
 
 interface QueryResult extends CommonResult, PageResult {
@@ -2351,8 +2351,8 @@ type ValidationDetailCode =
 |---|---|
 | 通用（所有操作） | `invalid_argument`、`unauthenticated`、`insufficient_scope`、`rate_limited`、`not_in_this_version`、`unavailable`、`internal` |
 | `catalog` | `unknown_table`、`not_found`（`slot`；`draft`）、`too_large`（`result_budget`）、`handle_expired` |
-| `query` | `unknown_table`、`unknown_field`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`validation_failed`（`link_target_not_found`） |
-| `sql` | `sql_rejected`（含 `unknown_name`：表不存在或不可见）、`sql_timeout`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`validation_failed`（`link_target_not_found`） |
+| `query` | `unknown_table`、`unknown_field`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
+| `sql` | `sql_rejected`（含 `unknown_name`：表不存在或不可见）、`sql_timeout`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
 | `history` | `unknown_table`、`unknown_field`、`not_found`（含 `as_of: {read}` 指向不可见的读取）、`read_first`、`handle_expired` |
 | `sources` | `not_found`（含 `slot`）、`handle_expired` |
 | `deletion_preview` | `not_found`、`handle_expired`、`preview_outdated`、`too_large`（`result_budget`） |
