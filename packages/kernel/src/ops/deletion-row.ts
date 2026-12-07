@@ -169,8 +169,38 @@ export function rowInputs(
   const pending = prior.deletions.filter((d) => stateOf(d) === "pending");
   const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted]));
   const idOf = (r: DeletionRecord) => r.id;
+  // With a deletion being cancelled, the restatements the other pending deletions list do not
+  // become readable again (09 §5.9 `deletion.cancelled`): they are cleared when those are carried
+  // out, so an item's last given block, which rule 1 compares with, is never one of them. Such a
+  // pending deletion lists a restatement without giving its item again when the item was absent at
+  // its confirmation (the deletion now cancelled took it away): left out, the item is restated.
+  const unreadable = new Set<string>();
+  if (cancelling !== undefined) {
+    const stillPending = new Set(pending.map((d) => d.id));
+    for (const r of decoded) {
+      if (r.kind !== "deletion" || !stillPending.has(idOf(r))) continue;
+      for (const x of r.positions) unreadable.add(`${x.seq} ${x.path}`);
+    }
+  }
+  /** The indices of an event's `restated/<k>` blocks, in the order its record gives them. */
+  const restatedAt = (seq: number): number[] => {
+    const e = prior.events.find((x) => x.header.seq === seq);
+    return Object.keys(e?.blocks ?? {})
+      .flatMap((x) => {
+        const m = /^restated\/(\d+)$/.exec(x);
+        return m === null ? [] : [Number(m[1])];
+      })
+      .sort((a, b) => a - b);
+  };
+  /** An event's restatements that can be read. */
+  const readable = (r: DeletionRecord | CancellationRecord): readonly Restatement[] => {
+    if (unreadable.size === 0) return r.restated;
+    const ks = restatedAt(r.event);
+    return r.restated.filter((_, i) => !unreadable.has(`${r.event} restated/${ks[i]}`));
+  };
   const latestWith = (skipPending: boolean): LatestGiven => {
     const gone = skipPending ? new Set<string>() : pendingBefore;
+    const reading = !skipPending && unreadable.size > 0;
     let m: Map<string, GivenBlock[]> = new Map(
       [...givenByRecords(records)].filter(([et]) => !gone.has(et)),
     );
@@ -185,7 +215,7 @@ export function rowInputs(
         )
           continue;
       }
-      m = overlay(m, onRow(r.restated), gone, records);
+      m = overlay(m, onRow(reading ? readable(r) : r.restated), gone, records);
     }
     return m;
   };
