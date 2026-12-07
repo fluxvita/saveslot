@@ -3,7 +3,12 @@
 // keywords the check knows. Fictional names.
 
 import { describe, expect, it } from "vitest";
-import { checkLinkedProvider, valueProblems } from "./conformance.ts";
+import {
+  checkLinkedProvider,
+  dateInRange,
+  resolutionProblems,
+  valueProblems,
+} from "./conformance.ts";
 import { type FakeDefect, fakeLinkedProvider } from "./fake-provider.fixture.ts";
 import { LINKED_PROVIDER_SCHEMAS } from "./schemas.ts";
 import { assertKnownKeywords, validate } from "./validate.ts";
@@ -37,6 +42,9 @@ describe("the conformance kit", () => {
     ["enum_without_values", "resolve: the target"],
     ["extra_member", "resolve: the target"],
     ["missing_target_rows", "read: a target it does not have"],
+    ["capabilities_key_only", "the key"],
+    ["null_time_row", "read: rows"],
+    ["ignores_fields", "read: rows"],
   ] as const)("a provider that %s fails the case that starts '%s'", async (defect, starts) => {
     const r = await failing([defect]);
     expect(r.failed.map((c) => c.name).some((n) => n.startsWith(starts))).toBe(true);
@@ -91,5 +99,30 @@ describe("a value by its field's type (04-contract-types §1.4)", () => {
     [{ type: "text" }, null, true],
   ] as const)("%j: %j is %s", (field, value, ok) => {
     expect(valueProblems(field, value, "/v").length === 0).toBe(ok);
+  });
+});
+
+describe("a date event table's range (02 «调用与形状», read)", () => {
+  it.each([
+    ["2026-12-01", { from: "2026-12-01T00:00:00+08:00", to: "2026-12-04T00:00:00+08:00" }, true],
+    ["2026-11-30", { from: "2026-12-01T00:00:00+08:00", to: "2026-12-04T00:00:00+08:00" }, false],
+    ["2026-12-03", { from: "2026-12-01T00:00:00+08:00", to: "2026-12-04T00:00:00+08:00" }, true],
+    ["2026-12-04", { from: "2026-12-01T00:00:00+08:00", to: "2026-12-04T00:00:00+08:00" }, false],
+    // Each end read in its own offset: the day the kernel meant, whatever the provider's zone.
+    ["2026-11-30", { from: "2026-11-30T16:00:00Z", to: "2026-12-01T16:00:00Z" }, true],
+    ["2026-12-09", { from: "2026-12-01T00:00:00Z" }, true],
+  ] as const)("%s in %j: %s", (date, range, inside) => {
+    expect(dateInRange(date, range)).toBe(inside);
+  });
+});
+
+describe("a resolution saveslot can compile", () => {
+  it("values on a field that is not an enum is a problem", () => {
+    expect(
+      resolutionProblems({
+        fields: [{ name: "x", type: "text", description: "d", values: ["a"] }],
+        time: { type: "none" },
+      }),
+    ).toEqual(["/resolution/fields/0: values on a field that is not an enum"]);
   });
 });

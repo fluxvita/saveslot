@@ -59,14 +59,14 @@ export function validate(schema: Schema, value: unknown, at = ""): string[] {
   const en = schema["enum"];
   if (Array.isArray(en) && !en.includes(value))
     out.push(`${at || "/"}: not one of ${JSON.stringify(en)}`);
+  if (schema["format"] !== undefined && schema["format"] !== "date-time")
+    throw new Error(`a format this check does not know: ${String(schema["format"])}`);
   if (typeof value === "string") {
     const min = schema["minLength"];
     if (typeof min === "number" && Array.from(value).length < min)
       out.push(`${at || "/"}: shorter than ${min}`);
     if (schema["format"] === "date-time" && !DATE_TIME.test(value))
       out.push(`${at || "/"}: not an RFC 3339 date-time`);
-    else if (schema["format"] !== undefined && schema["format"] !== "date-time")
-      throw new Error(`a format this check does not know: ${String(schema["format"])}`);
   }
   if (typeof value === "number") {
     const min = schema["minimum"];

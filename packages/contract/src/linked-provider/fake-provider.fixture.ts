@@ -29,7 +29,13 @@ export type FakeDefect =
   /** A member the interface does not have in an answer. */
   | "extra_member"
   /** Reads a target it does not have as one with no rows. */
-  | "missing_target_rows";
+  | "missing_target_rows"
+  /** Checks the key on `capabilities` only, answering the other calls without one. */
+  | "capabilities_key_only"
+  /** Gives a row whose time is null, as though it were in the range. */
+  | "null_time_row"
+  /** Gives every field whatever `fields` asks for. */
+  | "ignores_fields";
 
 const TENANT = "tn_FAKEPROVIDERTENANT000000";
 const VERSION = "2";
@@ -145,10 +151,13 @@ export async function fakeLinkedProvider(
             (range.to === undefined || t < instant(range.to))
           );
         });
-        const rows = inRange.slice(0, has("extra_rows") ? limits.rows + 1 : limits.rows).map((r) =>
+        const withNull: Record<string, unknown>[] = has("null_time_row")
+          ? [...inRange, { ...(inRange[0] ?? ROWS[1]), start_at: null }]
+          : inRange;
+        const rows = withNull.slice(0, has("extra_rows") ? limits.rows + 1 : limits.rows).map((r) =>
           Object.fromEntries(
             Object.entries(r)
-              .filter(([k]) => fields.has(k))
+              .filter(([k]) => has("ignores_fields") || fields.has(k))
               .map(([k, v]) => [k, has("number_value") && k === "wakings" ? Number(v) : v]),
           ),
         );
@@ -203,7 +212,9 @@ export async function fakeLinkedProvider(
         res.writeHead(status, { "content-type": "application/json" });
         res.end(b === undefined ? "" : JSON.stringify(b));
       };
-      if (!has("no_key_check") && req.headers.authorization !== `Bearer ${key}`) return send(401);
+      const checked =
+        !has("no_key_check") && (!has("capabilities_key_only") || path === "capabilities");
+      if (checked && req.headers.authorization !== `Bearer ${key}`) return send(401);
       const out = handle(req.method ?? "", path, (body ?? {}) as Record<string, unknown>);
       if (out === undefined) return has("unknown_call_ok") ? send(200, {}) : send(404);
       send(200, out);

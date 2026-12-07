@@ -63,6 +63,8 @@ export function resolutionProblems(r: R, at = "/resolution"): string[] {
     names.add(name);
     if (f["type"] === "enum" && !Array.isArray(f["values"]))
       out.push(`${at}/fields/${i}: an enum without its values`);
+    if (f["type"] !== "enum" && f["values"] !== undefined)
+      out.push(`${at}/fields/${i}: values on a field that is not an enum`);
     if (f["type"] === "quantity" && f["unit"] === undefined)
       out.push(`${at}/fields/${i}: a quantity without its unit`);
     if ((f["type"] === "decimal" || f["type"] === "quantity") && f["scale"] === undefined)
@@ -125,6 +127,38 @@ export function valueProblems(f: R, v: unknown, at: string): string[] {
 
 /** The instant a zoned_datetime or RFC 3339 moment is at (its zone name dropped). */
 const instant = (s: string): number => Date.parse(s.replace(/\[[^\]]*\]$/, ""));
+
+/**
+ * Whether a `date` is in a range of RFC 3339 moments (02 «调用与形状», `read`): on or after the date
+ * of `from` and before the date of `to`, each read in its own offset. The provider does not know the
+ * slot's time zone; the kernel turned the slot's days into these moments.
+ */
+export function dateInRange(date: string, range: { from: string; to?: string }): boolean {
+  const dayOf = (m: string) => m.slice(0, 10);
+  return date >= dayOf(range.from) && (range.to === undefined || date < dayOf(range.to));
+}
+
+/** The calls with a body of their shape, as the key case sends them. */
+const KEYED_BODIES = (
+  s: ConformanceScenario,
+): readonly [string, "GET" | "POST", R | undefined][] => [
+  ["capabilities", "GET", undefined],
+  ["resolve", "POST", { tenant: s.tenant, target: s.target, caller: s.caller }],
+  [
+    "read",
+    "POST",
+    {
+      tenant: s.tenant,
+      target: s.target,
+      structure_version: "1",
+      caller: s.caller,
+      fields: ["x"],
+      limits: { rows: 1, bytes: 1024 },
+    },
+  ],
+  ["channels", "POST", { tenant: s.tenant, caller: s.caller }],
+  ["channel_tables", "POST", { tenant: s.tenant, channel: s.channel, caller: s.caller }],
+];
 
 /** Checks the provider at `o.url`: every case, in order, with its problems. */
 export async function checkLinkedProvider(o: ConformanceOptions): Promise<ConformanceCase[]> {
@@ -201,15 +235,20 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
   });
 
   await run(
-    "the key: a request without it, or with another, is refused (401 or 403)",
+    "the key: every call without it, or with another, is refused (401 or 403)",
     async (p) => {
-      for (const [what, key] of [
-        ["no key", null],
-        ["another key", `${o.key}-not-it`],
-      ] as const) {
-        const { status } = await send("capabilities", { method: "GET", key });
-        if (status !== 401 && status !== 403) p.push(`${what}: HTTP ${status}`);
-      }
+      for (const [path, method, body] of KEYED_BODIES(s))
+        for (const [what, key] of [
+          ["no key", null],
+          ["another key", `${o.key}-not-it`],
+        ] as const) {
+          const { status } = await send(path, {
+            method,
+            key,
+            ...(body !== undefined ? { body } : {}),
+          });
+          if (status !== 401 && status !== 403) p.push(`${path}, ${what}: HTTP ${status}`);
+        }
     },
   );
 
@@ -270,15 +309,44 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
             if (fd === undefined) p.push(`/rows/${i}/${k}: not a field asked for`);
             else p.push(...valueProblems(fd, v, `/rows/${i}/${k}`));
           }
+          for (const f of fields)
+            if (!Object.hasOwn(row, f))
+              p.push(`/rows/${i}: no ${f} (a field no longer had is null)`);
           const t = time["type"] === "event" ? byName.get(String(time["field"])) : undefined;
           const at = row[String(time["field"])];
-          if (t?.["type"] === "zoned_datetime" && typeof at === "string") {
+          if (t !== undefined && (at === null || at === undefined))
+            p.push(`/rows/${i}: no time, so not inside the range asked for`);
+          else if (t?.["type"] === "zoned_datetime" && typeof at === "string") {
             const x = instant(at);
             if (!(x >= instant(s.range.from) && x < instant(s.range.to)))
               p.push(`/rows/${i}: its time ${at} is outside the range asked for`);
-          }
+          } else if (t?.["type"] === "date" && typeof at === "string" && !dateInRange(at, s.range))
+            p.push(`/rows/${i}: its date ${at} is outside the range asked for`);
         }
       }
+      // One field asked for: the rows have it and no other; a small `bytes`: the answer within it
+      // and the margin 02 allows (64 KiB). With few rows a provider ignoring `bytes` still passes.
+      const one = String(time["type"] === "event" ? time["field"] : fields[0]);
+      const sub = await call(
+        "read",
+        {
+          tenant: s.tenant,
+          target: s.target,
+          structure_version: String(resolution["structure_version"]),
+          caller: s.caller,
+          ...(time["type"] === "event" ? { range: s.range } : {}),
+          fields: [one],
+          limits: { rows: 1000, bytes: 1024 },
+        },
+        p,
+      );
+      if (sub === undefined || sub["outcome"] !== "rows") return;
+      for (const [i, row] of (sub["rows"] as R[]).entries())
+        for (const k of Object.keys(row))
+          if (k !== one) p.push(`/rows/${i}/${k}: given though only ${one} was asked for`);
+      const size = new TextEncoder().encode(JSON.stringify(sub)).length;
+      if (size > 1024 + 65_536)
+        p.push(`an answer of ${size} bytes, over the 1024 asked for and its margin`);
     },
   );
 
