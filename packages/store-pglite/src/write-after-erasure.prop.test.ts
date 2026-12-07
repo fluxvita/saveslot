@@ -818,10 +818,12 @@ async function check({ kind, steps, deleted, post }: Sample) {
         continue;
       }
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
-      // Exception one: an operation in the stretch that opened no cell.
+      // Exception one: an operation in the stretch that opened no cell; a deletion confirmation
+      // there listing the row (01-objects «版本标记 `ver`»: a version whatever the outcome) that
+      // opened none (listed as sources_changed, no cell) among them.
       if (
         inside &&
-        noCellAt.has(n) &&
+        (noCellAt.has(n) || C.has(n)) &&
         isErr(x, "not_this_target") &&
         !isErr(y, "not_this_target")
       ) {
@@ -869,7 +871,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
       });
     } else if (JSON.stringify(p) !== JSON.stringify(q)) {
       const becameVersion =
-        (cOutside || (inside && noCellAt.has(n))) &&
+        (cOutside || (inside && (noCellAt.has(n) || C.has(n)))) &&
         isErr(p, "not_this_target") &&
         !isErr(q, "not_this_target");
       let ok: boolean;
@@ -1269,6 +1271,96 @@ describe("two deletions on a row, the first only swapping a giver, inside the se
       // versions, whatever the outcome; nothing changed the row after it.
       expect(after.stretches).toBe(2);
       expect(after.premise).toEqual(before.premise);
+    },
+    T,
+  );
+});
+
+describe("exception one, a deletion: listing the row as sources_changed with no cell of it", () => {
+  it(
+    "not the row's version before the execution, one after it, inside a later deletion's stretch",
+    async () => {
+      // Seed 4's counterexample. A lunch added (S0, #10); its place v0 from #10's ver (#13); the
+      // amount v1 from #10's ver (#16, against #13: a candidate or merged); the amount v2 (#19).
+      // S0 and #13's statement deleted, both confirmed, then both carried out: the first
+      // confirmation c1 lists the row as sources_changed and opens no cell, the second's stretch
+      // covers it.
+      const steps: Step[] = [
+        { k: "update", field: 1, stale: 0, by: 0 },
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "update", field: 0, stale: null, by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        const ds = [
+          await deleteSaid((a.done[0] as Done).text),
+          await deleteSaid((a.done[1] as Done).text),
+        ];
+        if (carry) for (const d of ds) await execute(d.deletion.id);
+        const c1 = Number(ds[0].seq);
+        const outcomes = await rows(
+          `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+          [c1],
+        );
+        return {
+          c1,
+          outcomes: outcomes.map((x) => JSON.parse(x["body"] as string).outcome),
+          stretches: (await rows("SELECT rec_to FROM erased_stretches")).length,
+          write: await writeWith(a, `v${c1}.0`, "amount"),
+        };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before.outcomes).toEqual(["sources_changed"]);
+      expect(before.write).toEqual({ error: "invalid_argument", reason: "not_this_target" });
+      // 01-objects «版本标记 `ver`», exception one: a version of the row after the execution.
+      expect(after.stretches).toBe(2);
+      expect(after.write.reason).not.toBe("not_this_target");
+    },
+    T,
+  );
+});
+
+describe("a deletion that touched a revoked row without listing it, inside a later stretch", () => {
+  it(
+    "a version before the execution (its cell) and after it (it touched the row): the same answer",
+    async () => {
+      // The default seed's counterexample. A lunch added (#10); the amount v1 (S1, #13); the
+      // amount corroborated (S2, #16); revoked (#19). S1 and S2 deleted, both confirmed, then both
+      // carried out: the first confirmation c1 touches the row (S1's blocks) but does not list it
+      // (revoked before and after, a giver swapped), and opens a cell; the second's stretch covers
+      // it.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "corroborate", field: 0, by: 0 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        const ds = [
+          await deleteSaid((a.done[1] as Done).text),
+          await deleteSaid((a.done[2] as Done).text),
+        ];
+        if (carry) for (const d of ds) await execute(d.deletion.id);
+        const c1 = Number(ds[0].seq);
+        return {
+          listed: (
+            await rows(`SELECT 1 FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`, [
+              c1,
+            ])
+          ).length,
+          write: await writeWith(a, `v${c1}.0`, "amount"),
+        };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before.listed).toBe(0);
+      expect(before.write).toEqual({ error: "revoked" });
+      // 01-objects «版本标记 `ver`»: a deletion in the stretch that touched the row is one of its
+      // versions.
+      expect(after).toEqual(before);
     },
     T,
   );

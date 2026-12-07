@@ -10,7 +10,13 @@
 //   `write.base`s, but for one whose contribution blocks on the row were all removed, and the
 //   deletions that changed it.
 
-import { type ErasedStretch, erasedStretches, inErasedStretch } from "../store/erased.ts";
+import type { Seq } from "@fluxvita/saveslot-contract-core";
+import {
+  type ErasedStretch,
+  erasedStretches,
+  inErasedStretch,
+  touchedByDeletion,
+} from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf, taskKnown, taskOfOperation } from "../store/readable-content.ts";
 import { deletionChanges, rowChangedSince, rowTable } from "./reads.ts";
@@ -99,6 +105,21 @@ export async function touchedIn(
   if (stretches.length === 0) return new Set();
   const out = new Set((await basesIn(tx, table, row, stretches)).map((b) => b.op));
   for (const op of await deletionsIn(tx, row, stretches, -1, true)) out.add(op);
+  // A deletion confirmation in a stretch that touched the row by its positions (the rule the
+  // stretches themselves are worked out by), its results listing it or not: on a row revoked
+  // before and after it, a giver swapped is not listed, and `apply` opened a cell all the same.
+  for (const s of stretches) {
+    const confirmations = await tx.query<{ seq: unknown }>(
+      `SELECT seq FROM events WHERE type = 'deletion.confirmed' AND seq >= $1 AND seq < $2`,
+      [s.from, s.to],
+    );
+    for (const x of confirmations.rows) {
+      const seq = Number(x.seq);
+      if (out.has(seq)) continue;
+      const { rows } = await touchedByDeletion(tx, seq as Seq);
+      if (rows.some((r) => r.table === table && r.row === row)) out.add(seq);
+    }
+  }
   return out;
 }
 
