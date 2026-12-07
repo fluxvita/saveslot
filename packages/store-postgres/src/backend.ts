@@ -1131,6 +1131,10 @@ export class PostgresTenantStore implements TenantStore {
         try {
           return { result: await this.#conn.run(sql, params) };
         } finally {
+          // RESET restores the session's default (the role's, the database's or the startup
+          // value), not a value set before the step: no path of this backend sets lock_timeout
+          // for the store's session, so the two are the same. One that does would need it read
+          // and restored with set_config, as `execBounded` does.
           if (!this.#conn.gone) await this.#conn.run("RESET lock_timeout", undefined);
         }
       } catch (e) {
