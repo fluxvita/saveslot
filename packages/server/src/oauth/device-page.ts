@@ -27,6 +27,7 @@ import {
   wideSourceKey,
 } from "@fluxvita/saveslot-service";
 import {
+  accountBar,
   type ConsentContext,
   cookiesOf,
   errorPage,
@@ -37,6 +38,7 @@ import {
   page,
   readForm,
   sendPage,
+  switchResponse,
 } from "./consent.ts";
 import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
 
@@ -160,12 +162,14 @@ function verifyPage(
     readonly userName: string;
     readonly form: string;
     readonly code: string;
+    readonly search: string;
     readonly problem?: string;
   },
 ): string {
   const parts = [
     `<h1>${escapeHtml(t.device.title)}</h1>`,
     `<p class="note">${escapeHtml(t.device.explain)}</p>`,
+    accountBar(t, `${DEVICE_VERIFY_PATH}${escapeHtml(o.search)}`, o.form, o.userName),
   ];
   if (o.problem !== undefined) {
     parts.push(`<p class="note bad" role="alert">${escapeHtml(o.problem)}</p>`);
@@ -175,7 +179,6 @@ function verifyPage(
     `<input type="hidden" name="form_token" value="${escapeHtml(o.form)}">`,
     `<label class="field">${escapeHtml(t.device.codeLabel)}<input type="text" name="user_code" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" required value="${escapeHtml(o.code)}" aria-describedby="code-hint"></label>`,
     `<p class="fine" id="code-hint">${escapeHtml(t.device.codeHint)}</p>`,
-    `<p class="fine">${escapeHtml(t.signedInAs(o.userName))}</p>`,
     '<div class="actions">',
     `<button type="submit" class="primary" name="decision" value="approve" data-busy="${escapeHtml(t.device.approving)}">${escapeHtml(t.device.approve)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.device.deny)}</button>`,
@@ -240,6 +243,7 @@ export async function handleDeviceVerify(
         userName: who.name,
         form: token,
         code,
+        search: url.search,
         ...(problem === undefined ? {} : { problem }),
       }),
     );
@@ -263,6 +267,13 @@ export async function handleDeviceVerify(
     return show(400, "", t.errors.formAgain);
   }
   const decision = form.getAll("decision");
+  if (decision.length === 1 && decision[0] === "switch") {
+    return switchResponse(
+      res,
+      t,
+      await ctx.identity.beginLogin(ident, returnTo, { switchAccount: true }),
+    );
+  }
   const typed = form.getAll("user_code");
   if (
     decision.length !== 1 ||

@@ -17,6 +17,7 @@ import {
   ClientFetchLimits,
   type IdentityProvider,
   type IdentityRequest,
+  type IdentityResponse,
   tokenHash,
 } from "@fluxvita/saveslot-service";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -59,10 +60,19 @@ const SIGN_INS = new Map([
   ["s-user-60", { user: USER, session: "session-5", name: "Alex <Example>", expiresAt: left(60) }],
 ]);
 let loginsBegun: string[] = [];
+let switchLoginsBegun: string[] = [];
+let nextLoginResponse:
+  | ((returnTo: string, switchAccount?: boolean) => Promise<IdentityResponse>)
+  | undefined;
 const identity: IdentityProvider = {
   currentUser: async (req: IdentityRequest) => SIGN_INS.get(req.cookies.get("sid") ?? ""),
-  beginLogin: async (_req, returnTo) => {
-    loginsBegun.push(returnTo);
+  beginLogin: async (_req, returnTo, options) => {
+    (options?.switchAccount === true ? switchLoginsBegun : loginsBegun).push(returnTo);
+    if (nextLoginResponse !== undefined) {
+      const fn = nextLoginResponse;
+      nextLoginResponse = undefined;
+      return fn(returnTo, options?.switchAccount);
+    }
     return {
       kind: "redirect",
       location: `/account/login?return_to=${encodeURIComponent(returnTo)}`,
@@ -134,6 +144,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   loginsBegun = [];
+  switchLoginsBegun = [];
+  nextLoginResponse = undefined;
   clientName = "Example <Agent>";
   redirects = [REDIRECT];
   known = undefined;
@@ -359,7 +371,7 @@ describe("signed in", () => {
   );
 
   it(
-    "who answers and where the answer goes: in the form, right above its buttons, for a client and the CLI",
+    "who answers is in the account bar with switch account; where the answer goes stays above the buttons",
     async () => {
       const cli = query({
         client_id: "saveslot-cli",
@@ -369,15 +381,23 @@ describe("signed in", () => {
         [query(), "client.example"],
         [cli, "127.0.0.1:49152"],
       ] as const) {
-        for (const [lang, who, back] of [
-          ["en", "Signed in as Alex &lt;Example&gt;.", `You will return to ${host}.`],
-          ["zh-CN", "当前登录：Alex &lt;Example&gt;。", `完成后回到 ${host}。`],
+        for (const [lang, who, sw, back] of [
+          [
+            "en",
+            "Signed in as Alex &lt;Example&gt;.",
+            "Switch account",
+            `You will return to ${host}.`,
+          ],
+          ["zh-CN", "当前登录：Alex &lt;Example&gt;。", "切换账户", `完成后回到 ${host}。`],
         ] as const) {
           const { html } = await shown(await get(q, "s-user", lang));
-          const form = /<form [^>]*>([\s\S]*?)<\/form>/.exec(html)?.[1] ?? "";
-          const line = /<p class="fine">([^<]*)<\/p>\n<div class="actions">/.exec(form)?.[1] ?? "";
-          expect(line, `${host} ${lang}`).toContain(who);
-          expect(line, `${host} ${lang}`).toContain(back);
+          const account =
+            /<form [^>]*class="account"[^>]*>([\s\S]*?)<\/form>/.exec(html)?.[1] ?? "";
+          expect(account, `${host} ${lang}`).toContain(who);
+          expect(account, `${host} ${lang}`).toContain('name="decision" value="switch"');
+          expect(account, `${host} ${lang}`).toContain(sw);
+          const line = /<p class="fine">([^<]*)<\/p>\n<div class="actions">/.exec(html)?.[1] ?? "";
+          expect(line, `${host} ${lang}`).toBe(back);
         }
       }
     },
@@ -730,6 +750,68 @@ describe("the answer", () => {
       const a = await shown(await get(q, "s-user"));
       const r = await post(q, "s-user", allow(a.token, "&__proto__=1&constructor=2"));
       await wayBack(r);
+    },
+    T,
+  );
+
+  it(
+    "switch account: starts a fresh sign-in with the whole request as returnTo and consumes the form token",
+    async () => {
+      const q = query();
+      const a = await shown(await get(q, "s-user"));
+      const r = await post(
+        q,
+        "s-user",
+        `form_token=${encodeURIComponent(a.token)}&decision=switch`,
+      );
+      expect(r.status).toBe(302);
+      expect(r.headers.get("location")).toBe(
+        `/account/login?return_to=${encodeURIComponent(`/oauth/authorize?${q}`)}`,
+      );
+      expect(switchLoginsBegun).toEqual([`/oauth/authorize?${q}`]);
+      expect(loginsBegun).toEqual([]);
+      // Consuming the token prevents reusing the consent form afterwards.
+      const replay = await post(q, "s-user", allow(a.token));
+      expect(replay.status).toBe(400);
+    },
+    T,
+  );
+
+  it(
+    "switch account to an external login origin uses a meta-refresh hand-off page carrying its cookies",
+    async () => {
+      const q = query();
+      const a = await shown(await get(q, "s-user"));
+      nextLoginResponse = async () => ({
+        kind: "redirect",
+        location: "https://platform.example/api/identity/authorize?state=st-9&prompt=login",
+        headers: [["cache-control", "no-store"]],
+        cookies: [
+          { name: "saveslot_ext_login", value: "", maxAgeSeconds: 0, path: "/", secure: false },
+          {
+            name: "saveslot_ext_state",
+            value: "sec",
+            maxAgeSeconds: 600,
+            path: "/",
+            secure: false,
+          },
+        ],
+      });
+      const r = await post(
+        q,
+        "s-user",
+        `form_token=${encodeURIComponent(a.token)}&decision=switch`,
+      );
+      expect(r.status).toBe(200);
+      expect(r.headers.getSetCookie()).toEqual([
+        "saveslot_ext_login=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+        "saveslot_ext_state=sec; Path=/; Max-Age=600; HttpOnly; SameSite=Lax",
+      ]);
+      const html = await r.text();
+      expect(html).toContain(
+        'http-equiv="refresh" content="0;url=https://platform.example/api/identity/authorize?state=st-9&amp;prompt=login"',
+      );
+      expect(html).toContain("Switching account…");
     },
     T,
   );

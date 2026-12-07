@@ -998,6 +998,16 @@ describe("the local accounts' login", () => {
           validateHeaderValue("location", r?.kind === "redirect" ? r.location : ""),
         ).not.toThrow();
       }
+      // Switching accounts clears the browser login cookie while keeping return_to.
+      const switched = await p.beginLogin(request({}), TO, { switchAccount: true });
+      expect(switched).toMatchObject({
+        kind: "redirect",
+        location: `/account/login?return_to=${encodeURIComponent(TO)}`,
+        headers: [["cache-control", "no-store"]],
+      });
+      expect(switched.kind === "redirect" && switched.cookies).toContainEqual(
+        expect.objectContaining({ name: LOGIN_COOKIE, value: "", maxAgeSeconds: 0 }),
+      );
     },
     T,
   );
