@@ -38,6 +38,10 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 
 - **`target` 对内核不透明。** 内核只原样存、原样交回提供方；它指向通道的哪张表、带哪些筛选，由提供方解释。
 - **字段由提供方给出。** 编译时内核向提供方解析 `target`（第 3 节「解析」），拿到字段、类型、单位与时间类型，写进编译结果。字段 ID 照常由内核分配。之后读取都按编译结果，重放不需要提供方。
+- **草稿里写什么**：`table`、`kind: "linked"`、`description`（必填，与别的表一样）、`aliases`（可选）、`link: {provider, target}`。`time` 与 `fields` 不写，由提供方解析后回填，和 `id` 一样。上面的例子是编译之后、`catalog` 里看到的样子。
+- **原样再提交算没有改动**：把 `catalog` 给出的完整文档原样再提交，外部只读表上照 `catalog` 写的 `time`、`fields` 视为没改。
+- **字段归提供方**：字段的名字、类型、单位、说明、别名都由提供方给，草稿里不能改；提供方改了，改指向重新解析时跟上。**表的说明与别名可以改**（`change_description`、`change_aliases`，照现有规则自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
+- **别的改动整份草稿拒绝**：改它的 `fields`（含字段的说明与别名）或 `time`，或者给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。
 - **时间类型只允许事件类与无时间类。** 状态类表的区间由内核按写入切段（05-time「写状态：参数与默认」），外部的行给不了这个保证。事件类表的时间字段用于把业务时间条件下推给提供方（第 3 节）；无时间类的外部只读表不传时间范围，只受行数与字节上限约束。
 - **没有 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref` 字段。** 这些都是写入时的判定，外部只读表没有写入。别的表也不能用 `ref` 指向它：它的行没有稳定的行身份。
 - **算进每个 slot 的表数上限**（08-open-questions「接口的数值与细则」：每个 slot 至多 100 张表）。
@@ -50,6 +54,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 | 加一张外部只读表 | `add_table` | 能 | 能（需 `saveslot.schema`） | 不能 |
 | 删 | `drop_table` | 能提交，待确认 | 能提交，待确认 | 能提交，待确认（在它能访问的 slot 里） |
 | 改指向 | `change_link_target`（新） | 能（第 2 节「改指向要重新解析字段」） | 能（同左，需 `saveslot.schema`） | 不能 |
+| 改表的说明、别名 | `change_description`、`change_aliases` | 能 | 能 | 能（在它能访问的 slot 里） |
 
 - **为什么受限的连接不能加**：外部只读表登记在它能访问的 slot 里，它就读得到通道的数据，等于放宽了它自己的范围。放宽范围只能由用户本人，或本来就能看全部的连接做。报 `insufficient_scope`，`required_scope: "all_slots"`，顺序照「提交 schema 草稿」现有的写法：没有 `saveslot.schema` 的先报缺它，有了但范围受限的再报 `all_slots`（与范围受限的凭证新建 slot 同一个先例）。
 - **加归进现有的 `auto_apply` 类别 `add_table`**，不另加类别。每个 slot 的策略是日志里写下的全文，另加一个类别的话，已有的 slot 策略里都没有它，加外部只读表在这些 slot 上就都要确认。归进 `add_table`：默认策略里本来开着，直接生效；用户关掉了 `add_table` 的 slot，加它也要确认，与他关掉的本意一致。
@@ -113,6 +118,10 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 ### 不适用的读
 
 外部只读表没有历史、没有事项、没有源数据：`history`（`timeline`、`as_of`、`changes`）、`pending`、`sources` 指向它时报 `invalid_argument`（`reason: "linked_table"`）。不用 `not_in_this_version`：那意味着以后会有，而外部只读表在内核里永远没有历史。
+
+### 提供方给回的东西内核用不了
+
+解析时提供方给回的表定义内核用不了（没有字段、字段重名、事件类表的时间字段不是日期或时刻类型、缺单位或精度），或者读时给回的行和编译结果的类型对不上：报 `internal`，附 `incident`（04-contract：服务端内部错误）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志，不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」。
 
 ### 提供方不可用
 
@@ -178,7 +187,7 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 |---|---|
 | 表的种类 | `kind` 加 `linked`；`catalog` 结果标出 |
 | 读取标记 | `linked`、`linked_filtered` |
-| 错误原因 | `too_large` 加 `linked`；`unavailable` 加 `linked_unreachable`、`linked_not_configured`、`linked_unsupported`；`invalid_argument` 加 `linked_table`；`validation_failed` 的明细码加 `link_target_not_found`、`link_refused` |
+| 错误原因 | `too_large` 加 `linked`；`unavailable` 加 `linked_unreachable`、`linked_not_configured`、`linked_unsupported`；`invalid_argument` 加 `linked_table`；`validation_failed` 的明细码加 `link_target_not_found`、`link_refused`、`linked_structure`；提供方给回的定义或行用不了报 `internal` |
 | schema 改动 | 改动码 `change_link_target`：类别 `metadata`（不建物理表），在 `SchemaChangeCode` 里排在表一组的 `drop_external_key` 之后（这决定它在 `schema.compiled` 的 `changes` 里的次序）；改动表里它的 `auto_apply` 类别是 `add_table`，只在原有字段全都保留、类型与单位不变时给 `auto: true`，否则没有类别、要确认。外部只读表上的写、撤销、`undo`、结构改动（除加、删、改指向）拒绝 |
 | 通道管理 | 契约操作 `channels.list`、`channels.tables`；HTTP 与 MCP（`saveslot_channels`）各有一个入口 |
 
@@ -213,5 +222,5 @@ Agent 要加外部只读表，先得知道有哪些通道、每条通道有哪�
 
 已定（原待定项）：
 
-- **源头的表结构变了**：读时只按编译结果的字段要，提供方没有的字段给空，类型对不上时报错；`channels.tables` 标出源头结构比登记时新的外部只读表，由 Agent 或用户决定是否 `change_link_target`，按第 2 节的规则判断要不要确认。内核不需要提供方另给「结构变了」的信号。
+- **源头的表结构变了**：读时只按编译结果的字段要，提供方没有的字段给空，类型对不上时报 `internal`（第 3 节「提供方给回的东西内核用不了」）；`channels.tables` 标出源头结构比登记时新的外部只读表，由 Agent 或用户决定是否 `change_link_target`，按第 2 节的规则判断要不要确认。内核不需要提供方另给「结构变了」的信号。
 - **还可以连接的通道**：给名字、能提供哪些表、去哪里连接（第 4 节）。
