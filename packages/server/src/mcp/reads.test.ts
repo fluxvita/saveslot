@@ -5,14 +5,15 @@
 // row revoked since; a schema_change item open, and one superseded; a timeline with a resolution and an undo, and one of a state table; a query
 // of a state table and of an event table; the catalog's list, and its tables of each kind; a sql
 // result with a disputed row among those it read; the catalog's list with no slot, for each kind of
-// credential. Update
+// credential; a deletion preview (`deletion_preview` of saveslot_sources), a row deleted whole and
+// one kept with a field gone back. Update
 // the golden files with `pnpm exec vitest run packages/server/src/mcp/reads.test.ts -u`.
 
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { slotList } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
-import { type RenderFor, renderError, renderPhases, renderStrict } from "./render.ts";
+import { type RenderFor, renderError, renderStrict } from "./render.ts";
 
 type R = Record<string, unknown>;
 const SAMPLES = JSON.parse(
@@ -68,10 +69,7 @@ const ACTOR = { kind: "user", id: "u_YGEAVZA4KGXYZJZ2M8F93HZGJ4", name: "Me" };
 const B = "<untrusted-data-N>";
 const E = "</untrusted-data-N>";
 
-describe("an item a deletion still pending blocks: cancelling it comes with P3 (05 §9 «这一版不出现的句子»)", () => {
-  afterEach(() => {
-    renderPhases.open = new Set();
-  });
+describe("an item a deletion still pending blocks (05 §6 `saveslot_pending`)", () => {
   const B = "<untrusted-data-N>";
   const blocked = (deletions: string[]) => ({
     ...sample("pending-conflict-blocked"),
@@ -80,14 +78,7 @@ describe("an item a deletion still pending blocks: cancelling it comes with P3 (
   const last = (r: Record<string, unknown>) =>
     text("saveslot_pending", r).split("\n").at(-1) as string;
 
-  it("in this version: which deletions, when due, decide after; nothing of cancelling", () => {
-    const line = last(blocked(["pi_D3X7T10N0000AAAA"]));
-    expect(line).not.toContain("cancel");
-    expect(line).not.toContain("saveslot_resolve");
-  });
-
-  it("with P3 let in: cancelling each by name, what it brings back, only if the user asks, and the scope it needs", () => {
-    renderPhases.open = new Set(["P3"]);
+  it("which deletions, when due, decide after; cancelling each by name, what it brings back, only if the user asks, and the scope it needs", () => {
     expect(last(blocked(["pi_D3X7T10N0000AAAA"]))).toBe(
       "  No decision for now: its target is affected by a deletion still pending (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z): decide after it has run. Cancelling it (saveslot_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.",
     );
@@ -110,7 +101,6 @@ describe("an item a deletion still pending blocks: cancelling it comes with P3 (
   });
 
   it("no deletion named (the contract never sends one so): no empty list, no call", () => {
-    renderPhases.open = new Set(["P3"]);
     const line = last(blocked([]));
     expect(line).toBe(
       "  No decision for now: its target is affected by a deletion still pending: decide after it has run.",

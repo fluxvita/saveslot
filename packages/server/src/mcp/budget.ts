@@ -7,16 +7,20 @@
 //     skipped. The result says `truncated: {shown, total}`.
 //   - A result of a read that is no page, over the budget: `too_large` (`result_budget`), with how
 //     to ask for less. Nothing was recorded but the read; reading less is the way.
-//   - A receipt (write, resolve, schema_draft): the operation took effect, so it is never refused
-//     for its size. A write's keeps its operation number, each op's target and new ver, and the
+//   - A deletion preview: no page in this version (its rows are given whole, 07-scope-v1 §7), so
+//     over the budget it is `too_large`, to preview fewer sources.
+//   - A receipt (write, resolve, schema_draft, delete): the operation took effect, so it is never
+//     refused for its size. A deletion's keeps the deletion, its operation number and each row's
+//     target and new ver; it loses the rows' details first, then the later entries of its lists. A write's keeps its operation number, each op's target and new ver, and the
 //     items made; it loses each field's result first, then the later entries of its lists. A
 //     schema draft's keeps the slot, its version and the draft; it loses the list of changes
 //     first, then the document with its IDs filled in, its text within the budget. Each says
 //     what it lost in `omitted`.
 
-import { ContractError } from "@fluxvita/saveslot-service";
+import { ContractError, type Operation } from "@fluxvita/saveslot-service";
 import type { ToolName } from "./names.ts";
 import { renderResult } from "./render.ts";
+import { SHORTENED } from "./result-budget.ts";
 
 export { BUDGET } from "./result-budget.ts";
 
@@ -178,11 +182,18 @@ function narrowBy(tool: ToolName, r: R, page: boolean): string[] {
     case "saveslot_pending":
       return r["id"] === undefined ? ["slot", "type"] : [];
     case "saveslot_sources":
-      return r["mode"] === "get" ? [] : ["slot", "kind", "from", "to", "limit"];
+      return isPreview(r)
+        ? ["deletion"]
+        : r["mode"] === "get"
+          ? []
+          : ["slot", "kind", "from", "to", "limit"];
     default:
       return [];
   }
 }
+
+/** A deletion preview (04-contract-types `DeletionPreviewResult`): its handle and totals. */
+const isPreview = (r: R) => typeof r["confirm"] === "string" && typeof r["totals"] === "object";
 
 const tooLarge = (tool: ToolName, r: R, page: boolean) =>
   new ContractError("too_large", "the result is larger than a result may be", {
@@ -207,7 +218,93 @@ const RECEIPTS: ReadonlySet<ToolName> = new Set([
   "saveslot_write",
   "saveslot_resolve",
   "saveslot_schema_draft",
+  "saveslot_delete",
 ]);
+
+/**
+ * The lists of a deletion receipt, each cut to its first entries (05 §3). Not `now_awaiting`: its
+ * entries carry the items the deletion generated, which a receipt always gives.
+ */
+const DELETE_LISTS = [
+  "now_effective",
+  "superseded",
+  "dangling_refs",
+  "orphaned_sources",
+  "warnings",
+] as const;
+
+/**
+ * A deletion's receipt shortened (05 §3; 04-contract-types `DeleteResult.omitted`): each row keeps
+ * its target, its result and its new ver; then the lists keep their first entries, the largest
+ * cut first and only until the text fits; then the rows are the first that fit, the rest counted.
+ * The deletion, its operation number, its totals and the items it generated (`now_awaiting`)
+ * always stay.
+ */
+function shortenDelete(r: R, budget: number): R {
+  const ok = (x: R) => fits("saveslot_delete", x, budget);
+  const omitted = new Set<string>(Array.isArray(r["omitted"]) ? (r["omitted"] as string[]) : []);
+  // Marked before it is measured, so that the text measured is the text sent.
+  const done = (x: R): R => {
+    const out = { ...x, omitted: [...omitted] };
+    SHORTENED.add(out);
+    return out;
+  };
+  const rows = Array.isArray(r["rows"]) ? (r["rows"] as R[]) : [];
+  let out: R = {
+    ...r,
+    rows: rows.map((x) => ({
+      target: x["target"],
+      ...(x["result"] !== undefined ? { result: x["result"] } : {}),
+      ...(x["ver"] !== undefined ? { ver: x["ver"] } : {}),
+    })),
+  };
+  omitted.add("rows");
+  if (ok(done(out))) return done(out);
+  // The lists one at a time, the largest text first, until the receipt fits.
+  const size = (x: unknown) => JSON.stringify(x ?? null).length;
+  const cuts: { size: number; cut: (x: R) => R }[] = [];
+  for (const list of DELETE_LISTS) {
+    const xs = out[list];
+    if (!Array.isArray(xs) || xs.length <= KEPT) continue;
+    cuts.push({
+      size: size(xs),
+      cut: (x) => ({
+        ...x,
+        [list]: xs.slice(0, KEPT),
+        [`${list}_total`]: typeof x[`${list}_total`] === "number" ? x[`${list}_total`] : xs.length,
+      }),
+    });
+  }
+  const pa = out["premise_affected"];
+  if (typeof pa === "object" && pa !== null && !Array.isArray(pa)) {
+    const p = pa as R;
+    if (Array.isArray(p["rows"]) && p["rows"].length > KEPT) {
+      const kept = p["rows"].slice(0, KEPT);
+      cuts.push({
+        size: size(p["rows"]),
+        cut: (x) => {
+          omitted.add("premise_affected");
+          return { ...x, premise_affected: { ...p, rows: kept } };
+        },
+      });
+    }
+  }
+  for (const { cut } of cuts.sort((a, b) => b.size - a.size)) {
+    out = cut(out);
+    omitted.add("lists");
+    if (ok(done(out))) return done(out);
+  }
+  const kept = out["rows"] as R[];
+  let lo = 0;
+  let hi = kept.length;
+  const withRows = (k: number): R => done({ ...out, rows: kept.slice(0, k) });
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(withRows(mid))) lo = mid;
+    else hi = mid - 1;
+  }
+  return withRows(lo);
+}
 
 /**
  * A schema draft's receipt shortened (05 §3): its changes go first, then the document with its IDs
@@ -226,7 +323,7 @@ function shortenDraft(r: R, budget: number): R {
   return done(out);
 }
 
-export function budgetFor(tool: ToolName, budget: number) {
+export function budgetFor(tool: ToolName, budget: number, operation?: Operation) {
   let cutAt: { readonly shown: number; readonly total: number } | undefined;
   const fit = (raw: unknown): number | undefined => {
     const result = plain(raw);
@@ -256,6 +353,14 @@ export function budgetFor(tool: ToolName, budget: number) {
     return keep;
   };
   const finish = (result: R): R => {
+    // A preview records nothing, and has no page in this version: over the budget, fewer sources.
+    if (operation === "deletion_preview") {
+      if (within(tool, result, budget)) return result;
+      throw tooLarge(tool, result, false);
+    }
+    if (tool === "saveslot_delete") {
+      return within(tool, result, budget) ? result : shortenDelete(result, budget);
+    }
     if (tool === "saveslot_schema_draft") {
       return within(tool, result, budget) ? result : shortenDraft(result, budget);
     }

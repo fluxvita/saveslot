@@ -9,6 +9,7 @@ import {
   catalog,
   changeConnectionSlots,
   confirmDeletion,
+  createOpsContext,
   type DeletionBinding,
   type DeletionPreview,
   effectOf,
@@ -40,7 +41,7 @@ import {
   sqlStateOf,
   write,
 } from "@fluxvita/saveslot-kernel";
-import type { Scope } from "./auth.ts";
+import type { Principal, Scope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
 import { contractResult, type KernelCall, type Operation } from "./calls.ts";
 import {
@@ -300,6 +301,37 @@ async function checkDecisionScope(o: {
     throw new ContractError("insufficient_scope", "the credential may not decide on this item", {
       required_scope: need ?? "saveslot.write",
     });
+}
+
+/**
+ * The scope named when `principal` may make no `resolve` at all (none of the decision scopes): the
+ * one the item's type needs (04-contract §6), so that the caller is told the scope the decision is
+ * checked against. Only for an item a reading credential sees; any other (no `id`, no such item,
+ * out of range, a credential that may not read): `saveslot.write`, as before, which tells nothing
+ * of the item.
+ */
+export async function resolveScopeNeeded(o: {
+  readonly tenant: Pick<ServedTenant, "tenant" | "store">;
+  readonly principal: Principal;
+  readonly id: unknown;
+  readonly now: string;
+}): Promise<Scope> {
+  if (typeof o.id !== "string" || !o.principal.scopes.includes("saveslot.read")) {
+    return "saveslot.write";
+  }
+  const ctx = createOpsContext({
+    tenant: o.tenant.tenant,
+    actor: o.principal.actor,
+    trigger: null,
+    task: null,
+    visibility: o.principal.visibility,
+    idempotency_window: 0,
+    idempotency_key_window: 0,
+    now: o.now,
+    confirmation: null,
+  });
+  const type = await pendingItemType(o.tenant.store, ctx, o.id);
+  return (type !== undefined ? DECISION_SCOPE.get(type) : undefined) ?? "saveslot.write";
 }
 
 /** Runs `call` as `operation`; resolves with the contract result, rejects with a ContractError. */

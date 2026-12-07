@@ -89,6 +89,18 @@ export interface KernelCall {
 const invalid = (param: string, reason: ErrorReason<"invalid_argument"> = "malformed") =>
   new ContractError("invalid_argument", `${param} is not accepted here`, { reason, param });
 
+/**
+ * Whether `principal` may call `operation`: its scope, any of its `anyOf`, or a user session for the
+ * management operations. A `resolve` refused here names the scope its item needs
+ * (`resolveScopeNeeded`, operations.ts), not `scope`.
+ */
+export function operationAllowed(principal: Principal, operation: Operation): boolean {
+  const rule: OperationRule = OPERATIONS[operation];
+  return rule.scope === "user_session"
+    ? principal.kind === "user"
+    : (rule.anyOf ?? [rule.scope]).some((x) => principal.scopes.includes(x));
+}
+
 /** Makes a surface's call into a kernel call; throws a ContractError when it may not be made. */
 export function kernelCall(o: {
   readonly principal: Principal;
@@ -107,11 +119,7 @@ export function kernelCall(o: {
   readonly cursors: CursorKeys;
 }): KernelCall {
   const rule: OperationRule = OPERATIONS[o.operation];
-  if (
-    rule.scope === "user_session"
-      ? o.principal.kind !== "user"
-      : !(rule.anyOf ?? [rule.scope]).some((x) => o.principal.scopes.includes(x))
-  ) {
+  if (!operationAllowed(o.principal, o.operation)) {
     throw new ContractError("insufficient_scope", "the credential may not call this operation", {
       required_scope: rule.scope,
     });

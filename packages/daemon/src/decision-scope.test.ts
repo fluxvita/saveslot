@@ -21,6 +21,7 @@ import {
   type Operation,
   openLocalTenant,
   type Principal,
+  resolveScopeNeeded,
   runOperation,
   sessionFile,
 } from "@fluxvita/saveslot-service";
@@ -198,6 +199,23 @@ describe("resolve checks the scope the item's type needs", () => {
       refused: "insufficient_scope",
       required_scope: "saveslot.write",
     });
+  });
+
+  it("none of the decision scopes: the surfaces name the scope the item's type needs, only for an item the caller sees", async () => {
+    const needed = (who: Principal, id: unknown) =>
+      resolveScopeNeeded({
+        tenant: localServedTenant(t, credentials),
+        principal: who,
+        id,
+        now: NOW,
+      });
+    expect(await needed(readOnly, schemaItem.id)).toBe("saveslot.schema");
+    expect(await needed(readOnly, conflictItem)).toBe("saveslot.write");
+    // Not there, not given, or out of the caller's range: saveslot.write, telling nothing of it.
+    expect(await needed(readOnly, NO_ITEM)).toBe("saveslot.write");
+    expect(await needed(readOnly, undefined)).toBe("saveslot.write");
+    const readerElsewhere = await connection("reader-garden", ["saveslot.read"], ["garden"]);
+    expect(await needed(readerElsewhere, schemaItem.id)).toBe("saveslot.write");
   });
 
   it("saveslot.schema cannot take a conflict's decision; saveslot.write cannot decide a schema change", async () => {

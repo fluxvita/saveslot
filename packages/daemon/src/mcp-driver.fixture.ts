@@ -42,8 +42,17 @@ export function textOnly(r: Record<string, unknown>): string {
 /** The protocol era a client speaks: 2025-11-25 by `initialize`, 2026-07-28 by `server/discover`. */
 export type Era = "legacy" | "modern";
 
-/** The operations MCP has a tool for. */
-export const MCP_OPERATIONS: ReadonlySet<Operation> = new Set(TOOLS.map((t) => t.operation));
+/** The operations MCP has a tool for, or a mode of one (`deletion_preview`: 05-surfaces §1). */
+export const MCP_OPERATIONS: ReadonlySet<Operation> = new Set(
+  TOOLS.flatMap((t) => [t.operation, ...Object.values(t.routed ?? {})]),
+);
+
+/**
+ * Whether MCP takes this call: an operation it has, less what it does not expose (05-surfaces
+ * §2: the `{confirm}` of `deletion_preview`, the preview again by a handle).
+ */
+export const mcpTakes = (operation: Operation, params: Readonly<Record<string, unknown>>) =>
+  MCP_OPERATIONS.has(operation) && !(operation === "deletion_preview" && "confirm" in params);
 
 interface Sent {
   readonly status: number;
@@ -115,9 +124,18 @@ export async function mcpClient(
 }
 
 const toolOf = (operation: Operation) => {
-  const tool = TOOLS.find((t) => t.operation === operation);
+  const tool =
+    TOOLS.find((t) => t.operation === operation) ??
+    TOOLS.find((t) => Object.values(t.routed ?? {}).includes(operation));
   if (tool === undefined) throw new Error(`no tool for ${operation}`);
   return tool.name;
+};
+
+/** An operation's parameters as its tool takes them: a preview is a mode of saveslot_sources. */
+const argumentsOf = (operation: Operation, params: Readonly<Record<string, unknown>>) => {
+  if (operation !== "deletion_preview") return params;
+  const { kind, sources, ...rest } = params;
+  return { ...rest, mode: "deletion_preview", deletion: { kind, sources } };
 };
 
 /** The contract's operations over MCP, on the service at `home()`. */
@@ -140,7 +158,7 @@ export const mcpDriver =
       const r = await client.callTool({
         name: toolOf(operation),
         arguments: {
-          ...params,
+          ...argumentsOf(operation, params),
           ...(o.task !== undefined ? { task: o.task } : {}),
           ...(o.idempotencyKey !== undefined ? { idempotency_key: o.idempotencyKey } : {}),
         },

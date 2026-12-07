@@ -40,7 +40,7 @@ import {
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { contractSuite, LEDGER, type Outcome } from "./contract-suite.fixture.ts";
 import { httpDriver, httpRequest } from "./http-driver.fixture.ts";
-import { type Era, MCP_OPERATIONS, mcpDriver, observer } from "./mcp-driver.fixture.ts";
+import { type Era, mcpDriver, mcpTakes, observer } from "./mcp-driver.fixture.ts";
 import { type RunningServer, runServer } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
 
@@ -253,7 +253,7 @@ for (const shape of SHAPES) {
         contractSuite(() => ({
           driver: mcpDriver(s.at, era, s.obs),
           session,
-          surface: MCP_OPERATIONS,
+          surface: mcpTakes,
           admin: http,
         }));
       });

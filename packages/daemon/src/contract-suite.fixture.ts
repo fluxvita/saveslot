@@ -83,15 +83,15 @@ export function contractSuite(
   get: () => {
     readonly driver: Driver;
     readonly session: string;
-    /** The operations the surface has; every one when not given. */
-    readonly surface?: ReadonlySet<Operation>;
+    /** Whether the surface takes this call; every one when not given. */
+    readonly surface?: (operation: Operation, params: Readonly<Record<string, unknown>>) => boolean;
     /** The driver for the operations the surface does not have. */
     readonly admin?: Driver;
   },
 ) {
   const call: Driver = (credential, operation, params, o) => {
     const { driver, surface, admin } = get();
-    if (surface === undefined || surface.has(operation))
+    if (surface === undefined || surface(operation, params))
       return driver(credential, operation, params, o);
     if (admin === undefined) throw new Error(`no driver for ${operation}`);
     return admin(credential, operation, params, o);

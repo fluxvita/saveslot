@@ -97,7 +97,8 @@ group("each tool's parameters are its operation's", () => {
     "%s: every contract parameter exposed or named as withheld, nothing else",
     (_, tool) => {
       const contract = paramsOf(paramsType(tool.operation));
-      const exposed = Object.keys(tool.params);
+      // A parameter of the operation a mode reaches is that operation's (05 §1).
+      const exposed = Object.keys(tool.params).filter((p) => tool.routed?.[p] === undefined);
       const withheld = Object.keys(tool.withheld);
       expect({ unknown: exposed.filter((p) => !contract.has(p)) }).toEqual({ unknown: [] });
       expect({ withheldUnknown: withheld.filter((p) => !contract.has(p)) }).toEqual({

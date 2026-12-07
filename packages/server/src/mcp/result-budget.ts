@@ -10,3 +10,9 @@ export const BUDGET = 36_000;
 
 /** The budget as the texts write it: `36,000`. */
 export const BUDGET_TEXT = BUDGET.toLocaleString("en-US");
+
+/**
+ * The receipts the budget shortened (05 §3): the receipt's own `omitted` cannot say it where the
+ * kernel already leaves parts out (a repeated deletion's receipt has `rows`, and may have `lists`).
+ */
+export const SHORTENED = new WeakSet<object>();

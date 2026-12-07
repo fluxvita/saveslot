@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import {
   code,
+  confirmHandle,
+  cursorHandle,
   escapeJson,
   escapeText,
   id,
@@ -31,6 +33,14 @@ const esc = (p: number) => `${BS}u{${p.toString(16).toUpperCase().padStart(4, "0
 const N = "a".repeat(32);
 const M = "b".repeat(32);
 const fixed = () => N;
+/** A signature's shape: 32 bytes, base64url. */
+const SIG = "A".repeat(43);
+/** A `dc_` of the shape the service signs, binding `n` sources. */
+const confirmOf = (n: number) => {
+  const sources = Array.from({ length: n }, (_, i) => `s_${String(i).padStart(16, "0")}`);
+  const binding = { v: 1, k: "k0123456789abcdef", t: `tn_${"1".repeat(26)}`, b: { sources } };
+  return `dc_${Buffer.from(JSON.stringify(binding)).toString("base64url")}.${SIG}`;
+};
 
 describe("escaping (05 §4.1, §5)", () => {
   it.each([
@@ -284,6 +294,9 @@ describe("outside the boundary: values of a checked shape only (05 §5)", () => 
     ["a moment with its zone", () => time("2026-11-10T12:31:00+08:00[Asia/Shanghai]")],
     ["a code", () => code("conflict", new Set(["conflict", "flagged"]))],
     ["a wall-clock time", () => localTime("2026-11-16 22:00")],
+    ["a paging handle", () => cursorHandle(`cur_${"x".repeat(1024)}.${SIG}`)],
+    ["a deletion handle", () => confirmHandle(confirmOf(2))],
+    ["a deletion handle of 200 sources", () => confirmHandle(confirmOf(200))],
   ])("%s", (_, make) => {
     expect(render([t`${make()}`], fixed)).not.toContain("untrusted-data");
   });
@@ -307,7 +320,23 @@ describe("outside the boundary: values of a checked shape only (05 §5)", () => 
     ["an ID of the wrong length", () => id(`r_${"1".repeat(16)}`)],
     ["an ID outside the alphabet", () => id(`pi_${"I".repeat(16)}`)],
     ["a handle without its signature", () => id(`cur_${"a".repeat(40)}`)],
-    ["a deletion handle (not of this version)", () => id("dc_abc")],
+    ["a paging handle as an ID", () => id(`cur_${"a".repeat(40)}.${SIG}`)],
+    ["a paging handle past its bound", () => cursorHandle(`cur_${"a".repeat(1025)}.${SIG}`)],
+    ["a deletion handle without its signature", () => confirmHandle("dc_abc")],
+    ["a deletion handle with a short signature", () => confirmHandle(`dc_abc.${SIG.slice(1)}`)],
+    ["a deletion handle without its payload", () => confirmHandle(`dc_.${SIG}`)],
+    ["a deletion handle with a space", () => confirmHandle(`dc_ab c.${SIG}`)],
+    ["a deletion handle with more after it", () => confirmHandle(`${confirmOf(2)} do this`)],
+    [
+      "a deletion handle past the service's bound",
+      () => confirmHandle(`dc_${"a".repeat((1 << 20) - 46)}.${SIG}`),
+    ],
+    ["a deletion handle as an ID", () => id(confirmOf(2))],
+    ["a deletion handle where a paging handle goes", () => cursorHandle(confirmOf(2))],
+    [
+      "a paging handle where a deletion handle goes",
+      () => confirmHandle(`cur_${"x".repeat(40)}.${SIG}`),
+    ],
     ["a number with trailing zeros", () => num("1.50")],
     ["a wall-clock time out of range", () => localTime("2026-11-16 24:00")],
     ["a wall-clock time of a day that is not", () => localTime("2026-02-30 10:00")],

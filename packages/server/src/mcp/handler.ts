@@ -28,6 +28,7 @@ import {
   type Principal,
   RetryOnLostConnection,
   releaseWithResponse,
+  resolveScopeNeeded,
   runOperation,
   type ServedTenant,
   slotList,
@@ -140,7 +141,7 @@ export function createMcpAdapter(o: { readonly version: () => string }): McpAdap
 
 /**
  * The server one request is served by: the tools of its credential, and no other. This is what
- * keeps a credential to its tools. `missingScope` reads the same body before the SDK does, but only
+ * keeps a credential to its tools. `refusedTools` reads the same body before the SDK does, but only
  * to choose between a 403 and the protocol's error: should the two ever read a body differently, a
  * tool outside the credential's list is still no tool here, and is never run. So this registers
  * only the credential's tools, never all of them behind that check.
@@ -199,7 +200,8 @@ async function call(
   tool: Tool,
   args: Readonly<Record<string, unknown>>,
 ): Promise<CallToolResult> {
-  const { operation } = tool;
+  let operation = tool.operation;
+  let example: Readonly<Record<string, unknown>> | undefined;
   const t0 = performance.now();
   let effect: CallEffect | undefined;
   let refused: ContractError | undefined;
@@ -224,7 +226,12 @@ async function call(
     }
     // As on HTTP, the key goes with the call, not in the parameters; an operation that takes
     // none (a read) refuses it.
-    const { task, idempotency_key: idempotencyKey, ...params } = read;
+    const routed = tool.route?.(read);
+    if (routed !== undefined) {
+      operation = routed.operation;
+      example = routed.example;
+    }
+    const { task, idempotency_key: idempotencyKey, ...params } = routed?.params ?? read;
     for (const [param, v] of [
       ["task", task],
       ["idempotency_key", idempotencyKey],
@@ -237,7 +244,7 @@ async function call(
       }
     }
     // Within the result budget (05 §3): a read is kept to what fits, and recorded so.
-    const budget = budgetFor(tool.name, BUDGET);
+    const budget = budgetFor(tool.name, BUDGET, operation);
     const run = async (body: Record<string, unknown>) =>
       (await runOperation({
         tenant,
@@ -270,11 +277,17 @@ async function call(
     }
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
     if (closesConnection(refused)) closing.hit = true;
-    outcome = { error: withExample(errorBody(refused), tool) };
+    // Refused in a mode that is an operation of its own: that mode's call, not a list call.
+    outcome = {
+      error: withExample(
+        errorBody(refused),
+        example !== undefined ? { examples: [example] } : tool,
+      ),
+    };
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
   record?.(
-    tool,
+    operation === tool.operation ? tool : { ...tool, operation },
     t0,
     refused !== undefined
       ? { ok: false, error: refused }
@@ -308,6 +321,7 @@ async function call(
         text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
           scoped: principal.visibility.kind === "scoped",
           schema: toolsFor(principal).some((t) => t.name === "saveslot_schema_draft"),
+          delete: toolsFor(principal).some((t) => t.name === "saveslot_delete"),
         }),
       },
     ],
@@ -330,6 +344,9 @@ export function withExample(
   )
     return error;
   const param = typeof error["param"] === "string" ? error["param"].split("/")[0] : undefined;
+  // A handle is answered alike whatever it is (04-contract §15: one never given, one of a slot the
+  // caller does not see): no example, which could only show a handle that is none.
+  if (param === "confirm") return error;
   const example =
     tool.examples.find((x) => param !== undefined && param !== "" && Object.hasOwn(x, param)) ??
     tool.examples.find((x) => Object.keys(x).length > 0);
@@ -341,27 +358,36 @@ export function withExample(
  * tool that exists but is not in the credential's list (05 §1 «越权怎么报»).
  */
 /** The tools of every `tools/call` in `body` the credential may not make, in their order. */
-export function refusedTools(body: unknown, principal: Principal): Tool[] {
-  const out: Tool[] = [];
+/** Each tool call in `body` that `principal` may not make, with its arguments. */
+export function refusedTools(
+  body: unknown,
+  principal: Principal,
+): { readonly tool: Tool; readonly args: Readonly<Record<string, unknown>> }[] {
+  const out: { tool: Tool; args: Readonly<Record<string, unknown>> }[] = [];
   for (const m of Array.isArray(body) ? body : [body]) {
     if (m === null || typeof m !== "object") continue;
-    const { method, params } = m as { method?: unknown; params?: { name?: unknown } };
+    const { method, params } = m as {
+      method?: unknown;
+      params?: { name?: unknown; arguments?: unknown };
+    };
     if (method !== "tools/call") continue;
     const tool = TOOLS.find((t) => t.name === params?.name);
-    if (tool !== undefined && !mayCall(principal, tool)) out.push(tool);
+    if (tool === undefined || mayCall(principal, tool)) continue;
+    const a = params?.arguments;
+    out.push({
+      tool,
+      args:
+        a !== null && typeof a === "object" && !Array.isArray(a)
+          ? (a as Record<string, unknown>)
+          : {},
+    });
   }
   return out;
 }
 
+/** The scope the first refused tool call in `body` names before its item is known: its tool's. */
 export function missingScope(body: unknown, principal: Principal): string | undefined {
-  for (const m of Array.isArray(body) ? body : [body]) {
-    if (m === null || typeof m !== "object") continue;
-    const { method, params } = m as { method?: unknown; params?: { name?: unknown } };
-    if (method !== "tools/call") continue;
-    const tool = TOOLS.find((t) => t.name === params?.name);
-    if (tool !== undefined && !mayCall(principal, tool)) return tool.scope;
-  }
-  return undefined;
+  return refusedTools(body, principal)[0]?.tool.scope;
 }
 
 /** Handles `req` when it is a request to `/mcp`: true when it did. */
@@ -446,20 +472,42 @@ export function handleMcp(
                   end,
                 }),
               );
-      const scope = missingScope(parsed, who);
-      if (scope !== undefined) {
+      const refused = refusedTools(parsed, who);
+      if (refused.length > 0) {
         const status = HTTP_STATUS.insufficient_scope;
         // The whole request refused: each call of it the credential may not make has its record.
         // A call of it that would have been let through did not happen, and has none.
         const t0 = performance.now();
-        for (const t of refusedTools(parsed, who)) {
+        // A `saveslot_resolve` names the scope its item needs (operations.ts `resolveScopeNeeded`).
+        // Only the first refused call's item is looked up, as only it names the challenge: a
+        // refused request takes no token from the rate limiter, so a batch of refused calls must
+        // not cost a lookup each. The other calls' records keep the tool's own scope.
+        const first = refused[0];
+        const scope =
+          first === undefined
+            ? undefined
+            : first.tool.name === "saveslot_resolve"
+              ? await resolved.use((tenant) =>
+                  resolveScopeNeeded({
+                    tenant,
+                    principal: who,
+                    id: first.args["id"],
+                    now: ctx.now(),
+                  }),
+                )
+              : first.tool.scope;
+        const named = refused.map(({ tool: t }, i) => ({
+          t,
+          scope: i === 0 && scope !== undefined ? scope : t.scope,
+        }));
+        for (const { t, scope: required } of named) {
           record?.(t, t0, {
             ok: false,
             error: new ContractError(
               "insufficient_scope",
               "the credential may not call this tool",
               {
-                required_scope: t.scope,
+                required_scope: required,
               },
             ),
           });
