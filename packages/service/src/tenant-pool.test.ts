@@ -1535,3 +1535,195 @@ describe("TenantPool: opening reconciles the deletion registry with the log", ()
     T,
   );
 });
+
+// The server's scan carries out the deletions due by `runDue` (02-architecture «后台任务», «物理删除按时执行»;
+// 03-deletion «撤回与宽限期»): each tenant is opened as a use does, a deletion not carried out is told, a tenant
+// that does not open is told with no deletion, and none of it throws.
+describe("TenantPool.runDue: the deletions that fell due", () => {
+  /** Due 24 hours after the confirmation at NOW. */
+  const BEFORE_DUE = "2026-11-21T09:59:59.000Z";
+  const DUE = "2026-11-21T10:00:00.000Z";
+  const switches = { failWrites: false };
+  const failing: StorageBackend = {
+    open: async (ref, opts) => {
+      const s = await backend.open(ref, opts);
+      return new Proxy(s, {
+        get(target, k) {
+          const v = Reflect.get(target, k);
+          if (k === "write")
+            return (fn: never) =>
+              switches.failWrites
+                ? Promise.reject(new Error("PROBE write failed"))
+                : (v as (f: never) => Promise<unknown>).call(target, fn);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+    },
+  };
+
+  /** A tenant with one lunch said and its words deleted (confirmed at NOW); the deletion's ID. */
+  async function tenantWithDeletion(p: TenantPool): Promise<{ id: TenantId; deletion: string }> {
+    const u = owner();
+    const e = await tenantOf(u);
+    const ctx = () =>
+      createOpsContext({
+        tenant: e.id,
+        actor: u,
+        trigger: null,
+        task: null,
+        visibility: { kind: "all" },
+        idempotency_window: 600_000,
+        idempotency_key_window: 86_400_000,
+        now: NOW,
+        confirmation: null,
+      });
+    const deletion = await p.use(e.id, async (t) => {
+      await schemaDraft(t.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "lunches",
+              kind: "base",
+              description: "one row per lunch",
+              time: { type: "none" },
+              fields: [
+                { name: "amount", type: "text", required: true, description: "what it cost" },
+              ],
+            },
+          ],
+        },
+      });
+      await write(t.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "lunch was 45" }],
+        ops: [{ table: "lunches", intent: "insert", set: { amount: "45" } }],
+      });
+      const source = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+            ?.source_id as string,
+      );
+      const { binding } = await previewDeletion(t.store, { sources: [source] });
+      const r = await confirmDeletion(t.store, t.anchor, ctx(), { binding, handle: "dc_due" });
+      return r.deletion.id;
+    });
+    return { id: e.id, deletion };
+  }
+  const stateOf = (p: TenantPool, tenant: TenantId, deletion: string) =>
+    p.use(
+      tenant,
+      async (t) =>
+        (
+          await t.store.read((tx) =>
+            tx.query<{ state: string }>("SELECT state FROM deletions WHERE id = $1", [deletion]),
+          )
+        ).rows[0]?.state,
+    );
+  const tombstones = (p: TenantPool, tenant: TenantId) =>
+    p.use(
+      tenant,
+      async (t) =>
+        (
+          await t.store.read((tx) =>
+            tx.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM events WHERE type = 'deletion.executed'",
+            ),
+          )
+        ).rows[0]?.n,
+    );
+
+  it(
+    "carries out a due deletion of each tenant given, none before its time, and tells nothing",
+    async () => {
+      const told: string[] = [];
+      const p = pool(60_000, { onDeletionDeferred: (t, d, r) => told.push(`${t} ${d} ${r}`) });
+      const a = await tenantWithDeletion(p);
+      const b = await tenantWithDeletion(p);
+      await p.runDue([a.id, b.id], BEFORE_DUE);
+      expect(await stateOf(p, a.id, a.deletion)).toBe("pending");
+      expect(await tombstones(p, a.id)).toBe(0);
+      await p.runDue([a.id, b.id], DUE);
+      expect(await stateOf(p, a.id, a.deletion)).toBe("executed");
+      expect(await stateOf(p, b.id, b.deletion)).toBe("executed");
+      expect(await tombstones(p, a.id)).toBe(1);
+      expect((await cp.anchors.read(a.id)).deletions.map((d) => d.state)).toEqual(["executed"]);
+      expect(told).toEqual([]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a deletion not carried out is told with its tenant, ID and reason, stays pending, and the next run carries it out",
+    async () => {
+      const told: string[] = [];
+      const p = pool(60_000, {
+        backend: failing,
+        onDeletionDeferred: (t, d, r) => told.push(`${t} ${d} ${r}`),
+      });
+      const a = await tenantWithDeletion(p);
+      switches.failWrites = true;
+      try {
+        await expect(p.runDue([a.id], DUE)).resolves.toBeUndefined();
+      } finally {
+        switches.failWrites = false;
+      }
+      expect(told).toEqual([`${a.id} ${a.deletion} error`]);
+      expect(await stateOf(p, a.id, a.deletion)).toBe("pending");
+      await p.runDue([a.id], DUE);
+      expect(await stateOf(p, a.id, a.deletion)).toBe("executed");
+      expect(told).toHaveLength(1);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a tenant that does not open (unknown, or refused) is told with no deletion, the others still run, nothing thrown",
+    async () => {
+      const told: string[] = [];
+      const p = pool(60_000, { onDeletionDeferred: (t, d, r) => told.push(`${t} [${d}] ${r}`) });
+      const unknown = "tn_00000000000000000000000000" as TenantId;
+      const refused = await tenantOf(owner());
+      // An entry the log cannot have reached: the tenant does not serve.
+      await cp.anchors.putDeletion(refused.id, {
+        deletion: `pi_${"Z".repeat(16)}` as never,
+        kind: "privacy",
+        state: "pending",
+        dueAt: NOW as never,
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      });
+      const good = await tenantWithDeletion(p);
+      await expect(p.runDue([unknown, refused.id, good.id], DUE)).resolves.toBeUndefined();
+      expect(told).toEqual([
+        `${unknown} [] unknown_tenant`,
+        `${refused.id} [] log_behind_deletion_registry`,
+      ]);
+      expect(await stateOf(p, good.id, good.deletion)).toBe("executed");
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a report that throws is not the pool's failure",
+    async () => {
+      const p = pool(60_000, {
+        onDeletionDeferred: () => {
+          throw new Error("PROBE the report failed");
+        },
+      });
+      const unknown = "tn_00000000000000000000000000" as TenantId;
+      const good = await tenantWithDeletion(p);
+      await expect(p.runDue([unknown, good.id], DUE)).resolves.toBeUndefined();
+      expect(await stateOf(p, good.id, good.deletion)).toBe("executed");
+      await p.closeAll();
+    },
+    T,
+  );
+});
