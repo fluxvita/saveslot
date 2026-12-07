@@ -13,3 +13,5 @@ export * from "./event/values.ts";
 export * from "./event/vocabulary.ts";
 export * from "./jcs.ts";
 export * from "./tasks.ts";
+export * from "./units/units.ts";
+export * from "./units/units-currency.ts";

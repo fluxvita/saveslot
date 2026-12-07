@@ -30,6 +30,13 @@ export const UNTRUSTED_FIELDS = {
   "SourcesGetResult.excerpt": { tool: "saveslot_sources" },
   "ItemResolution.note": { tool: "saveslot_pending" },
   EntityKeyText: { tool: "saveslot_write" },
+  "ChannelsListResult.name": { not: "the channel operations are not served in this version" },
+  "ChannelsListResult.connect_at": {
+    not: "the channel operations are not served in this version",
+  },
+  "ChannelsTablesResult.description": {
+    not: "the channel operations are not served in this version",
+  },
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },

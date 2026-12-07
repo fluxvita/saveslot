@@ -17,8 +17,19 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./linked-provider": {
+      "source": "./src/linked-provider/index.ts",
+      "types": "./dist/linked-provider/index.d.ts",
+      "default": "./dist/linked-provider/index.js"
+    },
     "./testing": {
       "source": "./src/escape-samples.fixture.ts"
+    },
+    "./linked-provider/fake": {
+      "source": "./src/linked-provider/fake-provider.fixture.ts"
+    },
+    "./linked-provider/resolution-cases": {
+      "source": "./src/linked-provider/resolution-cases.fixture.ts"
     }
   },
   "files": [

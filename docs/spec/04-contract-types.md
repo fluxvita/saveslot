@@ -2150,6 +2150,56 @@ Example:
 { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "spare", "sv": 1, "removed_at": "2026-11-19T10:00:00Z" }
 ```
 
+### 8.7 `channels.list` / `channels.tables`
+
+The channels of linked tables: the account's channels, and the tables a channel can give (02-architecture "The provider of linked tables"). Their shapes are those of the provider interface's `channels` and `channel_tables` answers, with the linked tables of this tenant that already point to a table added (`registered`); they manage and read no data. Every text the provider gives is `UntrustedText`.
+
+```ts
+/** channels.list takes no parameters. */
+interface ChannelsListParams {}
+
+interface ChannelsListResult {
+  channels: Array<{
+    channel: string;               // the channel's ID, for channels.tables
+    name: UntrustedText;
+    connected: boolean;
+    last_sync?: Instant;           // connected: the last sync
+    failing?: boolean;             // connected: the last sync failed
+    connect_at?: UntrustedText;    // not connected: where to connect it (the user opens it in a browser)
+    tables: TableName[];           // the tables it can give
+  }>;
+}
+
+interface ChannelsTablesParams {
+  channel: string;                 // one that does not exist reports not_found (channel)
+}
+
+interface ChannelsTablesResult {
+  channel: string;
+  tables: Array<{
+    table: TableName;
+    target: string;                // link.target when adding it as a linked table
+    fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
+    time: { type: "event"; field: FieldName } | { type: "none" };
+    structure_version: string;
+    default_window_hours?: number;
+    /** The linked tables of this tenant that already point to it, in the slots the credential sees; an empty array when none. */
+    registered: Array<{
+      slot: SlotName;
+      table: TableName;
+      structure_version: string;   // the structure version registered
+      newer?: true;                // the provider's structure is newer than the one registered: re-point with change_link_target to take it
+    }>;
+  }>;
+}
+```
+
+Example:
+
+```json
+{ "channels": [{ "channel": "ch_watch", "name": "Watch", "connected": true, "last_sync": "2026-12-07T04:00:00Z", "tables": ["sleep"] }] }
+```
+
 ## 9. Errors
 
 ```ts
