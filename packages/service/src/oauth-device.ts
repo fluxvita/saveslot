@@ -120,20 +120,6 @@ export async function startDeviceAuthorization(
 }
 
 /**
- * The client of the pending, unexpired device code a user code typed or in an address names
- * (`readUserCode`'s forms); undefined when it names none. The verification page gives it to a
- * sign-in it starts (02-architecture §12 «发起登录的客户端»).
- */
-export async function deviceCodeClient(
-  deps: Pick<OAuthDeps, "store">,
-  typed: string,
-  now: string,
-): Promise<string | undefined> {
-  const userCode = readUserCode(typed);
-  return userCode === undefined ? undefined : deps.store.pendingDeviceClient(userCode, now);
-}
-
-/**
  * The verification page's answer: approves or denies the pending, unexpired device code of
  * `userCode` (as `readUserCode` gives it) for `user` of `tenant`, under `login` (`currentUser`'s
  * `session`: the session is issued from it). False when there is no such code: the page counts it

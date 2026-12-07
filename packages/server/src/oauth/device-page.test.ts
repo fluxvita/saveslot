@@ -277,22 +277,22 @@ describe("the page", () => {
       const r = await getPage(undefined, "?user_code=BCDF-GHJK");
       expect(r.status).toBe(302);
       expect(loginsBegun).toEqual([`${VERIFY}?user_code=BCDF-GHJK`]);
-      // No device code has that user code: the sign-in names no client.
-      expect(clientsBegun).toEqual([undefined]);
+      // No device code has that user code: the sign-in names the CLI all the same.
+      expect(clientsBegun).toEqual(["saveslot-cli"]);
     },
     T,
   );
 
   it(
-    "signed out with a pending code in the address: the sign-in names its client; the bare page, none",
+    "signed out: every sign-in the page starts names the CLI, the only client of a device authorization",
     async () => {
       const d = await startDevice();
       expect((await getPage(undefined, `?user_code=${d.user_code}`)).status).toBe(302);
-      expect((await getPage(undefined, `?user_code=${d.user_code.toLowerCase()}`)).status).toBe(
-        302,
-      );
+      expect(
+        (await getPage(undefined, `?user_code=${d.user_code}&user_code=${d.user_code}`)).status,
+      ).toBe(302);
       expect((await getPage(undefined)).status).toBe(302);
-      expect(clientsBegun).toEqual(["saveslot-cli", "saveslot-cli", undefined]);
+      expect(clientsBegun).toEqual(["saveslot-cli", "saveslot-cli", "saveslot-cli"]);
     },
     T,
   );

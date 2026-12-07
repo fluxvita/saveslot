@@ -1326,6 +1326,28 @@ describe("the client that started a login", () => {
   );
 
   it(
+    "is the asked state's own client, with other logins live at once",
+    async () => {
+      const p = provider();
+      const a = await begin(p, "https://a.example/client.json");
+      const b = await begin(p, "https://b.example/client.json");
+      const none = await begin(p);
+      // Asked crosswise, in an order unlike the one they began in.
+      expect(await askClient(p, clientToken(none))).toEqual({ status: 200, json: {} });
+      expect(await askClient(p, clientToken(b))).toEqual({
+        status: 200,
+        json: { client_id: "https://b.example/client.json" },
+      });
+      expect(await askClient(p, clientToken(a))).toEqual({
+        status: 200,
+        json: { client_id: "https://a.example/client.json" },
+      });
+      expect(await askClient(p, clientToken(none))).toEqual({ status: 200, json: {} });
+    },
+    T,
+  );
+
+  it(
     "is {} alike for a login naming none, a state unknown, and one expired",
     async () => {
       const p = provider();
@@ -1386,6 +1408,19 @@ describe("the client that started a login", () => {
       expect(
         await askClient(p, signAssertion(GOOD_HEADER, goodClientClaims(clock, state), OTHER_KEY)),
       ).toEqual(invalid);
+      // From another issuer, or for another audience: the server's own settings are what it checks.
+      expect(
+        await askClient(
+          p,
+          clientToken(state, (c) => ({ ...c, iss: "https://other.example" })),
+        ),
+      ).toEqual(invalid);
+      expect(
+        await askClient(
+          p,
+          clientToken(state, (c) => ({ ...c, aud: "https://other.example" })),
+        ),
+      ).toEqual(invalid);
       expect(await askClient(p, undefined)).toEqual(invalid);
       expect(await askClient(p, "")).toEqual(invalid);
       const both = clientToken(state);
@@ -1405,6 +1440,42 @@ describe("the client that started a login", () => {
       });
       // None of these used the jti of the token refused for being two.
       expect(await askClient(p, both)).toMatchObject({ status: 200 });
+    },
+    T,
+  );
+
+  it(
+    "a database that fails answers 503 with Retry-After, logged with its SQLSTATE, and its jti is not taken",
+    async () => {
+      const logged: [string, Readonly<Record<string, string>>][] = [];
+      const failing: ControlDb = {
+        read: (fn) => db.read(fn),
+        write: () => Promise.reject(Object.assign(new Error("gone"), { sqlState: "08006" })),
+      };
+      const asking = (l: ExternalLogins) =>
+        new ExternalIdentity({
+          logins: l,
+          config,
+          control: cp,
+          backend,
+          cell: CELL,
+          cells: new Set([CELL]),
+          now: () => clock,
+          makeTenantForTests: registerOnly,
+          log: (event, fields) => logged.push([event, fields]),
+        });
+      const state = await begin(provider(), "saveslot-cli");
+      const token = clientToken(state);
+      const r = await asking(ExternalLogins.over(failing)).handle(
+        request({ method: "POST", path: CLIENT_PATH, form: new Map([["client_token", token]]) }),
+      );
+      expect(r).toEqual({ kind: "status", status: 503, headers: [["retry-after", "1"]] });
+      expect(logged).toEqual([["external_client_failed", { error: "Error", sql_state: "08006" }]]);
+      // Nothing committed: the same token, sent again once the database is back, is answered.
+      expect(await askClient(asking(logins), token)).toEqual({
+        status: 200,
+        json: { client_id: "saveslot-cli" },
+      });
     },
     T,
   );
