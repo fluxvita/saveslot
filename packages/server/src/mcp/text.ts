@@ -21,6 +21,7 @@
 // those four), JSON as written as `\uXXXX`. Every backslash in the text starts an escape, and
 // `unescapeText` undoes exactly what `escapeText` writes.
 
+import { MAX_CONFIRM } from "@fluxvita/saveslot-service";
 import { boundaryNumber, type Draw } from "./boundary.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
 
@@ -72,14 +73,6 @@ const CROCKFORD = "[0-9A-HJKMNP-TV-Z]";
 const SEQ = "[1-9][0-9]{0,15}";
 const RESTORES = "(?:0|[1-9][0-9]{0,8})";
 
-/**
- * The longest `dc_` shown outside the boundary: the longest the service signs or takes back
- * (`MAX_CONFIRM` of the service's handles). A payload of the sources' IDs grows about 28
- * characters a source, so a fixed bound like the cursor's would put a preview of many sources
- * inside the boundary.
- */
-const MAX_CONFIRM = 1 << 20;
-
 /** The shapes a value outside the boundary may have. */
 const SHAPES = {
   // IDs as the kernel writes them; versions; item versions.
@@ -89,7 +82,8 @@ const SHAPES = {
   // A paging handle as the service signs it.
   cursor: /^cur_[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/,
   // A deletion's confirmation handle as the service signs it: it carries every source it binds,
-  // so its length is bounded by `MAX_CONFIRM` below, not here.
+  // so its length is bounded by the service's `MAX_CONFIRM` (the longest it signs or takes back),
+  // not here: a payload grows about 28 characters a source.
   confirm: /^dc_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/,
   // Slot, table and field names: a letter, then letters, digits and underscores, 63 at most
   // (07-schema-evolution «名字»).
@@ -127,8 +121,8 @@ function isTime(v: string): boolean {
   );
 }
 
-const isHandle = (v: string) =>
-  SHAPES.cursor.test(v) || (v.length <= MAX_CONFIRM && SHAPES.confirm.test(v));
+const isConfirm = (v: string) => v.length <= MAX_CONFIRM && SHAPES.confirm.test(v);
+const isHandle = (v: string) => SHAPES.cursor.test(v) || isConfirm(v);
 
 const isShaped = (v: string) =>
   SHAPES.id.test(v) ||
@@ -144,11 +138,13 @@ function shaped(ok: boolean, what: string, v: string): Part {
   return make("value", v);
 }
 
-/**
- * A handle the service just signed (the next page's `cur_`, a preview's `dc_`); never one a caller
- * sent.
- */
-export const handle = (v: string): Part => shaped(isHandle(mustString(v)), "a handle", v);
+/** The next page's `cur_` the service just signed; never one a caller sent. */
+export const cursorHandle = (v: string): Part =>
+  shaped(SHAPES.cursor.test(mustString(v)), "a paging handle", v);
+
+/** A preview's `dc_` the service just signed; never one a caller sent. */
+export const confirmHandle = (v: string): Part =>
+  shaped(isConfirm(mustString(v)), "a deletion handle", v);
 
 /** An ID or a version token, as the service writes it; never one a caller sent. */
 export const id = (v: string): Part => shaped(SHAPES.id.test(mustString(v)), "an ID", v);

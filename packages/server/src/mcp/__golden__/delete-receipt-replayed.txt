@@ -1,4 +1,4 @@
-This is the receipt of the same deletion confirmed earlier; nothing new was done.
+This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: saveslot_pending with pi_F38YE5M7R9GNBPNQ shows where it stands.
 Deletion confirmed · pi_F38YE5M7R9GNBPNQ (version iv_F38YE5M7R9GNBPNQ.16.0) · #16 · it can be cancelled until 2026-12-04T13:55:29.262Z: saveslot_resolve pi_F38YE5M7R9GNBPNQ cancel
 Deleted 2 sources; 2 rows affected; 0 derived values recomputed
 lunches r_BGJ9N9CM114Y96FM8KDQXR7TZS whole row deleted

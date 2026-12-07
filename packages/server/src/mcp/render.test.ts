@@ -18,6 +18,7 @@ import {
 } from "@fluxvita/saveslot-contract";
 import { describe, expect, it } from "vitest";
 import { renderError, renderResult, renderStrict } from "./render.ts";
+import { BUDGET } from "./result-budget.ts";
 import { ERRORS, SAMPLES } from "./samples.fixture.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
 
@@ -122,6 +123,179 @@ const MORE: Record<string, Sample> = (() => {
   };
 })();
 
+/** A deletion's preview, receipt and cancellation with every optional part filled in (05 §6). */
+const DEL = (() => {
+  const S = (c: string) => `s_${c.repeat(16)}`;
+  const PI = (c: string) => `pi_${c.repeat(16)}`;
+  const ROW = (c: string) => `r_${c.repeat(26)}`;
+  const ENT = `e_${"E".repeat(26)}`;
+  const DC = `dc_payload.${"A".repeat(43)}`;
+  const preview = {
+    confirm: DC,
+    confirm_expires_at: "2026-11-12T09:22:30Z",
+    slot: "ledger",
+    kind: "privacy",
+    totals: { sources: 2, rows: 3, derived: 0 },
+    rows: [
+      { target: { table: "expenses", row: ROW("1") }, result: "deleted", basis: { date: [] } },
+      {
+        target: { table: "expenses", row: ROW("2") },
+        result: "fields_reverted",
+        after: { values: { date: "2026-11-10", amount: { value: "45", unit: "CNY" } } },
+        reverted_to: {
+          amount: {
+            value: { value: "45", unit: "CNY" },
+            from_seq: 21,
+            reason: "later_write_removed",
+          },
+        },
+        basis: { date: [21] },
+        co_evidence: [{ seq: 21, fields: ["date"], sources: [S("C")] }],
+        external_key_removed: true,
+      },
+      {
+        target: { table: "budgets", entity: ENT },
+        result: "resegmented",
+        after: {
+          spans: [
+            { from: "2026-11-01", to: "2026-11-10", values: null },
+            { from: "2026-11-10", values: { amount: { value: "3000", unit: "CNY" } } },
+          ],
+        },
+        gaps_opened: [
+          { valid: { from: "2026-11-01", to: "2026-11-10" }, cause: "required_field_removed" },
+        ],
+        external_key_frozen: { also_by: [PI("F")] },
+        basis: { amount: [30] },
+      },
+    ],
+    total: 3,
+    now_effective: [
+      {
+        seq: 23,
+        target: { table: "expenses", row: ROW("2") },
+        fields: { note: "tea" },
+        item: PI("A"),
+        item_becomes: "superseded",
+      },
+    ],
+    now_effective_total: 1,
+    now_awaiting: [
+      {
+        seq: 24,
+        target: { table: "budgets", entity: ENT },
+        fields: { amount: { value: "2500", unit: "CNY" } },
+        valid: { from: "2026-11-15" },
+        from_item: PI("B"),
+        impact: {},
+      },
+    ],
+    now_awaiting_total: 1,
+    superseded: [{ item: PI("A"), type: "conflict", reason: "deleted" }],
+    superseded_total: 1,
+    group_keys_cleared: [{ table: "daily", count: 2 }],
+    dangling_refs: [
+      {
+        target: { table: "tasks", row: ROW("3") },
+        field: "expense",
+        to: { table: "expenses", row: ROW("1") },
+      },
+    ],
+    dangling_refs_total: 1,
+    premise_affected: { count: 2, rows: [{ target: { table: "tasks", row: ROW("4") } }] },
+    orphaned_sources: [S("D")],
+    orphaned_sources_total: 1,
+    not_deleted: [{ kind: "external_file", sources: [S("1")] }, { kind: "schema_text" }],
+  };
+  const receipt = {
+    deletion: {
+      id: PI("K"),
+      item_ver: `iv_${"K".repeat(16)}.42.0`,
+      expires_at: "2026-11-12T09:12:30Z",
+      cancel_with: { op: "resolve", id: PI("K"), decision: "cancel" },
+    },
+    seq: 42,
+    kind: "privacy",
+    totals: preview.totals,
+    rows: preview.rows.map((r) => (r.result === "deleted" ? r : { ...r, ver: "v42.0" })),
+    rows_total: 3,
+    now_effective: preview.now_effective,
+    now_effective_total: 1,
+    now_awaiting: [
+      {
+        seq: 24,
+        target: { table: "budgets", entity: ENT },
+        item: { id: PI("B"), item_ver: `iv_${"B".repeat(16)}.42.0` },
+        impact: {},
+      },
+    ],
+    now_awaiting_total: 1,
+    superseded: preview.superseded,
+    superseded_total: 1,
+    group_keys_cleared: preview.group_keys_cleared,
+    dangling_refs: preview.dangling_refs,
+    dangling_refs_total: 1,
+    not_deleted: preview.not_deleted,
+    orphaned_sources: preview.orphaned_sources,
+    orphaned_sources_total: 1,
+    premise_affected: preview.premise_affected,
+    local_deferred: true,
+    derived: [
+      { table: "daily", key: { date: "2026-11-10" }, field: "total", before: 45, after: 0 },
+    ],
+    derived_total: 1,
+    retained_metadata: ["event_headers", "row_existence", "actors_and_intents"],
+  };
+  const cancel = {
+    id: PI("K"),
+    type: "deletion",
+    decision: "cancel",
+    item_ver: `iv_${"K".repeat(16)}.43.0`,
+    status: "resolved",
+    cancelled: {
+      rows: [
+        { target: { table: "expenses", row: ROW("1") }, ver: "v43.0" },
+        { target: { table: "expenses", row: ROW("2") } },
+      ],
+      reverted: [{ seq: 24, target: { table: "budgets", entity: ENT } }],
+      restored: [PI("B"), PI("C")],
+      kept_superseded: [{ item: PI("D"), by: 40 }],
+      kept_effective: [{ seq: 25, target: { table: "expenses", row: ROW("3") }, by: 41 }],
+      rejudged: [],
+      derived: [
+        { table: "daily", key: { date: "2026-11-10" }, field: "total", before: 0, after: 45 },
+      ],
+    },
+  };
+  const { confirm: _, confirm_expires_at: __, ...outdated } = preview;
+  return { S, PI, ROW, ENT, DC, preview, receipt, cancel, outdated };
+})();
+
+/** The deletion's results, filled in, for the boundary sweep. */
+const DELETION_SAMPLES: Record<string, Sample> = {
+  "sources-deletion-preview": { tool: "saveslot_sources", result: DEL.preview },
+  "delete-receipt": { tool: "saveslot_delete", result: DEL.receipt },
+  "delete-receipt-replayed": {
+    tool: "saveslot_delete",
+    result: { ...DEL.receipt, replayed: true, omitted: ["rows", "lists"] },
+  },
+  "resolve-deletion-cancel": { tool: "saveslot_resolve", result: DEL.cancel },
+  "resolve-deletion-cancel-replayed": {
+    tool: "saveslot_resolve",
+    result: { ...DEL.cancel, replayed: true, omitted: ["lists", "derived_values"] },
+  },
+};
+
+/** A deletion's `preview_outdated`, with the new preview and its handle (05 §7). */
+const OUTDATED: Record<string, Record<string, unknown>> = {
+  "error-preview-outdated": {
+    code: "preview_outdated",
+    preview: DEL.outdated,
+    confirm: DEL.DC,
+    confirm_expires_at: "2026-11-12T09:22:30Z",
+  },
+};
+
 /** Real receipts and reads with the receipt fields and the notices (the golden files' samples). */
 const TAKEN: Record<string, Sample> = (() => {
   const of = (file: string) =>
@@ -175,6 +349,7 @@ const ALL: Record<string, Sample> = {
   ...Object.fromEntries(Object.keys(SAMPLES).map((k) => [k, sample(k)])),
   ...MORE,
   ...TAKEN,
+  ...DELETION_SAMPLES,
 };
 
 /**
@@ -184,7 +359,7 @@ const ALL: Record<string, Sample> = {
  */
 const OUTSIDE = new RegExp(
   [
-    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|at|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion)$",
+    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|at|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion|confirm)$",
     // A quantity's number (its unit is inside).
     "(^|\\.)value$",
     "(^|\\.)(fields|unit|premise_fields|nearest|items|base_tables)\\.\\d+$",
@@ -198,6 +373,11 @@ const OUTSIDE = new RegExp(
     "(^|\\.)pending\\.\\d+\\.(id|item_ver)$",
     // The deletions blocking an item, or refusing a decision on its target: the service's item IDs.
     "(^|\\.)deletions\\.\\d+$",
+    // A deletion's IDs and times (05 §6 deletion_preview, saveslot_delete, the cancellation):
+    // the sources it names, the items it names, the stretches and the handle's expiry.
+    "(^|\\.)(co_evidence\\.\\d+\\.sources|not_deleted\\.\\d+\\.sources|orphaned_sources|also_by|restored)\\.\\d+$",
+    "(^|\\.)(from_item|confirm_expires_at)$",
+    "(^|\\.)(spans\\.\\d+|valid)\\.(from|to)$",
     // A detail's place in the schema document: its numbers and names as they are, the rest inside.
     "^details\\.\\d+\\.path$",
   ].join("|"),
@@ -303,19 +483,22 @@ describe("no string of a result outside the boundary but what the service made",
     },
   );
 
-  it.each(Object.entries({ ...ERRORS, ...ERROR_SAMPLES }))("error %s: each string", (_, error) => {
-    const full = { ...error, message: "x", required_scope: "saveslot.write", incident: "inc-1" };
-    const leaks: string[] = [];
-    for (const [i, { path, key }] of paths(full).entries()) {
-      const where = path.join(".");
-      if (!key && mayStandOutside(where)) continue;
-      for (const payload of payloadsAt(i, where, key)) {
-        const text = renderError(replaced(full, path, key, payload) as R);
-        if (outside(text).includes(payload)) leaks.push(`${path.join(".")} ← ${payload}`);
+  it.each(Object.entries({ ...ERRORS, ...ERROR_SAMPLES, ...OUTDATED }))(
+    "error %s: each string",
+    (_, error) => {
+      const full = { ...error, message: "x", required_scope: "saveslot.write", incident: "inc-1" };
+      const leaks: string[] = [];
+      for (const [i, { path, key }] of paths(full).entries()) {
+        const where = path.join(".");
+        if (!key && mayStandOutside(where)) continue;
+        for (const payload of payloadsAt(i, where, key)) {
+          const text = renderError(replaced(full, path, key, payload) as R);
+          if (outside(text).includes(payload)) leaks.push(`${path.join(".")} ← ${payload}`);
+        }
       }
-    }
-    expect(leaks).toEqual([]);
-  });
+      expect(leaks).toEqual([]);
+    },
+  );
 });
 
 describe("what 05 §6 asks for", () => {
@@ -1337,87 +1520,7 @@ describe("a renamed warning (05 §4.3)", () => {
 });
 
 describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => {
-  const S = (c: string) => `s_${c.repeat(16)}`;
-  const PI = (c: string) => `pi_${c.repeat(16)}`;
-  const ROW = (c: string) => `r_${c.repeat(26)}`;
-  const ENT = `e_${"E".repeat(26)}`;
-  const DC = `dc_payload.${"A".repeat(43)}`;
-  const preview = {
-    confirm: DC,
-    confirm_expires_at: "2026-11-12T09:22:30Z",
-    slot: "ledger",
-    kind: "privacy",
-    totals: { sources: 2, rows: 3, derived: 0 },
-    rows: [
-      { target: { table: "expenses", row: ROW("1") }, result: "deleted", basis: { date: [] } },
-      {
-        target: { table: "expenses", row: ROW("2") },
-        result: "fields_reverted",
-        after: { values: { date: "2026-11-10", amount: { value: "45", unit: "CNY" } } },
-        reverted_to: {
-          amount: {
-            value: { value: "45", unit: "CNY" },
-            from_seq: 21,
-            reason: "later_write_removed",
-          },
-        },
-        basis: { date: [21] },
-        co_evidence: [S("C")],
-        external_key_removed: true,
-      },
-      {
-        target: { table: "budgets", entity: ENT },
-        result: "resegmented",
-        after: {
-          spans: [
-            { from: "2026-11-01", to: "2026-11-10", values: null },
-            { from: "2026-11-10", values: { amount: { value: "3000", unit: "CNY" } } },
-          ],
-        },
-        gaps_opened: [
-          { valid: { from: "2026-11-01", to: "2026-11-10" }, cause: "required_field_removed" },
-        ],
-        external_key_frozen: { also_by: [PI("F")] },
-        basis: { amount: [30] },
-      },
-    ],
-    total: 3,
-    now_effective: [
-      {
-        seq: 23,
-        target: { table: "expenses", row: ROW("2") },
-        fields: { note: "tea" },
-        item: PI("A"),
-        item_becomes: "superseded",
-      },
-    ],
-    now_effective_total: 1,
-    now_awaiting: [
-      {
-        seq: 24,
-        target: { table: "budgets", entity: ENT },
-        fields: { amount: { value: "2500", unit: "CNY" } },
-        valid: { from: "2026-11-15" },
-        from_item: PI("B"),
-        impact: {},
-      },
-    ],
-    now_awaiting_total: 1,
-    superseded: [{ item: PI("A"), type: "conflict", reason: "deleted" }],
-    superseded_total: 1,
-    dangling_refs: [
-      {
-        target: { table: "tasks", row: ROW("3") },
-        field: "expense",
-        to: { table: "expenses", row: ROW("1") },
-      },
-    ],
-    dangling_refs_total: 1,
-    premise_affected: { count: 2, rows: [{ target: { table: "tasks", row: ROW("4") } }] },
-    orphaned_sources: [S("D")],
-    orphaned_sources_total: 1,
-    not_deleted: [{ kind: "external_file", sources: [S("1")] }, { kind: "schema_text" }],
-  };
+  const { S, PI, ROW, ENT, DC, preview } = DEL;
 
   it("the preview: the totals first, each row and why, the sections apart, the handle last", () => {
     const text = renderStrict("saveslot_sources", preview);
@@ -1432,7 +1535,7 @@ describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => 
     expect(text).toContain("  amount goes back to 45 ");
     expect(text).toContain(`(from #21)`);
     expect(text).toContain(
-      `The same write also has ${S("C")}; it can be set to corroborate by field before deleting`,
+      `The same write also has ${S("C")} (#21: date); it can be set to corroborate by field before deleting`,
     );
     expect(text).toContain("This row will lose its source key");
     expect(text).toContain(`budgets ${ENT} kept, its periods change`);
@@ -1482,6 +1585,29 @@ describe("a deletion as text (05 §6 deletion_preview, saveslot_delete)", () => 
     expect(text).toContain("  Will delete 2 sources and 3 rows in ledger");
     expect(text).toContain(`saveslot_delete with confirm ${DC}`);
     expect(text).toContain("tell the user the new range, and carry it out with the new dc_");
+  });
+
+  it("preview_outdated with a new preview over the budget: its totals, no handle, and to preview fewer sources", () => {
+    const { confirm: _, confirm_expires_at: __, ...now } = preview;
+    const rows = Array.from({ length: 400 }, (_x, i) => ({
+      ...preview.rows[1],
+      target: { table: "expenses", row: `r_${String(i).padStart(26, "0")}` },
+    }));
+    const text = renderError({
+      code: "preview_outdated",
+      message: "what the preview lists has changed",
+      preview: { ...now, rows, total: rows.length },
+      confirm: DC,
+      confirm_expires_at: "2026-11-12T09:22:30Z",
+    });
+    expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(BUDGET);
+    expect(text).toContain("The deletion now:");
+    expect(text).toContain("  Will delete 2 sources and 3 rows in ledger");
+    expect(text).not.toContain(DC);
+    expect(text).not.toContain("saveslot_delete with confirm");
+    expect(text).toContain(
+      "the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time",
+    );
   });
 
   it("the receipt: the deletion and its grace period, the totals, the writes now awaiting with their items", () => {

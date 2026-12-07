@@ -71,10 +71,13 @@ export interface Tool {
    * operation of its own: `deletion_preview` of saveslot_sources, 05 §1); undefined: the tool's.
    * `routed` names the parameters that are that operation's, not the tool's own.
    */
-  readonly route?: (
-    args: Readonly<Record<string, unknown>>,
-  ) =>
-    | { readonly operation: Operation; readonly params: Readonly<Record<string, unknown>> }
+  readonly route?: (args: Readonly<Record<string, unknown>>) =>
+    | {
+        readonly operation: Operation;
+        readonly params: Readonly<Record<string, unknown>>;
+        /** The whole call of that mode a refused argument's error shows (05 §7 `invalid_argument`). */
+        readonly example?: Readonly<Record<string, unknown>>;
+      }
     | undefined;
   readonly routed?: Readonly<Record<string, Operation>>;
   /** Every hint stated, the read tools' `destructiveHint: false` too: some hosts require each one (05 §8). */
@@ -242,13 +245,20 @@ function previewRoute(args: Readonly<Record<string, unknown>>) {
       example: PREVIEW_EXAMPLE,
     } as never);
   }
-  const other = Object.keys(rest).find((k) => SOURCES_MODE_PARAMS.includes(k));
+  // `deletion` (and `task`) only: any other key, a list mode's or one the tool does not have
+  // (the `{confirm}` MCP does not expose, 05 §2), is refused, not passed to the operation.
+  const other = Object.keys(rest)[0];
   if (other !== undefined) {
-    throw new ContractError("invalid_argument", "deletion_preview takes deletion only", {
-      reason: "mode_mismatch",
-      param: other,
-      example: PREVIEW_EXAMPLE,
-    } as never);
+    const mine = SOURCES_MODE_PARAMS.includes(other);
+    throw new ContractError(
+      "invalid_argument",
+      mine ? "deletion_preview takes deletion only" : "not a parameter of this tool",
+      {
+        reason: mine ? "mode_mismatch" : "malformed",
+        param: other,
+        ...(mine ? { example: PREVIEW_EXAMPLE } : {}),
+      } as never,
+    );
   }
   if (deletion === undefined) {
     throw new ContractError("invalid_argument", "deletion_preview needs deletion", {
@@ -264,13 +274,17 @@ function previewRoute(args: Readonly<Record<string, unknown>>) {
       example: PREVIEW_EXAMPLE,
     } as never);
   }
+  // `kind` and `sources` only: the `{confirm}` form (05 §2) is refused before this, and nothing
+  // else of `deletion` reaches the operation.
+  const { kind, sources } = deletion as Record<string, unknown>;
   return {
     operation: "deletion_preview" as const,
     params: {
-      ...rest,
-      ...(deletion as Record<string, unknown>),
+      ...(kind !== undefined ? { kind } : {}),
+      ...(sources !== undefined ? { sources } : {}),
       ...(task !== undefined ? { task } : {}),
     },
+    example: PREVIEW_EXAMPLE,
   };
 }
 
@@ -519,6 +533,7 @@ export const TOOLS: readonly Tool[] = [
     withheld: {},
     // `{confirm}` of `deletion_preview` (the preview again by a `dc_`) is not exposed (05 §2).
     refuse: (args) => {
+      if ("confirm" in args) return "confirm";
       const d = args["deletion"];
       return d !== null && typeof d === "object" && "confirm" in d ? "deletion/confirm" : undefined;
     },

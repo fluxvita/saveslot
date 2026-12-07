@@ -568,22 +568,76 @@ describe("a deletion over the budget", () => {
     expect(b.finish(SAMPLE)).toEqual(SAMPLE);
   });
 
-  it("a receipt is not refused: its rows keep their target and ver, then the first that fit, and it says so", () => {
-    const rows = many(RECEIPT["rows"] as R[], 400).map((r, i) => ({ ...r, ver: `v${16 + i}.0` }));
+  it("a receipt is not refused: its rows keep their target, result and ver, then the first that fit, and it says so", () => {
+    // A row deleted whole has no new ver: shortened, it is still said to be deleted, not kept.
+    const rows = many(RECEIPT["rows"] as R[], 400).map((r, i) =>
+      r["ver"] === undefined ? r : { ...r, ver: `v${16 + i}.0` },
+    );
+    expect(rows.some((r) => r["result"] === "deleted" && r["ver"] === undefined)).toBe(true);
     const big = { ...RECEIPT, rows, rows_total: rows.length };
     const out = budgetFor("saveslot_delete", 6_000).finish(big);
     expect(sizeOfText(renderResult("saveslot_delete", out))).toBeLessThanOrEqual(6_000);
     expect(out["deletion"]).toEqual(RECEIPT["deletion"]);
     expect(out["seq"]).toBe(RECEIPT["seq"]);
-    expect(out["omitted"]).toEqual(expect.arrayContaining(["rows", "lists"]));
+    expect(out["omitted"]).toEqual(expect.arrayContaining(["rows"]));
     const kept = out["rows"] as R[];
     expect(kept.length).toBeGreaterThan(0);
     expect(kept.length).toBeLessThan(rows.length);
-    for (const r of kept) expect(Object.keys(r).sort()).toEqual(["target", "ver"]);
+    for (const [i, r] of kept.entries()) {
+      const was = rows[i] as R;
+      expect(r).toEqual({
+        target: was["target"],
+        result: was["result"],
+        ...(was["ver"] !== undefined ? { ver: was["ver"] } : {}),
+      });
+    }
     const text = renderResult("saveslot_delete", out);
+    const deleted = rows.find((r) => r["result"] === "deleted") as R;
+    const gone = (deleted["target"] as R)["row"] as string;
+    expect(text).toContain(`lunches ${gone} whole row deleted`);
+    expect(text).not.toContain(`lunches ${gone} kept`);
     expect(text).toContain("The receipt was shortened to fit; the deletion took effect.");
     expect(text).toContain(
       `${rows.length - kept.length} more rows are not listed in this receipt.`,
     );
+  });
+
+  it("a shortened receipt keeps every item the deletion generated, and cuts only the lists it must, largest first", () => {
+    const target = (i: number) => ({ table: "lunches", row: `r_${String(i).padStart(26, "0")}` });
+    const awaiting = Array.from({ length: 50 }, (_, i) => ({
+      seq: 20 + i,
+      target: target(i),
+      item: {
+        id: `pi_A${String(i).padStart(15, "0")}`,
+        item_ver: `iv_A${String(i).padStart(15, "0")}.30.0`,
+      },
+      impact: "becomes_awaiting",
+    }));
+    const effective = Array.from({ length: 50 }, (_, i) => ({
+      seq: 100 + i,
+      target: target(100 + i),
+      fields: { note: "x".repeat(800) },
+      item: `pi_B${String(i).padStart(15, "0")}`,
+      item_becomes: "superseded",
+    }));
+    const big = {
+      ...RECEIPT,
+      now_awaiting: awaiting,
+      now_awaiting_total: awaiting.length,
+      now_effective: effective,
+      now_effective_total: effective.length,
+    };
+    const budget = 36_000;
+    expect(sizeOfText(renderResult("saveslot_delete", big))).toBeGreaterThan(budget);
+    const out = budgetFor("saveslot_delete", budget).finish(big);
+    const text = renderResult("saveslot_delete", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect(out["now_awaiting"]).toEqual(awaiting);
+    for (const a of awaiting) expect(text).toContain(a.item.id);
+    expect(out["now_effective"]).toHaveLength(3);
+    expect(text).toContain("(and 47 more)");
+    expect(out["omitted"]).toEqual(expect.arrayContaining(["rows", "lists"]));
+    // Only what had to go: the rows of the sample are all still there.
+    expect(out["rows"]).toHaveLength((RECEIPT["rows"] as R[]).length);
   });
 });

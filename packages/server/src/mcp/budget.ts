@@ -220,10 +220,12 @@ const RECEIPTS: ReadonlySet<ToolName> = new Set([
   "saveslot_delete",
 ]);
 
-/** The lists of a deletion receipt, each cut to its first entries (05 §3). */
+/**
+ * The lists of a deletion receipt, each cut to its first entries (05 §3). Not `now_awaiting`: its
+ * entries carry the items the deletion generated, which a receipt always gives.
+ */
 const DELETE_LISTS = [
   "now_effective",
-  "now_awaiting",
   "superseded",
   "dangling_refs",
   "orphaned_sources",
@@ -232,8 +234,10 @@ const DELETE_LISTS = [
 
 /**
  * A deletion's receipt shortened (05 §3; 04-contract-types `DeleteResult.omitted`): each row keeps
- * its target and new ver, then the lists keep their first entries, then the rows are the first
- * that fit, the rest counted; the deletion, its operation number and its totals always stay.
+ * its target, its result and its new ver; then the lists keep their first entries, the largest
+ * cut first and only until the text fits; then the rows are the first that fit, the rest counted.
+ * The deletion, its operation number, its totals and the items it generated (`now_awaiting`)
+ * always stay.
  */
 function shortenDelete(r: R, budget: number): R {
   const ok = (x: R) => fits("saveslot_delete", x, budget);
@@ -244,25 +248,46 @@ function shortenDelete(r: R, budget: number): R {
     ...r,
     rows: rows.map((x) => ({
       target: x["target"],
+      ...(x["result"] !== undefined ? { result: x["result"] } : {}),
       ...(x["ver"] !== undefined ? { ver: x["ver"] } : {}),
     })),
   };
   omitted.add("rows");
   if (ok(done(out))) return done(out);
+  // The lists one at a time, the largest text first, until the receipt fits.
+  const size = (x: unknown) => JSON.stringify(x ?? null).length;
+  const cuts: { size: number; cut: (x: R) => R }[] = [];
   for (const list of DELETE_LISTS) {
     const xs = out[list];
-    if (Array.isArray(xs) && xs.length > KEPT) out = { ...out, [list]: xs.slice(0, KEPT) };
+    if (!Array.isArray(xs) || xs.length <= KEPT) continue;
+    cuts.push({
+      size: size(xs),
+      cut: (x) => ({
+        ...x,
+        [list]: xs.slice(0, KEPT),
+        [`${list}_total`]: typeof x[`${list}_total`] === "number" ? x[`${list}_total`] : xs.length,
+      }),
+    });
   }
   const pa = out["premise_affected"];
   if (typeof pa === "object" && pa !== null && !Array.isArray(pa)) {
     const p = pa as R;
     if (Array.isArray(p["rows"]) && p["rows"].length > KEPT) {
-      out = { ...out, premise_affected: { ...p, rows: p["rows"].slice(0, KEPT) } };
-      omitted.add("premise_affected");
+      const kept = p["rows"].slice(0, KEPT);
+      cuts.push({
+        size: size(p["rows"]),
+        cut: (x) => {
+          omitted.add("premise_affected");
+          return { ...x, premise_affected: { ...p, rows: kept } };
+        },
+      });
     }
   }
-  omitted.add("lists");
-  if (ok(done(out))) return done(out);
+  for (const { cut } of cuts.sort((a, b) => b.size - a.size)) {
+    out = cut(out);
+    omitted.add("lists");
+    if (ok(done(out))) return done(out);
+  }
   const kept = out["rows"] as R[];
   let lo = 0;
   let hi = kept.length;

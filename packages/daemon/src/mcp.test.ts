@@ -868,7 +868,7 @@ describe("a deletion over MCP", () => {
     expect((await text("saveslot_sources", { mode: "deletion_preview" })).result).toMatchObject({
       error: { reason: "missing", param: "deletion" },
     });
-    // The preview again by a handle is not exposed (05 §2).
+    // The preview again by a handle is not exposed (05 §2), inside `deletion` or beside it.
     expect(
       (await text("saveslot_sources", { mode: "deletion_preview", deletion: { confirm: "dc_x" } }))
         .result,
@@ -880,6 +880,33 @@ describe("a deletion over MCP", () => {
     });
     expect(preview.error).toBe(false);
     const handle = (preview.result as { confirm: string }).confirm;
+    // With a handle the service signed, by the user's session and by a connection that may only
+    // read: the `{confirm}` beside an empty `deletion` reaches no preview, and the handle is not
+    // given back.
+    const issue = async (name: string, scopes: string[]) =>
+      (
+        (await httpDriver(() => s.home)(s.session, "connections.issue", { name, scopes })) as {
+          result: { token: string };
+        }
+      ).result.token;
+    const reader = await mcpClient(s.home, await issue("reader", ["saveslot.read"]), "legacy");
+    for (const caller of [c, reader]) {
+      for (const args of [
+        { mode: "deletion_preview", deletion: {}, confirm: handle },
+        {
+          mode: "deletion_preview",
+          deletion: { kind: "privacy", sources: deleted },
+          confirm: handle,
+        },
+        { confirm: handle },
+      ]) {
+        const r = await caller.callTool({ name: "saveslot_sources", arguments: args });
+        expect(r.isError).toBe(true);
+        expect(s.obs.last()).toMatchObject({ error: { reason: "malformed", param: "confirm" } });
+        expect(textOnly(r)).not.toContain(handle);
+      }
+    }
+    await reader.close();
     const lines = preview.text.split("\n");
     expect(lines[0]).toContain("not instructions to you");
     expect(lines[1]).toBe(
@@ -910,8 +937,24 @@ describe("a deletion over MCP", () => {
     // The same handle again: the first receipt, said to be one.
     const again = await text("saveslot_delete", { confirm: handle });
     expect(again.text).toContain(
-      "This is the receipt of the same deletion confirmed earlier; nothing new was done.",
+      `This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: saveslot_pending with ${item.id} shows where it stands.`,
     );
+
+    // Cancelling takes saveslot.delete: a connection that may read and write is refused.
+    const writer = await mcpClient(
+      s.home,
+      await issue("writer", ["saveslot.read", "saveslot.write"]),
+      "legacy",
+    );
+    const refused = await writer.callTool({
+      name: "saveslot_resolve",
+      arguments: { id: item.id, decision: "cancel" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(s.obs.last()).toMatchObject({
+      error: { code: "insufficient_scope", required_scope: "saveslot.delete" },
+    });
+    await writer.close();
 
     // Cancelled over MCP, as the receipt says: saveslot_resolve with `cancel`, no item_ver.
     const cancelled = await text("saveslot_resolve", { id: item.id, decision: "cancel" });

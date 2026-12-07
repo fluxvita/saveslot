@@ -200,6 +200,7 @@ async function call(
   args: Readonly<Record<string, unknown>>,
 ): Promise<CallToolResult> {
   let operation = tool.operation;
+  let example: Readonly<Record<string, unknown>> | undefined;
   const t0 = performance.now();
   let effect: CallEffect | undefined;
   let refused: ContractError | undefined;
@@ -225,7 +226,10 @@ async function call(
     // As on HTTP, the key goes with the call, not in the parameters; an operation that takes
     // none (a read) refuses it.
     const routed = tool.route?.(read);
-    if (routed !== undefined) operation = routed.operation;
+    if (routed !== undefined) {
+      operation = routed.operation;
+      example = routed.example;
+    }
     const { task, idempotency_key: idempotencyKey, ...params } = routed?.params ?? read;
     for (const [param, v] of [
       ["task", task],
@@ -272,7 +276,13 @@ async function call(
     }
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
     if (closesConnection(refused)) closing.hit = true;
-    outcome = { error: withExample(errorBody(refused), tool) };
+    // Refused in a mode that is an operation of its own: that mode's call, not a list call.
+    outcome = {
+      error: withExample(
+        errorBody(refused),
+        example !== undefined ? { examples: [example] } : tool,
+      ),
+    };
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
   record?.(

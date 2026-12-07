@@ -46,7 +46,8 @@ import type { ToolName } from "./names.ts";
 import { BUDGET } from "./result-budget.ts";
 import {
   code,
-  handle,
+  confirmHandle,
+  cursorHandle,
   id,
   join,
   type Line,
@@ -497,7 +498,7 @@ function pageOf(
   const next = str(r["next_cursor"]);
   if (next === undefined && !isObj(r["truncated"])) return [];
   return [
-    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, handle)}` : []}; or narrow the request (${narrow()})${latest !== undefined ? latestOf(r, latest) : []}`,
+    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, cursorHandle)}` : []}; or narrow the request (${narrow()})${latest !== undefined ? latestOf(r, latest) : []}`,
   ];
 }
 
@@ -2664,8 +2665,8 @@ function deletionRowLines(row: R, withVer: boolean): Line[] {
         ? t`: ${join(gone, t`, `)} ${one(gone.length, t`comes`, t`come`)} only from what is deleted`
         : [];
     out.push(t`${head} whole row deleted${why}${ver}`);
-  } else if (result === undefined && row["ver"] !== undefined) {
-    // A shortened receipt keeps each row's target and new ver only (05 §3).
+  } else if (result === undefined) {
+    // A row with no result said: its target and new ver, nothing guessed about what became of it.
     out.push(t`${head}${ver}`);
     return out;
   } else {
@@ -2706,9 +2707,12 @@ function deletionRowLines(row: R, withVer: boolean): Line[] {
         : t`  ${intervalOf(x["valid"])} will have no value: a required field has no remaining source there`,
     );
   }
+  // 04-contract-types `co_evidence`: the write, the fields it gave, its other sources.
   for (const c of arr(row["co_evidence"])) {
+    const x = obj(c);
+    const fields = arr(x["fields"]);
     out.push(
-      t`  The same write also has ${idOf(c)}; it can be set to corroborate by field before deleting`,
+      t`  The same write also has ${join(arr(x["sources"]).map(idOf), t`, `)} (${op(x["seq"])}${fields.length > 0 ? t`: ${join(fields.map(fieldOf), t`, `)}` : []}); it can be set to corroborate by field before deleting`,
     );
   }
   if (row["external_key_removed"] === true) {
@@ -2846,6 +2850,18 @@ function deletionSections(r: R, receipt: boolean): Line[] {
       t`The following sources are kept after the deletion but no longer support any data; if their content is to be forgotten too, they can be added to the deletion${moreOf(r, "orphaned_sources")}: ${join(orphaned.map(idOf), t`, `)}`,
     );
   }
+  // The free-text group keys the deletion clears with what it removes (05 §6).
+  const groupKeys = arr(r["group_keys_cleared"]).map((g) => {
+    const x = obj(g);
+    return t`${tableOf(x["table"])} ${rowCount(int(x["count"]) ?? 0)}`;
+  });
+  if (groupKeys.length > 0) {
+    out.push(
+      receipt
+        ? t`Free-text group keys cleared with it: ${join(groupKeys, t`; `)}`
+        : t`Free-text group keys that will be cleared with it: ${join(groupKeys, t`; `)}`,
+    );
+  }
   out.push(...notDeletedLine(r));
   return out;
 }
@@ -2866,7 +2882,7 @@ function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
     out.push(t`${num(total - shown)} more rows are not listed.`);
   }
   out.push(...deletionSections(r, false), ...remindersOf(r, now));
-  const dc = t`${as(String(r["confirm"] ?? ""), handle)} (valid until ${timeOf(r["confirm_expires_at"])})`;
+  const dc = t`${as(String(r["confirm"] ?? ""), confirmHandle)} (valid until ${timeOf(r["confirm_expires_at"])})`;
   out.push(
     who?.delete === false
       ? t`Deletion handle: ${dc}.`
@@ -2881,7 +2897,11 @@ function deleteReceipt(r: R, now: Date): Line[] {
   const d = obj(r["deletion"]);
   const out: Line[] = [];
   if (r["replayed"] === true) {
-    out.push(t`This is the receipt of the same deletion confirmed earlier; nothing new was done.`);
+    // Rebuilt as it was at confirmation (04-contract «delete»): it does not say what became of
+    // the deletion since.
+    out.push(
+      t`This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: saveslot_pending with ${idOf(d["id"])} shows where it stands.`,
+    );
   }
   // The way to cancel it, as the receipt gives it (04-contract-types `cancel_with`): a resolve.
   const w = obj(d["cancel_with"]);
@@ -2918,9 +2938,11 @@ function deleteReceipt(r: R, now: Date): Line[] {
   out.push(...remindersOf(r, now));
   const omitted = arr(r["omitted"]);
   if (omitted.length > 0) {
+    // Shortened beyond what a repeated receipt leaves out: lists cut, or rows not listed.
+    const cut = omitted.some((o) => o !== "rows") || (total !== undefined && total > shown);
     out.push(
       r["replayed"] === true
-        ? t`A repeated receipt is rebuilt from the deletion's record and does not give the rows' details.`
+        ? t`A repeated receipt is rebuilt from the deletion's record and does not give the rows' details${cut ? t`; it was also shortened to fit` : []}.`
         : t`The receipt was shortened to fit; the deletion took effect.`,
     );
   }
@@ -2996,6 +3018,8 @@ export function renderResult(
 }
 
 // --- errors -------------------------------------------------------------------------------------
+
+const UTF8 = new TextEncoder();
 
 /** The next step by error code (05 §7): the contract's codes only, not every one has a step. */
 const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
@@ -3201,6 +3225,7 @@ const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
 
 function errorLines(error: R, now: Date): Line[] {
   const c = error["code"];
+  let outdatedNext: Part[] | undefined;
   const lines: Line[] = [
     t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${untrusted(String(error["param"]))}` : []}`,
   ];
@@ -3287,7 +3312,15 @@ function errorLines(error: R, now: Date): Line[] {
       confirm: error["confirm"],
       confirm_expires_at: error["confirm_expires_at"],
     };
-    lines.push(t`The deletion now:`, ...deletionPreview(again, now).map((l) => t`  ${l}`));
+    const preview = deletionPreview(again, now);
+    if (UTF8.encode(render(preview)).length <= BUDGET) {
+      lines.push(t`The deletion now:`, ...preview.map((l) => t`  ${l}`));
+    } else {
+      // As a preview over the budget is refused (05 §3 «结果预算»): its totals only, and no
+      // handle, so that nothing is carried out on a range not shown.
+      lines.push(t`The deletion now:`, t`  ${preview[0] ?? []}`);
+      outdatedNext = t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with saveslot_sources (mode deletion_preview).`;
+    }
   }
   // confirmation_mismatch: the item as it is now, with its new item_ver (05 §7).
   if (isObj(error["current"])) {
@@ -3384,7 +3417,8 @@ function errorLines(error: R, now: Date): Line[] {
   lines.push(...paramGuide(error));
   const why = c === "invalid_argument" ? said(REASON_NEXT, error["reason"]) : undefined;
   if (why !== undefined) lines.push(why);
-  const next = c === "read_first" ? readFirstNext(error) : (ownNext(error) ?? said(NEXT, c));
+  const next =
+    outdatedNext ?? (c === "read_first" ? readFirstNext(error) : (ownNext(error) ?? said(NEXT, c)));
   if (next !== undefined) lines.push(next);
   return lines;
 }
