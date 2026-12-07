@@ -85,7 +85,10 @@ export type LinkedRow = Readonly<Record<string, unknown>>;
 export interface LinkedFiltered {
   readonly from?: string;
   readonly to?: string;
+  /** Outside text, at most 512 code points. */
   readonly reason: string;
+  /** The provider's reason was longer and is cut. */
+  readonly reason_truncated?: true;
 }
 
 /**

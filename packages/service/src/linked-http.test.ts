@@ -1,0 +1,246 @@
+// A provider of linked tables over HTTP (02-architecture §4 «外部只读表的提供方»), against a local
+// server standing in for one: the key on every request; capabilities asked once and kept 10
+// minutes, asked again at once when a call is not known, at most once until they expire, and read
+// by a list of what this process knows; the time bound, 5xx, 429 and Retry-After as unreachable; a
+// key refused as the deployment's; every answer read by its shape, the provider's text cut.
+// Fictional names.
+
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { LinkedResolutionMalformed } from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { HttpLinkedProvider, LinkedProviderKeyRefused } from "./linked-http.ts";
+
+type Reply = { status: number; body?: unknown; headers?: Record<string, string>; hang?: boolean };
+const CALLER = { principal: `u_${"1".repeat(26)}` as never, kind: "user" as const, allSlots: true };
+const TENANT = `tn_${"7".repeat(26)}` as never;
+const SLEEP = {
+  fields: [
+    { name: "start_at", type: "zoned_datetime", description: "when the night began" },
+    { name: "minutes", type: "integer", description: "how long" },
+  ],
+  time: { type: "event", field: "start_at" },
+  structure_version: "1",
+};
+
+let server: Server;
+let base = "";
+/** What the provider answers each path with, in turn (the last again once they run out). */
+let replies: Record<string, Reply[]> = {};
+/** The requests it got: path, authorization, body. */
+let got: { path: string; auth: string | undefined; body: unknown }[] = [];
+
+beforeAll(async () => {
+  server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let raw = "";
+    req.on("data", (c) => {
+      raw += c;
+    });
+    req.on("end", () => {
+      const path = (req.url ?? "").replace(/^\//, "");
+      got.push({
+        path,
+        auth: req.headers.authorization,
+        body: raw === "" ? undefined : JSON.parse(raw),
+      });
+      const list = replies[path] ?? [{ status: 404 }];
+      const r = (list.length > 1 ? list.shift() : list[0]) as Reply;
+      if (r.hang === true) return;
+      res.writeHead(r.status, { "content-type": "application/json", ...(r.headers ?? {}) });
+      res.end(
+        r.body === undefined ? "" : typeof r.body === "string" ? r.body : JSON.stringify(r.body),
+      );
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+});
+afterAll(async () => {
+  server.closeAllConnections();
+  await new Promise((ok) => server.close(ok));
+});
+beforeEach(() => {
+  replies = {};
+  got = [];
+});
+
+const CAPS: Reply = {
+  status: 200,
+  body: { interface_versions: [1], calls: ["resolve", "read", "channels", "channel_tables"] },
+};
+let clock = 0;
+const provider = (callMs = 2_000) =>
+  new HttpLinkedProvider({ url: base, key: "k-secret", now: () => clock, callMs });
+const resolve = (p: HttpLinkedProvider, target = "sleep") =>
+  p.resolve({ tenant: TENANT, target, caller: CALLER });
+
+describe("HttpLinkedProvider", () => {
+  it("resolves with the key; capabilities asked once and kept, asked again after 10 minutes", async () => {
+    clock = 0;
+    replies = {
+      capabilities: [CAPS],
+      resolve: [{ status: 200, body: { outcome: "resolved", resolution: SLEEP } }],
+    };
+    const p = provider();
+    expect(await resolve(p)).toEqual({ outcome: "resolved", resolution: SLEEP });
+    expect(await resolve(p)).toMatchObject({ outcome: "resolved" });
+    expect(got.map((g) => g.path)).toEqual(["capabilities", "resolve", "resolve"]);
+    expect(new Set(got.map((g) => g.auth))).toEqual(new Set(["Bearer k-secret"]));
+    expect(got[1]?.body).toEqual({
+      tenant: TENANT,
+      target: "sleep",
+      caller: { principal: CALLER.principal, kind: "user", all_slots: true },
+    });
+    clock = 600_000;
+    await resolve(p);
+    expect(got.map((g) => g.path).filter((x) => x === "capabilities")).toHaveLength(2);
+  });
+
+  it("not found and refused as the port's; the refusal's reason as given (the kernel cuts it)", async () => {
+    replies = {
+      capabilities: [CAPS],
+      resolve: [
+        { status: 200, body: { outcome: "not_found" } },
+        { status: 200, body: { outcome: "refused", reason: "withdrawn a minute ago" } },
+      ],
+    };
+    const p = provider();
+    expect(await resolve(p)).toEqual({ outcome: "not_found" });
+    expect(await resolve(p)).toEqual({ outcome: "refused", reason: "withdrawn a minute ago" });
+  });
+
+  it("a call not listed: unsupported, not made; capabilities read by what this process knows", async () => {
+    replies = {
+      capabilities: [
+        { status: 200, body: { interface_versions: [1], calls: ["read", "drop_everything"] } },
+      ],
+    };
+    expect(await resolve(provider())).toEqual({ outcome: "unsupported" });
+    expect(got.map((g) => g.path)).toEqual(["capabilities"]);
+    // An interface version it does not speak: no call taken.
+    got = [];
+    replies = {
+      capabilities: [{ status: 200, body: { interface_versions: [9], calls: ["resolve"] } }],
+    };
+    expect(await resolve(provider())).toEqual({ outcome: "unsupported" });
+    expect(got.map((g) => g.path)).toEqual(["capabilities"]);
+  });
+
+  it("a call the provider says it does not know: asked again at once, once until they expire", async () => {
+    clock = 0;
+    replies = {
+      capabilities: [CAPS, { status: 200, body: { interface_versions: [1], calls: ["read"] } }],
+      resolve: [{ status: 404 }],
+    };
+    const p = provider();
+    expect(await resolve(p)).toEqual({ outcome: "unsupported" });
+    expect(got.map((g) => g.path)).toEqual(["capabilities", "resolve", "capabilities"]);
+    // A provider listing it and still not knowing it: no further asking until they expire.
+    got = [];
+    replies = { capabilities: [CAPS], resolve: [{ status: 404 }] };
+    const q = provider();
+    expect(await resolve(q)).toEqual({ outcome: "unsupported" });
+    expect(await resolve(q)).toEqual({ outcome: "unsupported" });
+    expect(got.map((g) => g.path)).toEqual([
+      "capabilities",
+      "resolve",
+      "capabilities",
+      "resolve",
+      "resolve",
+    ]);
+  });
+
+  it("not answered in time, a 5xx or a 429: unreachable, with its Retry-After within 1 s and 1 h, else 30 s", async () => {
+    replies = { capabilities: [CAPS], resolve: [{ status: 200, hang: true }] };
+    expect(await resolve(provider(200))).toEqual({ outcome: "unreachable", retry_after: 30 });
+    replies = {
+      capabilities: [CAPS],
+      resolve: [
+        { status: 503, headers: { "retry-after": "5" } },
+        { status: 429, headers: { "retry-after": "99999" } },
+        { status: 500 },
+      ],
+    };
+    const p = provider();
+    expect(await resolve(p)).toEqual({ outcome: "unreachable", retry_after: 5 });
+    expect(await resolve(p)).toEqual({ outcome: "unreachable", retry_after: 3600 });
+    expect(await resolve(p)).toEqual({ outcome: "unreachable", retry_after: 30 });
+  });
+
+  it("capabilities not reached: unreachable, and not kept", async () => {
+    replies = {
+      capabilities: [{ status: 503 }, CAPS],
+      resolve: [{ status: 200, body: { outcome: "not_found" } }],
+    };
+    const p = provider();
+    expect(await resolve(p)).toEqual({ outcome: "unreachable", retry_after: 30 });
+    expect(await resolve(p)).toEqual({ outcome: "not_found" });
+  });
+
+  it("the key refused: the deployment's, thrown", async () => {
+    replies = { capabilities: [{ status: 401 }] };
+    await expect(resolve(provider())).rejects.toBeInstanceOf(LinkedProviderKeyRefused);
+  });
+
+  it.each([
+    ["not JSON", "<html>"],
+    ["an outcome it does not have", { outcome: "maybe" }],
+    [
+      "a field of a type it does not have",
+      {
+        outcome: "resolved",
+        resolution: { ...SLEEP, fields: [{ name: "x", type: "ref", description: "d" }] },
+      },
+    ],
+    ["a reason that is not text", { outcome: "refused", reason: 7 }],
+  ] as const)(
+    "an answer not of the interface's shape (%s): the provider's defect",
+    async (_, body) => {
+      replies = { capabilities: [CAPS], resolve: [{ status: 200, body }] };
+      const e = await resolve(provider()).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(LinkedResolutionMalformed);
+      expect((e as LinkedResolutionMalformed).problem).toBe("answer_shape");
+    },
+  );
+
+  it("a read: the recorded structure version sent; rows, filtered (cut and said), or the version not served", async () => {
+    const long = "x".repeat(600);
+    replies = {
+      capabilities: [CAPS],
+      read: [
+        {
+          status: 200,
+          body: {
+            outcome: "rows",
+            rows: [{ minutes: 420 }],
+            filtered: [{ from: "2026-12-01", reason: long }],
+          },
+        },
+        { status: 200, body: { outcome: "structure_unavailable", current_version: "2" } },
+        { status: 200, body: { outcome: "rows", rows: [{}, {}, {}] } },
+      ],
+    };
+    const p = provider();
+    const ask = () =>
+      p.read({
+        tenant: TENANT,
+        target: "sleep",
+        structure_version: "1",
+        caller: CALLER,
+        range: { from: "2026-11-01" },
+        fields: ["minutes"],
+        limits: { rows: 2, bytes: 1 << 20 },
+      });
+    expect(await ask()).toEqual({
+      outcome: "rows",
+      rows: [{ minutes: 420 }],
+      filtered: [{ from: "2026-12-01", reason: "x".repeat(512), reason_truncated: true }],
+    });
+    expect(
+      (got.find((g) => g.path === "read")?.body as { structure_version: string }).structure_version,
+    ).toBe("1");
+    expect(await ask()).toEqual({ outcome: "structure_unavailable", current_version: "2" });
+    // More rows than asked for: the provider's defect.
+    await expect(ask()).rejects.toBeInstanceOf(LinkedResolutionMalformed);
+  });
+});
