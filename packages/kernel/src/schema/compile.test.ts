@@ -2,6 +2,7 @@
 // (03-data-model/07-schema-evolution.md «schema 文档格式»; 09-event-format §5.5, §7), the form of
 // the document, the keys v1 does not support and what is not compiled yet, and the order of errors.
 
+import { hasPhysicalTable } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import { CHANGES_V1, COMPILED_V1 } from "../apply/slot.fixture.ts";
 import {
@@ -62,12 +63,14 @@ describe("the compiled definition", () => {
 
   it("numbers tables from the tenant's next free number, fields from 1 in each table", () => {
     const r = ok(compile(ledger(), { nextTableNumber: 7 }));
-    expect(r.compiled.tables.map((t) => [t.id, t.physical.table])).toEqual([
-      ["t7", "t_t7_v1"],
-      ["t8", "t_t8_v1"],
-      ["t9", "t_t9_v1"],
-      ["t10", "t_t10_v1"],
-    ]);
+    expect(r.compiled.tables.filter(hasPhysicalTable).map((t) => [t.id, t.physical.table])).toEqual(
+      [
+        ["t7", "t_t7_v1"],
+        ["t8", "t_t8_v1"],
+        ["t9", "t_t9_v1"],
+        ["t10", "t_t10_v1"],
+      ],
+    );
     const [expenses] = r.compiled.tables;
     expect(expenses?.fields.map((f) => f.id)).toEqual([
       "f1",

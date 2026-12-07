@@ -16,6 +16,7 @@ import {
   readTail,
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -50,6 +51,7 @@ const SLEEP_V2: LinkedResolution = {
 const asked: string[] = [];
 const answers = new Map<string, LinkedResolveAnswer>();
 const provider: LinkedProvider = {
+  ...unsupportedProvider(),
   resolve: async ({ target }) => {
     asked.push(target);
     return answers.get(target) ?? { outcome: "not_found" };

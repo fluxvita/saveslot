@@ -3,6 +3,7 @@
 // together, and a resolution the kernel cannot use taken as the provider's defect. Fictional names.
 
 import { describe, expect, it } from "vitest";
+import { unsupportedProvider } from "./provider.fixture.ts";
 import type {
   LinkedCaller,
   LinkedProvider,
@@ -26,6 +27,7 @@ const SLEEP: LinkedResolution = {
 function provider(answers: Record<string, LinkedResolveAnswer>) {
   const asked: { target: string; caller: LinkedCaller }[] = [];
   const p: LinkedProvider = {
+    ...unsupportedProvider(),
     resolve: async ({ target, caller }) => {
       asked.push({ target, caller });
       return answers[target] ?? { outcome: "not_found" };

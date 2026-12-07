@@ -4,6 +4,7 @@
 // keys, the form and rules of derived tables and their fields, refs to them, and how a rule's
 // errors come out among the document's.
 
+import { hasPhysicalTable } from "@fluxvita/saveslot-contract-core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadRsql } from "../rules/index.ts";
 import { compile, type Doc, details, errorOf, eventIssues } from "./documents.fixture.ts";
@@ -161,7 +162,7 @@ describe("the compiled derived table", () => {
       r.compiled.tables.map((t) => [
         t.id,
         t.kind,
-        t.physical.table,
+        hasPhysicalTable(t) ? t.physical.table : "",
         t.kind === "derived" ? t.rule.id : "",
       ]),
     ).toEqual([

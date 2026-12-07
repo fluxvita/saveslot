@@ -5,6 +5,7 @@
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import type { LinkedProvider, LinkedResolution, LinkedResolveAnswer } from "../linked/index.ts";
+import { unsupportedProvider } from "../linked/provider.fixture.ts";
 import { SchemaDraftError } from "./schema-common.ts";
 import { linksToResolve, resolveDraftLinks } from "./schema-linked.ts";
 
@@ -65,6 +66,7 @@ describe("linksToResolve", () => {
 describe("resolveDraftLinks", () => {
   const asked: string[] = [];
   const provider = (answer: LinkedResolveAnswer): LinkedProvider => ({
+    ...unsupportedProvider(),
     resolve: async ({ target }) => {
       asked.push(target);
       return answer;

@@ -54,16 +54,105 @@ export type LinkedResolveAnswer =
   | { readonly outcome: "resolved"; readonly resolution: LinkedResolution }
   | { readonly outcome: "not_found" }
   | { readonly outcome: "refused"; readonly reason: string }
-  | { readonly outcome: "unreachable"; readonly retry_after: number }
-  | { readonly outcome: "unsupported" };
+  | LinkedUnreachable
+  | LinkedUnsupported;
 
-/** A provider of linked tables. The reads (rows, catalog facts) come with them. */
+/** Not reached in time, or not at all: try again later (`retry_after` in seconds). */
+export interface LinkedUnreachable {
+  readonly outcome: "unreachable";
+  readonly retry_after: number;
+}
+
+/** The provider does not support this call (an older provider). */
+export interface LinkedUnsupported {
+  readonly outcome: "unsupported";
+}
+
+/** A row as the provider gives it: by field name, in the structure version asked for. */
+export type LinkedRow = Readonly<Record<string, unknown>>;
+
+/** What the provider left out for the caller, and why (its terms): no value of it. */
+export interface LinkedFiltered {
+  readonly from?: string;
+  readonly to?: string;
+  readonly reason: string;
+}
+
+/**
+ * A provider's answer to a read, in the structure version recorded at resolve (linked-tables
+ * decision §3 «读时按登记的结构版本»):
+ * - `rows`: in that version, with what was filtered out for the caller;
+ * - `structure_unavailable`: that version can no longer be served; the provider's current one;
+ * - `unreachable`, `unsupported`.
+ */
+export type LinkedReadAnswer =
+  | {
+      readonly outcome: "rows";
+      readonly rows: readonly LinkedRow[];
+      readonly filtered: readonly LinkedFiltered[];
+    }
+  | { readonly outcome: "structure_unavailable"; readonly current_version: string }
+  | LinkedUnreachable
+  | LinkedUnsupported;
+
+/** A channel of the account, connected or one it could connect (linked-tables decision §4). */
+export interface LinkedChannel {
+  readonly channel: string;
+  readonly name: string;
+  readonly connected: boolean;
+  /** Connected: its last sync and whether it failed. */
+  readonly last_sync?: string;
+  readonly failing?: boolean;
+  /** Not connected: where to connect it (the user, in a browser). */
+  readonly connect_at?: string;
+  /** The tables it can give, by name. */
+  readonly tables: readonly string[];
+}
+
+/** A channel's table: its definition, and the `target` to add it as a linked table with. */
+export interface LinkedChannelTable extends LinkedResolution {
+  readonly table: string;
+  readonly target: string;
+}
+
+/** A provider of linked tables. */
 export interface LinkedProvider {
   resolve(input: {
     readonly tenant: TenantId;
     readonly target: string;
     readonly caller: LinkedCaller;
   }): Promise<LinkedResolveAnswer>;
+  /** A linked table's rows, in the structure version recorded at resolve. */
+  read(input: {
+    readonly tenant: TenantId;
+    readonly target: string;
+    readonly structure_version: string;
+    readonly caller: LinkedCaller;
+    /** The business time range, as instants or dates; absent: none (a timeless table). */
+    readonly range?: { readonly from?: string; readonly to?: string };
+    readonly fields: readonly string[];
+    readonly limits: { readonly rows: number; readonly bytes: number };
+  }): Promise<LinkedReadAnswer>;
+  /** The account's channels (manages, reads no data). */
+  channels(input: {
+    readonly tenant: TenantId;
+    readonly caller: LinkedCaller;
+  }): Promise<
+    | { readonly outcome: "channels"; readonly channels: readonly LinkedChannel[] }
+    | LinkedUnreachable
+    | LinkedUnsupported
+  >;
+  /** A channel's tables. */
+  channelTables(input: {
+    readonly tenant: TenantId;
+    readonly channel: string;
+    readonly caller: LinkedCaller;
+  }): Promise<
+    | { readonly outcome: "tables"; readonly tables: readonly LinkedChannelTable[] }
+    | { readonly outcome: "not_found" }
+    | LinkedUnreachable
+    | LinkedUnsupported
+  >;
 }
 
 /** The providers a deployment configures, by the name a table's `link.provider` gives. */
