@@ -621,7 +621,7 @@ async function criterionHolds(store: PgliteTenantStore, isState: boolean, seq: n
   await store.read(async (tx) => {
     const listed = (
       await tx.query<{ body: string }>(
-        `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+        `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
         [seq],
       )
     ).rows

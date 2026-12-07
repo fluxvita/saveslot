@@ -2946,7 +2946,7 @@ describe("a deletion as a change of a row: the row its result names, and the fal
   const verCurrent = async (seq: number) =>
     s.store.read(async (tx) => {
       const r = await tx.query<{ body: string }>(
-        `SELECT body FROM content WHERE seq = $1 AND path = 'ops/0/target'`,
+        `SELECT body FROM log_content WHERE seq = $1 AND path = 'ops/0/target'`,
         [seq],
       );
       return (JSON.parse((r.rows[0] as { body: string }).body) as Any).ver?.current;
@@ -2954,7 +2954,7 @@ describe("a deletion as a change of a row: the row its result names, and the fal
   const outcomes = async (seq: number) =>
     s.store.read(async (tx) => {
       const r = await tx.query<{ body: string }>(
-        `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+        `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
         [seq],
       );
       return Object.fromEntries(

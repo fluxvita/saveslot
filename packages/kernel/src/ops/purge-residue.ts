@@ -52,8 +52,8 @@ export function nextResidueDelay(previous: number | null): number {
 export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly kept: string }>> =
   {
     // (a) facts
-    events: { kept: "headers hold no deleted content; a tombstone only appends" },
-    content: "purge",
+    log_events: { kept: "headers hold no deleted content; a tombstone only appends" },
+    log_content: "purge",
     // (b) materialized state
     principals: { kept: "connection names are not cleared by a privacy deletion" },
     // A whole slot's tombstone deletes the slot's rows of these kept tables: `slots`,
@@ -287,7 +287,7 @@ export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
   const tombstones = (
     await tx.query<{ seq: string | number; slot: string | null; positions: string | null }>(
       `SELECT e.seq, e.slot, c.body AS positions
-       FROM events e LEFT JOIN content c ON c.seq = e.seq AND c.path = 'positions'
+       FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'positions'
        WHERE e.type = 'deletion.executed' AND e.seq > $1
        ORDER BY e.seq`,
       [after],
@@ -309,7 +309,7 @@ export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
   if (seqs.size > 0) {
     const rows = (
       await tx.query<{ slot: string | null }>(
-        `SELECT DISTINCT slot FROM events
+        `SELECT DISTINCT slot FROM log_events
          WHERE seq IN (SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb))`,
         [JSON.stringify([...seqs])],
       )
