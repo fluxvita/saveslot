@@ -31,6 +31,9 @@ export const UNTRUSTED_FIELDS = {
   "ItemResolution.note": { tool: "saveslot_pending" },
   EntityKeyText: { tool: "saveslot_write" },
   "ValidationDetail.provider_reason": { tool: "saveslot_schema_draft" },
+  "ChannelsListResult.name": { tool: "saveslot_channels" },
+  "ChannelsListResult.connect_at": { tool: "saveslot_channels" },
+  "ChannelsTablesResult.description": { tool: "saveslot_channels" },
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },

@@ -20,6 +20,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type CallEffect,
   type CallEnd,
+  CHANNELS_PROVIDER,
   ContractError,
   callRecord,
   contractError,
@@ -147,7 +148,7 @@ export function createMcpAdapter(o: { readonly version: () => string }): McpAdap
  */
 async function serverFor(caller: Caller, version: string): Promise<Server> {
   const { principal, tenant } = caller;
-  const listed = toolsFor(principal);
+  const listed = toolsFor(principal, whereOf(tenant));
   const names = new Set<ToolName>(listed.map((t) => t.name));
   const scoped = principal.visibility.kind === "scoped";
   // The slots it sees, by name and table count: read outside any operation, so no read is
@@ -193,14 +194,19 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
   return server;
 }
 
+/** Where the tenant's tools are listed: whether its provider of linked tables is configured. */
+const whereOf = (tenant: ServedTenant) => ({
+  linked: tenant.linked?.(CHANNELS_PROVIDER) !== undefined,
+});
+
 /** Calls the tool's operation: the result, or the contract's error as an error result. */
 async function call(
   { principal, ctx, tenant, lost, closing, record }: Caller,
   tool: Tool,
   args: Readonly<Record<string, unknown>>,
 ): Promise<CallToolResult> {
-  const { operation } = tool;
   const t0 = performance.now();
+  let operation = tool.operation;
   let effect: CallEffect | undefined;
   let refused: ContractError | undefined;
   let outcome:
@@ -213,6 +219,7 @@ async function call(
     if (tenant.retryOnLost !== false) ctx.rateLimit?.take(tenant.tenant);
     // The forms a host sends before loading the schema, read as the schema has them (05 §2).
     const read = tool.read?.(args) ?? args;
+    operation = tool.operationFor?.(read) ?? operation;
     // What MCP does not expose (05 §2) is refused here: the operation itself would take it.
     const withheld =
       Object.keys(read).find((k) => Object.hasOwn(tool.withheld, k)) ?? tool.refuse?.(read);
@@ -274,7 +281,7 @@ async function call(
   }
   // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
   record?.(
-    tool,
+    { ...tool, operation },
     t0,
     refused !== undefined
       ? { ok: false, error: refused }
@@ -307,7 +314,9 @@ async function call(
         type: "text",
         text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
           scoped: principal.visibility.kind === "scoped",
-          schema: toolsFor(principal).some((t) => t.name === "saveslot_schema_draft"),
+          schema: toolsFor(principal, whereOf(tenant)).some(
+            (t) => t.name === "saveslot_schema_draft",
+          ),
         }),
       },
     ],

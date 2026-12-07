@@ -17,7 +17,8 @@ import type { ServedTenant } from "./callers.ts";
 import { ContractError } from "./contract-error.ts";
 
 /** The provider the channels are managed by: the one named `channels`, as linked tables name it. */
-const PROVIDER = "channels";
+export const CHANNELS_PROVIDER = "channels";
+const PROVIDER = CHANNELS_PROVIDER;
 
 function providerOf(t: ServedTenant, ctx: OpsContext): LinkedProvider {
   if (ctx.visibility.kind !== "all")

@@ -526,6 +526,22 @@ export const SCHEMA_DRAFT = {
   },
 } as const satisfies ToolTexts;
 
+export const CHANNELS = {
+  title: "See the data sources this user has connected",
+  description: [
+    "List the channels this user's account has (devices and services the data comes from): whether each is connected, its last sync and whether it failed, where the user connects one that is not, and the tables it can give. With `channel`, that channel's tables: each table's fields, its time field, its structure version, the `target` to add it as a linked table with, and the user's linked tables that already point to it, marked when the channel's structure is newer than theirs.",
+    "It reads no records: a linked table's rows are read like any table's.",
+    "Use it when the user asks what data they have connected, or to find the target of a table to add.",
+    {
+      text: "A table is added as a linked table with saveslot_schema_draft.",
+      needs: "saveslot_schema_draft",
+    },
+  ],
+  params: {
+    channel: ["A channel ID from the list: its tables. Without it, the list of channels."],
+  },
+} as const satisfies ToolTexts;
+
 /** `idempotency_key` of saveslot_schema_draft: what a repeat of a slot's creation gives. */
 export const DRAFT_IDEMPOTENCY_KEY: Text = [
   "Normally not given: the same document submitted again in the same task gives the receipt of the first. With a key, the same key and document give that receipt again; the same key with another document is refused.",

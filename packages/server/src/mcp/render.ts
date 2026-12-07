@@ -2569,6 +2569,76 @@ function schemaDraft(r: R, now: Date): Line[] {
   return [...out, ...remindersOf(r, now), ...shortened];
 }
 
+/**
+ * The channels of linked tables (05 §6 `saveslot_channels`): the list, one channel a line; or a
+ * channel's tables, each with its target, time, structure version, its fields, and the linked
+ * tables of the user's slots that point to it. Everything the provider gives is untrusted, its
+ * names and moments too (they are not the service's), its field types excepted (the contract's
+ * codes).
+ */
+function channels(r: R): Line[] {
+  need(Array.isArray(r["channels"]) || Array.isArray(r["tables"]));
+  const text = (x: unknown): Part => untrusted(String(x ?? ""));
+  if (Array.isArray(r["channels"])) {
+    const list = arr(r["channels"]).map(obj);
+    if (list.length === 0) return [t`No channels.`];
+    return [
+      list.length === 1 ? t`1 channel` : t`${num(list.length)} channels`,
+      ...list.map((c) => {
+        const state =
+          c["connected"] === true
+            ? t`connected${c["last_sync"] !== undefined ? t` · last sync ${text(c["last_sync"])}` : []}${c["failing"] === true ? t` · its last sync failed` : []}`
+            : t`not connected${c["connect_at"] !== undefined ? t` · the user connects it at ${text(c["connect_at"])}` : []}`;
+        const tables = arr(c["tables"]);
+        return t`${text(c["channel"])} ${text(c["name"])} · ${state}${
+          tables.length > 0
+            ? t` · tables: ${join(
+                tables.map((x) => [text(x)]),
+                t`, `,
+              )}`
+            : []
+        }`;
+      }),
+    ];
+  }
+  const tables = arr(r["tables"]).map(obj);
+  const out: Line[] = [
+    t`Channel ${text(r["channel"])} · ${tables.length === 1 ? t`1 table` : t`${num(tables.length)} tables`}`,
+  ];
+  for (const tb of tables) {
+    const time = obj(tb["time"]);
+    const when =
+      time["type"] === "event" ? t`event table on ${text(time["field"])}` : t`no time field`;
+    out.push(
+      t`${text(tb["table"])} · target ${text(tb["target"])} · ${when} · structure version ${text(tb["structure_version"])}`,
+    );
+    for (const f of arr(tb["fields"])) {
+      const fd = obj(f);
+      const unit = fd["unit"] !== undefined ? t` ${text(fd["unit"])}` : [];
+      const values = arr(fd["values"]);
+      const oneOf =
+        values.length > 0
+          ? t` · one of ${join(
+              values.map((v) => [text(v)]),
+              t`, `,
+            )}`
+          : [];
+      out.push(
+        t`  ${text(fd["name"])}  ${codeIn(fd["type"], FIELD_TYPES)}${unit}  ${stored(String(fd["description"] ?? ""))}${oneOf}`,
+      );
+    }
+    for (const x of arr(tb["registered"])) {
+      const g = obj(x);
+      out.push(
+        g["newer"] === true
+          ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: re-point it (change_link_target) to take it`
+          : t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)}`,
+      );
+    }
+  }
+  return out;
+}
+
 /** A table of stored data, inside one boundary between its lead and tail (`renderTable`). */
 interface Table {
   readonly table: true;
@@ -2588,6 +2658,7 @@ const RENDER: ReadonlyMap<ToolName, Renderer> = new Map<ToolName, Renderer>([
   ["saveslot_write", write],
   ["saveslot_resolve", resolve],
   ["saveslot_schema_draft", schemaDraft],
+  ["saveslot_channels", channels],
 ]);
 
 /** A value as plain JSON for a fallback, which must not fail: what JSON cannot hold is dropped. */

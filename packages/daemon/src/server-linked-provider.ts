@@ -4,11 +4,11 @@
 // `channels`.
 
 import { readFile } from "node:fs/promises";
-import { HttpLinkedProvider } from "@fluxvita/saveslot-service";
+import { CHANNELS_PROVIDER, HttpLinkedProvider } from "@fluxvita/saveslot-service";
 import type { ServerConfig } from "./server-config.ts";
 
 /** The provider's name, as a linked table's `link.provider` gives it. */
-export const LINKED_PROVIDER_NAME = "channels";
+export const LINKED_PROVIDER_NAME = CHANNELS_PROVIDER;
 
 /** The key cannot be read or is empty; the message names the file, never its content. */
 export class LinkedKeyRefused extends Error {

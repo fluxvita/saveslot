@@ -9,6 +9,7 @@ import type { JSONObject } from "@modelcontextprotocol/server";
 import type { ToolName } from "./names.ts";
 import {
   CATALOG,
+  CHANNELS,
   COMMON,
   compose,
   DRAFT_IDEMPOTENCY_KEY,
@@ -69,6 +70,14 @@ export interface Tool {
   };
   /** Arguments that are right as they stand, checked against the schema and the kernel. */
   readonly examples: readonly Readonly<Record<string, unknown>>[];
+  /** A tool of more than one operation: all of them, and the one the arguments call. */
+  readonly operations?: readonly Operation[];
+  readonly operationFor?: (args: Readonly<Record<string, unknown>>) => Operation;
+  /**
+   * Listed only where it can be used (02-architecture «外部只读表的提供方»): to a credential whose
+   * range is every slot, and where a provider of linked tables is configured.
+   */
+  readonly onlyWhere?: { readonly allSlots: true; readonly linked: true };
 }
 
 const str: JsonSchema = { type: "string" };
@@ -608,15 +617,44 @@ export const TOOLS: readonly Tool[] = [
       },
     ],
   },
+  {
+    name: "saveslot_channels",
+    operation: "channels.list",
+    operations: ["channels.list", "channels.tables"],
+    // A channel given: its tables; else the list.
+    operationFor: (args) => (args["channel"] !== undefined ? "channels.tables" : "channels.list"),
+    scope: "saveslot.read",
+    onlyWhere: { allSlots: true, linked: true },
+    title: CHANNELS.title,
+    description: CHANNELS.description,
+    params: {
+      channel: { schema: str, text: CHANNELS.params.channel },
+    },
+    withheld: {},
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    examples: [{}, { channel: "ch_example" }],
+  },
 ];
 
 /** Whether `principal` may call `tool`: its scope, or any of its `anyOf`. */
 export const mayCall = (principal: Principal, tool: Tool): boolean =>
   (tool.anyOf ?? [tool.scope]).some((x) => principal.scopes.includes(x));
 
+/** Where the tools are listed: whether a provider of linked tables is configured. */
+export interface ToolsWhere {
+  readonly linked: boolean;
+}
+
 /** The tools listed to `principal`. */
-export function toolsFor(principal: Principal): readonly Tool[] {
-  return TOOLS.filter((t) => mayCall(principal, t));
+export function toolsFor(
+  principal: Principal,
+  where: ToolsWhere = { linked: false },
+): readonly Tool[] {
+  return TOOLS.filter(
+    (t) =>
+      mayCall(principal, t) &&
+      (t.onlyWhere === undefined || (principal.visibility.kind === "all" && where.linked)),
+  );
 }
 
 /**

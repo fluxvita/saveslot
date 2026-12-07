@@ -185,7 +185,10 @@ describe("MCP's own", () => {
     const c = await mcpClient(s.home, s.session, "legacy");
     const { tools } = await c.listTools();
     await c.close();
-    expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
+    // No provider of linked tables configured here: saveslot_channels not listed (05 §1).
+    expect(tools.map((t) => t.name)).toEqual(
+      TOOLS.filter((t) => t.onlyWhere === undefined).map((t) => t.name),
+    );
     const writes = ["saveslot_write", "saveslot_resolve", "saveslot_schema_draft"];
     for (const t of tools) {
       expect(t.annotations).toMatchObject({
@@ -358,7 +361,8 @@ describe("MCP's own", () => {
     // The examples name rows and items that need not exist: not found is fine; any other refusal
     // (of the arguments, of the values, of this version) is not.
     const c = await mcpClient(s.home, s.session, "legacy");
-    for (const tool of TOOLS) {
+    // A tool listed only where a provider of linked tables is configured is not listed here.
+    for (const tool of TOOLS.filter((t) => t.onlyWhere === undefined)) {
       for (const example of tool.examples) {
         const r = await c.callTool({ name: tool.name, arguments: example });
         textOnly(r);
