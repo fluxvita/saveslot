@@ -20,6 +20,7 @@ import {
   pending,
   previewDeletion,
   query,
+  reconcileLog,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -44,6 +45,14 @@ const doc = {
       description: "notes",
       time: { type: "none" },
       fields: [{ name: "what", type: "text", required: true, description: "what" }],
+    },
+    {
+      name: "dups",
+      kind: "base",
+      description: "named rows: a second of a name opens a flagged item",
+      time: { type: "none" },
+      duplicate_keys: [["name"]],
+      fields: [{ name: "name", type: "text", required: true, description: "a name" }],
     },
     {
       name: "topics",
@@ -71,6 +80,7 @@ const doc = {
 };
 
 let s: ReusableStore;
+let scratch: ReusableStore;
 let minute = 0;
 const ctx = () =>
   createOpsContext({
@@ -87,9 +97,11 @@ const ctx = () =>
 
 beforeAll(async () => {
   s = await openReusable("saveslot-read-erased-");
+  scratch = await openReusable("saveslot-read-erased-scratch-");
 }, T);
 afterAll(async () => {
   await s?.close();
+  await scratch?.close();
 }, T);
 beforeEach(async () => {
   await s.reset();
@@ -286,6 +298,37 @@ describe("an item's detail read inside an erased stretch", () => {
   );
 });
 
+describe("a flagged item's detail, its version inside an erased stretch of its row", () => {
+  it(
+    "matched_values: no value, the item marked; before the erasure, the values and no mark",
+    async () => {
+      const said = (text: string) => [{ kind: "user_message", text }];
+      await w({
+        evidence: said("one is called same"),
+        ops: [{ intent: "insert", table: "dups", set: { name: "same" } }],
+      });
+      const b = await w({
+        evidence: said("another is called same"),
+        ops: [{ intent: "insert", table: "dups", set: { name: "same" } }],
+      });
+      const item = b.pending?.[0];
+      expect(item?.type).toBe("flagged");
+      const detail = (): Promise<Any> => pending(s.store, ctx(), { id: item.id }) as Promise<Any>;
+      const before = await detail();
+      expect(before.matched_values).toEqual({ name: "same" });
+      expect(before).not.toHaveProperty("partially_deleted");
+
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
+      await erase(await tableId("dups"), b.ops[0].target.row as string, opOf(b), opOf(later));
+      // 03-deletion «按一个时刻读»: `matched_values` in an item's details follows it.
+      const after = await detail();
+      expect(after.matched_values ?? {}).toEqual({});
+      expect(after.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
+
 describe("timeline of a row with an erased stretch", () => {
   it(
     "an operation in (o, c] has no before; o itself keeps its own; the result is marked on every page",
@@ -446,6 +489,79 @@ describe("changes across an erased stretch", () => {
     },
     T,
   );
+  it(
+    "a stretch starting at the row's creation: the creation is gone with it, c's entry only",
+    async () => {
+      const a = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "one" } }] });
+      const row = a.ops[0].target.row as string;
+      await w({
+        ops: [{ intent: "update", table: "notes", row, ver: a.ops[0].ver, set: { what: "two" } }],
+      });
+      const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
+      const [o, c] = [opOf(a), opOf(later)];
+      await erase(await tableId("notes"), row, o, c);
+      const all = await changes({ table: "notes", row, since: 0 });
+      // 04-contract «`history`»: nothing inside the stretch, its creation included; no cell
+      // before o, so no entry at o; c's.
+      expect(ofRow(all, row).map((e: Any) => Number(e.seq))).toEqual([c]);
+      expect(all.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  for (const whole of [false, true])
+    it(
+      `a state entity revoked at c (${whole ? "whole" : "in part"}): c's fields are the stretches not revoked, the version table holding no value on a revoked one`,
+      async () => {
+        const t1 = await w({
+          ops: [
+            {
+              intent: "insert",
+              table: "topics",
+              valid_from: "2026-11-01",
+              set: { name: "garden" },
+            },
+          ],
+        });
+        const topic = t1.ops[0].target.entity as string;
+        const t2 = await w({
+          ops: [
+            {
+              intent: "update",
+              table: "topics",
+              entity: topic,
+              ver: t1.ops[0].ver,
+              valid_from: "2026-11-05",
+              set: { name: "yard" },
+            },
+          ],
+        });
+        await w({
+          ops: [
+            {
+              intent: "revoke",
+              table: "topics",
+              entity: topic,
+              ver: t2.ops[0].ver,
+              ...(whole ? {} : { valid_from: "2026-11-01", valid_to: "2026-11-05" }),
+            },
+          ],
+        });
+        const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "x" } }] });
+        const [o, c] = [opOf(t2), opOf(later)];
+        await erase(await tableId("topics"), topic, o, c);
+        const all = await changes({ table: "topics", entity: topic, since: 0 });
+        const atC = ofRow(all, topic).find((e: Any) => Number(e.seq) === c);
+        // 04-contract «`history`», c in the window: on a state table a stretch revoked at c has no
+        // field value in the version table, so it gives no field; the whole entity revoked, `"*"` alone.
+        if (whole) expect(atC.fields).toEqual({ "*": { after: false } });
+        else {
+          expect(atC.fields["*"]).toEqual({ after: true });
+          expect(atC.fields.name.map((x: Any) => x.after)).toEqual(["yard"]);
+        }
+      },
+      T,
+    );
 });
 
 describe("reads after a deletion carried out by its tombstone", () => {
@@ -514,6 +630,137 @@ describe("reads after a deletion carried out by its tombstone", () => {
         expect(JSON.stringify(all)).not.toContain('"two"');
         const now = (await query(s.store, ctx(), { table: "notes" })).rows as Any[];
         expect(now.map((r) => r.values.what).sort()).toEqual(["else", "one"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    T,
+  );
+});
+
+describe("a row two deletions touch, both carried out: live and replayed read the same", () => {
+  it(
+    "as_of at every operation, timeline and changes over every window, on the live store and on a replay from empty",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-read-erased-two-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const said = (text: string) => [{ kind: "user_message", text }];
+        // A state entity: the insert (S1), a stretch from the fifth (S2), one from the tenth (S3).
+        // S3 deleted, then S2, both confirmed, then both carried out: two deletions on one row, the
+        // entity kept (the insert's).
+        const t1 = await w({
+          evidence: said("the topic is garden from the first"),
+          ops: [
+            {
+              intent: "insert",
+              table: "topics",
+              valid_from: "2026-11-01",
+              set: { name: "garden" },
+            },
+          ],
+        });
+        const topic = t1.ops[0].target.entity as string;
+        const t2 = await w({
+          evidence: said("it is yard from the fifth"),
+          ops: [
+            {
+              intent: "update",
+              table: "topics",
+              entity: topic,
+              ver: t1.ops[0].ver,
+              valid_from: "2026-11-05",
+              set: { name: "yard" },
+            },
+          ],
+        });
+        await w({
+          evidence: said("it is lawn from the tenth"),
+          ops: [
+            {
+              intent: "update",
+              table: "topics",
+              entity: topic,
+              ver: t2.ops[0].ver,
+              valid_from: "2026-11-10",
+              set: { name: "lawn" },
+            },
+          ],
+        });
+        await w({
+          evidence: said("another note"),
+          ops: [{ intent: "insert", table: "notes", set: { what: "else" } }],
+        });
+        const sourceOf = async (text: string) =>
+          (
+            await rows<{ source_id: string }>(
+              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+               WHERE c.path = 'text' AND position($1 in c.body) > 0`,
+              [text],
+            )
+          )[0]?.source_id as string;
+        const ids: string[] = [];
+        for (const [text, handle] of [
+          ["it is lawn from the tenth", "dc_two_1"],
+          ["it is yard from the fifth", "dc_two_2"],
+        ] as const) {
+          const { binding } = await previewDeletion(s.store, { sources: [await sourceOf(text)] });
+          const d = (await confirmDeletion(s.store, anchor, ctx(), { binding, handle })) as Any;
+          ids.push(d.deletion.id);
+        }
+        for (const id of ids)
+          await executeDeletion(s.store, anchor, {
+            tenant: TENANT as never,
+            id,
+            now: "2026-11-05T04:00:00.000Z",
+          } as never);
+        const stretches = await rows(
+          "SELECT row_id, rec_from::int AS o, rec_to::int AS c FROM erased_stretches ORDER BY o, c",
+        );
+        expect(stretches.length).toBeGreaterThan(0);
+
+        await scratch.reset();
+        const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+        expect(r.mismatches).toEqual([]);
+        const tail = Number((await rows<{ n: unknown }>("SELECT max(seq) AS n FROM events"))[0]?.n);
+        const reads = async (store: ReusableStore["store"]) => {
+          // A read the store refuses (the entity deleted whole, as of now) is compared as its refusal.
+          const at = async (p: Record<string, unknown>) => {
+            try {
+              return await history(store, ctx(), { table: "topics", entity: topic, ...p });
+            } catch (e) {
+              const x = e as Any;
+              return { refused: x.code, reason: x.detail?.reason, message: String(x.message) };
+            }
+          };
+          const out: unknown[] = [];
+          for (let x = 1; x <= tail; x++) {
+            out.push(["as_of", x, await at({ mode: "as_of", as_of: x })]);
+          }
+          out.push(["timeline", await at({ mode: "timeline" })]);
+          for (let since = 0; since < tail; since++)
+            for (let until = since + 1; until <= tail; until++)
+              out.push(["changes", since, until, await at({ mode: "changes", since, until })]);
+          // `reads` (who read the row, from the read log) is local state, not replayed: left out.
+          return JSON.parse(JSON.stringify(out), (k, v) => (k === "reads" ? undefined : v));
+        };
+        const live = await reads(s.store);
+        const replayed = await reads(scratch.store);
+        expect(replayed).toEqual(live);
+        // Not refusals only: the reads before the deletions give rows, and some reach the stretches.
+        const given = live.filter((x: Any) => x.at(-1)?.refused === undefined);
+        expect(given.length).toBeGreaterThan(live.length / 2);
+        expect(JSON.stringify(given)).toContain('"partially_deleted":true');
+        // The replayed store holds the same stretches.
+        const again = await scratch.store.read(
+          async (tx) =>
+            (
+              await tx.query(
+                "SELECT row_id, rec_from::int AS o, rec_to::int AS c FROM erased_stretches ORDER BY o, c",
+              )
+            ).rows,
+        );
+        expect(again).toEqual(stretches);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
