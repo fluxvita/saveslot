@@ -231,12 +231,11 @@ describe("the control database's upgrade (02-architecture §8 «控制面库的�
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 5 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 4 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
         { event: "control_upgrade_step", tables: "control", step: "2->3" },
         { event: "control_upgrade_step", tables: "control", step: "3->4" },
-        { event: "control_upgrade_step", tables: "control", step: "4->5" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 5 },
+        { event: "control_upgraded", tables: "control", from: 1, to: 4 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
@@ -957,16 +956,16 @@ describe("tenantsWithDueDeletions", () => {
   );
 });
 
-describe("the control database's format 5", () => {
+describe("the control database's format 4: the due-time index", () => {
   it(
-    "upgraded from format 4 by the step 4 -> 5: the due-time index made, the rows kept",
+    "upgraded from format 3 by the step 3 -> 4: the due-time index made, the rows kept",
     async () => {
       const { db } = await database();
       const cp = await initControlPlane(db);
       await cp.anchors.putDeletion(TENANT, deletionEntry(1));
       await db.write((tx) =>
         tx.exec(
-          "DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '4' WHERE key = 'format'",
+          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; UPDATE control_meta SET value = '3' WHERE key = 'format'",
         ),
       );
       const told: ControlUpgradeEvent[] = [];
@@ -974,7 +973,7 @@ describe("the control database's format 5", () => {
       expect(told).toContainEqual({
         event: "control_upgrade_step",
         tables: "control",
-        step: "4->5",
+        step: "3->4",
       });
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       const ix = await db.read((tx) =>
