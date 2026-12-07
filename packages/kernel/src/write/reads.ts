@@ -388,12 +388,17 @@ export async function rowVersionsEver(
  * `results` target block), so it is the same before and after the deletion is carried out. On an
  * event or timeless table a row revoked before and after a deletion is not listed: such a
  * confirmation does not count, though `apply` may change the values left on the row.
+ *
+ * `listed`: every one whose results list the row, `sources_changed` included: whether an operation
+ * in an erased stretch is one of the row's versions (01-objects «版本标记 `ver`», a `ver` inside the
+ * stretch), not whether it changed the row.
  */
 export async function deletionChanges(
   tx: ReadTx,
   row: string,
   after: number,
   before: number,
+  listed = false,
 ): Promise<{ op: number; deletion: string }[]> {
   // The deletion events in the range first, by `events`' key; then, by `content`'s key
   // (`readableContentOf`), only the result targets naming this row, filtered in the query: a
@@ -421,7 +426,7 @@ export async function deletionChanges(
       });
     }
     const t = JSON.parse(x.body) as Record<string, unknown>;
-    if (t["outcome"] !== "sources_changed") changed.add(Number(x.seq));
+    if (listed || t["outcome"] !== "sources_changed") changed.add(Number(x.seq));
   }
   if (changed.size === 0) return [];
   // The deletion IDs of those that changed it, from their own targets.

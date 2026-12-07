@@ -58,7 +58,8 @@ async function basesIn(
 }
 
 /**
- * The deletions in one of `stretches`, after `after`, that changed the row (`deletionChanges`).
+ * The deletions in one of `stretches`, after `after`, that changed the row (`deletionChanges`), or,
+ * with `listed`, whose results list it whatever the outcome (a version of the row, not a change).
  * From `s.from - 1`, so that a deletion at the start o counts: it cannot be reached in this version.
  * o is the earliest of the `write.base` events a later deletion lists on the row and of an earlier
  * deletion event on it (03-deletion «删除执行时的版本表»), so o is a deletion only when every listed
@@ -71,11 +72,12 @@ async function deletionsIn(
   row: string,
   stretches: readonly ErasedStretch[],
   after: number,
+  listed = false,
 ): Promise<number[]> {
   const out: number[] = [];
   for (const s of stretches) {
     if (s.to <= after + 1) continue;
-    for (const d of await deletionChanges(tx, row, Math.max(after, s.from - 1), s.to))
+    for (const d of await deletionChanges(tx, row, Math.max(after, s.from - 1), s.to, listed))
       out.push(d.op);
   }
   return out;
@@ -83,7 +85,10 @@ async function deletionsIn(
 
 /**
  * The operations in the row's erased stretches that touched it (§7, first point): a `ver` of one of
- * these is the row's, whatever became of the write; another operation in a stretch is not.
+ * these is the row's, whatever became of the write; another operation in a stretch is not. A
+ * deletion confirmation or cancellation in a stretch is one when its results list the row, whatever
+ * the outcome (01-objects «版本标记 `ver`»): one that only swapped a giver opened a cell before the
+ * execution and was a version then; whether it changed the row is `changesIn`'s.
  */
 export async function touchedIn(
   tx: ReadTx,
@@ -93,7 +98,7 @@ export async function touchedIn(
 ): Promise<Set<number>> {
   if (stretches.length === 0) return new Set();
   const out = new Set((await basesIn(tx, table, row, stretches)).map((b) => b.op));
-  for (const op of await deletionsIn(tx, row, stretches, -1)) out.add(op);
+  for (const op of await deletionsIn(tx, row, stretches, -1, true)) out.add(op);
   return out;
 }
 
