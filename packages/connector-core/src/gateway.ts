@@ -12,6 +12,7 @@
 // fields), so a record the service would refuse is refused here, when the connector reports it,
 // rather than later, when a subscription syncs it.
 
+import { eventTime, isTimeZone, toTimestamp } from "./event-time.ts";
 import {
   type Context,
   CoreError,
@@ -19,8 +20,8 @@ import {
   isObject,
   LANGUAGE_TAG,
   MAX_LABEL,
-  recordContext,
   recordKey,
+  storable,
   type TableDocument,
 } from "./model.ts";
 import { digest, newId } from "./seal.ts";
@@ -193,6 +194,16 @@ async function draft(ctx: Context, c: Connection, request: Record<string, unknow
   if (typeof slot !== "string" || !NAME.test(slot)) throw invalid("document/slot", "a slot name");
   if (typeof timezone !== "string" || timezone === "")
     throw invalid("document/timezone", "a time zone");
+  // As the service refuses it: a layout is not changed once made, and a zone the runtime does not
+  // know would leave every local time and date of its tables without an event time.
+  if (!isTimeZone(timezone)) {
+    throw new CoreError(
+      422,
+      "validation_failed",
+      `${timezone} is not a time zone name: UTC, or an Area/Location name such as Asia/Shanghai`,
+      { details: [{ path: "timezone", code: "timezone_unknown" }] },
+    );
+  }
   if (doc["base_version"] !== null) {
     throw new CoreError(
       501,
@@ -365,8 +376,14 @@ async function write(
         return { receipt: { ...earlier.response, replayed: true }, changed: false };
       }
     }
-    const { rows: tableRows } = await tx.query<{ slot: string; definition: TableDocument }>(
-      `select slot, definition from ${ctx.s}.layout_tables where source_account_id = $1`,
+    const { rows: tableRows } = await tx.query<{
+      slot: string;
+      timezone: string;
+      definition: TableDocument;
+    }>(
+      `select t.slot, l.timezone, t.definition
+       from ${ctx.s}.layout_tables t join ${ctx.s}.layouts l using (source_account_id, slot)
+       where t.source_account_id = $1`,
       [c.sourceAccountId],
     );
     const outcomes: Outcome[] = [];
@@ -381,7 +398,7 @@ async function write(
           op: i,
         });
       }
-      const { slot, definition: table } = found;
+      const { slot, timezone, definition: table } = found;
       const keyValues = op["external_key"];
       if (!isObject(keyValues) || !sameKeys(Object.keys(keyValues), table.external_key)) {
         throw new CoreError(400, "invalid_argument", `ops/${i} must name the table's source key`, {
@@ -417,13 +434,16 @@ async function write(
           return [f, typeof v === "string" ? v.normalize("NFC") : v];
         }),
       );
-      const { rows: existing } = await tx.query<{ data: string; digest: string; deleted: boolean }>(
+      const { rows: existing } = await tx.query<{
+        data: Record<string, unknown> | null;
+        digest: string;
+        deleted: boolean;
+      }>(
         `select data, digest, deleted from ${ctx.s}.records
          where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4 for update`,
         [c.sourceAccountId, slot, table.name, key],
       );
       const before = existing[0];
-      const context = recordContext(c.sourceAccountId, slot, table.name, key);
       if (op["intent"] === "revoke") {
         if (!before || before.deleted) {
           outcomes.push("absent");
@@ -434,7 +454,7 @@ async function write(
         // the row by. Nothing reads the data again; a record reported again is written from its
         // `set` alone.
         await tx.query(
-          `update ${ctx.s}.records set deleted = true, data = '', digest = '', seq = $5, updated_at = $6
+          `update ${ctx.s}.records set deleted = true, data = null, event_at = null, digest = '', seq = $5, updated_at = $6
            where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
           [c.sourceAccountId, slot, table.name, key, seq, now],
         );
@@ -502,10 +522,17 @@ async function write(
         outcomes.push("unchanged");
         continue;
       }
-      const previous = exists
-        ? (JSON.parse(ctx.sealer.open(before.data, context)) as Record<string, unknown>)
-        : {};
+      const previous = exists ? (before.data ?? {}) : {};
       const data = { ...previous, ...set, ...keyData };
+      // Text the checks above let through (a field of a type this build does not know) that the
+      // database cannot keep as JSON.
+      if (!storable(data)) {
+        for (const [f, v] of Object.entries({ ...set, ...keyData })) {
+          if (!storable(v)) details.push({ op: i, table: qualified, field: f, code: "malformed" });
+        }
+        outcomes.push("unchanged");
+        continue;
+      }
       const dataDigest = digest(canonical(data));
       if (before && !before.deleted && before.digest === dataDigest) {
         outcomes.push("unchanged");
@@ -513,16 +540,18 @@ async function write(
       }
       seq = await nextSeq(tx, ctx.s);
       await tx.query(
-        `insert into ${ctx.s}.records (source_account_id, slot, table_name, record_key, data, digest, deleted, seq, updated_at)
-         values ($1, $2, $3, $4, $5, $6, false, $7, $8)
+        `insert into ${ctx.s}.records (source_account_id, slot, table_name, record_key, data, event_at, digest, deleted, seq, updated_at)
+         values ($1, $2, $3, $4, $5, ${toTimestamp("$6")}, $7, false, $8, $9)
          on conflict (source_account_id, slot, table_name, record_key)
-         do update set data = excluded.data, digest = excluded.digest, deleted = false, seq = excluded.seq, updated_at = excluded.updated_at`,
+         do update set data = excluded.data, event_at = excluded.event_at, digest = excluded.digest,
+           deleted = false, seq = excluded.seq, updated_at = excluded.updated_at`,
         [
           c.sourceAccountId,
           slot,
           table.name,
           key,
-          ctx.sealer.seal(JSON.stringify(data), context),
+          JSON.stringify(data),
+          eventTime(table, timezone, data),
           dataDigest,
           seq,
           now,
@@ -579,10 +608,10 @@ async function nextSeq(
 }
 
 /** `slot.table`, or the table alone when only one slot of the connector has it. */
-function findTable(
-  tables: readonly { slot: string; definition: TableDocument }[],
+function findTable<T extends { slot: string; definition: TableDocument }>(
+  tables: readonly T[],
   name: unknown,
-): { slot: string; definition: TableDocument } | undefined {
+): T | undefined {
   if (typeof name !== "string") return undefined;
   const dot = name.indexOf(".");
   const [slot, table] = dot < 0 ? [undefined, name] : [name.slice(0, dot), name.slice(dot + 1)];

@@ -1,6 +1,6 @@
 // Reading a source's records: what a host shows the person, read-only. One table of the account's
-// own source account at a time, opened with the host key, deleted records marked, in pages that
-// visit every record once.
+// own source account at a time, as kept, deleted records marked, in pages that
+// visit every record once; or by a range of event time.
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { type ConnectorCore, CoreError, type RecordView } from "./index.ts";
@@ -61,7 +61,7 @@ async function allPages(
 }
 
 describe("records", () => {
-  it("gives each record's key and fields, opened with the host key", async () => {
+  it("gives each record's key and fields", async () => {
     const { token, sourceAccount } = await connected(core);
     await write(core, token, [nightOp("n1", { app: "Sleep as Android" }), nightOp("n2")]);
     const page = await core.records("acc_ada", sourceAccount, { slot: "health", table: "sleep" });
@@ -94,11 +94,11 @@ describe("records", () => {
       ],
       next: null,
     });
-    // What is kept is sealed: the values are not in the database as they were written.
-    const { rows } = await pg.query<{ data: string }>(
+    // What is kept is the record in the clear, as the page gives it.
+    const { rows } = await pg.query<{ data: unknown }>(
       "select data from connector_core.records order by record_key",
     );
-    expect(rows.map((r) => r.data).join()).not.toContain("Sleep as Android");
+    expect(rows.map((r) => r.data)).toEqual(page.records.map((r) => r.fields));
   });
 
   it("includes records the source deleted, marked, with their key only", async () => {
@@ -342,6 +342,215 @@ describe("whose records", () => {
         `${slot}.${table}`,
       ).toEqual({ status: 404, code: "not_found", reason: "source_table" });
     }
+  });
+});
+
+describe("records by a range of event time", () => {
+  let token: string;
+  let sourceAccount: string;
+  /** Nights starting at 23:00 in Shanghai on these days of November 2026, by ID. */
+  const nights = { a: 3, b: 1, c: 2, d: 2, e: 5 } as const;
+  beforeEach(async () => {
+    ({ token, sourceAccount } = await connected(core));
+    await write(
+      core,
+      token,
+      Object.entries(nights).map(([id, day]) =>
+        nightOp(id, { started_at: `2026-11-0${day}T23:00:00+08:00[Asia/Shanghai]` }),
+      ),
+    );
+  });
+
+  const ids = (page: { records: readonly RecordView[] }) =>
+    page.records.map((r) => r.key["record_id"]);
+  const read = (time: { from?: string | Date; to?: string | Date }, extra = {}) =>
+    core.records("acc_ada", sourceAccount, { slot: "health", table: "sleep", time, ...extra });
+
+  it("gives the records from `from`, included, to `to`, not included, by event time then key", async () => {
+    // 2026-11-02T23:00+08:00 is 15:00Z.
+    expect(ids(await read({ from: "2026-11-02T15:00:00Z", to: "2026-11-05T15:00:00Z" }))).toEqual([
+      "c",
+      "d",
+      "a",
+    ]);
+    expect(ids(await read({ from: "2026-11-02T15:00:00.001Z" }))).toEqual(["a", "e"]);
+    expect(ids(await read({ to: "2026-11-02T23:00:00+08:00" }))).toEqual(["b"]);
+    expect(ids(await read({}))).toEqual(["b", "c", "d", "a", "e"]);
+    expect(
+      ids(
+        await read({
+          from: new Date("2026-11-03T15:00:00Z"),
+          to: new Date("2026-11-03T15:00:00Z"),
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("leaves out records deleted at the source and those with no time", async () => {
+    await write(core, token, [revokeOp("c")]);
+    const table = sleepTable("naps");
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: layoutDocument("naps", [
+        { ...table, fields: table.fields.map((f) => ({ ...f, required: f.name === "record_id" })) },
+      ]),
+    });
+    expect(made.status).toBe(200);
+    await write(core, token, [
+      {
+        intent: "update",
+        table: "naps.naps",
+        external_key: { record_id: "x" },
+        set: { minutes: 20 },
+      },
+    ]);
+    expect(ids(await read({}))).toEqual(["b", "d", "a", "e"]);
+    expect(
+      ids(await core.records("acc_ada", sourceAccount, { slot: "naps", table: "naps", time: {} })),
+    ).toEqual([]);
+    // Read without a range, both are there, as before.
+    expect(
+      ids(await core.records("acc_ada", sourceAccount, { slot: "naps", table: "naps" })),
+    ).toEqual(["x"]);
+  });
+
+  it("follows a record whose event time changed", async () => {
+    await write(core, token, [nightOp("e", { started_at: "2026-11-01T22:00:00+08:00" })]);
+    expect(ids(await read({ to: "2026-11-02T00:00:00Z" }))).toEqual(["e", "b"]);
+  });
+
+  it("pages by event time, every record once, with a cursor of its own", async () => {
+    const seen: unknown[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await read(
+        { from: "2026-11-01T00:00:00Z" },
+        { limit: 2, ...(cursor ? { cursor } : {}) },
+      );
+      seen.push(...ids(page));
+      cursor = page.next ?? undefined;
+      pages++;
+    } while (cursor !== undefined);
+    expect(seen).toEqual(["b", "c", "d", "a", "e"]);
+    expect(pages).toBe(3);
+    // A cursor of one order is not taken by the other.
+    const byTime = (await read({}, { limit: 1 })).next as string;
+    const byKey = (
+      await core.records("acc_ada", sourceAccount, { slot: "health", table: "sleep", limit: 1 })
+    ).next as string;
+    expect(
+      await refusal(
+        core.records("acc_ada", sourceAccount, { slot: "health", table: "sleep", cursor: byTime }),
+      ),
+    ).toEqual({ status: 400, code: "invalid_argument", reason: "cursor" });
+    expect(await refusal(read({}, { cursor: byKey }))).toEqual({
+      status: 400,
+      code: "invalid_argument",
+      reason: "cursor",
+    });
+  });
+
+  it("keeps and pages event times in years 0 and 10000 UTC, and before standard time, whatever the process's zone", async () => {
+    const zone = process.env["TZ"];
+    // A zone whose local mean time differs from Shanghai's: a driver writing a JS Date in the
+    // process's zone would store these instants a few seconds off.
+    process.env["TZ"] = "Asia/Singapore";
+    try {
+      await write(core, token, [
+        nightOp("y0", { started_at: "0001-01-01T00:00:00+14:00" }),
+        nightOp("y10k", { started_at: "9999-12-31T23:00:00-23:59" }),
+        nightOp("lmt", { started_at: "1890-06-01T12:00:00[Asia/Shanghai]" }),
+      ]);
+      const { rows } = await pg.query<{ record_key: string; ms: string }>(
+        `select record_key, round(extract(epoch from event_at) * 1000)::bigint::text as ms
+         from connector_core.records where record_key in ('["y0"]', '["y10k"]', '["lmt"]')
+         order by event_at`,
+      );
+      expect(rows.map((r) => [r.record_key, new Date(Number(r.ms)).toISOString()])).toEqual([
+        ['["y0"]', "0000-12-31T10:00:00.000Z"],
+        ['["lmt"]', "1890-06-01T03:54:17.000Z"],
+        ['["y10k"]', "+010000-01-01T22:59:00.000Z"],
+      ]);
+      // One record a page, through both ends.
+      const seen: unknown[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await read({}, { limit: 1, ...(cursor ? { cursor } : {}) });
+        seen.push(...ids(page));
+        cursor = page.next ?? undefined;
+      } while (cursor !== undefined);
+      expect(seen).toEqual(["y0", "lmt", "b", "c", "d", "a", "e", "y10k"]);
+      expect(ids(await read({ to: new Date("1890-06-01T03:54:17.001Z") }))).toEqual(["y0", "lmt"]);
+      expect(
+        ids(await read({ from: new Date("1890-06-01T03:54:17.001Z"), to: "2026-11-01T00:00:00Z" })),
+      ).toEqual([]);
+    } finally {
+      if (zone === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = zone;
+    }
+  });
+
+  it("refuses keys of time other than from and to, rather than read them as an open end", async () => {
+    for (const time of [
+      { until: "2026-11-01T00:00:00Z" },
+      { start: "2026-11-01T00:00:00Z", end: "2026-11-02T00:00:00Z" },
+      { from: "2026-11-01T00:00:00Z", To: "2026-11-02T00:00:00Z" },
+    ]) {
+      expect(await refusal(read(time as never)), JSON.stringify(time)).toEqual({
+        status: 400,
+        code: "invalid_argument",
+        reason: "time",
+      });
+    }
+  });
+
+  it("refuses an end past the millisecond or off the calendar, rather than round or roll it over", async () => {
+    for (const time of [
+      { from: "2026-11-02T15:00:00.0005Z" },
+      { to: "2026-11-02T15:00:00.0005Z" },
+      { from: "2026-02-30T00:00:00Z" },
+      { to: "2026-11-01T24:00:00Z" },
+      { to: new Date(-8.64e15) },
+    ]) {
+      expect(await refusal(read(time)), JSON.stringify(time)).toEqual({
+        status: 400,
+        code: "invalid_argument",
+        reason: "time",
+      });
+    }
+    // Digits past the millisecond that are zeros are the same instant.
+    expect(
+      ids(await read({ from: "2026-11-02T15:00:00.000000Z", to: "2026-11-02T15:00:00.001000Z" })),
+    ).toEqual(["c", "d"]);
+  });
+
+  it("refuses a range that is not one, and a table without event time", async () => {
+    for (const time of [
+      "2026-11-01",
+      { from: "2026-11-01" },
+      { from: "2026-11-01T00:00:00" },
+      { to: "yesterday" },
+      { to: 1_700_000_000_000 },
+      { from: new Date(Number.NaN) },
+      { from: "2026-11-02T00:00:00Z", to: "2026-11-01T00:00:00Z" },
+    ]) {
+      expect(await refusal(read(time as never)), JSON.stringify(time)).toEqual({
+        status: 400,
+        code: "invalid_argument",
+        reason: "time",
+      });
+    }
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: layoutDocument("devices", [{ ...sleepTable("devices"), time: { type: "none" } }]),
+    });
+    expect(made.status).toBe(200);
+    expect(
+      await refusal(
+        core.records("acc_ada", sourceAccount, { slot: "devices", table: "devices", time: {} }),
+      ),
+    ).toEqual({ status: 400, code: "invalid_argument", reason: "time" });
   });
 });
 

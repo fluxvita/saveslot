@@ -218,7 +218,7 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
       }
       expect(results.filter((r) => r.status === "rejected")).toEqual([]);
       const { rows } = await own.query<{ version: number }>(`select version from ${schema}.meta`);
-      expect(rows).toEqual([{ version: 3 }]);
+      expect(rows).toEqual([{ version: 4 }]);
     } finally {
       await own.query(`drop schema if exists ${schema} cascade`);
       await own.end();
@@ -246,6 +246,44 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
       );
       const plan = JSON.stringify(rows[0]?.["QUERY PLAN"]);
       expect(plan).toContain("records_pkey");
+      expect(plan).not.toContain('"Node Type":"Sort"');
+    } finally {
+      await client.query("rollback");
+      client.release();
+    }
+  });
+
+  it("reads a table's records by a range of event time from its index, in its order", async () => {
+    // The statement records() sends with a range and a cursor: no Sort, from records_by_event_at.
+    const core = createConnectorCore({
+      database: pgPoolDatabase(pool),
+      schema: SCHEMA,
+      key: KEY,
+      saveslot: { baseUrl: "http://saveslot.test/" },
+    });
+    await core.migrate();
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("set local enable_seqscan = off");
+      const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+        `explain (format json) select record_key from ${SCHEMA}.records
+         where source_account_id = $1 and slot = $2 and table_name = $3 and event_at is not null
+           and event_at >= $5 and event_at < $6 and (event_at, record_key) > ($7::timestamptz, $8)
+         order by event_at, record_key limit $4`,
+        [
+          "sa_x",
+          "health",
+          "sleep",
+          51,
+          "2026-11-01T00:00:00Z",
+          "2026-12-01T00:00:00Z",
+          "2026-11-02T00:00:00Z",
+          "[]",
+        ],
+      );
+      const plan = JSON.stringify(rows[0]?.["QUERY PLAN"]);
+      expect(plan).toContain("records_by_event_at");
       expect(plan).not.toContain('"Node Type":"Sort"');
     } finally {
       await client.query("rollback");

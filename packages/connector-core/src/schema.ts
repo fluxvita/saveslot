@@ -2,22 +2,30 @@
 // host's own without clashing. Created by `migrate`, which can be run at every start.
 
 import type { CoreDatabase } from "./database.ts";
+import { eventTime, toTimestamp } from "./event-time.ts";
+import { recordContext, storable, type TableDocument } from "./model.ts";
+import type { Sealer } from "./seal.ts";
 
 /** A schema name: lower-case letters, digits and underscores, starting with a letter. */
 export const SCHEMA_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** The layout version this build creates and reads. */
-const VERSION = 3;
+const VERSION = 4;
 
 /** SQLSTATEs of creating what is already there: a schema, a table, an index or sequence, a type. */
 const ALREADY_THERE = new Set(["23505", "42P06", "42P07", "42710"]);
 
-/** Creates the tables when they are not there yet. */
-export async function migrate(db: CoreDatabase, schema: string): Promise<void> {
+/**
+ * Creates the tables when they are not there yet, and brings tables an earlier build made up to
+ * this one. `sealer` opens what an earlier layout kept sealed and no longer is (records, version 4).
+ * A migration runs in one transaction with the version it moves to: it is done whole or not at all,
+ * and a failed one is run again from where the tables were.
+ */
+export async function migrate(db: CoreDatabase, schema: string, sealer: Sealer): Promise<void> {
   // Once more when another process made the tables meanwhile: see `migrateOnce`.
   for (let attempt = 1; ; attempt++) {
     try {
-      await migrateOnce(db, schema);
+      await migrateOnce(db, schema, sealer);
       return;
     } catch (err) {
       const code = (err as { code?: unknown } | null)?.code;
@@ -26,7 +34,7 @@ export async function migrate(db: CoreDatabase, schema: string): Promise<void> {
   }
 }
 
-async function migrateOnce(db: CoreDatabase, schema: string): Promise<void> {
+async function migrateOnce(db: CoreDatabase, schema: string, sealer: Sealer): Promise<void> {
   const s = schema;
   await db.transaction(async (tx) => {
     // One migration at a time per schema: two processes starting together on an empty one would
@@ -51,6 +59,7 @@ async function migrateOnce(db: CoreDatabase, schema: string): Promise<void> {
     if (current < 1) await version1(tx, s);
     if (current < 2) await version2(tx, s);
     if (current < 3) await version3(tx, s);
+    if (current < 4) await version4(tx, s, sealer);
     await tx.query(`delete from ${s}.meta`);
     await tx.query(`insert into ${s}.meta (version) values ($1)`, [VERSION]);
   });
@@ -102,7 +111,7 @@ async function version1(tx: Tx, s: string): Promise<void> {
       primary key (source_account_id, slot, name),
       foreign key (source_account_id, slot) references ${s}.layouts on delete cascade
     )`);
-  // Records as the source has them, sealed. `seq` moves on with every change, deletions
+  // Records as the source has them, sealed (until version 4 kept them in the clear). `seq` moves on with every change, deletions
   // included, so a subscription can go on from the last one it synced.
   await tx.query(`create sequence ${s}.record_seq`);
   await tx.query(`create table ${s}.records (
@@ -182,4 +191,97 @@ async function version2(tx: Tx, s: string): Promise<void> {
  */
 async function version3(tx: Tx, s: string): Promise<void> {
   await tx.query(`alter table ${s}.records alter column record_key type text collate "C"`);
+}
+
+/** Records read in one statement while version 4 opens them. */
+const OPEN_BATCH = 500;
+
+/**
+ * Records in the clear, and their event time. The key is used only when there are records to open:
+ * a schema with none (new, or never written to, or whose records were all deleted at the source)
+ * moves on with any key.
+ *
+ * A record's data was sealed with the host's key; it is now JSON the database keeps as it is, so a
+ * table's records can be read by their values and their event time without opening each one
+ * (encryption at rest is the database's own). Tokens stay sealed. Each record kept is opened with
+ * the key it was sealed with, and its event time worked out from its table's time field
+ * (event-time.ts); a record the key does not open stops the migration, and its transaction leaves
+ * every record as it was.
+ */
+async function version4(tx: Tx, s: string, sealer: Sealer): Promise<void> {
+  await tx.query(
+    `alter table ${s}.records add column plain jsonb, add column event_at timestamptz`,
+  );
+  const { rows: declared } = await tx.query<{
+    source_account_id: string;
+    slot: string;
+    timezone: string;
+    definition: TableDocument;
+  }>(
+    `select t.source_account_id, t.slot, l.timezone, t.definition
+     from ${s}.layout_tables t join ${s}.layouts l using (source_account_id, slot)`,
+  );
+  const tables = new Map(
+    declared.map((t) => [`${t.source_account_id}\n${t.slot}\n${t.definition.name}`, t]),
+  );
+  let after: readonly string[] | undefined;
+  for (;;) {
+    const { rows } = await tx.query<{
+      source_account_id: string;
+      slot: string;
+      table_name: string;
+      record_key: string;
+      data: string;
+      seq: string;
+    }>(
+      `select source_account_id, slot, table_name, record_key, data, seq::text as seq from ${s}.records
+       where not deleted
+         ${after === undefined ? "" : "and (source_account_id, slot, table_name, record_key) > ($2, $3, $4, $5)"}
+       order by source_account_id, slot, table_name, record_key limit $1`,
+      [OPEN_BATCH, ...(after ?? [])],
+    );
+    for (const r of rows) {
+      // Named by its table and sequence number, which the host can look up: not by its source key
+      // or its source account, which can say who it is about, and errors reach logs.
+      const where = `of the table ${r.slot}.${r.table_name} with seq ${r.seq}`;
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(
+          sealer.open(
+            r.data,
+            recordContext(r.source_account_id, r.slot, r.table_name, r.record_key),
+          ),
+        ) as Record<string, unknown>;
+      } catch (err) {
+        throw new Error(
+          `connector-core: moving records out of their seal (layout version 4) needs the key they were written with, and the key given does not open the record ${where}; run the migration with that key (the \`key\` the host gave connector-core when it wrote them). Nothing was migrated.`,
+          { cause: err },
+        );
+      }
+      // Checked when it was written, except in the fields of a type this build does not know.
+      if (!storable(data)) {
+        throw new Error(
+          `connector-core: the record ${where} has text the database cannot keep as JSON (a NUL or a lone surrogate); nothing was migrated`,
+        );
+      }
+      const table = tables.get(`${r.source_account_id}\n${r.slot}\n${r.table_name}`);
+      const at = table ? eventTime(table.definition, table.timezone, data) : null;
+      await tx.query(
+        `update ${s}.records set plain = $5, event_at = ${toTimestamp("$6")}
+         where source_account_id = $1 and slot = $2 and table_name = $3 and record_key = $4`,
+        [r.source_account_id, r.slot, r.table_name, r.record_key, JSON.stringify(data), at],
+      );
+    }
+    const last = rows.at(-1);
+    if (rows.length < OPEN_BATCH || !last) break;
+    after = [last.source_account_id, last.slot, last.table_name, last.record_key];
+  }
+  await tx.query(`alter table ${s}.records drop column data`);
+  await tx.query(`alter table ${s}.records rename column plain to data`);
+  // A table's records by event time, the key's order among equal times: what `records()` pages
+  // when given a range. Records with no event time are never read that way.
+  await tx.query(
+    `create index records_by_event_at on ${s}.records (source_account_id, slot, table_name, event_at, record_key)
+     where event_at is not null`,
+  );
 }

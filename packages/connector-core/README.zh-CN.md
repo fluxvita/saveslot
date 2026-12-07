@@ -45,7 +45,7 @@ connector-core 是**库，不是服务**。宿主服务创建它，把它挂在�
 | **来源账户** | 每个账号每种来源一个。这个账号在这个来源上的所有设备、所有授权都报进同一个来源账户，记录只存一份。 |
 | **连接** | 报进来源账户的一次设备安装或一次厂商授权，有自己的凭证。同一次安装再连接一次，会换一个新凭证。 |
 | **结构** | 连接器用 `addSlot`、`addTable` 声明的内容：它的记录在 connector-core 里怎么存。不是服务里的 slot。 |
-| **记录** | 来源里的一条记录，按来源键保存，加密存放。 |
+| **记录** | 来源里的一条记录，按来源键保存，以 JSON 明文存放；表有事件时间的，旁边存着它的事件时间。 |
 | **订阅** | 服务里的一个 slot 取用某张来源表的部分字段，写进自己的一张表；带一个为它签发的服务连接。 |
 
 ## 安装
@@ -80,14 +80,14 @@ setInterval(() => void core.catchUp(), 60_000);
 | 选项 | 必填 | |
 |---|---|---|
 | `database` | 是 | 一个 `CoreDatabase`：PostgreSQL 用 `pgPoolDatabase(pool)`，PGlite 用 `pgliteDatabase(db)`，也可以自己实现（`query` 和 `transaction`）。 |
-| `key` | 是 | 32 字节。用来加密记录和订阅令牌（AES-256-GCM）。放在库外面；丢了它，用它加密的内容就打不开了。 |
+| `key` | 是 | 32 字节。用来加密订阅令牌（AES-256-GCM）；记录不加密（见[安全](#安全)）。放在库外面；丢了它，用它加密的内容就打不开了。 |
 | `saveslot` | 是 | `{ baseUrl, fetch? }`：订阅写入的服务；`fetch` 用于自定义传输（本地开发时走 unix socket）。 |
 | `schema` | 否 | 表所在的 PostgreSQL schema，默认 `connector_core`：小写字母、数字和下划线。 |
 | `now` | 否 | 时钟，测试用。 |
 | `onSynced` | 否 | 某个订阅把变化写进 slot 之后调用：`{ account, subscription, slot, records, skipped }`（`skipped`：slot 拒收、被搁置的记录数）。 |
 | `onSyncError` | 否 | 同步失败后调用。下次有变化或补齐时会重试。 |
 
-`migrate()` 在表不存在时建表，每次启动都可以调用，几个进程同时调用也可以：它们依次进行。由更新的版本建的库会被拒绝。
+`migrate()` 在表不存在时建表，每次启动都可以调用，几个进程同时调用也可以：它们依次进行。由更新的版本建的库会被拒绝。早先版本建的表，它也升级到这一版，和要升到的版本号在同一个事务里：要么整个完成，要么什么都没做，失败了下次从原样重来。从加密记录升到明文记录（结构版本 4）时要用 `key` 解开每一条记录，所以要传当初加密这些记录的密钥；有一条解不开，迁移就停下并报错说明，一切保持原样。没有要解开的记录时（新库，或从没写过记录的库），传哪个密钥都行。这一步在一个事务里读写全部记录：库很大时，要留出相应的时间和空间。**在已有记录的库上跑这一步之前，静态加密必须已经覆盖记录会到的所有地方**（见[安全](#安全)）：从这一步起，记录以明文写进表和预写日志（WAL）。升级前先停掉旧版本的进程：迁移进行时它们会等着，迁移之后它们会出错（新的列类型拒绝它们对记录的读写，它们的 `migrate()` 也拒绝更新的版本），所以不会写进加密的记录，但这期间向它们上报的连接器会收到错误。
 
 ## 连接连接器
 
@@ -126,7 +126,7 @@ connector-core 接 SDK 调用的四个操作，形状和服务相同：
 |---|---|
 | `GET /v1/slots/{slot}` | 返回连接器声明的结构；还没声明时返回 `404 not_found`。 |
 | `GET /v1/slots/{slot}/tables?tables=…` | 返回声明的表、字段和来源键。 |
-| `POST /v1/drafts` | 建结构：每张表都要有来源键（`externalKey`），记录按来源给的 ID 保存。结构建好后不能修改。 |
+| `POST /v1/drafts` | 建结构：每张表都要有来源键（`externalKey`），记录按来源给的 ID 保存。`timezone` 必须是 `UTC` 或运行环境认识的时区名（如 `Asia/Shanghai`），和服务的要求一样（`422 validation_failed`，`timezone_unknown`）。结构建好后不能修改。 |
 | `POST /v1/writes` | 按来源键写入：`update` 保存记录（没发的字段保留原值），`revoke` 标记来源已删除，并丢掉它的数据。 |
 
 - 记录原样再报不写入（`unchanged`）；变了是 `updated`；撤销过的记录再写会恢复，按新记录算。
@@ -145,7 +145,8 @@ const page = await core.records(account, sources[0].id, {
   slot: "health_connect",
   table: "weight",
   limit: 50,        // 不给时 50，最多 200
-  cursor: undefined // 上一页的 `next`
+  cursor: undefined, // 上一页的 `next`
+  time: undefined,  // 事件时间的范围：{ from?, to? }，见下
 });
 // { records: [{ key: { record_id: "w1" }, fields: { record_id: "w1", start_at: "…", kg: 61.2 },
 //               deleted: false, updatedAt: "2026-12-01T08:00:00.000Z", seq: 17 }],
@@ -154,11 +155,36 @@ const page = await core.records(account, sources[0].id, {
 ```
 
 - 只能读这个账号自己的来源账户：别的账号的返回 `404 not_found`（`reason: source_account`），和不存在一样。结构里没有的 slot 或表返回 `404 not_found`（`reason: source_table`）；slot 和表名不分大小写。
-- `fields` 是连接器写的值，用宿主的密钥解开，含来源键的字段。`table` 是连接器声明的这张表，用来给列起名（见[各语言里的名字](#各语言里的名字)）和读字段的类型。
+- `fields` 是连接器写的值，含来源键的字段，按名字读：它们以数据库里的 JSON 对象存放，键不保留写入时的顺序。`table` 是连接器声明的这张表，用来给列起名（见[各语言里的名字](#各语言里的名字)）和读字段的类型。
 - 来源删掉的记录也列出，标 `deleted: true`，字段只有来源键（来源删除时数据就丢掉了），页面可以显示为已删除。
 - 记录按来源键排序（按字节）。游标是不透明的，只对给出它的那个来源账户的那张表有效；别的返回 `400 invalid_argument`（`reason: cursor`）。翻页时每条记录只出现一次，翻页过程中记录有变化也一样：记录位置不变，变了的读到那一页时显示新值。
 - `limit` 不在 1–200 之间返回 `400 invalid_argument`（`reason: limit`）。
 - 这里不改任何记录：记录是来源的，只有它的连接器能改。
+
+### 按事件时间的范围读
+
+事件类表（`time: { type: "event", field }`）在每条记录写入时，从它的时间字段算出**事件时间**存在旁边，`records` 按索引读其中一段：
+
+```ts
+const night = await core.records(account, sources[0].id, {
+  slot: "health_connect",
+  table: "sleep",
+  time: { from: "2026-12-01T00:00:00+08:00", to: new Date("2026-12-02T00:00:00+08:00") },
+});
+```
+
+- 含 `from`，不含 `to`；两头都可以不给，表示那一头不设限（`time: {}` 是所有有事件时间的记录）。两者都是精确到毫秒的时刻：`Date`，或带偏移（`Z` 或 `±hh:mm`）的 RFC 3339 文本，毫秒以后的位只能是 0。不带偏移的文本、只有日期、不存在的日期或时间（`2026-02-30`、`24:00`）、比毫秒更精确、`time` 里除 `from` 和 `to` 以外的键、`from` 晚于 `to`、表不是事件类表，返回 `400 invalid_argument`（`reason: time`）。
+- 事件时间是一个时刻，由时间字段的值算出：
+
+  | 时间字段 | 事件时间 |
+  |---|---|
+  | 带偏移的 `zoned_datetime`（`2026-11-30T23:00:00+08:00[Asia/Shanghai]`） | 就是那个时刻；时区名不改变它。 |
+  | 不带偏移的 `zoned_datetime`（`2026-11-30T23:00:00[Asia/Shanghai]`、`2026-11-30T23:00:00`） | 在它写的时区里的那个当地时间；没写时区时，用结构的 `timezone`。 |
+  | `date`（`2026-12-01`） | 结构的 `timezone` 里那一天的开始，和服务按 slot 时区算事件哪一天一致。 |
+
+  时区跳过的当地时间（拨快时钟）按变化前的偏移读，所以纽约跳过 02:00–03:00 那天的 `02:30` 是当地 `03:30`；时区里出现两次的当地时间（拨慢时钟）取较早的那个。时间字段没有值、时间字段是别的类型、运行环境不认识的时区，都没有事件时间。新建结构时会检查时区（见上）；早先版本用运行环境不认识的时区建的结构保持原样，它的日期和当地时间没有事件时间。
+- 这样读出的页里只有有事件时间的记录：来源删掉的记录（数据连同事件时间都已丢掉）和没有事件时间的记录不在其中。不给 `time` 时，表里的记录照旧全都在。
+- 按事件时间排序，事件时间相同的按来源键。游标属于这个顺序：给了 `time` 读出的游标只能接着给 `time` 用，没给的只能接着不给用；用错返回 `400 invalid_argument`（`reason: cursor`）。翻页之间范围可以变，游标从上一页最后一条之后接着读。和按来源键的顺序不同，翻页过程中记录有变化时，这个顺序不保证每条只出现一次：事件时间挪到游标之前的记录读不到，挪到游标之后的可能出现两次。
 
 `sources(account)` 给出每张表的计数，用来列「表名和条数」：
 
@@ -257,7 +283,7 @@ sequenceDiagram
 | `connections(account)` | 账号的连接，新的在前：`id`、`sourceAccount`、`source`、`installation`、`label`、`status`、`createdAt`、`lastReportAt`。 |
 | `disconnect(account, id)` | 停用一个连接；不是这个账号的返回 `404`。已上报的数据保留。 |
 | `sources(account)` | 来源账户、记录数、结构、表和字段，以及每张表的 `counts`（保存着的 `records`、来源删掉的 `deleted`）。 |
-| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | 一张表的记录，只读，分页：`{ records: [{ key, fields, deleted, updatedAt, seq }], table, next }`。来源删掉的也列出并标记；按来源键排序；`limit` 默认 50，最多 200。 |
+| `records(account, sourceAccount, { slot, table, cursor?, limit?, time? })` | 一张表的记录，只读，分页：`{ records: [{ key, fields, deleted, updatedAt, seq }], table, next }`。来源删掉的也列出并标记；按来源键排序；`limit` 默认 50，最多 200。给了 `time: { from?, to? }` 时，只给事件类表里事件时间在这个范围内的记录，按事件时间排序（[按事件时间的范围读](#按事件时间的范围读)）。 |
 | `subscribe(request)` | 建目标表并回填，返回订阅。 |
 | `subscriptions(account, slot?)` | 每个订阅：取了什么、写到哪、`lastSyncAt`、`lastError`、`behind`（还没同步的变化数）、`skipped`（slot 拒收的记录数）、`connection`（它写入用的服务连接，宿主据此把它和用户自己的 Agent、密钥区分开）。 |
 | `skipped(account, id)` | 订阅的 slot 拒收的记录：`recordKey`、服务的 `code` 和 `message`、`at`。 |
@@ -289,16 +315,20 @@ sequenceDiagram
 | 404 | `not_found` | 没有这个操作（`reason: route`），或结构还没建（`reason: slot`） |
 | 404 | `unknown_table` | 写入的表连接器没声明过 |
 | 400 | `invalid_argument` | 请求或路径格式不对（`param` 指出哪一处）、不是按来源键写入、`idempotency_key_reuse` |
-| 422 | `validation_failed` | 表没有来源键（`external_key_required`）、字段没声明过（`unknown_field`）、值不符合字段（`details[]`） |
+| 422 | `validation_failed` | 表没有来源键（`external_key_required`）、字段没声明过（`unknown_field`）、值不符合字段（`details[]`）、connector-core 不检查其类型的字段里有数据库无法存成 JSON 的文本（NUL 字符或落单的代理项，`malformed`） |
 | 413 | `too_large` | 超过 500 个操作 |
 | 501 | `not_in_this_version` | 修改已建好的结构 |
 
-账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源账户、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表或只有来源键、订阅的连接没给 `id`，或 `records` 的 `limit`、`cursor` 不合法，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
+账号相关的方法抛 `CoreError`（`status`、`code`、`message`），供宿主转成自己的应答：连接、来源账户、来源表、订阅不存在或不是这个账号的，`404`；字段不属于这张表或只有来源键、订阅的连接没给 `id`，或 `records` 的 `limit`、`cursor`、`time` 不合法，`400`；目标表的来源键不同、或建表要等用户确认，`409`。
 
 ## 安全
 
 - connector-core 信任宿主说的登录者：请求没证明的账号，不要传进来。
-- 凭证只存 SHA-256 摘要；记录和订阅令牌用宿主的密钥加密，每一份都和它所在的行绑定。
+- 凭证只存 SHA-256 摘要。订阅的服务令牌用宿主的密钥加密（AES-256-GCM），和它所在的行绑定。
+- 记录以 JSON 明文存放，这样才能按值和事件时间读，不必逐条解开。能读这个库、或从它复制出去的任何东西的人，就能读到记录。**记录的静态加密由部署负责**，connector-core 既不做也不检查：
+  - 数据库的存储（托管 PostgreSQL 的存储加密、加密的卷或磁盘）；PGlite 是它的数据目录所在的卷或磁盘；
+  - 所有复制它的东西：物理和逻辑副本、预写日志（WAL）归档和时间点恢复的存储、备份、`pg_dump` 的输出和其他导出；
+  - 在已有的库迁移到结构版本 4 之前就要到位：从那时起记录以明文写进表和预写日志。之前的备份里记录是加密的（用 `key` 解开），之后的是明文。
 - 订阅用的服务连接只限它的 slot，在用户自己的会话里签发：connector-core 拿到的权限不会超过用户给的。
 - 第三方令牌（邮箱的、运动平台的）留在连接器里，不经过 connector-core。
 

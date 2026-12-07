@@ -45,7 +45,7 @@ connector-core is a **library, not a service**. A host server creates it, mounts
 | **Source account** | One per account and source. Every device or authorization of that account for that source reports into it, so records are kept once. |
 | **Connection** | One device installation or one vendor authorization reporting into a source account, with its own credential. Connecting the same installation again replaces its credential. |
 | **Layout** | What a connector declares with `addSlot` / `addTable`: how its records are laid out in connector-core. It is not a slot of the service. |
-| **Record** | One record of the source, kept by its source key, sealed at rest. |
+| **Record** | One record of the source, kept by its source key, in the clear as JSON, with its event time when its table has one. |
 | **Subscription** | A slot of the service taking chosen fields of one source table into a table of its own, with a service connection issued for it. |
 
 ## Install
@@ -80,14 +80,14 @@ setInterval(() => void core.catchUp(), 60_000);
 | Option | Required | |
 |---|---|---|
 | `database` | Yes | A `CoreDatabase`: `pgPoolDatabase(pool)` for PostgreSQL, `pgliteDatabase(db)` for PGlite, or your own (`query` and `transaction`). |
-| `key` | Yes | 32 bytes. Seals records and subscription tokens (AES-256-GCM). Keep it outside the database; losing it loses what is sealed with it. |
+| `key` | Yes | 32 bytes. Seals subscription tokens (AES-256-GCM); records are not sealed (see [Security](#security)). Keep it outside the database; losing it loses what is sealed with it. |
 | `saveslot` | Yes | `{ baseUrl, fetch? }`: the service the subscriptions write to; `fetch` for a transport of your own (a unix socket in local development). |
 | `schema` | No | The PostgreSQL schema of its tables, `connector_core` by default: lower-case letters, digits and underscores. |
 | `now` | No | The clock, for tests. |
 | `onSynced` | No | After a subscription took changes into its slot: `{ account, subscription, slot, records, skipped }` (`skipped`: records the slot refused, set aside). |
 | `onSyncError` | No | After a sync failed. It is tried again on the next change or catch-up. |
 
-`migrate()` creates the tables when they are not there and can run at every start, also from several processes at once: they take their turn. A database made by a newer version is refused.
+`migrate()` creates the tables when they are not there and can run at every start, also from several processes at once: they take their turn. A database made by a newer version is refused. It also brings tables an earlier version made up to this one, in one transaction with the version it moves to: done whole or not at all, and run again from where the tables were when it failed. Moving from sealed records to records in the clear (layout version 4) opens every record with `key`, so pass the key the records were sealed with; a record it does not open stops the migration, with an error that says so, and leaves everything as it was. Where there is no record to open (a new database, or one never written to), any key does. That step reads and rewrites every record in one transaction: on a large database, give it the time and the room that takes. **Before it runs on a database that has records, encryption at rest must already be in place** for everything the records reach (see [Security](#security)): from that step on they are written in the clear, to the table and to the write-ahead log. Stop the processes of an earlier build before it: while it runs they wait for it, and after it they fail (their writes and reads of records are refused by the new column type, and their `migrate()` refuses the newer version), so nothing sealed is written, but a connector reporting to them meanwhile gets errors.
 
 ## Connect a connector
 
@@ -126,7 +126,7 @@ connector-core answers the four operations the connector SDK calls, in the servi
 |---|---|
 | `GET /v1/slots/{slot}` | The layout the connector declared, or `404 not_found` before it declared one. |
 | `GET /v1/slots/{slot}/tables?tables=…` | The declared tables, their fields and source keys. |
-| `POST /v1/drafts` | Creates the layout: every table needs a source key (`externalKey`); records are kept by the ID the source gives them. A layout once made is not changed. |
+| `POST /v1/drafts` | Creates the layout: every table needs a source key (`externalKey`); records are kept by the ID the source gives them. Its `timezone` must be `UTC` or a zone name such as `Asia/Shanghai` that the runtime knows, as the service requires (`422 validation_failed`, `timezone_unknown`). A layout once made is not changed. |
 | `POST /v1/writes` | Writes by source key: `update` keeps the record (fields not sent keep their value), `revoke` marks it deleted at the source and drops its data. |
 
 - A record sent again as it is kept writes nothing (`unchanged`); a changed one is `updated`; a revoked one written again comes back, as a new record.
@@ -145,7 +145,8 @@ const page = await core.records(account, sources[0].id, {
   slot: "health_connect",
   table: "weight",
   limit: 50,        // 50 when left out, at most 200
-  cursor: undefined // the `next` of the page before
+  cursor: undefined, // the `next` of the page before
+  time: undefined,  // a range of event time: { from?, to? }, below
 });
 // { records: [{ key: { record_id: "w1" }, fields: { record_id: "w1", start_at: "…", kg: 61.2 },
 //               deleted: false, updatedAt: "2026-12-01T08:00:00.000Z", seq: 17 }],
@@ -154,11 +155,36 @@ const page = await core.records(account, sources[0].id, {
 ```
 
 - Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), as if it were not there. A slot or table the layout does not have is `404 not_found` (`reason: source_table`); the slot and the table are found whatever their case.
-- `fields` are the values the connector wrote, opened with the host key, the source key's included. `table` is the table as the connector declared it, for naming the columns (see [Names in people's languages](#names-in-peoples-languages)) and reading the fields' types.
+- `fields` are the values the connector wrote, the source key's included, by name: they are kept as JSON objects are in the database, whose keys do not keep the order they were written in. `table` is the table as the connector declared it, for naming the columns (see [Names in people's languages](#names-in-peoples-languages)) and reading the fields' types.
 - Records the source deleted are included, with `deleted: true` and their source key as their only fields (their data is dropped when the source deletes them), so the page can show them as deleted.
 - Records come in the order of their source key (by its bytes). The cursor is opaque and belongs to the table it was given for, of that source account; another one is `400 invalid_argument` (`reason: cursor`). Paging visits every record once, also when records change between pages: a record keeps its place, a changed one shows its new values when its page is read.
 - `limit` out of 1–200 is `400 invalid_argument` (`reason: limit`).
 - Nothing here changes a record: the records are the source's, only its connector changes them.
+
+### By a range of event time
+
+An event table (`time: { type: "event", field }`) keeps each record's **event time** beside it, from its time field when it is written, and `records` reads a range of it from an index:
+
+```ts
+const night = await core.records(account, sources[0].id, {
+  slot: "health_connect",
+  table: "sleep",
+  time: { from: "2026-12-01T00:00:00+08:00", to: new Date("2026-12-02T00:00:00+08:00") },
+});
+```
+
+- `from` is included and `to` is not; either can be left out, for a range open on that side (`time: {}` is every record with an event time). Each is an instant to the millisecond: a `Date`, or RFC 3339 text with its offset (`Z` or `±hh:mm`), digits past the millisecond only if they are zeros. Text without an offset, a date alone, a date or time that is not one (`2026-02-30`, `24:00`), more precision than a millisecond, a key of `time` other than `from` and `to`, `from` after `to`, or a table that is not an event table is `400 invalid_argument` (`reason: time`).
+- The event time is an instant, worked out from the time field's value:
+
+  | Time field | Event time |
+  |---|---|
+  | `zoned_datetime` with an offset (`2026-11-30T23:00:00+08:00[Asia/Shanghai]`) | That instant; the zone name does not change it. |
+  | `zoned_datetime` without an offset (`2026-11-30T23:00:00[Asia/Shanghai]`, `2026-11-30T23:00:00`) | That local time in the zone it names, or in the layout's `timezone` when it names none. |
+  | `date` (`2026-12-01`) | The start of that day in the layout's `timezone`, as the service counts an event's day in the slot's time zone. |
+
+  A local time the zone skips (clocks set forward) is read with the offset before the change, so `02:30` on a day New York skips 02:00–03:00 is `03:30` local; a local time the zone has twice (clocks set back) is the earlier of the two. A record whose time field has no value, a time field of another type, and a zone the runtime does not know give no event time. A new layout's time zone is checked (above); a layout an earlier build made with a zone the runtime does not know keeps it, and its dates and local times have no event time.
+- Only records with an event time are in such a page: records the source deleted (their data, event time included, is dropped) and records without one are left out. Read without `time`, the table's records are all there, as before.
+- The pages come in order of event time, records of the same event time by source key. Their cursor belongs to that order: a cursor of a page read with `time` goes on only with `time`, and one read without it only without it; the other is `400 invalid_argument` (`reason: cursor`). The range may change between pages; the cursor goes on from the last record given. Unlike the key order, this order does not promise every record once when records change between pages: a record whose event time moves to before the cursor is not given, and one that moves to after it may be given twice.
 
 `sources(account)` gives each table's counts, for a list of "table and how many":
 
@@ -257,7 +283,7 @@ sequenceDiagram
 | `connections(account)` | The account's connections, newest first: `id`, `sourceAccount`, `source`, `installation`, `label`, `status`, `createdAt`, `lastReportAt`. |
 | `disconnect(account, id)` | Stops a connection; `404` when it is not the account's. What it reported stays. |
 | `sources(account)` | Source accounts, their record counts, layouts, tables and fields, and each table's `counts` (`records` kept, `deleted`). |
-| `records(account, sourceAccount, { slot, table, cursor?, limit? })` | One table's records, read-only, in pages: `{ records: [{ key, fields, deleted, updatedAt, seq }], table, next }`. Deleted records included and marked; ordered by source key; `limit` 50 by default, at most 200. |
+| `records(account, sourceAccount, { slot, table, cursor?, limit?, time? })` | One table's records, read-only, in pages: `{ records: [{ key, fields, deleted, updatedAt, seq }], table, next }`. Deleted records included and marked; ordered by source key; `limit` 50 by default, at most 200. With `time: { from?, to? }`, only the records of an event table whose event time is in that range, ordered by event time ([By a range of event time](#by-a-range-of-event-time)). |
 | `subscribe(request)` | Creates the target table, fills it; the subscription. |
 | `subscriptions(account, slot?)` | Each subscription: what it takes, where, `lastSyncAt`, `lastError`, `behind` (changes not synced yet), `skipped` (records the slot refused), and `connection` (the service connection it writes with, so the host can keep it out of the person's own agents and keys). |
 | `skipped(account, id)` | The records a subscription's slot refused: `recordKey`, the service's `code` and `message`, `at`. |
@@ -289,16 +315,20 @@ Gateway calls answer the service's error body, `{ "error": { "code", "message", 
 | 404 | `not_found` | No such operation (`reason: route`), or the layout is not made yet (`reason: slot`) |
 | 404 | `unknown_table` | A write names a table the connector did not declare |
 | 400 | `invalid_argument` | A malformed request or path (`param` names the part), a write not by source key, `idempotency_key_reuse` |
-| 422 | `validation_failed` | A table without a source key (`external_key_required`), a field not declared (`unknown_field`), values that do not fit their fields (`details[]`) |
+| 422 | `validation_failed` | A table without a source key (`external_key_required`), a field not declared (`unknown_field`), values that do not fit their fields (`details[]`), text the database cannot keep as JSON (a NUL character or a lone surrogate) in a field of a type connector-core does not check (`malformed`) |
 | 413 | `too_large` | More than 500 ops |
 | 501 | `not_in_this_version` | Changing a layout once made |
 
-The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's or only its source key, a subscription's connection without its `id`, and a `limit` or `cursor` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
+The account functions throw `CoreError` (`status`, `code`, `message`) for what the host should answer: `404` for another account's or a missing connection, source account, source table or subscription; `400` for fields that are not the table's or only its source key, a subscription's connection without its `id`, and a `limit`, `cursor` or `time` of `records` that is not valid; `409` for a target table with another source key or one waiting for the user's confirmation.
 
 ## Security
 
 - connector-core trusts the host to say who is signed in: never pass an account the request did not prove.
-- A credential is stored only as its SHA-256 digest; records and subscription tokens are sealed with the host's key, each bound to its row.
+- A credential is stored only as its SHA-256 digest. A subscription's service token is sealed with the host's key (AES-256-GCM), bound to its row.
+- Records are kept in the clear, as JSON, so that they can be read by their values and their event time without opening each one. Who can read the database, or anything copied from it, can read the records. **Encryption at rest of the records is the deployment's**, and connector-core neither does nor checks any of it:
+  - the database's storage (a managed PostgreSQL's storage encryption, an encrypted volume or disk); for PGlite, the volume or disk its data directory is on;
+  - everything that copies it: physical and logical replicas, write-ahead log archives and point-in-time recovery storage, backups, `pg_dump` output and other exports;
+  - in place before an existing database is migrated to layout version 4: from then on records are written in the clear, to the table and the write-ahead log. Backups taken before that hold sealed records (opened with `key`); backups taken after hold them in the clear.
 - A subscription writes with a service connection limited to its slot, issued in the person's own session: connector-core never holds more than the person granted.
 - Third-party tokens (a mailbox's, a fitness service's) stay with the connector; they never pass through connector-core.
 

@@ -23,12 +23,11 @@ let core: ConnectorCore;
 let pg: TestDatabase;
 let time: Clock;
 let token: string;
-let sourceAccount: string;
 
 beforeEach(async () => {
   time = clock();
   ({ core, pg } = await newCore({ now: () => time.now }));
-  ({ token, sourceAccount } = await connected(core));
+  ({ token } = await connected(core));
 });
 
 const draft = (body: unknown) => call(core, "POST", "/v1/drafts", { token, body });
@@ -43,24 +42,27 @@ async function seqs(): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((r) => [r.record_key, Number(r.seq)]));
 }
 
-/** A record as kept, opened. */
+/** A record as kept. */
 async function opened(id: string, slot = "health", table = "sleep") {
   const key = JSON.stringify([id.normalize("NFC")]);
-  const { rows } = await pg.query<{ data: string; deleted: boolean }>(
-    "select data, deleted from connector_core.records where slot = $1 and table_name = $2 and record_key = $3",
+  const { rows } = await pg.query<{
+    data: Record<string, unknown> | null;
+    event_at: Date | null;
+    deleted: boolean;
+  }>(
+    "select data, event_at, deleted from connector_core.records where slot = $1 and table_name = $2 and record_key = $3",
     [slot, table, key],
   );
   const row = rows[0];
   if (!row) return undefined;
-  // What the source deleted keeps no data.
+  // What the source deleted keeps no data, and no event time.
   if (row.deleted) {
-    if (row.data !== "") throw new Error(`a deleted record keeps data: ${row.data}`);
+    if (row.data !== null || row.event_at !== null) {
+      throw new Error(`a deleted record keeps data: ${JSON.stringify(row)}`);
+    }
     return { data: {} as Record<string, unknown>, deleted: true };
   }
-  const data = JSON.parse(
-    sealer(KEY).open(row.data, `record:${sourceAccount}:${slot}:${table}:${key}`),
-  ) as Record<string, unknown>;
-  return { data, deleted: row.deleted };
+  return { data: row.data ?? {}, deleted: row.deleted };
 }
 
 describe("the routes", () => {
@@ -781,29 +783,91 @@ describe("a revoke by source key", () => {
   });
 });
 
+describe("a layout's time zone", () => {
+  it("is refused when it is not UTC or a zone name the runtime knows, as the service refuses it", async () => {
+    for (const timezone of ["Mars/Olympus", "Asia/Shanghaii", "PRC", "+08:00", "utc"]) {
+      const r = await draft(layoutDocument("zoned", [sleepTable()], { timezone }));
+      expect(r.status, timezone).toBe(422);
+      expect(r.body["error"]).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "timezone", code: "timezone_unknown" }],
+      });
+    }
+    expect((await draft(layoutDocument("zoned", [sleepTable()], { timezone: "UTC" }))).status).toBe(
+      200,
+    );
+  });
+});
+
 describe("records at rest", () => {
   it("keep no data of a record the source deleted, only its key", async () => {
     await write(core, token, [nightOp("n1", { app: "com.example.secret-watch" })]);
     await write(core, token, [revokeOp("n1")]);
-    const { rows } = await pg.query<{ data: string; digest: string; deleted: boolean }>(
-      "select data, digest, deleted from connector_core.records",
-    );
-    expect(rows).toEqual([{ data: "", digest: "", deleted: true }]);
+    const { rows } = await pg.query<{
+      data: unknown;
+      event_at: unknown;
+      digest: string;
+      deleted: boolean;
+    }>("select data, event_at, digest, deleted from connector_core.records");
+    expect(rows).toEqual([{ data: null, event_at: null, digest: "", deleted: true }]);
   });
 
-  it("are sealed: the plain values are nowhere in the table, and another key does not open them", async () => {
-    await write(core, token, [nightOp("n1", { app: "com.example.secret-watch" })]);
-    const { rows } = await pg.query<Record<string, unknown>>(
-      "select * from connector_core.records",
+  it("are kept in the clear as JSON, with their event time beside them", async () => {
+    await write(core, token, [nightOp("n1", { app: "com.example.watch" })]);
+    const { rows } = await pg.query<{ data: unknown; event_at: Date | null; kind: string }>(
+      "select data, event_at, jsonb_typeof(data) as kind from connector_core.records",
     );
-    expect(JSON.stringify(rows)).not.toContain("secret-watch");
-    expect(JSON.stringify(rows)).not.toContain("Asia/Shanghai");
-    const data = rows[0]?.["data"] as string;
-    const context = `record:${sourceAccount}:health:sleep:["n1"]`;
-    expect(() => sealer(new Uint8Array(32).fill(8)).open(data, context)).toThrow();
-    expect(JSON.parse(sealer(KEY).open(data, context))).toMatchObject({
-      app: "com.example.secret-watch",
-    });
+    expect(rows).toEqual([
+      {
+        data: {
+          record_id: "n1",
+          started_at: "2026-11-30T23:00:00+08:00[Asia/Shanghai]",
+          minutes: 420,
+          app: "com.example.watch",
+        },
+        event_at: new Date("2026-11-30T15:00:00Z"),
+        kind: "object",
+      },
+    ]);
+  });
+
+  it("move their event time with the time field, and keep it when another field changes", async () => {
+    const eventAt = async () =>
+      (
+        await pg.query<{ event_at: Date | null }>(
+          "select event_at from connector_core.records where record_key = '[\"n1\"]'",
+        )
+      ).rows[0]?.event_at;
+    await write(core, token, [nightOp("n1")]);
+    await write(core, token, [
+      { ...nightOp("n1"), set: { started_at: "2026-12-01T22:30:00[Asia/Shanghai]" } },
+    ]);
+    expect(await eventAt()).toEqual(new Date("2026-12-01T14:30:00Z"));
+    await write(core, token, [{ ...nightOp("n1"), set: { minutes: 300 } }]);
+    expect(await eventAt()).toEqual(new Date("2026-12-01T14:30:00Z"));
+    // Made again after the source deleted it: from what is sent.
+    await write(core, token, [revokeOp("n1")]);
+    await write(core, token, [nightOp("n1", { started_at: "2026-12-02T23:00:00Z" })]);
+    expect(await eventAt()).toEqual(new Date("2026-12-02T23:00:00Z"));
+  });
+
+  it("refuse text the database cannot keep as JSON, in a field of a type not checked here", async () => {
+    const table = {
+      ...sleepTable("notes"),
+      fields: [...sleepTable().fields, { name: "extra", type: "geo_point" }],
+    };
+    expect((await draft(layoutDocument("notes", [table]))).status).toBe(200);
+    for (const extra of ["a\u0000b", { lat: "\ud800" }]) {
+      const r = await writes({ ops: [nightOp("n1", { extra }, "notes.notes")] });
+      expect(r.status).toBe(422);
+      expect(r.body["error"]).toMatchObject({
+        code: "validation_failed",
+        details: [{ op: 0, table: "notes.notes", field: "extra", code: "malformed" }],
+      });
+    }
+    expect(await seqs()).toEqual({});
+    // The same field with text it can keep is taken.
+    await write(core, token, [nightOp("n1", { extra: { lat: "31.2" } }, "notes.notes")]);
   });
 
   it("are the same record by a source key in NFC or NFD", async () => {
