@@ -17,7 +17,7 @@
 // Not done here: running a deletion at its due time, and so the two rows of an `executed` entry
 // the restored log has not executed (`restore_backfill` tombstones; worked out again and erased).
 // A registry holding such an entry is refused before the flow changes anything
-// (`deletion_backfill_not_implemented`, `restoreStepsOf`). A `pending` deletion whose due time has
+// (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has
 // passed is left pending, as everywhere in this version.
 //
 // Re-entry: the flow runs again under the "restore in progress" marker. Each step is found done
@@ -27,11 +27,12 @@
 
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { WriteError } from "../write/errors.ts";
 import { appendDeletion, GRACE_MS, planWithDerived } from "./deletion.ts";
 import { appendCancellation, deletionRow, planCancellation } from "./deletion-cancel.ts";
-import { planDeletionOf } from "./deletion-plan.ts";
+import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions } from "./deletion-registry.ts";
 import { randomCrockford } from "./ids.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
@@ -289,11 +290,43 @@ export async function reapplyDeletions(o: {
 }
 
 /**
- * The confirmation the restored log lacks, worked out again from the entry's sources it has and
- * appended as `system`; the entry written first, under the tenant's write lock, with the seq the
- * event gets (02 §8). A source another deletion holds or removed in the restored log is a
- * combination no timeline leaves (one pending deletion holds a source at a time; the registry's
- * order puts back a withdrawal before a later confirmation of the same source).
+ * The confirmation the restored log lacks, worked out again from the entry's sources it has, in
+ * `tx`; undefined when the log has it already (appended since the rows were read). A source another
+ * deletion holds or removed in the restored log is a combination no timeline leaves (one pending
+ * deletion holds a source at a time; the registry's order puts back a withdrawal before a later
+ * confirmation of the same source). A shape this version refuses throws as the confirmation does
+ * (`not_implemented`, with its kind).
+ */
+async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | undefined> {
+  if ((await deletionRow(tx, entry.deletion)) !== undefined) return undefined;
+  const sources = await sourcesInLog(tx, entry.sources);
+  if (sources.some((s) => s.state !== "present")) {
+    throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
+  }
+  const slots = [...new Set(sources.map((s) => s.slot))];
+  if (slots.length !== 1) {
+    throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
+  }
+  return planWithDerived(
+    tx,
+    await planDeletionOf(tx, { slot: slots[0] as string, sources: sources.map((s) => s.seq) }),
+  );
+}
+
+/** The due time a confirmation worked out again gets: a new grace period for an `intent` entry. */
+const dueAtOf = (
+  entry: DeletionEntry,
+  origin: "restored_unconfirmed" | "restored_pending",
+  now: Instant,
+): DeletionEntry["dueAt"] =>
+  origin === "restored_unconfirmed"
+    ? (new Date(Date.parse(now) + GRACE_MS).toISOString() as DeletionEntry["dueAt"])
+    : entry.dueAt;
+
+/**
+ * The confirmation the restored log lacks, worked out again (`planAgain`) and appended as
+ * `system`; the entry written first, under the tenant's write lock, with the seq the event gets
+ * (02 §8).
  */
 async function confirmAgain(
   o: {
@@ -305,25 +338,10 @@ async function confirmAgain(
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
 ): Promise<void> {
-  const dueAt =
-    origin === "restored_unconfirmed"
-      ? (new Date(Date.parse(o.now) + GRACE_MS).toISOString() as DeletionEntry["dueAt"])
-      : entry.dueAt;
+  const dueAt = dueAtOf(entry, origin, o.now);
   const written = await o.store.write(async (tx) => {
-    // Appended since the rows were read (a re-entry racing nothing: the marker keeps others out).
-    if ((await deletionRow(tx, entry.deletion)) !== undefined) return undefined;
-    const sources = await sourcesInLog(tx, entry.sources);
-    if (sources.some((s) => s.state !== "present")) {
-      throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
-    }
-    const slots = [...new Set(sources.map((s) => s.slot))];
-    if (slots.length !== 1) {
-      throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
-    }
-    const plan = await planWithDerived(
-      tx,
-      await planDeletionOf(tx, { slot: slots[0] as string, sources: sources.map((s) => s.seq) }),
-    );
+    const plan = await planAgain(tx, entry);
+    if (plan === undefined) return undefined;
     const next: DeletionEntry = {
       ...unmarked(entry),
       dueAt,
@@ -346,6 +364,78 @@ async function confirmAgain(
   if (written !== undefined && written.state === "intent") {
     await o.anchor.putDeletion(o.tenant, { ...written, state: "pending" });
   }
+}
+
+/** A confirmation or withdrawal step 4 would make that this version refuses. */
+export interface RefusedAgain {
+  readonly deletion: DeletionId;
+  /** The refused shape (`not_implemented`'s kind), or `registry_log_impossible`. */
+  readonly kind: string;
+}
+
+/**
+ * Step 4 tried before the restore writes anything (`tenant.restored`, the connection state):
+ * every confirmation and withdrawal it would append, in the registry's order, each on the log the
+ * ones before it leave, appended and applied under a savepoint and all of it rolled back, as a
+ * deletion's derived side is worked out (`planWithDerived`). Nothing is written to the anchor. The
+ * first one this version refuses, or undefined when none is: the later ones depend on it.
+ *
+ * The restore's own events come before step 4 in the flow and not here; working out a deletion
+ * reads neither (`tenant.restored` is no write; the connection state is not read by a deletion's
+ * replay, 03-deletion «补删不读主体的当前状态»), so what is refused here is what step 4 would refuse.
+ */
+export async function trialDeletions(o: {
+  readonly store: TenantStore;
+  readonly anchor: AnchorStore;
+  readonly tenant: TenantId;
+  readonly now: Instant;
+}): Promise<RefusedAgain | undefined> {
+  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
+  if (!rows.some((r) => r.step.kind === "confirm" || r.step.kind === "cancel")) return undefined;
+  const entries = new Map((await o.anchor.read(o.tenant)).deletions.map((e) => [e.deletion, e]));
+  return o.store.write(async (tx) => {
+    await tx.query("SAVEPOINT restore_deletions_trial");
+    try {
+      for (const row of rows) {
+        try {
+          if (row.step.kind === "confirm") {
+            const entry = entries.get(row.deletion) as DeletionEntry;
+            const plan = await planAgain(tx, entry);
+            if (plan === undefined) continue;
+            await appendDeletion(tx, plan, {
+              id: entry.deletion,
+              dueAt: dueAtOf(entry, row.step.origin, o.now),
+              actor: "system",
+              now: o.now,
+              origin: row.step.origin,
+              newId: () => `pi_${randomCrockford(16)}`,
+            });
+          } else if (row.step.kind === "cancel") {
+            const d = await deletionRow(tx, row.deletion);
+            if (d === undefined || d.state !== "pending") continue;
+            await appendCancellation(tx, await planCancellation(tx, d), {
+              actor: "system",
+              now: o.now,
+              origin: "restore_cancel",
+            });
+          }
+        } catch (e) {
+          if (e instanceof RestoreDeletionsError) {
+            return { deletion: row.deletion, kind: "registry_log_impossible" };
+          }
+          const detail = e instanceof WriteError ? (e.detail as Record<string, unknown>) : {};
+          if (detail["reason"] === "not_implemented") {
+            return { deletion: row.deletion, kind: String(detail["kind"] ?? "not_implemented") };
+          }
+          throw e;
+        }
+      }
+      return undefined;
+    } finally {
+      await tx.query("ROLLBACK TO SAVEPOINT restore_deletions_trial");
+      await tx.query("RELEASE SAVEPOINT restore_deletions_trial");
+    }
+  });
 }
 
 /** The withdrawal the restored log lacks, appended as `system` (`restore_cancel`). */
@@ -375,10 +465,42 @@ async function checkCleared(o: {
   readonly tenant: TenantId;
 }): Promise<void> {
   const executed = (await o.anchor.read(o.tenant)).deletions.filter((e) => e.state === "executed");
-  if (executed.length === 0) return;
-  const held = await o.store.read(async (tx) => {
+  const held = await positionsHeld(o.store, executed);
+  if (held.length > 0) throw new RestoreDeletionsError("positions_not_cleared", held);
+}
+
+/**
+ * The check above made before the restore writes anything: the entries `executed` now, and those
+ * step 4 will mark `executed`. Step 4 erases nothing in this version (running a deletion at its due
+ * time is not here), so what it would find held after is held now; refused here, the restore does
+ * not stop halfway. The deletions whose positions hold content, in the registry's order.
+ */
+export async function heldBeforehand(o: {
+  readonly store: TenantStore;
+  readonly anchor: AnchorStore;
+  readonly tenant: TenantId;
+}): Promise<DeletionId[]> {
+  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
+  const willBe = new Set(
+    rows
+      .filter((r) => r.step.kind === "mark" && r.step.state === "executed")
+      .map((r) => r.deletion as string),
+  );
+  const entries = (await o.anchor.read(o.tenant)).deletions.filter(
+    (e) => e.state === "executed" || willBe.has(e.deletion),
+  );
+  return positionsHeld(o.store, entries);
+}
+
+/** The deletions of `entries` one of whose positions holds content in the log. */
+async function positionsHeld(
+  store: TenantStore,
+  entries: readonly DeletionEntry[],
+): Promise<DeletionId[]> {
+  if (entries.length === 0) return [];
+  return store.read(async (tx) => {
     const out: DeletionId[] = [];
-    for (const e of executed) {
+    for (const e of entries) {
       const seqs = [...new Set(e.positions.map((p) => p.seq))];
       if (seqs.length === 0) continue;
       const r = await tx.query<{ seq: unknown; path: string }>(
@@ -390,5 +512,4 @@ async function checkCleared(o: {
     }
     return out;
   });
-  if (held.length > 0) throw new RestoreDeletionsError("positions_not_cleared", held);
 }
