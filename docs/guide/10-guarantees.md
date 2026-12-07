@@ -181,7 +181,7 @@ The log is append-only and never compacted, so it keeps growing; the bigger a ta
 **About who can see the data**
 
 - **saveslot itself does not encrypt data.** The first version has no application-layer encryption, let alone end-to-end encryption.
-- **Our cloud service: encrypted in transit, but we can read the data.** Data is encrypted on its way to and from the cloud service, and the credentials of connected data sources are encrypted with AES-256-GCM, with the key kept outside the database. The database and backups have no encryption at rest of their own yet. While the service is running, the saveslot process and the operations staff with permission see plaintext: the party operating this server can technically read all the data in storage. We will not read it, but that is a promise, not something that is technically impossible.
+- **Our cloud service: we can read the data.** No encryption of storage changes this. While the service is running, the saveslot process and the operations staff with permission see plaintext: the party operating this server can technically read all the data in storage. We will not read it, but that is a promise, not something that is technically impossible. What the cloud service does to protect the data is in its [Privacy Policy](https://saveslot.ai/privacy/).
 - **When you deploy it yourself, the operator is you.** Whether to encrypt the disks is up to you, and we recommend turning it on.
 - **In local mode, the data is in the data directory on your computer, as plaintext files.** We recommend turning on the operating system's built-in full-disk encryption (FileVault on macOS). The same holds for copies in system backups.
 - **An export file can be encrypted with a passphrase** (chapter 11, section 6). It protects the copy that leaves saveslot, and is not storage encryption; at the moment of export, programs on the local machine with the same permissions as you can read the data directory anyway, and if the passphrase is too weak or forgotten there is nothing to be done.
@@ -190,7 +190,7 @@ The log is append-only and never compacted, so it keeps growing; the bigger a ta
 **About the scope of the first version**
 
 - No tamper protection (the previous section).
-- No application-layer encryption (for what the cloud service encrypts, see above).
+- No application-layer encryption.
 - Permissions are divided by "action × slot": there are four actions, read, write, change schema and delete, and a connection can be limited to seeing only certain slots. Finer ones, such as showing a certain table or a certain field only to a certain agent, are not done.
 - Slots shared by several people, multi-device sync and offline writes are all not done.
 - Import can only load into an empty tenant, and cannot be merged with existing data.
