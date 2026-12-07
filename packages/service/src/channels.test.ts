@@ -183,7 +183,13 @@ describe("channels.list, channels.tables", () => {
       });
       expect(await channelsTables(served(provider), ctx(), { channel: "ch_watch" })).toEqual({
         channel: "ch_watch",
-        tables: [{ ...SLEEP_TABLE, registered: [] }],
+        tables: [
+          {
+            ...SLEEP_TABLE,
+            link: { provider: "channels", target: SLEEP_TABLE.target },
+            registered: [],
+          },
+        ],
       });
     },
     T,
@@ -224,6 +230,7 @@ describe("channels.list, channels.tables", () => {
         tables: [
           {
             ...SLEEP_TABLE,
+            link: { provider: "channels", target: SLEEP_TABLE.target },
             registered: [{ slot: "health", table: "nights", structure_version: "1", newer: true }],
           },
         ],

@@ -2182,6 +2182,8 @@ interface ChannelsTablesResult {
   tables: Array<{
     table: TableName;
     target: string;                // link.target when adding it as a linked table
+    /** The link ready made: a draft's table copies it as its link ({name, kind: "linked", description, link}). */
+    link: { provider: string; target: string };
     fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
     time: { type: "event"; field: FieldName } | { type: "none" };
     structure_version: string;

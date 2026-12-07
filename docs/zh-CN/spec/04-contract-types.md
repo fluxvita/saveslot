@@ -2185,6 +2185,8 @@ interface ChannelsTablesResult {
   tables: Array<{
     table: TableName;
     target: string;                // 加成外部只读表时 link.target 填它
+    /** 现成的 link：草稿里这张表的 link 照抄它即可（{name, kind: "linked", description, link}）。 */
+    link: { provider: string; target: string };
     fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
     time: { type: "event"; field: FieldName } | { type: "none" };
     structure_version: string;

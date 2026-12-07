@@ -76,6 +76,8 @@ function tableOut(
 ) {
   return {
     ...x,
+    // Ready made: a draft's linked table copies it as its `link` (04-contract «管理类操作»).
+    link: { provider: PROVIDER, target: x.target },
     registered: registered
       .filter((r) => r.provider === PROVIDER && r.target === x.target)
       .map((r) => ({
