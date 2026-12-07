@@ -2290,7 +2290,7 @@ type ValidationDetailCode =
   | "duplicate_entry"               // 同一个列表里重复的项：枚举值重复、键列表里同一字段出现两次、一个字段进了两个 together 组
   | "timezone_unknown"              // slot 的 timezone 不是认得的时区名
   // 外部只读表（02-architecture「外部只读表的提供方」；data-model「外部只读表的改动」）
-  | "link_target_not_found"         // link.target 不存在，或不属于这个租户（path 指到 tables/<i>/link/target）
+  | "link_target_not_found"         // link.target 不存在，或不属于这个租户（path 指到 tables/<i>/link/target）；读外部只读表时提供方那边它已经没有了（附 table，不带 path；不可重试：重新连上通道、change_link_target 改指向或删掉这张表）
   | "link_refused"                  // 提供方自己对提交方的规则拒绝了这个指向；provider_reason 是提供方给的原因
   | "linked_structure";             // 外部只读表上不能改的：改 time、fields（含字段的说明与别名），或写 external_key、entity_key、duplicate_keys、together、ref
 ```
@@ -2304,7 +2304,7 @@ type ValidationDetailCode =
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `channel`（`channels.tables`：提供方没有这个通道）/ `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |
 | `derived_readonly` | — | `table`、`base_tables: TableName[]` |
-| `validation_failed` | `write` / `schema` | `details[]`、`current_sv?`（`write` 的明细码含 `rule_eval_failed` 与 `migrate_failed`：迁移进行中带旧 `sv` 的写入对新版求值失败，拒绝这次写入而不是让切换失败） |
+| `validation_failed` | `write` / `schema`（读外部只读表时的 `link_target_not_found` 例外：由读取报） | `details[]`、`current_sv?`（`write` 的明细码含 `rule_eval_failed` 与 `migrate_failed`：迁移进行中带旧 `sv` 的写入对新版求值失败，拒绝这次写入而不是让切换失败） |
 | `read_first` | `no_read` / `task_mismatch` | `target: "row" \| "item" \| "slot" \| "table"`、`ref?: TargetRef \| ItemId \| SlotName`；`task_mismatch` 时 `read_task: string \| null`（找到的那次读取的 `task`；在别的 `task` 下读过不止一次时，取所见位置最晚的一次，位置相同时取 `task` 按码点最小的）、`task: string \| null`（这次调用的 `task`）；`null` 表示那次读取或这次调用没带 `task` |
 | `schema_incompatible` | — | `current_sv`、`changed_fields: Array<{field, change}>`（`field` 是 `"*"` 时表示整张表：这张表经 `restructure_unused` 改过结构，或已被删） |
 | `too_large` | `evidence_segment` / `request`（一次请求的证据总字节数）/ `ops`（一次写入的 op 个数）/ `evidence_segments`（一次请求的证据段数，含 `source_ref` 段）/ `request_body`（HTTP：请求体超过服务能接收的上限）/ `admission` / `result_budget` / `premise_entries` / `premise_fan_in` / `import_line`（导入的导出文件里有一行超过 16 MiB） | `limit_bytes?`、`actual_bytes?`（`evidence_segment`、`request`：字节数）；`ops` 时 `limit`、`actual`（op 个数）；`evidence_segments` 时 `limit`、`actual`（段数）；`admission` 时 `estimated_rows`、`suggested_batch`（第一版整条规则重算，代价不随请求大小变化，准入不拒绝、不报 `admission`；按受影响分区估算之后启用）；`result_budget` 时 `narrow_by: string[]`；`premise_fan_in` 时 `target: TargetRef`、`count`（目标当前被多少条有效声明指向）。这些原因都发生在落账之前；已经落账的操作回执超预算时不报错，截短并带 `omitted[]` |

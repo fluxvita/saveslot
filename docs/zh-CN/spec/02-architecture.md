@@ -314,7 +314,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
 | 时机 | 内核给提供方 | 提供方给内核 |
 |---|---|---|
 | 编译（加外部只读表、改指向） | `target`；租户；提交方（主体 ID、是用户会话还是连接、连接的 Slot 范围是否为全部） | 字段、类型、单位、精度、时间类型（事件类或无时间类）、结构版本、缺省读取窗口（天，可不给）；或拒绝 |
-| 读 | `target`；登记时的结构版本（编译结果里 `link.structure_version`）；租户；调用方（同上）；业务时间范围；要的字段；上限 | 按那个结构版本给的行；被过滤掉的部分的说明；或「这个结构版本给不了了」（附提供方现在的结构版本）；或不可用 |
+| 读 | `target`；登记时的结构版本（编译结果里 `link.structure_version`）；租户；调用方（同上）；业务时间范围；要的字段；上限 | 按那个结构版本给的行；被过滤掉的部分的说明；或「这个结构版本给不了了」（附提供方现在的结构版本）；或「这个 `target` 已经没有了」；或不可用 |
 
 - **解析在提交草稿时、写事务之外做一次**：写入串行（§7「进程、单写者、串行写」），一次网络调用放进写事务会让这个租户的写入都等它。解析在提交草稿的请求进入写队列之前完成，结果作为编译的输入；编译本身不调提供方。`schema.compiled` 在提交时写下、确认时不重新编译（09-event-format §5.5），所以要确认的草稿，确认时也不再问提供方，提供方对提交方的检查以提交那一刻为准。重放只读编译结果，不需要提供方。
 - **等待的上限**：解析与读都是 5 秒（初值，[`08-open-questions.md`](08-open-questions.md)「接口的数值与细则」），到时间没回答按「取不到」处理。计时由提供方的实现负责：内核不读时钟（K7），只等它的回答。
@@ -330,6 +330,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
 
   一份草稿里有几张外部只读表时逐个解析：遇到第一个 `unavailable` 就停，整份草稿拒绝；两个明细码对所有指向一起给出。
 - **读时按登记的结构版本**：源头的表结构会变。提供方能按登记时的结构版本给，就照旧给：源头结构变新了，已有的外部只读表照常能读，不用人去动。那个版本给不了了，提供方明说，并附它现在的结构版本；内核报 `invalid_argument`（`reason: "linked_structure_changed"`），附 `table`、登记时的结构版本与提供方现在的结构版本，提示在草稿里给这张表的 `link` 写 `"refresh": true` 重新解析（data-model「外部只读表的改动」：同一个 `target` 也再问提供方，按 `change_link_target` 的规则对字段）。不可重试：等一等不会好，重新解析一次就好。
+- **读时 `target` 已经没有了**：提供方那边这个 `target` 不在了（如用户断开了通道），提供方明说；内核照解析时的同一个原因报 `validation_failed`，明细码 `link_target_not_found`，附 `table`（读时没有草稿，不带 `path`），提示三种办法：重新连上通道、用 `change_link_target` 改指向、删掉这张表。不可重试。
 - **提供方给回的东西内核用不了**：解析时给回的表定义不合 schema 文档自己的规则：提供方的回答当作外来、未定类型的输入，在编译与写日志之前逐项查，与草稿里的字段同一套规则：名字的写法与长度、保留名、不分 ASCII 大小写重名、至多 200 个字段、类型（没有 `ref`）、精度 0–12、枚举的取值、说明（非空、至多 500 个码点、除 tab 与换行外不含控制字符、不含边界标记）、时间类型只能是事件类或无时间类且事件类的时间字段是它的日期或时刻字段、结构版本（非空、至多 256 个码点、不含控制字符）、缺省窗口（正整数天）；提供方抛出的任何东西都算（`provider_error`：一律不透传，不带它的文字、名字或任何码），接口没有的回答也算。提供方客户端要说自己的情形（部署的密钥被拒）用接口的回答，不靠抛错误：回答 `key_refused`，报 `internal`，`linked_problem` 为 `key_refused`，或者读时提供方声称按登记的结构版本给、给回的行却和编译结果的类型对不上：报 `internal`，附 `incident`（[`04-contract.md`](04-contract.md) 错误码表里的 `internal`）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志（`internal` 带 `linked_problem`，§9），不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」；也不用 `linked_structure_changed`：那是提供方明说给不了那个版本。
 - **提供方给的原因是外来内容**：至多 512 个码点（初值，08），超出的截断，并带 `provider_reason_truncated: true` 标明；MCP 里与别的用户可控内容一样放在边界之内、按同样的规则转义，不出现在边界之外（[`05-surfaces.md`](05-surfaces.md) 第 5 节「不可信边界」）；服务日志不记它，只记明细码。
 - **提供方拒绝加的理由只有两类**：`target` 不存在或不属于这个租户；提供方自己对提交方的规则。按数据源条款过滤一律在读时做、标 `linked_filtered`，从来不是拒绝加的理由。
@@ -342,7 +343,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
   - **调用与形状**（接口版本 1）：地址是配置的提供方地址（去掉末尾的 `/`）加 `/` 与调用名；请求体与应答都是 JSON（UTF-8）；能力用 `GET`，其余都用 `POST`。调用方在请求里写成 `caller: {principal, kind: "user" | "connection", all_slots: boolean}`。
     - `GET capabilities` → `{interface_versions: number[], calls: string[]}`；这一版认识的接口版本是 `1`，调用是 `resolve`、`read`、`channels`、`channel_tables`。
     - `POST resolve`：`{tenant, target, caller}` → `{outcome: "resolved", resolution}`、`{outcome: "not_found"}` 或 `{outcome: "refused", reason}`。`resolution` 是 `{fields, time, structure_version, default_window_days?}`：`fields` 每项 `{name, type, description, values?, unit?, scale?}`，`type` 是 contract-types 的 `FieldType` 除 `ref` 外；`time` 是 `{type: "event", field}` 或 `{type: "none"}`；`structure_version` 是提供方给的字符串，内核只比较相等。
-    - `POST read`：`{tenant, target, structure_version, caller, range?: {from?, to?}, fields, limits: {rows, bytes}}` → `{outcome: "rows", rows, filtered?}` 或 `{outcome: "structure_unavailable", current_version}`。`rows` 每行是字段名到值的对象，按请求里的结构版本，至多 `limits.rows` 行；值沿用契约的值写法（contract-types §1：`integer`、`decimal` 写十进制字符串，`quantity` 带单位，日期与时刻照契约的写法），与读别的表时给调用方的一致。`range` 的 `from`、`to` 是带时区偏移的时刻（RFC 3339），`from` 含、`to` 不含；事件时间是 `date` 的表，内核按 slot 的时区把日子换成时刻再交给提供方；应答体至多 `limits.bytes` 再加 64 KiB。`filtered` 每项 `{from?, to?, reason}`：给调用方过滤掉的业务时间段与原因。
+    - `POST read`：`{tenant, target, structure_version, caller, range?: {from?, to?}, fields, limits: {rows, bytes}}` → `{outcome: "rows", rows, filtered?}` 、`{outcome: "structure_unavailable", current_version}` 或 `{outcome: "target_not_found"}`。`rows` 每行是字段名到值的对象，按请求里的结构版本，至多 `limits.rows` 行；值沿用契约的值写法（contract-types §1：`integer`、`decimal` 写十进制字符串，`quantity` 带单位，日期与时刻照契约的写法），与读别的表时给调用方的一致。`range` 的 `from`、`to` 是带时区偏移的时刻（RFC 3339），`from` 含、`to` 不含；事件时间是 `date` 的表，内核按 slot 的时区把日子换成时刻再交给提供方；应答体至多 `limits.bytes` 再加 64 KiB。`filtered` 每项 `{from?, to?, reason}`：给调用方过滤掉的业务时间段与原因。
     - `POST channels`：`{tenant, caller}` → `{outcome: "channels", channels}`，每项 `{channel, name, connected, last_sync?, failing?, connect_at?, tables}`（contract-types 8.7）。
     - `POST channel_tables`：`{tenant, channel, caller}` → `{outcome: "tables", tables}` 或 `{outcome: "not_found"}`；`tables` 每项是 `resolution` 的各项再加 `table` 与 `target`。
     - 别的 HTTP 状态按上面几条：401、403 是密钥被拒，404、501 是不认识这个调用，429、5xx 是取不到；成功只认 200，其余状态都按应答不合形状处理。
