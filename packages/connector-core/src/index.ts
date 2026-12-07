@@ -32,7 +32,7 @@ export {
   type ChannelTablesView,
   type ConnectableChannel,
   type ConnectedChannel,
-  defaultWindowDays,
+  defaultWindowHours,
   formatTarget,
   LINKED_CALLS,
   LINKED_INTERFACE_VERSIONS,
