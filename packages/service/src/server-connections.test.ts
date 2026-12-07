@@ -199,6 +199,16 @@ describe("revoking a connection in the server mode", () => {
     });
     expect(revoked).toMatchObject({ id: connection.id, state: "revoked" });
     expect(await registered(connection.id)).toBe("revoked");
+    // The control plane's own anchor store has the connection state (03-deletion «连接状态»), and
+    // the high water mark is at the revocation's seq: a backup older than it is refused on opening.
+    const anchor = await control.anchors.read(TENANT);
+    expect(anchor.principals.find((e) => e.principal === connection.id)).toMatchObject({
+      state: "revoked",
+    });
+    const tail = await store.read((tx) =>
+      tx.query<{ seq: number }>("SELECT max(seq) AS seq FROM events"),
+    );
+    expect(anchor.highWater).toBe(Number(tail.rows[0]?.seq));
     // The clean-up asked the OAuth tables to drop the connection's refresh tokens.
     expect(dropped).toEqual([`${TENANT} ${connection.id}`]);
     expect(await control.credential(tokenHash(token))).toMatchObject({

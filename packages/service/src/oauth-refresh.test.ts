@@ -628,6 +628,13 @@ describe("a used refresh token presented again (a replay)", () => {
       const [h, ...more] = await revocations(s.principal);
       expect(more).toEqual([]);
       expect(h).toMatchObject({ actor: "system", trigger: "oauth_refresh_replay" });
+      // Through the pool's anchor store, the control plane's: the connection state a restore puts
+      // back from (03-deletion «连接状态»), and the high water mark at the revocation.
+      const anchor = await bed.cp.anchors.read(TENANT);
+      expect(anchor.principals.find((e) => e.principal === s.principal)).toMatchObject({
+        state: "revoked",
+      });
+      expect(anchor.highWater).toBe(h?.["seq"]);
       expect(await voidedAt(s.grant)).toBe(later(120));
       expect(await refreshRows(s.grant)).toBe(0);
       expect(await authenticates(s.access_token)).toBe("invalid");

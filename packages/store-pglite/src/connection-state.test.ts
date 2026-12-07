@@ -16,6 +16,7 @@ import {
   createTenant,
   issueConnection,
   listConnections,
+  openTenantDecision,
   readEvents,
   readTail,
   reconcileDeletionRegistry,
@@ -111,18 +112,22 @@ const principalEvents = async (s: TenantStore) =>
     .filter((e) => String(e.header["type"]).startsWith("principal."))
     .map((e) => ({
       type: e.header["type"],
+      v: e.header["v"],
       actor: e.header["actor"],
       trigger: e.header["trigger"],
     }));
 
-/** An anchor store that refuses every connection state write; counts the tries. */
-function refusing(a: AnchorStore): { store: AnchorStore; tries: () => number } {
+/** An anchor store that refuses every call of `method` (a connection state write by default). */
+function refusing(
+  a: AnchorStore,
+  method: "putPrincipal" | "advanceHighWater" = "putPrincipal",
+): { store: AnchorStore; tries: () => number } {
   let tries = 0;
   return {
     tries: () => tries,
     store: new Proxy(a, {
       get(target, k) {
-        if (k === "putPrincipal")
+        if (k === method)
           return async () => {
             tries++;
             throw new Error("the anchor store is down");
@@ -195,6 +200,26 @@ describe("a revocation and a change of range", () => {
     },
     T,
   );
+
+  it(
+    "advance the high water mark to their seq once committed; a failure to advance is left to the close",
+    async () => {
+      await revoke(store, watch);
+      expect((await anchor.read(TENANT)).highWater).toBe(await tail(store));
+      await change(store, phone, [A]);
+      expect((await anchor.read(TENANT)).highWater).toBe(await tail(store));
+      // No event, no advance.
+      const r = refusing(anchor, "advanceHighWater");
+      await change(store, phone, [A], r.store);
+      expect(r.tries()).toBe(0);
+      // Committed although the mark could not be advanced: the change stands.
+      await revoke(store, laptop, r.store);
+      expect(r.tries()).toBe(1);
+      expect((await connections(store)).get(laptop)?.state).toBe("revoked");
+      expect((await anchor.read(TENANT)).highWater).toBeLessThan(await tail(store));
+    },
+    T,
+  );
 });
 
 describe("the opening", () => {
@@ -233,6 +258,62 @@ describe("the opening", () => {
         corrected: [],
         connections: [],
       });
+    },
+    T,
+  );
+
+  it(
+    "corrects the entry a failed revocation left of a connection the log has no revocation or change of",
+    async () => {
+      // The revocation wrote the anchor, then its transaction failed: `tablet` has neither event.
+      const failing = new Proxy(store, {
+        get(target, k) {
+          if (k === "write")
+            return (fn: (tx: unknown) => Promise<unknown>) =>
+              target.write(async (tx) => {
+                await fn(tx);
+                throw new Error("the transaction failed");
+              });
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      await expect(revoke(failing, tablet)).rejects.toThrow("the transaction failed");
+      expect((await anchor.read(TENANT)).principals).toEqual([
+        { principal: tablet, state: "revoked", scopes: SCOPES, slots: [B] },
+      ]);
+      expect((await connections(store)).get(tablet)?.state).toBe("active");
+      const r = await reconcileDeletionRegistry({ store, anchor, tenant: TENANT });
+      expect(r).toMatchObject({ kind: "agrees", connections: [tablet] });
+      expect((await anchor.read(TENANT)).principals).toEqual([
+        { principal: tablet, state: "active", scopes: SCOPES, slots: [B] },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a log that went back past a committed revocation fails the high water check before any correction",
+    async () => {
+      // `phone` narrowed before the backup; after it, `phone` and `watch` revoked, and the process
+      // died before the tenant was closed.
+      await change(store, phone, [A]);
+      const backupEnd = await tail(store);
+      await revoke(store, phone);
+      await revoke(store, watch);
+      const a = await anchor.read(TENANT);
+      // The backup swapped in is refused on opening, so the opening's correction (which would
+      // read `phone` as active and overwrite the anchor's revocation) never runs on it.
+      expect(openTenantDecision({ logEnd: backupEnd, highWater: a.highWater })).toEqual({
+        kind: "not_implemented",
+        what: "log_behind_high_water",
+      });
+      expect(new Map(a.principals.map((e) => [e.principal, e.state]))).toEqual(
+        new Map([
+          [phone, "revoked"],
+          [watch, "revoked"],
+        ]),
+      );
     },
     T,
   );
@@ -286,9 +367,9 @@ describe("the restore flow", () => {
       });
       // `laptop`'s range less the slot the restored log lacks is what it had: nothing to put back.
       expect((await principalEvents(restored)).slice(-3)).toEqual([
-        { type: "principal.revoked", actor: "system", trigger: "restore" },
-        { type: "principal.scope_changed", actor: "system", trigger: "restore" },
-        { type: "principal.scope_changed", actor: "system", trigger: "restore" },
+        { type: "principal.revoked", v: 2, actor: "system", trigger: "restore" },
+        { type: "principal.scope_changed", v: 1, actor: "system", trigger: "restore" },
+        { type: "principal.scope_changed", v: 1, actor: "system", trigger: "restore" },
       ]);
       const c = await connections(restored);
       expect(c.get(watch)?.state).toBe("revoked");
@@ -337,6 +418,35 @@ describe("the restore flow", () => {
       expect(again).toMatchObject({ resumed: true, reapplied: { revoked: [], ranges: [] } });
       expect(await principalEvents(restored)).toEqual(events);
       expect(calls).toBe(2);
+    },
+    T,
+  );
+
+  it(
+    "puts back a range widened to all after the backup over the narrower range the restored log has",
+    async () => {
+      await change(store, laptop, [A, B]);
+      // After the backup: `laptop` widened to all.
+      await anchor.putPrincipal(TENANT, { principal: laptop, state: "active", scopes: SCOPES });
+      const r = await restoreTenant({ store, anchor, tenant: TENANT, now: NOW });
+      expect(r.reapplied).toEqual({ revoked: [], ranges: [{ id: laptop, name: "laptop" }] });
+      expect((await connections(store)).get(laptop)?.slots).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "revokes nothing of a connection the restored log has disabled",
+    async () => {
+      // Disabled comes from an import only; set here as the import's apply leaves it.
+      await store.write((tx) =>
+        tx.query("UPDATE principals SET state = 'disabled' WHERE id = $1", [watch]),
+      );
+      await anchor.putPrincipal(TENANT, { principal: watch, state: "revoked", scopes: SCOPES });
+      const before = await principalEvents(store);
+      const r = await restoreTenant({ store, anchor, tenant: TENANT, now: NOW });
+      expect(r.reapplied).toEqual({ revoked: [], ranges: [] });
+      expect(await principalEvents(store)).toEqual(before);
     },
     T,
   );

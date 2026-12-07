@@ -478,7 +478,7 @@ export const TEXTS = {
           "error: the tenant's database has no log: put back the backup first. Nothing was done",
       })[code],
     restoreConnectionStateImpossible: (connections: readonly string[]) =>
-      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was put back; the restore is not finished and the tenant does not serve`,
+      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was put back; the restore is not finished and the tenant does not serve. An import disables the connections it finds, so the database put back is older than this tenant's import: stop, put back a backup of this tenant taken after its import, and run this command again`,
     restored: (
       tenant: string,
       r: {
@@ -498,13 +498,13 @@ export const TEXTS = {
         ...(r.reapplied.revoked.length === 0
           ? []
           : [
-              "Revoked again (revoked after the backup was taken):",
+              "Revoked again (revoked in the control database, not in the restored database):",
               ...r.reapplied.revoked.map((c) => `  ${c.name} (${c.id})`),
             ]),
         ...(r.reapplied.ranges.length === 0
           ? []
           : [
-              "Slot range put back (changed after the backup was taken):",
+              "Slot range put back (the control database has another range than the restored database):",
               ...r.reapplied.ranges.map((c) => `  ${c.name} (${c.id})`),
             ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,

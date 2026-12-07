@@ -302,7 +302,8 @@ export async function changeConnectionSlots(
   ctx: OpsContext,
   params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
 ): Promise<ConnectionRecord> {
-  return store.write(async (tx) => {
+  let committed: Seq | undefined;
+  const out = await store.write(async (tx) => {
     const actor = await begin(tx, ctx);
     const row = await connection(tx, params.id);
     if (row.state !== "active") {
@@ -338,8 +339,30 @@ export async function changeConnectionSlots(
         },
       },
     });
+    committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
+  await advanceAfterCommit(anchor, ctx, committed);
+  return out;
+}
+
+/**
+ * Once a revocation or a range change commits, the high water mark goes up to its seq (02 §8): a
+ * backup older than the change then fails the high water check on opening, so the opening's
+ * correction never reads a log that went back past it as a change that did not commit. Left to
+ * the tenant's close when this fails: the change has committed either way.
+ */
+async function advanceAfterCommit(
+  anchor: AnchorStore,
+  ctx: OpsContext,
+  seq: Seq | undefined,
+): Promise<void> {
+  if (seq === undefined) return;
+  try {
+    await anchor.advanceHighWater(ctx.tenant as TenantId, seq);
+  } catch {
+    // The close advances it to the committed tail.
+  }
 }
 
 /** A connection's state as the anchor store keeps it (`slots` ascending; absent: all). */
@@ -407,7 +430,8 @@ export async function revokeConnection(
   ctx: OpsContext,
   params: { readonly id: ConnectionId },
 ): Promise<ConnectionRecord> {
-  return store.write(async (tx) => {
+  let committed: Seq | undefined;
+  const out = await store.write(async (tx) => {
     const actor = await revoker(tx, ctx, params.id);
     const row = await connection(tx, params.id);
     // Revoked or disabled already: nothing appended.
@@ -426,8 +450,11 @@ export async function revokeConnection(
       ...(actor === "system" ? { trigger: "oauth_refresh_replay" as const } : {}),
       blocks: { ctx: ctxBlock(ctx), principal: { principal: params.id } },
     });
+    committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
+  await advanceAfterCommit(anchor, ctx, committed);
+  return out;
 }
 
 /** `connections.list` parameters (04-contract-types §8.1); `position` is the service's unsigned page. */

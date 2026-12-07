@@ -380,15 +380,15 @@ describe("parseEvent: strict parsing (§1.6)", () => {
       kind: "unknown_version",
       issues: ["header.v: newer than this format"],
     };
-    expect(parse(withHeader(revoked, { v: 2 }))).toEqual(newer);
+    expect(parse(withHeader(revoked, { v: 3 }))).toEqual(newer);
     expect(parse(withHeader(revoked, { v: 7 }))).toEqual(newer);
     // The newer version's header and blocks are not known here, so they do not make it invalid.
-    expect(parse({ ...withHeader(revoked, { v: 2, extra: 1 }), blocks: { other: 1 } })).toEqual(
+    expect(parse({ ...withHeader(revoked, { v: 3, extra: 1 }), blocks: { other: 1 } })).toEqual(
       newer,
     );
-    expect(headerCheck(withHeader(revoked, { v: 2 }).header)).toBe("unknown_version");
+    expect(headerCheck(withHeader(revoked, { v: 3 }).header)).toBe("unknown_version");
     expect(headerCheck(revoked.header)).toBe("ok");
-    expect(isEventHeader(withHeader(revoked, { v: 2 }).header)).toBe(false);
+    expect(isEventHeader(withHeader(revoked, { v: 3 }).header)).toBe(false);
   });
 
   it("a v that is no integer or below the first version, or an unknown type: invalid", () => {
@@ -593,7 +593,7 @@ describe("parseEvent: header", () => {
 describe("parseEvent: principal.revoked's three actors (§5.3)", () => {
   const OTHER = `ci_${"6".repeat(26)}`;
 
-  it("by a user, by the connection itself, by system for a replayed refresh token or a restore", () => {
+  it("by a user, by the connection itself, by system for a replayed refresh token", () => {
     expect(parse(revoked)).toEqual({ ok: true, type: "principal.revoked" });
     expect(parse(withHeader(revoked, { actor: CONN }))).toEqual({
       ok: true,
@@ -602,10 +602,30 @@ describe("parseEvent: principal.revoked's three actors (§5.3)", () => {
     expect(
       parse(withHeader(revoked, { actor: "system", trigger: "oauth_refresh_replay" })),
     ).toEqual({ ok: true, type: "principal.revoked" });
-    expect(parse(withHeader(revoked, { actor: "system", trigger: "restore" }))).toEqual({
+  });
+
+  // §1.6: the restore's trigger is a shape a kernel knowing only v = 1 refuses, so it is v = 2;
+  // v = 2 is that writing only.
+  it("by system for a restore: at v = 2 only", () => {
+    expect(parse(withHeader(revoked, { v: 2, actor: "system", trigger: "restore" }))).toEqual({
       ok: true,
       type: "principal.revoked",
     });
+    expect(issues(parse(withHeader(revoked, { actor: "system", trigger: "restore" })))).toContain(
+      "header.trigger: missing or not allowed",
+    );
+  });
+
+  it.each([
+    ["by a user", { v: 2 }, "header.actor: not allowed for this type"],
+    ["by the connection", { v: 2, actor: CONN }, "header.actor: not allowed for this type"],
+    [
+      "by system for a replayed refresh token",
+      { v: 2, actor: "system", trigger: "oauth_refresh_replay" },
+      "header.trigger: missing or not allowed",
+    ],
+  ])("v = 2 %s: refused", (_, patch, issue) => {
+    expect(issues(parse(withHeader(revoked, patch)))).toContain(issue);
   });
 
   it("a connection revoking another principal: refused", () => {
@@ -626,6 +646,11 @@ describe("parseEvent: principal.revoked's three actors (§5.3)", () => {
     [
       "system with another trigger",
       { actor: "system", trigger: "import" },
+      "header.trigger: missing or not allowed",
+    ],
+    [
+      "system for a restore at v = 1",
+      { actor: "system", trigger: "restore" },
       "header.trigger: missing or not allowed",
     ],
     [
@@ -765,17 +790,21 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(atOne))).toContain(rule);
   });
 
-  it("slot.policy_set at v = 4, and every other type with no version 2: unknown_version", () => {
+  it("slot.policy_set at v = 4, principal.revoked at v = 3, and every other type with no version 2: unknown_version", () => {
     expect(parse(withHeader(confirming, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
-    for (const s of [genesis, imported, registered, renamed, revoked, slotRemoved])
+    expect(
+      parse(withHeader(revoked, { v: 3, actor: "system", trigger: "restore" })),
+    ).toMatchObject({ kind: "unknown_version" });
+    for (const s of [genesis, imported, registered, renamed, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    // The types with a version 2 (for the two deletion events, a whole slot's deletion form,
-    // §5.9): the table says so.
+    // The types with a version 2 (principal.revoked for a restore's revocation; for the two
+    // deletion events, a whole slot's deletion form, §5.9): the table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(2))
         .map(([t]) => t),
     ).toEqual([
+      "principal.revoked",
       "slot.policy_set",
       "schema.compiled",
       "item.created",
@@ -788,6 +817,19 @@ describe("parseEvent: format versions by type (§1.6)", () => {
         .filter(([, vs]) => vs.includes(3))
         .map(([t]) => t),
     ).toEqual(["slot.policy_set", "schema.compiled"]);
+  });
+
+  it("a parser knowing principal.revoked at v = 1 only (0.3.x) refuses a restore's revocation as a version it does not know", () => {
+    const restoreRevoked = withHeader(revoked, { v: 2, actor: "system", trigger: "restore" });
+    const versions = FORMAT_VERSIONS as unknown as Record<string, readonly number[]>;
+    const kept = versions["principal.revoked"] as readonly number[];
+    versions["principal.revoked"] = [1];
+    try {
+      expect(parse(restoreRevoked)).toMatchObject({ ok: false, kind: "unknown_version" });
+    } finally {
+      versions["principal.revoked"] = kept;
+    }
+    expect(parse(restoreRevoked)).toEqual({ ok: true, type: "principal.revoked" });
   });
 
   it("a parser knowing slot.policy_set at v = 1 only (as before this version) refuses v = 2: it does not read it as 1", () => {

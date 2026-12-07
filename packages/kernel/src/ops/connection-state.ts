@@ -3,12 +3,13 @@
 //
 // - corrected from the log when a tenant opens (`correctConnectionState`), in the write
 //   transaction that reconciles the deletion registry: a revocation or a change of range writes the
-//   anchor before its transaction commits, holding the tenant's write lock, so under the lock an
-//   anchor entry the log does not have is one whose transaction never committed;
+//   anchor before its transaction commits, holding the tenant's write lock, and advances the high
+//   water mark once it has committed, so under the lock, past the high water check, an anchor
+//   entry the log does not have is one whose transaction never committed;
 // - put back by the restore flow (`reapplyConnectionState`), after `tenant.restored` and before
 //   the deletions are made up: what the anchor has and the restored log lacks is appended by
 //   `system` with `trigger: "restore"`, all in one transaction. Each event is an operation of its
-//   own: principal events are head events only (09-event-format §5.3).
+//   own: principal events are head events only (09-event-format §5.3). A revocation is at `v` = 2.
 //
 // Only revocations and changes of range are kept: they take access back. An issue or a rename
 // after the backup is lost with it, as any write after the backup is.
@@ -75,8 +76,14 @@ const sameEntry = (a: PrincipalEntry, b: PrincipalEntry) =>
 /**
  * `openTenant` step 4, the connection state: every connection the log has a revocation or a
  * change of range of gets the log's state in the anchor, added when missing and replaced when it
- * differs. Entries of connections the log does not have stay. Called in a write transaction of the
- * tenant (the deletion registry's reconciling); the connections corrected, ascending.
+ * differs; so does every connection the anchor has an entry of and the log has, without any such
+ * event (a revocation or a change of range that failed before its transaction committed). Entries
+ * of connections the log does not have stay. Called in a write transaction of the tenant (the
+ * deletion registry's reconciling); the connections corrected, ascending.
+ *
+ * Safe because a committed revocation or change of range advances the high water mark to its seq
+ * (`advanceAfterCommit`): a log that went back past one fails the high water check before this
+ * runs, so an anchor entry the log lacks here is one whose transaction never committed.
  */
 export async function correctConnectionState(
   tx: ReadTx,
@@ -85,7 +92,8 @@ export async function correctConnectionState(
 ): Promise<string[]> {
   const held = new Map((await anchor.read(tenant)).principals.map((e) => [e.principal, e]));
   const corrected: string[] = [];
-  for (const id of await changedConnections(tx)) {
+  const ids = [...new Set([...(await changedConnections(tx)), ...held.keys()])].sort();
+  for (const id of ids) {
     const logged = await loggedConnection(tx, id);
     if (logged === undefined) continue;
     const entry = entryOf(logged);
@@ -156,11 +164,16 @@ export async function reapplyConnectionState(
     if (logged === undefined || logged.state === "revoked") continue;
     const who = { id: logged.id, name: logged.name };
     if (entry.state === "revoked") {
+      // Disabled in the restored log: no revocation of a disabled principal (09 §5.3), and it
+      // cannot authenticate either.
+      if (logged.state === "disabled") continue;
       events.push({
         kind: "revoked",
         who,
         event: {
           type: "principal.revoked",
+          // `v` = 2: a kernel that knows only `v` = 1 does not accept this trigger (09 §1.6).
+          v: 2,
           trigger: "restore",
           blocks: { ctx, principal: { principal: logged.id } },
         },
