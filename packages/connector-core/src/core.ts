@@ -5,7 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { CoreDatabase } from "./database.ts";
-import { epochMs, timeRange, toTimestamp } from "./event-time.ts";
+import { epochMs, instantMs, timeRange, toTimestamp } from "./event-time.ts";
 import { handleGateway } from "./gateway.ts";
 import { createLinkedProvider, type LinkedOptions, type LinkedProvider } from "./linked.ts";
 import { handleLinked } from "./linked-http.ts";

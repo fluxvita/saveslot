@@ -316,14 +316,22 @@ describe("resolve", () => {
 
   it("measures density on records of the last 7 days only, none after now", async () => {
     const { sourceAccount } = await wearable();
-    // A reading a minute for the last 2 days: 2 days.
+    // A reading a minute for the last 2 days: 1,440 a day, 50 hours.
     await readings(sourceAccount, 2 * 86_400);
-    // A reading a second for a day a month ago, and for a day ahead: counted, they would make it 2.
-    await readings(sourceAccount, 86_400, 1, new Date(time.now.getTime() - 30 * 86_400_000), "old");
+    // A reading every 10 seconds for a day a month ago: counted, the 11,520 readings would span 30
+    // days, 384 a day, 187 hours.
     await readings(
       sourceAccount,
       86_400,
-      1,
+      10,
+      new Date(time.now.getTime() - 29 * 86_400_000),
+      "old",
+    );
+    // And for a day ahead: counted, 11,520 over 2 days, 5,760 a day, 12 hours.
+    await readings(
+      sourceAccount,
+      86_400,
+      10,
       new Date(time.now.getTime() + 2 * 86_400_000),
       "ahead",
     );
@@ -721,7 +729,7 @@ describe("read", () => {
     const { read } = await heartRate();
     statements.length = 0;
     await read({ time: { from: "2026-11-30T23:01:00+08:00", to: "2026-11-30T23:03:00+08:00" } });
-    const select = statements.find((st) => st.sql.includes("select data, event_at"));
+    const select = statements.find((st) => st.sql.includes("as event_ms from"));
     if (!select) throw new Error("no read statement");
     const plan = await pg.database.transaction(async (tx) => {
       await tx.query("set local enable_seqscan = off");

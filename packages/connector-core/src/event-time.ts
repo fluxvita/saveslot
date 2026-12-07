@@ -197,7 +197,7 @@ function offsetIn(zone: string): ((instant: number) => number) | undefined {
 }
 
 /** Epoch milliseconds of an instant PostgreSQL keeps (a `Date` cannot go past its latest). */
-function instantMs(v: unknown): v is number {
+export function instantMs(v: unknown): v is number {
   return Number.isSafeInteger(v) && (v as number) >= MIN_INSTANT && (v as number) <= 8.64e15;
 }
 

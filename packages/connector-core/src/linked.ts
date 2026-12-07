@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto";
 import { defaultScale, unitOf } from "@fluxvita/saveslot-schema-core/schema";
 import { contractValue } from "./contract-values.ts";
-import { timeRange } from "./event-time.ts";
+import { epochMs, parseInstant, timeRange, toTimestamp } from "./event-time.ts";
 import {
   type Context,
   CoreError,
@@ -500,12 +500,12 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
       slot: string;
       table_name: string;
       n: string;
-      earliest: Date | null;
+      earliest: string | null;
     }>(
       `select q.slot, q.tbl as table_name, c.n, c.earliest
        from unnest($2::text[], $3::text[]) as q(slot, tbl)
        cross join lateral (
-         select count(*)::text as n, min(r.event_at) as earliest from ${s}.records r
+         select count(*)::text as n, ${epochMs("min(r.event_at)")} as earliest from ${s}.records r
          where r.source_account_id = $1 and r.slot = q.slot and r.table_name = q.tbl
            and r.event_at is not null and r.event_at >= $4 and r.event_at < $5
        ) c`,
@@ -520,7 +520,11 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
     for (const r of rows) {
       out.set(
         key(r.slot, r.table_name),
-        defaultWindowHours(Number(r.n), r.earliest ? new Date(r.earliest) : null, now),
+        defaultWindowHours(
+          Number(r.n),
+          r.earliest === null ? null : new Date(Number(r.earliest)),
+          now,
+        ),
       );
     }
     return out;
@@ -665,24 +669,24 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
       const where = byTime
         ? [
             "event_at is not null",
-            ...(range.from === undefined ? [] : [`event_at >= ${param(range.from)}`]),
-            ...(range.to === undefined ? [] : [`event_at < ${param(range.to)}`]),
+            ...(range.from === undefined ? [] : [`event_at >= ${toTimestamp(param(range.from))}`]),
+            ...(range.to === undefined ? [] : [`event_at < ${toTimestamp(param(range.to))}`]),
             ...whole.map(
               (w) =>
                 `not (${[
-                  ...(w.from === undefined ? [] : [`event_at >= ${param(w.from)}`]),
-                  ...(w.to === undefined ? [] : [`event_at < ${param(w.to)}`]),
+                  ...(w.from === undefined ? [] : [`event_at >= ${toTimestamp(param(w.from))}`]),
+                  ...(w.to === undefined ? [] : [`event_at < ${toTimestamp(param(w.to))}`]),
                 ].join(" and ")})`,
             ),
           ]
         : ["not deleted"];
       const condition = `source_account_id = $1 and slot = $2 and table_name = $3 and ${where.join(" and ")}`;
-      let rows: { data: Record<string, unknown> | null; event_at: Date | null }[] = [];
+      let rows: { data: Record<string, unknown> | null; event_ms: string | null }[] = [];
       if (!nothing) {
         // By event time, then the key: the order of `records_by_event_at`, which holds only the
         // records with an event time. A table with no time by its key's bytes, its primary key.
         ({ rows } = await ctx.db.query(
-          `select data, event_at from ${s}.records where ${condition}
+          `select data, ${epochMs("event_at")} as event_ms from ${s}.records where ${condition}
            order by ${byTime ? "event_at, record_key" : 'record_key collate "C"'}
            limit ${param(request.limit + 1)}`,
           params,
@@ -693,7 +697,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
       let limitedBy: "rows" | "bytes" | null = rows.length > request.limit ? "rows" : null;
       let size = 2;
       for (const r of rows.slice(0, request.limit)) {
-        const at = r.event_at === null ? undefined : new Date(r.event_at);
+        const at = r.event_ms === null ? undefined : Number(r.event_ms);
         const hidden = new Set(
           byField.filter((w) => !byTime || covers(w, at)).flatMap((w) => w.fields ?? []),
         );
@@ -732,8 +736,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         total,
         withheld: met.map((w) => ({
           fields: w.fields === undefined ? null : [...w.fields],
-          from: w.from?.toISOString() ?? null,
-          to: w.to?.toISOString() ?? null,
+          from: w.from === undefined ? null : new Date(w.from).toISOString(),
+          to: w.to === undefined ? null : new Date(w.to).toISOString(),
           reason: w.reason,
         })),
       };
@@ -880,8 +884,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           slot: string | null;
           definition: TableDocument | null;
           n: string | null;
-          earliest: Date | null;
-          latest: Date | null;
+          earliest: string | null;
+          latest: string | null;
         }>(
           `select q.i, t.slot, t.definition, c.n, c.earliest, c.latest
            from unnest($2::text[], $3::text[], $4::text[]) with ordinality as q(sa, slot, tbl, i)
@@ -889,7 +893,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
            left join ${s}.layout_tables t on t.source_account_id = a.id
              and lower(t.slot) = lower(q.slot) and lower(t.name) = lower(q.tbl)
            left join lateral (
-             select count(*)::text as n, min(r.event_at) as earliest, max(r.event_at) as latest
+             select count(*)::text as n, ${epochMs("min(r.event_at)")} as earliest,
+                    ${epochMs("max(r.event_at)")} as latest
              from ${s}.records r
              where t.slot is not null and r.source_account_id = t.source_account_id and r.slot = t.slot
                and r.table_name = t.name
@@ -914,8 +919,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
                 target: a.target,
                 ok: true,
                 rows: Number(r.n ?? 0),
-                earliest: r.earliest ? new Date(r.earliest).toISOString() : null,
-                latest: r.latest ? new Date(r.latest).toISOString() : null,
+                earliest: r.earliest === null ? null : new Date(Number(r.earliest)).toISOString(),
+                latest: r.latest === null ? null : new Date(Number(r.latest)).toISOString(),
               }
             : { target: a.target, ok: false, code: "link_target_not_found" };
           out.set(a.target, entry);
@@ -1126,11 +1131,11 @@ function checkSeesChannels(caller: LinkedCaller): void {
   }
 }
 
-/** A part held back, its ends as instants. */
+/** A part held back, its ends in epoch milliseconds. */
 interface Part {
   readonly fields?: readonly string[];
-  readonly from: Date | undefined;
-  readonly to: Date | undefined;
+  readonly from: number | undefined;
+  readonly to: number | undefined;
   readonly reason: string;
 }
 
@@ -1157,13 +1162,12 @@ function checkPolicy(policy: unknown): Part[] {
     ) {
       return bad("has fields that are not a list of names");
     }
-    const end = (name: "from" | "to"): Date | undefined => {
+    const end = (name: "from" | "to"): number | undefined => {
       const v = w[name];
       if (v === undefined) return undefined;
       const at =
-        v instanceof Date ? new Date(v.getTime()) : typeof v === "string" ? new Date(v) : undefined;
-      if (at === undefined || Number.isNaN(at.getTime()))
-        return bad(`has a ${name} that is not an instant`);
+        v instanceof Date ? v.getTime() : typeof v === "string" ? parseInstant(v) : undefined;
+      if (at === undefined || Number.isNaN(at)) return bad(`has a ${name} that is not an instant`);
       return at;
     };
     return {
@@ -1175,20 +1179,20 @@ function checkPolicy(policy: unknown): Part[] {
   });
 }
 
-function later(a: Date | undefined, b: Date | undefined): Date | undefined {
+function later(a: number | undefined, b: number | undefined): number | undefined {
   if (a === undefined) return b;
   if (b === undefined) return a;
   return a > b ? a : b;
 }
 
-function earlier(a: Date | undefined, b: Date | undefined): Date | undefined {
+function earlier(a: number | undefined, b: number | undefined): number | undefined {
   if (a === undefined) return b;
   if (b === undefined) return a;
   return a < b ? a : b;
 }
 
 /** Whether a part held back covers an event time. */
-function covers(part: Part, at: Date | undefined): boolean {
+function covers(part: Part, at: number | undefined): boolean {
   if (at === undefined) return true;
   return (part.from === undefined || at >= part.from) && (part.to === undefined || at < part.to);
 }
