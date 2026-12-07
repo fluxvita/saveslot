@@ -1,25 +1,35 @@
-// The write side after a deletion is carried out, over random histories (01-objects «版本标记 `ver`»,
+// The write side after deletions are carried out, over random histories (01-objects «版本标记 `ver`»,
 // "After a deletion is executed: a `ver` inside the erased stretch"; 02-integrity-and-records
-// «所见版本落在已执行的删除抹掉的段里»). One row (an entity on a state table) gets a short random
-// history: changes from the current `ver` or from a stale one (candidates), same-value
-// corroborations from another source, whole revokes and their undo, by two writers, each step on a
-// statement of its own. One step's statement is deleted, and the deletion confirmed. Then for every
-// `ver` the row ever had (every one a receipt returned for it, and every operation number in
-// [o, c] of the stretch the execution erased), two probes:
+// «所见版本落在已执行的删除抹掉的段里»; 04-contract §2, the fallback). One row (an entity on a
+// state table) gets a short random history: changes from the current `ver` or from a stale one
+// (candidates), same-value corroborations from another source, whole revokes and their undo, by two
+// writers, each step on a statement of its own. One or two steps' statements are deleted: all the
+// deletions confirmed, then all carried out (two on the row give overlapping stretches). Then for
+// every `ver` the row ever had (every one a receipt returned for it, every operation number in
+// [o, c] of its erased stretches, and each c), two probes:
 //
-// - a write with that `ver` (to each field in turn): the same answer without the deletion carried
-//   out and with it, but for the two exceptions the spec names, recognized by their shape:
-//   exception one (an operation in the stretch that opened no cell: `not_this_target` before, a
-//   version after) and exception two (only writes that opened no cell after the version seen, in
-//   the stretch: every field `applied` before, `applied` with `merged: true` after);
-// - a premise on that `ver`, declared by a write to another row: never "changed" before and
-//   "current" after; one in the stretch "changed" after is `deleted`, from c.
+// - a write with that `ver` (to each field in turn): the same answer without the deletions carried
+//   out and with them, but for the exceptions the spec names, recognized by their shape: exception
+//   one (an operation in a stretch that opened no cell: `not_this_target` before, a version after),
+//   exception two (only writes that opened no cell after the version seen, some in a stretch:
+//   every field `applied` before, `applied` with `merged: true` after), and a c outside every
+//   stretch that was no change of the row (`not_this_target` before, the row's version after);
+// - a premise on that `ver`, declared by a write to another row: inside a stretch never "changed"
+//   before and "current" after, and "changed" after is `deleted`, from the end of the stretches
+//   that run together from it; outside every stretch the same answer, but that `since` may move to
+//   such an end, `deleted`, when the row changed inside a stretch after the version seen.
+//
+// Then, the same way: a write with no `ver` taking each writer's own last write, and one taking a
+// read by a third connection; and the `ver` that read gives (the same, or c after the execution:
+// "a touched row's is at least c"). After the execution, in most samples, a write after c, from the
+// `ver` a read gives: answered with a code, the probes around it replayed the same, and, where
+// the kernel answers the same step after the confirmations only, the same answer there.
 //
 // Each probe is a write rolled back (its transaction ends in an error the probe throws itself), so
 // every probe sees the same storage. The executed log is replayed into an empty store
 // (`reconcileLog`): no mismatch, and the same answers there. Each run starts from an empty storage.
-// A deletion this version refuses (`not_implemented`, `pending_deletion_target`) is counted and
-// the sample skipped; most samples must reach a carried-out deletion. Fictional names.
+// A deletion this version refuses is counted and the sample skipped; most samples must reach the
+// carried-out deletions, and each shape above a minimum count in a run. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +40,9 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  flushReads,
   previewDeletion,
+  query,
   type ReadTx,
   reconcileLog,
   schemaDraft,
@@ -222,19 +234,34 @@ const step: fc.Arbitrary<Step> = fc.oneof(
     }),
   },
   {
-    weight: 3,
+    weight: 4,
     arbitrary: fc.record({ k: fc.constant("update" as const), field, stale: fc.nat(6), by }),
   },
-  { weight: 2, arbitrary: fc.record({ k: fc.constant("corroborate" as const), field, by }) },
+  { weight: 3, arbitrary: fc.record({ k: fc.constant("corroborate" as const), field, by }) },
   { weight: 1, arbitrary: fc.record({ k: fc.constant("revoke" as const), by }) },
   { weight: 1, arbitrary: fc.record({ k: fc.constant("undo" as const), by }) },
 );
+/** A write after the execution of the deletions (after c). */
+type Post = { readonly field: 0 | 1; readonly by: 0 | 1 };
 const sample = fc.record({
   kind: fc.constantFrom<Kind>("timeless", "event", "state"),
   steps: fc.array(step, { minLength: 2, maxLength: 6 }),
-  deleted: fc.nat(),
+  // One or two steps whose statements are deleted (two on one row: overlapping stretches).
+  deleted: fc
+    .tuple(
+      // A third of the time the insert's: a stretch from the row's start, every later ver in it.
+      fc.oneof({ weight: 1, arbitrary: fc.constant(0) }, { weight: 2, arbitrary: fc.nat() }),
+      fc.option(fc.nat(), { nil: undefined, freq: 2 }),
+    )
+    .map(([x, y]) => (y === undefined ? [x] : [x, y])),
+  post: fc.option(fc.record({ field, by }), { nil: undefined, freq: 3 }),
 });
-type Sample = { readonly kind: Kind; readonly steps: readonly Step[]; readonly deleted: number };
+type Sample = {
+  readonly kind: Kind;
+  readonly steps: readonly Step[];
+  readonly deleted: readonly number[];
+  readonly post: Post | undefined;
+};
 
 /** A step as the history wrote it: its operation number, and whether it opened a cell. */
 interface Done {
@@ -242,6 +269,8 @@ interface Done {
   readonly text: string;
   readonly seq: number;
   readonly ver: string | undefined;
+  /** Who wrote it. */
+  readonly by: string;
   /**
    * A `write.base` on the row that opened no cell (01-objects «版本标记 `ver`», exception one): its
    * receipt's `ver` is not its own operation (a candidate, a corroboration, an undo that changed
@@ -290,6 +319,7 @@ async function history(kind: Kind, steps: readonly Step[]): Promise<Built> {
     text: "step 0: the first, 12 at home",
     seq: r0.seq,
     ver: r0.ops[0].ver,
+    by: U,
     noCell: false,
   });
   let failed = 0;
@@ -360,6 +390,7 @@ async function history(kind: Kind, steps: readonly Step[]): Promise<Built> {
         text,
         seq: r.seq,
         ver: r.ops[0].ver,
+        by: ACTORS[st.by],
         noCell: r.ops[0].ver !== `v${r.seq}.0`,
       });
     } catch {
@@ -432,9 +463,77 @@ const probeAll = async (b: Built, vers: readonly string[]): Promise<Answers> => 
   return out;
 };
 
+// ---- reads and the fallback ----
+
+/** Reads the row's `ver` as it was given before (a separate connection does the reading). */
+const READER = `u_${"3".repeat(26)}`;
+const flush = () =>
+  flushReads(
+    cur,
+    createOpsContext({
+      tenant: TENANT,
+      actor: "system",
+      trigger: "flushReads",
+      task: "w",
+      visibility: { kind: "all" },
+      idempotency_window: 600_000,
+      idempotency_key_window: 86_400_000,
+      now: now(),
+      confirmation: null,
+    }),
+  );
+
+/** The `ver` a read of the table gives for the row, read by `READER`, the read kept. */
+const readVer = async (b: Built): Promise<string> => {
+  try {
+    const r = (await query(cur, ctx(READER), { table: b.table })) as Any;
+    await flush();
+    const row = (r.rows as Any[]).find((y) => (y.row ?? y.entity) === b.id);
+    return row === undefined ? "no row" : String(row.ver);
+  } catch (e) {
+    return `error ${(e as Any).code ?? String(e)}/${(e as Any).detail?.reason ?? ""}`;
+  }
+};
+
+/** A write with no `ver` by `actor` (04-contract §2, the fallback). */
+const writeNoVer = (b: Built, actor: string) =>
+  answer(() =>
+    dry(() =>
+      wr(
+        {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "a probe with no ver" }],
+          ops: [
+            {
+              intent: "update",
+              table: b.table,
+              ...target(b.key, b.id),
+              ...(b.key === "entity" ? { valid_from: FROM } : {}),
+              set: { amount: "fell back" },
+            },
+          ],
+        },
+        actor,
+      ),
+    ),
+  );
+
+/** The fallbacks: each writer's own write, then a read by `READER` and its write. */
+const fallbacks = async (b: Built) => {
+  const own: Record<string, Any> = {};
+  for (const a of ACTORS) own[a] = await writeNoVer(b, a);
+  const read = await readVer(b);
+  return { own, read, fromRead: await writeNoVer(b, READER) };
+};
+
 // ---- the property ----
 
-const REFUSED = new Set(["not_implemented", "pending_deletion_target"]);
+const REFUSED = new Set([
+  "not_implemented",
+  "pending_deletion_target",
+  "executed_deletion_on_row",
+  "ops_after_deletion",
+]);
 const seen = {
   samples: 0,
   carried: 0,
@@ -444,19 +543,38 @@ const seen = {
     string,
     number
   >,
+  deletions: { one: 0, two: 0 },
+  /** Samples whose row has two stretches that overlap. */
+  overlapping: 0,
   probed: 0,
   inStretch: 0,
   exceptionOne: 0,
   exceptionTwo: 0,
   cBecameVersion: 0,
+  /** Inside a stretch: current before the execution, changed after it. */
   premiseCurrentToChanged: 0,
+  /** Outside every stretch: changed before and after, `since` moved to a stretch's end. */
+  premiseSinceMoved: 0,
+  fallbackOwn: 0,
+  fallbackOwnReadFirst: 0,
+  fallbackConfirmerMissedMore: 0,
+  fallbackExceptionTwo: 0,
+  fallbackRead: 0,
+  readVer: 0,
+  /** Reads that gave a deletion's c (no cell needed). */
+  readVerC: 0,
+  /** Reads that gave a version before the execution and a c, not a version then, after it. */
+  readVerBecameC: 0,
+  afterC: 0,
+  afterCCompared: 0,
+  afterCBefore: {} as Record<string, number>,
 };
 /**
- * Two kinds of disagreement are gathered with their samples and failed at the end of the run (each
- * counted by kind, the first ones whole), so that one run shows every history that reaches one: an
- * answer that is no answer (an error without a code, thrown from inside the kernel), a premise
- * "changed" before the execution and "current" after it, and a write answered before the execution
- * and refused `not_implemented` after it. Any other difference fails at once and is shrunk.
+ * Disagreements gathered with their samples and failed at the end of the run (each counted by kind,
+ * the first ones whole), so that one run shows every history that reaches one: an answer that is no
+ * answer (an error without a code, thrown from inside the kernel), a premise "changed" before the
+ * execution and "current" after it, and a write refused `not_implemented` only after the execution.
+ * Any other difference fails at once and is shrunk.
  */
 const gathered: { why: string; sample: Any }[] = [];
 
@@ -470,13 +588,31 @@ const allFields = (a: Any, result: string) =>
       .split(",")
       .every((y) => y === result),
   );
+const opOf = (v: string) => Number(/^v(\d+)\./.exec(v)?.[1]);
 
 /** Fails with the whole sample and both answers in the message (an assertion's diff is cut). */
 const differs = (what: unknown): never => {
   throw new Error(`answers differ: ${JSON.stringify(what)}`);
 };
 
-const RUNS = propRuns(30);
+const RUNS = propRuns(40);
+/**
+ * The least each shape is reached in a run of `RUNS` samples: about half the least seen on the
+ * default seed and seeds 1 to 5 (a guard against the generator degrading, not coverage: the cases
+ * that must be covered are the fixed cases, here and in write-after-erasure.test.ts). Exception two is not
+ * here: some seeds reach it in no sample.
+ */
+const MIN = {
+  inStretch: 100,
+  exceptionOne: 15,
+  premiseCurrentToChanged: 1,
+  twoDeletions: 4,
+  overlapping: 4,
+  fallbackOwn: 2 * 30,
+  fallbackRead: 30,
+  afterC: 8,
+  afterCCompared: 3,
+};
 const SEED =
   process.env["PROP_SEED"] !== undefined
     ? Number(process.env["PROP_SEED"])
@@ -484,16 +620,46 @@ const SEED =
       ? 20261206
       : undefined;
 
-async function check({ kind, steps, deleted }: Sample) {
+/** Confirms the deletion of each picked step's statement, in turn: their receipts. */
+const confirmAll = async (picks: readonly Done[]) => {
+  const out: Any[] = [];
+  for (const p of picks) out.push(await deleteSaid(p.text));
+  return out;
+};
+
+/** A write after the execution (after c), from the `ver` given. */
+const postStep = (b: Built, post: Post, ver: string) =>
+  wr(
+    {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: `after c: the ${FIELDS[post.field]} is late` }],
+      ops: [
+        {
+          intent: "update",
+          table: b.table,
+          ...target(b.key, b.id),
+          ver,
+          ...(b.key === "entity" ? { valid_from: FROM } : {}),
+          set: { [FIELDS[post.field]]: "late" },
+        },
+      ],
+    },
+    ACTORS[post.by],
+  );
+
+async function check({ kind, steps, deleted, post }: Sample) {
   seen.samples++;
-  // With the deletion carried out first: its stretch tells which operation numbers to probe.
+  // With the deletions carried out first: their stretches tell which operation numbers to probe.
+  // All are confirmed, then all carried out (one on a row an executed deletion touched is refused).
   await fresh();
   const a = await history(kind, steps);
-  const pick = a.done[deleted % a.done.length] as Done;
-  let deletion: Any;
+  const picks = [...new Set(deleted.map((d) => d % a.done.length))]
+    .sort((x, y) => x - y)
+    .map((i) => a.done[i] as Done);
+  let receipts: Any[];
   try {
-    deletion = await deleteSaid(pick.text);
-    await execute(deletion.deletion.id);
+    receipts = await confirmAll(picks);
+    for (const r of receipts) await execute(r.deletion.id);
   } catch (e) {
     const code = (e as Any).code ?? "?";
     const reason = (e as Any).detail?.reason ?? "";
@@ -506,23 +672,43 @@ async function check({ kind, steps, deleted }: Sample) {
   }
   seen.carried++;
   seen.tables[kind]++;
+  if (picks.length > 1) seen.deletions.two++;
+  else seen.deletions.one++;
   for (const st of steps) {
-    seen.steps[st.k === "update" && st.stale !== null ? "stale" : st.k] =
-      (seen.steps[st.k === "update" && st.stale !== null ? "stale" : st.k] ?? 0) + 1;
+    const k = st.k === "update" && st.stale !== null ? "stale" : st.k;
+    seen.steps[k] = (seen.steps[k] ?? 0) + 1;
   }
   seen.steps["failed"] = (seen.steps["failed"] ?? 0) + a.failed;
-  const c = deletion.seq as number;
+  const cs = receipts.map((r) => r.seq as number);
+  const C = new Set(cs);
+  const maxC = Math.max(...cs);
   const stretches = (
-    await rows("SELECT row_id, rec_from::int AS o, rec_to::int AS c FROM erased_stretches")
+    await rows(
+      "SELECT rec_from::int AS o, rec_to::int AS c FROM erased_stretches WHERE row_id = $1 ORDER BY rec_from",
+      [a.id],
+    )
   ).map((x) => ({ o: Number(x["o"]), c: Number(x["c"]) }));
+  if (stretches.some((x, i) => stretches.some((y, j) => i < j && y.o < x.c && x.o < y.c)))
+    seen.overlapping++;
+  const inStretch = (n: number) => stretches.some((st) => n >= st.o && n < st.c);
+  /** The end of the stretches that run together from the one `n` is in (`readableAfter`). */
+  const readableAfter = (n: number): number | undefined => {
+    let end = stretches.find((st) => n >= st.o && n < st.c)?.c;
+    if (end === undefined) return undefined;
+    for (;;) {
+      const e: number = end;
+      const next: { o: number; c: number } | undefined = stretches.find(
+        (st) => e >= st.o && e < st.c,
+      );
+      if (next === undefined) return end;
+      end = next.c;
+    }
+  };
   const vers = new Set<string>();
   for (const d of a.done) if (d.ver !== undefined) vers.add(d.ver);
   for (const st of stretches) for (let n = st.o; n <= st.c; n++) vers.add(`v${n}.0`);
-  const list = [...vers].sort();
-  const inStretch = (v: string) => {
-    const n = Number(/^v(\d+)\./.exec(v)?.[1]);
-    return stretches.some((st) => n >= st.o && n < st.c);
-  };
+  for (const c of cs) vers.add(`v${c}.0`);
+  const list = [...vers].sort((x, y) => opOf(x) - opOf(y));
   const after = await probeAll(a, list);
   // The executed log replayed into an empty store: no mismatch, and the same answers there.
   await scratch.reset();
@@ -530,26 +716,100 @@ async function check({ kind, steps, deleted }: Sample) {
   expect(r.mismatches).toEqual([]);
   cur = scratch.store;
   const replayed = await probeAll(a, list);
+  const fbReplayed = await fallbacks(a);
   cur = s.store;
   expect(replayed).toEqual(after);
+  const fbAfter = await fallbacks(a);
 
-  // Without the deletion carried out.
+  // A write after c, after the execution: answered with a code, and replayed the same.
+  let postAfter: Any;
+  if (post !== undefined) {
+    const from = fbAfter.read.startsWith("v") ? fbAfter.read : `v${maxC}.0`;
+    let p: Any = {};
+    postAfter = await answer(async () => {
+      p = await postStep(a, post, from);
+      return p;
+    });
+    if (postAfter.thrown !== undefined)
+      gathered.push({
+        why: "thrown write after c",
+        sample: { kind, steps, picks, post, postAfter },
+      });
+    const around = [
+      ...new Set(
+        [
+          p.ops?.[0]?.ver,
+          p.seq !== undefined ? `v${p.seq}.0` : undefined,
+          from,
+          `v${maxC}.0`,
+        ].filter((v): v is string => typeof v === "string"),
+      ),
+    ];
+    const live = await probeAll(a, around);
+    for (const [v, x] of Object.entries(live))
+      for (const y of [...Object.values(x.write), x.premise])
+        if (y?.thrown !== undefined)
+          gathered.push({ why: "thrown after c", sample: { kind, steps, picks, post, v, y } });
+    await scratch.reset();
+    const r2 = await reconcileLog({ live: s.store, scratch: scratch.store });
+    expect(r2.mismatches).toEqual([]);
+    cur = scratch.store;
+    const again = await probeAll(a, around);
+    cur = s.store;
+    expect(again).toEqual(live);
+    seen.afterC++;
+  }
+
+  // Without the deletions carried out.
   await fresh();
   const b = await history(kind, steps);
   expect(b.done.map((d) => [d.seq, d.ver, d.noCell])).toEqual(
     a.done.map((d) => [d.seq, d.ver, d.noCell]),
   );
-  const d2 = await deleteSaid(pick.text);
-  expect(d2.seq).toBe(c);
+  const receiptsB = await confirmAll(picks);
+  expect(receiptsB.map((x) => x.seq)).toEqual(cs);
   const before = await probeAll(b, list);
+  const fbBefore = await fallbacks(b);
+  if (post !== undefined) {
+    // The same step after the confirmations only, from the `ver` a read gives there: where the
+    // kernel answers it, the same answer as after the execution.
+    const from = fbBefore.read.startsWith("v") ? fbBefore.read : `v${maxC}.0`;
+    const postBefore = await answer(() => postStep(b, post, from));
+    const k =
+      postBefore.ops !== undefined ? "answered" : `${postBefore.error}/${postBefore.reason}`;
+    seen.afterCBefore[k] = (seen.afterCBefore[k] ?? 0) + 1;
+    // Only from a `ver` a read gave on both sides: c itself is not the row's version before the
+    // execution when the deletion was no change of it.
+    const bothRead = fbBefore.read.startsWith("v") && fbAfter.read.startsWith("v");
+    if (bothRead) seen.afterCCompared++;
+    if (bothRead && JSON.stringify(postBefore) !== JSON.stringify(postAfter))
+      differs({
+        kind,
+        steps,
+        deleted: picks.map((d) => d.i),
+        cs,
+        stretches,
+        why: "write after c",
+        post,
+        read: [fbBefore.read, fbAfter.read],
+        before: postBefore,
+        after: postAfter,
+      });
+  }
 
   const noCellAt = new Set(a.done.filter((d) => d.noCell).map((d) => d.seq));
+  const marks = [...a.done.map((d) => d.seq), ...cs];
+  const ctxt0 = { kind, steps, deleted: picks.map((p) => p.i), cs, stretches };
   for (const v of list) {
     seen.probed++;
-    const n = Number(/^v(\d+)\./.exec(v)?.[1]);
-    const inside = inStretch(v);
+    const n = opOf(v);
+    const inside = inStretch(n);
     if (inside) seen.inStretch++;
-    const ctxt = { kind, steps, deleted: pick.i, c, stretches, ver: v };
+    // c, outside every stretch: not a version before when the deletion was no change of the row,
+    // the row's version after (01-objects «版本标记 `ver`»: "The `ver` a read returns ... a touched
+    // row's is at least c"). Not a `ver` the row had before.
+    const cOutside = C.has(n) && !inside;
+    const ctxt = { ...ctxt0, ver: v };
     for (const f of FIELDS) {
       const x = before[v]?.write[f];
       const y = after[v]?.write[f];
@@ -568,18 +828,16 @@ async function check({ kind, steps, deleted }: Sample) {
         seen.exceptionOne++;
         continue;
       }
-      // c itself, when the deletion did not change the row: not its version before (a deletion
-      // that is no change of the row), its version after (01-objects «版本标记 `ver`»: "The `ver` a
-      // read returns ... a touched row's is at least c"). Not a `ver` the row had before.
-      if (n === c && isErr(x, "not_this_target") && !isErr(y, "not_this_target")) {
+      if (cOutside && isErr(x, "not_this_target") && !isErr(y, "not_this_target")) {
         seen.cBecameVersion++;
         continue;
       }
-      // Exception two: after the version seen, only writes in the stretch that opened no cell.
-      const later = a.done.filter((d) => d.seq > n && d.seq < c);
+      // Exception two: after the version seen, only writes that opened no cell, some of them in
+      // the stretches (outside them the cells are read as before: no change).
+      const later = a.done.filter((d) => d.seq > n);
       const twoShape =
-        later.length > 0 &&
-        later.every((d) => noCellAt.has(d.seq) && inStretch(`v${d.seq}.0`)) &&
+        later.every((d) => noCellAt.has(d.seq)) &&
+        later.some((d) => inStretch(d.seq)) &&
         allFields(x, "applied") &&
         allFields(y, "applied+merged");
       if (twoShape) {
@@ -610,21 +868,101 @@ async function check({ kind, steps, deleted }: Sample) {
         sample: { ...ctxt, premise: { before: p, after: q } },
       });
     } else if (JSON.stringify(p) !== JSON.stringify(q)) {
-      const ok =
-        (p?.state === "current" && q?.state === "changed") ||
-        (p?.state === "changed" && q?.state === "changed") ||
-        ((n === c || (inside && noCellAt.has(n))) &&
-          isErr(p, "not_this_target") &&
-          !isErr(q, "not_this_target"));
-      if (p?.state === "current" && q?.state === "changed") seen.premiseCurrentToChanged++;
+      const becameVersion =
+        (cOutside || (inside && noCellAt.has(n))) &&
+        isErr(p, "not_this_target") &&
+        !isErr(q, "not_this_target");
+      let ok: boolean;
+      if (inside) {
+        // 02-integrity «所见版本落在已执行的删除抹掉的段里»: more conservative, never less.
+        ok =
+          (p?.state === "current" && q?.state === "changed") ||
+          (p?.state === "changed" && q?.state === "changed") ||
+          becameVersion;
+        if (p?.state === "current" && q?.state === "changed") seen.premiseCurrentToChanged++;
+      } else {
+        // Outside every stretch the cells are read as before: the same answer, but that a change
+        // inside a stretch after the version seen is taken from that stretch's end, `deleted`.
+        const moved =
+          p?.state === "changed" &&
+          q?.state === "changed" &&
+          q.reason === "deleted" &&
+          marks.some((m) => m > n && inStretch(m) && readableAfter(m) === q.since);
+        if (moved) seen.premiseSinceMoved++;
+        ok = moved || becameVersion;
+      }
       if (!ok) differs({ ...ctxt, premise: { before: p, after: q } });
     }
-    // Inside the stretch, a premise "changed" after the execution is `deleted`, from c.
+    // Inside a stretch, a premise "changed" after the execution is `deleted`, from the end of the
+    // stretches that run together from it.
     if (inside && q?.state === "changed") {
-      if (q.since !== c || q.reason !== "deleted")
-        differs({ ...ctxt, premise: q, want: "deleted, from c" });
+      if (q.since !== readableAfter(n) || q.reason !== "deleted")
+        differs({ ...ctxt, premise: q, want: `deleted, from ${readableAfter(n)}` });
     }
   }
+
+  // The fallback (04-contract §2): the same answer before and after the execution, but that a
+  // writer with a write inside a stretch, later than what it read, is asked to read first after it.
+  for (const actor of ACTORS) {
+    seen.fallbackOwn++;
+    const x = fbBefore.own[actor];
+    const y = fbAfter.own[actor];
+    if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    const wroteInside = a.done.some((d) => inStretch(d.seq) && d.by === actor);
+    if (wroteInside && isErr(y, "no_read") && y.error === "read_first") {
+      seen.fallbackOwnReadFirst++;
+      continue;
+    }
+    // 04-contract §2: "Deletions the caller itself confirmed or cancelled within the stretch are
+    // not looked at: after the execution ... the fallback takes an earlier version, and it can
+    // only be judged to have missed more" (every deletion here is confirmed by `U`).
+    const missedMore =
+      isErr(y, "not_implemented") ||
+      (y?.ops !== undefined && Object.values(y.ops[0].fields).every((r) => r === "candidate"));
+    if (actor === U && cs.some((c) => inStretch(c)) && missedMore) {
+      seen.fallbackConfirmerMissedMore++;
+      continue;
+    }
+    // Exception two (01-objects «版本标记 `ver`»), for the version the fallback takes (the
+    // writer's own last write): only writes in the stretches that opened no cell after it.
+    const own = Math.max(...a.done.filter((d) => d.by === actor).map((d) => d.seq), 0);
+    const later = a.done.filter((d) => d.seq > own);
+    if (
+      later.every((d) => noCellAt.has(d.seq)) &&
+      later.some((d) => inStretch(d.seq)) &&
+      allFields(x, "applied") &&
+      allFields(y, "applied+merged")
+    ) {
+      seen.fallbackExceptionTwo++;
+      continue;
+    }
+    differs({ ...ctxt0, why: "fallback (own write)", actor, before: x, after: y });
+  }
+  seen.fallbackRead++;
+  if (JSON.stringify(fbBefore.fromRead) !== JSON.stringify(fbAfter.fromRead))
+    differs({
+      ...ctxt0,
+      why: "fallback (read)",
+      read: [fbBefore.read, fbAfter.read],
+      before: fbBefore.fromRead,
+      after: fbAfter.fromRead,
+    });
+  // The `ver` a read gives now (01-objects «版本标记 `ver`»: a deletion that changed the row is one
+  // of its versions, cell or not): the same without and with the execution, and replayed; but
+  // that "The `ver` a read returns is still taken from the cells of the version table: a touched
+  // row's is at least c after the execution", so a deletion that was no change of the row (not its
+  // version before) gives its c after.
+  seen.readVer++;
+  if (C.has(opOf(fbAfter.read))) seen.readVerC++;
+  if (fbBefore.read !== fbAfter.read) {
+    const atC =
+      C.has(opOf(fbAfter.read)) &&
+      (!fbBefore.read.startsWith("v") || opOf(fbAfter.read) > opOf(fbBefore.read));
+    if (!atC) differs({ ...ctxt0, why: "read ver", before: fbBefore.read, after: fbAfter.read });
+    seen.readVerBecameC++;
+  }
+  if (JSON.stringify(fbReplayed) !== JSON.stringify(fbAfter))
+    differs({ ...ctxt0, why: "replayed read or fallback", live: fbAfter, replayed: fbReplayed });
 }
 
 beforeAll(async () => {
@@ -639,9 +977,9 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 }, T);
 
-describe("a ver the row had: a write's and a premise's answer, without and with the deletion carried out", () => {
+describe("a ver the row had: a write's and a premise's answer, without and with the deletions carried out", () => {
   it(
-    "the same answer, but for exception one, exception two, c and a premise turning changed; replayed the same",
+    "the same answer, but for exception one, exception two, c and a premise inside a stretch turning changed; the fallback and reads; replayed the same",
     async () => {
       await fc.assert(fc.asyncProperty(sample, check), {
         numRuns: RUNS,
@@ -650,15 +988,30 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
       });
       const counts = JSON.stringify(seen);
       const kinds: Record<string, number> = {};
-      for (const g of gathered) {
-        const k = `${g.why}, ${g.sample.kind}: ${JSON.stringify(g.sample.premise?.after ?? g.sample.after)}`;
-        kinds[k] = (kinds[k] ?? 0) + 1;
-      }
+      for (const g of gathered)
+        kinds[`${g.why}, ${g.sample.kind}`] = (kinds[`${g.why}, ${g.sample.kind}`] ?? 0) + 1;
       console.log(`write-after-erasure.prop: ${counts} gathered: ${JSON.stringify(kinds)}`);
-      expect({ gathered: kinds, first: gathered.slice(0, 2) }).toEqual({ gathered: {}, first: [] });
-      // Most samples reach a carried-out deletion.
-      expect({ carried: seen.carried * 2 > seen.samples, counts }).toEqual({
-        carried: true,
+      // The first of each kind, whole.
+      const firsts = [...new Map(gathered.map((g) => [g.why, g] as const)).values()];
+      for (const g of firsts)
+        console.log(`write-after-erasure.prop gathered: ${JSON.stringify(g)}`);
+      expect({ gathered: kinds, first: firsts.slice(0, 2) }).toEqual({ gathered: {}, first: [] });
+      // The generator has not degraded: most samples reach the carried-out deletions, and each
+      // shape below is reached in a run.
+      const minima = {
+        carried: seen.carried * 2 > seen.samples,
+        inStretch: seen.inStretch >= MIN.inStretch,
+        exceptionOne: seen.exceptionOne >= MIN.exceptionOne,
+        premiseCurrentToChanged: seen.premiseCurrentToChanged >= MIN.premiseCurrentToChanged,
+        twoDeletions: seen.deletions.two >= MIN.twoDeletions,
+        overlapping: seen.overlapping >= MIN.overlapping,
+        fallbackOwn: seen.fallbackOwn >= MIN.fallbackOwn,
+        fallbackRead: seen.fallbackRead >= MIN.fallbackRead,
+        afterC: seen.afterC >= MIN.afterC,
+        afterCCompared: seen.afterCCompared >= MIN.afterCCompared,
+      };
+      expect({ minima, counts }).toEqual({
+        minima: Object.fromEntries(Object.keys(minima).map((k) => [k, true])),
         counts,
       });
     },
