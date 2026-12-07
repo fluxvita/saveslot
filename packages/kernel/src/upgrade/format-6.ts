@@ -1,17 +1,16 @@
 // The step from storage format 5 to 6 (02-architecture §8 «格式版本、导出、导入与恢复»;
 // docs/zh-CN/process/decisions/table-indexes-format-6.md §5). Its parts come in a fixed order, each
-// part of the one step, in one transaction:
+// part of the one step, in one transaction; other changes add parts of their own between and after
+// these, so they are named here by what they do and where they stand:
 //
-// 0. the kernel's functions (`saveslot_text_sha256`);
-// 1. `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
-//    tombstone was applied before format 6; before `last_ver`, whose definition reads it;
-// 2. every physical base table's definition;
-// 3. `last_ver` on timeless tables;
-// 4. the kernel's indexes on every base table and its version table;
-// 8. after the part for removing a whole slot, and before any part that writes `base_sources` in
-//    another encoding (parts 5 to 7, and those after 8, come with other changes): the source table
-//    rows of the items a deletion
-//    restated as having no value, written as `apply` now writes them.
+// - the kernel's functions (`saveslot_text_sha256`), first;
+// - `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
+//   tombstone was applied before format 6; before `last_ver`, whose definition reads it;
+// - every physical base table's definition, then `last_ver` on timeless tables, then the kernel's
+//   indexes on every base table and its version table;
+// - the source table rows of the items a deletion restated as having no value, written as `apply`
+//   now writes them: after the indexes and the part for removing a whole slot, before any part
+//   that writes `base_sources` in another encoding.
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -31,9 +30,10 @@ import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 
 /**
- * Part 1: each physical base table still in the store, with the definition of the latest version
- * made current (`switched_seq` set) whose compiled definition has it. A version confirmed and never
- * switched to has built nothing; a removed slot's tables are dropped, its versions' rows kept.
+ * Each physical base table still in the store (for the definitions, `last_ver` and the indexes),
+ * with the definition of the latest version made current (`switched_seq` set) whose compiled
+ * definition has it. A version confirmed and never switched to has built nothing; a removed slot's
+ * tables are dropped, its versions' rows kept.
  */
 export async function physicalDefinitions(
   tx: UpgradeTx,
@@ -64,8 +64,8 @@ export async function physicalDefinitions(
 }
 
 /**
- * Part 8, after the part for removing a whole slot: the source table rows of each item whose
- * content a deletion confirmation or cancellation gives as `no_value` or `uncovered` (its
+ * The part after the indexes and the removal of a whole slot: the source table rows of each item
+ * whose content a deletion confirmation or cancellation gives as `no_value` or `uncovered` (its
  * `given_seq`/`given_path` name a block with one of them and no `value`), as `apply` writes them
  * now (03-deletion «删除执行时的版本表», "replay"; 09 §5.9): such an item has no value sources, and
  * the `sources` block it was written with is not read for it. A store of format 5 wrote them from
@@ -130,8 +130,8 @@ export async function noValueSources(tx: UpgradeTx): Promise<void> {
 async function run(tx: UpgradeTx): Promise<void> {
   // The kernel's functions, before any index calls them.
   await tx.query(KERNEL_FUNCTIONS_DDL);
-  // Part 1. A format 5 store has applied no tombstone (`deletion.executed` had no apply before
-  // format 6), so the stretches start empty; a tombstone in its log would want step 3 of the
+  // `erased_stretches`. A format 5 store has applied no tombstone (`deletion.executed` had no apply
+  // before format 6), so the stretches start empty; a tombstone in its log would want step 3 of the
   // decision run on it, which this step does not do: refused rather than left out.
   const tombstones = await tx.query(
     "SELECT 1 FROM events WHERE type = 'deletion.executed' LIMIT 1",
@@ -141,16 +141,16 @@ async function run(tx: UpgradeTx): Promise<void> {
   await tx.query(ERASED_STRETCHES_DDL);
   await tx.query(ERASED_STRETCHES_INDEX);
   const defs = await physicalDefinitions(tx);
-  // Part 3: the column added last and nullable, as a table built in format 6 has it; its value as
-  // `apply` keeps it.
+  // `last_ver`: the column added last and nullable, as a table built in format 6 has it; its value
+  // as `apply` keeps it.
   for (const [name, t] of defs) {
     if (t.time.type !== "none") continue;
     await tx.query(`ALTER TABLE "${name}" ADD COLUMN last_ver BIGINT`);
     await tx.query(lastVerSql(name, true));
   }
-  // Part 4.
+  // The indexes.
   for (const t of defs.values()) for (const s of indexSet(t).values()) await tx.query(s);
-  // Part 8.
+  // The source rows of items restated as having no value.
   await noValueSources(tx);
 }
 

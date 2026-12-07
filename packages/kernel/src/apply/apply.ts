@@ -1176,7 +1176,7 @@ async function physicalTablesOf(
  *
  * A row is `ahead` when a contribution block (../store/erased.ts `CONTRIBUTION`) of one of its
  * `write.base` events is cleared ahead, by any tombstone (the items of those blocks are absent
- * before this event, 09 §3.2); only such a row can be either of:
+ * before this event, 09 §3.2); only such a row can be `stale`, or `later` by (i) or (ii):
  *
  * - `later`: a deletion confirmed after this event touches the row, and its confirmation settles
  *   the row again. Told from: (i) such a contribution block that neither this event lists (`own`)
@@ -1186,8 +1186,8 @@ async function physicalTablesOf(
  *   this event or a deletion pending here, of an earlier deletion confirmation or cancellation
  *   that touches the row as "the start o" has it (its `results/<k>/target` names the row, or its
  *   positions — a cancellation's: those of the deletion it cancels — list a contribution block of
- *   the row); a cleared restatement cannot tell which item it restates; (iii) a block of this
- *   event's own result for the row (`results/<k>/…`).
+ *   the row); a cleared restatement cannot tell which item it restates; (iii) on any row, a
+ *   block of this event's own result for the row (`results/<k>/…`) that is cleared.
  * - `stale`: not `later`, and such an earlier event's `restated/*` is cleared ahead, by whichever
  *   tombstone (this event's own too, when this event lists it): the judgement it gave an item of
  *   the row is missing in the replay until this event restates the item, so the row before this
