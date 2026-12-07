@@ -303,8 +303,9 @@ describe("the reads that decode a position", () => {
     // The other way round: a read taking `position` with a decoder of its own under another name,
     // or through an aliased import, is not found by the calls above, but it names the parameter.
     // Files that only list it among a read's parameters stand for that read (params.ts: query;
-    // history.ts also for timeline and changes). Blind spot left: a paging token under another
-    // parameter name.
+    // history.ts also for timeline and changes). read/linked.ts names it to refuse it: a linked
+    // table's read has no paging (04-contract «读外部只读表»). Blind spot left: a paging token under
+    // another parameter name.
     const root = join(import.meta.dirname, "..", "..", "kernel", "src");
     const naming = (readdirSync(root, { recursive: true }) as string[])
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".fixture.ts"))
@@ -314,7 +315,7 @@ describe("the reads that decode a position", () => {
       .filter((f) => readFileSync(join(root, f), "utf8").includes('"position"'))
       .sort();
     const NAMED_FOR = new Map([["read/params.ts", "read/query.ts"]]);
-    const covered = new Set(ENTRIES.map((e) => e.file));
+    const covered = new Set([...ENTRIES.map((e) => e.file), "read/linked.ts"]);
     expect(naming.filter((f) => !covered.has(NAMED_FOR.get(f) ?? f))).toEqual([]);
   });
 });
