@@ -694,6 +694,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         backend: tenantBackend,
         backup,
         onLeftover: leftover,
+        now,
+        onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
       });
       if (!r.ok) {
         state = "failed";
@@ -724,6 +726,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         backend: tenantBackend,
         backup,
         onLeftover: leftover,
+        now,
+        onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
       });
       if (stopping !== undefined) {
         // Stopped while opening: close what was opened; stop() waits for this.

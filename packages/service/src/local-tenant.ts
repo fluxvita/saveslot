@@ -145,7 +145,10 @@ export async function openLocalTenant(o: {
   readonly onLeftover?: (path: string, error: unknown) => void;
   /** @internal Tests only: fsyncs a directory (`fsyncDirectory` otherwise). */
   readonly fsyncDir?: (path: string) => void;
-  /** The clock a migration resumed on opening records its events at (the system clock otherwise). */
+  /**
+   * The clock a migration resumed on opening records its events at, and the deletions due on
+   * opening are judged and carried out by (the system clock otherwise).
+   */
   readonly now?: () => string;
   /**
    * Told when a migration a crash left started could not be taken up on opening, for an error that
