@@ -268,6 +268,30 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const EXECUTED_AT = "2026-11-12T08:00:00.000Z";
+/**
+ * A stand-in for a deletion executed at its due time: its tombstone (09 §5.9 `deletion.executed`,
+ * the `target` block only) appended, the registry entry `executed`. Returns the tombstone's seq.
+ */
+async function executeStandIn(id: string): Promise<number> {
+  return s.store.write(async (tx) => {
+    const t = Number(
+      (await tx.query<{ n: unknown }>("SELECT max(seq) + 1 AS n FROM events")).rows[0]?.n,
+    );
+    await tx.query(
+      `INSERT INTO events (seq, header, header_hash, type, actor, at, op)
+       VALUES ($1, '{}', 'h', 'deletion.executed', 'system', $2, $1)`,
+      [t, EXECUTED_AT],
+    );
+    await tx.query(
+      "INSERT INTO content (seq, path, body, checksum) VALUES ($1, 'target', $2, 'x')",
+      [t, JSON.stringify({ deletion: id, reason: "expiry" })],
+    );
+    await tx.query("UPDATE deletions SET state = 'executed' WHERE id = $1", [id]);
+    return t;
+  });
+}
+
 describe("a deletion cancelled", () => {
   it(
     "the row back as before, its sources present again, the registry entry cancelled; sent again: replayed",
@@ -861,6 +885,44 @@ describe("the order of the checks, and what the decision takes", () => {
         "expired",
         receipt.deletion.expires_at,
       ]);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "executed: item_closed (expired), with the execute branch's resolution; nothing appended",
+    async () => {
+      await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      // No deletion is executed in this version (07-scope-v1 §7): its tombstone and registry state
+      // stand in by hand.
+      const seq = await executeStandIn(receipt.deletion.id);
+      const at = await tail();
+      const e = await thrown(() => cancel(receipt.deletion.id));
+      expect({ code: e?.code, ...e?.detail }).toEqual({
+        code: "item_closed",
+        reason: "expired",
+        resolution: { executed: true, seq, at: EXECUTED_AT, reason: "expiry" },
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "executed without its tombstone: internal (inconsistent), nothing appended",
+    async () => {
+      await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      await s.store.write(async (tx) => {
+        await tx.query("UPDATE deletions SET state = 'executed' WHERE id = $1", [
+          receipt.deletion.id,
+        ]);
+      });
+      const at = await tail();
+      const e = await thrown(() => cancel(receipt.deletion.id));
+      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "inconsistent"]);
       expect(await tail()).toBe(at);
     },
     T,
