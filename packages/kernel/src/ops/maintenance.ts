@@ -10,7 +10,7 @@
 // registry entry is checked: the registry and the log must both say pending; an entry saying
 // otherwise is a combination reconciliation on opening resolves or stops on, so it is left as it
 // is and reported. A failure is reported and the rest go on: the deletion stays pending, read as
-// overdue, and the caller retries with backoff (§«失败策略»).
+// overdue, and the caller retries with backoff (02-architecture «物理删除按时执行»).
 
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore } from "../store/anchor.ts";

@@ -199,7 +199,7 @@ export interface TenantPoolOptions {
    */
   readonly onRegistryDeferred?: (tenant: TenantId, error: unknown) => void;
   /**
-   * Told when a deletion due on opening was not carried out (02-architecture «失败策略»: it stays
+   * Told when a deletion due on opening was not carried out (02-architecture «物理删除按时执行»: it stays
    * pending, overdue, and is tried again): its ID and why. Standard error otherwise.
    */
   readonly onDeletionDeferred?: (tenant: TenantId, deletion: string, reason: string) => void;
