@@ -6,7 +6,13 @@
 //   the browser with a `__Host-` cookie holding another random secret (its hash kept with the
 //   state: the state itself is in the platform's addresses, the secret only in this browser), and
 //   sends the browser to the configured login address with the state and nothing else: the
-//   platform returns to the address it is configured with.
+//   platform returns to the address it is configured with. When an authorization request started
+//   it, the state keeps that request's OAuth client (02-architecture §12 «发起登录的客户端»).
+// - `POST /oauth/identity/client` answers the platform's server which OAuth client started a login
+//   (05-surfaces §15 «发起登录的客户端»): a form with exactly one `client_token`, of purpose
+//   `client`, whose `nonce` is the state, verified before the database is touched; its `jti` used
+//   once. The answer is `{"client_id": …}`, or `{}` when the state is unknown, expired, or kept no
+//   client: it says nothing of other logins. The state is not taken.
 // - `/oauth/identity/callback` takes the state back with an assertion of purpose `authorize` whose
 //   `nonce` is that state; the state must be unexpired and this browser's (its cookie's secret
 //   matching), and is used once, taken whether or not the secret matched. The login
@@ -63,6 +69,7 @@ import {
   type LogoutToken,
   SKEW_S,
   verifyAssertion,
+  verifyClientToken,
   verifyLogoutToken,
 } from "./external-assertion.ts";
 import {
@@ -85,9 +92,10 @@ import { createServerTenant, creatingBusy, ServerTenantError } from "./server-te
 /**
  * `control_meta.external_format`: the external login's tables. 2 records the platform sessions and
  * accounts that have ended (`external_ended`, 02-architecture §12 «退出之后才到的声明»), stores a
- * `jti` with a prefix of its kind of token, and requires a login's platform session ID.
+ * `jti` with a prefix of its kind of token, and requires a login's platform session ID. 3 keeps the
+ * OAuth client that started a login with its state (`external_states.client_id`).
  */
-export const EXTERNAL_FORMAT = 2;
+export const EXTERNAL_FORMAT = 3;
 
 /** The oldest external login format this version upgrades. */
 export const OLDEST_EXTERNAL_FORMAT = 1;
@@ -95,6 +103,8 @@ export const OLDEST_EXTERNAL_FORMAT = 1;
 /** The `jti` prefixes of the two kinds of token the platform signs, kept apart in `external_jti`. */
 export const ASSERTION_JTI = "a:";
 export const LOGOUT_JTI = "l:";
+/** The `jti` prefix of a client token, kept apart from the other two in `external_jti`. */
+export const CLIENT_JTI = "c:";
 
 /** What format 2 makes: the same statements where the tables are made and where they upgrade. */
 const ENDED_TABLE = `CREATE TABLE external_ended (
@@ -107,6 +117,8 @@ const ENDED_TABLE = `CREATE TABLE external_ended (
 )`;
 const ENDED_INDEX = "CREATE INDEX external_ended_keep_until ON external_ended (keep_until)";
 const SID_REQUIRED = "ALTER TABLE external_logins ALTER COLUMN sid SET NOT NULL";
+/** What format 3 adds, the same where the tables are made and where they upgrade. */
+const STATE_CLIENT = "ALTER TABLE external_states ADD COLUMN client_id text";
 
 /** The advisory lock the external login's initializations take turns on. */
 const INIT_LOCK = 0x5ab0e7a1;
@@ -118,6 +130,9 @@ const INIT_LOCK = 0x5ab0e7a1;
  * given that kind's prefix (not deleted: for two minutes they could still be replayed); every web
  * login deleted, since one from before may lack its platform session ID, which then becomes
  * required. Whoever was signing in signs in again.
+ *
+ * 2 → 3, one transaction: `external_states.client_id`, empty for the states already kept (a login
+ * begun before the upgrade names no client).
  */
 export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -129,6 +144,14 @@ export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
       const logins = await tx.query("DELETE FROM external_logins RETURNING 1");
       await tx.query(SID_REQUIRED);
       return { logins_deleted: logins.rows.length };
+    },
+  },
+  {
+    // 2 → 3: a states' column for the client, empty in the states already there.
+    from: 2,
+    run: async (tx) => {
+      await tx.query(STATE_CLIENT);
+      return {};
     },
   },
 ];
@@ -156,6 +179,8 @@ const NEW_USERS_WINDOW_MS = 60 * 60_000;
 export const CALLBACK_PATH = "/oauth/identity/callback";
 /** The path the platform's server posts a sign-out to. */
 export const LOGOUT_PATH = "/oauth/identity/logout";
+/** The path the platform's server asks which OAuth client started a login on. */
+export const CLIENT_PATH = "/oauth/identity/client";
 /**
  * How long an ended platform session or account is kept after its end: the longest an assertion
  * is valid, and the clock skew allowed.
@@ -197,7 +222,8 @@ CREATE INDEX external_states_expires_at ON external_states (expires_at);
 CREATE INDEX external_jti_expires_at ON external_jti (expires_at);
 ${ENDED_TABLE};
 ${ENDED_INDEX};
-${SID_REQUIRED};`;
+${SID_REQUIRED};
+${STATE_CLIENT};`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
 export type ExternalLoginErrorCode = "external_not_initialized" | "bad_config" | "unknown_user";
@@ -341,7 +367,7 @@ const sameHash = (a: string, b: string): boolean =>
 type ClaimRefusal = "replayed" | "disabled" | "limited" | "busy" | "signed_out";
 
 export class ExternalIdentity implements IdentityProvider {
-  readonly paths: ReadonlySet<string> = new Set([CALLBACK_PATH, LOGOUT_PATH]);
+  readonly paths: ReadonlySet<string> = new Set([CALLBACK_PATH, LOGOUT_PATH, CLIENT_PATH]);
   readonly #db: ControlDb;
   readonly #config: ExternalLoginConfig;
   readonly #keys: AssertionKeys;
@@ -426,7 +452,11 @@ export class ExternalIdentity implements IdentityProvider {
     };
   }
 
-  async beginLogin(_req: IdentityRequest, returnTo: string): Promise<IdentityResponse> {
+  async beginLogin(
+    _req: IdentityRequest,
+    returnTo: string,
+    o: { readonly client?: string } = {},
+  ): Promise<IdentityResponse> {
     const to = safeReturnTo(returnTo);
     if (to === undefined) return this.#failed(400);
     const state = random();
@@ -435,9 +465,9 @@ export class ExternalIdentity implements IdentityProvider {
     await this.#db.write(async (tx) => {
       await tx.query("DELETE FROM external_states WHERE expires_at <= $1", [iso(now)]);
       await tx.query(
-        `INSERT INTO external_states (state_hash, secret_hash, return_to, expires_at)
-           VALUES ($1, $2, $3, $4)`,
-        [hashOf(state), hashOf(secret), to, iso(now + STATE_MS)],
+        `INSERT INTO external_states (state_hash, secret_hash, return_to, expires_at, client_id)
+           VALUES ($1, $2, $3, $4, $5)`,
+        [hashOf(state), hashOf(secret), to, iso(now + STATE_MS), o.client ?? null],
       );
     });
     const url = new URL(this.#config.loginUrl);
@@ -455,6 +485,11 @@ export class ExternalIdentity implements IdentityProvider {
       if (req.method !== "POST")
         return { kind: "status", status: 405, headers: [["allow", "POST"]] };
       return this.#logout(req);
+    }
+    if (req.path === CLIENT_PATH) {
+      if (req.method !== "POST")
+        return { kind: "status", status: 405, headers: [["allow", "POST"]] };
+      return this.#client(req);
     }
     if (req.path !== CALLBACK_PATH) return undefined;
     if (req.method !== "GET") return this.#failed(405);
@@ -496,6 +531,58 @@ export class ExternalIdentity implements IdentityProvider {
       this.#log("external_logout_unknown_account", { issuer: this.#config.issuer });
     }
     return { kind: "status", status: 200 };
+  }
+
+  /** Which OAuth client started a login, for the platform's server: see the head of this file. */
+  async #client(req: IdentityRequest): Promise<IdentityResponse> {
+    const invalid: IdentityResponse = {
+      kind: "status",
+      status: 400,
+      json: { error: "invalid_request" },
+    };
+    const token = req.form?.get("client_token");
+    if (token === undefined || token === "" || req.formRepeated?.has("client_token")) {
+      return invalid;
+    }
+    const now = this.#now();
+    const t = verifyClientToken(token, {
+      keys: this.#keys,
+      issuer: this.#config.issuer,
+      audience: this.#config.audience,
+      now,
+    });
+    if ("refused" in t) return invalid;
+    const issuer = this.#config.issuer;
+    let found: { client: string | null } | "seen";
+    try {
+      found = await this.#db.write(async (tx) => {
+        await tx.query("DELETE FROM external_jti WHERE expires_at <= $1", [iso(now)]);
+        const fresh = await tx.query(
+          `INSERT INTO external_jti (issuer, jti, expires_at) VALUES ($1, $2, $3)
+             ON CONFLICT DO NOTHING RETURNING 1`,
+          [issuer, CLIENT_JTI + t.jti, iso(t.exp * 1000)],
+        );
+        if (fresh.rows.length === 0) return "seen";
+        const r = await tx.query<{ client_id: string | null }>(
+          "SELECT client_id FROM external_states WHERE state_hash = $1 AND expires_at > $2",
+          [hashOf(t.state), iso(now)],
+        );
+        return { client: r.rows[0]?.client_id ?? null };
+      });
+    } catch (e) {
+      const sqlState = sqlStateOf(e);
+      this.#log("external_client_failed", {
+        error: (e as Error).name,
+        ...(sqlState === undefined ? {} : { sql_state: sqlState }),
+      });
+      return { kind: "status", status: 503, headers: [["retry-after", "1"]] };
+    }
+    if (found === "seen") return invalid;
+    return {
+      kind: "status",
+      status: 200,
+      json: found.client === null ? {} : { client_id: found.client },
+    };
   }
 
   /** One sign-out, in the transaction given (02-architecture §12 «退出登录»). */

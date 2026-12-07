@@ -3,8 +3,8 @@
 // refused, through the return; a `jti` used once, a restart included; an account first seen made a
 // user with a tenant, two of its assertions at once included; new users counted per source; an
 // account disabled and enabled; a user session issued from a live login or an assertion just taken,
-// its locks taken in the order a disable keeps. Fictional accounts; the platform's side signs with
-// fixed test keys.
+// its locks taken in the order a disable keeps; the platform's server told which OAuth client
+// started a login. Fictional accounts; the platform's side signs with fixed test keys.
 
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -24,6 +24,7 @@ import { upgradeTables } from "./control-tables.ts";
 import {
   GOOD_HEADER,
   goodClaims,
+  goodClientClaims,
   goodLogoutClaims,
   LOGOUT_HEADER,
   OTHER_KEY,
@@ -36,6 +37,7 @@ import {
   ASSERTION_JTI,
   accountLockKey,
   CALLBACK_PATH,
+  CLIENT_PATH,
   disableExternalUser,
   EXTERNAL_TABLES,
   ExternalIdentity,
@@ -149,8 +151,8 @@ const cookieOf = (r: IdentityResponse | undefined, name: string) =>
 const secrets = new Map<string, string>();
 
 /** A browser sent to sign in: the state the platform is given; its cookie's secret in `secrets`. */
-async function begin(p: ExternalIdentity): Promise<string> {
-  const r = await p.beginLogin(request({}), TO);
+async function begin(p: ExternalIdentity, client?: string): Promise<string> {
+  const r = await p.beginLogin(request({}), TO, client === undefined ? {} : { client });
   if (r.kind !== "redirect") throw new Error("not sent to sign in");
   const state = new URL(r.location).searchParams.get("state");
   const secret = cookieOf(r, STATE);
@@ -191,6 +193,25 @@ async function signIn(p: ExternalIdentity, sub: string, remote = "198.51.100.7")
   return { r, cookie: cookieOf(r, LOGIN) };
 }
 
+/** A client token asking about `state`, changed by `edit`. */
+const clientToken = (state: string, edit = (c: Record<string, unknown>) => c) =>
+  signAssertion(GOOD_HEADER, edit(goodClientClaims(clock, state)));
+
+/** The platform's server asking which client started a login: the answer's status and body. */
+async function askClient(p: ExternalIdentity, token: string | undefined) {
+  const r = await p.handle(
+    request({
+      method: "POST",
+      path: CLIENT_PATH,
+      ...(token === undefined ? { form: new Map() } : { form: new Map([["client_token", token]]) }),
+    }),
+  );
+  if (r?.kind !== "status") throw new Error("not a status answer");
+  return { status: r.status, json: r.json };
+}
+
+const hash = (v: string) => createHash("sha256").update(v).digest("hex");
+
 const current = (p: ExternalIdentity, cookie: string | undefined) =>
   p.currentUser(request({ cookies: new Map(cookie === undefined ? [] : [[LOGIN, cookie]]) }));
 
@@ -224,7 +245,7 @@ describe("the external login's tables", () => {
         });
         await initExternalLogin(fresh);
         await fresh.write((tx) =>
-          tx.query("UPDATE control_meta SET value = '3' WHERE key = 'external_format'"),
+          tx.query("UPDATE control_meta SET value = '4' WHERE key = 'external_format'"),
         );
         await expect(openExternalLogin(fresh)).rejects.toMatchObject({
           code: "external_format_mismatch",
@@ -293,6 +314,7 @@ describe("the paths it answers", () => {
       const candidates = [
         CALLBACK_PATH,
         LOGOUT_PATH,
+        CLIENT_PATH,
         "/oauth/identity/",
         "/oauth/identity/callback/",
         "/oauth/token",
@@ -307,7 +329,7 @@ describe("the paths it answers", () => {
         }
       }
       expect([...p.paths].sort()).toEqual([...answered].sort());
-      expect([...p.paths].sort()).toEqual([CALLBACK_PATH, LOGOUT_PATH].sort());
+      expect([...p.paths].sort()).toEqual([CALLBACK_PATH, LOGOUT_PATH, CLIENT_PATH].sort());
     },
     T,
   );
@@ -1178,6 +1200,7 @@ describe("the external login's tables upgraded from format 1", () => {
         // As format 1 left them.
         await fresh.write((tx) =>
           tx.exec(`DROP TABLE external_ended;
+            ALTER TABLE external_states DROP COLUMN client_id;
             ALTER TABLE external_logins ALTER COLUMN sid DROP NOT NULL;
             UPDATE control_meta SET value = '1' WHERE key = 'external_format';
             INSERT INTO external_users (issuer, subject, user_id, state)
@@ -1213,6 +1236,246 @@ describe("the external login's tables upgraded from format 1", () => {
       } finally {
         await fresh.close();
       }
+    },
+    T,
+  );
+});
+
+// The upgrade from format 2 (02-architecture §8 «控制面库的升级»): the states' client column, empty
+// in the states already kept, which still sign in.
+describe("the external login's tables upgraded from format 2", () => {
+  it(
+    "adds the states' client, empty in a state begun before, which still signs in",
+    async () => {
+      const fresh = await testBackend().open(
+        { kind: "pglite", dir: join(root, "upgrade-from-2") },
+        { create: true },
+      );
+      try {
+        await initControlPlane(fresh);
+        await initExternalLogin(fresh);
+        // As format 2 left them, with a login begun then.
+        await fresh.write((tx) =>
+          tx.exec(`ALTER TABLE external_states DROP COLUMN client_id;
+            UPDATE control_meta SET value = '2' WHERE key = 'external_format';`),
+        );
+        await fresh.write((tx) =>
+          tx.query(
+            `INSERT INTO external_states (state_hash, secret_hash, return_to, expires_at)
+               VALUES ($1, $2, $3, $4)`,
+            [hash("old-state"), hash("old-secret"), TO, new Date(clock + 60_000).toISOString()],
+          ),
+        );
+        await expect(openExternalLogin(fresh)).rejects.toMatchObject({
+          code: "external_format_old",
+        });
+        const told: unknown[] = [];
+        await upgradeTables(fresh, [EXTERNAL_TABLES], { onEvent: (e) => told.push(e) });
+        expect(told).toContainEqual({
+          event: "control_upgrade_step",
+          tables: "external",
+          step: "2->3",
+          counts: {},
+        });
+        const rows = await fresh.read((tx) =>
+          tx.query<Record<string, unknown>>("SELECT client_id, return_to FROM external_states"),
+        );
+        expect(rows.rows).toEqual([{ client_id: null, return_to: TO }]);
+        const opened = await openExternalLogin(fresh);
+        const q = provider(opened);
+        expect(await askClient(q, clientToken("old-state"))).toEqual({ status: 200, json: {} });
+        secrets.set("old-state", "old-secret");
+        const r = await callback(q, {
+          state: "old-state",
+          assertion: authorizeFor("old-state", account()),
+        });
+        expect(r?.kind).toBe("redirect");
+      } finally {
+        await fresh.close();
+      }
+    },
+    T,
+  );
+});
+
+// Which OAuth client started a login (05-surfaces §15 «发起登录的客户端»; 02-architecture §12): the
+// platform's server posts a client token naming the login's state; the answer is the client the
+// authorization request named, or `{}` for a state unknown, expired or naming none, alike; the
+// state is not taken; a token is used once, and one that does not check is 400.
+describe("the client that started a login", () => {
+  it(
+    "is the one the authorization request named, and the state still signs in after",
+    async () => {
+      const p = provider();
+      const state = await begin(p, "https://app.example/client.json");
+      expect(await askClient(p, clientToken(state))).toEqual({
+        status: 200,
+        json: { client_id: "https://app.example/client.json" },
+      });
+      // Asked again with a new token: the state was not taken.
+      expect(await askClient(p, clientToken(state))).toEqual({
+        status: 200,
+        json: { client_id: "https://app.example/client.json" },
+      });
+      const r = await callback(p, { state, assertion: authorizeFor(state, account()) });
+      expect(r?.kind).toBe("redirect");
+      // Taken by the return, it is unknown.
+      expect(await askClient(p, clientToken(state))).toEqual({ status: 200, json: {} });
+    },
+    T,
+  );
+
+  it(
+    "is the asked state's own client, with other logins live at once",
+    async () => {
+      const p = provider();
+      const a = await begin(p, "https://a.example/client.json");
+      const b = await begin(p, "https://b.example/client.json");
+      const none = await begin(p);
+      // Asked crosswise, in an order unlike the one they began in.
+      expect(await askClient(p, clientToken(none))).toEqual({ status: 200, json: {} });
+      expect(await askClient(p, clientToken(b))).toEqual({
+        status: 200,
+        json: { client_id: "https://b.example/client.json" },
+      });
+      expect(await askClient(p, clientToken(a))).toEqual({
+        status: 200,
+        json: { client_id: "https://a.example/client.json" },
+      });
+      expect(await askClient(p, clientToken(none))).toEqual({ status: 200, json: {} });
+    },
+    T,
+  );
+
+  it(
+    "is {} alike for a login naming none, a state unknown, and one expired",
+    async () => {
+      const p = provider();
+      const none = await begin(p);
+      expect(await askClient(p, clientToken(none))).toEqual({ status: 200, json: {} });
+      expect(await askClient(p, clientToken("no-such-state"))).toEqual({ status: 200, json: {} });
+      const named = await begin(p, "saveslot-cli");
+      clock += 10 * 60_000;
+      try {
+        expect(await askClient(p, clientToken(named))).toEqual({ status: 200, json: {} });
+      } finally {
+        clock -= 10 * 60_000;
+      }
+    },
+    T,
+  );
+
+  it(
+    "takes a token once, kept apart from the other kinds' jtis",
+    async () => {
+      const p = provider();
+      const state = await begin(p, "saveslot-cli");
+      const token = clientToken(state);
+      expect(await askClient(p, token)).toMatchObject({ status: 200 });
+      expect(await askClient(p, token)).toEqual({
+        status: 400,
+        json: { error: "invalid_request" },
+      });
+      // A client token whose jti an assertion used already is taken: each kind has its prefix.
+      const jti = "shared-jti-1";
+      await provider().acceptAssertion(
+        sessionFor(account(), (c) => ({ ...c, jti })),
+        "198.51.100.9",
+      );
+      expect(
+        await askClient(
+          p,
+          clientToken(state, (c) => ({ ...c, jti })),
+        ),
+      ).toMatchObject({
+        status: 200,
+        json: { client_id: "saveslot-cli" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "refuses, as 400 and touching nothing, a token that does not check, none, or two",
+    async () => {
+      const p = provider();
+      const state = await begin(p, "saveslot-cli");
+      const invalid = { status: 400, json: { error: "invalid_request" } };
+      expect(await askClient(p, authorizeFor(state, account()))).toEqual(invalid);
+      expect(await askClient(p, signAssertion(LOGOUT_HEADER, goodLogoutClaims(clock)))).toEqual(
+        invalid,
+      );
+      expect(
+        await askClient(p, signAssertion(GOOD_HEADER, goodClientClaims(clock, state), OTHER_KEY)),
+      ).toEqual(invalid);
+      // From another issuer, or for another audience: the server's own settings are what it checks.
+      expect(
+        await askClient(
+          p,
+          clientToken(state, (c) => ({ ...c, iss: "https://other.example" })),
+        ),
+      ).toEqual(invalid);
+      expect(
+        await askClient(
+          p,
+          clientToken(state, (c) => ({ ...c, aud: "https://other.example" })),
+        ),
+      ).toEqual(invalid);
+      expect(await askClient(p, undefined)).toEqual(invalid);
+      expect(await askClient(p, "")).toEqual(invalid);
+      const both = clientToken(state);
+      const r = await p.handle(
+        request({
+          method: "POST",
+          path: CLIENT_PATH,
+          form: new Map([["client_token", both]]),
+          formRepeated: new Set(["client_token"]),
+        }),
+      );
+      expect(r).toMatchObject(invalid);
+      expect(await p.handle(request({ method: "GET", path: CLIENT_PATH }))).toEqual({
+        kind: "status",
+        status: 405,
+        headers: [["allow", "POST"]],
+      });
+      // None of these used the jti of the token refused for being two.
+      expect(await askClient(p, both)).toMatchObject({ status: 200 });
+    },
+    T,
+  );
+
+  it(
+    "a database that fails answers 503 with Retry-After, logged with its SQLSTATE, and its jti is not taken",
+    async () => {
+      const logged: [string, Readonly<Record<string, string>>][] = [];
+      const failing: ControlDb = {
+        read: (fn) => db.read(fn),
+        write: () => Promise.reject(Object.assign(new Error("gone"), { sqlState: "08006" })),
+      };
+      const asking = (l: ExternalLogins) =>
+        new ExternalIdentity({
+          logins: l,
+          config,
+          control: cp,
+          backend,
+          cell: CELL,
+          cells: new Set([CELL]),
+          now: () => clock,
+          makeTenantForTests: registerOnly,
+          log: (event, fields) => logged.push([event, fields]),
+        });
+      const state = await begin(provider(), "saveslot-cli");
+      const token = clientToken(state);
+      const r = await asking(ExternalLogins.over(failing)).handle(
+        request({ method: "POST", path: CLIENT_PATH, form: new Map([["client_token", token]]) }),
+      );
+      expect(r).toEqual({ kind: "status", status: 503, headers: [["retry-after", "1"]] });
+      expect(logged).toEqual([["external_client_failed", { error: "Error", sql_state: "08006" }]]);
+      // Nothing committed: the same token, sent again once the database is back, is answered.
+      expect(await askClient(asking(logins), token)).toEqual({
+        status: 200,
+        json: { client_id: "saveslot-cli" },
+      });
     },
     T,
   );
