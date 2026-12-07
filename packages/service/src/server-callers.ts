@@ -4,6 +4,7 @@
 // it. Connections are issued and revoked with their hashes in the control plane. Behind the same
 // port as the local mode's (callers.ts).
 
+import type { LinkedProviders } from "@fluxvita/saveslot-kernel";
 import type { AuthFailure } from "./auth.ts";
 import type { CallerResolver, ServedTenant } from "./callers.ts";
 import {
@@ -134,6 +135,8 @@ export function serverCallers(o: {
   readonly authenticate?: AuthenticateServer;
   /** Where a try given up for its tenant's connection gone is told (`tenant_connection_lost`). */
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /** The providers of linked tables the deployment configures; absent: none. */
+  readonly linked?: LinkedProviders;
 }): CallerResolver {
   const authenticate = o.authenticate ?? authenticateServer;
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
@@ -142,6 +145,7 @@ export function serverCallers(o: {
     store: t.store,
     anchor: o.control.anchors,
     retryOnLost,
+    ...(o.linked !== undefined ? { linked: o.linked } : {}),
     connections: {
       issue: (ctx, params) =>
         issueServerConnection({

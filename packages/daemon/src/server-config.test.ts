@@ -126,6 +126,42 @@ describe("the server mode's configuration", () => {
     ]);
   });
 
+  it("the provider of linked tables: both variables or neither; one names the other missing", () => {
+    const linked = {
+      SAVESLOT_LINKED_PROVIDER_URL: "http://channels.internal:8090/",
+      SAVESLOT_LINKED_PROVIDER_KEY_FILE: "/run/secrets/channels-key",
+    };
+    expect(readServerConfig({ ...GOOD, ...linked }).linkedProvider).toEqual({
+      url: "http://channels.internal:8090",
+      keyFile: "/run/secrets/channels-key",
+    });
+    expect(readServerConfig(GOOD).linkedProvider).toBeUndefined();
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_LINKED_PROVIDER_URL: "  " }).linkedProvider,
+    ).toBeUndefined();
+    expect(
+      problems({ ...GOOD, SAVESLOT_LINKED_PROVIDER_URL: linked.SAVESLOT_LINKED_PROVIDER_URL }),
+    ).toEqual([{ kind: "missing", variable: "SAVESLOT_LINKED_PROVIDER_KEY_FILE" }]);
+    expect(
+      problems({ ...GOOD, ...linked, SAVESLOT_LINKED_PROVIDER_KEY_FILE: "keys/channels" }),
+    ).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_LINKED_PROVIDER_KEY_FILE",
+        what: "not an absolute path",
+      },
+    ]);
+    for (const [url, what] of [
+      ["ftp://channels.internal/", "not an http(s):// URL"],
+      ["http://user:pw@channels.internal/", "has a user or password"],
+      ["http://channels.internal/#x", "has a fragment"],
+    ] as const) {
+      expect(problems({ ...GOOD, ...linked, SAVESLOT_LINKED_PROVIDER_URL: url })).toEqual([
+        { kind: "malformed", variable: "SAVESLOT_LINKED_PROVIDER_URL", what },
+      ]);
+    }
+  });
+
   it("the external login: all three of its variables, or none; some of them names the others missing", () => {
     const external = {
       SAVESLOT_IDENTITY_ISSUER: "https://platform.example",

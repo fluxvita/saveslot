@@ -530,7 +530,14 @@ export async function runOperation(o: {
             }),
           );
         case "schema_draft":
-          return noted(await schemaDraft(store, ctx, params));
+          return noted(
+            await schemaDraft(
+              store,
+              ctx,
+              params,
+              o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {},
+            ),
+          );
         case "reads.list":
           return readsList(store, ctx, params);
         case "log.verify":

@@ -112,6 +112,7 @@ import { ReconnectingControlDatabase } from "./reconnecting-control.ts";
 import type { DatabaseAt, ServerConfig } from "./server-config.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
+import { readLinkedProvider } from "./server-linked-provider.ts";
 import {
   awaitServerLock,
   releaseServerLock,
@@ -434,6 +435,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   // The external login's settings read before anything is opened.
   const external = await readIdentity(config);
   const knownApps = await readKnownApps(config);
+  // The provider of linked tables, its key read before anything is opened.
+  const linked = await readLinkedProvider(config);
   const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
   // One object every part holds, over whichever connection is current (02-architecture §7
   // «控制面库断开»).
@@ -794,6 +797,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         oauth,
         now,
         warn,
+        ...(linked !== undefined ? { linked } : {}),
       }),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
       ...(callRecords !== undefined ? { callRecords } : {}),
