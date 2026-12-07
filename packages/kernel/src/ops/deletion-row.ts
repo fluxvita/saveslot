@@ -25,6 +25,7 @@ import {
   decodeDeletionRecords,
   decodeRecords,
   type RowContext,
+  restatementBlocks,
   type StoredEvent,
 } from "../write/record.ts";
 
@@ -182,21 +183,16 @@ export function rowInputs(
       for (const x of r.positions) unreadable.add(`${x.seq} ${x.path}`);
     }
   }
-  /** The indices of an event's `restated/<k>` blocks, in the order its record gives them. */
-  const restatedAt = (seq: number): number[] => {
-    const e = prior.events.find((x) => x.header.seq === seq);
-    return Object.keys(e?.blocks ?? {})
-      .flatMap((x) => {
-        const m = /^restated\/(\d+)$/.exec(x);
-        return m === null ? [] : [Number(m[1])];
-      })
-      .sort((a, b) => a - b);
-  };
-  /** An event's restatements that can be read. */
+  // An event's restatements that can be read: decoded from its blocks with their `k`, the block
+  // named by each, so that the filter goes by the block itself.
+  const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
   const readable = (r: DeletionRecord | CancellationRecord): readonly Restatement[] => {
     if (unreadable.size === 0) return r.restated;
-    const ks = restatedAt(r.event);
-    return r.restated.filter((_, i) => !unreadable.has(`${r.event} restated/${ks[i]}`));
+    const e = eventAt.get(r.event);
+    if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
+    return restatementBlocks(ctx, e.blocks)
+      .filter((x) => !unreadable.has(`${r.event} restated/${x.k}`))
+      .map((x) => x.restatement);
   };
   const latestWith = (skipPending: boolean): LatestGiven => {
     const gone = skipPending ? new Set<string>() : pendingBefore;

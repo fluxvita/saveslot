@@ -734,6 +734,18 @@ function indexed(b: Readonly<Blocks>, prefix: string): [number, unknown][] {
     .sort((x, y) => x[0] - y[0]);
 }
 
+/**
+ * An event's `restated/<k>` blocks (09 §5.9), each with its `k`, by `k` in order: what a deletion's
+ * or a cancellation's record lists as `restated`, in the same order.
+ */
+export function restatementBlocks(
+  ctx: RowContext,
+  b: Readonly<Blocks>,
+): { readonly k: number; readonly restatement: Restatement }[] {
+  const isState = ctx.shape.kind === "state";
+  return indexed(b, "restated").map(([k, v]) => ({ k, restatement: restatementIn(v, isState) }));
+}
+
 /** `restated/<k>` (09 §5.9). */
 function restatementIn(v: unknown, isState: boolean): Restatement {
   const x = v as {
@@ -862,7 +874,6 @@ export function decodeDeletionRecords(
   ctx: RowContext,
   events: readonly StoredEvent[],
 ): DeletionLogRecord[] {
-  const isState = ctx.shape.kind === "state";
   const out: DeletionLogRecord[] = [];
   for (const x of [...events].sort((a, c) => a.header.seq - c.header.seq)) {
     const type = x.header.type;
@@ -896,7 +907,7 @@ export function decodeDeletionRecords(
         origin: t.origin,
         positions: (b["positions"] as BlockAddress[]).map((a) => ({ seq: a.seq, path: a.path })),
         results: resultsIn(b),
-        restated: indexed(b, "restated").map(([, v]) => restatementIn(v, isState)),
+        restated: restatementBlocks(ctx, b).map((x) => x.restatement),
         recreated: recreatedIn(b),
         superseded: [...((b["superseded_items"] as string[] | undefined) ?? [])],
       };
@@ -910,7 +921,7 @@ export function decodeDeletionRecords(
         id: t.deletion,
         origin: t.origin,
         results: resultsIn(b),
-        restated: indexed(b, "restated").map(([, v]) => restatementIn(v, isState)),
+        restated: restatementBlocks(ctx, b).map((x) => x.restatement),
         recreated: recreatedIn(b),
         restoredItems: [...((b["restored_items"] as string[] | undefined) ?? [])],
         keptSuperseded: indexed(b, "kept_superseded").map(([, v]) => {
