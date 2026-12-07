@@ -246,7 +246,7 @@
 | `schema.draft_submitted` | 提交一份 schema 草稿 |
 | `schema.switched`、`schema.migration_failed` | 迁移走到切换或失败 |
 | `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2、3：改策略（契约 `policy.set`），头事件，由用户会话产生；策略里 `undo_revoke_others` 为 `user_confirms` 时写 `v` = 3（§5.4） |
-| `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理 |
+| `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理。`principal.revoked` 的 `v` = 1：用户吊销，或 `system` 因刷新令牌重放吊销；`v` = 2：恢复流程按连接状态补回的吊销（§5.3） |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
 
 `premise.changed`（§5.10）不是头事件：它只作为写入、解决、删除确认、撤回删除、schema 切换（新版删除了前提声明所声明的字段时）这几种操作的一员出现。

@@ -246,7 +246,7 @@ Which event types can be head events:
 | `schema.draft_submitted` | Submitting a schema draft |
 | `schema.switched`, `schema.migration_failed` | A migration reaches the switch or fails |
 | `slot.policy_set` | The slot policy. `v` = 1: the initial policy at slot creation, belonging to the operation of `schema.draft_submitted`; `v` = 2 and 3: a change of the policy (the contract's `policy.set`), a head event produced by a user session; `v` = 3 when `undo_revoke_others` in the policy is `user_confirms` (§5.4) |
-| `principal.registered`, `principal.renamed`, `principal.scope_changed`, `principal.revoked` | Principal management |
+| `principal.registered`, `principal.renamed`, `principal.scope_changed`, `principal.revoked` | Principal management. `principal.revoked` at `v` = 1: a user's revocation, or a `system` revocation because a refresh token was replayed; `v` = 2: a revocation the restore procedure puts back from the connection state (§5.3) |
 | `tenant.genesis`, `tenant.restored`, `tenant.imported` | Creating a tenant, restore, import into an empty tenant |
 
 `premise.changed` (§5.10) is not a head event: it appears only as a member of these kinds of operation: a write, a resolve, a deletion confirmation, a deletion cancellation, and a schema switch (when the new version deletes a field that a premise declaration declares).
