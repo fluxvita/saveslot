@@ -825,6 +825,34 @@ describe("planEvent: pending items", () => {
     expect(changes[3]).toEqual({ kind: "flag_valid", item: ITEM, spans: null });
   });
 
+  it("item.refreshed with target.other_writer: applied, the mark stays in the log", () => {
+    const refreshed = op(50, [
+      writeHead(),
+      {
+        type: "item.refreshed",
+        v: 2,
+        slot: SLOT,
+        blocks: {
+          target: {
+            item: ITEM,
+            by_event: 52,
+            writer_had_read: false,
+            cause: "target_overwritten",
+            other_writer: true,
+          },
+        },
+      },
+    ])[1] as ApplyEvent;
+    const changes = planEvent(refreshed, { item: { state: "open", nextEntry: 6 } });
+    expect(changes[0]).toEqual({ kind: "item_update", id: ITEM, version_op: 51 });
+    expect(changes[1]).toEqual({
+      kind: "entries_drop",
+      item: ITEM,
+      groups: ["scope_valid", "current", "previous", "impact", "proposed"],
+      paths: [],
+    });
+  });
+
   it("an update of an item that is missing or not open is inconsistent: decided in the plan", () => {
     const superseded = op(60, [
       writeHead(),

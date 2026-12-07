@@ -238,7 +238,7 @@ Limits to be aware of:
 
 ### What only a user session can do
 
-Issuing, renaming and revoking connections; removing an empty slot; viewing the read audit; log verification and replay comparison; export; import.
+Issuing, renaming and revoking connections; removing an empty slot; viewing the read audit; log verification and replay comparison; export; import; changing a slot policy. When the slot policy `undo_revoke_others` is on, confirming an agent's undo or revoke of values someone else wrote is likewise for a user session only (chapter 5, section 9).
 
 The reasons are straightforward: an agent that can issue credentials can give itself any permissions; the audit's subjects are precisely the agents, and the party being audited should not be able to read the whole audit; export takes all the data away at once, which is the user's right and not the agent's; import decides what is in this account and whose credentials are still valid.
 

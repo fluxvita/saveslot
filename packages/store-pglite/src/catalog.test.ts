@@ -620,6 +620,7 @@ describe("schema", () => {
       effective_value_rule: "keep_current",
       rank: { user_stated: 2, agent_inferred: 1, miss: 0 },
       auto_apply: expect.any(Array),
+      undo_revoke_others: "apply",
       set_by: expect.objectContaining({ id: USER }),
       set_at: "2026-11-05T00:00:30.000Z",
       seq: expect.any(Number),

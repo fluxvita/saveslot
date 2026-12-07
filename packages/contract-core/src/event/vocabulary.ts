@@ -78,7 +78,7 @@ export const VOCABULARY = {
     { path: "principal", kind: "meta", shape: "PrincipalRef", always: true },
   ],
   // §5.4: as a member event (the head event form is reserved), so no `ctx`.
-  // `ctx` at v = 2 only, a head event (`policy.set`): parse.ts checks it by the version.
+  // `ctx` at v ≥ 2 only, a head event (`policy.set`): parse.ts checks it by the version.
   "slot.policy_set": [
     { path: "ctx", kind: "meta", shape: "PrincipalCtx" },
     { path: "policy", kind: "meta", shape: "Policy", always: true },

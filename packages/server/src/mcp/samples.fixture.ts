@@ -199,6 +199,7 @@ export const SAMPLES: Readonly<
           "duplicate_keys",
           "restructure_unused",
         ],
+        undo_revoke_others: "apply",
         set_by: {
           kind: "user",
           id: "u_SHB4YXDGYB8V7P0REQDCX8SGT4",

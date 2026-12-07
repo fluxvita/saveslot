@@ -157,6 +157,7 @@ const OWN_OPTIONS = {
   device: { type: "boolean" },
   allow: { type: "string", multiple: true },
   deny: { type: "string", multiple: true },
+  "undo-revoke-others": { type: "string" },
   add: { type: "string", multiple: true },
   remove: { type: "string", multiple: true },
   all: { type: "boolean" },
@@ -902,11 +903,12 @@ async function slotRemoveCommand(
 }
 
 /**
- * `saveslot policy set <slot> --allow <class> --deny <class>` (06 §4; 04-contract §17 `policy.set`):
- * the slot found among the slots there are, by name first, by ID only when no slot has that name;
- * the set after the change worked out from the policy as it is, the changes shown with the slot's
- * name and ID and confirmed, then sent by the slot's name, as `policy.set` takes only a name. No
- * change: said, nothing sent, exit 0.
+ * `saveslot policy set <slot> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>`
+ * (06 §4.3; 04-contract §17 `policy.set`): the slot found among the slots there are, by ID first, by
+ * name when no slot has that ID; the policy after the change worked out from the policy as it is,
+ * the changes shown with the slot's name and ID and confirmed, then sent by the slot's name, as
+ * `policy.set` takes only a name. The request carries only the keys given: `auto_apply` when a class
+ * is given, `undo_revoke_others` when that option is. No change: said, nothing sent, exit 0.
  */
 async function policySetCommand(
   o: Options,
@@ -917,12 +919,27 @@ async function policySetCommand(
   const [which, ...extra] = o.args;
   const allow = ownList(o, "allow");
   const deny = ownList(o, "deny");
-  if (which === undefined || extra.length > 0 || allow.length + deny.length === 0)
+  const others = ownString(o, "undo-revoke-others");
+  if (
+    which === undefined ||
+    extra.length > 0 ||
+    (allow.length + deny.length === 0 && others === undefined)
+  )
     throw new UsageError(TEXTS.policySetArgs);
   const known: readonly string[] = AUTO_APPLY_CLASSES;
   if ([...allow, ...deny].some((c) => !known.includes(c)))
     throw new UsageError(TEXTS.policySetUnknownClass);
   if (allow.some((c) => deny.includes(c))) throw new UsageError(TEXTS.policySetBoth);
+  // Spelled with a hyphen on the command line; the request carries `user_confirms` / `apply`.
+  const wantOthers =
+    others === undefined
+      ? undefined
+      : others === "user-confirms"
+        ? "user_confirms"
+        : others === "apply"
+          ? "apply"
+          : null;
+  if (wantOthers === null) throw new UsageError(TEXTS.policySetUnknownOthers);
   const c = await client();
   const all = await allSlots(c);
   // By ID first; by name only when no ID is it (names are unique among the slots there are, and a
@@ -940,17 +957,31 @@ async function policySetCommand(
     ...current.auto_apply.filter((x) => !CLASS_SET.has(x)),
   ];
   const changed = AUTO_APPLY_CLASSES.filter((x) => now.has(x) !== next.includes(x));
-  if (changed.length === 0) return { json: current, lines: [t`${words(TEXTS.policySetNoChange)}`] };
+  // A server that gives no key is at `apply` (09 §5.4).
+  const othersNow = current.undo_revoke_others ?? "apply";
+  const othersChange = wantOthers !== undefined && wantOthers !== othersNow;
+  if (changed.length === 0 && !othersChange)
+    return { json: current, lines: [t`${words(TEXTS.policySetNoChange)}`] };
   if (!ownFlag(o, "yes")) {
     if (io.stdinIsTTY !== true || io.ask === undefined)
       throw new NotDone(TEXTS.policySetNoTerminal);
     const boundary = boundaryFor(io.stderrIsTTY, o.tags, env);
+    const says = (v: string) =>
+      v === "user_confirms" ? TEXTS.policySetOthersUser : TEXTS.policySetOthersApply;
     const prompt = render(
       [
         ...changed.map(
           (x) =>
             t`  ${code(x, CLASS_SET)}: ${words(next.includes(x) ? TEXTS.policySetAtOnce : TEXTS.policySetConfirm)}`,
         ),
+        ...(othersChange
+          ? [
+              t`  ${words(TEXTS.policySetOthers)}: ${words(says(othersNow))} → ${words(says(wantOthers as string))}`,
+              ...(wantOthers === "user_confirms"
+                ? TEXTS.policySetOthersBounds.map((l) => t`    ${words(l)}`)
+                : []),
+            ]
+          : []),
         t`${words(TEXTS.policySetAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
       ],
       boundary,
@@ -960,7 +991,8 @@ async function policySetCommand(
   }
   const r = await c.slots.setPolicy({
     slot: found.slot,
-    auto_apply: next as typeof current.auto_apply,
+    ...(allow.length + deny.length > 0 ? { auto_apply: next as typeof current.auto_apply } : {}),
+    ...(wantOthers !== undefined ? { undo_revoke_others: wantOthers } : {}),
   });
   return { json: r, lines: policyShown(r) };
 }
@@ -1661,7 +1693,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
       return { json: r, lines: policyShown(r) };
     }),
   ],
-  ["policy set", command(["allow", "deny", "yes"], policySetCommand)],
+  ["policy set", command(["allow", "deny", "undo-revoke-others", "yes"], policySetCommand)],
   [
     "slot show",
     command(["tables"], async (o, client) => {

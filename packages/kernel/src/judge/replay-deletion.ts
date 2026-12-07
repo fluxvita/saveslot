@@ -20,14 +20,21 @@
 // as its seen version with no evidence pointed at leaves no item, its shadow counts in the
 // resolution's K (`kOf`; 03-deletion «回掉的权威定义» step 2). Refused with
 // `not_implemented`, naming the kind, never judged as an ordinary write: an undecided awaiting
-// undo no longer of high impact (high impact ④ judged again), with a kind of its own when the row
-// would still be revoked once it takes effect; a take_previous or take_candidate whose recorded
+// undo no longer of high impact (high impact ④ judged again) that would take effect on a row still
+// revoked once it is written (`undo on a revoked row`; one that would not takes effect at its own
+// number, and one with nothing left writes nothing, its item closing with the deletion); a take_previous or take_candidate whose recorded
 // candidate, not deleted, leaves neither an item nor a shadow in the replay; an operation judged
 // after a deletion event (its conflict criterion reads that event's L);
 // a write by external key (its sync baseline in a replay is the deletion phase's, with the key
 // index's freezing); a write that added a key to a row (the key index's part of a deletion); an
 // undecided revoke awaiting for its referrers (high impact ②, judged again by the deletion phase);
 // on a table that may be referred to, a revoke whose conflict the deletion clears (the same).
+// `other_writer` (decision record undo-of-another-writer-by-policy.md §4), given `ReplayOthers`, is
+// judged again like any high-impact cause: an undecided undo or revoke a connection proposed under
+// `user_confirms` that would take effect awaits while it still removes another principal's
+// stretches; refused, a revoke a no-op when written that would (`revoke_noop_other_writer`), and on
+// a table that may be referred to, an awaiting revoke whose item lists no referrer that would take
+// effect (`revoke_awaiting_now_effective`).
 
 import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
 import { givenEnds } from "../time/given-ends.ts";
@@ -53,6 +60,7 @@ import {
   type WriteInput,
   type WriteRecord,
 } from "./model.ts";
+import { removedByRecord, writersOf } from "./others.ts";
 import { givenByRecords, type LatestGiven, renumber, restatements } from "./restate.ts";
 import { ALL_TIME, type Outcome, outcomeOf, type RowResult, rowResult } from "./results.ts";
 import { judgeRevertOf } from "./revert.ts";
@@ -63,6 +71,40 @@ import { judgeRevoke, judgeWrite, type ReplayOptions, type Shadow } from "./writ
 export { contributionKey } from "./model.ts";
 
 const effective = (s: string) => s === "applied" || s === "corroborated";
+
+/**
+ * What a deletion's replay needs to judge `other_writer` again (decision record
+ * undo-of-another-writer-by-policy.md §4), the caller's from the log. Without it, as before the
+ * key: every revoke awaiting when written awaits for its referrers.
+ */
+export interface ReplayOthers {
+  /**
+   * The events of the undos and revokes a connection proposed under a policy version whose
+   * `undo_revoke_others` is `user_confirms`: judged again for `other_writer`, against the proposer.
+   */
+  readonly confirms: ReadonlySet<number>;
+  /** Each operation's actor, its head event's. */
+  readonly actorOf: ReadonlyMap<number, string>;
+  /**
+   * Of the revokes in `confirms` awaiting when written, those whose item lists a referrer now (a
+   * `referencing_row` impact entry): awaiting for high impact ②. The others await for
+   * `other_writer`. A revoke not in `confirms` can await only for ②.
+   */
+  readonly referenced: ReadonlySet<number>;
+}
+
+/**
+ * Whether the undo or revoke `record` (its items as the replay has them), judged on `state`, holds
+ * `other_writer`: a connection proposed it under `user_confirms`, and a stretch it would remove was
+ * written by someone other than the proposer (§2, §2.1, on the state after the deletion, §4).
+ */
+function holdsOthers(state: RowState, record: OpRecord, others: ReplayOthers | undefined): boolean {
+  if (others === undefined || !others.confirms.has(record.event)) return false;
+  const proposer = others.actorOf.get(record.op);
+  const removed = removedByRecord(state, record);
+  const writers = [...writersOf(removed.removes), ...removed.judgeOnly];
+  return writers.some((w) => others.actorOf.get(w) !== proposer);
+}
 
 /**
  * Deviation two by the write on a target (03-deletion «删除结果的定义»): the targets on which every
@@ -165,6 +207,8 @@ function revertAgain(
   shadows: readonly Shadow[],
   records: readonly OpRecord[],
   latest: LatestGiven,
+  /** `other_writer` judged on the replay's state (`holdsOthers`). */
+  holds: (record: RevertRecord) => boolean = () => false,
 ): RevertRecord {
   if (r.kind === "take_previous") {
     const unit = r.revert.unit;
@@ -187,10 +231,10 @@ function revertAgain(
   const out = judgeRevertOf(state, r, r.revert.entries, { before }, null, false);
   if (r.status === "applied") return { ...r, items: out.items };
   // Awaiting: the proposal, for a person's decision recorded after it. Undecided, it awaits only
-  // while of high impact in the replay; one no longer is (④, 03-deletion «高影响») would take
-  // effect at its own number, and at that moment the row is checked as when written: still
-  // revoked once it is written, it does not take effect (03-deletion «回掉的权威定义» step 4).
-  // Neither is opened here; the second has a kind of its own.
+  // while of high impact in the replay; one no longer is (④, 03-deletion «高影响») takes effect at
+  // its own number, and at that moment the row is checked as when written: still revoked once it
+  // is written, it does not take effect (03-deletion «回掉的权威定义» step 4), which is not opened
+  // here and has a kind of its own.
   if (!decided) {
     const again = (refuseRevoked: boolean) =>
       judgeRevertOf(
@@ -202,7 +246,21 @@ function revertAgain(
         true,
         refuseRevoked,
       );
-    if (again(false).status === "applied") {
+    const now = again(false);
+    // Nothing left to write back (the writes it takes back deleted): the item closes with the
+    // deletion, which goes ahead (decision record undo-of-another-writer-by-policy.md §4, "事项本身
+    // 照现在的规则关闭"). With no write-back it hides and takes back nothing either: a later write
+    // taken back has a range, which is written back, and a hidden one needs a write-back over it.
+    if (now.items.length === 0) {
+      return { ...r, items: [] };
+    }
+    // `other_writer` is one of the high-impact causes judged again (decision record
+    // undo-of-another-writer-by-policy.md §4): still removing another principal's stretch, it
+    // still awaits, whatever cause it was opened with.
+    if (now.status === "applied" && holds({ ...r, items: out.items })) {
+      return { ...r, items: out.items.map((x) => ({ ...x, status: "awaiting" as const })) };
+    }
+    if (now.status === "applied") {
       try {
         again(true);
       } catch (e) {
@@ -210,16 +268,15 @@ function revertAgain(
           throw new JudgeError(
             "not_implemented",
             "a deletion's replay of an awaiting undo that would take effect on a revoked row",
-            { kind: "undo on a revoked row", op: r.op },
+            { kind: "undo on a revoked row", op: r.op, event: r.event },
           );
         }
         throw e;
       }
-      throw new JudgeError(
-        "not_implemented",
-        "a deletion's replay of an awaiting undo no longer of high impact",
-        { kind: "undo no longer of high impact", op: r.op },
-      );
+      // No longer of high impact and the row not revoked once it is written: it takes effect at its
+      // own number, and its item is superseded (03-deletion «高影响（重算）»), as an awaiting
+      // revoke does.
+      return { ...r, status: "applied", items: now.items };
     }
   }
   return { ...r, items: out.items.map((x) => ({ ...x, status: "awaiting" as const })) };
@@ -462,6 +519,8 @@ export function replayDeletion(
      */
     readonly depsDeletedEndsKept?: Set<string>;
   },
+  /** For `other_writer` (`ReplayOthers`); without it, as before the policy key. */
+  others?: ReplayOthers,
 ): {
   readonly state: RowState;
   readonly records: readonly OpRecord[];
@@ -591,6 +650,7 @@ export function replayDeletion(
         shadows,
         records,
         latest,
+        (x) => holdsOthers(state, x, others),
       );
       // Event and timeless tables keep no deps, as every judged record (judge.ts).
       const record = state.isState ? again : withoutDeps(again);
@@ -632,12 +692,16 @@ export function replayDeletion(
     // Narrowed for the compiler: a revert's kind is a union, so the branch above does not drop it.
     if (r.kind !== "write" && r.kind !== "revoke") continue;
     const decision = decisions.get(r.event);
-    // A revoke that awaited confirmation when written (high impact ②, the only way a revoke
-    // awaits): who referred to its target is other rows', which a replay does not see. Decided,
-    // it awaits as written and its decision is executed as recorded (deviation one); undecided,
-    // whether it is still of high impact is the deletion phase's to judge (03-deletion «高影响
-    // （重算）»): refused, never judged as effective.
-    const referenced = r.kind === "revoke" && r.items.some((x) => x.status === "awaiting");
+    // A revoke that awaited confirmation when written for high impact ②: who referred to its
+    // target is other rows', which a replay does not see. Decided, it awaits as written and its
+    // decision is executed as recorded (deviation one); undecided, whether it is still of high
+    // impact is the deletion phase's to judge (03-deletion «高影响（重算）»): refused, never judged
+    // as effective. One awaiting for `other_writer` (`ReplayOthers.referenced` does not list it) is
+    // judged again here.
+    const awaitingWritten = r.kind === "revoke" && r.items.some((x) => x.status === "awaiting");
+    const referenced =
+      awaitingWritten &&
+      (others === undefined || !others.confirms.has(r.event) || others.referenced.has(r.event));
     if (referenced && decision === undefined) {
       throw new JudgeError(
         "not_implemented",
@@ -647,7 +711,14 @@ export function replayDeletion(
     }
     const given = inputOf(r, (t) => deleted.has(contributionKey(r.event, t)), external);
     if (given === undefined) continue;
-    const input = referenced && given.kind === "revoke" ? { ...given, referenced: true } : given;
+    const input =
+      given.kind !== "revoke"
+        ? given
+        : referenced
+          ? { ...given, referenced: true }
+          : awaitingWritten && decision !== undefined
+            ? { ...given, hold: true as const }
+            : given;
     const options: ReplayOptions = {
       shadows,
       noop: new Set(r.noop),
@@ -667,7 +738,7 @@ export function replayDeletion(
       rejected: decision?.rejected ?? false,
       resolved: resolutions.get(r.event) ?? new Map(),
     };
-    const judged =
+    let judged =
       input.kind === "write"
         ? judgeWrite(state, input, options)
         : judgeRevoke(state, input, options);
@@ -726,6 +797,50 @@ export function replayDeletion(
           "a deletion's replay of a revoke that was a no-op when written and takes effect, on a table referred to",
           { kind: "revoke_noop_now_effective", op: r.op },
         );
+      }
+    }
+    // A revoke not in effect when written (awaiting for `other_writer`, a candidate, a no-op) that
+    // the replay puts in effect, undecided: `other_writer` judged again first (decision record
+    // undo-of-another-writer-by-policy.md §4). Still holding, it awaits; a no-op when written has no
+    // item to await in, and a deletion opens none: refused. Not holding, an awaiting one would take
+    // effect at its own number, where high impact ② must be judged first on a table that may be
+    // referred to: refused, naming it.
+    if (
+      input.kind === "revoke" &&
+      decision === undefined &&
+      !referenced &&
+      !r.items.some((x) => x.target === "existence" && effective(x.status)) &&
+      judged.items.some((x) => x.target === "existence" && x.status === "applied")
+    ) {
+      if (holdsOthers(state, { ...r, items: judged.items }, others)) {
+        if (!r.items.some((x) => x.target === "existence")) {
+          throw new JudgeError(
+            "not_implemented",
+            "a deletion's replay of a revoke that was a no-op when written and would take effect, removing another principal's values",
+            { kind: "revoke_noop_other_writer", op: r.op },
+          );
+        }
+        judged = judgeRevoke(state, { ...input, hold: true }, options);
+      } else if (
+        awaitingWritten &&
+        // A row with nothing left in effect (its contributions deleted whole): the revoke takes
+        // nothing away, and the item closes as its content is deleted.
+        removedByRecord(state, { ...r, items: judged.items }).removes.length > 0
+      ) {
+        if (table.referable === undefined) {
+          throw new JudgeError(
+            "invalid",
+            "a deletion's replay needs to know whether the table may be referred to",
+            { op: r.op },
+          );
+        }
+        if (table.referable === true) {
+          throw new JudgeError(
+            "not_implemented",
+            "a deletion's replay of an awaiting revoke that would take effect, on a table referred to",
+            { kind: "revoke_awaiting_now_effective", op: r.op, event: r.event },
+          );
+        }
       }
     }
     let record: OpRecord = {
@@ -792,6 +907,8 @@ export function deletionResult(
   keptEffective: ReadonlySet<string> = new Set(),
   /** Blocks this deletion's own list of positions clears besides (`restatements`). */
   cleared?: Parameters<typeof restatements>[5],
+  /** For `other_writer` (`replayDeletion`). */
+  others?: ReplayOthers,
 ): {
   readonly replay: ReturnType<typeof replayDeletion>;
   readonly before: RowState;
@@ -811,6 +928,9 @@ export function deletionResult(
           latest,
           new Set(),
           keptEffective,
+          undefined,
+          undefined,
+          others,
         ).state
       : new RowState(table, records);
   const replay = replayDeletion(
@@ -822,6 +942,8 @@ export function deletionResult(
     new Set(),
     keptEffective,
     cleared,
+    undefined,
+    others,
   );
   const changed = [...deleted].filter((k) => !pendingBefore.has(k));
   return resultOf(table, records, before, replay, changed, items, latest);
@@ -938,6 +1060,13 @@ export interface KeptEffective {
  * restatement as dropped, 09 §5.9 rule 3) came from it. Both the caller's, from the log, as
  * `items`. `external`: the deletion and cancellation events in the log, the deletion cancelled's
  * included (`ExternalChange`), for each replay's deleted set (`ExternalFor`).
+ *
+ * `replayOthers`: what the replays need to judge `other_writer` again, as a deletion's plan passes
+ * it (decision record undo-of-another-writer-by-policy.md §4), the caller's from the log. Every
+ * replay here takes it, the state before and the state without the deletion alike, so a
+ * cancellation judges an awaiting undo or revoke as the deletion did: one still removing another
+ * principal's stretches stays awaiting, and a no-op revoke the cancellation would put in effect
+ * removing them is refused (`revoke_noop_other_writer`).
  */
 export function cancellationResult(
   table: TableShape,
@@ -949,6 +1078,7 @@ export function cancellationResult(
   fromCancelled: ReadonlySet<string>,
   external: ExternalFor,
   log: CancellationLog,
+  replayOthers?: ReplayOthers,
 ) {
   const pendingBefore = new Set([...others, ...cancelled]);
   const kept0 = log.keptEffective;
@@ -960,6 +1090,9 @@ export function cancellationResult(
     latest,
     new Set(),
     kept0,
+    undefined,
+    undefined,
+    replayOthers,
   ).state;
   const without = replayDeletion(
     table,
@@ -969,6 +1102,9 @@ export function cancellationResult(
     latest,
     fromCancelled,
     kept0,
+    undefined,
+    undefined,
+    replayOthers,
   );
   // The grace period of the deletion cancelled: its baseline writes (kept in effect).
   const grace = records.filter((r) => r.op > log.cancelledOp);
@@ -1018,6 +1154,9 @@ export function cancellationResult(
           latest,
           fromCancelled,
           new Set([...kept0, ...keptEffective.map((x) => contributionKey(x.event, x.target))]),
+          undefined,
+          undefined,
+          replayOthers,
         );
   const changed = [...cancelled].filter((k) => !others.has(k));
   // Put back without a contribution put back: an existence item, or a write-back that only

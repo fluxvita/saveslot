@@ -170,36 +170,6 @@ function sideBySide(
 }
 
 describe("what this version refuses", () => {
-  it("an undecided awaiting undo no longer of high impact: not_implemented (high impact ④ again)", () => {
-    // #40 undoes #20 with include_later (acknowledging what it erases, so not ①): #30 overlaps it,
-    // so ④ makes it await. #30's value deleted: nothing later to take back, the undo would take
-    // effect at its own number.
-    const ops: Op[] = [
-      refWrite(10, 0, "10-01", null, "1"),
-      refWrite(20, 10, "11-01", "11-05", "2"),
-      // Acknowledging the change point at 11-05 it erases: applied, not awaiting.
-      refWrite(30, 20, "11-03", "11-09", "3", { ack: true }),
-      {
-        kind: "undo",
-        op: 40,
-        event: 41,
-        target: 20,
-        includeLater: true,
-        seen: 39,
-        acknowledge: ["overwrite"],
-      },
-    ];
-    const { table, steps } = judged(STATE_SCHEMA, ops, []);
-    const records = steps.map((x) => x.judgement.record);
-    expect(records[3]).toMatchObject({ kind: "undo", status: "awaiting" });
-    const e = refusal(() => replayDeletion(table, records, new Set([contributionKey(31, "f2")])));
-    expect(e.reason).toBe("not_implemented");
-    expect(e.detail).toMatchObject({ kind: "undo no longer of high impact", op: 40 });
-    // Still of high impact (#20's value deleted instead): the proposal awaits, nothing refused.
-    const kept = replayDeletion(table, records, new Set([contributionKey(11, "f2")]));
-    expect(kept.records.find((r) => r.op === 40)).toMatchObject({ status: "awaiting" });
-  });
-
   it("a write whose interval block is gone, with a target left: not_implemented", () => {
     const { records } = run([write(10, { f2: "1" })]);
     const gone = records.map((r) => ({ ...r, validGone: true as const }));
@@ -208,6 +178,49 @@ describe("what this version refuses", () => {
     expect(e.detail).toMatchObject({ op: 10 });
     // Every target of it deleted: nothing of it is left, nothing to refuse.
     expect(replayDeletion(STATE, gone, new Set([contributionKey(11, "f2")])).records).toEqual([]);
+  });
+});
+
+describe.each([
+  ["state", STATE_SCHEMA],
+  ["event", EVENT_SCHEMA],
+] as const)("an undecided awaiting undo no longer of high impact (%s table)", (_, schema) => {
+  // #40 undoes #20 with include_later (acknowledging what it erases, so not ①): #30 overlaps it,
+  // so ④ makes it await. #30's value deleted: nothing later to take back, the undo takes effect
+  // at its own number (03-deletion «高影响（重算）»), as the reference evaluator gives.
+  const ops: Op[] = [
+    refWrite(10, 0, "10-01", null, "1"),
+    refWrite(20, 10, "11-01", "11-05", "2"),
+    // Acknowledging the change point at 11-05 it erases: applied, not awaiting.
+    refWrite(30, 20, "11-03", "11-09", "3", { ack: true }),
+    {
+      kind: "undo",
+      op: 40,
+      event: 41,
+      target: 20,
+      includeLater: true,
+      seen: 39,
+      acknowledge: ["overwrite"],
+    },
+  ];
+
+  it("takes effect at its own number, back to the value before #20, as the reference gives", () => {
+    const { steps } = judged(schema, ops, []);
+    expect(steps[3]?.judgement.record).toMatchObject({ kind: "undo", status: "awaiting" });
+    const b = sideBySide(ops, ["S30"], [contributionKey(31, "f2")], schema);
+    expect(b.after.records.find((r) => r.op === 40)).toMatchObject({
+      kind: "undo",
+      status: "applied",
+    });
+    expect(b.kernel).toEqual(b.ref);
+    expect(b.kernel.every(([, v]) => v === "1")).toBe(true);
+  });
+
+  it("still of high impact (#20's value deleted instead): the proposal awaits", () => {
+    const { table, steps } = judged(schema, ops, []);
+    const records = steps.map((x) => x.judgement.record);
+    const kept = replayDeletion(table, records, new Set([contributionKey(21, "f2")]));
+    expect(kept.records.find((r) => r.op === 40)).toMatchObject({ status: "awaiting" });
   });
 });
 
@@ -682,7 +695,7 @@ describe("take_previous: a candidate the same as the value before it in the repl
 });
 
 describe("review cases (an awaiting undo on a revoked row; event-table deps; K's filter; an applied undo)", () => {
-  it("an undecided awaiting undo that would take effect on a revoked row: its own not_implemented kind", () => {
+  it("an undecided awaiting undo on a revoked row with nothing left to take back: it writes nothing, its item closes", () => {
     // Event table: #10 creates f2 and f3; #20 writes f3; #30 revokes the row; #40 undoes #20 with
     // include_later (the revoke over it, ④): awaiting. S20 deleted: nothing later to take back, it
     // would take effect, and once written the row is still revoked (03-deletion «回掉的权威定义»
@@ -708,9 +721,11 @@ describe("review cases (an awaiting undo on a revoked row; event-table deps; K's
     const { table, steps } = judged(EVENT_SCHEMA, ops, []);
     const records = steps.map((x) => x.judgement.record);
     expect(records[3]).toMatchObject({ kind: "undo", status: "awaiting" });
-    const e = refusal(() => replayDeletion(table, records, new Set([contributionKey(21, "f3")])));
-    expect(e.reason).toBe("not_implemented");
-    expect(e.detail).toMatchObject({ kind: "undo on a revoked row", op: 40 });
+    // S20 deleted: the undo has nothing left to write back or take back, so it writes nothing
+    // and its item closes with the deletion (decision record undo-of-another-writer-by-policy.md
+    // §4), as the reference, where it does not take effect either.
+    const gone = replayDeletion(table, records, new Set([contributionKey(21, "f3")]));
+    expect(gone.records.find((r) => r.op === 40)).toMatchObject({ kind: "undo", items: [] });
     const ref = evaluateLog(EVENT_SCHEMA, [
       ...steps.map((x) => x.op),
       { kind: "deletion", op: 50, id: "pi_x", sources: ["S20"] },

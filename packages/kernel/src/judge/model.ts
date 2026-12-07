@@ -189,6 +189,13 @@ export interface RevokeInput extends OpBase, SeenVersion {
    * for a revoke of the whole entity (no `valid`). Not given in a replay.
    */
   readonly referenced?: boolean;
+  /**
+   * `other_writer` (decision record undo-of-another-writer-by-policy.md §2): the write path found
+   * that, by the slot policy of this write, it would remove what another principal wrote. It waits
+   * for confirmation whatever else holds (§3: before every other cause). Not judged here: the
+   * actors are the write path's to read.
+   */
+  readonly hold?: true;
 }
 
 /** A person confirms an awaiting write: its proposal is executed as recorded. */
@@ -226,6 +233,13 @@ export interface UndoInput extends OpBase, SeenVersion {
   readonly target: OpNumber;
   readonly includeLater?: boolean;
   readonly acknowledge?: boolean;
+  /**
+   * `other_writer` (decision record undo-of-another-writer-by-policy.md §2): the write path found
+   * that, by the slot policy of this write, it would remove what another principal wrote. It waits
+   * for confirmation whatever else holds (§3: before every other cause). Not judged here: the
+   * actors are the write path's to read.
+   */
+  readonly hold?: true;
 }
 
 /** A conflict item resolved by `take_previous`: back to the value at the merge base. */
@@ -655,6 +669,14 @@ export interface Judgement {
   readonly erased: readonly { readonly field: FieldId; readonly at: readonly BizPoint[] }[];
   /** The stretches the write overwrites, listed when it is high impact. */
   readonly overwritten: readonly Overwritten[];
+  /**
+   * An awaiting undo or revoke by a connection under `user_confirms` (decision record
+   * undo-of-another-writer-by-policy.md §3): its item's impact lists what it would remove, whatever
+   * the cause. Set by the write path.
+   */
+  readonly removes?: true;
+  /** It awaits because it would remove what another principal wrote (`other_writer`, §2). */
+  readonly otherWriter?: true;
   /** The write was high impact and took effect by `acknowledge` (09 §5.7 `ack/<j>`). */
   readonly acknowledged: boolean;
   readonly warnings: readonly CoveredCorroboration[];

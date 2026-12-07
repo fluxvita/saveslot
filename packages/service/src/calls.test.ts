@@ -229,6 +229,20 @@ describe("kernelCall", () => {
     expect((await call({ principal: reader, operation: "query" })).ctx.actor).toBe(reader.actor);
   });
 
+  it("policy.set is the user's alone: a connection holding every scope is refused", async () => {
+    // Setting `undo_revoke_others` back to `apply` would lift what it guards.
+    const writer: Principal = { ...reader, scopes: [...user.scopes] };
+    expect(
+      await refused(() =>
+        call({
+          principal: writer,
+          operation: "policy.set",
+          body: { slot: "home", undo_revoke_others: "apply" },
+        }),
+      ),
+    ).toEqual({ code: "insufficient_scope", required_scope: "user_session" });
+  });
+
   it("task and idempotency key from the surface only; the kernel's checks see them in the parameters", async () => {
     const c = await call({
       operation: "write",

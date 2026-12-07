@@ -317,6 +317,11 @@ export interface PolicyBlock {
   readonly auto_apply: readonly AutoApplyClass[];
   readonly high_impact: readonly [];
   readonly user_session_only: readonly [];
+  /**
+   * Present, as `user_confirms`, exactly at `v` = 3; absent means `apply` (§5.4), a fixed meaning
+   * that does not follow the kernel's default.
+   */
+  readonly undo_revoke_others?: "user_confirms";
 }
 
 // =============================================================================================
@@ -770,7 +775,8 @@ export type ItemCreatedTarget =
           | "referenced_row"
           | "undo_includes_later"
           | "undo_hides_later"
-          | "conflict_cleared_by_deletion";
+          | "conflict_cleared_by_deletion"
+          | "other_writer";
         readonly unit: ConflictUnit;
         readonly origin_event: Seq;
       })
@@ -864,7 +870,11 @@ export interface FieldEntryBlock {
 export type ImpactBlock =
   | {
       readonly kind: "overwritten_segment";
-      readonly field: FieldId;
+      /**
+       * `existence` only on a gap without `valid`: undoing a revoke of a row of an event table or a
+       * table without time brings the whole row back (§5.8).
+       */
+      readonly field: FieldId | "existence";
       readonly valid?: OpenBizInterval;
       readonly value: FieldValue;
       /**
@@ -907,6 +917,8 @@ export type ItemRefreshedTarget =
       readonly cause: "target_overwritten";
       readonly by_event: Seq;
       readonly writer_had_read: false;
+      /** First holding of "user session only" on an awaiting item, by a write or a resolve (§5.8). */
+      readonly other_writer?: true;
       readonly merge_base_op?: OpNumber;
     }
   | {
@@ -914,6 +926,8 @@ export type ItemRefreshedTarget =
       readonly cause: "references_changed";
       readonly by_event: Seq;
       readonly writer_had_read: boolean;
+      /** First holding of "user session only" on an awaiting item, by a write or a resolve (§5.8). */
+      readonly other_writer?: true;
       readonly merge_base_op?: OpNumber;
     }
   | {
@@ -927,6 +941,7 @@ export type ItemRefreshedTarget =
       readonly item: ItemId;
       readonly cause: "entries_changed";
       readonly by_event: Seq;
+      readonly other_writer?: true;
       readonly merge_base_op?: OpNumber;
     }
   | {

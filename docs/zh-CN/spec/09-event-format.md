@@ -242,13 +242,13 @@
 | `deletion.executed` | 到期物理删除；导入时为占位的待删除项补的墓碑 |
 | `schema.draft_submitted` | 提交一份 schema 草稿 |
 | `schema.switched`、`schema.migration_failed` | 迁移走到切换或失败 |
-| `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2：改策略（契约 `policy.set`），头事件，由用户会话产生 |
+| `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2、3：改策略（契约 `policy.set`），头事件，由用户会话产生；策略里 `undo_revoke_others` 为 `user_confirms` 时写 `v` = 3（§5.4） |
 | `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理 |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
 
 `premise.changed`（§5.10）不是头事件：它只作为写入、解决、删除确认、撤回删除、schema 切换（新版删除了前提声明所声明的字段时）这几种操作的一员出现。
 
-带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、四种 `principal.*`、`v` = 2 的 `slot.policy_set`、`slot.removed`），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.scope_changed`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
+带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、四种 `principal.*`、`v` ≥ 2 的 `slot.policy_set`、`slot.removed`），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.scope_changed`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
 
 ### 4.2 写入
 
@@ -413,9 +413,9 @@
 | 键 | 含义 |
 |---|---|
 | `now` | 调用上下文里的当前时刻（入口取的，可能早于事件头的 `at`） |
-| `today` | `now` 在该 slot 时区下的日期。没有 slot 的操作（`principal.*`）与不做判定的 `slot.removed`、`v` = 2 的 `slot.policy_set` 缺省不写 |
+| `today` | `now` 在该 slot 时区下的日期。没有 slot 的操作（`principal.*`）与不做判定的 `slot.removed`、`v` ≥ 2 的 `slot.policy_set` 缺省不写 |
 | `ruleset_version` | 这次操作做机械判定时用的规则版本（内核的整数版本号）。不做判定的操作也照记当时内核的版本。内核不认识的版本：`apply` 停止（§1.6） |
-| `policy_version` | 这次操作判定时该 slot 的策略版本。没有 slot 的操作（`principal.*`）与 `slot.removed`、`v` = 2 的 `slot.policy_set` 缺省不写；新建 slot 的 `schema.draft_submitted` 记同一操作里初始策略的版本 |
+| `policy_version` | 这次操作判定时该 slot 的策略版本。没有 slot 的操作（`principal.*`）与 `slot.removed`、`v` ≥ 2 的 `slot.policy_set` 缺省不写；新建 slot 的 `schema.draft_submitted` 记同一操作里初始策略的版本 |
 | `literal_checker` | 字面命中核对器的版本（含同义表版本）。只有 `write.head` 有。内核不认识的版本：`apply` 停止（§1.6） |
 
 删除重放时，每次旧写入按它自己的头事件记下的 `ruleset_version` 与 `policy_version` 重算。
@@ -541,14 +541,15 @@
 
 #### `slot.policy_set`
 
-两种形状，按 `v` 区分（§1.6）：
+三种形状，按 `v` 区分（§1.6）：
 
 - **`v` = 1**：建 slot 时作为 `schema.draft_submitted` 操作的一员产生，初始策略，`policy_version` 为 1。不带 `ctx`。
-- **`v` = 2**：改策略（契约 `policy.set`），头事件：没有 `op`，`actor` 是发起修改的用户主体，事件头的 `slot` 是这个 slot。带 §5.1 的 `ctx`，只有 `now` 与 `ruleset_version`（不做判定，同 `slot.removed`）；不带 `task`、`request_key`、`idempotency`：`policy.set` 与当前相同时不记事件，重发同一个请求天然得到同一个结果。`policy` 是整份新策略：`auto_apply` 是新的集合，其余键从当前策略原样抄过来，`policy_version` 是当前加 1。
+- **`v` = 2**：改策略（契约 `policy.set`），头事件：没有 `op`，`actor` 是发起修改的用户主体，事件头的 `slot` 是这个 slot。带 §5.1 的 `ctx`，只有 `now` 与 `ruleset_version`（不做判定，同 `slot.removed`）；不带 `task`、`request_key`、`idempotency`：`policy.set` 与当前相同时不记事件，重发同一个请求天然得到同一个结果。`policy` 是整份新策略：请求给出的键（`auto_apply`、`undo_revoke_others`）取新值，其余键从当前策略原样抄过来，`policy_version` 是当前加 1。
+- **`v` = 3**：与 `v` = 2 同形（头事件、带同样的 `ctx`），只用于 `undo_revoke_others` 为 `user_confirms` 的策略，`policy` 里带这个键（下表）。
 
 | path | 种类 | 内容 |
 |---|---|---|
-| `ctx` | 元 | 只在 `v` = 2：`{"now": …, "ruleset_version": …}`（§5.1） |
+| `ctx` | 元 | 只在 `v` ≥ 2：`{"now": …, "ruleset_version": …}`（§5.1） |
 | `policy` | 元 | 见下 |
 
 ```json
@@ -565,12 +566,13 @@
 
 | 键 | 含义 |
 |---|---|
-| `policy_version` | 这个 slot 的策略版本：初始为 1，每条 `v` = 2 的 `slot.policy_set` 加 1 |
+| `policy_version` | 这个 slot 的策略版本：初始为 1，每条 `v` ≥ 2 的 `slot.policy_set` 加 1 |
 | `effective_value_rule` | 冲突期间的生效值规则。第一版只有 `keep_current` |
 | `rank` | 来源级别的秩表：字面命中时取声明级别的秩，未命中取 `miss`。第一版只记不用 |
-| `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里，之后可由 `policy.set` 改（`v` = 2 的这条事件）：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，直到改策略把它加进来。按 §5.4 上面列出的次序写，同一个集合总是同一份字节 |
-| `high_impact` | 策略额外指定为高影响的表或字段：`[{"table": <表 ID>, "fields": [<字段 ID>]}]`。第一版恒为空；**非空是保留的形状，不属于 `v` = 1、2**，启用时 `slot.policy_set` 的 `v` 再加一 |
-| `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。第一版恒为空；非空同上，是保留的形状 |
+| `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里，之后可由 `policy.set` 改（`v` ≥ 2 的这条事件）：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，直到改策略把它加进来。按 §5.4 上面列出的次序写，同一个集合总是同一份字节 |
+| `high_impact` | 策略额外指定为高影响的表或字段：`[{"table": <表 ID>, "fields": [<字段 ID>]}]`。第一版恒为空；**非空是保留的形状，不属于 `v` = 1、2、3**，启用时照下面 `undo_revoke_others` 的办法另取更高的 `v` |
+| `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。第一版恒为空；非空同上，是保留的形状。它与 `undo_revoke_others` 无关：那个键要用户会话放行的确认与处理，由判定推出（[`03-data-model/01-objects.md`](03-data-model/01-objects.md)「待处理事项：统一对象」），不写进这里 |
+| `undo_revoke_others` | 连接实例的撤回、撤销，以及解决事项时效果相同的四种处理，会去掉别的主体写下、此刻仍然生效的值时，要不要用户会话放行。取值只有 `user_confirms`，**只在 `v` = 3 出现、且必须出现**；`v` ≤ 2 的事件必须不带它。缺这个键就是 `apply`（与不设这个键时的行为相同），这是固定的含义，不随内核里的缺省变。所以一份策略只有一种字节：改回 `apply` 时照旧写 `v` = 2、不带这个键。判定与它管什么、不管什么见契约 §5.3 与决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md) |
 
 `v` = 2 的示例（改策略，拿掉 `add_optional_field`）：
 
@@ -593,7 +595,9 @@
 }
 ```
 
-`apply`：更新 `slots` 的当前策略指针。`v` = 2 时先核对：这个 slot 存在（没有被移除），且 `policy.policy_version` 等于它当前的策略版本加 1；不符时 `apply` 停止（不一致）。`slot.policy_set` 不论哪个 `v` 都不算记录：只改过策略的 slot 仍能用 `slots.remove` 移除。
+`apply`：更新 `slots` 的当前策略指针。`v` ≥ 2 时先核对：这个 slot 存在（没有被移除），且 `policy.policy_version` 等于它当前的策略版本加 1；不符时 `apply` 停止（不一致）。键与 `v` 不符（`v` = 3 而 `policy` 里没有 `undo_revoke_others: "user_confirms"`，或 `v` ≤ 2 而带了这个键）是形状不合，解析时就报「事件不合法」（§1.6），`apply` 停止，导入报 `import_rejected`。
+
+**以后的策略键怎么叠上来**：一个键只在偏离缺省时出现，各自要求一个更高的 `v`；一条策略事件的 `v` 是它出现的键里要求最高的那个（都没有时是 1 或 2），`apply` 核对出现的键与 `v` 相符。保留的 `high_impact`、`user_session_only` 启用时照这个办法。所以不用某个键的 slot，写下的字节与没有这个键时相同。`slot.policy_set` 不论哪个 `v` 都不算记录：只改过策略的 slot 仍能用 `slots.remove` 移除。
 
 #### `slot.removed`
 
@@ -1168,6 +1172,8 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 位置列表里块地址的 `seq` 是地址的一部分。
 
+**`v`**：`item.created` 与 `item.refreshed` 用到下面任何一样的写 `v` = 2，都没用到的照旧是 `v` = 1，字节不变（§1.6）：成因码 `other_writer`（§6.6）；`item.refreshed` 的 `target.other_writer`；`field` 为 `existence`、带 `gap` 的 `overwritten_segment`（`impact/<k>`，见下）。这几样只出现在写过 `v` = 3 的 `slot.policy_set` 的 slot 上（§5.4），不用 `undo_revoke_others` 的 slot 上事项的形状与 `v` 都不变。
+
 #### `item.created`
 
 | path | 种类 | 内容 | 来源 |
@@ -1226,7 +1232,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - 内容不能悄悄过期：一次请求结束时，对它写过的每一行上没被改到的未决事项重算内容（条目连同 `op`、`deps`，以及影响），与现有内容不同就刷新（`cause` 为 `entries_changed`），只刷新、不取代，不看读没读过。例如同一段被第二次撤销，"存在"事项的条目改指后一次撤销；字段单元上的同值佐证，值没变、不算改到，但影响里多了一次写入。
 - 回执的 `pending[]` 里每个事项只出现一次，带上适用的标记（`merged`、`refreshed`；这次请求新开的事项给 `item_ver`，不标 `merged`）；被取代的只出现在 `superseded[]`。
 
-"改到"也按冲突单元：事项的冲突单元是字段时，看这些字段在事项区间里的状态有没有变；是"存在"时，只看有值与无值的变化（状态类表逐段看该段是否有值，事件类表与无时间表看整行是否被撤销），字段值的改动不算改到它——事项内容里没有字段值，字段值变了事项内容不变，不该刷新。
+"改到"也按冲突单元：事项的冲突单元是字段时，看这些字段在事项区间里的状态有没有变；是"存在"时，只看有值与无值的变化（状态类表逐段看该段是否有值，事件类表与无时间表看整行是否被撤销），字段值的改动不算改到它——事项内容里没有字段值，字段值变了事项内容不变，不该刷新。例外是写入时策略的 `undo_revoke_others` 为 `user_confirms`、发起者是连接实例的撤销待确认事项：它的 `impact` 列着会被去掉的字段值（`impact/<k>` 的表），字段值变了内容就变了，按上面"内容不能悄悄过期"那一条刷新（`entries_changed`）；"改到"仍只看有值与无值。
 
 `candidates/<k>`：
 
@@ -1254,12 +1260,15 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 抹掉变化点（高影响 ①）、跨空洞填值 | `{"kind": "overwritten_segment", "field": …, "valid": {…}, "value": …, "op": <写下这一段的操作号>, "deps": […]}` |
 | 撤销仍被引用的行（高影响 ②） | `{"kind": "referencing_row", "table": …, "row": …, "field": …}`；引用方在状态类表上时写 `entity` 代替 `row` |
 | `undo` 带 `include_later`（高影响 ④） | `{"kind": "reverted_write", "op": <操作号>, "deps": […]}` |
+| 撤回、撤销的待确认事项，写入时策略的 `undo_revoke_others` 为 `user_confirms`、发起者是连接实例（不论成因）：确认之后会被去掉的段 | `{"kind": "overwritten_segment", …}`，与这个事项其余成因的条目（`reverted_write`、`referencing_row`）并列。撤销：撤销范围内此刻生效的各段，状态类表上 `valid` 只取撤销区间里的。撤回第 n 次写入：n 此刻仍然生效的段；n 是一次回掉时，是它写回、此刻仍生效的带值的项（只做登记的不列）；n 是撤销时，是它此刻撤着、确认之后会重新有值的部分，写带 `gap` 的段、`op` 是 n：状态类表上逐段，事件类表与无时间表上整行一条（见下） |
 | `conflict`：`take_previous` 会回掉的写入 | `{"kind": "reverted_write", "op": <操作号>, "deps": […]}` |
 | `conflict`：候选若生效会属高影响时，它会覆盖的段 | `{"kind": "overwritten_segment", …}`。只在把这个候选的各项放到当前状态之上生效会抹掉当前的变化点时列（与写入判高影响 ① 同一个判法，逐个候选判；只有状态类表有变化点）；`deps` 另含该候选的那几项，读的一方据此分出是哪个候选的 |
 
 `overwritten_segment` 覆盖的是无值的段（会被填上的无值区间）时带 `"gap": true`，`value` 为 `null`，`op` 是留下它的那次撤销，没有撤销留下它时不给 `op`；契约里它进 `filled_gaps`。被显式清空成 `null` 的字段值是一个值，不是无值的段：它不带 `gap`，`op` 是清空它的那次写入，契约里进 `overwritten`。不带 `gap` 的块必有 `op`。
 
-`apply`：`pending_items` 加一行（状态未决，事项版本 = 本操作号）；`pending_entries` 登记各条目块的位置；按事项类型设标记：`conflict` → `disputed`（带事项、`unit` 里的字段、区间），`awaiting_confirmation` → `awaiting`（同上），`flagged` → `flagged`。
+事件类表与无时间表上撤回一次撤销（上表撤回、撤销那一行），被撤着的整行写一条 `{"kind": "overwritten_segment", "field": "existence", "gap": true, "value": null, "op": <那次撤销的操作号>, "deps": […]}`，不带 `valid`；契约里它进 `filled_gaps`。`overwritten_segment` 的 `field` 是 `existence` 的只有这一种。
+
+`apply`：`pending_items` 加一行（状态未决，事项版本 = 本操作号；成因 `other_writer` 本身就是"成立过"的记录，`apply` 不另记，见 `item.refreshed` 的 `target.other_writer`）；`pending_entries` 登记各条目块的位置；按事项类型设标记：`conflict` → `disputed`（带事项、`unit` 里的字段、区间），`awaiting_confirmation` → `awaiting`（同上），`flagged` → `flagged`。
 
 #### `item.merged`
 
@@ -1280,13 +1289,14 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | path | 种类 | 内容 |
 |---|---|---|
-| `target` | 元 | `{"item": "pi_…", "by_event": <seq>, "writer_had_read": <布尔>, "cause": "target_overwritten" \| "references_changed" \| "entries_deleted" \| "entries_restored" \| "matched_changed" \| "entries_changed", "dropped_candidates": [<下标>], "restored_candidates": [<下标>], "merge_base_op": <操作号>}` |
+| `target` | 元 | `{"item": "pi_…", "by_event": <seq>, "writer_had_read": <布尔>, "cause": "target_overwritten" \| "references_changed" \| "entries_deleted" \| "entries_restored" \| "matched_changed" \| "entries_changed", "dropped_candidates": [<下标>], "restored_candidates": [<下标>], "merge_base_op": <操作号>, "other_writer": true}` |
 | `current/<k>`、`previous/<k>`、`impact/<k>`、`proposed/<k>`、`scope_valid` | 数 | 刷新后的结果，整组取代之前的同名条目。**这几组每次都整组给出，零块即空组**；没有"没给出即不变"的读法 |
 | `matched/<k>` | 数 | `flagged` 事项仍命中的那几行，形状与 `item.created` 里的相同（带 `deps`）。**给出时整组取代之前的 `matched`**，从 0 起重新编号；没给出时不变。只随四种成因出现：`matched_changed`（必有，且只有这一组：一部分行不再命中时给出其余的，保持原来的先后；全都不再命中时事项被取代，不刷新）、`entries_changed`（行都仍命中，但有的行改由别的贡献给出命中的值：整组重新给出，`deps` 指向现在给出的贡献，先后不变）、`entries_deleted`（条目块被一次删除清掉而行仍命中时整组重新给出）、`entries_restored` |
 | `candidates/<k>` | 数 | 重新给出的候选条目，形状与 `item.created` 里的相同（带 `deps`）。**沿用原下标 `k`，只取代同下标的那一条**，没给出的保持原样。用在两处：条目块被一次删除清掉而条目仍在（例如候选的所见区间被重新解析，或候选少了一项而其余项仍在，候选仍是候选）；撤回删除时放回被去掉的候选 |
 
 - `cause` 为 `entries_changed`：一次请求结束时，事项没被改到，但重算出的内容与现有不同（"一次请求里的事项内容"）；`by_event` 是这次请求在这一行上最后一条 `write.base`；没有 `writer_had_read`。
 - `writer_had_read`：写入方当时是否读过这个事项的当前版本。写入时查一次读取审计，把结果记在这里，重放不重算。`cause` 为 `target_overwritten` 时恒为 `false`（读过就是取代，不是刷新）。
+- `other_writer`：可缺，只取 `true`。只出现在写入时策略的 `undo_revoke_others` 为 `user_confirms`、发起者是连接实例的撤回、撤销待确认事项上：这个事项"`confirm` 只给用户会话"的判定（`impact` 的 `overwritten`、`reverted` 里有一条的写入者，或 `filled_gaps` 里有一条那次撤销的写入者，不是提议的发起者；写入者按那次操作的头事件的 `actor` 读）第一次在这条事件上成立，而事项的成因不是 `other_writer` 时带它；之后的事件不再重复。**只有写入与 `resolve` 请求写的 `item.refreshed` 带它**，删除与撤回删除写的不带：删除里这项判定按全部被删集合现算，不跨删除留下。它与 `writer_had_read` 同一个做法：在请求里判一次、记在这里，重放不重算；它只决定谁能确认，不决定这项写入在删除重放里还待不待确认（[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「高影响（重算）」）。与 `cause` 无关，任何成因的 `item.refreshed` 都可以带。依据见决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md)。
 - `cause` 为 `entries_deleted`：隐私删除清掉了事项的部分条目而事项仍未决（例如去掉了一个候选），`dropped_candidates` 列出被去掉的候选下标；同一次删除里另有候选回到这个事项时，`restored_candidates` 一并列在这一条里（一次操作里每个事项至多一条 `item.refreshed`，§4.2）；此时没有 `by_event`。`by_event` 是改到事项目标的那条 `write.base` 事件（`references_changed` 时是引用方的那条）。
 - `cause` 为 `matched_changed`：`flagged` 事项比中的两行里任何一行（被标记的那一行，或被比中的另一行）被撤销或改动，有的行不再命中，事项仍未决；`by_event` 见 `item.superseded` 的同一原因。`cause` 为 `entries_changed` 而事项是 `flagged` 的：列出的行都仍命中，只是给出命中的值的贡献变了（例如两行在同一个请求里都改成同一个新值）；不重新给出的话，以后删到新贡献的来源时条目块不在位置列表里（§3.5）。`flagged` 事项不看读没读过，没有 `writer_had_read`。
 - `flagged` 事项"命中"与写入时同一个定义：几组 `duplicate_keys` 里任一组命中即命中。被标记的行与列出的某一行在**任何一组**上都不再命中，这一行才算不再命中；`matched/<k>` 的 `deps` 取它现在命中的第一组（标记时命中的那一组在先）。写入的 `duplicate.keys` 仍是标记时命中的那一组，不随之后的写入改。
@@ -1294,7 +1304,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - **第一版不出现这一种**：宽限期内受这项删除影响的行上不能解决事项（data-model「删除 · 撤回与宽限期」），被去掉候选的事项撤回时要么仍未决（走上一条），要么已在宽限期内被取代（不放回）。格式留着，供放开那条限制时用：撤回删除时事项**已经解决**的，不产生 `item.refreshed`，原事项的解决不动。放回来的候选按撤回时的当前状态重新判定，由撤回事件逐项重述：与当前生效值同值的项，按普通规则成为 `dropped`（没指证据）或 `corroborated`（指了证据）；否则仍是 `candidate`。只要还有一项是 `candidate`，随后一条 `item.created`（成因 `restored_candidate`）为这个候选另开事项，新事项里它的 `items` 只含仍是候选的那几项。回执的 `rejudged` 按候选给一条：还有项是候选记 `reopened`；否则有项成了佐证记 `corroborated`，全部成了 `dropped` 记 `dropped`。
 - `target` 各键的出现条件：`dropped_candidates` 只随 `entries_deleted`，`restored_candidates` 随 `entries_restored`，或随 `entries_deleted`（同一次删除里既有候选离开、又有候选回来时：有候选离开就取 `entries_deleted`，只有候选回来才取 `entries_restored`），出现时非空；`by_event` 在 `entries_deleted`、`entries_restored` 时没有，其余成因必有；`writer_had_read` 在 `target_overwritten`（恒为 `false`）与 `references_changed` 时必有，其余成因没有；`merge_base_op` 对每种成因都可缺，给出时是刷新后的合并基。
 - **回退类的待确认事项**（提议是一次 `undo`）：刷新时按当前状态重新判定，`scope_valid` 取这次确认会写回的区间（与确认时的判定相同），`impact/*` 取同一次 `undo` 按当前状态重判的结果（确认的判定不算高影响 ①，列不出会被覆盖的段）；两次判定列出的回退条目相同。两组块各列各自的 `deps`：`scope_valid` 的出自确认的判定，`impact/*` 的出自 `undo` 的重判。只有 `deps` 变了，内容也算变了：事项刷新、版本换新（与确认哈希把 `deps` 算在内一致）。重判之后既没有要写回的项、也没有要遮住或回掉的写入时，不刷新，改发 `item.superseded`（`nothing_to_revert`）。写入方读过事项时照旧是 `overwritten`：那种情形本来就不刷新，也就没有要替代的刷新。
-- `apply`：事项版本换成本操作号。
+- `apply`：事项版本换成本操作号。`target.other_writer` 本身就是"成立过"的记录，`apply` 不另记：一个事项是否"成立过"，从日志读（只读这个事项所在行的 item 事件，§5.12）——这个事项有一条成因为 `other_writer` 的 `item.created`，或一条带 `target.other_writer` 的 `item.refreshed`，就算成立过，之后一直算。物化成 `pending_items` 的一列随之后一次租户存储格式升级加；加列的那一步按日志给已有的行填，不一律记为没有（§5.12）。
 
 #### `item.superseded`
 
@@ -1306,7 +1316,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 `by_event` 是取代它的事件的 `seq`：`overwritten` 时是那条 `write.base`，`schema_switched` 时是 `schema.switched`，`deleted` / `deletion_cancelled` 时是删除确认或撤回的头事件，`draft_replaced` 时是 `schema.superseded`。`matched_changed` 时是改到比中的两行之一的那条 `write.base`：逐个 op 判，取这次操作里最后一个确实让事项要说的内容（哪些行仍命中、各由哪些贡献给出、被标记的行在不在）变了的 op 在这些行上的 `write.base`；只改了别的字段的 op 不算。`item.refreshed` 的 `matched_changed`、`entries_changed`（`flagged` 事项的）同样这样取。`nothing_to_revert` 时是让它没事可做的那条 `write.base`（改到它的那条，或这次请求在这一行上最后一条）。`writer_had_read` 只在 `reason` 为 `overwritten` 时有；`flagged` 事项不带它。
 
-`apply`：事项状态置为已被取代；撤掉对应标记；事项版本换成本操作号。
+`apply`：事项状态置为已被取代；撤掉对应标记；事项版本换成本操作号。这个事项的"成立过"不受影响：它是这个事项的 `item.*` 里的事实，从日志读，取代不改日志；事项被删除取代、之后又被删除或撤回删除恢复时，恢复的事项照旧只给用户会话确认。
 
 #### `item.resolved`
 
@@ -1569,7 +1579,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `write`、`resolve`、`schema_draft`、`delete`、撤回删除 | 是（上文） |
 | 签发、改名、改 slot 范围、吊销连接实例 | 是（`principal.*`）；改成当前的名字或当前的范围：否 |
 | 移除空 slot | 是（`slot.removed`）；再移除一次已移除的 slot：否 |
-| 改 slot 策略 | 是（`v` = 2 的 `slot.policy_set`）；与当前策略相同：否 |
+| 改 slot 策略 | 是（`v` ≥ 2 的 `slot.policy_set`）；与当前策略相同：否 |
 | 导入到空租户 | 是：导入的事件原样追加，之后一条 `tenant.imported`，再为每一项占位的待删除项各补一条墓碑（§5.2） |
 | 被拒的请求（校验失败、`read_first`、`insufficient_scope`、编译失败、确认时表已被写入的 `resolve`……） | 否。被拒的写入不产生事件，也不做去重 |
 | 全部字段都是无操作的写入 | `write.head` 与 `source.recorded`；没有 `write.base` |
@@ -1592,7 +1602,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
 | 派生表、分组映射、派生读集 | `write.derived`（含切换里填表的那些）；`schema.switched`（规则版本变了的派生表换空的新物理表，原有的映射不再被持有） |
-| 待处理事项及其条目 | `item.*`；`deletion.confirmed` / `deletion.cancelled`（`deletion` 事项本身、`superseded_items`、`restored_items`） |
+| 待处理事项及其条目（"成立过"不物化，从日志读，见 §5.8 `item.refreshed`；读的范围只是这个事项所在行的 item 事件，用到它的确认、事项详情与刷新都已载入这一行，不扫整个租户的日志，代价随这一行的事项事件数，不随租户的大小；之后加成 `pending_items` 的一列时，升级那一步按日志填已有的行，不记为没有——否则已经成立过的事项在升级后会让连接实例确认） | `item.*`；`deletion.confirmed` / `deletion.cancelled`（`deletion` 事项本身、`superseded_items`、`restored_items`） |
 | 数据标记 `disputed`、`awaiting`、`flagged` | 未决事项的 `target` 与 `scope_valid` |
 | 键索引 `external_keys`（来源键 → 行，状态"在"、"冻结"及冻结它的删除 ID 集合，"已让出"的行） | `schema.compiled` 的 `compiled`（表的 `external_key`）；`write.base` 的键字段项；`write.head` 的 `ops/<i>/target.key_from`（同一操作里键字段项在时）；`deletion.confirmed` 的 `positions`（冻结）与 `results/*`；`deletion.cancelled`（解冻）；`deletion.executed`（重算持有者）；`schema.switched`（按新版表重建） |
 | 前提声明 `premise_decls` | `write.head` 的 `ops/<i>/premises/<j>`、`ops/<i>/premise_valid/<j>`；`premise.changed`；`deletion.confirmed` 的 `positions`（列到 `premise_valid` 的声明，范围改按整条时间线）；`deletion.cancelled`（范围恢复）；`deletion.executed`（清空业务时间） |
@@ -1696,6 +1706,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `referenced_row` | `awaiting_confirmation` | 撤销仍被引用的行 |
 | `undo_includes_later` | `awaiting_confirmation` | `undo` 连后来的写入一起回掉 |
 | `undo_hides_later` | `awaiting_confirmation` | `undo` 写回的撤销会遮住后来的写入（两种成因同时成立时记 `undo_includes_later`） |
+| `other_writer` | `awaiting_confirmation` | slot 策略的 `undo_revoke_others` 为 `user_confirms` 时，连接实例的撤回、撤销会去掉别的主体写下、此刻仍然生效的段。**排在所有成因之前**：同一次写入同时符合别的高影响成因时记 `other_writer`，一个事项只有一个成因。用到它的 `item.created` 写 `v` = 2（§5.8） |
 | `conflict_cleared_by_deletion` | `awaiting_confirmation` | 删除让冲突消失，而该写入仍属高影响 |
 | `restored_candidate` | `conflict` | 撤回删除放回了一个候选，而它原来所在的事项在宽限期内已被解决：为它另开一个事项，`related_item` 指向原事项。第一版不出现（宽限期内受影响的行上不能解决事项） |
 | `duplicate_keys` | `flagged` | 命中疑似重复的判据 |
@@ -1757,6 +1768,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `sources/…` 条目的 `kind` | `value`（来自源数据，或带 `carried` 的搬运）、`schema_const`（出自 schema 常量） |
 | `slot.policy_set` 的 `effective_value_rule` | `keep_current` |
 | `slot.policy_set` 的 `auto_apply` | 八个改动类取值，见 §5.4 |
+| `slot.policy_set` 的 `undo_revoke_others` | `user_confirms`（只在 `v` = 3 出现；缺这个键即 `apply`，见 §5.4） |
 | 事项 `target.unit` 的固定值 | `"existence"`（目标是"存在"时 `unit` 写 `["existence"]`；第一版在用，不是保留值） |
 | 编译后定义（§7）里的枚举 | 表的 `kind`、`time.type`、`granularity`、`rule.time_dependency`、`rule.scope.kind`、`rounding`、`ref.target`：取值列在 §7 的表里 |
 | 导出清单（§8）的 `pending_deletions` | 取值列在 §8 |
@@ -1945,6 +1957,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 意图 | 这次写入是新增、变更、纠错还是撤销 | 同上，随 `target` 一起删 |
 | 被引用的源数据与写入的 `seq` | 哪次写入引用了哪条证据（都只是序号） | 同上 |
 | 事项的类型、成因码、处理方式 | 有过一次冲突或待确认，后来怎么处理的 | 事项的目标整行被删时一并删除 `target` 块 |
+| 成因 `other_writer`、`item.refreshed` 的 `target.other_writer` | 别的主体写下的值曾在这次撤回、撤销会去掉的范围里；那次写入被隐私删除、列着它的条目块被清掉之后仍看得出。看不出是哪个主体、什么值 | 同上一行 |
 | 删除 ID、到期时刻、位置列表 | 有过一次删除，清掉了哪些位置 | 不能删："删除不复活"靠墓碑与位置列表保证 |
 | 规则版本、策略版本、`now`、`today` | 判定时用的版本与入口时刻。`today` 是入口时刻在 slot 时区下的日期，看得出用户给 slot 设的时区落在哪一天，看不出别的 | 不涉及用户内容 |
 | 连接实例的 slot 范围（`principal.registered`、`principal.scope_changed` 的 `slots`） | 某个连接实例被授权访问哪几个 slot、什么时候改过（只有不透明 ID） | 不涉及用户内容；slot 名不在这里 |
@@ -2016,7 +2029,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 抽取作业（重新抽取类迁移、新字段补抽） | 新事件类型 `schema.migration_result`（翻译结果按 `items/<工作项>/<字段ID>` 切块，来源是工作项附带的全部原文）、`schema.migration_abandoned`（第一版不产生：确定性迁移没有人工放弃的出口）；`schema.switched` 加可选块 `pending_extraction`；事项类型 `migration_diff` 及其处理方式；`compiled` 的字段加 `reextract`；`deletion.confirmed` 加可选块 `reextract/<k>`；数据标记 `pending_extraction` |
 | 大写入作业 | 新事件类型 `job.accepted`（请求内容按 op 切块）、`job.completed`、`job.failed`；`trigger` 加 `job`；数据标记 `stale` |
 | 退役表清理 | 新事件类型 `schema.retired_purged`（`actor: "system"`，`trigger: "retired_purge"`），列出被清理的物理表 |
-| 策略指定的高影响 | `high_impact`、`user_session_only` 开始有内容（`slot.policy_set` 的 `v` 再加一）；成因码 `policy_high_impact` |
+| 策略指定的高影响 | `high_impact`、`user_session_only` 开始有内容（`slot.policy_set` 照 §5.4 叠键的办法另取更高的 `v`）；成因码 `policy_high_impact` |
 | scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（块的形状不变）；`v` = 1 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
 | 外部权威级别（`external_authority`） | `principal.registered` 的 `principal` 块加可选键，记这个连接实例是否被授予声明这一级别（授予只能由用户会话在签发时做）；源数据 `target.level` 启用保留值 `external_authority` |
 | 以派生行为前提 | `ops/<i>/premises/<j>` 的目标加可选键 `partition`；`premise.changed` 由派生写入触发 |

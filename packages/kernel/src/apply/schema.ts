@@ -350,7 +350,7 @@ export function planSchema(
         },
       ];
     // §5.4: the initial policy, a member of the slot-creating operation (v = 1); or a change of
-    // it, a head event (v = 2, `policy.set`), whose version must follow the slot's current one.
+    // it, a head event (v = 2 or 3, `policy.set`), whose version must follow the slot's current one.
     case "slot.policy_set":
       return [
         {

@@ -628,6 +628,7 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
           "undo_includes_later",
           "undo_hides_later",
           "conflict_cleared_by_deletion",
+          "other_writer",
         ],
         flagged: ["duplicate_keys"],
       };
@@ -807,7 +808,12 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
       // A stretch without a value (a gap filled: `gap`, value null) has no op unless a revoke left
       // it; any other stretch, a value cleared to null among them, names the write that gave it.
       if (!keys(v, at, ["kind", "field", "value", "deps"], ["valid", "op", "gap"], issues)) return;
-      check(id("field", v["field"]), at, "field", issues);
+      // `existence`: undoing a revoke of a whole row of an event table or a table without time,
+      // a gap left by that revoke, with no stretch of business time.
+      const existence = v["field"] === "existence";
+      check(id("field", v["field"]) || existence, at, "field", issues);
+      if (existence)
+        check(v["gap"] === true && "op" in v && !("valid" in v), at, "existence", issues);
       if ("gap" in v) check(v["gap"] === true && v["value"] === null, at, "gap", issues);
       if ("op" in v) check(int(v["op"]), at, "op", issues);
       check("op" in v || "gap" in v, at, "op", issues);
@@ -835,10 +841,11 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
   ItemRefreshedTarget(v, at, issues) {
     const cause = isObject(v) ? v["cause"] : undefined;
     const byCause: Record<string, { req: string[]; opt: string[] }> = {
-      target_overwritten: { req: ["by_event", "writer_had_read"], opt: [] },
-      references_changed: { req: ["by_event", "writer_had_read"], opt: [] },
+      // `other_writer` only on what a write or a resolve writes, never a deletion's (§5.8).
+      target_overwritten: { req: ["by_event", "writer_had_read"], opt: ["other_writer"] },
+      references_changed: { req: ["by_event", "writer_had_read"], opt: ["other_writer"] },
       matched_changed: { req: ["by_event"], opt: [] },
-      entries_changed: { req: ["by_event"], opt: [] },
+      entries_changed: { req: ["by_event"], opt: ["other_writer"] },
       entries_deleted: { req: [], opt: ["dropped_candidates", "restored_candidates"] },
       entries_restored: { req: [], opt: ["restored_candidates"] },
     };
@@ -861,6 +868,7 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
       }
     }
     if ("merge_base_op" in v) check(int(v["merge_base_op"]), at, "merge_base_op", issues);
+    if ("other_writer" in v) check(v["other_writer"] === true, at, "other_writer", issues);
   },
   ItemSupersededTarget(v, at, issues) {
     // `writer_had_read` only with `overwritten`, and not there for a flagged item (§5.8): the
@@ -1177,6 +1185,13 @@ const baselines: EventRule = (paths, blocks, issues, at) => {
   }
 };
 
+/** The `impact/<k>` paths whose segment is the `existence` gap (§5.8). */
+function existenceImpacts(blocks: Readonly<Record<string, Json>>): string[] {
+  return Object.entries(blocks)
+    .filter(([k, b]) => k.startsWith("impact/") && isObject(b) && b["field"] === "existence")
+    .map(([k]) => k);
+}
+
 export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
   // §5.7: an emptied partition has no result, so neither a key nor a checksum; a partition with a
   // row has the checksum of its result.
@@ -1275,6 +1290,11 @@ export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
   // (`matched/<k>`) and nothing else; no other item has them.
   "item.created"(paths, blocks, issues) {
     const t = blocks["target"];
+    // The `existence` gap is only an awaiting item's undo of a revoke of a whole row of an event
+    // or timeless table (§5.8); a state table's entity gets per-field gaps with `valid` instead.
+    const awaitingRow = isObject(t) && t["type"] === "awaiting_confirmation" && "row" in t;
+    for (const p of existenceImpacts(blocks))
+      check(awaitingRow, p, "existence only on an awaiting item on a row", issues);
     const flagged = isObject(t) && t["type"] === "flagged";
     const matched = [...paths].filter((p) => p.startsWith("matched/"));
     if (!flagged) check(matched.length === 0, "event", "matched on an item not flagged", issues);
@@ -1297,6 +1317,11 @@ export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
   // flagged item lists, or the contributions they rest on, gives all of them. A matched_changed
   // refresh is a flagged item's: it gives the rows still matching (none left would supersede it)
   // and nothing else.
+  // §5.8: `item.merged` only extends a conflict item, which never has the `existence` gap; an
+  // older kernel refuses that shape, and `item.merged` stays at v = 1 (§1.6).
+  "item.merged"(_paths, blocks, issues) {
+    for (const p of existenceImpacts(blocks)) check(false, p, "existence on item.merged", issues);
+  },
   "item.refreshed"(paths, blocks, issues) {
     const t = blocks["target"];
     const matched = [...paths].filter((p) => p.startsWith("matched/"));

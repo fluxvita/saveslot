@@ -9,9 +9,10 @@ import type {
   PolicyBlock,
   SchemaChangeCode,
   SchemaChangeRecord,
+  UndoRevokeOthers,
 } from "@fluxvita/saveslot-contract-core";
 
-export { AUTO_APPLY_CLASSES } from "@fluxvita/saveslot-contract-core";
+export { AUTO_APPLY_CLASSES, UNDO_REVOKE_OTHERS } from "@fluxvita/saveslot-contract-core";
 
 import type {
   Actor,
@@ -68,12 +69,15 @@ export interface PolicyGetParams {
 }
 
 /**
- * 04-contract-types §8.2 `PolicySetParams`: the slot by name only, and `auto_apply` the whole set
- * after the change (not a delta). The other policy keys are not changed in this version.
+ * 04-contract-types §8.2 `PolicySetParams`: the slot by name only; `auto_apply` and
+ * `undo_revoke_others` both optional, at least one given; a key given is that key's whole new value
+ * (not a delta), a key not given stays as in the current policy. The other policy keys are not
+ * changed in this version.
  */
 export interface PolicySetParams {
   slot: SlotName;
-  auto_apply: SlotPolicy["auto_apply"];
+  auto_apply?: SlotPolicy["auto_apply"];
+  undo_revoke_others?: SlotPolicy["undo_revoke_others"];
 }
 
 /**
@@ -85,6 +89,11 @@ export interface PolicySetParams {
 export interface SlotPolicy
   extends Pick<PolicyBlock, "policy_version" | "effective_value_rule" | "rank" | "auto_apply"> {
   slot: SlotName;
+  /**
+   * Whether a connection's undo or revoke that would remove what another principal wrote waits for
+   * the user (`user_confirms`) or takes effect as any other (`apply`, the default).
+   */
+  undo_revoke_others: UndoRevokeOthers;
   set_by: Actor;
   set_at: Instant;
   seq: Seq;

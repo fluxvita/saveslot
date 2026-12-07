@@ -1,6 +1,7 @@
 // The text of `saveslot policy show` (docs/zh-CN/spec/06-cli.md §4.3): which schema changes take
-// effect without confirmation, and the tables and fields counted as high impact besides the
-// defaults. What the service stored (a writer's name) stays inside the boundary.
+// effect without confirmation, whether an Agent undoing what others wrote needs the user
+// (`undo_revoke_others`), and the tables and fields counted as high impact besides the defaults.
+// What the service stored (a writer's name) stays inside the boundary.
 
 import { AUTO_APPLY_CLASSES, type SlotPolicy } from "@fluxvita/saveslot-client";
 import { code, join, type Line, name, t, time } from "./text.ts";
@@ -22,6 +23,9 @@ export function policyShown(r: SlotPolicy): Line[] {
     auto.length > 0
       ? t`take effect without confirmation: ${join(auto, t`, `)}`
       : t`every schema change awaits confirmation`,
+    x["undo_revoke_others"] === "user_confirms"
+      ? t`an Agent undoing or revoking what others wrote: needs the user's own confirmation`
+      : t`an Agent undoing or revoking what others wrote: takes effect at once`,
     high.length > 0
       ? t`high impact besides the defaults: ${join(high, t`; `)}`
       : t`high impact: the defaults only`,

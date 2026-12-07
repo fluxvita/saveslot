@@ -41,7 +41,7 @@ import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { Restatement } from "../judge/index.ts";
 import { stateFromRecord } from "../judge/index.ts";
-import { cancellationResult, replayDeletion } from "../judge/replay-deletion.ts";
+import { cancellationResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
@@ -53,7 +53,7 @@ import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
-import { readSlots, rowEvents } from "../write/reads.ts";
+import { everConfirmsOthers, readSlots, rowEvents } from "../write/reads.ts";
 import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
 import type { RowContext, StoredEvent } from "../write/record.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
@@ -66,7 +66,7 @@ import {
   cancellationItemEventsOf,
   itemsFromLog,
 } from "./deletion-items.ts";
-import { compiledVersions, refuseRowShapes } from "./deletion-plan.ts";
+import { compiledVersions, othersOf, refuseRowShapes } from "./deletion-plan.ts";
 import { priorDeletions, rowInputs } from "./deletion-row.ts";
 import { randomCrockford } from "./ids.ts";
 
@@ -219,6 +219,9 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     if (b.targets.some((t) => mine.deleted.has(`${b.event}/${t}`))) byRow.set(b.row, b.table);
   }
   const versions = await compiledVersions(tx, d.slot);
+  // As the deletion's plan: a slot that ever had `undo_revoke_others` at `user_confirms` judges
+  // `other_writer` again in both replays (decision record undo-of-another-writer-by-policy.md §4).
+  const everOthers = await everConfirmsOthers(tx, d.slot);
   const restores = await restoreHistory(tx);
   const rows: CancelRow[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -257,18 +260,26 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     }
     if ("kind" in withIt || "kind" in without || without.cancelling === undefined) continue;
     const records = without.records;
-    const before = replayDeletion(
-      shape,
-      records,
-      withIt.pendingBefore,
-      [],
-      withIt.latest,
-      new Set(),
-      withIt.keptEffective,
-    ).state;
-    const logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
+    const replayOthers: ReplayOthers = everOthers
+      ? await othersOf(tx, records, events, id)
+      : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
+    let logItems: ReturnType<typeof itemsFromLog>;
     let result: ReturnType<typeof cancellationResult>;
+    // Both replays inside: a replay's refusal (`JudgeError`, `not_implemented`) is the contract's.
     try {
+      const before = replayDeletion(
+        shape,
+        records,
+        withIt.pendingBefore,
+        [],
+        withIt.latest,
+        new Set(),
+        withIt.keptEffective,
+        undefined,
+        undefined,
+        replayOthers,
+      ).state;
+      logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
       result = cancellationResult(
         shape,
         records,
@@ -286,6 +297,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
           keptEffective: without.keptEffective,
           effectiveSince: () => 0,
         },
+        replayOthers,
       );
     } catch (e) {
       if (e instanceof JudgeError && e.reason === "not_implemented") {
@@ -329,6 +341,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         const e = events.find((x) => x.header.seq === seq);
         return e === undefined ? undefined : (e.header.op ?? e.header.seq);
       },
+      removes: replayOthers.confirms,
     });
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
   }
