@@ -956,6 +956,50 @@ describe("a deletion over MCP", () => {
     });
     await writer.close();
 
+    // A connection that may make no decision at all is told the scope cancelling checks, over
+    // MCP (403 at the door) and over HTTP alike; an item that is not there still names
+    // saveslot.write, which tells nothing of it.
+    const readOnly = await issue("reader-2", ["saveslot.read"]);
+    const NO_ITEM = `pi_${"7".repeat(16)}`;
+    for (const [id, scope] of [
+      [item.id, "saveslot.delete"],
+      [NO_ITEM, "saveslot.write"],
+    ] as const) {
+      const overMcp = await httpRequest(s.home, {
+        method: "POST",
+        path: "/mcp",
+        token: readOnly,
+        headers: {
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "saveslot_resolve", arguments: { id, decision: "cancel" } },
+        }),
+      });
+      expect([overMcp.status, overMcp.headers["www-authenticate"]]).toEqual([
+        403,
+        `Bearer error="insufficient_scope", scope="${scope}"`,
+      ]);
+      expect(JSON.parse(overMcp.body)).toMatchObject({
+        error: { code: "insufficient_scope", required_scope: scope },
+      });
+      const overHttp = await httpRequest(s.home, {
+        method: "POST",
+        path: `/v1/pending/${id}/resolution`,
+        token: readOnly,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ decision: "cancel" }),
+      });
+      expect(overHttp.status).toBe(403);
+      expect(JSON.parse(overHttp.body)).toMatchObject({
+        error: { code: "insufficient_scope", required_scope: scope },
+      });
+    }
+
     // Cancelled over MCP, as the receipt says: saveslot_resolve with `cancel`, no item_ver.
     const cancelled = await text("saveslot_resolve", { id: item.id, decision: "cancel" });
     expect(cancelled.error).toBe(false);

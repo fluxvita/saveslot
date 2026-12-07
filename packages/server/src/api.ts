@@ -39,9 +39,11 @@ import {
   kernelCall,
   newCallId,
   type Operation,
+  operationAllowed,
   type Principal,
   releaseWithResponse,
   requestIdFor,
+  resolveScopeNeeded,
   runExport,
   runOperation,
   type ServedTenant,
@@ -835,6 +837,21 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       const now = ctx.now();
       let effect: CallEffect | undefined;
       const result = await caller.use(async (tenant) => {
+        // A `resolve` the credential may make on no item names the scope its item needs.
+        if (operation === "resolve" && !operationAllowed(who, operation)) {
+          throw new ContractError(
+            "insufficient_scope",
+            "the credential may not call this operation",
+            {
+              required_scope: await resolveScopeNeeded({
+                tenant,
+                principal: who,
+                id: (params as Obj)["id"],
+                now,
+              }),
+            },
+          );
+        }
         const call = kernelCall({
           principal: who,
           tenant,

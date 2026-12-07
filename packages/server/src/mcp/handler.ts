@@ -28,6 +28,7 @@ import {
   type Principal,
   RetryOnLostConnection,
   releaseWithResponse,
+  resolveScopeNeeded,
   runOperation,
   type ServedTenant,
   slotList,
@@ -140,7 +141,7 @@ export function createMcpAdapter(o: { readonly version: () => string }): McpAdap
 
 /**
  * The server one request is served by: the tools of its credential, and no other. This is what
- * keeps a credential to its tools. `missingScope` reads the same body before the SDK does, but only
+ * keeps a credential to its tools. `refusedTools` reads the same body before the SDK does, but only
  * to choose between a 403 and the protocol's error: should the two ever read a body differently, a
  * tool outside the credential's list is still no tool here, and is never run. So this registers
  * only the credential's tools, never all of them behind that check.
@@ -357,27 +358,36 @@ export function withExample(
  * tool that exists but is not in the credential's list (05 §1 «越权怎么报»).
  */
 /** The tools of every `tools/call` in `body` the credential may not make, in their order. */
-export function refusedTools(body: unknown, principal: Principal): Tool[] {
-  const out: Tool[] = [];
+/** Each tool call in `body` that `principal` may not make, with its arguments. */
+export function refusedTools(
+  body: unknown,
+  principal: Principal,
+): { readonly tool: Tool; readonly args: Readonly<Record<string, unknown>> }[] {
+  const out: { tool: Tool; args: Readonly<Record<string, unknown>> }[] = [];
   for (const m of Array.isArray(body) ? body : [body]) {
     if (m === null || typeof m !== "object") continue;
-    const { method, params } = m as { method?: unknown; params?: { name?: unknown } };
+    const { method, params } = m as {
+      method?: unknown;
+      params?: { name?: unknown; arguments?: unknown };
+    };
     if (method !== "tools/call") continue;
     const tool = TOOLS.find((t) => t.name === params?.name);
-    if (tool !== undefined && !mayCall(principal, tool)) out.push(tool);
+    if (tool === undefined || mayCall(principal, tool)) continue;
+    const a = params?.arguments;
+    out.push({
+      tool,
+      args:
+        a !== null && typeof a === "object" && !Array.isArray(a)
+          ? (a as Record<string, unknown>)
+          : {},
+    });
   }
   return out;
 }
 
+/** The scope the first refused tool call in `body` names before its item is known: its tool's. */
 export function missingScope(body: unknown, principal: Principal): string | undefined {
-  for (const m of Array.isArray(body) ? body : [body]) {
-    if (m === null || typeof m !== "object") continue;
-    const { method, params } = m as { method?: unknown; params?: { name?: unknown } };
-    if (method !== "tools/call") continue;
-    const tool = TOOLS.find((t) => t.name === params?.name);
-    if (tool !== undefined && !mayCall(principal, tool)) return tool.scope;
-  }
-  return undefined;
+  return refusedTools(body, principal)[0]?.tool.scope;
 }
 
 /** Handles `req` when it is a request to `/mcp`: true when it did. */
@@ -462,20 +472,35 @@ export function handleMcp(
                   end,
                 }),
               );
-      const scope = missingScope(parsed, who);
-      if (scope !== undefined) {
+      const refused = refusedTools(parsed, who);
+      if (refused.length > 0) {
         const status = HTTP_STATUS.insufficient_scope;
         // The whole request refused: each call of it the credential may not make has its record.
         // A call of it that would have been let through did not happen, and has none.
         const t0 = performance.now();
-        for (const t of refusedTools(parsed, who)) {
+        // A `saveslot_resolve` names the scope its item needs (operations.ts `resolveScopeNeeded`).
+        const now = ctx.now();
+        const named: { t: Tool; scope: string }[] = [];
+        for (const { tool: t, args } of refused) {
+          named.push({
+            t,
+            scope:
+              t.name === "saveslot_resolve"
+                ? await resolved.use((tenant) =>
+                    resolveScopeNeeded({ tenant, principal: who, id: args["id"], now }),
+                  )
+                : t.scope,
+          });
+        }
+        const scope = named[0]?.scope ?? refused[0]?.tool.scope;
+        for (const { t, scope: required } of named) {
           record?.(t, t0, {
             ok: false,
             error: new ContractError(
               "insufficient_scope",
               "the credential may not call this tool",
               {
-                required_scope: t.scope,
+                required_scope: required,
               },
             ),
           });
