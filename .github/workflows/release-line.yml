@@ -1,0 +1,113 @@
+# Publishes a package on a version line of its own (RELEASING.md, "Packages on their own version
+# line"): by hand, on main, the version its package.json has there, when npm does not have it yet.
+# The commit must have passed `ci` on its push to main. It builds, checks the packed package in a
+# clean project (`release-line.ts smoke`), publishes it through npm trusted publishing with
+# provenance, as `latest` (a prerelease as `next`), tags the commit `<line>-v<version>` and creates
+# the GitHub Release of that tag, never marked latest: that stays saveslot's.
+#
+# The fixed group is released by release.yml, which leaves these packages out.
+
+name: release-line
+
+on:
+  workflow_dispatch:
+    inputs:
+      line:
+        description: The version line to release
+        type: choice
+        options: [connector-core]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-line-${{ inputs.line }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'fluxvita/saveslot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The environment's deployment branches are limited to main, and the packages' trusted publishers
+    # on npm name it: a copy of this file on another branch, with the ref check above removed, gets
+    # no OIDC token npm accepts (RELEASING.md, "Credentials").
+    environment: npm
+    permissions:
+      contents: write # the tag and the GitHub Release
+      id-token: write # npm trusted publishing (OIDC), and provenance
+      actions: read # the `ci` run of the commit
+    env:
+      LINE: ${{ inputs.line }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+      - id: info
+        run: node scripts/release-line.ts info "$LINE" | tee -a "$GITHUB_OUTPUT"
+      - id: due
+        env:
+          NAME: ${{ steps.info.outputs.name }}
+          VERSION: ${{ steps.info.outputs.version }}
+          TAG: ${{ steps.info.outputs.tag }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG is tagged already: nothing to release."
+          elif npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
+            echo "${NAME}@${VERSION} is on npm already."
+          else
+            runs="$(gh run list --workflow ci --commit "$GITHUB_SHA" --event push --status success \
+              --json databaseId --jq length)"
+            if [ "$runs" -lt 1 ]; then
+              echo "ci has not passed on $GITHUB_SHA after its push to main: wait for it, or fix it first."
+              exit 1
+            fi
+            case "$VERSION" in
+              *-*) echo "dist_tag=next" >> "$GITHUB_OUTPUT" ;;
+              *) echo "dist_tag=latest" >> "$GITHUB_OUTPUT" ;;
+            esac
+            echo "Publishing ${NAME}@${VERSION}."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.due.outputs.publish == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: steps.due.outputs.publish == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - if: steps.due.outputs.publish == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          node scripts/release-line.ts smoke "$LINE"
+      # npm trusted publishing, as in release.yml: pnpm trades the job's OIDC token for a
+      # short-lived token of this package (pnpm 12.12.1 or later); no npm token is stored. The
+      # package's trusted publisher names this workflow file and the environment `npm`.
+      - id: publish
+        if: steps.due.outputs.publish == 'true'
+        working-directory: ${{ steps.info.outputs.dir }}
+        run: pnpm publish --no-git-checks --tag "${{ steps.due.outputs.dist_tag }}"
+      - if: steps.publish.outcome == 'success'
+        env:
+          TAG: ${{ steps.info.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          git push origin "$TAG"
+      - if: steps.publish.outcome == 'success'
+        env:
+          NAME: ${{ steps.info.outputs.name }}
+          VERSION: ${{ steps.info.outputs.version }}
+          TAG: ${{ steps.info.outputs.tag }}
+          DIR: ${{ steps.info.outputs.dir }}
+        run: |
+          awk -v v="## ${VERSION}" '$0 == v { on = 1; next } on && /^## / { exit } on' \
+            "$DIR/CHANGELOG.md" > "$RUNNER_TEMP/notes.md"
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$TAG" --verify-tag --title "${NAME} ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/notes.md" --latest=false $prerelease

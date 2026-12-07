@@ -7,13 +7,16 @@ commands are the release workflow (`.github/workflows/release.yml`) and the scri
 
 `npm install -g @fluxvita/saveslot` installs saveslot. That package and every package it needs at run
 time are published to npm under the `@fluxvita` scope: 12 packages, one [Changesets](https://github.com/changesets/changesets)
-fixed group (`.changeset/config.json`), always at the same version.
+fixed group (`.changeset/config.json`), always at the same version. Besides them, a package that is
+used apart from saveslot is released on a version line of its own (see "Packages on their own
+version line").
 
 | Package | Published | Why |
 | --- | --- | --- |
 | `@fluxvita/saveslot` | Yes | The entry: the `saveslot` command. The only package whose interface is promised. |
 | `cli`, `daemon` | Yes | The entry depends on them: the command line and the service. |
 | `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `schema-core`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
+| `connector-core` | Yes, on its own line | What a host server embeds to take connectors' reports and sync them into subscribed slots; nothing the entry needs. |
 | `connector-ts` | No | The connector SDK; nothing the entry needs. Released on its own later. |
 | `reference`, `test-backend` | No | Test-only: the reference evaluator and the tests' storage backend. |
 
@@ -45,7 +48,8 @@ between them are `workspace:*` in the repository and the exact version when publ
 - A release's git tags are on the commit that was published, a commit of the release branch (see
   "Branches"): one per package, as `changeset tag` / `changeset publish` make them
   (`@fluxvita/saveslot@<version>`, `@fluxvita/saveslot-kernel@<version>`, …), and one for the whole
-  release, `v<version>` (`v0.1.0-rc.0`, `v0.1.0`).
+  release, `v<version>` (`v0.1.0-rc.0`, `v0.1.0`). A package on its own line is tagged
+  `<line>-v<version>` (`connector-core-v0.1.0`).
 
 ## Branches
 
@@ -74,13 +78,17 @@ between them are `workspace:*` in the repository and the exact version when publ
    must compute every package's next version from the last version released: if it starts from an
    older one, the previous release was not brought back to `main` (step 5), and that is done first.
    Then a maintainer adds the commit `chore(release): <version>` there, which runs
-   `pnpm changeset version`: the versions and the changelogs. Before the first release of a minor
-   version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
+   `pnpm release:line version saveslot`: `changeset version` for the fixed group, the versions and
+   the changelogs, leaving the changesets of the packages on their own line for their releases. A
+   release branch cut before packages had lines of their own has no such package and no
+   `scripts/release-line.ts`: there it is still plain `pnpm changeset version`. Before the first
+   release of a minor version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
    the release branch itself: until the release there is nothing in it for `main`.
 3. On that push to the release branch, the release workflow builds, runs `pnpm smoke:install` (a
    throwaway local registry, an install from it, the installed `saveslot` run), and publishes the
    versions that are not on npm yet with `changeset publish`, as `latest`, with provenance, through
-   npm trusted publishing (see "Credentials"). Then it
+   npm trusted publishing (see "Credentials"). The packages on their own line are left out: the
+   workflow marks them private in its working tree first (`pnpm release:line hide`). Then it
    tags the commit `v<version>` and pushes the tags, and has the container image of that commit
    built and pushed as `<version>` and `latest` (see "Container image").
 4. Only a commit whose `ci` passed on the release branch is released: the release workflow runs after
@@ -112,8 +120,41 @@ between them are `workspace:*` in the repository and the exact version when publ
    gh release create "v$v" --verify-tag --title "v$v" --notes-file <notes> --latest
    ```
 
-Nothing is published from a laptop, except the prerelease below. npm provenance needs a public
+Nothing is published from a laptop, except the prerelease below, and the first version of a package
+on its own line where npm requires it (see "Credentials"). npm provenance needs a public
 repository and a GitHub-hosted runner, so it starts with the first release from the public repository.
+
+## Packages on their own version line
+
+A package that people use apart from saveslot, and that depends on none of the workspace's
+packages, can be released on a version line of its own: `connector-core`, from 0.1.0. Such a
+package is listed in `OWN_LINES` (`scripts/smoke-install.ts`), is not in the fixed group, ships the
+root's `LICENSE` and `NOTICE`, and its README does not call it internal; `pnpm check` checks this
+(`releaseProblems`). Its versions follow its own changes, not saveslot's: before 1.0 a minor
+version may change its interface, a patch version does not.
+
+- **Changesets.** A change to it comes with a changeset that names only packages of its line
+  (`changeset version` refuses one that mixes ignored and versioned packages). The fixed group's
+  release leaves these changesets alone (`pnpm release:line version saveslot`), and the line's
+  release consumes them.
+- **A release** is made from `main`, not from a release branch:
+  1. A maintainer opens a pull request `chore(release): <line> <version>` (`chore(release):
+     connector-core 0.1.0`) made by `pnpm release:line version <line>`: `changeset version` for that
+     package alone, its version and changelog. Not while `.changeset/pre.json` exists: in pre mode
+     every line would be versioned as a prerelease.
+  2. Once it is merged and `ci` has passed on that commit of `main`, the maintainer runs the
+     `release-line` workflow (`.github/workflows/release-line.yml`) by hand on `main`, with the
+     line. It refuses a commit whose `ci` did not pass, and does nothing when the version is tagged
+     or on npm already. It builds, runs `pnpm release:line smoke <line>` (the package packed as
+     npm gets it, checked to hold its build, types, README, `LICENSE` and `NOTICE` and nothing of
+     the sources or tests, installed in a clean project, imported, and its types resolved), and
+     publishes it with provenance through npm trusted publishing: as `latest`, or as `next` for a
+     prerelease (`<version>-rc.<n>`). Then it tags the commit `<line>-v<version>` and creates its
+     GitHub Release, notes from the package's changelog, not marked as the latest release.
+  3. The maintainer checks `npm dist-tag ls @fluxvita/saveslot-<line>`: `latest` (or `next`) on the
+     version, and the other packages' versions unchanged.
+- **Before a release**, the smoke runs locally the same way: `pnpm build && pnpm release:line smoke
+  <line>`.
 
 ## Container image
 
@@ -156,6 +197,26 @@ The image holds no credential; the workflow pushes with its own token, scoped to
 - A package added to the published set gets the same trusted publisher before the release that first
   publishes it. A trusted publisher that has not published within 2 days of being created expires, so
   it is set up shortly before that release.
+- A package on its own line trusts the workflow `release-line.yml` instead, in the environment
+  `npm` (same repository, "Allow npm publish" and "Allow npm dist-tag" on). The workflow's publish
+  job runs in that GitHub environment, whose deployment branches are limited to `main`, so a copy
+  of the workflow changed on another branch gets no token npm accepts. Set up once, before the first
+  release of any line:
+  1. A repository admin creates the environment `npm` (Settings → Environments), with "Deployment
+     branches and tags" set to "Selected branches and tags" and the one rule `main`. Check that `npm`
+     exists with that rule before the workflow first runs: a run that names an environment not
+     there yet makes it, with no branch rule.
+  2. An owner of the `@fluxvita` scope adds, for each package on its own line, the trusted publisher
+     on npm (the package's Settings → Trusted publishing → GitHub Actions): repository
+     `fluxvita/saveslot`, workflow file `release-line.yml`, environment `npm`. It is set up shortly
+     before the line's first release.
+
+  Where npm sets up a trusted publisher only for a package that is on npm already, that first
+  version is published by an owner by hand instead, with two-factor authentication, from the
+  release commit: `pnpm build && pnpm release:line smoke <line>`, then `pnpm publish --tag latest`
+  in the package's directory (no provenance), the tag `<line>-v<version>` pushed, and its GitHub
+  Release made as the workflow makes it; the trusted publisher is added right after, and every
+  later version goes through the workflow.
 - Once the workflow has published through OIDC, each package's publishing access is "Require
   two-factor authentication and disallow tokens". A maintainer publishing by hand (a prerelease, or
   moving `next` in step 7 of "A release") signs in to npm with two-factor authentication.

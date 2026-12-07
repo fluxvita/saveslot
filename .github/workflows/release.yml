@@ -73,6 +73,14 @@ jobs:
       # trades the job's OIDC token for a short-lived npm token of that package (pnpm 12.12.1 or
       # later). No npm token is stored or configured: `setup-node` has no `registry-url`, which would
       # write one in `.npmrc`. Provenance comes with it, the repository being public.
+      # Packages on a version line of their own (RELEASING.md) are released by release-line.yml:
+      # marked private here, in this job's working tree only, so that `changeset publish`, `next`
+      # and the release notes below leave them out. This file runs from main against a release
+      # branch, and a branch cut before the lines existed has no script and no such package: then
+      # there is nothing to leave out.
+      - if: steps.due.outputs.publish == 'true'
+        run: |
+          if [ -e scripts/release-line.ts ]; then node scripts/release-line.ts hide; fi
       - id: publish
         if: steps.due.outputs.publish == 'true'
         run: pnpm changeset publish

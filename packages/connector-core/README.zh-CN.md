@@ -50,7 +50,11 @@ connector-core 是**库，不是服务**。宿主服务创建它，把它挂在�
 
 ## 安装
 
-还没发到 npm，目前是本仓库的私有包。需要 Node.js 24 或以上。
+```sh
+npm install @fluxvita/saveslot-connector-core
+```
+
+它有自己的版本线，从 0.1.0 开始，和 saveslot 的包（服务和命令行）分开发布。1.0 之前，小版本可能改接口，补丁版本不会。需要 Node.js 24 系列的 24.22.1 或以上，或 26.12.1 或以上。
 
 数据库由宿主提供：一个 [`pg`](https://node-postgres.com) 连接池，或一个 [PGlite](https://pglite.dev) 实例，通过下面的适配器传入。connector-core 自己没有运行时依赖。
 

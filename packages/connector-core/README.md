@@ -50,7 +50,11 @@ connector-core is a **library, not a service**. A host server creates it, mounts
 
 ## Install
 
-Not on npm yet: a private package of this repository for now. Node.js 24 or later.
+```sh
+npm install @fluxvita/saveslot-connector-core
+```
+
+It is released on a version line of its own, from 0.1.0, apart from the saveslot packages (the service and the command line). Before 1.0 a minor version may change its interface; a patch version does not. Node.js 24.22.1 or later on the 24 line, or 26.12.1 or later.
 
 The database is the host's: a [`pg`](https://node-postgres.com) pool or a [PGlite](https://pglite.dev) instance, passed in through the adapters below. connector-core has no runtime dependency of its own.
 
