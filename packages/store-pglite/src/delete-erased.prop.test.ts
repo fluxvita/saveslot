@@ -107,7 +107,7 @@ type Step =
 
 /** Few distinct values: the same value written again (corroboration) is met. */
 const AMOUNT = fc.integer({ min: 1, max: 4 });
-const steps = fc.array(
+const randomSteps = fc.array(
   fc.oneof(
     {
       weight: 3,
@@ -184,6 +184,47 @@ const steps = fc.array(
   ),
   { minLength: 5, maxLength: 14 },
 );
+/**
+ * The random steps with three episodes put in, each in one piece and with random values, so that
+ * every plan reaches what the guards below count: a lunch corrected and the correction undone, and
+ * a lunch whose words are deleted and the deletion cancelled, each at a random place (counted when
+ * taken); a lunch said twice, its two pieces of evidence deleted by two deletions (one row, two
+ * stretches), at the end (counted at the end, which a later cancellation could undo). Each
+ * episode's row and words are its own, so the steps before it do not reach into it.
+ */
+const steps = fc
+  .tuple(randomSteps, fc.tuple(fc.nat(), fc.nat(), fc.nat()), AMOUNT, AMOUNT)
+  .map(([plan, places, a, b]) => {
+    const episodes: Step[][] = [
+      [
+        { kind: "lunch", amount: a, two: false },
+        { kind: "lunchFix", pick: 0, amount: b + 4, place: false },
+        { kind: "undo", pick: 0 },
+      ],
+      [
+        { kind: "lunch", amount: a, two: false },
+        { kind: "delete", picks: [0] },
+        { kind: "cancel", pick: 0 },
+      ],
+    ];
+    const last: Step[] = [
+      { kind: "lunch", amount: b, two: true },
+      { kind: "delete", picks: [0] },
+      { kind: "delete", picks: [0] },
+    ];
+    // Each episode goes before the step of the random plan its place names (or at the end), all
+    // places taken on the random plan itself: no episode falls inside another.
+    const at = episodes.map((_, i) => (places[i] as number) % (plan.length + 1));
+    const out: Step[] = [];
+    for (let k = 0; k <= plan.length; k++) {
+      episodes.forEach((e, i) => {
+        if (at[i] === k) out.push(...e);
+      });
+      const st = plan[k];
+      if (st !== undefined) out.push(st);
+    }
+    return [...out, ...last];
+  });
 /** The order the pending deletions are carried out in: sorted by these keys. */
 const orders = fc.tuple(fc.array(fc.nat(), { maxLength: 8 }), fc.array(fc.nat(), { maxLength: 8 }));
 
@@ -346,7 +387,7 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
       if (r !== undefined) x.fix = r.seq;
     } else if (st.kind === "undo") {
       // Among the lunches with a correction to undo; with none, a lunch corrected first, so that
-      // an undo step with a lunch present undoes one (the guard below holds on every seed).
+      // an undo step with a lunch present undoes one.
       const x =
         pickOf(
           live.lunches.filter((y) => y.fix !== undefined),
@@ -631,12 +672,13 @@ describe("deletions carried out: K12 and the order of execution", () => {
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       },
     );
-    // Not degenerate as a whole: deletions are carried out, stretches recorded, some row with two.
+    // Not degenerate as a whole: deletions are carried out, stretches recorded. Every plan holds
+    // the three episodes, so these hold on every seed unless the episodes are refused: each run
+    // has a row with two stretches, an undo taken and a cancellation taken.
     expect(seen.executed).toBeGreaterThan(RUNS / 2);
     expect(seen.stretches).toBeGreaterThan(RUNS / 2);
-    expect(seen.twoStretches).toBeGreaterThan(0);
-    // Undos and cancellations are generated and taken, not only refused.
-    expect(seen.undone).toBeGreaterThan(0);
-    expect(seen.cancelled).toBeGreaterThan(0);
+    expect(seen.twoStretches).toBe(RUNS);
+    expect(seen.undone).toBeGreaterThanOrEqual(RUNS);
+    expect(seen.cancelled).toBeGreaterThanOrEqual(RUNS);
   });
 });
