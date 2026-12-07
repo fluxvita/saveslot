@@ -1,0 +1,180 @@
+// Resolving a draft's linked tables with the providers configured (linked-tables decision §3):
+// what each answer becomes, the first `unavailable` stopping it, every target's refusal given
+// together, and a resolution the kernel cannot use taken as the provider's defect. Fictional names.
+
+import { describe, expect, it } from "vitest";
+import type {
+  LinkedCaller,
+  LinkedProvider,
+  LinkedResolution,
+  LinkedResolveAnswer,
+} from "./provider.ts";
+import { LinkedResolutionMalformed, resolveLinks } from "./resolve.ts";
+
+const TENANT = `tn_${"7".repeat(26)}` as const;
+const CALLER: LinkedCaller = { principal: `u_${"1".repeat(26)}`, kind: "user", allSlots: true };
+const SLEEP: LinkedResolution = {
+  fields: [
+    { name: "start_at", type: "zoned_datetime", description: "when it began" },
+    { name: "minutes", type: "integer", description: "how long" },
+  ],
+  time: { type: "event", field: "start_at" },
+  structure_version: "3",
+};
+
+/** A provider answering each target as `answers` says, the calls it got kept. */
+function provider(answers: Record<string, LinkedResolveAnswer>) {
+  const asked: { target: string; caller: LinkedCaller }[] = [];
+  const p: LinkedProvider = {
+    resolve: async ({ target, caller }) => {
+      asked.push({ target, caller });
+      return answers[target] ?? { outcome: "not_found" };
+    },
+  };
+  return { p, asked };
+}
+
+const link = (i: number, target: string, name = "channels") => ({
+  path: `tables/${i}`,
+  provider: name,
+  target,
+});
+
+describe("resolveLinks", () => {
+  it("resolved: each target's definition by its table's path; the caller handed over", async () => {
+    const { p, asked } = provider({ sleep: { outcome: "resolved", resolution: SLEEP } });
+    const r = await resolveLinks({
+      providers: (n) => (n === "channels" ? p : undefined),
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(2, "sleep")],
+    });
+    expect(r).toEqual({ ok: true, resolutions: new Map([["tables/2", SLEEP]]) });
+    expect(asked).toEqual([{ target: "sleep", caller: CALLER }]);
+  });
+
+  it("no provider by that name: unavailable, linked_not_configured, not retried", async () => {
+    const r = await resolveLinks({
+      providers: () => undefined,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: { code: "unavailable", reason: "linked_not_configured" },
+    });
+  });
+
+  it("a provider by another name than the one configured: linked_not_configured, the one configured not asked", async () => {
+    const { p, asked } = provider({ sleep: { outcome: "resolved", resolution: SLEEP } });
+    const r = await resolveLinks({
+      providers: (n) => (n === "channels" ? p : undefined),
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep", "elsewhere")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: { code: "unavailable", reason: "linked_not_configured" },
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("a target not found and one refused: both given, at their targets, the reason as the provider gave it", async () => {
+    const { p } = provider({
+      steps: { outcome: "refused", reason: "the user withdrew this one a minute ago" },
+    });
+    const r = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "gone"), link(1, "steps")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: {
+        code: "validation_failed",
+        details: [
+          { path: "tables/0/link/target", code: "link_target_not_found" },
+          {
+            path: "tables/1/link/target",
+            code: "link_refused",
+            reason: "the user withdrew this one a minute ago",
+          },
+        ],
+      },
+    });
+  });
+
+  it("not reached: unavailable, linked_unreachable with retry_after, the targets after it not asked", async () => {
+    const { p, asked } = provider({
+      sleep: { outcome: "unreachable", retry_after: 30 },
+      steps: { outcome: "resolved", resolution: SLEEP },
+    });
+    const r = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep"), link(1, "steps")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: { code: "unavailable", reason: "linked_unreachable", retry_after: 30 },
+    });
+    expect(asked.map((a) => a.target)).toEqual(["sleep"]);
+  });
+
+  it("an older provider: unavailable, linked_unsupported", async () => {
+    const { p } = provider({ sleep: { outcome: "unsupported" } });
+    const r = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep")],
+    });
+    expect(r).toEqual({
+      ok: false,
+      failure: { code: "unavailable", reason: "linked_unsupported" },
+    });
+  });
+
+  it.each([
+    ["no field", { ...SLEEP, fields: [] }],
+    ["a name twice", { ...SLEEP, fields: [SLEEP.fields[0], SLEEP.fields[0]] }],
+    [
+      "an event time field that is not a time field",
+      { ...SLEEP, time: { type: "event", field: "minutes" } },
+    ],
+    [
+      "an event time field it does not have",
+      { ...SLEEP, time: { type: "event", field: "end_at" } },
+    ],
+    [
+      "a quantity without its unit",
+      {
+        ...SLEEP,
+        fields: [
+          ...SLEEP.fields,
+          { name: "km", type: "quantity", scale: 2, description: "how far" },
+        ],
+      },
+    ],
+    ["a window not in whole days", { ...SLEEP, default_window_days: 1.5 }],
+  ] as const)(
+    "a resolution the kernel cannot use (%s): the provider's defect, thrown",
+    async (_, bad) => {
+      const { p } = provider({
+        sleep: { outcome: "resolved", resolution: bad as LinkedResolution },
+      });
+      await expect(
+        resolveLinks({
+          providers: () => p,
+          tenant: TENANT,
+          caller: CALLER,
+          links: [link(0, "sleep")],
+        }),
+      ).rejects.toBeInstanceOf(LinkedResolutionMalformed);
+    },
+  );
+});

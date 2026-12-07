@@ -1,0 +1,131 @@
+// Resolving the targets of the linked tables a draft adds or re-points
+// (docs/zh-CN/process/decisions/linked-tables.md §3 «解析与读取都经提供方»): once, at submission,
+// outside the write transaction, before the draft is compiled; the compiler takes the result as
+// input and never asks the provider itself, and a confirmation later does not ask again.
+//
+// Failures as the record names them: no provider configured, `unavailable` `linked_not_configured`;
+// not reached or not in time, `unavailable` `linked_unreachable` with `retry_after`; the provider
+// too old for the call, `unavailable` `linked_unsupported`; a target that does not exist or is not
+// this tenant's, `validation_failed` `link_target_not_found`; a rule of the provider's own about the
+// submitter, `validation_failed` `link_refused` with the provider's reason (outside text). The first
+// `unavailable` stops it; the `validation_failed` details are given for every target together.
+//
+// A resolution is outside input: one the kernel cannot use (no field, a name twice, a time field
+// that is not one of its date or instant fields, a unit or scale missing) is the provider's defect,
+// an internal error, not the caller's.
+
+import type { TenantId } from "@fluxvita/saveslot-contract-core";
+import type { LinkedCaller, LinkedProviders, LinkedResolution } from "./provider.ts";
+
+/** One target a draft asks for, at `path` (`tables/<i>`). */
+export interface LinkToResolve {
+  readonly path: string;
+  readonly provider: string;
+  readonly target: string;
+}
+
+/** Why the draft is refused, as the contract gives it. */
+export type LinkResolveFailure =
+  | {
+      readonly code: "unavailable";
+      readonly reason: "linked_not_configured" | "linked_unsupported";
+    }
+  | {
+      readonly code: "unavailable";
+      readonly reason: "linked_unreachable";
+      readonly retry_after: number;
+    }
+  | {
+      readonly code: "validation_failed";
+      readonly details: readonly (
+        | { readonly path: string; readonly code: "link_target_not_found" }
+        | { readonly path: string; readonly code: "link_refused"; readonly reason: string }
+      )[];
+    };
+
+export type LinkResolveResult =
+  | { readonly ok: true; readonly resolutions: ReadonlyMap<string, LinkedResolution> }
+  | { readonly ok: false; readonly failure: LinkResolveFailure };
+
+/** A provider's resolution the kernel cannot use. */
+export class LinkedResolutionMalformed extends Error {
+  override readonly name = "LinkedResolutionMalformed";
+}
+
+const TIME_TYPES = new Set(["date", "zoned_datetime"]);
+
+/** Throws `LinkedResolutionMalformed` when `r` is not a definition the kernel can compile. */
+export function checkResolution(r: LinkedResolution): void {
+  const bad = (what: string) => {
+    throw new LinkedResolutionMalformed(`the provider's resolution: ${what}`);
+  };
+  if (r.fields.length === 0) bad("no field");
+  const names = new Set<string>();
+  for (const f of r.fields) {
+    if (f.name === "" || names.has(f.name)) bad("a field name empty or given twice");
+    names.add(f.name);
+    if (f.type === "enum" && (f.values === undefined || f.values.length === 0))
+      bad("an enum field without values");
+    if (f.type === "quantity" && f.unit === undefined) bad("a quantity field without a unit");
+    if ((f.type === "decimal" || f.type === "quantity") && f.scale === undefined)
+      bad("a decimal field without its scale");
+  }
+  if (r.time.type === "event") {
+    const timeField = r.time.field;
+    const t = r.fields.find((f) => f.name === timeField);
+    if (t === undefined || !TIME_TYPES.has(t.type))
+      bad("an event time field that is not a date or instant field");
+  }
+  if (r.structure_version === "") bad("no structure version");
+  if (
+    r.default_window_days !== undefined &&
+    (!Number.isSafeInteger(r.default_window_days) || r.default_window_days < 1)
+  )
+    bad("a default window that is not a whole number of days");
+}
+
+/** Resolves every link of a draft with the providers configured, for `caller` of `tenant`. */
+export async function resolveLinks(o: {
+  readonly providers: LinkedProviders;
+  readonly tenant: TenantId;
+  readonly caller: LinkedCaller;
+  readonly links: readonly LinkToResolve[];
+}): Promise<LinkResolveResult> {
+  const resolutions = new Map<string, LinkedResolution>();
+  const details: (
+    | { path: string; code: "link_target_not_found" }
+    | { path: string; code: "link_refused"; reason: string }
+  )[] = [];
+  for (const l of o.links) {
+    const provider = o.providers(l.provider);
+    if (provider === undefined)
+      return { ok: false, failure: { code: "unavailable", reason: "linked_not_configured" } };
+    const a = await provider.resolve({ tenant: o.tenant, target: l.target, caller: o.caller });
+    const at = `${l.path}/link/target`;
+    switch (a.outcome) {
+      case "resolved":
+        checkResolution(a.resolution);
+        resolutions.set(l.path, a.resolution);
+        break;
+      case "not_found":
+        details.push({ path: at, code: "link_target_not_found" });
+        break;
+      case "refused":
+        details.push({ path: at, code: "link_refused", reason: a.reason });
+        break;
+      case "unreachable":
+        return {
+          ok: false,
+          failure: {
+            code: "unavailable",
+            reason: "linked_unreachable",
+            retry_after: a.retry_after,
+          },
+        };
+      case "unsupported":
+        return { ok: false, failure: { code: "unavailable", reason: "linked_unsupported" } };
+    }
+  }
+  if (details.length > 0) return { ok: false, failure: { code: "validation_failed", details } };
+  return { ok: true, resolutions };
+}
