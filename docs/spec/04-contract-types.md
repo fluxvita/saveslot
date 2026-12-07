@@ -2159,6 +2159,8 @@ Callable by a credential with `saveslot.read` whose range is all slots ([`04-con
 
 ```ts
 /** channels.list takes no parameters. */
+interface ChannelsListParams {}
+
 interface ChannelsListResult {
   channels: Array<{
     channel: string;               // the channel's ID, for channels.tables

@@ -2162,6 +2162,8 @@ interface SlotsRemoveResult {
 
 ```ts
 /** channels.list 不带参数。 */
+interface ChannelsListParams {}
+
 interface ChannelsListResult {
   channels: Array<{
     channel: string;               // 通道的 ID，channels.tables 用它
