@@ -166,6 +166,33 @@ describe("a linked table added", () => {
   );
 
   it(
+    "an add writing time or fields: linked_structure at that key, nothing asked",
+    async () => {
+      for (const [key, extra] of [
+        ["time", { time: { type: "none" } }],
+        ["fields", { fields: [{ name: "minutes", type: "integer", description: "how long" }] }],
+      ] as const) {
+        asked.length = 0;
+        const e = await refused({
+          slot: "health",
+          base_version: null,
+          timezone: "UTC",
+          tables: [RUNS, { ...SLEEP, ...extra }],
+        });
+        expect(e).toMatchObject({
+          code: "validation_failed",
+          detail: {
+            details: [
+              expect.objectContaining({ code: "linked_structure", path: `tables/1/${key}` }),
+            ],
+          },
+        });
+      }
+    },
+    T,
+  );
+
+  it(
     "the document catalog gives, submitted again: no change, and no provider asked",
     async () => {
       await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });

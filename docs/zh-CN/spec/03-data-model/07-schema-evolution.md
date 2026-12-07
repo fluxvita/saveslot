@@ -122,7 +122,7 @@
 
 外部只读表（data-model「对象」）的定义只能整张加、整张删、改指向，另可改表的说明与别名。**字段归提供方**：字段的名字、类型、单位、说明、别名与表的时间类型都由提供方给出，草稿里不能改；提供方改了，改指向重新解析时跟上。
 
-- **加**：草稿写 `name`、`kind: "linked"`、`description`、`aliases`（可选）与 `link`，不写 `time`、`fields`。提交时在写事务之外向提供方解析 `link.target` 一次（[`02-architecture.md`](../02-architecture.md)「外部只读表的提供方」），按解析结果编译：字段 ID 照常由 saveslot 分配，时间类型只能是事件类或无时间类。改动码 `add_table`，归 `auto_apply` 类别 `add_table`。
+- **加**：草稿写 `name`、`kind: "linked"`、`description`、`aliases`（可选）与 `link`，不写 `time`、`fields`（写了报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键）。提交时在写事务之外向提供方解析 `link.target` 一次（[`02-architecture.md`](../02-architecture.md)「外部只读表的提供方」），按解析结果编译：字段 ID 照常由 saveslot 分配，时间类型只能是事件类或无时间类。改动码 `add_table`，归 `auto_apply` 类别 `add_table`。
 - **删**：照删表（`drop_tables`，改动码 `drop_table`）：不属于任何 `auto_apply` 类别，谁提交都进待确认，用户会话也一样。外部只读表没有行，删了不丢数据。
 - **改指向**（改 `link.target`，改动码 `change_link_target`）：重新解析，新的字段可能和原来的不一样。
   - 按名字对上的字段保留原来的字段 ID；新出现的字段分配新 ID；
