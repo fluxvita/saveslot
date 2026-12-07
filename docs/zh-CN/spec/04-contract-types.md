@@ -2185,7 +2185,7 @@ interface ChannelsTablesResult {
     fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
     time: { type: "event"; field: FieldName } | { type: "none" };
     structure_version: string;
-    default_window_days?: number;
+    default_window_hours?: number;
     /** 本租户里已经指向它的外部只读表，在凭证可见的 slot 里；没有时为空数组。 */
     registered: Array<{
       slot: SlotName;
