@@ -33,6 +33,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
   "SAVESLOT_KNOWN_APPS",
+  "SAVESLOT_HSTS",
 ] as const;
 export type ServerVariable = (typeof SERVER_VARIABLES)[number];
 
@@ -66,6 +67,11 @@ export interface ServerConfig {
    * `off`, off by default; 02-architecture §9 «调用记录»). Absent: off.
    */
   readonly callRecords?: true;
+  /**
+   * The `Strict-Transport-Security` value sent on every response (`SAVESLOT_HSTS`; 05-surfaces §14).
+   * Absent: none is sent.
+   */
+  readonly hsts?: string;
   /** Dynamic client registration turned off (`SAVESLOT_OAUTH_DCR=off`); on when absent. */
   readonly dynamicRegistrationOff?: true;
   /**
@@ -149,6 +155,26 @@ export const DEFAULT_LISTEN = "127.0.0.1:8080";
 export const SELF_HOSTED_CELL = "main";
 
 class Bad extends Error {}
+
+/**
+ * A `Strict-Transport-Security` value: `max-age=<seconds>`, then `includeSubDomains` and `preload`
+ * if wanted, each once, separated by `;` (RFC 6797 §6.1); returned with one space after each `;`.
+ */
+function strictTransportSecurity(text: string): string {
+  const parts = text.split(";").map((p) => p.trim());
+  if (!/^max-age=\d{1,10}$/.test(parts[0] ?? "")) {
+    throw new Bad("not max-age=<seconds>, with includeSubDomains and preload after it if wanted");
+  }
+  const seen = new Set<string>();
+  for (const flag of parts.slice(1)) {
+    const name = flag.toLowerCase();
+    if ((name !== "includesubdomains" && name !== "preload") || seen.has(name)) {
+      throw new Bad("not max-age=<seconds>, with includeSubDomains and preload after it if wanted");
+    }
+    seen.add(name);
+  }
+  return parts.join("; ");
+}
 
 const SSL_MODES: Readonly<Record<string, PostgresCell["ssl"]>> = {
   disable: false,
@@ -420,6 +446,13 @@ export function readServerConfig(
       if (s === "off") return false;
       throw new Bad("on or off");
     }) ?? true;
+  const hsts = take("SAVESLOT_HSTS", false, (s) => {
+    // Only a public address the browser reaches by https can ask it to keep to https.
+    if (pub !== undefined && !pub.startsWith("https://")) {
+      throw new Bad("the public address is http://, which a browser does not take it from");
+    }
+    return strictTransportSecurity(s);
+  });
   if (problems.length > 0) throw new ServerConfigInvalid(problems);
   if (control === undefined || cellAt === undefined || pub === undefined || keyFile === undefined) {
     throw new Error("unreachable: a required variable without a problem");
@@ -450,5 +483,6 @@ export function readServerConfig(
     ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(knownAppsFile !== undefined ? { knownAppsFile } : {}),
     ...(dcr ? {} : { dynamicRegistrationOff: true as const }),
+    ...(hsts !== undefined ? { hsts } : {}),
   };
 }

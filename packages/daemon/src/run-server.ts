@@ -44,6 +44,7 @@ import type { AddressInfo } from "node:net";
 import {
   type Api,
   type ApiContext,
+  addSecurityHeaders,
   clientFetcher,
   corsHeaders,
   createMcpAdapter,
@@ -872,6 +873,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     let draining = false;
     const server: Server = createServer((req, res) => {
       inFlight.add(res);
+      // The baseline security headers on every response, whichever route answers (05-surfaces §14).
+      addSecurityHeaders(res, config.hsts !== undefined ? { hsts: config.hsts } : {});
       if (draining) res.setHeader("connection", "close");
       // The request's ID (02-architecture §9 «服务日志»): a trusted proxy's when of its shape, else
       // made; on every answer, and kept for the lines written about the request.

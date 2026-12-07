@@ -1176,6 +1176,102 @@ describe("runServer: origins a deployment lists", () => {
 // with PKCE, redeems the code, then initializes, lists the tools, reads and writes (a new slot); a
 // page of another site is refused before MCP; once the user revokes the connection through /v1, its
 // refresh tokens are gone and the same token gets 401. Raw JSON-RPC, as a host sends it.
+describe("runServer: the baseline security headers", () => {
+  const BASELINE = {
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  };
+  const DATA_POLICY = "default-src 'none'; frame-ancestors 'none'";
+  const start = async (over: Partial<ServerConfig>): Promise<RunningServer> => {
+    const c = await controlDb();
+    const t = tenants();
+    const cfg = config(over);
+    await CursorKeys.createFile(cfg.handleKeyFile);
+    return await runServer({
+      config: cfg,
+      version: "0.0.0-test",
+      openControl: async () => c.db,
+      backend: t.backend,
+      now: () => NOW,
+    });
+  };
+  /** A success, an error, an unknown path and a page. */
+  const answers = (s: RunningServer) =>
+    Promise.all([
+      send(s, { path: "/health" }),
+      send(s, { path: "/v1/slots" }),
+      send(s, { path: "/elsewhere" }),
+      send(s, { path: LOGIN_PAGE }),
+    ]);
+
+  it(
+    "a success, an error, a redirect and an unknown path carry them; a page keeps the policies it sets itself",
+    async () => {
+      const s = await start({});
+      try {
+        const [ok, refused, unknown, page] = await answers(s);
+        expect([ok.status, refused.status, unknown.status, page.status]).toEqual([
+          200, 401, 404, 200,
+        ]);
+        for (const r of [ok, refused, unknown]) {
+          expect(r.headers).toMatchObject({ ...BASELINE, "content-security-policy": DATA_POLICY });
+          expect(r.headers["x-frame-options"]).toBeUndefined();
+        }
+        // The login page sets its own content security policy, referrer policy and frame option, and
+        // keeps them.
+        expect(page.headers["content-type"]).toContain("text/html");
+        expect(page.headers).toMatchObject({
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "same-origin",
+        });
+        expect(page.headers["content-security-policy"]).toContain("form-action 'self'");
+        // A redirect (the device verification page, signed out) has them as well; its referrer policy
+        // is the route's own.
+        const started = await send(s, {
+          method: "POST",
+          path: "/oauth/device",
+          headers: FORM,
+          body: new URLSearchParams({ client_id: "saveslot-cli", resource: PUBLIC }).toString(),
+        });
+        const verification = (JSON.parse(started.body) as { verification_uri: string })
+          .verification_uri;
+        const redirect = await send(s, { path: verification.slice(PUBLIC.length) });
+        expect(redirect.status).toBe(302);
+        expect(redirect.headers).toMatchObject({
+          "x-content-type-options": "nosniff",
+          "content-security-policy": DATA_POLICY,
+        });
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "Strict-Transport-Security: not sent while the setting is unset, and the setting's value on every answer once it is",
+    async () => {
+      const off = await start({});
+      const on = await start({ hsts: "max-age=31536000; includeSubDomains" });
+      try {
+        for (const r of await answers(off)) {
+          expect(r.headers["strict-transport-security"]).toBeUndefined();
+        }
+        for (const r of await answers(on)) {
+          expect(r.headers["strict-transport-security"]).toBe(
+            "max-age=31536000; includeSubDomains",
+          );
+        }
+      } finally {
+        await off.close();
+        await on.close();
+      }
+    },
+    T,
+  );
+});
+
 describe("runServer: remote MCP, end to end", () => {
   const CLIENT_ID = "https://host.example/oauth/client.json";
   const REDIRECT = "https://host.example/callback";
@@ -1306,6 +1402,12 @@ describe("runServer: remote MCP, end to end", () => {
       // Signed out: sent to the local accounts' login, which comes back to the page.
       const out = await fetch(pageUrl, { redirect: "manual" });
       expect(out.status).toBe(302);
+      // A redirect carries the baseline security headers (05-surfaces §14), with no HSTS unset.
+      expect(out.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(out.headers.get("content-security-policy")).toBe(
+        "default-src 'none'; frame-ancestors 'none'",
+      );
+      expect(out.headers.get("strict-transport-security")).toBeNull();
       const loginAt = new URL(out.headers.get("location") as string, base);
       const form = await fetch(`${base}${loginAt.pathname}${loginAt.search}`);
       const formToken = /name="form_token" value="([^"]+)"/.exec(await form.text())?.[1] as string;

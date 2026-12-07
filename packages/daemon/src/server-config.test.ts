@@ -18,6 +18,8 @@ const GOOD = {
   SAVESLOT_HANDLE_KEY_FILE: "/run/secrets/saveslot-handle-key",
 };
 
+const HSTS_FORM = "not max-age=<seconds>, with includeSubDomains and preload after it if wanted";
+
 function problems(env: Record<string, string | undefined>): readonly ServerConfigProblem[] {
   try {
     readServerConfig(env);
@@ -120,6 +122,11 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
     ["SAVESLOT_KNOWN_APPS", "apps.json", "not an absolute path"],
     ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
+    ["SAVESLOT_HSTS", "31536000", HSTS_FORM],
+    ["SAVESLOT_HSTS", "max-age=", HSTS_FORM],
+    ["SAVESLOT_HSTS", "max-age=1; includeSubDomains; includeSubDomains", HSTS_FORM],
+    ["SAVESLOT_HSTS", "max-age=1; includeSubDomains; unknown", HSTS_FORM],
+    ["SAVESLOT_HSTS", "includeSubDomains; max-age=1", HSTS_FORM],
   ] as const)("%s = %s: %s", (variable, value, what) => {
     expect(problems({ ...GOOD, [variable]: value })).toEqual([
       { kind: "malformed", variable, what },
@@ -215,6 +222,33 @@ describe("the server mode's configuration", () => {
     expect(readServerConfig({ ...GOOD, SAVESLOT_OAUTH_DCR: "off" }).dynamicRegistrationOff).toBe(
       true,
     );
+  });
+
+  it("SAVESLOT_HSTS: sent on every response when set, with nothing sent while it is not", () => {
+    expect(readServerConfig(GOOD).hsts).toBeUndefined();
+    expect(readServerConfig({ ...GOOD, SAVESLOT_HSTS: "" }).hsts).toBeUndefined();
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_HSTS: "max-age=31536000; includeSubDomains" }).hsts,
+    ).toBe("max-age=31536000; includeSubDomains");
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_HSTS: " max-age=0 ;PRELOAD;  includeSubDomains " }).hsts,
+    ).toBe("max-age=0; PRELOAD; includeSubDomains");
+  });
+
+  it("SAVESLOT_HSTS on a public address that is http:// is refused: a browser does not take it from there", () => {
+    expect(
+      problems({
+        ...GOOD,
+        SAVESLOT_PUBLIC_URL: "http://127.0.0.1:8080",
+        SAVESLOT_HSTS: "max-age=31536000",
+      }),
+    ).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_HSTS",
+        what: "the public address is http://, which a browser does not take it from",
+      },
+    ]);
   });
 
   it("the open tenants: at most SAVESLOT_TENANT_CONNECTIONS at once, closed after SAVESLOT_TENANT_IDLE seconds unused", () => {
