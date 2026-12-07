@@ -460,7 +460,7 @@ interface CatalogTables extends CommonResult {
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // 表的别名，至多 8 个；不参与名字解析
-    link?: { provider: string };                 // 外部只读表：它的行由哪个提供方给（不给 target）
+    link?: { provider: string; facts?: { rows?: number; earliest?: Instant; latest?: Instant } | { unavailable: true } };   // 外部只读表：它的行由哪个提供方给（不给 target），以及提供方说的概况：这次 catalog 批量问一次（提示，不是数据；现在给不了时 unavailable）
     /** 派生表不给：三种取值都不适用于派生表。 */
     time?: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" };
     entity_key?: FieldName[];

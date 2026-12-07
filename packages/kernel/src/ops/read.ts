@@ -7,6 +7,7 @@
 import type { CompiledLinkedTable, TenantId } from "@fluxvita/saveslot-contract-core";
 import { readBufferOf } from "../audit/index.ts";
 import {
+  type LinkedProvider,
   type LinkedProviders,
   LinkedResolutionMalformed,
   NO_LINKED_PROVIDERS,
@@ -14,11 +15,13 @@ import {
 import {
   type AsOfResult,
   type CatalogResult,
+  type CatalogTablesResult,
   type ChangesResult,
   catalogInTx,
   cell,
   decodeLinkedRows,
   historyInTx,
+  type LinkedCatalogFacts,
   type LinkedFetch,
   type LinkedRange,
   LinkedRowShape,
@@ -369,6 +372,15 @@ export async function catalog(
   ctx: OpsContext,
   params: unknown,
   fit?: Fit,
+  opts: {
+    readonly linked?: LinkedProviders;
+    /**
+     * A provider at fault while asked for catalog facts (its key refused, an answer not of the
+     * interface's shape, a throw): `catalog` answers all the same, its linked tables marked
+     * unavailable, and the caller logs the problem.
+     */
+    readonly onLinkedProblem?: (problem: "key_refused" | "answer_shape" | "provider_error") => void;
+  } = {},
 ): Promise<CatalogResult> {
   const { result, entry } = await measured(
     store,
@@ -390,7 +402,101 @@ export async function catalog(
     fit,
   );
   await keepRead(store, entry);
-  return result;
+  return result.level === "table" ? withLinkedFacts(store, ctx, result, opts) : result;
+}
+
+/**
+ * The catalog facts of the linked tables a `catalog` of tables gives (04-contract «读外部只读表»):
+ * asked of each provider once, for all its tables in the result, after the read and outside any
+ * transaction. Whatever does not answer them (no provider, not reached in its time bound, too old,
+ * at fault) marks them unavailable; `catalog` is never refused or held up for them.
+ */
+async function withLinkedFacts(
+  store: TenantStore,
+  ctx: OpsContext,
+  result: CatalogTablesResult,
+  opts: {
+    readonly linked?: LinkedProviders;
+    readonly onLinkedProblem?: (problem: "key_refused" | "answer_shape" | "provider_error") => void;
+  },
+): Promise<CatalogTablesResult> {
+  const linked = result.tables.filter((t) => t.kind === "linked");
+  if (linked.length === 0) return result;
+  const slots = await store.read((tx) => visibleSlots(tx, ctx.visibility));
+  const linkOf = (t: (typeof linked)[number]) => {
+    const c = slots.find((s) => s.name === t.slot)?.compiled.tables.find((x) => x.name === t.table);
+    return c?.kind === "linked" ? c.link : undefined;
+  };
+  const unavailable = { unavailable: true } as const;
+  const facts = new Map<string, LinkedCatalogFacts>();
+  const byProvider = new Map<string, { target: string; structure_version: string }[]>();
+  for (const t of linked) {
+    const l = linkOf(t);
+    if (l === undefined) continue;
+    const list = byProvider.get(l.provider) ?? [];
+    if (!list.some((x) => x.target === l.target))
+      list.push({ target: l.target, structure_version: l.structure_version });
+    byProvider.set(l.provider, list);
+  }
+  for (const [name, targets] of byProvider) {
+    const key = (target: string) => `${name}\u0000${target}`;
+    const none = () => {
+      for (const t of targets) facts.set(key(t.target), unavailable);
+    };
+    const provider = opts.linked?.(name);
+    if (provider === undefined) {
+      none();
+      continue;
+    }
+    let a: Awaited<ReturnType<LinkedProvider["catalog"]>>;
+    try {
+      a = await provider.catalog({
+        tenant: ctx.tenant as TenantId,
+        caller: callerOf(ctx.actor, ctx.visibility),
+        targets,
+      });
+    } catch {
+      opts.onLinkedProblem?.("provider_error");
+      none();
+      continue;
+    }
+    if (a.outcome !== "catalog") {
+      if (a.outcome === "key_refused" || a.outcome === "answer_shape")
+        opts.onLinkedProblem?.(a.outcome);
+      none();
+      continue;
+    }
+    const utc = (m: string | undefined) => {
+      const ms = m === undefined ? Number.NaN : Date.parse(m.replace(/\[[^\]]*\]$/, ""));
+      return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+    };
+    for (const t of targets) {
+      const e = a.entries.find((x) => x.target === t.target);
+      if (e === undefined || "unavailable" in e) {
+        facts.set(key(t.target), unavailable);
+        continue;
+      }
+      const earliest = utc(e.earliest);
+      const latest = utc(e.latest);
+      facts.set(key(t.target), {
+        ...(e.rows !== undefined ? { rows: e.rows } : {}),
+        ...(earliest !== undefined ? { earliest } : {}),
+        ...(latest !== undefined ? { latest } : {}),
+      });
+    }
+  }
+  return {
+    ...result,
+    tables: result.tables.map((t) => {
+      if (t.kind !== "linked" || t.link === undefined) return t;
+      const l = linkOf(t);
+      const f =
+        l === undefined
+          ? unavailable
+          : (facts.get(`${l.provider}\u0000${l.target}`) ?? unavailable);
+      return { ...t, link: { ...t.link, facts: f } };
+    }),
+  };
 }
 
 /** Reads `params` (a `SourcesParams`) as `ctx.actor`: the sources listed or searched, or one. */

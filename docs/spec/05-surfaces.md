@@ -243,7 +243,7 @@ ledger · schema v2 · Asia/Shanghai · Household spending and budgets; not inve
   monthly_total (derived · read-only) total spending per month
 ```
 
-`table`: the kind of the table, the time type, the row count and the valid-time range, the scale hint; for each field its name, type, unit, precision (`decimal`, `quantity`: number of decimal places), description, whether it is required and its range, and aliases; the duplicate keys declared, the external key, the field groups; for a derived table the rule version and the dependencies. Descriptions and aliases are untrusted text and are inside the boundary (the tags are omitted in the example).
+`table`: the kind of the table, the time type, the row count and the valid-time range, the scale hint (for a linked table, the row count and time span its provider tells now, said to be the provider's; that it cannot tell them now when it cannot); for each field its name, type, unit, precision (`decimal`, `quantity`: number of decimal places), description, whether it is required and its range, and aliases; the duplicate keys declared, the external key, the field groups; for a derived table the rule version and the dependencies. Descriptions and aliases are untrusted text and are inside the boundary (the tags are omitted in the example).
 
 ```
 health · schema v2 · Asia/Shanghai

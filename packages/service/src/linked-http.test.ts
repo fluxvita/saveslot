@@ -266,6 +266,70 @@ describe("HttpLinkedProvider", () => {
     }
   });
 
+  it("catalog: one request for all the targets; each entry read by its shape", async () => {
+    const caps = { status: 200, body: { interface_versions: [1], calls: ["catalog"] } };
+    const ask = () =>
+      provider().catalog({
+        tenant: TENANT,
+        caller: CALLER,
+        targets: [
+          { target: "sleep", structure_version: "1" },
+          { target: "gone", structure_version: "1" },
+        ],
+      });
+    replies = {
+      capabilities: [caps],
+      catalog: [
+        {
+          status: 200,
+          body: {
+            outcome: "catalog",
+            entries: [
+              {
+                target: "sleep",
+                rows: 3,
+                earliest: "2026-12-01T23:00:00+08:00",
+                latest: "2026-12-03T22:45:00+08:00",
+              },
+              { target: "gone", unavailable: true },
+            ],
+          },
+        },
+      ],
+    };
+    expect(await ask()).toEqual({
+      outcome: "catalog",
+      entries: [
+        {
+          target: "sleep",
+          rows: 3,
+          earliest: "2026-12-01T23:00:00+08:00",
+          latest: "2026-12-03T22:45:00+08:00",
+        },
+        { target: "gone", unavailable: true },
+      ],
+    });
+    expect(got.find((g) => g.path === "catalog")?.body).toMatchObject({
+      targets: [
+        { target: "sleep", structure_version: "1" },
+        { target: "gone", structure_version: "1" },
+      ],
+    });
+    for (const entry of [
+      { target: "sleep", rows: -1 },
+      { target: "sleep", rows: 1.5 },
+      { target: "sleep", earliest: "yesterday" },
+      { target: "gone", unavailable: true, rows: 3 },
+      { target: "gone", unavailable: false },
+    ]) {
+      replies = {
+        capabilities: [caps],
+        catalog: [{ status: 200, body: { outcome: "catalog", entries: [entry] } }],
+      };
+      expect(await ask()).toEqual({ outcome: "answer_shape" });
+    }
+  });
+
   it("calls at once while capabilities are asked share that one request", async () => {
     replies = {
       capabilities: [CAPS],

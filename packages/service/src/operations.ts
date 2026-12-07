@@ -482,7 +482,12 @@ export async function runOperation(o: {
     const result = await (async (): Promise<unknown> => {
       switch (o.operation) {
         case "catalog":
-          return catalog(store, ctx, params, fit);
+          return catalog(store, ctx, params, fit, {
+            ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
+            // Its linked tables marked unavailable, catalog answered all the same; a provider at
+            // fault (its key refused, an answer not of its shape, a throw) is logged as at a read.
+            onLinkedProblem: (problem) => o.warn("linked_catalog", { linked_problem: problem }),
+          });
         case "query":
           return query(
             store,

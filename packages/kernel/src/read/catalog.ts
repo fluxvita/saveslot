@@ -81,6 +81,16 @@ export interface CatalogListResult {
   }[];
 }
 
+/**
+ * What the provider of a linked table tells of its rows for `catalog` (02 «调用与形状», `catalog`;
+ * linked-tables decision §3): hints, not data, the earliest and latest business time as UTC
+ * instants; or that it cannot tell them now (not configured, not reached in time, too old, or at
+ * fault).
+ */
+export type LinkedCatalogFacts =
+  | { readonly rows?: number; readonly earliest?: string; readonly latest?: string }
+  | { readonly unavailable: true };
+
 export interface CatalogTable {
   readonly table: string;
   readonly slot: string;
@@ -89,8 +99,14 @@ export interface CatalogTable {
   readonly kind: "base" | "derived" | "linked";
   readonly description: string;
   readonly aliases?: readonly string[];
-  /** A linked table: the provider its rows are read from. */
-  readonly link?: { readonly provider: string };
+  /**
+   * A linked table: the provider its rows are read from, and what it tells of them for `catalog`
+   * (ops/read.ts asks it after the read): hints, or that it cannot tell them now.
+   */
+  readonly link?: {
+    readonly provider: string;
+    readonly facts?: LinkedCatalogFacts;
+  };
   readonly time?:
     | { readonly type: "none" }
     | { readonly type: "event"; readonly field: string }
@@ -242,7 +258,7 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
   }
   if (t.kind === "linked") {
     // Its definition, and the provider it is read from; what must be fetched from the provider
-    // (rows, the time it covers) is not here.
+    // (rows, the time it covers) is asked once for the whole catalog, after this read (ops/read.ts).
     return {
       ...base,
       link: { provider: t.link.provider },

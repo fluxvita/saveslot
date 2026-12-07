@@ -459,7 +459,7 @@ interface CatalogTables extends CommonResult {
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // aliases of the table, at most 8; they take no part in name resolution
-    link?: { provider: string };                 // a linked table: the provider its rows come from (not the target)
+    link?: { provider: string; facts?: { rows?: number; earliest?: Instant; latest?: Instant } | { unavailable: true } };   // a linked table: its provider (not the target), and the provider's facts, asked once for this catalog (hints; unavailable when it cannot tell them now)                 // a linked table: the provider its rows come from (not the target)
     /** Not given for derived tables: none of the three values applies to a derived table. */
     time?: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" };
     entity_key?: FieldName[];

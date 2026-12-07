@@ -490,6 +490,7 @@ describe("a served tenant's provider of linked tables", () => {
         return { outcome: "not_found" as const };
       },
       read: async () => ({ outcome: "unsupported" as const }),
+      catalog: async () => ({ outcome: "unsupported" as const }),
       channels: async () => {
         asked.push("channels");
         return { outcome: "channels" as const, channels: [] };
@@ -545,6 +546,83 @@ describe("a served tenant's provider of linked tables", () => {
     expect(await run("channels.list", {})).toEqual({ channels: [] });
     expect(asked).toEqual(["resolve sleep-v1", "channels"]);
   });
+});
+
+// catalog of a linked table whose provider is at fault (04-contract «读外部只读表»): answered all the
+// same, the facts unavailable, the problem in the service log.
+describe("catalog with a provider at fault", () => {
+  it(
+    "answers, the linked table's facts unavailable; the service log names linked_problem",
+    async () => {
+      const provider = {
+        resolve: async () => ({
+          outcome: "resolved" as const,
+          resolution: {
+            fields: [
+              { name: "start_at", type: "zoned_datetime" as const, description: "when it began" },
+              { name: "minutes", type: "integer" as const, description: "how long" },
+            ],
+            time: { type: "event" as const, field: "start_at" },
+            structure_version: "1",
+          },
+        }),
+        read: async () => ({ outcome: "unsupported" as const }),
+        catalog: async () => ({ outcome: "key_refused" as const }),
+        channels: async () => ({ outcome: "unsupported" as const }),
+        channelTables: async () => ({ outcome: "unsupported" as const }),
+      };
+      const served = {
+        ...localServedTenant(t, credentials),
+        linked: (name: string) => (name === "channels" ? provider : undefined),
+      };
+      const seen: [string, Readonly<Record<string, string>>][] = [];
+      const run = async (operation: Operation, body: unknown) =>
+        (await runOperation({
+          tenant: served,
+          cursors,
+          operation,
+          call: kernelCall({
+            principal: user,
+            tenant: t,
+            operation,
+            body,
+            now: NOW,
+            windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+            cursors,
+          }),
+          warn: (event, fields) => seen.push([event, fields]),
+        })) as Record<string, unknown>;
+      await run("schema_draft", {
+        document: {
+          slot: "sleep_log",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "notes",
+              kind: "base",
+              description: "a note",
+              time: { type: "none" },
+              fields: [{ name: "text", type: "text", description: "the note" }],
+            },
+            {
+              name: "nights",
+              kind: "linked",
+              description: "nights",
+              link: { provider: "channels", target: "sleep-v1" },
+            },
+          ],
+        },
+      });
+      const r = await run("catalog", { level: "table", tables: ["sleep_log.nights"] });
+      expect((r["tables"] as Record<string, unknown>[])[0]).toMatchObject({
+        kind: "linked",
+        link: { provider: "channels", facts: { unavailable: true } },
+      });
+      expect(seen).toEqual([["linked_catalog", { linked_problem: "key_refused" }]]);
+    },
+    T,
+  );
 });
 
 // The deployment's key refused by the provider (02 «HTTP 接口的细则»): the provider over HTTP answers

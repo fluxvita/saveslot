@@ -6,6 +6,7 @@
 // names and values.
 
 import {
+  catalog,
   createOpsContext,
   createTenant,
   history,
@@ -74,7 +75,13 @@ const provider: LinkedProvider = {
     asked.push(input);
     return answer();
   },
+  catalog: async (input) => {
+    asked.push({ catalog: input });
+    return facts();
+  },
 };
+/** What the provider answers a catalog with. */
+let facts: () => Promise<Awaited<ReturnType<LinkedProvider["catalog"]>>>;
 const providers = (name: string) => (name === "channels" ? provider : undefined);
 
 let s: ReusableStore;
@@ -110,6 +117,7 @@ beforeEach(async () => {
   await s.reset();
   asked.length = 0;
   answer = async () => ({ outcome: "rows", rows: NIGHTS, filtered: [] });
+  facts = async () => ({ outcome: "unsupported" });
   await createTenant(s.store, ctx());
   await schemaDraft(
     s.store,
@@ -377,6 +385,105 @@ describe("query of a linked table", () => {
       expect(
         await refused(history(s.store, ctx(), { table: "sleep", mode: "changes" })),
       ).toMatchObject({ code: "invalid_argument", detail: { reason: "linked_table" } });
+    },
+    T,
+  );
+});
+
+describe("catalog of linked tables", () => {
+  const tables = async (o: Parameters<typeof catalog>[4] = { linked: providers }): Promise<Any> =>
+    (
+      (await catalog(
+        s.store,
+        ctx(),
+        { level: "table", tables: ["sleep", "steps", "runs"] },
+        undefined,
+        o,
+      )) as Any
+    ).tables;
+  const factsOf = (ts: Any[], name: string) => ts.find((t: Any) => t.table === name).link?.facts;
+
+  it(
+    "the provider asked once for all of them; its facts given as hints, moments in UTC",
+    async () => {
+      facts = async () => ({
+        outcome: "catalog",
+        entries: [
+          {
+            target: "watch/sleep",
+            rows: 412,
+            earliest: "2025-10-01T23:10:00+08:00",
+            latest: "2026-12-06T22:45:00+08:00",
+          },
+          { target: "watch/steps", unavailable: true },
+        ],
+      });
+      const ts = await tables();
+      expect(asked).toEqual([
+        {
+          catalog: expect.objectContaining({
+            targets: [
+              { target: "watch/sleep", structure_version: "1" },
+              { target: "watch/steps", structure_version: "1" },
+            ],
+          }),
+        },
+      ]);
+      expect(factsOf(ts, "sleep")).toEqual({
+        rows: 412,
+        earliest: "2025-10-01T15:10:00.000Z",
+        latest: "2026-12-06T14:45:00.000Z",
+      });
+      expect(factsOf(ts, "steps")).toEqual({ unavailable: true });
+      expect(ts.find((t: Any) => t.table === "runs")).not.toHaveProperty("link");
+      // The list asks nothing.
+      asked.length = 0;
+      await catalog(s.store, ctx(), {}, undefined, { linked: providers });
+      expect(asked).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a target the answer leaves out, no provider, not reached, too old: unavailable, catalog answered",
+    async () => {
+      facts = async () => ({ outcome: "catalog", entries: [{ target: "watch/sleep", rows: 3 }] });
+      expect(factsOf(await tables(), "steps")).toEqual({ unavailable: true });
+      const ts = await tables({ linked: () => undefined });
+      expect([factsOf(ts, "sleep"), factsOf(ts, "steps")]).toEqual([
+        { unavailable: true },
+        { unavailable: true },
+      ]);
+      for (const a of [
+        { outcome: "unreachable", retry_after: 30 },
+        { outcome: "unsupported" },
+      ] as const) {
+        facts = async () => a;
+        const problems: string[] = [];
+        const r = await tables({ linked: providers, onLinkedProblem: (p) => problems.push(p) });
+        expect(factsOf(r, "sleep")).toEqual({ unavailable: true });
+        expect(problems).toEqual([]);
+      }
+    },
+    T,
+  );
+
+  it(
+    "a provider at fault (key refused, not of its shape, a throw): unavailable, the problem told",
+    async () => {
+      const problems: string[] = [];
+      for (const f of [
+        async () => ({ outcome: "key_refused" as const }),
+        async () => ({ outcome: "answer_shape" as const }),
+        async () => {
+          throw new Error("the provider's own words");
+        },
+      ]) {
+        facts = f;
+        const r = await tables({ linked: providers, onLinkedProblem: (p) => problems.push(p) });
+        expect(factsOf(r, "sleep")).toEqual({ unavailable: true });
+      }
+      expect(problems).toEqual(["key_refused", "answer_shape", "provider_error"]);
     },
     T,
   );

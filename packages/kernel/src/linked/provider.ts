@@ -148,6 +148,22 @@ export interface LinkedChannelTable extends LinkedResolution {
   readonly target: string;
 }
 
+/**
+ * What the provider tells of one target for `catalog` (02 «调用与形状», `catalog`): hints, not data,
+ * possibly from its short-lived cache; or that it cannot tell them now (a target it does not have
+ * among them).
+ */
+export type LinkedCatalogEntry =
+  | {
+      readonly target: string;
+      /** Its rows. */
+      readonly rows?: number;
+      /** The earliest and latest business time, RFC 3339 moments. */
+      readonly earliest?: string;
+      readonly latest?: string;
+    }
+  | { readonly target: string; readonly unavailable: true };
+
 /** A provider of linked tables. */
 export interface LinkedProvider {
   resolve(input: {
@@ -168,6 +184,18 @@ export interface LinkedProvider {
     readonly fields: readonly string[];
     readonly limits: { readonly rows: number; readonly bytes: number };
   }): Promise<LinkedReadAnswer>;
+  /** Catalog facts of some targets, asked once for a `catalog`: one entry a target. */
+  catalog(input: {
+    readonly tenant: TenantId;
+    readonly caller: LinkedCaller;
+    readonly targets: readonly { readonly target: string; readonly structure_version: string }[];
+  }): Promise<
+    | { readonly outcome: "catalog"; readonly entries: readonly LinkedCatalogEntry[] }
+    | LinkedUnreachable
+    | LinkedUnsupported
+    | LinkedKeyRefused
+    | LinkedAnswerShape
+  >;
   /** The account's channels (manages, reads no data). */
   channels(input: {
     readonly tenant: TenantId;

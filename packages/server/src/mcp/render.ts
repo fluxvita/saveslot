@@ -794,6 +794,25 @@ function catalogField(fd: R): Line {
 }
 
 /**
+ * A linked table's facts from its provider (05 §6 `saveslot_catalog`; 04-contract «读外部只读表»):
+ * ` · from its provider, about 132 rows · … to …`, hints asked just now; or that it cannot tell them
+ * now. Nothing for another table.
+ */
+function linkFactsOf(tb: R): Part[] {
+  const link = obj(tb["link"]);
+  if (!isObj(link["facts"])) return [];
+  const f = link["facts"];
+  if (f["unavailable"] === true)
+    return t` · from its provider; its rows and time span cannot be told now`;
+  const rows = f["rows"] !== undefined ? t`, about ${count(f["rows"])} rows` : [];
+  const span =
+    f["earliest"] !== undefined && f["latest"] !== undefined
+      ? t` · ${inZone(f["earliest"], tb["timezone"])} to ${inZone(f["latest"], tb["timezone"])}`
+      : [];
+  return t` · from its provider${rows}${span} (as it says now)`;
+}
+
+/**
  * A table's data profile (05 §3 `saveslot_catalog`): ` · 132 rows · 2026-03-02 to 2026-11-08`, and
  * after it, as a fact, the scale hint when the table has one: the lines are the ones the result
  * gives (no thousands separators, 05 §4.1). Nothing is said of a table without a profile.
@@ -888,7 +907,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
           }`
         : [];
       out.push(
-        t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}`,
+        t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
       );
       const key = arr(tb["entity_key"]);
       if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);

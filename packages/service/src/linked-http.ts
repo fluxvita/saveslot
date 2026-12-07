@@ -22,6 +22,7 @@ import {
 } from "@fluxvita/saveslot-contract/linked-provider";
 import {
   type LinkedCaller,
+  type LinkedCatalogEntry,
   type LinkedChannel,
   type LinkedChannelTable,
   type LinkedFiltered,
@@ -171,6 +172,31 @@ function channelOf(v: unknown): LinkedChannel {
     ...(failing !== undefined ? { failing: typeof failing === "boolean" ? failing : bad() } : {}),
     ...(connectAt !== undefined ? { connect_at: connectAt } : {}),
     tables: v["tables"].map(ident),
+  };
+}
+
+/** An RFC 3339 moment, or the provider's defect. */
+const moment = (v: unknown): string => {
+  const s = str(v);
+  return /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s)) ? s : bad();
+};
+
+/** One entry of a catalog answer: facts by their shapes, or unavailable. */
+function catalogEntryOf(v: unknown): LinkedCatalogEntry {
+  if (!isObj(v)) return bad();
+  const target = ident(v["target"]);
+  if (v["unavailable"] !== undefined) {
+    if (v["unavailable"] !== true || Object.keys(v).length !== 2) return bad();
+    return { target, unavailable: true };
+  }
+  const rows = v["rows"];
+  if (rows !== undefined && !(typeof rows === "number" && Number.isSafeInteger(rows) && rows >= 0))
+    return bad();
+  return {
+    target,
+    ...(rows !== undefined ? { rows } : {}),
+    ...(v["earliest"] !== undefined ? { earliest: moment(v["earliest"]) } : {}),
+    ...(v["latest"] !== undefined ? { latest: moment(v["latest"]) } : {}),
   };
 }
 
@@ -430,6 +456,21 @@ export class HttpLinkedProvider implements LinkedProvider {
     }
   }
 
+  async #catalog(input: Parameters<LinkedProvider["catalog"]>[0]) {
+    const r = await this.#call("catalog", {
+      tenant: input.tenant,
+      caller: callerOut(input.caller),
+      targets: input.targets.map((t) => ({
+        target: t.target,
+        structure_version: t.structure_version,
+      })),
+    });
+    if (r.outcome !== "body") return r;
+    const list = r.body["entries"];
+    if (r.body["outcome"] !== "catalog" || !Array.isArray(list)) return bad();
+    return { outcome: "catalog" as const, entries: list.map(catalogEntryOf) };
+  }
+
   async #channels(input: Parameters<LinkedProvider["channels"]>[0]) {
     const r = await this.#call("channels", {
       tenant: input.tenant,
@@ -461,6 +502,9 @@ export class HttpLinkedProvider implements LinkedProvider {
   }
   read(input: Parameters<LinkedProvider["read"]>[0]): Promise<LinkedReadAnswer> {
     return shaped(() => this.#read(input));
+  }
+  catalog(input: Parameters<LinkedProvider["catalog"]>[0]) {
+    return shaped(() => this.#catalog(input));
   }
   channels(input: Parameters<LinkedProvider["channels"]>[0]) {
     return shaped(() => this.#channels(input));

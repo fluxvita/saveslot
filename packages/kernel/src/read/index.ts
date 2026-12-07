@@ -7,6 +7,7 @@ export {
   type CatalogSchemaResult,
   type CatalogTablesResult,
   catalogInTx,
+  type LinkedCatalogFacts,
   policyGetInTx,
   type SlotPolicy,
 } from "./catalog.ts";

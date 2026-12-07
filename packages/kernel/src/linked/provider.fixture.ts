@@ -5,5 +5,5 @@ import type { LinkedProvider } from "./provider.ts";
 
 export function unsupportedProvider(): LinkedProvider {
   const no = async () => ({ outcome: "unsupported" as const });
-  return { resolve: no, read: no, channels: no, channelTables: no };
+  return { resolve: no, read: no, catalog: no, channels: no, channelTables: no };
 }
