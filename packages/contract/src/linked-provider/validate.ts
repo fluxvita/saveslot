@@ -24,9 +24,16 @@ const KEYWORDS: ReadonlySet<string> = new Set([
   "format",
 ]);
 
-/** RFC 3339 `date-time`, with an offset or `Z`. */
+/** RFC 3339 `date-time`, with an offset or `Z`, on a day of the calendar (no 31 February). */
 const DATE_TIME =
-  /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+  /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+
+const isDateTime = (s: string): boolean => {
+  const m = DATE_TIME.exec(s);
+  if (m === null) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+};
 
 const typeOf = (v: unknown): string =>
   v === null
@@ -59,14 +66,14 @@ export function validate(schema: Schema, value: unknown, at = ""): string[] {
   const en = schema["enum"];
   if (Array.isArray(en) && !en.includes(value))
     out.push(`${at || "/"}: not one of ${JSON.stringify(en)}`);
+  if (schema["format"] !== undefined && schema["format"] !== "date-time")
+    throw new Error(`a format this check does not know: ${String(schema["format"])}`);
   if (typeof value === "string") {
     const min = schema["minLength"];
     if (typeof min === "number" && Array.from(value).length < min)
       out.push(`${at || "/"}: shorter than ${min}`);
-    if (schema["format"] === "date-time" && !DATE_TIME.test(value))
+    if (schema["format"] === "date-time" && !isDateTime(value))
       out.push(`${at || "/"}: not an RFC 3339 date-time`);
-    else if (schema["format"] !== undefined && schema["format"] !== "date-time")
-      throw new Error(`a format this check does not know: ${String(schema["format"])}`);
   }
   if (typeof value === "number") {
     const min = schema["minimum"];

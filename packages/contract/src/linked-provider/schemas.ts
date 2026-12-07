@@ -13,7 +13,13 @@ import { FIELD_TYPES } from "@fluxvita/saveslot-contract-core";
 export const LINKED_PROVIDER_INTERFACE_VERSION = 1;
 
 /** The calls of interface version 1, each after the provider's address and `/`. */
-export const LINKED_PROVIDER_CALLS = ["resolve", "read", "channels", "channel_tables"] as const;
+export const LINKED_PROVIDER_CALLS = [
+  "resolve",
+  "read",
+  "catalog",
+  "channels",
+  "channel_tables",
+] as const;
 export type LinkedProviderCall = (typeof LINKED_PROVIDER_CALLS)[number];
 
 /** The longest text of the provider's saveslot keeps (a reason, a description, a name), in code points. */
@@ -74,7 +80,7 @@ const resolutionProperties = {
   fields: { type: "array", items: field, minItems: 1 },
   time,
   structure_version: nonEmpty,
-  default_window_days: { type: "integer", minimum: 1 },
+  default_window_hours: { type: "integer", minimum: 1 },
 };
 const resolution: Schema = {
   type: "object",
@@ -150,7 +156,7 @@ export const LINKED_PROVIDER_SCHEMAS = {
   resolve: {
     request: schema("resolve.request", {
       type: "object",
-      properties: { tenant: nonEmpty, target: nonEmpty, caller },
+      properties: { tenant: nonEmpty, target: nonEmpty, caller, slot: nonEmpty },
       required: ["tenant", "target", "caller"],
       additionalProperties: false,
     }),
@@ -199,11 +205,17 @@ export const LINKED_PROVIDER_SCHEMAS = {
               type: "array",
               items: {
                 type: "object",
-                properties: { from: moment, to: moment, reason: str },
+                properties: {
+                  from: moment,
+                  to: moment,
+                  fields: { type: "array", items: nonEmpty, minItems: 1 },
+                  reason: str,
+                },
                 required: ["reason"],
                 additionalProperties: false,
               },
             },
+            truncated: { enum: ["rows", "bytes"] },
           },
           ["rows"],
         ),
@@ -221,6 +233,61 @@ export const LINKED_PROVIDER_SCHEMAS = {
     }),
     answer: schema("channels.answer", {
       oneOf: [outcome("channels", { channels: { type: "array", items: channel } }, ["channels"])],
+    }),
+  },
+  catalog: {
+    request: schema("catalog.request", {
+      type: "object",
+      properties: {
+        tenant: nonEmpty,
+        caller,
+        targets: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: { target: nonEmpty, structure_version: nonEmpty },
+            required: ["target", "structure_version"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["tenant", "caller", "targets"],
+      additionalProperties: false,
+    }),
+    answer: schema("catalog.answer", {
+      oneOf: [
+        outcome(
+          "catalog",
+          {
+            entries: {
+              type: "array",
+              items: {
+                oneOf: [
+                  {
+                    type: "object",
+                    properties: {
+                      target: nonEmpty,
+                      rows: { type: "integer", minimum: 0 },
+                      earliest: moment,
+                      latest: moment,
+                    },
+                    required: ["target"],
+                    additionalProperties: false,
+                  },
+                  {
+                    type: "object",
+                    properties: { target: nonEmpty, unavailable: { const: true } },
+                    required: ["target", "unavailable"],
+                    additionalProperties: false,
+                  },
+                ],
+              },
+            },
+          },
+          ["entries"],
+        ),
+      ],
     }),
   },
   channel_tables: {

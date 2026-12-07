@@ -29,7 +29,21 @@ export type FakeDefect =
   /** A member the interface does not have in an answer. */
   | "extra_member"
   /** Reads a target it does not have as one with no rows. */
-  | "missing_target_rows";
+  | "missing_target_rows"
+  /** Checks the key on `capabilities` only, answering the other calls without one. */
+  | "capabilities_key_only"
+  /** Gives a row whose time is null, as though it were in the range. */
+  | "null_time_row"
+  /** Gives every field whatever `fields` asks for. */
+  | "ignores_fields"
+  /** Leaves a target it does not have out of a catalog answer. */
+  | "catalog_drops_target"
+  /** Answers a read of one field with rows that have none. */
+  | "empty_subset_rows"
+  /** Cuts an answer at the limit without saying it is cut. */
+  | "no_truncated_mark"
+  /** Compares only the key's characters but the last, so a key one character off passes. */
+  | "key_compared_in_part";
 
 const TENANT = "tn_FAKEPROVIDERTENANT000000";
 const VERSION = "2";
@@ -42,7 +56,7 @@ const RESOLUTION = {
   ],
   time: { type: "event", field: "start_at" },
   structure_version: VERSION,
-  default_window_days: 30,
+  default_window_hours: 720,
 };
 const ROWS = [
   {
@@ -117,6 +131,7 @@ export async function fakeLinkedProvider(
           calls: [
             "resolve",
             "read",
+            "catalog",
             "channels",
             ...(has("missing_call") ? [] : ["channel_tables"]),
           ],
@@ -135,7 +150,7 @@ export async function fakeLinkedProvider(
         if (body["structure_version"] !== VERSION && !has("any_version"))
           return answer({ outcome: "structure_unavailable", current_version: VERSION });
         const range = (body["range"] ?? {}) as { from?: string; to?: string };
-        const limits = body["limits"] as { rows: number };
+        const limits = body["limits"] as { rows: number; bytes: number };
         const fields = new Set(body["fields"] as string[]);
         const inRange = ROWS.filter((r) => {
           if (has("outside_range")) return true;
@@ -145,14 +160,31 @@ export async function fakeLinkedProvider(
             (range.to === undefined || t < instant(range.to))
           );
         });
-        const rows = inRange.slice(0, has("extra_rows") ? limits.rows + 1 : limits.rows).map((r) =>
-          Object.fromEntries(
-            Object.entries(r)
-              .filter(([k]) => fields.has(k))
-              .map(([k, v]) => [k, has("number_value") && k === "wakings" ? Number(v) : v]),
-          ),
+        const withNull: Record<string, unknown>[] = has("null_time_row")
+          ? [...inRange, { ...(inRange[0] ?? ROWS[1]), start_at: null }]
+          : inRange;
+        const shaped = withNull.map((r) =>
+          has("empty_subset_rows") && fields.size === 1
+            ? {}
+            : Object.fromEntries(
+                Object.entries(r)
+                  .filter(([k]) => has("ignores_fields") || fields.has(k))
+                  .map(([k, v]) => [k, has("number_value") && k === "wakings" ? Number(v) : v]),
+              ),
         );
-        return answer({ outcome: "rows", rows });
+        let rows = shaped.slice(0, has("extra_rows") ? limits.rows + 1 : limits.rows);
+        let truncated: "rows" | "bytes" | undefined =
+          rows.length < shaped.length ? "rows" : undefined;
+        // Within `limits.bytes`: rows dropped from the end until the rows fit.
+        while (rows.length > 0 && JSON.stringify(rows).length > limits.bytes) {
+          rows = rows.slice(0, -1);
+          truncated = "bytes";
+        }
+        return answer({
+          outcome: "rows",
+          rows,
+          ...(truncated !== undefined && !has("no_truncated_mark") ? { truncated } : {}),
+        });
       }
       case "POST channels":
         return answer({
@@ -174,6 +206,26 @@ export async function fakeLinkedProvider(
             },
           ],
         });
+      case "POST catalog": {
+        const targets = (body["targets"] ?? []) as { target: string }[];
+        return answer({
+          outcome: "catalog",
+          entries: targets.flatMap((t): Record<string, unknown>[] =>
+            t.target === FAKE_SCENARIO.target
+              ? [
+                  {
+                    target: t.target,
+                    rows: ROWS.length,
+                    earliest: ROWS[0]?.start_at.replace(/\[.*\]$/, ""),
+                    latest: ROWS.at(-1)?.start_at.replace(/\[.*\]$/, ""),
+                  },
+                ]
+              : has("catalog_drops_target")
+                ? []
+                : [{ target: t.target, unavailable: true }],
+          ),
+        });
+      }
       case "POST channel_tables":
         if (body["channel"] !== FAKE_SCENARIO.channel) return answer({ outcome: "not_found" });
         return answer({
@@ -203,7 +255,13 @@ export async function fakeLinkedProvider(
         res.writeHead(status, { "content-type": "application/json" });
         res.end(b === undefined ? "" : JSON.stringify(b));
       };
-      if (!has("no_key_check") && req.headers.authorization !== `Bearer ${key}`) return send(401);
+      const checked =
+        !has("no_key_check") && (!has("capabilities_key_only") || path === "capabilities");
+      const given = req.headers.authorization ?? "";
+      const keyOk = has("key_compared_in_part")
+        ? given.slice(0, -1) === `Bearer ${key}`.slice(0, -1) && given.length >= key.length + 6
+        : given === `Bearer ${key}`;
+      if (checked && !keyOk) return send(401);
       const out = handle(req.method ?? "", path, (body ?? {}) as Record<string, unknown>);
       if (out === undefined) return has("unknown_call_ok") ? send(200, {}) : send(404);
       send(200, out);
