@@ -16,6 +16,11 @@
 //   points and said to be cut.
 
 import {
+  LINKED_PROVIDER_CALLS,
+  LINKED_PROVIDER_INTERFACE_VERSION,
+  type LinkedProviderCall,
+} from "@fluxvita/saveslot-contract/linked-provider";
+import {
   type LinkedCaller,
   type LinkedChannel,
   type LinkedChannelTable,
@@ -30,10 +35,10 @@ import {
 } from "@fluxvita/saveslot-kernel";
 
 /** The interface versions this process speaks. */
-const INTERFACE_VERSIONS: ReadonlySet<number> = new Set([1]);
+const INTERFACE_VERSIONS: ReadonlySet<number> = new Set([LINKED_PROVIDER_INTERFACE_VERSION]);
 /** The calls this process may make, by their path. */
-const CALLS = ["resolve", "read", "channels", "channel_tables"] as const;
-type Call = (typeof CALLS)[number];
+const CALLS = LINKED_PROVIDER_CALLS;
+type Call = LinkedProviderCall;
 const KNOWN_CALLS: ReadonlySet<string> = new Set(CALLS);
 
 /** How long a call is waited for, at first. */

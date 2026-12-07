@@ -7,7 +7,8 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { LinkedResolutionMalformed } from "@fluxvita/saveslot-kernel";
+import { fakeLinkedProvider } from "@fluxvita/saveslot-contract/linked-provider/fake";
+import { checkResolution, LinkedResolutionMalformed } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { HttpLinkedProvider, LinkedProviderKeyRefused } from "./linked-http.ts";
 
@@ -240,5 +241,40 @@ describe("HttpLinkedProvider", () => {
     expect(await ask()).toEqual({ outcome: "structure_unavailable", current_version: "2" });
     // More rows than asked for: the provider's defect.
     await expect(ask()).rejects.toBeInstanceOf(LinkedResolutionMalformed);
+  });
+
+  it("against the fake provider the conformance kit passes: every call read, its resolution one the kernel compiles", async () => {
+    const f = await fakeLinkedProvider();
+    try {
+      const p = new HttpLinkedProvider({ url: f.url, key: f.key });
+      const caller = {
+        principal: f.scenario.caller.principal as never,
+        kind: "user" as const,
+        allSlots: true,
+      };
+      const tenant = f.scenario.tenant as never;
+      const r = await p.resolve({ tenant, target: f.scenario.target, caller });
+      if (r.outcome !== "resolved") throw new Error(r.outcome);
+      expect(() => checkResolution(r.resolution)).not.toThrow();
+      const read = await p.read({
+        tenant,
+        target: f.scenario.target,
+        structure_version: r.resolution.structure_version,
+        caller,
+        range: f.scenario.range,
+        fields: r.resolution.fields.map((x) => x.name),
+        limits: { rows: 10, bytes: 1 << 20 },
+      });
+      expect(read).toMatchObject({ outcome: "rows", filtered: [] });
+      expect((read as { rows: unknown[] }).rows).toHaveLength(3);
+      expect(await p.channels({ tenant, caller })).toMatchObject({ outcome: "channels" });
+      const tables = await p.channelTables({ tenant, channel: f.scenario.channel, caller });
+      expect(tables).toMatchObject({ outcome: "tables", tables: [{ target: f.scenario.target }] });
+      expect(await p.channelTables({ tenant, channel: f.scenario.missingChannel, caller })).toEqual(
+        { outcome: "not_found" },
+      );
+    } finally {
+      await f.close();
+    }
   });
 });

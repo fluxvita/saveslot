@@ -1,5 +1,5 @@
-// The channel management operations (linked-tables decision §4; 04-contract «channels.list»,
-// «channels.tables»): the account's channels, and a channel's tables with the `target` to add each
+// The channel management operations (linked-tables decision §4; 04-contract «管理类操作», its
+// rows `channels.list` and `channels.tables`): the account's channels, and a channel's tables with the `target` to add each
 // as a linked table, from the provider of linked tables. They manage, they read no data. A user
 // session or a connection whose range is every slot, with saveslot.read: a connection with a
 // limited range is refused (`insufficient_scope`, `all_slots`), as it is refused adding a linked
