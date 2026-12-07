@@ -201,6 +201,9 @@ export class DeletionSessionForTests {
       others,
       d.deleted,
       itemsByRecords(new RowState(this.table, records)),
+      // It keeps no lists of positions, so it reads a restatement another pending deletion lists
+      // as the block last given, where a cancellation does not (09 §5.9, rule 1; the block model,
+      // ./blocks.fixture.ts, does): not for histories with such a restatement.
       onlyCancelledGave(this.#latest(records, others, [id]), this.#cancelledGave(id)),
       from,
       external,

@@ -70,7 +70,7 @@ export class BlockModel {
 
   /**
    * The blocks last given, `gone` taken away; a cancelled deletion's and those in `skip` left out,
-   * and the restatements in `unreadable` (by `from` and `item`) as if they were not there.
+   * and the restatements in `unreadable` (by `kind`, `from` and `item`) as if they were not there.
    */
   latest(
     gone: ReadonlySet<string>,
@@ -83,18 +83,22 @@ export class BlockModel {
     for (const e of this.log) {
       const off = this.deletions.get(e.id)?.cancelled === true || skip.includes(e.id);
       if (e.kind === "confirm" && off) continue;
-      const read = e.restated.filter((r) => !unreadable.has(`${e.id} ${ref(r.item)}`));
+      const read = e.restated.filter((r) => !unreadable.has(`${e.kind} ${e.id} ${ref(r.item)}`));
       m = overlay(m, read, gone, this.records);
     }
     return m;
   }
 
-  /** The blocks the pending deletions but `except` list, by `from` and `item`. */
+  /**
+   * The blocks the pending deletions but `except` list, by `kind`, `from` and `item`: a
+   * confirmation's restatement and a cancellation's of the same deletion are told apart, as the
+   * kernel tells them by their events.
+   */
   listedByPending(except: string): Set<string> {
     const out = new Set<string>();
     for (const [id, d] of this.deletions) {
       if (d.cancelled || id === except) continue;
-      for (const b of d.positions) out.add(`${b.from} ${b.item}`);
+      for (const b of d.positions) out.add(`${b.kind} ${b.from} ${b.item}`);
     }
     return out;
   }
