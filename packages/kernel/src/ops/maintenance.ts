@@ -9,13 +9,18 @@
 // pending and due), so two callers reaching the same deletion carry it out once. Before it, the
 // registry entry is checked: the registry and the log must both say pending; an entry saying
 // otherwise is a combination reconciliation on opening resolves or stops on, so it is left as it
-// is and reported. A failure is reported and the rest go on: the deletion stays pending, read as
-// overdue, and the caller retries with backoff (02-architecture «物理删除按时执行»).
+// is and reported. The other way round, a registry entry pending and due that the log does not have
+// pending (the registry's write after a tombstone failed, left to reconciliation; an entry a restore
+// left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
+// not settle it: else the server's scan, which reads the registry, would find the tenant at every
+// run and nothing be done or told. A failure is reported and the rest go on: the deletion stays
+// pending, read as overdue, and the next run tries again (02-architecture «物理删除按时执行»).
 
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { executeDeletion } from "./deletion-execute.ts";
+import { reconcileDeletionRegistry } from "./deletion-registry.ts";
 
 /** A pending deletion due by "now", the earliest first. */
 export interface DueDeletion {
@@ -55,10 +60,27 @@ export async function runDueDeletions(
   const due = await store.read((tx) => dueDeletions(tx, input.now));
   const executed: { id: string; seq: number }[] = [];
   const failed: DueRun["failed"][number][] = [];
-  if (due.length === 0) return { executed, failed };
-  const entries = new Map(
-    (await anchor.read(input.tenant)).deletions.map((e) => [e.deletion as string, e.state]),
+  const at = Date.parse(input.now);
+  const inLog = new Set(due.map((d) => d.id));
+  let registry = (await anchor.read(input.tenant)).deletions;
+  const stray = registry.filter(
+    (e) => e.state === "pending" && Date.parse(e.dueAt) <= at && !inLog.has(e.deletion),
   );
+  if (stray.length > 0) {
+    const r = await reconcileDeletionRegistry({ store, anchor, tenant: input.tenant }).catch(
+      (error: unknown) => ({ kind: "error" as const, error }),
+    );
+    if (r.kind === "agrees") registry = (await anchor.read(input.tenant)).deletions;
+    else
+      for (const e of stray)
+        failed.push({
+          id: e.deletion,
+          reason: "registry_mismatch",
+          ...(r.kind === "error" ? { error: r.error } : {}),
+        });
+  }
+  if (due.length === 0) return { executed, failed };
+  const entries = new Map(registry.map((e) => [e.deletion as string, e.state]));
   for (const d of due) {
     const state = entries.get(d.id);
     if (state !== "pending") {

@@ -163,4 +163,68 @@ describe("the deletions that fall due", () => {
     },
     T,
   );
+
+  it(
+    "a registry entry pending that the log has executed: the run reconciles it, nothing reported",
+    async () => {
+      const id = await deletedLunch("a lunch of 12");
+      await run(DUE);
+      const entry = (await anchor.read(TENANT as never)).deletions.find((x) => x.deletion === id);
+      if (entry === undefined) throw new Error("no registry entry");
+      // The registry's write after the tombstone failed (left to reconciliation).
+      await anchor.putDeletion(TENANT as never, { ...entry, state: "pending" });
+      expect(await run(DUE)).toEqual({ executed: [], failed: [] });
+      expect(
+        (await anchor.read(TENANT as never)).deletions.find((x) => x.deletion === id)?.state,
+      ).toBe("executed");
+      expect(await tombstones()).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "a registry entry pending that reconciling cannot settle: reported, the others carried out",
+    async () => {
+      const id = await deletedLunch("a lunch of 12");
+      const entry = (await anchor.read(TENANT as never)).deletions.find((x) => x.deletion === id);
+      if (entry === undefined) throw new Error("no registry entry");
+      // An entry the log has no deletion for.
+      const stray = `${id.slice(0, -1)}${id.endsWith("Z") ? "Y" : "Z"}`;
+      await anchor.putDeletion(TENANT as never, { ...entry, deletion: stray as never });
+      const r = await run(DUE);
+      expect(r.failed.map((x) => [x.id, x.reason])).toEqual([[stray, "registry_mismatch"]]);
+      expect(r.executed.map((x) => x.id)).toEqual([id]);
+    },
+    T,
+  );
+
+  it(
+    "a deletion whose transaction throws: reported, still pending, the others carried out; the next run carries it out",
+    async () => {
+      const a = await deletedLunch("a lunch of 12");
+      const b = await deletedLunch("a lunch of 15");
+      const boom = new Error("the write failed");
+      let writes = 0;
+      const store = new Proxy(s.store, {
+        get(target, key) {
+          const v = Reflect.get(target, key, target);
+          if (key === "write")
+            return (fn: never) => {
+              writes += 1;
+              return writes === 1 ? Promise.reject(boom) : target.write(fn);
+            };
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const first = [a, b].sort()[0] as string;
+      const second = [a, b].sort()[1] as string;
+      const r = await runDueDeletions(store, anchor, { tenant: TENANT as never, now: DUE });
+      expect(r.failed).toEqual([{ id: first, reason: "error", error: boom }]);
+      expect(r.executed.map((x) => x.id)).toEqual([second]);
+      expect(await stateOf(first)).toBe("pending");
+      expect((await run(DUE)).executed.map((x) => x.id)).toEqual([first]);
+      expect(await tombstones()).toBe(2);
+    },
+    T,
+  );
 });
