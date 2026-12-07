@@ -5,9 +5,9 @@
 // fault made in the new tables (or in the step's filtered reader) fails the step with its class
 // and `seq`, the store left of format 5 and upgraded at the next open. After the upgrade, the
 // deletion's blocks stay unread until it is cancelled, and a block whose checksum format 5 held in
-// upper case is cleared whole and leaves nothing in the store's files. The cases without a fault
-// run on PostgreSQL too, in its run (the test backend); the fault cases copy a local data
-// directory for each case, and run on PGlite only. Fictional data.
+// upper case is cleared whole and leaves nothing in the store's files. On PGlite only
+// (scripts/test-postgres.ts); the fault cases copy a local data directory for each case.
+// Fictional data.
 
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
