@@ -342,6 +342,12 @@ export interface TrackedItem {
   touchedBy?: Seq;
   /** This request's `item.created` / `item.merged` events of the item, filled at its end. */
   readonly fills: { readonly index: number; readonly merged: boolean }[];
+  /**
+   * The item held `other_writer` once (09 §5.8, §6.6): its `item.created` has the cause
+   * `other_writer`, or an `item.refreshed` recorded `target.other_writer`. Read from the item
+   * events of its row (`trackedItems`), set when this request records it.
+   */
+  heldOnce?: true;
 }
 
 export interface RowWork {
@@ -456,6 +462,12 @@ export function trackedItems(
     }
     const x = by.get(t.item);
     if (x === undefined) continue;
+    if (
+      (e.header.type === "item.created" && t.reason === "other_writer") ||
+      (e.header.type === "item.refreshed" &&
+        (t as { other_writer?: boolean }).other_writer === true)
+    )
+      x.heldOnce = true;
     if (e.header.type === "item.merged") {
       x.candidates += n;
       x.refs = [...x.refs, ...refs];
@@ -1364,7 +1376,7 @@ export async function confirmIsUsersOnly(
   const p = (await proposalPolicies(tx, [t.origin])).get(t.origin);
   if (p === undefined || !isId("connection", p.actor)) return false;
   if (!p.confirmsOthers && !confirmsNow) return false;
-  if (p.confirmsOthers && (await heldOtherWriter(tx, t.item))) return true;
+  if (p.confirmsOthers && t.heldOnce === true) return true;
   return removesOthers(tx, state, { ...t, removes: true }, upTo, p.actor, p.actor);
 }
 
@@ -1399,22 +1411,11 @@ async function holdsFirstNow(
   upTo: OpNumber,
   caller: string,
 ): Promise<boolean> {
-  if (t.removes !== true || (await heldOtherWriter(tx, t.item))) return false;
+  if (t.removes !== true || t.heldOnce === true) return false;
   const p = (await proposalPolicies(tx, [t.origin])).get(t.origin);
-  return p !== undefined && (await removesOthers(tx, state, t, upTo, p.actor, caller));
-}
-
-/** Whether a write or a resolve recorded that the item held `other_writer` (09 §5.8, §6.6). */
-async function heldOtherWriter(tx: Tx, item: ItemId): Promise<boolean> {
-  const r = await tx.query<{ n: unknown }>(
-    `SELECT count(*) AS n FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
-     WHERE e.type IN ('item.created', 'item.refreshed') AND c.body IS NOT NULL
-       AND (c.body::jsonb ->> 'item') = $1
-       AND ((c.body::jsonb ->> 'reason') = 'other_writer'
-         OR (c.body::jsonb ->> 'other_writer') = 'true')`,
-    [item],
-  );
-  return Number(r.rows[0]?.n ?? 0) > 0;
+  if (p === undefined || !(await removesOthers(tx, state, t, upTo, p.actor, caller))) return false;
+  t.heldOnce = true;
+  return true;
 }
 
 /**
