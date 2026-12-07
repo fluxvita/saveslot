@@ -1,6 +1,6 @@
 // The write side after a deletion is carried out, over random histories (01-objects «版本标记 `ver`»,
 // "After a deletion is executed: a `ver` inside the erased stretch"; 02-integrity-and-records
-// «所见版本落在已执行的删除抹掉的段里»). One row (an entity on a state table) gets a short random
+// «执行过的删除抹去的区段里看到的版本»). One row (an entity on a state table) gets a short random
 // history: changes from the current `ver` or from a stale one (candidates), same-value
 // corroborations from another source, whole revokes and their undo, by two writers, each step on a
 // statement of its own. One step's statement is deleted, and the deletion confirmed. Then for every
@@ -11,17 +11,13 @@
 //   out and with it, but for the two exceptions the spec names, recognized by their shape:
 //   exception one (an operation in the stretch that opened no cell: `not_this_target` before, a
 //   version after) and exception two (only writes that opened no cell after the version seen, in
-//   the stretch: every field `applied` before, `applied` with `merged: true` after); and c itself
-//   when the deletion was no change of the row (`not_this_target` before, the row's version after:
-//   not a `ver` the row had before);
+//   the stretch: every field `applied` before, `applied` with `merged: true` after);
 // - a premise on that `ver`, declared by a write to another row: never "changed" before and
 //   "current" after; one in the stretch "changed" after is `deleted`, from c.
 //
 // Each probe is a write rolled back (its transaction ends in an error the probe throws itself), so
 // every probe sees the same storage. The executed log is replayed into an empty store
 // (`reconcileLog`): no mismatch, and the same answers there. Each run starts from an empty storage.
-// An answer thrown from inside the kernel, a premise "changed" turned "current", and a write
-// refused `not_implemented` only after the execution are gathered and failed at the end of the run.
 // A deletion this version refuses (`not_implemented`, `pending_deletion_target`) is counted and
 // the sample skipped; most samples must reach a carried-out deletion. Fictional names.
 
@@ -608,7 +604,7 @@ async function check({ kind, steps, deleted }: Sample) {
         sample: { ...ctxt, premise: { before: p, after: q } },
       });
     } else if (p?.state === "changed" && q?.state === "current") {
-      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: "none goes from "changed" to "current"".
+      // 02-integrity «执行过的删除抹去的区段里看到的版本»: "none goes from "changed" to "current"".
       gathered.push({
         why: "premise changed to current",
         sample: { ...ctxt, premise: { before: p, after: q } },
@@ -665,6 +661,137 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         carried: true,
         counts,
       });
+    },
+    T,
+  );
+});
+
+describe("a counterexample, as a fixed case", () => {
+  it(
+    "a premise on the ver before the stretch: an answer after the execution, not a thrown RangeError",
+    async () => {
+      // #10 a lunch, 12 at home; #13 the amount v1 (S), from #10. S deleted (c = 16, the amount 12
+      // again): the stretch is [13, 16). A premise on #10's ver, which is outside it.
+      const steps: Step[] = [{ k: "update", field: 0, stale: null, by: 0 }];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13]);
+        const d = await deleteSaid((a.done[1] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[0]?.ver as string), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before).toEqual({ premise: { state: "current" }, c: 16 });
+      // 02-integrity «执行过的删除抹去的区段里看到的版本»: current before may stay current or become
+      // changed; it is an answer either way.
+      expect(["current", "changed"]).toContain(after.premise.state);
+    },
+    T,
+  );
+
+  it(
+    "a premise on the row's revoke, the insert's statement deleted: current before the execution and after it",
+    async () => {
+      // #10 a lunch, 12 at home (S); #13 the amount v1; #16 the lunch revoked. S deleted (c = 19,
+      // outcome sources_changed): the stretch is [10, 19). A premise on #16's ver, inside it.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16]);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[2]?.ver as string), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      // 02-integrity «前提的校验»: the version seen is the revoke itself, "nothing has changed
+      // since"; 01-objects «版本标记 `ver`»: a deletion listing a row revoked before and after it
+      // only as `sources_changed` is not a change of it, even though the values left differ.
+      expect(before).toEqual({ premise: { state: "current" }, c: 19 });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "a premise on the row's revoke, then the revoke undone and the row revoked again: current as without the deletion, changed from c after its execution",
+    async () => {
+      // #10 a lunch, 12 at home (S); #13 the amount v1; #16 the lunch revoked; #19 the revoke
+      // undone; #22 revoked again. S deleted (c = 25, outcome sources_changed). A premise on #16's
+      // ver: #19 and #22 are changes of the row, the deletion is not.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: 0, by: 0 },
+        { k: "revoke", by: 0 },
+        { k: "undo", by: 0 },
+        { k: "revoke", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("timeless", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16, 19, 22]);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[2]?.ver as string), c: d.seq as number };
+      };
+      const none = async () => {
+        await fresh();
+        const a = await history("timeless", steps);
+        return premiseOn(a, a.done[2]?.ver as string);
+      };
+      const without = await none();
+      const before = await run(false);
+      const after = await run(true);
+      // 02-integrity «ver 过期不拒绝»: revoked, live, revoked again with the values the same is a
+      // value that changed and changed back, so current, the deletion not a change either way. After
+      // the execution #16 lies in the stretch and #19, #22 changed the row after it: changed from c
+      // (02-integrity «执行过的删除抹去的区段里看到的版本»), more conservative, never less.
+      const current = { state: "current", reason: undefined, since: undefined };
+      expect({ without, before: before.premise, after: after.premise }).toEqual({
+        without: current,
+        before: current,
+        after: { state: "changed", since: 25, reason: "deleted" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "an entity revoked, refilled, the revoke's undo changing nothing, the insert's statement deleted: the refill's ver gets an answer after",
+    async () => {
+      // A state table. #10 an entity from 2026-11-01, 12 at home (S); #13 revoked; #16 the amount v2
+      // from #13's ver (it lives again); #19 the undo of #13, which changes nothing (its receipt's
+      // ver stays #16). S deleted (c = 22, outcome resegmented): the stretch is [10, 22). A write
+      // with #16's ver.
+      const steps: Step[] = [
+        { k: "revoke", by: 0 },
+        { k: "update", field: 0, stale: null, by: 0 },
+        { k: "undo", by: 0 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("state", steps);
+        expect(a.done.map((d) => [d.seq, d.ver])).toEqual([
+          [10, "v10.0"],
+          [13, "v13.0"],
+          [16, "v16.0"],
+          [19, "v16.0"],
+        ]);
+        const d = await deleteSaid((a.done[0] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { write: await writeWith(a, "v16.0", "amount"), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before).toEqual({ write: { ops: [{ fields: { amount: "applied" } }] }, c: 22 });
+      // 01-objects «版本标记 `ver`»: "the execution adds no `not_implemented` to it"; by exception
+      // two (#19 opened no cell) at most an older version: the amount applied, merged.
+      expect(after.write.error).toBeUndefined();
     },
     T,
   );

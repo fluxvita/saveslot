@@ -42,7 +42,7 @@ import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.
 import { dateInZone, type Interval, type IntervalSet, nextDay, startOfDay } from "../time/index.ts";
 import { rowChangedAfter, stretchesOf, stretchOf, touchedIn } from "./erased-versions.ts";
 import { entitiesByKey } from "./keys.ts";
-import { rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
+import { deletionChanges, rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
 
 /** How many declarations in force may point at one target (02-integrity «上限»). */
 let fanInLimit = 1000;
@@ -475,7 +475,33 @@ async function stateWhenWritten(
     if (!(await rowChangedAfter(tx, t.id, id, now, stretches, from))) return r;
     return { ...r, state: "changed", reason: "deleted", since: stretch.to as unknown as OpNumber };
   }
-  const later = [...versions].filter((v) => v > from).sort((a, b) => a - b);
+  // Seen before a stretch: the row's versions inside one have no cells to read the values at
+  // (01-objects «版本标记 `ver`»: changes outside the stretch are told from the cells as before);
+  // the values after it are read at the versions after it, its end c one of them when it is.
+  const later = [...versions]
+    .filter((v) => v > from && stretchOf(stretches, v) === undefined)
+    .sort((a, b) => a - b);
+  // A deletion confirmation or cancellation that lists the row only as `sources_changed` is not a
+  // change of it (01-objects «版本标记 `ver`»), even where the values left on a row revoked before
+  // and after it differ (02-integrity: a version seen that is the revoke itself stays current).
+  if (later.length > 0) {
+    const deletions = new Set(
+      (
+        await tx.query<{ seq: unknown }>(
+          `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+          [later] as never,
+        )
+      ).rows.map((x) => Number(x.seq)),
+    );
+    if (deletions.size > 0) {
+      const changed = new Set(
+        (await deletionChanges(tx, id, from, Math.max(...later) + 1)).map((d) => d.op),
+      );
+      for (let i = later.length - 1; i >= 0; i--)
+        if (deletions.has(later[i] as number) && !changed.has(later[i] as number))
+          later.splice(i, 1);
+    }
+  }
   if (later.length === 0) return r;
   const scope = scopeOf(r, t, ctx);
   const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });
