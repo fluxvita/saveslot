@@ -13,6 +13,7 @@ import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
+import { type ClientProfile, recordedProfile } from "./oauth-profiles.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 
 /**
@@ -34,9 +35,11 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
 /**
  * The OAuth tables' format: `control_meta`'s `oauth_format`. 4 records where a grant, a code and a
  * device code came from: the web login (`login`) and its platform session (`login_sid`), so that a
- * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»).
+ * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»). 5
+ * records the client profile a code was issued with and its grant keeps (05-surfaces §15
+ * «客户端配置»).
  */
-export const OAUTH_FORMAT = 4;
+export const OAUTH_FORMAT = 5;
 
 /** The oldest OAuth format this version upgrades. */
 export const OLDEST_OAUTH_FORMAT = 3;
@@ -54,6 +57,14 @@ const SOURCE_COLUMNS = [
 const SOURCE_INDEXES = [
   "CREATE INDEX oauth_grants_login ON oauth_grants (login) WHERE voided_at IS NULL",
   "CREATE INDEX oauth_grants_login_sid ON oauth_grants (login_sid) WHERE voided_at IS NULL",
+];
+/**
+ * What format 5 adds, the same statements where the tables are made and where they upgrade: the
+ * profile of a code and of its grant, none being `default`.
+ */
+const PROFILE_COLUMNS = [
+  "ALTER TABLE oauth_codes ADD COLUMN profile text",
+  "ALTER TABLE oauth_grants ADD COLUMN profile text",
 ];
 /** A user session grant not voided knows its source. */
 const SOURCE_CHECK = `ALTER TABLE oauth_grants ADD CONSTRAINT oauth_grants_session_source
@@ -119,7 +130,7 @@ CREATE TABLE web_forms (
   bound_to text NOT NULL,
   expires_at text NOT NULL
 );
-${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK].join(";\n")};`;
+${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, ...PROFILE_COLUMNS].join(";\n")};`;
 
 /**
  * The advisory lock taken while the OAuth tables are made or checked: two processes starting at
@@ -129,6 +140,8 @@ const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
 
 /**
  * The steps of the OAuth tables' upgrade, in order (02-architecture §8 «控制面库的升级»).
+ *
+ * 4 → 5: the profile columns of codes and grants, no row changed.
  *
  * 3 → 4, one transaction: the source columns and their indexes; then every user session grant not
  * voided is voided (it has no recorded source, and a sign-out could not find it), with its refresh
@@ -167,6 +180,14 @@ export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
         device_codes_cleared: deviceCodes.rows.length,
         form_tokens_cleared: forms.rows.length,
       };
+    },
+  },
+  {
+    // 4 → 5: the profile columns, empty: the grants made before keep the default profile.
+    from: 4,
+    run: async (tx) => {
+      for (const sql of PROFILE_COLUMNS) await tx.query(sql);
+      return {};
     },
   },
 ];
@@ -271,6 +292,11 @@ export interface Grant {
    */
   readonly login?: string;
   readonly loginSid?: string;
+  /**
+   * The client profile it was issued with (05-surfaces §15 «客户端配置»), copied from its code and
+   * never changed; none is `default`.
+   */
+  readonly profile?: Exclude<ClientProfile, "default">;
 }
 
 /** A refresh token, by its hash. */
@@ -324,6 +350,8 @@ export interface CodeEntry {
   readonly scopes: readonly Scope[];
   /** The connection instance's name; none for the CLI's sign-in. */
   readonly name?: string;
+  /** The client's profile when the code was issued; none is `default`. */
+  readonly profile?: Exclude<ClientProfile, "default">;
   readonly expiresAt: string;
 }
 
@@ -373,8 +401,8 @@ function deviceEntry(row: DeviceRow): DeviceEntry {
 async function insertGrant(tx: Tx, g: Grant): Promise<void> {
   await tx.query(
     `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
-         code_hash, login, login_sid)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         code_hash, login, login_sid, profile)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       g.id,
       g.kind,
@@ -386,8 +414,17 @@ async function insertGrant(tx: Tx, g: Grant): Promise<void> {
       g.codeHash ?? null,
       g.login ?? null,
       g.loginSid ?? null,
+      g.profile ?? null,
     ],
   );
+}
+
+/** A recorded profile as a grant or a code holds it: `default` is none. */
+function profileField(value: string | null): {
+  readonly profile?: Exclude<ClientProfile, "default">;
+} {
+  const p = recordedProfile(value);
+  return p === "default" ? {} : { profile: p };
 }
 
 const scopesText = (s: readonly Scope[]) => JSON.stringify(s);
@@ -566,9 +603,10 @@ export class OAuthStore {
         id: string;
         login: string | null;
         login_sid: string | null;
+        profile: string | null;
       }>(
         `SELECT id, kind, principal, tenant, client_id, resource, created_at, voided_at, code_hash,
-             login, login_sid
+             login, login_sid, profile
            FROM oauth_grants WHERE ${column} = $1`,
         [value],
       ),
@@ -587,6 +625,7 @@ export class OAuthStore {
       ...(row.code_hash === null ? {} : { codeHash: row.code_hash }),
       ...(row.login === null ? {} : { login: row.login }),
       ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
+      ...profileField(row.profile),
     };
   }
 
@@ -886,8 +925,8 @@ export class OAuthStore {
       this.#db.write((tx) =>
         tx.query(
           `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
-               login, tenant, requested_scopes, scopes, name, expires_at, login_sid)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+               login, tenant, requested_scopes, scopes, name, expires_at, login_sid, profile)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
           [
             hash,
             c.clientId,
@@ -902,6 +941,7 @@ export class OAuthStore {
             c.name ?? null,
             c.expiresAt,
             c.loginSid ?? null,
+            c.profile ?? null,
           ],
         ),
       ),
@@ -937,10 +977,11 @@ export class OAuthStore {
           scopes: string;
           name: string | null;
           expires_at: string;
+          profile: string | null;
         }>(
           `DELETE FROM oauth_codes WHERE hash = $1
              RETURNING client_id, redirect_uri, code_challenge, resource, user_id, login, login_sid,
-               tenant, requested_scopes, scopes, name, expires_at`,
+               tenant, requested_scopes, scopes, name, expires_at, profile`,
           [hash],
         );
         const row = r.rows[0];
@@ -959,6 +1000,7 @@ export class OAuthStore {
             : { requestedScopes: scopesOf(row.requested_scopes) }),
           scopes: scopesOf(row.scopes),
           ...(row.name === null ? {} : { name: row.name }),
+          ...profileField(row.profile),
           expiresAt: row.expires_at,
         };
         let grant: Grant;
@@ -968,12 +1010,13 @@ export class OAuthStore {
           refused = { error };
           return undefined;
         }
-        // Its source, copied from the code in the transaction that takes it.
+        // Its source and its profile, copied from the code in the transaction that takes it.
         const made: Grant = {
           ...grant,
           codeHash: hash,
           login: code.login,
           ...(code.loginSid === undefined ? {} : { loginSid: code.loginSid }),
+          ...(code.profile === undefined ? {} : { profile: code.profile }),
         };
         await insertGrant(tx, made);
         const refresh = refreshOf?.(grant);

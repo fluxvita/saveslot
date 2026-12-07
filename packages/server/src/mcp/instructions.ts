@@ -72,6 +72,18 @@ export function slotList(
   return `${INSTRUCTIONS.slotsLead}\n${renderWithin(lines)}`;
 }
 
+/**
+ * The `instructions` of the fixed profile (05-surfaces §15 «客户端配置»): the same for every account
+ * and credential, as a host keeps what it was given when the app was registered for every user. The
+ * lines of every tool and of the range of every slot, and no slot list: where the slots are seen.
+ */
+export function fixedInstructions(tools: ReadonlySet<ToolName>): string {
+  const lines = INSTRUCTIONS.lines
+    .map((l) => compose(l, tools, { range: "all", profile: "fixed" }))
+    .filter((l) => l !== "");
+  return [...lines, INSTRUCTIONS.fixedSlots].join("\n");
+}
+
 /** The whole of `instructions` for a credential with these tools and slots. */
 export function instructionsFor(
   tools: ReadonlySet<ToolName>,

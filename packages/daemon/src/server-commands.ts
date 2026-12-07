@@ -59,6 +59,7 @@ import {
   ServerStartRefused,
   ServerStartStopped,
 } from "./run-server.ts";
+import { ClientProfilesRefused } from "./server-client-profiles.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
 import {
@@ -521,6 +522,10 @@ async function serverStart(config: ServerConfig, io: ServerRestoreIO): Promise<n
     }
     if (e instanceof KnownAppsRefused) {
       io.err(TEXTS.server.knownAppsRefused(e.message));
+      return 5;
+    }
+    if (e instanceof ClientProfilesRefused) {
+      io.err(TEXTS.server.clientProfilesRefused(e.message));
       return 5;
     }
     if (e instanceof HandleKeyFileError) {
