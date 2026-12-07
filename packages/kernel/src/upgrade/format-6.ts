@@ -6,6 +6,9 @@
 // - the kernel's functions (`saveslot_text_sha256`), first;
 // - `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
 //   tombstone was applied before format 6; before `last_ver`, whose definition reads it;
+// - `deletion_versions` (01-objects «版本标记 `ver`»: a deletion that changed a row by its metadata is
+//   one of its versions, cell or not), filled from the log's deletion confirmations and
+//   cancellations; before `last_ver`, whose definition reads it;
 // - every physical base table's definition, then `last_ver` on timeless tables, then the kernel's
 //   indexes on every base table and its version table;
 // - the source table rows of the items a deletion restated as having no value, written as `apply`
@@ -21,6 +24,7 @@ import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contr
 import { indexSet } from "../apply/indexes.ts";
 import { BASE_SOURCE_COLUMNS } from "../apply/write-base.ts";
 import {
+  DELETION_VERSIONS_DDL,
   ERASED_STRETCHES_DDL,
   ERASED_STRETCHES_INDEX,
   KERNEL_FUNCTIONS_DDL,
@@ -140,6 +144,20 @@ async function run(tx: UpgradeTx): Promise<void> {
     throw new Error("a tombstone in a format 5 log: its erased stretches are not worked out here");
   await tx.query(ERASED_STRETCHES_DDL);
   await tx.query(ERASED_STRETCHES_INDEX);
+  // `deletion_versions`, as `apply` writes it: every row a deletion confirmation or cancellation's
+  // results list with an outcome other than `sources_changed`, by its table and the event. A slot
+  // removed since has no rows here (its tables are gone from `catalog`, as `apply` deletes them
+  // at the removal). Its result targets are metadata, never removed.
+  await tx.query(DELETION_VERSIONS_DDL);
+  await tx.query(
+    `INSERT INTO deletion_versions (table_id, row_id, op)
+     SELECT DISTINCT r.body::jsonb ->> 'table',
+            COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity'), e.seq
+       FROM events e JOIN content r ON r.seq = e.seq AND r.path LIKE 'results/%/target'
+      WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND r.body IS NOT NULL
+        AND r.body::jsonb ->> 'outcome' <> 'sources_changed'
+        AND r.body::jsonb ->> 'table' IN (SELECT table_id FROM catalog)`,
+  );
   const defs = await physicalDefinitions(tx);
   // `last_ver`: the column added last and nullable, as a table built in format 6 has it; its value
   // as `apply` keeps it.

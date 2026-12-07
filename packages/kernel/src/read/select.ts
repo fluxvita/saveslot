@@ -17,7 +17,7 @@ import { actorsNow } from "../pending/index.ts";
 import { decodeColumns as decode } from "../request/index.ts";
 import { column, INSTANT_TEXT, physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import { containsPoint, pointWithin } from "../time/index.ts";
 import { afterKeysSql, type KeyValue, orderBySql, rowAfterSql, type SqlKey } from "./order-sql.ts";
 import type { Condition, Literal, QueryPlan } from "./params.ts";
@@ -407,7 +407,7 @@ export async function rowFacts(
   const flags = new Map<string, Flag[]>();
   if (unique.length === 0) return { ver, revokedBy, corrected, correctSpans: new Map(), flags };
   const vr = await tx.query<{ id: string; v: unknown; c: boolean }>(
-    `SELECT v.row_id AS id, max(${VER(versions).op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+    `SELECT v.row_id AS id, ${rowVer("v", versions, "v.row_id")} AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
      WHERE v.row_id = ANY($1) AND ${VER(versions).where} GROUP BY v.row_id`,
     [unique] as never,
   );

@@ -68,6 +68,20 @@ export const ERASED_STRETCHES_DDL = `CREATE TABLE erased_stretches (
   PRIMARY KEY (table_id, row_id, rec_to)
 );`;
 
+/**
+ * A row's or entity's versions given by a deletion confirmation or a cancellation that changed it by
+ * its metadata (01-objects «版本标记 `ver`»: its `results/<k>/target` lists the row with an outcome
+ * other than `sources_changed`), whether or not it opened or closed a cell of it: such an operation
+ * is one of the row's versions (./version-ops.ts). By table ID, not physical table; IDs and
+ * operation numbers only.
+ */
+export const DELETION_VERSIONS_DDL = `CREATE TABLE deletion_versions (
+  table_id ${T} NOT NULL,           -- the base table's ID
+  row_id ${T} NOT NULL,             -- row or entity ID
+  op BIGINT NOT NULL,               -- the deletion.confirmed / deletion.cancelled seq
+  PRIMARY KEY (table_id, row_id, op)
+);`;
+
 /** Whether a cell closed at o is at a stretch's start, by table and row (./version-ops.ts). One statement. */
 export const ERASED_STRETCHES_INDEX =
   "CREATE INDEX erased_stretches_start ON erased_stretches (table_id, row_id, rec_from);";
@@ -442,6 +456,13 @@ CREATE INDEX premise_edges_target ON premise_edges (target);`,
     class: "materialized",
     reconciled: true,
     ddl: `${ERASED_STRETCHES_DDL}\n${ERASED_STRETCHES_INDEX}`,
+  },
+  {
+    // A row's versions given by a deletion that changed it, cell or not (`DELETION_VERSIONS_DDL`).
+    name: "deletion_versions",
+    class: "materialized",
+    reconciled: true,
+    ddl: DELETION_VERSIONS_DDL,
   },
   // fts (full-text index) is listed in §8 but not built in v1.
 

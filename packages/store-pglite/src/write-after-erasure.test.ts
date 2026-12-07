@@ -14,6 +14,7 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  history,
   previewDeletion,
   query,
   type ReadTx,
@@ -70,6 +71,7 @@ const ctx = (actor = U) =>
   });
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
+const opOfVer = (ver: string) => Number(ver.slice(1).split(".")[0]);
 const w = (ops: unknown[], evidence: string, actor = U): Promise<Any> =>
   write(s.store, ctx(actor), { sv: 1, evidence: [{ kind: "user_message", text: evidence }], ops });
 const rows = async (q: string, params: unknown[] = []) =>
@@ -1168,6 +1170,163 @@ describe("two deletions' stretches overlap", () => {
         before: { state: "changed", since: x.c2, reason: "deleted" },
         inside: { state: "changed", since: x.c2, reason: "deleted" },
       });
+    },
+    T,
+  );
+});
+
+describe("a deletion that changed an entity without a cell: its confirmation is a version, read and written alike", () => {
+  /**
+   * A state entity: #a from the first, 12, noted home (S); #b revoked whole; #r refilled, 20 from the first,
+   * from #b's ver; #u the undo of #b, which changes nothing (its receipt's ver stays #r's). S
+   * deleted: the entity re-segmented (outcome `resegmented`), no cell opened or closed before the
+   * execution. 01-objects «版本标记 `ver`»: the confirmation c is one of its versions all the same.
+   */
+  async function resegmented() {
+    const a = await w(
+      [
+        {
+          intent: "insert",
+          table: "budgets",
+          valid_from: "2026-11-01",
+          set: { amount: "12", note: "home" },
+        },
+      ],
+      "12 from the first, said by S",
+    );
+    const entity = a.ops[0].target.entity as string;
+    const b = await w(
+      [{ intent: "revoke", table: "budgets", entity, ver: a.ops[0].ver }],
+      "no budget",
+    );
+    const r = await w(
+      [
+        {
+          intent: "update",
+          table: "budgets",
+          entity,
+          ver: b.ops[0].ver,
+          valid_from: "2026-11-01",
+          set: { amount: "20" },
+        },
+      ],
+      "20 from the first",
+    );
+    const u = await w(
+      [{ table: "budgets", entity, ver: r.ops[0].ver, revert: { undo: b.seq } }],
+      "the revoke undone",
+    );
+    expect(u.ops[0].ver).toBe(r.ops[0].ver);
+    const deletion = await deleteSaid("12 from the first, said by S");
+    const outcomes = await rows(
+      `SELECT body FROM content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+      [deletion.seq],
+    );
+    expect(outcomes.map((x) => JSON.parse(x["body"] as string).outcome)).toEqual(["resegmented"]);
+    return { deletion, x: { entity, r, c: deletion.seq as number } };
+  }
+  type X = { entity: string; r: Any; c: number };
+  const amount = (x: X, ver: string | undefined, by = U) =>
+    answer(() =>
+      w(
+        [
+          {
+            intent: "update",
+            table: "budgets",
+            entity: x.entity,
+            ...(ver !== undefined ? { ver } : {}),
+            valid_from: "2026-11-05",
+            set: { amount: "30" },
+          },
+        ],
+        "30 from the fifth",
+        by,
+      ),
+    );
+  // The table holds this entity only: its rows (its segments now) all carry its ver.
+  const readVer = async (_x: X, by = U) => {
+    const vers = new Set(
+      ((await query(s.store, ctx(by), { table: "budgets" } as never)) as Any).rows.map(
+        (y: Any) => y.ver as string,
+      ),
+    );
+    expect(vers.size).toBe(1);
+    return [...vers][0] as string;
+  };
+
+  it(
+    "every read gives c: query, history as_of at c (and the one before), timeline",
+    async () => {
+      const probe = async (x: X) => {
+        const at = (asOf: number) =>
+          history(s.store, ctx(), {
+            table: "budgets",
+            entity: x.entity,
+            mode: "as_of",
+            as_of: asOf,
+          }) as Promise<Any>;
+        const tl = (await history(s.store, ctx(), {
+          table: "budgets",
+          entity: x.entity,
+          mode: "timeline",
+        })) as Any;
+        return {
+          query: await readVer(x),
+          asOfC: (await at(x.c)).rows.map((y: Any) => y.ver),
+          asOfBefore: (await at(x.c - 1)).rows.map((y: Any) => y.ver),
+          timeline: tl.ver,
+        };
+      };
+      const [before, after, { after: x }] = await twice(resegmented, probe);
+      expect(before).toEqual({
+        query: `v${x.c}.0`,
+        asOfC: [`h${x.c}.0`],
+        asOfBefore: [`h${opOfVer(x.r.ops[0].ver)}.0`],
+        timeline: `v${x.c}.0`,
+      });
+      // After the execution: c as before; as of the operation before c, inside the stretch,
+      // nothing (03-deletion «按一个时刻读»).
+      expect(after).toMatchObject({
+        query: `v${x.c}.0`,
+        asOfC: [`h${x.c}.0`],
+        timeline: `v${x.c}.0`,
+      });
+    },
+    T,
+  );
+
+  it(
+    "a write: with the ver read, applied; with the older ver, the deletion missed; the same after the execution",
+    async () => {
+      const probe = async (x: X) => ({
+        read: await amount(x, await readVer(x)),
+        older: await amount(x, x.r.ops[0].ver),
+      });
+      const [before, after] = await twice(resegmented, probe);
+      expect(before).toEqual({
+        read: { ops: [{ fields: { amount: "applied" } }] },
+        older: { error: "internal", reason: "not_implemented" },
+      });
+      expect(after).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "a write with no ver: from another caller's read, and from the confirmer's own deletion, applied at c; the same after the execution",
+    async () => {
+      const probe = async (x: X) => {
+        await readVer(x, O);
+        const fromRead = await amount(x, undefined, O);
+        return { fromRead };
+      };
+      const own = async (x: X) => ({ fromOwn: await amount(x, undefined, U) });
+      const [b1, a1] = await twice(resegmented, probe);
+      expect(b1).toEqual({ fromRead: { ops: [{ fields: { amount: "applied" } }] } });
+      expect(a1).toEqual(b1);
+      const [b2, a2] = await twice(resegmented, own);
+      expect(b2).toEqual({ fromOwn: { ops: [{ fields: { amount: "applied" } }] } });
+      expect(a2).toEqual(b2);
     },
     T,
   );

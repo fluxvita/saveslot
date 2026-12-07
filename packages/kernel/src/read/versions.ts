@@ -24,7 +24,7 @@ import { segmentsOf as segmentsFrom } from "../delta/index.ts";
 import { compare, rationalOf } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import type { Condition, Literal, QueryPlan } from "./params.ts";
 import {
   correctSpansOf,
@@ -328,7 +328,7 @@ export async function rowFactsAsOf(
   const corrected = new Set<string>();
   if (unique.length > 0) {
     const vr = await tx.query<{ id: string; v: unknown; c: boolean }>(
-      `SELECT v.row_id AS id, max(${VER_AT(versions).op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+      `SELECT v.row_id AS id, ${rowVer("v", versions, "v.row_id", "$2")} AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
        WHERE v.row_id = ANY($1) AND ${VER_AT(versions).where} GROUP BY v.row_id`,
       [unique, s] as never,
     );

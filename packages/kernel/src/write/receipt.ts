@@ -70,7 +70,7 @@ function valueIn(v: FieldValue): ValueOut {
 
 import { slotVersions } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { namedAsWritten } from "./named-as-written.ts";
@@ -779,7 +779,7 @@ async function verAsOf(
   restoreCount: number,
 ): Promise<string | undefined> {
   const r = await tx.query<{ v: unknown }>(
-    `SELECT max(${VER_AT(table.physical.table).op}) AS v FROM "${table.physical.table}__ver" v
+    `SELECT ${rowVer("v", table.physical.table, "$1", "$2")} AS v FROM "${table.physical.table}__ver" v
      WHERE v.row_id = $1 AND ${VER_AT(table.physical.table).where}`,
     [row, op],
   );

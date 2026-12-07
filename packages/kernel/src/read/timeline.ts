@@ -17,7 +17,7 @@ import { get, has, isObj, type Obj } from "../request/index.ts";
 import { contentThrough, mapsBetween, slotVersions, versionAt } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { isCorrection } from "./correction.ts";
 import {
@@ -596,7 +596,7 @@ export async function timelineInTx(
 
   // The version, as of the first page's operation (the current one on a first page).
   const vr = await tx.query<{ v: unknown }>(
-    `SELECT max(${VER_AT(versions).op}) AS v FROM ${versions} v
+    `SELECT ${rowVer("v", versions, "$1", "$2")} AS v FROM ${versions} v
      WHERE v.row_id = $1 AND ${VER_AT(versions).where}`,
     [target.id, upTo],
   );
