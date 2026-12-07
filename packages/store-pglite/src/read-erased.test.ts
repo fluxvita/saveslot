@@ -717,7 +717,8 @@ describe("a row two deletions touch, both carried out: live and replayed read th
         const stretches = await rows(
           "SELECT row_id, rec_from::int AS o, rec_to::int AS c FROM erased_stretches ORDER BY o, c",
         );
-        expect(stretches.length).toBeGreaterThan(0);
+        // Both deletions touch the entity: two stretches on its row.
+        expect(stretches.filter((x: Any) => x.row_id === topic)).toHaveLength(2);
 
         await scratch.reset();
         const r = await reconcileLog({ live: s.store, scratch: scratch.store });
