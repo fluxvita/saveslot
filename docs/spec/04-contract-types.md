@@ -1728,7 +1728,7 @@ The correspondence between change codes, classes and the automatic-effect catego
 | `rename_slot` | `metadata` | — |
 | `change_timezone` | `deterministic` | — |
 | `add_table` (base tables and linked tables) | `create` | `add_table` |
-| `change_link_target` (re-pointing a linked table, or resolving it again with `link.refresh`) | `metadata` | when every existing field stays with the same type and unit: `add_table`; otherwise — (needs confirmation, whatever the policy) |
+| `change_link_target` (re-pointing a linked table, or resolving it again with `link.refresh`) | `metadata` | when every existing field stays with the same type and unit, and the time type and time field stay too: `add_table`; otherwise — (needs confirmation, whatever the policy) |
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`, `rename_field` | `metadata` | `rename_unused` (when no connection other than the submitter has used it in the last 30 days) |

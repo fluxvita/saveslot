@@ -1732,7 +1732,7 @@ interface SchemaImpact {
 | `rename_slot` | `metadata` | — |
 | `change_timezone` | `deterministic` | — |
 | `add_table`（基础表与外部只读表） | `create` | `add_table` |
-| `change_link_target`（改外部只读表的指向，或写 `link.refresh` 重新解析） | `metadata` | 原有字段全都保留、类型与单位不变时：`add_table`；否则 —（要确认，不看策略） |
+| `change_link_target`（改外部只读表的指向，或写 `link.refresh` 重新解析） | `metadata` | 原有字段全都保留、类型与单位不变，时间类型与时间字段也不变时：`add_table`；否则 —（要确认，不看策略） |
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`、`rename_field` | `metadata` | `rename_unused`（最近 30 天没有提交者以外的连接实例用过它时） |
