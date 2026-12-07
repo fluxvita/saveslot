@@ -811,14 +811,11 @@ export class TenantPool {
   }
 
   /**
-   * For stopping: refuses uses and exclusives from now on, waits for the ones in progress, and
-   * closes every tenant (writing its reads and moving its high water first); returns when all are.
-   */
-  /**
    * Carries out the deletions due by `now` in each of `tenants` (the server's scan, 02-architecture
    * «后台任务»), opening each as a use does. Its opening carries them out already (step 5); a tenant
    * open already gets them here. One not carried out stays pending (overdue) and is reported; the
-   * next scan tries again. Never throws: a tenant that fails to open is reported and the rest go on.
+   * next scan tries again. Never throws: a tenant that fails to open is reported and the rest go on;
+   * the pool closing (the process stopping) ends the run, unreported.
    */
   async runDue(tenants: readonly TenantId[], now: string): Promise<void> {
     const report = (tenant: TenantId, deletion: string, reason: string) => {
@@ -835,11 +832,17 @@ export class TenantPool {
         );
         for (const f of r.failed) report(tenant, f.id, f.reason);
       } catch (e) {
-        report(tenant, "", (e as { code?: unknown } | null)?.code?.toString() ?? "error");
+        const code = (e as { code?: unknown } | null)?.code?.toString() ?? "error";
+        if (code === "pool_closed") return;
+        report(tenant, "", code);
       }
     }
   }
 
+  /**
+   * For stopping: refuses uses and exclusives from now on, waits for the ones in progress, and
+   * closes every tenant (writing its reads and moving its high water first); returns when all are.
+   */
   async closeAll(): Promise<void> {
     this.#closed = true;
     // The uses in line get no place now.
