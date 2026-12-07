@@ -55,7 +55,7 @@
 | | 去掉 `external_key` | `drop_external_key` | 只改元数据 | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收 | 做 |
 | | 换一组键字段 | `change_external_key` | 只改元数据 | 没人在用时自动（`restructure_unused`），否则要确认 | 收 | 表从未被写入时做，否则不支持（一份草稿里去掉旧键、新增字段并声明新键） |
 | | 新增外部只读表（`kind: "linked"`） | `add_table` | 新建（不建物理表） | 自动（`add_table`）；范围受限的连接不能加（见「外部只读表的改动」） | — | 做 |
-| | 改外部只读表的指向（`link.target`） | `change_link_target` | 只改元数据（不建物理表） | 原有字段全都保留、类型与单位不变时自动（`add_table`）；去掉或改了任何一个字段时要确认，不看策略 | — | 做 |
+| | 改外部只读表的指向（`link.target`），或指向不变而重新解析（`link.refresh`） | `change_link_target` | 只改元数据（不建物理表） | 原有字段全都保留、类型与单位不变时自动（`add_table`）；去掉或改了任何一个字段时要确认，不看策略 | — | 做 |
 | 基础表的字段 | 新增可选字段 | `add_optional_field` | 只改元数据 | 自动（`add_optional_field`） | 收 | 做 |
 | | 新增必填字段 | `add_required_field` | 确定性转换：必须给常量形式的 `backfill`（不看表里当时有没有行） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认（`backfill` 照样要给） | 收（按当前定义校验） | 做 |
 | | 删字段（`drop_fields`） | `drop_field` | 只改元数据 | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 拒 | 做 |
@@ -128,7 +128,9 @@
   - 按名字对上的字段保留原来的字段 ID；新出现的字段分配新 ID；
   - 依赖方照「依赖方」：派生规则读到的字段没了，编译报 `still_referenced`；类型或单位变了，依赖的规则在同一份草稿里重新编译；
   - 原有字段全都还在、类型和单位都没变时，这一项归 `add_table` 类别；去掉或改了任何一个字段时没有类别，要确认，不看策略。
+- **重新解析**（指向不变，改动码同样是 `change_link_target`）：源头的结构变了，表还指着同一个 `target` 时，在草稿里这张表的 `link` 写 `"refresh": true`，同一个 `target` 也会再问提供方一次，结果照「改指向」对字段（按名字保留字段 ID、全都还在且类型单位没变时自动，否则要确认）；提供方给回的与现在的定义完全一样时没有改动（`no_change`）。不写 `refresh` 时，`catalog` 给出的文档原样再交仍是 `no_change`、不问提供方：Agent 常把文档原样交回，不能每次都去问提供方。写了 `refresh` 而部署没配置提供方，照常报 `unavailable`（`linked_not_configured`）。`refresh` 只在这一份草稿里起作用，不进编译结果，`catalog` 也不给出它。
 - **改表的说明、别名**：照别的表（`change_description`、`change_aliases`，类别 `description`，自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
+- **改名、改种类这一版没有**：按 `id` 给外部只读表改名，把别的表改成外部只读表或反过来，报 `not_in_this_version`，`param` 指到 `name` 或 `kind`；要换名字就删了重加。
 - **别的改动整份拒绝**：改它的 `time`、`fields`（含字段的说明与别名），或给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。`catalog` 给出的完整文档原样再提交，外部只读表上照抄的 `time`、`fields` 不算改动（`no_change`）；照抄时字段的说明或别名与 `catalog` 给出的不一样，同样报 `linked_structure`。别的表的 `ref` 字段不能指向它（`key_not_applicable`，`path` 指到 `ref/table`，与指向派生表相同）：它的行没有稳定的身份。
 - **谁能加、删、改指向**：
 
@@ -204,7 +206,7 @@
 | 字段组 | 表上的 `together`（可选，字段名数组的数组，如 `[["start", "end"]]`） | Agent | 同组字段是一个冲突单元（见下方「字段组」）；不能含来源键的键字段 |
 | 字段 | `name`、`id`、`type`、`description`（必填）、`aliases`（可选）、`required`、`min` / `max`、`values`（枚举）、`unit`、`scale` / `rounding`（`quantity`、`decimal` 的精度，可选）、`ref: {table, target: "row" \| "entity"}` | Agent，`id` 由 saveslot 回填 | 类型的取值范围、单位词表、精度的默认值见「字段类型、同值与单位」 |
 | 疑似重复 | `duplicate_keys`（字段名数组的数组，每组是一套判据） | Agent | 只能用在事件类表与无时间表上。软判据：命中生成待处理事项，不拒绝写入（见「写入请求 · 疑似重复」）；首版不做硬唯一约束 |
-| 外部只读表 | `link: {provider, target}`；`time` 与 `fields` 不写 | Agent 写 `link`；`time` 与 `fields` 由 saveslot 按提供方的解析回填 | `provider` 是部署配置的提供方名字，`target` 对内核不透明（取自通道管理的 `channels.tables`）；字段、类型、单位、精度与时间类型（只能是事件类或无时间类）由提供方给出，见「外部只读表的改动」 |
+| 外部只读表 | `link: {provider, target, refresh?}`（`refresh` 见「外部只读表的改动 · 重新解析」）；`time` 与 `fields` 不写 | Agent 写 `link`；`time` 与 `fields` 由 saveslot 按提供方的解析回填 | `provider` 是部署配置的提供方名字，`target` 对内核不透明（取自通道管理的 `channels.tables`）；字段、类型、单位、精度与时间类型（只能是事件类或无时间类）由提供方给出，见「外部只读表的改动」 |
 | 派生表 | `rule.sql`、`rule.time_dependency`（`none` / `bucketed` / `now`）；每个字段一句 `description`，可选 `type`（只收 `decimal`）、`unit`、`scale` / `rounding` | Agent | SQL 用名字写，saveslot 存为按 ID 绑定的形式（改名不坏规则）；字段类型、单位、精度、依赖、重算范围由 saveslot 推断回填；派生字段的类型是 `text`、`enum`、`ref`、`integer`、`decimal`、`quantity`、`boolean`、`date` 之一，不能是 `zoned_datetime`（聚合出的时刻没有时区部分，取日用 `saveslot_date`）。规则的输出列按名字（不分 ASCII 大小写）一一对到派生字段，表达式须写 `AS <字段名>`。字段上写的 `type` / `unit` / `scale` / `rounding` 只在推不出时补上；推得出时写了就须与推断一致：与推断的单位矛盾（含把带单位的结果写成 `decimal`）报 `unit_inference_failed`，其余报 `rule_sql_rejected` |
 | 迁移 | 字段上的 `migrate`（受限 SQL 表达式，确定性转换）、`backfill`（收紧约束时补违反的行）；表上的 `drop_fields`；slot 上的 `drop_tables`。`reextract: {from, instructions}`（重新抽取：从哪些旧字段与源数据原文抽、怎么抽；`from` 为空即新字段补抽）**第一版不支持** | Agent | 只在 saveslot 推不出时写；同量纲改单位由 saveslot 自动换算，不需要迁移函数；重新抽取走抽取作业（见下文「抽取作业」） |
 | 官方 schema | `extends`、`compatibility` | — | 第一版不收，草稿里出现报 `not_in_this_version`；编译后的定义里留位见「官方 schema 与用户 schema」（`compatibility` 不留键），细则见 open-questions「官方 schema 的细则」 |

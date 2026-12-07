@@ -1757,13 +1757,34 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     if (!same(aliasesOf(t.aliases), aliasesOf(c.aliases)))
       record(tid, "change_aliases", "metadata", { compatible: true, autoClass: "description" });
     const moved = t.link.provider !== c.link.provider || t.link.target !== c.link.target;
-    if (!moved) {
+    /** What the provider decides of it: all but its description and aliases. */
+    const shape = (x: CompiledLinkedTable) => {
+      const { description: _d, aliases: _a, ...rest } = x;
+      return rest;
+    };
+    /** A field's ID by name as the table has it; a field it does not have gets none of its. */
+    const idHad = (name: string): FieldId =>
+      c.fields.find((f) => fold(f.name) === fold(name))?.id ?? ("f0" as FieldId);
+    const asIs = () => {
       const { aliases: _a, ...rest } = c;
       relinked.set(id, {
         ...rest,
         description: t.description as string,
         ...(aliasesOf(t.aliases).length > 0 ? { aliases: [...aliasesOf(t.aliases)] } : {}),
       });
+    };
+    if (!moved && t.link.refresh !== true) {
+      asIs();
+      continue;
+    }
+    // The same target resolved again (`refresh`, 07 «重新解析»): what is unchanged is no change.
+    const r0 = resolutions.get(t.path);
+    if (
+      !moved &&
+      r0 !== undefined &&
+      sameJson(shape(compileLinkedTable(t, c.id as TableId, r0, idHad)), shape(c))
+    ) {
+      asIs();
       continue;
     }
     const r = resolutions.get(t.path);

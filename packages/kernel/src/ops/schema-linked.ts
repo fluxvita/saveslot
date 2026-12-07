@@ -43,7 +43,13 @@ export function linksToResolve(
         ? x.id === id
         : typeof name === "string" && fold(x.name) === fold(name),
     );
-    if (was?.kind === "linked" && was.link.provider === provider && was.link.target === target)
+    // Unchanged is not resolved again, unless the draft asks to (`refresh`, 07 «重新解析»).
+    if (
+      was?.kind === "linked" &&
+      was.link.provider === provider &&
+      was.link.target === target &&
+      t["link"]["refresh"] !== true
+    )
       return;
     out.push({ path: `tables/${i}`, provider, target });
   });

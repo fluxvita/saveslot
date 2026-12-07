@@ -360,7 +360,8 @@ export interface DocLinkedTable {
   readonly description?: string;
   readonly aliases?: readonly string[];
   readonly keys: ReadonlySet<string>;
-  readonly link: { readonly provider: string; readonly target: string };
+  /** `refresh`: resolve the same target again (07 «外部只读表的改动 · 重新解析»); this draft only. */
+  readonly link: { readonly provider: string; readonly target: string; readonly refresh?: boolean };
 }
 
 /**

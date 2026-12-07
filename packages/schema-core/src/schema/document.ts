@@ -42,7 +42,8 @@ const TABLE_KEYS = [
   "link",
   ...BASE_TABLE_KEYS,
 ];
-const LINK_KEYS = ["provider", "target"];
+const LINK_KEYS = ["provider", "target", "refresh"];
+const LINK_REQUIRED = ["provider", "target"];
 const RULE_KEYS = ["sql", "time_dependency"];
 const TIME_DEPENDENCIES: readonly string[] = ["none", "bucketed", "now"];
 const FIELD_KEYS = [
@@ -293,7 +294,8 @@ function derivedTable(t: Record<string, unknown>, at: string): DocDerivedTable {
  * tables take is ./validate.ts's to report as `linked_structure`).
  */
 function linkedTable(t: Record<string, unknown>, at: string): DocLinkedTable {
-  const l = object(t["link"], `${at}/link`, LINK_KEYS, LINK_KEYS);
+  const l = object(t["link"], `${at}/link`, LINK_KEYS, LINK_REQUIRED);
+  if ("refresh" in l && typeof l["refresh"] !== "boolean") throw malformed(`${at}/link/refresh`);
   const out: { -readonly [K in keyof DocLinkedTable]: DocLinkedTable[K] } = {
     kind: "linked",
     path: at,
@@ -302,6 +304,7 @@ function linkedTable(t: Record<string, unknown>, at: string): DocLinkedTable {
     link: {
       provider: string(l["provider"], `${at}/link/provider`),
       target: string(l["target"], `${at}/link/target`),
+      ...(l["refresh"] === true ? { refresh: true } : {}),
     },
   };
   if ("description" in t) out.description = string(t["description"], `${at}/description`);

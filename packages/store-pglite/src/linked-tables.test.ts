@@ -370,6 +370,74 @@ describe("what may change on a linked table", () => {
   );
 });
 
+describe("a linked table resolved again with the same target (refresh)", () => {
+  const withSleep = async () => {
+    await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
+    return documentNow();
+  };
+  const sleepOf = (doc: Any) => doc.tables.find((x: Any) => x.name === "sleep");
+  const refreshed = (doc: Any, refresh: unknown = true) => {
+    const d = structuredClone(doc);
+    sleepOf(d).link = { ...sleepOf(d).link, refresh };
+    return d;
+  };
+
+  it(
+    "the source's structure changed: asked again, change_link_target, a field gone so to be confirmed",
+    async () => {
+      const doc = await withSleep();
+      answers.set("sleep-v1", { outcome: "resolved", resolution: SLEEP_V2 });
+      asked.length = 0;
+      const r = await draft(refreshed(doc));
+      expect(asked).toEqual(["sleep-v1"]);
+      expect(r.changes).toEqual([
+        expect.objectContaining({ change: "change_link_target", auto: false }),
+      ]);
+      expect(r.outcome).toBe("pending");
+    },
+    T,
+  );
+
+  it(
+    "nothing changed at the source: asked, and no_change; refresh false is as not written",
+    async () => {
+      const doc = await withSleep();
+      asked.length = 0;
+      expect(await refused(refreshed(doc))).toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "no_change" },
+      });
+      expect(asked).toEqual(["sleep-v1"]);
+      asked.length = 0;
+      expect(await refused(refreshed(doc, false))).toMatchObject({
+        detail: { reason: "no_change" },
+      });
+      expect(asked).toEqual([]);
+      expect(await refused(refreshed(doc, "yes"))).toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "malformed", param: "tables/1/link/refresh" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "refresh with no provider configured: unavailable, linked_not_configured",
+    async () => {
+      const doc = await withSleep();
+      const e = await schemaDraft(s.store, ctx(), { document: refreshed(doc) }).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e).toMatchObject({
+        code: "unavailable",
+        detail: { reason: "linked_not_configured" },
+      });
+    },
+    T,
+  );
+});
+
 describe("a linked table listed with another entry for it", () => {
   const withSleep = async () => {
     await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
