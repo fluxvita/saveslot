@@ -171,7 +171,13 @@ const ownList = (o: Options, k: string): string[] =>
   Array.isArray(o.own[k]) ? (o.own[k] as string[]) : [];
 const ownFlag = (o: Options, k: string): boolean => o.own[k] === true;
 
-import { type DeleteIO, deleteApply, deleteBySources, deletePreview } from "./delete.ts";
+import {
+  type DeleteIO,
+  type DeletePage,
+  deleteApply,
+  deleteBySources,
+  deletePreview,
+} from "./delete.ts";
 import { exportCommand } from "./export.ts";
 import type { Terminal } from "./export-crypto.ts";
 import { importCommand } from "./import.ts";
@@ -1161,6 +1167,15 @@ const deleteIO = (o: Options, io: CliIO, env: Env): DeleteIO => ({
   say: (lines) => io.err(`${render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`),
 });
 
+/**
+ * --limit and --cursor, passed on to the preview: paging its rows is not in this version, and the
+ * service says so (07-scope-v1 §7), rather than the CLI dropping them.
+ */
+const deletePage = (o: Options): DeletePage => ({
+  ...(o.limit !== undefined ? { limit: o.limit } : {}),
+  ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+});
+
 /** The filters `sources` list and search take (06 §4.7), and the page. */
 const sourcesFilters = (o: Options) => {
   const slot = ownString(o, "slot");
@@ -1297,6 +1312,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
           ownFlag(o, "yes"),
           client,
           deleteIO(o, io, env),
+          deletePage(o),
         ),
       previewAgain,
       TEXTS.deleteUnknown,
@@ -1304,16 +1320,18 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   [
     "delete preview",
-    command(["source"], async (o, client) => deletePreview(o.args, ownList(o, "source"), client)),
+    command(["source"], async (o, client) =>
+      deletePreview(o.args, ownList(o, "source"), client, deletePage(o)),
+    ),
   ],
   [
     "delete apply",
     command(
       ["yes"],
       async (o, client, io, env) =>
-        deleteApply(o.args, ownFlag(o, "yes"), client, deleteIO(o, io, env)),
+        deleteApply(o.args, ownFlag(o, "yes"), client, deleteIO(o, io, env), deletePage(o)),
       previewAgain,
-      TEXTS.deleteUnknown,
+      TEXTS.deleteApplyUnknown,
     ),
   ],
   [

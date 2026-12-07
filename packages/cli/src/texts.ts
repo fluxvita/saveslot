@@ -425,9 +425,23 @@ export const TEXTS = {
   ),
   previewAgain: s("preview again: saveslot delete preview --source <s_…>…"),
   confirmedAlready: s("this deletion was confirmed already; see it with saveslot pending show"),
+  // By source the handle is not shown, so there is none to give again.
   deleteUnknown: s(
-    "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion; saveslot delete apply <dc_…> with the same handle gives the receipt of one confirmed already",
+    "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion",
   ),
+  deleteApplyUnknown: s(
+    "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion; saveslot delete apply <dc_…> --yes with the same handle gives the receipt of one confirmed already",
+  ),
+  deleteApplyYesPage: s(
+    "--limit and --cursor page a preview's rows: saveslot delete apply <dc_…> --yes shows no preview",
+  ),
+  sourceKey: s("source"),
+  sourceState: {
+    unknown: s("not there, or not visible to this connection"),
+    pending_deletion: s("a deletion is pending on it"),
+    removed: s("deleted already"),
+  },
+  sourceDeletion: s("deletion"),
   newHandle: s("the new preview's handle:"),
   validUntil: s("valid until"),
   refusedNow: s("the deletion is refused now:"),

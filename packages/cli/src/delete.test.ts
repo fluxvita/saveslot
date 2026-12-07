@@ -276,6 +276,11 @@ beforeAll(async () => {
         body: text === "" ? undefined : JSON.parse(text),
       });
       const [status, body] = answers.shift() ?? [500, { error: { code: "internal" } }];
+      // 0: the connection broken before the answer.
+      if (status === 0) {
+        req.socket.destroy();
+        return;
+      }
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     });
   });
@@ -468,6 +473,87 @@ describe("saveslot delete --source", () => {
     ]);
   });
 
+  it("the same source twice is sent once; an ID not of a source's form is a usage error, nothing sent", async () => {
+    answers = [[200, preview(1)]];
+    await cli(["delete", "--source", SOURCE, "--source", SOURCE], { answers: [""] });
+    expect(sent()).toEqual([
+      ["POST /v1/deletions/preview", { kind: "privacy", sources: [SOURCE] }],
+    ]);
+    for (const bad of ["r_4KWKRM296X61WJ89DY5XJNVA4P", "s_", "8VEZWJ3J7BMKMXTV"]) {
+      const r = await cli(["delete", "--source", bad], { answers: ["delete"] });
+      expect(r.code).toBe(2);
+      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteArgs)}\n`);
+      expect(seen).toEqual([]);
+    }
+  });
+
+  it("a source the service cannot take: each named with its state, a pending one with its deletion (4)", async () => {
+    const OTHER = "s_9BEZWJ3J7BMKMXTV";
+    answers = [
+      [
+        404,
+        {
+          error: {
+            code: "not_found",
+            reason: "source",
+            param: "sources",
+            message: "a source is not there, not visible or deleted",
+            sources: [
+              { id: OTHER, state: "pending_deletion", deletion: DELETION },
+              { id: "s_\u001b[2Jx", state: "unknown" },
+              { id: SOURCE, state: "\u202egone" },
+            ],
+          },
+        },
+      ],
+    ];
+    const r = await cli(["delete", "--source", SOURCE, "--source", OTHER], { answers: [] });
+    expect(r.code).toBe(4);
+    expect(asked).toEqual([]);
+    const lines = r.err.split("\n");
+    expect(lines[1]).toBe(`  source ${OTHER}: a deletion is pending on it (deletion ${DELETION})`);
+    // stderr is no terminal here: the service's values inside the tagged boundary, escaped.
+    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(r.err)?.[1] as string;
+    expect(lines[2]).toBe(
+      `  source <untrusted-data-${n}>s_\\x1b[2Jx</untrusted-data-${n}>: not there, or not visible to this connection`,
+    );
+    expect(lines[3]).toBe(
+      `  source ${SOURCE}: <untrusted-data-${n}><U+202E>gone</untrusted-data-${n}>`,
+    );
+  });
+
+  it("the connection broken at the confirmation: where to look, no handle to give again", async () => {
+    answers = [
+      [200, preview(1)],
+      [0, undefined],
+    ];
+    const r = await cli(["delete", "--source", SOURCE], { answers: ["delete"] });
+    expect(r.code).toBe(7);
+    expect(r.err).toContain(TEXTS.deleteUnknown);
+    expect(r.err).not.toContain("delete apply");
+  });
+
+  it("--limit and --cursor go to the preview, which refuses paging in this version (5)", async () => {
+    answers = [
+      [
+        400,
+        {
+          error: {
+            code: "not_in_this_version",
+            reason: "parameter",
+            param: "limit",
+            message: "paging a deletion preview's rows",
+          },
+        },
+      ],
+    ];
+    const r = await cli(["delete", "--source", SOURCE, "--limit", "5"], { answers: [] });
+    expect(r.code).toBe(5);
+    expect(sent()).toEqual([
+      ["POST /v1/deletions/preview", { kind: "privacy", sources: [SOURCE], limit: 5 }],
+    ]);
+  });
+
   it("cancel and status are not in this version: a usage error, nothing sent", async () => {
     for (const w of ["cancel", "status"]) {
       const r = await cli(["delete", w, DELETION]);
@@ -490,6 +576,27 @@ describe("saveslot delete preview", () => {
     expect(JSON.parse(json.out)).toEqual(preview(1));
     const yes = await cli(["delete", "preview", "--source", SOURCE, "--yes"]);
     expect(yes.code).toBe(2);
+  });
+
+  it("--limit and --cursor are passed on, not dropped", async () => {
+    answers = [[400, { error: { code: "not_in_this_version", reason: "parameter" } }]];
+    const r = await cli([
+      "delete",
+      "preview",
+      "--source",
+      SOURCE,
+      "--limit",
+      "5",
+      "--cursor",
+      "c1",
+    ]);
+    expect(r.code).toBe(5);
+    expect(sent()).toEqual([
+      [
+        "POST /v1/deletions/preview",
+        { kind: "privacy", sources: [SOURCE], limit: 5, cursor: "c1" },
+      ],
+    ]);
   });
 });
 
@@ -575,6 +682,29 @@ describe("saveslot delete apply", () => {
     expect(r.err).not.toContain(TEXTS.previewAgain);
   });
 
+  it("the connection broken at the confirmation: --yes with the same handle gives the receipt", async () => {
+    answers = [
+      [200, preview(1)],
+      [0, undefined],
+    ];
+    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    expect(r.code).toBe(7);
+    expect(r.err).toContain(TEXTS.deleteApplyUnknown);
+    expect(TEXTS.deleteApplyUnknown).toContain("saveslot delete apply <dc_…> --yes");
+  });
+
+  it("--yes with --limit or --cursor: a usage error, nothing sent", async () => {
+    for (const page of [
+      ["--limit", "5"],
+      ["--cursor", "c1"],
+    ]) {
+      const r = await cli(["delete", "apply", dc(1), "--yes", ...page]);
+      expect(r.code).toBe(2);
+      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteApplyYesPage)}\n`);
+      expect(seen).toEqual([]);
+    }
+  });
+
   it("no terminal and no --yes: not run (8), nothing sent; a handle not of its form: a usage error", async () => {
     const r = await cli(["delete", "apply", dc(1)], { stdinIsTTY: false });
     expect(r.code).toBe(8);
@@ -634,7 +764,7 @@ describe("saveslot delete with a server profile", () => {
     await new Promise((r) => remote.close(r));
   });
 
-  const remoteCli = async (argv: string[]) => {
+  const remoteCli = async (argv: string[], answers?: string[]) => {
     let out = "";
     let err = "";
     const code = await run(
@@ -649,8 +779,8 @@ describe("saveslot delete with a server profile", () => {
         },
         stdoutIsTTY: false,
         stderrIsTTY: false,
-        stdinIsTTY: false,
-        ask: async () => undefined,
+        stdinIsTTY: answers !== undefined,
+        ask: async () => answers?.shift(),
       },
     );
     return { code, out, err };
@@ -675,5 +805,27 @@ describe("saveslot delete with a server profile", () => {
       },
       { line: "POST /v1/deletions", auth: `Bearer ${ACCESS}`, body: { confirm: dc(1) } },
     ]);
+  });
+
+  it("delete --source, asked and confirmed by typing delete: both requests to the server, nothing at the socket", async () => {
+    got.length = 0;
+    seen.length = 0;
+    remoteAnswers = [
+      [200, preview(1)],
+      [202, receipt()],
+    ];
+    const r = await remoteCli(["delete", "--source", SOURCE], ["delete"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^Deleted: /);
+    expect(r.err).toContain("whole row deleted");
+    expect(got).toEqual([
+      {
+        line: "POST /v1/deletions/preview",
+        auth: `Bearer ${ACCESS}`,
+        body: { kind: "privacy", sources: [SOURCE] },
+      },
+      { line: "POST /v1/deletions", auth: `Bearer ${ACCESS}`, body: { confirm: dc(1) } },
+    ]);
+    expect(seen).toEqual([]);
   });
 });

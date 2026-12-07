@@ -1,7 +1,8 @@
 // `saveslot delete` against a real service (06-cli §4.6, §5.3, §5.4): the preview and its handle as
 // JSON; a deletion by source shown, refused on `y`, confirmed by typing delete; a handle outdated
 // by a write since its preview, refused without a terminal with the new handle (3), confirmed by
-// that one with --yes; the same handle again, its receipt replayed.
+// that one with --yes; the same handle again, its receipt replayed; sources not there or pending
+// deletion named; a deletion this version refuses.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -168,6 +169,50 @@ describe("saveslot delete", () => {
     expect(again.out.split("\n")[0]).toBe(
       "This deletion was confirmed already: its receipt again; nothing new was done",
     );
+  });
+
+  it("a source not there, and one a deletion is pending on: each named, the pending one with its deletion (4)", async () => {
+    const m = await meal("a supper to forget", "2026-11-14");
+    const done = await saveslot(["delete", "--source", m.source], ["delete"]);
+    expect(done.code).toBe(0);
+    const deletion = /^Deleted: (pi_\S+)/m.exec(done.out)?.[1] as string;
+    const missing = "s_0000000000000000";
+    const r = await saveslot(["delete", "--source", m.source, "--source", missing], []);
+    expect(r.code).toBe(4);
+    expect(r.asked).toEqual([]);
+    expect(r.err).toContain(
+      `  source ${m.source}: a deletion is pending on it (deletion ${deletion})`,
+    );
+    expect(r.err).toContain(`  source ${missing}: not there, or not visible to this connection`);
+  });
+
+  it("a deletion this version refuses (a premise names the row): 5, the kind said, nothing deleted", async () => {
+    const m = await meal("a tea to forget", "2026-11-15");
+    const other = await meal("a coffee to keep", "2026-11-15");
+    await write({
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "the coffee came with the tea" }],
+      ops: [
+        {
+          intent: "correct",
+          table: "food.meals",
+          row: other.row,
+          ver: other.ver,
+          set: { dish: "coffee" },
+          premises: [{ table: "food.meals", row: m.row, ver: m.ver }],
+        },
+      ],
+    });
+    const r = await saveslot(["delete", "--source", m.source, "--json"], []);
+    expect(r.code).toBe(5);
+    const e = JSON.parse(r.out) as { error: { code: string; reason: string; kind: string } };
+    expect(e.error.code).toBe("not_in_this_version");
+    expect(e.error).toMatchObject({ reason: "not_implemented", kind: "premise" });
+    expect(r.asked).toEqual([]);
+    const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
+      rows: { row: string }[];
+    };
+    expect(q.rows.map((x) => x.row)).toContain(m.row);
   });
 
   it("apply, asked: the preview again by its handle, shown, then confirmed", async () => {

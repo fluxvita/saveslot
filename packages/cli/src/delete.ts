@@ -30,6 +30,12 @@ export interface DeleteIO {
   readonly say: (lines: Line[]) => void;
 }
 
+/** --limit and --cursor as given, for the preview. */
+export interface DeletePage {
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+
 interface Done {
   readonly json: unknown;
   readonly lines: Line[];
@@ -48,9 +54,14 @@ export async function deletePreview(
   args: readonly string[],
   given: readonly string[],
   client: () => Promise<Client>,
+  page: DeletePage = {},
 ): Promise<Done> {
   if (args.length > 0) throw new UsageError(TEXTS.deleteArgs);
-  const p = await (await client()).deletionPreview({ kind: "privacy", sources: sourcesOf(given) });
+  const p = await (await client()).deletionPreview({
+    kind: "privacy",
+    sources: sourcesOf(given),
+    ...page,
+  });
   return { json: p, lines: deletionPreview(p, { handle: true }) };
 }
 
@@ -61,13 +72,15 @@ export async function deleteBySources(
   yes: boolean,
   client: () => Promise<Client>,
   io: DeleteIO,
+  page: DeletePage = {},
 ): Promise<Done> {
   // `delete cancel <pi_…>` and `delete status <pi_…>` come later: said so, not taken for sources.
   if (args[0] === "cancel" || args[0] === "status") throw new UsageError(TEXTS.deleteNotYet);
   if (args.length > 0) throw new UsageError(TEXTS.deleteArgs);
   const sources = sourcesOf(given);
   if (yes) throw new NotDone(TEXTS.deleteYesNeedsApply);
-  const preview = async () => (await client()).deletionPreview({ kind: "privacy", sources });
+  const preview = async () =>
+    (await client()).deletionPreview({ kind: "privacy", sources, ...page });
   const ask = askable(io);
   return confirmed(ask, await preview(), client, io, preview);
 }
@@ -78,19 +91,21 @@ export async function deleteApply(
   yes: boolean,
   client: () => Promise<Client>,
   io: DeleteIO,
+  page: DeletePage = {},
 ): Promise<Done> {
   const [handle, ...extra] = args;
   if (handle === undefined || extra.length > 0 || !/^dc_\S+$/.test(handle)) {
     throw new UsageError(TEXTS.deleteApplyArgs);
   }
   if (yes) {
+    if (Object.keys(page).length > 0) throw new UsageError(TEXTS.deleteApplyYesPage);
     const r = await (await client()).delete({ confirm: handle });
     return { json: r, lines: deleteReceipt(r) };
   }
   const ask = askable(io);
   let first: DeletionPreviewResult;
   try {
-    first = await (await client()).deletionPreview({ confirm: handle });
+    first = await (await client()).deletionPreview({ confirm: handle, ...page });
   } catch (e) {
     // Changed since the handle was made: the preview as it is now, with its own handle.
     const now = outdated(e);
@@ -142,7 +157,8 @@ async function confirmed(
       scale.length > 0
         ? `${render([t`${scale}. `], { kind: "plain" })}${TEXTS.deletePrompt}`
         : TEXTS.deletePrompt;
-    // The whole word: a single key is not taken (06 §5.3).
+    // The whole word: a single key is not taken (06 §5.3). Spaces around it are let through on
+    // purpose; a different case (`Delete`) is not.
     if ((await ask(prompt))?.trim() !== "delete") throw new NotDone(TEXTS.declined);
     try {
       const r = await (await client()).delete({ confirm: shown.confirm });

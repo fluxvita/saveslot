@@ -189,6 +189,25 @@ export function describeError(
     if (e.code === "handle_expired" && reason === "executed" && typeof deletion === "string") {
       lines.push(t`  ${words(TEXTS.confirmedAlready)} ${id(deletion)}`);
     }
+    // Sources a deletion cannot take (04-contract «deletion_preview» `not_found`): each one and why;
+    // one a deletion is pending on, that deletion's item.
+    const sources = Object.hasOwn(e.body, "sources") ? e.body["sources"] : undefined;
+    if (e.code === "not_found" && Array.isArray(sources)) {
+      for (const s of sources) {
+        const x = (typeof s === "object" && s !== null ? s : {}) as Record<string, unknown>;
+        const state = typeof x["state"] === "string" ? x["state"] : "";
+        const said = Object.hasOwn(TEXTS.sourceState, state)
+          ? [words(TEXTS.sourceState[state as keyof typeof TEXTS.sourceState])]
+          : [untrusted(state)];
+        lines.push(
+          t`  ${words(TEXTS.sourceKey)} ${id(String(x["id"] ?? ""))}: ${said}${
+            typeof x["deletion"] === "string"
+              ? t` (${words(TEXTS.sourceDeletion)} ${id(x["deletion"])})`
+              : []
+          }`,
+        );
+      }
+    }
     // An item closed already: how it ended, as its details say it (04-contract-types §9).
     if (e.code === "item_closed") lines.push(...closedLines(e.body as R));
     // A target a deletion still pending affects: which, when it is due, and the two ways on (06 §5.3).
