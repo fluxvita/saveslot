@@ -48,6 +48,7 @@ export const DOMAIN_ERROR_REASONS = {
     "derived_table",
     "linked_table",
     "linked_structure_changed",
+    "linked_target_not_found",
     "pending_deletion_source",
     "pending_deletion_target",
     "cross_slot",
