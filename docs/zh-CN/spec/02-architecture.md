@@ -346,7 +346,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
     - `POST read`：`{tenant, target, structure_version, caller, range?: {from?, to?}, fields, limits: {rows, bytes}}` → `{outcome: "rows", rows, filtered?}` 、`{outcome: "structure_unavailable", current_version}` 或 `{outcome: "target_not_found"}`。`rows` 每行是字段名到值的对象，按请求里的结构版本，至多 `limits.rows` 行；值沿用契约的值写法（contract-types §1：`integer`、`decimal` 写十进制字符串，`quantity` 带单位，日期与时刻照契约的写法），与读别的表时给调用方的一致。`range` 的 `from`、`to` 是带时区偏移的时刻（RFC 3339），`from` 含、`to` 不含；事件时间是 `date` 的表，内核按 slot 的时区把日子换成时刻再交给提供方；应答体至多 `limits.bytes` 再加 64 KiB。`filtered` 每项 `{from?, to?, reason}`：给调用方过滤掉的业务时间段与原因。
     - `POST channels`：`{tenant, caller}` → `{outcome: "channels", channels}`，每项 `{channel, name, connected, last_sync?, failing?, connect_at?, tables}`（contract-types 8.7）。
     - `POST channel_tables`：`{tenant, channel, caller}` → `{outcome: "tables", tables}` 或 `{outcome: "not_found"}`；`tables` 每项是 `resolution` 的各项再加 `table` 与 `target`。
-    - 别的 HTTP 状态按上面几条：401、403 是密钥被拒，404、501 是不认识这个调用，429、5xx 是取不到；成功只认 200，其余状态都按应答不合形状处理。
+    - 别的 HTTP 状态按上面几条：401、403 是密钥被拒，404、501 是不认识这个调用，429、5xx 是取不到；成功只认 200，其余状态都按应答不合形状处理：重定向（3xx）不跟，请求与密钥只发往配置的地址。应答边到边读，超过上限就停，不先整个收下再量。
 - **服务间凭证**：两边配置同一个密钥（提供方的地址与密钥在服务器配置里），请求里带租户与调用方；提供方信任内核给的身份，靠的就是这个密钥。本机模式默认不配置提供方。
 
 ## 5. 服务层

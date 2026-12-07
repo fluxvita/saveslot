@@ -2,17 +2,25 @@
 // server standing in for one: the key on every request; capabilities asked once and kept 10
 // minutes, asked again at once when a call is not known, at most once until they expire, and read
 // by a list of what this process knows; the time bound, 5xx, 429 and Retry-After as unreachable; a
-// key refused as the deployment's; every answer read by its shape, the provider's text cut.
+// key refused as the deployment's; no redirect followed; an answer read within its size limit and
+// by its shape, the provider's text cut; one capabilities request shared by the calls waiting on it.
 // Fictional names.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fakeLinkedProvider } from "@fluxvita/saveslot-contract/linked-provider/fake";
-import { checkResolution, LinkedResolutionMalformed } from "@fluxvita/saveslot-kernel";
+import { checkResolution } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { HttpLinkedProvider } from "./linked-http.ts";
 
-type Reply = { status: number; body?: unknown; headers?: Record<string, string>; hang?: boolean };
+type Reply = {
+  status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  hang?: boolean;
+  /** A body that does not end: 64 KiB chunks until the client goes. */
+  endless?: boolean;
+};
 const CALLER = { principal: `u_${"1".repeat(26)}` as never, kind: "user" as const, allSlots: true };
 const TENANT = `tn_${"7".repeat(26)}` as never;
 const SLEEP = {
@@ -47,6 +55,15 @@ beforeAll(async () => {
       const list = replies[path] ?? [{ status: 404 }];
       const r = (list.length > 1 ? list.shift() : list[0]) as Reply;
       if (r.hang === true) return;
+      if (r.endless === true) {
+        res.writeHead(200, { "content-type": "application/json" });
+        const chunk = `{"outcome":"refused","reason":"${"x".repeat(65_536)}`;
+        const more = () => {
+          if (res.destroyed) return;
+          res.write(chunk, () => setImmediate(more));
+        };
+        return more();
+      }
       res.writeHead(r.status, { "content-type": "application/json", ...(r.headers ?? {}) });
       res.end(
         r.body === undefined ? "" : typeof r.body === "string" ? r.body : JSON.stringify(r.body),
@@ -183,6 +200,44 @@ describe("HttpLinkedProvider", () => {
     expect(await resolve(provider())).toEqual({ outcome: "key_refused" });
     replies = { capabilities: [CAPS], resolve: [{ status: 403 }] };
     expect(await resolve(provider())).toEqual({ outcome: "key_refused" });
+  });
+
+  it("a redirect is not followed: answer_shape, nothing sent to where it points", async () => {
+    replies = {
+      capabilities: [CAPS],
+      resolve: [{ status: 307, headers: { location: `${base}elsewhere` } }],
+      elsewhere: [{ status: 200, body: { outcome: "resolved", resolution: SLEEP } }],
+    };
+    expect(await resolve(provider())).toEqual({ outcome: "answer_shape" });
+    expect(got.map((g) => g.path)).toEqual(["capabilities", "resolve"]);
+  });
+
+  it("an answer over 1 MiB: answer_shape, read no further than the limit", async () => {
+    const reason = "x".repeat((1 << 20) - 64);
+    const body = { outcome: "refused", reason };
+    const at = JSON.stringify(body).length;
+    replies = { capabilities: [CAPS], resolve: [{ status: 200, body }] };
+    expect(at).toBeLessThanOrEqual(1 << 20);
+    expect(await resolve(provider())).toMatchObject({ outcome: "refused" });
+    const over = { outcome: "refused", reason: `${reason}${"y".repeat((1 << 20) - at + 1)}` };
+    expect(JSON.stringify(over).length).toBe((1 << 20) + 1);
+    replies = { capabilities: [CAPS], resolve: [{ status: 200, body: over }] };
+    expect(await resolve(provider())).toEqual({ outcome: "answer_shape" });
+    // A body that never ends is stopped at the limit, not waited out to the time bound.
+    replies = { capabilities: [CAPS], resolve: [{ status: 200, endless: true }] };
+    const t0 = Date.now();
+    expect(await resolve(provider(30_000))).toEqual({ outcome: "answer_shape" });
+    expect(Date.now() - t0).toBeLessThan(10_000);
+  });
+
+  it("calls at once while capabilities are asked share that one request", async () => {
+    replies = {
+      capabilities: [CAPS],
+      resolve: [{ status: 200, body: { outcome: "not_found" } }],
+    };
+    const p = provider();
+    await Promise.all([resolve(p), resolve(p), resolve(p)]);
+    expect(got.filter((g) => g.path === "capabilities")).toHaveLength(1);
   });
 
   it.each([

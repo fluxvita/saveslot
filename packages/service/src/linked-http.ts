@@ -169,6 +169,41 @@ function retryAfterOf(h: string | null): number {
     : DEFAULT_RETRY_AFTER;
 }
 
+/**
+ * The body as text, read as it arrives and stopped once past `maxBytes` (undefined then: the
+ * provider's defect), so that a provider cannot make the server hold more than that for one call.
+ */
+async function readAtMost(
+  res: Response,
+  maxBytes: number,
+): Promise<string | undefined | "unreachable"> {
+  const reader = res.body?.getReader();
+  if (reader === undefined) return "";
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        return undefined;
+      }
+      parts.push(value);
+    }
+  } catch {
+    return "unreachable";
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
+/** The provider's capabilities: the calls it supports, not reached, or the key refused. */
+type Capabilities =
+  | { readonly calls: ReadonlySet<Call> }
+  | { readonly retry_after: number }
+  | { readonly key_refused: true };
+
 type Answer =
   | { readonly kind: "ok"; readonly body: Record<string, unknown> }
   | { readonly kind: "unknown_call" }
@@ -182,6 +217,8 @@ export class HttpLinkedProvider implements LinkedProvider {
   #caps:
     | { readonly calls: ReadonlySet<Call>; readonly until: number; reasked: boolean }
     | undefined;
+  /** The capabilities being asked, shared by the calls that need them meanwhile. */
+  #asking: Promise<Capabilities> | undefined;
 
   constructor(o: HttpLinkedProviderOptions) {
     this.#o = o;
@@ -209,6 +246,9 @@ export class HttpLinkedProvider implements LinkedProvider {
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        // A redirect is not followed: only 200 is an answer, a 3xx one not of the interface's
+        // shape, and the body and key are never sent on to another address.
+        redirect: "manual",
         signal: AbortSignal.timeout(this.#o.callMs ?? LINKED_CALL_MS),
       });
     } catch {
@@ -231,13 +271,9 @@ export class HttpLinkedProvider implements LinkedProvider {
       await res.body?.cancel();
       return bad();
     }
-    let text: string;
-    try {
-      text = await res.text();
-    } catch {
-      return { kind: "unreachable", retry_after: DEFAULT_RETRY_AFTER };
-    }
-    if (Buffer.byteLength(text, "utf8") > maxBytes) return bad();
+    const text = await readAtMost(res, maxBytes);
+    if (text === "unreachable") return { kind: "unreachable", retry_after: DEFAULT_RETRY_AFTER };
+    if (text === undefined) return bad();
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -247,16 +283,22 @@ export class HttpLinkedProvider implements LinkedProvider {
     return isObj(parsed) ? { kind: "ok", body: parsed } : bad();
   }
 
-  /** The calls the provider supports, asked when not kept or `again`; undefined: not reached. */
-  async #capabilities(
-    again: boolean,
-  ): Promise<
-    | { readonly calls: ReadonlySet<Call> }
-    | { readonly retry_after: number }
-    | { readonly key_refused: true }
-  > {
+  /**
+   * The calls the provider supports, asked when not kept or `again`; calls that need them while
+   * they are being asked wait for that one request.
+   */
+  #capabilities(again: boolean): Promise<Capabilities> {
     const kept = this.#caps;
-    if (!again && kept !== undefined && this.#now() < kept.until) return { calls: kept.calls };
+    if (!again && kept !== undefined && this.#now() < kept.until)
+      return Promise.resolve({ calls: kept.calls });
+    if (this.#asking === undefined)
+      this.#asking = this.#ask(again).finally(() => {
+        this.#asking = undefined;
+      });
+    return this.#asking;
+  }
+
+  async #ask(again: boolean): Promise<Capabilities> {
     const a = await this.#request("GET", "capabilities");
     if (a.kind === "unreachable") return { retry_after: a.retry_after };
     if (a.kind === "key_refused") return { key_refused: true };
