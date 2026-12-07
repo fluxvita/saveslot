@@ -400,6 +400,8 @@ export function deleteReceipt(d: DeleteResult): Line[] {
  * the deletion cancelled, each row with its new `ver` or that it no longer exists, the writes pending
  * again as before the deletion, the items put back undecided, the derived values recomputed. A
  * repeated request's receipt is rebuilt from the log and does not list the writes or derived values.
+ * `kept_superseded`, `kept_effective` and `rejudged` are not written: they are always empty in this
+ * version (07-scope-v1 §7, "Cancelling a deletion provided from 0.4.0 on"); whoever lets re-judging in renders them here.
  */
 export function cancelReceipt(r: ResolveResult): Line[] {
   const x = r as unknown as R;

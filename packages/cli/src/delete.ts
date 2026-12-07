@@ -43,6 +43,9 @@ interface Done {
   readonly lines: Line[];
 }
 
+/** An item's ID, as `pending resolve` takes it: the exact shape, so a mistyped one is a usage error. */
+export const ITEM_ID = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
+
 /** The sources given with `--source`: at least one, each a source's ID. */
 function sourcesOf(given: readonly string[]): `s_${string}`[] {
   if (given.length === 0 || given.some((x) => !/^s_\S+$/.test(x))) {
@@ -130,7 +133,7 @@ export async function deleteCancel(
   io: DeleteIO,
 ): Promise<Done> {
   const [id, ...extra] = args;
-  if (id === undefined || extra.length > 0 || !/^pi_[0-9A-Z]+$/.test(id)) {
+  if (id === undefined || extra.length > 0 || !ITEM_ID.test(id)) {
     throw new UsageError(TEXTS.deleteCancelArgs);
   }
   if (!yes) {

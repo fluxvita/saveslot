@@ -453,7 +453,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 
 ## 4. 命令清单
 
-全局参数：`--home <目录>`（主目录，缺省 `~/.saveslot`：配置、凭证、本机服务的运行目录与套接字都在它下面）、`--profile <名字>`、`--json`（输出契约的结构化结果，见第 6 节）、`--limit` / `--cursor`（分页，同契约）、`--untrusted-tags`（6.4）。服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`，4.1、4.2）只管本机，全局参数里只收 `--home`，给了别的是用法错误；它们也没有 `--json` 输出。`server …` 只取环境变量（4.1），不收全局参数。`--yes`（非交互式确认，见第 5 节）不是全局参数，只有要确认的命令收它：`setup`、`slot remove`、`connections revoke`、`pending resolve`、`delete apply`、〔P3 起〕`delete cancel`、`export`、`import`；`saveslot delete --source … --yes` 缺绑定令牌，按 5.4 拒绝（退出码 8）；别的命令给了是用法错误。`saveslot --version`（单独使用）打印这个 saveslot 的版本并退出 0：与服务在 `/health` 报的、`saveslot start` 比较的、`saveslot status` 写作"这个 saveslot"的是同一个版本；不连服务。`saveslot --help` 打印用法。"出现于"列对应第 7 节的实现步骤。
+全局参数：`--home <目录>`（主目录，缺省 `~/.saveslot`：配置、凭证、本机服务的运行目录与套接字都在它下面）、`--profile <名字>`、`--json`（输出契约的结构化结果，见第 6 节）、`--limit` / `--cursor`（分页，同契约）、`--untrusted-tags`（6.4）。服务组命令（`init`、`start`、`stop`、`status`、`service`、`doctor`、`config`、`mcp`，4.1、4.2）只管本机，全局参数里只收 `--home`，给了别的是用法错误；它们也没有 `--json` 输出。`server …` 只取环境变量（4.1），不收全局参数。`--yes`（非交互式确认，见第 5 节）不是全局参数，只有要确认的命令收它：`setup`、`slot remove`、`connections revoke`、`pending resolve`、`delete apply`、`delete cancel`、`export`、`import`；`saveslot delete --source … --yes` 缺绑定令牌，按 5.4 拒绝（退出码 8）；别的命令给了是用法错误。`saveslot --version`（单独使用）打印这个 saveslot 的版本并退出 0：与服务在 `/health` 报的、`saveslot start` 比较的、`saveslot status` 写作"这个 saveslot"的是同一个版本；不连服务。`saveslot --help` 打印用法。"出现于"列对应第 7 节的实现步骤。
 
 `saveslot <命令> --help` 只打印这条命令的用法行与全局参数：两个词的命令按第一个词，如 `saveslot pending show --help` 列出 `pending` 的几行；`setup --help` 写它自己的各个参数（3.3）；服务组命令各有自己的一段（4.1、4.2）。不是命令的词带 `--help` 时打印全部命令。
 

@@ -411,12 +411,11 @@ export const TEXTS = {
     "saveslot delete status is not in this version: a deletion's grace period shows on its receipt",
   ),
   deleteCancelArgs: s("give one deletion's ID: saveslot delete cancel <pi_…>"),
-  deleteCancelAsk: s(
-    "Cancel the deletion, putting back what it deleted and judging again the writes made since on those rows:",
-  ),
+  deleteCancelAsk: s("Cancel the deletion, putting back what it deleted:"),
   deleteCancelNoTerminal: s(
     "not run: stdin is no terminal to ask on. To cancel without a question: saveslot delete cancel <pi_…> --yes",
   ),
+  graceEnded: s("its grace period ended"),
   cancelUnknown: s(
     "the connection broke before the answer: it is not known whether the deletion was cancelled. Run saveslot delete cancel <pi_…> again: one cancelled already gives its receipt again",
   ),

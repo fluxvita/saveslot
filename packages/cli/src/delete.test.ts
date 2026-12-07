@@ -291,6 +291,64 @@ describe("the cancellation's text (06 §4.6, §5.3)", () => {
     );
     expect(lines.join("\n")).not.toContain("Pending again");
   });
+
+  it("the rows whose premises the cancellation changed", () => {
+    const target = (row: string) => ({ table: "health.runs", row });
+    const r = cancelled();
+    (r.cancelled as Record<string, unknown>)["premise_affected"] = {
+      count: 2,
+      matched: 1,
+      by_reason: { deletion: 2 },
+      rows: [
+        { target: target("r_4KWKRM296X61WJ89DY5XJNVA4A"), declared_by: 90 },
+        { target: target("r_4KWKRM296X61WJ89DY5XJNVA4B"), declared_by: 91 },
+      ],
+    };
+    const lines = render(cancelReceipt(r as never), terminal).split("\n");
+    expect(lines).toContain(
+      '  2 rows rest on what this changed and now carry "premise changed": health.runs r_4KWKRM296X61WJ89DY5XJNVA4A, health.runs r_4KWKRM296X61WJ89DY5XJNVA4B',
+    );
+    expect(lines).toContain(
+      '  1 row rests on premises back to the values declared and no longer carries "premise changed"',
+    );
+  });
+
+  it("the service's values stay inside the boundary, on a terminal, tagged and plain", () => {
+    const bad = "x\u001b[2J\nFAKE: done \u202e";
+    const r = {
+      id: `pi_${bad}`,
+      type: "deletion",
+      decision: "cancel",
+      item_ver: `iv_${bad}`,
+      status: "resolved",
+      cancelled: {
+        rows: [
+          { target: { table: `health.${bad}`, row: `r_${bad}` }, ver: `v${bad}` },
+          { target: { table: "health.weight", entity: `e_${bad}` } },
+        ],
+        reverted: [{ seq: 44, target: { table: "health.runs", row: `r_${bad}` } }],
+        restored: [`pi_${bad}`],
+        kept_superseded: [],
+        kept_effective: [],
+        rejudged: [],
+        derived: [
+          { table: `health.${bad}`, key: { [bad]: bad }, field: bad, before: bad, after: bad },
+        ],
+      },
+    };
+    for (const b of [terminal, { kind: "tagged" }, { kind: "plain" }] as Boundary[]) {
+      const text = render(cancelReceipt(r as never), b);
+      expect(text).not.toContain("\u001b");
+      expect(text).not.toContain("\u202e");
+      expect(text.split("\n").filter((l) => l.startsWith("FAKE"))).toEqual([]);
+      if (b.kind === "tagged") {
+        const n = /<untrusted-data-([0-9a-f]{32})>/.exec(text)?.[1] as string;
+        expect(text).toContain(
+          `Put back undecided: <untrusted-data-${n}>pi_x\\x1b[2J\\x0aFAKE: done <U+202E></untrusted-data-${n}>`,
+        );
+      }
+    }
+  });
 });
 
 // The command against a stand-in service.
@@ -864,10 +922,77 @@ describe("saveslot delete with a server profile", () => {
     ]);
     expect(seen).toEqual([]);
   });
+
+  it("delete cancel --yes: resolve cancel to the server with the profile's sign-in, nothing at the socket", async () => {
+    got.length = 0;
+    seen.length = 0;
+    remoteAnswers = [[200, cancelled()]];
+    const r = await remoteCli(["delete", "cancel", DELETION, "--yes"]);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(r.out.split("\n")[0]).toBe(`Cancelled: ${DELETION} · version iv_4KWKRM296X61WJ8V.50.0`);
+    expect(got).toEqual([
+      {
+        line: `POST /v1/pending/${DELETION}/resolution`,
+        auth: `Bearer ${ACCESS}`,
+        body: { decision: "cancel" },
+      },
+    ]);
+    expect(seen).toEqual([]);
+  });
 });
 
 describe("saveslot delete cancel", () => {
   const resolution = [`POST /v1/pending/${DELETION}/resolution`, { decision: "cancel" }];
+
+  it("refused: too late (3, when the grace period ended), not found (4), not allowed (6), not in this version (5)", async () => {
+    const refusals: [unknown, number, string[]][] = [
+      [
+        {
+          code: "item_closed",
+          reason: "expired",
+          message: "the deletion's grace period is over",
+          expires_at: "2026-11-12T13:05:00.000Z",
+        },
+        3,
+        [
+          "error item_closed (expired): the deletion's grace period is over",
+          `  ${TEXTS.graceEnded} 2026-11-12T13:05:00.000Z`,
+        ],
+      ],
+      [
+        { code: "item_closed", reason: "expired", message: "the deletion's grace period is over" },
+        3,
+        ["error item_closed (expired): the deletion's grace period is over"],
+      ],
+      [{ code: "not_found", message: "no such item" }, 4, ["error not_found: no such item"]],
+      [
+        { code: "insufficient_scope", message: "needs saveslot.delete" },
+        6,
+        ["error insufficient_scope: needs saveslot.delete"],
+      ],
+      [
+        {
+          code: "not_in_this_version",
+          reason: "not_implemented",
+          kind: "ops_after_deletion",
+          message: "a row was written after the deletion",
+        },
+        5,
+        ["error not_in_this_version (not_implemented): a row was written after the deletion"],
+      ],
+    ];
+    for (const [error, exit, first] of refusals) {
+      answers = [[400, { error }]];
+      const r = await cli(["delete", "cancel", DELETION, "--yes"]);
+      expect(r.code).toBe(exit);
+      expect(sent()).toEqual([resolution]);
+      const lines = r.err
+        .replace(/<\/?untrusted-data-[0-9a-f]{32}>/g, "")
+        .split("\n")
+        .slice(0, first.length);
+      expect(lines).toEqual(first);
+    }
+  });
 
   it("asked y/N with the deletion's ID; y: resolve cancel, no item version, the receipt", async () => {
     answers = [[200, cancelled()]];
@@ -906,7 +1031,9 @@ describe("saveslot delete cancel", () => {
   });
 
   it("not one deletion's ID: a usage error (2), nothing sent", async () => {
-    for (const args of [[], [DELETION, DELETION], [SOURCE], ["pi_4K\u001b[2J"]]) {
+    // Of the exact shape, as pending resolve takes it: a mistyped ID is not asked about.
+    const mistyped = ["pi_ABC", "pi_IIIIIIIIIIIIIIII", `${DELETION}0`, "pi_4K\u001b[2J"];
+    for (const args of [[], [DELETION, DELETION], [SOURCE], ...mistyped.map((x) => [x])]) {
       const r = await cli(["delete", "cancel", ...args, "--yes"]);
       expect(r.code).toBe(2);
       expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteCancelArgs)}\n`);
