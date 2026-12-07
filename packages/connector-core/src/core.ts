@@ -237,6 +237,19 @@ export interface ConnectorCore {
    * the subscriptions removed, which the host must revoke, as with `unsubscribe`.
    */
   forgetAccount(account: string): Promise<{ readonly connections: readonly string[] }>;
+  /**
+   * Removes one source account of `account` and everything kept for it, in one transaction: its
+   * connections (their credentials answer 401 from then on), layouts, records, idempotency keys, and
+   * the subscriptions that take from it, with what they set aside and their row maps. Gives the
+   * service connections of those subscriptions, which the host must revoke, as with `unsubscribe`.
+   * Rows already synced into a slot stay there. `404` (`reason: source_account`) when the source
+   * account is not the account's, or is already removed: a call made again after one that succeeded
+   * gets that, and has nothing left to revoke.
+   */
+  forgetSourceAccount(
+    account: string,
+    sourceAccount: string,
+  ): Promise<{ readonly connections: readonly string[] }>;
 }
 
 export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCore {
@@ -720,6 +733,31 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
           [account],
         );
         await tx.query(`delete from ${s}.source_accounts where account = $1`, [account]);
+        return {
+          connections: rows.flatMap((r) => (r.kernel_connection ? [r.kernel_connection] : [])),
+        };
+      });
+    },
+
+    async forgetSourceAccount(account, sourceAccount) {
+      return ctx.db.transaction(async (tx) => {
+        // Taken first, and held: a write into it under way commits before (a write takes it
+        // `for no key update`), and one after finds it gone.
+        const { rows: found } = await tx.query(
+          `select id from ${s}.source_accounts where id = $2 and account = $1 for update`,
+          [account, sourceAccount],
+        );
+        if (found.length === 0)
+          throw new CoreError(404, "not_found", "no such source account", {
+            reason: "source_account",
+          });
+        const { rows } = await tx.query<{ kernel_connection: string | null }>(
+          `delete from ${s}.subscriptions where source_account_id = $1 returning kernel_connection`,
+          [sourceAccount],
+        );
+        // The rest goes with it: connections and their idempotency keys, layouts and their tables,
+        // records (each references the source account `on delete cascade`).
+        await tx.query(`delete from ${s}.source_accounts where id = $1`, [sourceAccount]);
         return {
           connections: rows.flatMap((r) => (r.kernel_connection ? [r.kernel_connection] : [])),
         };

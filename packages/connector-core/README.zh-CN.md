@@ -26,6 +26,7 @@ connector-core 是**库，不是服务**。宿主服务创建它，把它挂在�
 - [安装](#安装)
 - [在宿主里创建](#在宿主里创建)
 - [连接连接器](#连接连接器)
+- [断开，或删除一个来源](#断开或删除一个来源)
 - [连接器上报的数据](#连接器上报的数据)
 - [查看来源的记录](#查看来源的记录)
 - [各语言里的名字](#各语言里的名字)
@@ -121,6 +122,27 @@ await sdk.revoke(deletedRecords);
 ```
 
 宿主调用 `disconnect`，或者同一次安装再连接一次，凭证就失效。无论哪种原因，之后每次调用都返回 **`401 unauthenticated`**，SDK 不重试：由宿主让用户重新登录，再连接一次拿新凭证。在后台同步的手机会停下，等用户下次打开 App 时提示。
+
+## 断开，或删除一个来源
+
+停掉一个连接，和删掉一个来源上报的东西，是两个调用；宿主按自己对各个来源的数据政策选：
+
+```ts
+// 停掉一个连接：它的凭证从此返回 401。来源账户、它的记录和订阅都保留，再连接时接着用。
+await core.disconnect(account, connection.id);
+
+// 删除这个来源账户和为它保存的一切，在一个事务里。
+const { connections } = await core.forgetSourceAccount(account, connection.sourceAccount);
+for (const id of connections) await revokeServiceConnection(id); // 宿主自己调服务吊销
+```
+
+`forgetSourceAccount` 删除这个来源账户的连接（每次安装的凭证从此都返回 401）、结构、记录和幂等键，以及从它取数据的订阅和这些订阅放在一边的记录。返回这些订阅用的服务连接，宿主要吊销，和 `unsubscribe` 一样。正在写进这个来源账户的写入先做完，再和其余的一起删掉。
+
+- Slot 里已同步的数据不受影响，归用户自己管理：它们已经是 slot 自己的数据。从调用的那一刻起，不再往 slot 里同步。删除来源后，不要对用户说 slot 里的副本也删了。
+- 这一步不可逆：connector-core 为这个来源保存的东西都没了。
+- 只能删这个账号自己的来源账户：别的账号的返回 `404 not_found`（`reason: source_account`），什么也不删。
+- 已经删掉的来源账户再调一次，返回 `404 not_found`（`reason: source_account`）：宿主可以当作已完成，没有剩下要吊销的。
+- 同一个来源再连接，是一个新的来源账户，里面什么也没有。
 
 ## 连接器上报的数据
 
@@ -295,6 +317,7 @@ sequenceDiagram
 | `catchUp()` | 同步所有落后的订阅；清掉过期的幂等键。 |
 | `idle()` | 等进行中的同步结束（测试、停机时用）。 |
 | `forgetAccount(account)` | 删除为这个账号保存的一切：连接、记录、订阅。返回 `{ connections }`：它的订阅用的服务连接，要吊销。 |
+| `forgetSourceAccount(account, sourceAccount)` | 删除这个账号的一个来源账户和为它保存的一切：连接、结构、记录、从它取数据的订阅。返回 `{ connections }`：这些订阅用的服务连接，要吊销。不是这个账号的或已经删掉的，`404`（[断开，或删除一个来源](#断开或删除一个来源)）。 |
 
 ### 辅助函数
 

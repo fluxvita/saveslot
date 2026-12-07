@@ -1121,3 +1121,20 @@ describe("forgetting an account with subscriptions", () => {
     expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
   });
 });
+
+describe("forgetting a source account with subscriptions", () => {
+  it("stops their syncs, gives their service connections, and leaves the rows already synced in the slot", async () => {
+    const { sourceAccount, token } = await source();
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    expect(await core.forgetSourceAccount("acc_ada", sourceAccount)).toEqual({
+      connections: [sub.connection],
+    });
+    expect(await core.subscriptions("acc_ada")).toEqual([]);
+    sent.length = 0;
+    await core.catchUp();
+    expect(sent).toEqual([]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+  });
+});
