@@ -156,6 +156,11 @@ const KEYED_BODIES = (
       limits: { rows: 1, bytes: 1024 },
     },
   ],
+  [
+    "catalog",
+    "POST",
+    { tenant: s.tenant, caller: s.caller, targets: [{ target: s.target, structure_version: "1" }] },
+  ],
   ["channels", "POST", { tenant: s.tenant, caller: s.caller }],
   ["channel_tables", "POST", { tenant: s.tenant, channel: s.channel, caller: s.caller }],
 ];
@@ -221,7 +226,7 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
     cases.push({ name, problems });
   }
 
-  await run("capabilities: interface version 1 and its four calls", async (p) => {
+  await run("capabilities: interface version 1 and its five calls", async (p) => {
     const { status, body } = await send("capabilities", { method: "GET" });
     if (status !== 200) return void p.push(`HTTP ${status}, not 200`);
     p.push(...validate(LINKED_PROVIDER_SCHEMAS.capabilities.answer, body));
@@ -411,6 +416,36 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
     for (const [i, t] of (a["tables"] as R[]).entries())
       p.push(...resolutionProblems(t, `/tables/${i}`));
   });
+
+  await run(
+    "catalog: one entry a target asked, its facts, a target it does not have unavailable",
+    async (p) => {
+      if (resolution === undefined) return void p.push("not checked: the target did not resolve");
+      const targets = [
+        { target: s.target, structure_version: String(resolution["structure_version"]) },
+        { target: s.missingTarget, structure_version: "1" },
+      ];
+      const a = await call("catalog", { tenant: s.tenant, caller: s.caller, targets }, p);
+      if (a === undefined) return;
+      const entries = a["entries"] as R[];
+      for (const t of targets) {
+        const mine = entries.filter((e) => e["target"] === t.target);
+        if (mine.length !== 1) p.push(`${mine.length} entries for ${t.target}, not one`);
+      }
+      if (entries.length !== targets.length)
+        p.push(`${entries.length} entries for ${targets.length} targets asked`);
+      const missing = entries.find((e) => e["target"] === s.missingTarget);
+      if (missing !== undefined && missing["unavailable"] !== true)
+        p.push("a target it does not have is not unavailable");
+      const known = entries.find((e) => e["target"] === s.target);
+      if (known !== undefined && known["unavailable"] !== true) {
+        const e = known["earliest"];
+        const l = known["latest"];
+        if (typeof e === "string" && typeof l === "string" && instant(e) > instant(l))
+          p.push("earliest is after latest");
+      }
+    },
+  );
 
   await run("channel_tables: a channel it does not have, not_found", async (p) => {
     const a = await call(

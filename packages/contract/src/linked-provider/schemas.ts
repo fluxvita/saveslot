@@ -13,7 +13,13 @@ import { FIELD_TYPES } from "@fluxvita/saveslot-contract-core";
 export const LINKED_PROVIDER_INTERFACE_VERSION = 1;
 
 /** The calls of interface version 1, each after the provider's address and `/`. */
-export const LINKED_PROVIDER_CALLS = ["resolve", "read", "channels", "channel_tables"] as const;
+export const LINKED_PROVIDER_CALLS = [
+  "resolve",
+  "read",
+  "catalog",
+  "channels",
+  "channel_tables",
+] as const;
 export type LinkedProviderCall = (typeof LINKED_PROVIDER_CALLS)[number];
 
 /** The longest text of the provider's saveslot keeps (a reason, a description, a name), in code points. */
@@ -221,6 +227,61 @@ export const LINKED_PROVIDER_SCHEMAS = {
     }),
     answer: schema("channels.answer", {
       oneOf: [outcome("channels", { channels: { type: "array", items: channel } }, ["channels"])],
+    }),
+  },
+  catalog: {
+    request: schema("catalog.request", {
+      type: "object",
+      properties: {
+        tenant: nonEmpty,
+        caller,
+        targets: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: { target: nonEmpty, structure_version: nonEmpty },
+            required: ["target", "structure_version"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["tenant", "caller", "targets"],
+      additionalProperties: false,
+    }),
+    answer: schema("catalog.answer", {
+      oneOf: [
+        outcome(
+          "catalog",
+          {
+            entries: {
+              type: "array",
+              items: {
+                oneOf: [
+                  {
+                    type: "object",
+                    properties: {
+                      target: nonEmpty,
+                      rows: { type: "integer", minimum: 0 },
+                      earliest: moment,
+                      latest: moment,
+                    },
+                    required: ["target"],
+                    additionalProperties: false,
+                  },
+                  {
+                    type: "object",
+                    properties: { target: nonEmpty, unavailable: { const: true } },
+                    required: ["target", "unavailable"],
+                    additionalProperties: false,
+                  },
+                ],
+              },
+            },
+          },
+          ["entries"],
+        ),
+      ],
     }),
   },
   channel_tables: {

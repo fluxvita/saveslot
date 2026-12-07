@@ -27,7 +27,7 @@ describe("the conformance kit", () => {
   it("the fake provider passes every case", async () => {
     const r = await failing();
     expect(r.failed).toEqual([]);
-    expect(r.all).toBe(11);
+    expect(r.all).toBe(12);
   });
 
   it.each([
@@ -45,6 +45,7 @@ describe("the conformance kit", () => {
     ["capabilities_key_only", "the key"],
     ["null_time_row", "read: rows"],
     ["ignores_fields", "read: rows"],
+    ["catalog_drops_target", "catalog:"],
   ] as const)("a provider that %s fails the case that starts '%s'", async (defect, starts) => {
     const r = await failing([defect]);
     expect(r.failed.map((c) => c.name).some((n) => n.startsWith(starts))).toBe(true);

@@ -35,7 +35,9 @@ export type FakeDefect =
   /** Gives a row whose time is null, as though it were in the range. */
   | "null_time_row"
   /** Gives every field whatever `fields` asks for. */
-  | "ignores_fields";
+  | "ignores_fields"
+  /** Leaves a target it does not have out of a catalog answer. */
+  | "catalog_drops_target";
 
 const TENANT = "tn_FAKEPROVIDERTENANT000000";
 const VERSION = "2";
@@ -123,6 +125,7 @@ export async function fakeLinkedProvider(
           calls: [
             "resolve",
             "read",
+            "catalog",
             "channels",
             ...(has("missing_call") ? [] : ["channel_tables"]),
           ],
@@ -183,6 +186,26 @@ export async function fakeLinkedProvider(
             },
           ],
         });
+      case "POST catalog": {
+        const targets = (body["targets"] ?? []) as { target: string }[];
+        return answer({
+          outcome: "catalog",
+          entries: targets.flatMap((t): Record<string, unknown>[] =>
+            t.target === FAKE_SCENARIO.target
+              ? [
+                  {
+                    target: t.target,
+                    rows: ROWS.length,
+                    earliest: ROWS[0]?.start_at.replace(/\[.*\]$/, ""),
+                    latest: ROWS.at(-1)?.start_at.replace(/\[.*\]$/, ""),
+                  },
+                ]
+              : has("catalog_drops_target")
+                ? []
+                : [{ target: t.target, unavailable: true }],
+          ),
+        });
+      }
       case "POST channel_tables":
         if (body["channel"] !== FAKE_SCENARIO.channel) return answer({ outcome: "not_found" });
         return answer({
