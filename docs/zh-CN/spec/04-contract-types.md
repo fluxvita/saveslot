@@ -2153,6 +2153,56 @@ interface SlotsRemoveResult {
 { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "spare", "sv": 1, "removed_at": "2026-11-19T10:00:00Z" }
 ```
 
+### 8.7 `channels.list` / `channels.tables`
+
+外部只读表的通道：账户下的通道，与一个通道能给的表（02-architecture「外部只读表的提供方」）。形状与提供方接口的 `channels`、`channel_tables` 应答相同，另加本租户里已经指向它的外部只读表（`registered`）；只管理、不读数据。提供方给的文字都是 `UntrustedText`。
+
+```ts
+/** channels.list 不带参数。 */
+interface ChannelsListParams {}
+
+interface ChannelsListResult {
+  channels: Array<{
+    channel: string;               // 通道的 ID，channels.tables 用它
+    name: UntrustedText;
+    connected: boolean;
+    last_sync?: Instant;           // 连上了：最近一次同步
+    failing?: boolean;             // 连上了：最近一次同步失败
+    connect_at?: UntrustedText;    // 没连上：去哪里连（用户在浏览器里打开）
+    tables: TableName[];           // 它能给的表
+  }>;
+}
+
+interface ChannelsTablesParams {
+  channel: string;                 // 不存在报 not_found（channel）
+}
+
+interface ChannelsTablesResult {
+  channel: string;
+  tables: Array<{
+    table: TableName;
+    target: string;                // 加成外部只读表时 link.target 填它
+    fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
+    time: { type: "event"; field: FieldName } | { type: "none" };
+    structure_version: string;
+    default_window_days?: number;
+    /** 本租户里已经指向它的外部只读表，在凭证可见的 slot 里；没有时为空数组。 */
+    registered: Array<{
+      slot: SlotName;
+      table: TableName;
+      structure_version: string;   // 登记时的结构版本
+      newer?: true;                // 提供方的结构比登记时新：用 change_link_target 重新指向才用上
+    }>;
+  }>;
+}
+```
+
+例：
+
+```json
+{ "channels": [{ "channel": "ch_watch", "name": "Watch", "connected": true, "last_sync": "2026-12-07T04:00:00Z", "tables": ["sleep"] }] }
+```
+
 ## 9. 错误
 
 ```ts
