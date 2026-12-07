@@ -595,7 +595,7 @@
 }
 ```
 
-`apply`：更新 `slots` 的当前策略指针。`v` ≥ 2 时先核对：这个 slot 存在（没有被移除），且 `policy.policy_version` 等于它当前的策略版本加 1；不符时 `apply` 停止（不一致）。还核对键与 `v` 相符：`v` = 3 而 `policy` 里没有 `undo_revoke_others: "user_confirms"`，或 `v` ≤ 2 而带了这个键，`apply` 停止（不一致）。
+`apply`：更新 `slots` 的当前策略指针。`v` ≥ 2 时先核对：这个 slot 存在（没有被移除），且 `policy.policy_version` 等于它当前的策略版本加 1；不符时 `apply` 停止（不一致）。键与 `v` 不符（`v` = 3 而 `policy` 里没有 `undo_revoke_others: "user_confirms"`，或 `v` ≤ 2 而带了这个键）是形状不合，解析时就报「事件不合法」（§1.6），`apply` 停止，导入报 `import_rejected`。
 
 **以后的策略键怎么叠上来**：一个键只在偏离缺省时出现，各自要求一个更高的 `v`；一条策略事件的 `v` 是它出现的键里要求最高的那个（都没有时是 1 或 2），`apply` 核对出现的键与 `v` 相符。保留的 `high_impact`、`user_session_only` 启用时照这个办法。所以不用某个键的 slot，写下的字节与没有这个键时相同。`slot.policy_set` 不论哪个 `v` 都不算记录：只改过策略的 slot 仍能用 `slots.remove` 移除。
 
@@ -1304,7 +1304,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - **第一版不出现这一种**：宽限期内受这项删除影响的行上不能解决事项（data-model「删除 · 撤回与宽限期」），被去掉候选的事项撤回时要么仍未决（走上一条），要么已在宽限期内被取代（不放回）。格式留着，供放开那条限制时用：撤回删除时事项**已经解决**的，不产生 `item.refreshed`，原事项的解决不动。放回来的候选按撤回时的当前状态重新判定，由撤回事件逐项重述：与当前生效值同值的项，按普通规则成为 `dropped`（没指证据）或 `corroborated`（指了证据）；否则仍是 `candidate`。只要还有一项是 `candidate`，随后一条 `item.created`（成因 `restored_candidate`）为这个候选另开事项，新事项里它的 `items` 只含仍是候选的那几项。回执的 `rejudged` 按候选给一条：还有项是候选记 `reopened`；否则有项成了佐证记 `corroborated`，全部成了 `dropped` 记 `dropped`。
 - `target` 各键的出现条件：`dropped_candidates` 只随 `entries_deleted`，`restored_candidates` 随 `entries_restored`，或随 `entries_deleted`（同一次删除里既有候选离开、又有候选回来时：有候选离开就取 `entries_deleted`，只有候选回来才取 `entries_restored`），出现时非空；`by_event` 在 `entries_deleted`、`entries_restored` 时没有，其余成因必有；`writer_had_read` 在 `target_overwritten`（恒为 `false`）与 `references_changed` 时必有，其余成因没有；`merge_base_op` 对每种成因都可缺，给出时是刷新后的合并基。
 - **回退类的待确认事项**（提议是一次 `undo`）：刷新时按当前状态重新判定，`scope_valid` 取这次确认会写回的区间（与确认时的判定相同），`impact/*` 取同一次 `undo` 按当前状态重判的结果（确认的判定不算高影响 ①，列不出会被覆盖的段）；两次判定列出的回退条目相同。两组块各列各自的 `deps`：`scope_valid` 的出自确认的判定，`impact/*` 的出自 `undo` 的重判。只有 `deps` 变了，内容也算变了：事项刷新、版本换新（与确认哈希把 `deps` 算在内一致）。重判之后既没有要写回的项、也没有要遮住或回掉的写入时，不刷新，改发 `item.superseded`（`nothing_to_revert`）。写入方读过事项时照旧是 `overwritten`：那种情形本来就不刷新，也就没有要替代的刷新。
-- `apply`：事项版本换成本操作号。`target.other_writer` 本身就是"成立过"的记录，`apply` 不另记：一个事项是否"成立过"，从日志读——这个事项有一条成因为 `other_writer` 的 `item.created`，或一条带 `target.other_writer` 的 `item.refreshed`，就算成立过，之后一直算。物化成 `pending_items` 的一列随之后一次租户存储格式升级加；加列的那一步按日志给已有的行填，不一律记为没有（§5.12）。
+- `apply`：事项版本换成本操作号。`target.other_writer` 本身就是"成立过"的记录，`apply` 不另记：一个事项是否"成立过"，从日志读（只读这个事项所在行的 item 事件，§5.12）——这个事项有一条成因为 `other_writer` 的 `item.created`，或一条带 `target.other_writer` 的 `item.refreshed`，就算成立过，之后一直算。物化成 `pending_items` 的一列随之后一次租户存储格式升级加；加列的那一步按日志给已有的行填，不一律记为没有（§5.12）。
 
 #### `item.superseded`
 
@@ -1602,7 +1602,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
 | 派生表、分组映射、派生读集 | `write.derived`（含切换里填表的那些）；`schema.switched`（规则版本变了的派生表换空的新物理表，原有的映射不再被持有） |
-| 待处理事项及其条目（"成立过"不物化，从日志读，见 §5.8 `item.refreshed`；之后加成 `pending_items` 的一列时，升级那一步按日志填已有的行，不记为没有——否则已经成立过的事项在升级后会让连接实例确认） | `item.*`；`deletion.confirmed` / `deletion.cancelled`（`deletion` 事项本身、`superseded_items`、`restored_items`） |
+| 待处理事项及其条目（"成立过"不物化，从日志读，见 §5.8 `item.refreshed`；读的范围只是这个事项所在行的 item 事件，用到它的确认、事项详情与刷新都已载入这一行，不扫整个租户的日志，代价随这一行的事项事件数，不随租户的大小；之后加成 `pending_items` 的一列时，升级那一步按日志填已有的行，不记为没有——否则已经成立过的事项在升级后会让连接实例确认） | `item.*`；`deletion.confirmed` / `deletion.cancelled`（`deletion` 事项本身、`superseded_items`、`restored_items`） |
 | 数据标记 `disputed`、`awaiting`、`flagged` | 未决事项的 `target` 与 `scope_valid` |
 | 键索引 `external_keys`（来源键 → 行，状态"在"、"冻结"及冻结它的删除 ID 集合，"已让出"的行） | `schema.compiled` 的 `compiled`（表的 `external_key`）；`write.base` 的键字段项；`write.head` 的 `ops/<i>/target.key_from`（同一操作里键字段项在时）；`deletion.confirmed` 的 `positions`（冻结）与 `results/*`；`deletion.cancelled`（解冻）；`deletion.executed`（重算持有者）；`schema.switched`（按新版表重建） |
 | 前提声明 `premise_decls` | `write.head` 的 `ops/<i>/premises/<j>`、`ops/<i>/premise_valid/<j>`；`premise.changed`；`deletion.confirmed` 的 `positions`（列到 `premise_valid` 的声明，范围改按整条时间线）；`deletion.cancelled`（范围恢复）；`deletion.executed`（清空业务时间） |
