@@ -20,6 +20,7 @@ export {
   type CatalogInput,
   type CatalogResult,
   catalogInTx,
+  deletionOverdueNotices,
   MAX_NOTICES,
   type NoticeCaller,
   type NoticeRefs,
