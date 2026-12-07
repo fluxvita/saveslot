@@ -330,7 +330,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
 
   一份草稿里有几张外部只读表时逐个解析：遇到第一个 `unavailable` 就停，整份草稿拒绝；两个明细码对所有指向一起给出。
 - **读时按登记的结构版本**：源头的表结构会变。提供方能按登记时的结构版本给，就照旧给：源头结构变新了，已有的外部只读表照常能读，不用人去动。那个版本给不了了，提供方明说，并附它现在的结构版本；内核报 `invalid_argument`（`reason: "linked_structure_changed"`），附 `table`、登记时的结构版本与提供方现在的结构版本，提示在草稿里给这张表的 `link` 写 `"refresh": true` 重新解析（data-model「外部只读表的改动」：同一个 `target` 也再问提供方，按 `change_link_target` 的规则对字段）。不可重试：等一等不会好，重新解析一次就好。
-- **提供方给回的东西内核用不了**：解析时给回的表定义不合 schema 文档自己的规则：提供方的回答当作外来、未定类型的输入，在编译与写日志之前逐项查，与草稿里的字段同一套规则：名字的写法与长度、保留名、不分 ASCII 大小写重名、至多 200 个字段、类型（没有 `ref`）、精度 0–12、枚举的取值、说明（非空、至多 500 个码点、除 tab 与换行外不含控制字符、不含边界标记）、时间类型只能是事件类或无时间类且事件类的时间字段是它的日期或时刻字段、结构版本（非空、至多 256 个码点、不含控制字符）、缺省窗口（正整数天）；提供方抛出的错误、接口没有的回答也算，或者读时提供方声称按登记的结构版本给、给回的行却和编译结果的类型对不上：报 `internal`，附 `incident`（[`04-contract.md`](04-contract.md) 错误码表里的 `internal`）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志（`internal` 带 `linked_problem`，§9），不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」；也不用 `linked_structure_changed`：那是提供方明说给不了那个版本。
+- **提供方给回的东西内核用不了**：解析时给回的表定义不合 schema 文档自己的规则：提供方的回答当作外来、未定类型的输入，在编译与写日志之前逐项查，与草稿里的字段同一套规则：名字的写法与长度、保留名、不分 ASCII 大小写重名、至多 200 个字段、类型（没有 `ref`）、精度 0–12、枚举的取值、说明（非空、至多 500 个码点、除 tab 与换行外不含控制字符、不含边界标记）、时间类型只能是事件类或无时间类且事件类的时间字段是它的日期或时刻字段、结构版本（非空、至多 256 个码点、不含控制字符）、缺省窗口（正整数天）；提供方抛出的任何东西都算（`provider_error`：一律不透传，不带它的文字、名字或任何码），接口没有的回答也算。提供方客户端要说自己的情形（部署的密钥被拒）用接口的回答，不靠抛错误：回答 `key_refused`，报 `internal`，`linked_problem` 为 `key_refused`，或者读时提供方声称按登记的结构版本给、给回的行却和编译结果的类型对不上：报 `internal`，附 `incident`（[`04-contract.md`](04-contract.md) 错误码表里的 `internal`）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志（`internal` 带 `linked_problem`，§9），不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」；也不用 `linked_structure_changed`：那是提供方明说给不了那个版本。
 - **提供方给的原因是外来内容**：至多 512 个码点（初值，08），超出的截断，并带 `provider_reason_truncated: true` 标明；MCP 里与别的用户可控内容一样放在边界之内、按同样的规则转义，不出现在边界之外（[`05-surfaces.md`](05-surfaces.md) 第 5 节「不可信边界」）；服务日志不记它，只记明细码。
 - **提供方拒绝加的理由只有两类**：`target` 不存在或不属于这个租户；提供方自己对提交方的规则。按数据源条款过滤一律在读时做、标 `linked_filtered`，从来不是拒绝加的理由。
 - **接口**：内核向提供方的调用走内网 HTTP，接口写成 JSON Schema，附一致性用例：解析 `target`、读行、批量取目录信息、列通道、列通道的表。**版本与能力**：内核与提供方分开发布，内核先问提供方支持哪些调用；提供方遇到不认识的调用明确回答「不支持」，内核报 `linked_unsupported`，不因为对方旧而出怪错。
@@ -1023,7 +1023,7 @@ interface AnchorStore {
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
-  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定（`answer_shape`、`provider_error`、`no_fields`、`too_many_fields`、`field_name`、`duplicate_field`、`field_type`、`description`、`enum_without_values`、`enum_values`、`quantity_without_unit`、`decimal_without_scale`、`scale`、`time_type`、`time_field`、`no_structure_version`、`structure_version`、`default_window`），不带提供方的文字，§4「外部只读表的提供方」） |
+  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定（`answer_shape`、`provider_error`、`key_refused`、`no_fields`、`too_many_fields`、`field_name`、`duplicate_field`、`field_type`、`description`、`enum_without_values`、`enum_values`、`quantity_without_unit`、`decimal_without_scale`、`scale`、`time_type`、`time_field`、`no_structure_version`、`structure_version`、`default_window`），不带提供方的文字，§4「外部只读表的提供方」） |
   | `not_implemented` | 契约调用走到这一版没有做的路径，回 `not_in_this_version`（按结构写出的参数路径） |
   | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
   | `oauth.authorize_failed` | 授权页以没有处理的错误结束 |
