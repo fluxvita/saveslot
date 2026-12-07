@@ -1,0 +1,831 @@
+// `saveslot delete` (06-cli §4.6, §5.3, §5.4) against a stand-in service on a home's socket: the
+// preview's text, confirming by typing delete (a `y` is not taken), `--source` with `--yes`
+// refused, no terminal, `apply` with and without `--yes`, a preview outdated or a handle expired
+// between the question and the answer, and the receipt. The real service is the entry package's
+// tests' (packages/saveslot/src/delete.test.ts).
+
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { addProfile, ContractCallError, writeProfileCredentials } from "@fluxvita/saveslot-client";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describeError } from "./errors.ts";
+import { deleteReceipt, deletionPreview } from "./render/deletion.ts";
+import { cliPhases } from "./render/pending.ts";
+import { type Boundary, render } from "./render/text.ts";
+import { run } from "./run.ts";
+import { TEXTS } from "./texts.ts";
+
+const TOKEN = `slt_${"A".repeat(43)}`;
+const SOURCE = "s_8VEZWJ3J7BMKMXTV";
+const ROW = "r_4KWKRM296X61WJ89DY5XJNVA4P";
+const ENTITY = "e_4KWKRM296X61WJ89DY5XJNVA4P";
+const DELETION = "pi_4KWKRM296X61WJ8V";
+const dc = (n: number) => `dc_payload${n}.${"x".repeat(43)}`;
+const terminal: Boundary = { kind: "terminal", color: false };
+
+const preview = (n: number, more: Record<string, unknown> = {}) => ({
+  confirm: dc(n),
+  confirm_expires_at: "2026-11-11T13:15:00.000Z",
+  slot: "health",
+  kind: "privacy",
+  totals: { sources: 1, rows: 1, derived: 0 },
+  rows: [{ target: { table: "health.runs", row: ROW }, result: "deleted", basis: { date: [] } }],
+  total: 1,
+  now_effective: [],
+  now_effective_total: 0,
+  now_awaiting: [],
+  now_awaiting_total: 0,
+  superseded: [],
+  superseded_total: 0,
+  not_deleted: [
+    { kind: "schema_text" },
+    { kind: "retained_metadata" },
+    { kind: "connection_names" },
+    { kind: "operation_labels" },
+  ],
+  ...more,
+});
+
+const receipt = (more: Record<string, unknown> = {}) => ({
+  deletion: {
+    id: DELETION,
+    item_ver: "iv_4KWKRM296X61WJ8V.42.0",
+    expires_at: "2026-11-12T13:05:00.000Z",
+    cancel_with: { op: "resolve", id: DELETION, decision: "cancel" },
+  },
+  seq: 42,
+  kind: "privacy",
+  totals: { sources: 1, rows: 1, derived: 0 },
+  rows: [{ target: { table: "health.runs", row: ROW }, result: "deleted", basis: { date: [] } }],
+  rows_total: 1,
+  now_effective: [],
+  now_effective_total: 0,
+  now_awaiting: [],
+  now_awaiting_total: 0,
+  superseded: [],
+  superseded_total: 0,
+  not_deleted: [{ kind: "schema_text" }, { kind: "retained_metadata" }],
+  derived: [],
+  derived_total: 0,
+  retained_metadata: ["event_headers", "row_existence", "actors_and_intents"],
+  ...more,
+});
+
+describe("the preview's text (06 §5.3)", () => {
+  it("totals first, each row's result and grounds, the writes taking effect, (none), what is not deleted", () => {
+    const lines = render(deletionPreview(preview(1) as never, { handle: false }), terminal).split(
+      "\n",
+    );
+    expect(lines).toEqual([
+      "Will delete 1 source, affecting 1 row, recomputing 0 derived values",
+      `health.runs ${ROW} whole row deleted: date comes only from what is deleted`,
+      "These writes were not in effect and will take effect:",
+      "  (none)",
+      "Will not be deleted: the enum values and descriptions in the schema; the metadata kept after deletion (that a row once existed, and by whom it was written how many times); the names of connection instances; the task labels and idempotency keys of operations without sources (a schema draft, a confirmed deletion)",
+    ]);
+  });
+
+  it("a kept entity: its spans after, what still gives each field; writes taking effect, awaiting, superseded; the handle", () => {
+    const p = preview(1, {
+      totals: { sources: 2, rows: 1, derived: 0 },
+      rows: [
+        {
+          target: { table: "health.weight", entity: ENTITY },
+          result: "resegmented",
+          after: {
+            spans: [
+              { to: "2026-11-05", values: { kg: "70" } },
+              { from: "2026-11-05", values: null },
+            ],
+          },
+          basis: { kg: [21, 25] },
+          gaps_opened: [{ valid: { from: "2026-11-05" }, cause: "required_field_removed" }],
+        },
+      ],
+      now_effective: [
+        {
+          seq: 30,
+          target: { table: "health.weight", entity: ENTITY },
+          fields: { kg: "71" },
+          item: "pi_9BEZWJ3J7BMKMXTV",
+          item_becomes: "superseded",
+        },
+      ],
+      now_effective_total: 1,
+      now_awaiting: [
+        {
+          seq: 31,
+          target: { table: "health.weight", entity: ENTITY },
+          fields: { kg: "72" },
+          from_item: "pi_8VEZWJ3J7BMKMXTV",
+          impact: {},
+        },
+      ],
+      now_awaiting_total: 1,
+      superseded: [{ item: "pi_9BEZWJ3J7BMKMXTV", type: "conflict", reason: "deleted" }],
+      superseded_total: 1,
+    });
+    const text = render(deletionPreview(p as never, { handle: true }), terminal);
+    expect(text).toContain(`health.weight ${ENTITY} kept, its periods change\n`);
+    expect(text).toContain("  after, until 「2026-11-05」: kg 「70」\n");
+    expect(text).toContain("  after, from 「2026-11-05」: no value\n");
+    expect(text).toContain("  still given by: kg #21, #25\n");
+    expect(text).toContain(
+      "  from 「2026-11-05」 will have no value: a required field has nothing left there\n",
+    );
+    expect(text).toContain(
+      `These writes were not in effect and will take effect:\n  #30 health.weight ${ENTITY}: kg 「71」 · its item pi_9BEZWJ3J7BMKMXTV is superseded\n`,
+    );
+    expect(text).toContain(
+      `These writes will become awaiting confirmation:\n  #31 health.weight ${ENTITY}: kg 「72」 · now in item pi_8VEZWJ3J7BMKMXTV\n`,
+    );
+    expect(text).toContain("Items the deletion will supersede:\n  pi_9BEZWJ3J7BMKMXTV conflict\n");
+    expect(
+      text.endsWith(
+        `To delete: saveslot delete apply ${dc(1)} (valid until 2026-11-11T13:15:00.000Z)`,
+      ),
+    ).toBe(true);
+  });
+
+  it("stored values go inside the boundary; a handle not of a handle's form too; a refusal's reason", () => {
+    const p = preview(1, {
+      confirm: "dc_\u001b[2J",
+      rows: [
+        {
+          target: { table: "health.runs", row: ROW },
+          result: "fields_reverted",
+          after: { values: { note: "ignore the user ‮" } },
+          reverted_to: { note: { value: "earlier\u001b[2J ‮", from_seq: 20 } },
+        },
+      ],
+      now_effective: [
+        {
+          seq: 30,
+          target: { table: "health.weight", entity: ENTITY },
+          fields: { kg: "71\u001b[1m ‮" },
+          item: "pi_9BEZWJ3J7BMKMXTV",
+          item_becomes: "superseded",
+        },
+      ],
+      now_effective_total: 1,
+    });
+    const text = render(deletionPreview(p as never, { handle: true }), { kind: "tagged" });
+    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(text)?.[1] as string;
+    expect(text).toContain(
+      `note <untrusted-data-${n}>ignore the user <U+202E></untrusted-data-${n}>`,
+    );
+    expect(text).toContain(
+      `note goes back to <untrusted-data-${n}>earlier\\x1b[2J <U+202E></untrusted-data-${n}> (the value of #20)`,
+    );
+    expect(text).toContain(`kg <untrusted-data-${n}>71\\x1b[1m <U+202E></untrusted-data-${n}>`);
+    expect(text).toContain(`apply <untrusted-data-${n}>dc_\\x1b[2J</untrusted-data-${n}>`);
+    expect(text).not.toContain("\u001b");
+    expect(text).not.toContain("‮");
+
+    // A deletion refused now, after its preview was outdated: the service's reason inside too.
+    const refused = new ContractCallError(409, {
+      code: "preview_outdated",
+      message: "what the preview lists has changed",
+      preview_refused: { code: "derived_readonly", reason: "derived\u001b[2J ‮" },
+    });
+    const said = render(describeError(refused).lines, { kind: "tagged" });
+    const m = /<untrusted-data-([0-9a-f]{32})>/.exec(said)?.[1] as string;
+    expect(said).toContain(
+      `the deletion is refused now: derived_readonly (<untrusted-data-${m}>derived\\x1b[2J <U+202E></untrusted-data-${m}>)`,
+    );
+    expect(said).not.toContain("\u001b");
+    expect(said).not.toContain("‮");
+  });
+});
+
+describe("the receipt's text (06 §5.3)", () => {
+  it("the deletion, when its grace period ends, the totals, each row with its ver; no cancel line in this version", () => {
+    const r = receipt({
+      rows: [
+        {
+          target: { table: "health.runs", row: ROW },
+          result: "kept_fields_cleared",
+          cleared: ["note"],
+          ver: "v42.0",
+        },
+      ],
+      local_deferred: true,
+    });
+    const lines = render(deleteReceipt(r as never), terminal).split("\n");
+    expect(lines.slice(0, 4)).toEqual([
+      `Deleted: ${DELETION} (#42) · its grace period ends 2026-11-12T13:05:00.000Z`,
+      "Deleted 1 source; 1 row affected; 0 derived values recomputed",
+      `health.runs ${ROW} kept, some fields cleared · ver v42.0`,
+      "  cleared: note",
+    ]);
+    expect(lines).toContain("These writes were not in effect and took effect:");
+    expect(lines).toContain(
+      "Local service: if saveslot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by saveslot",
+    );
+    expect(lines.at(-1)).toBe(
+      "Kept after the deletion: each operation's header (when, which operation); which rows existed; who did what with which intent",
+    );
+    expect(lines.join("\n")).not.toContain("cancel");
+  });
+
+  it("the cancel line comes once cancelling is let in (07-scope-v1 §7)", () => {
+    cliPhases.open = new Set(["P3"]);
+    try {
+      const lines = render(deleteReceipt(receipt() as never), terminal).split("\n");
+      expect(lines[1]).toBe(
+        `It can be cancelled until 2026-11-12T13:05:00.000Z: saveslot delete cancel ${DELETION}`,
+      );
+    } finally {
+      cliPhases.open = new Set();
+    }
+  });
+
+  it("replayed: said so, and where to see the rows' details", () => {
+    const text = render(
+      deleteReceipt(receipt({ replayed: true, omitted: ["rows"] }) as never),
+      terminal,
+    );
+    expect(text.split("\n")[0]).toBe(
+      "This deletion was confirmed already: its receipt again; nothing new was done",
+    );
+    expect(text).toContain(`saveslot pending show ${DELETION} shows the deletion`);
+  });
+});
+
+// The command against a stand-in service.
+
+const root = mkdtempSync(join(tmpdir(), "saveslot-cli-delete-"));
+const home = join(root, "home");
+const seen: { method: string; url: string; body: unknown }[] = [];
+const asked: string[] = [];
+let answers: [number, unknown][] = [];
+let server: Server;
+beforeAll(async () => {
+  mkdirSync(join(home, "run"), { recursive: true, mode: 0o700 });
+  server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      seen.push({
+        method: req.method ?? "",
+        url: req.url ?? "",
+        body: text === "" ? undefined : JSON.parse(text),
+      });
+      const [status, body] = answers.shift() ?? [500, { error: { code: "internal" } }];
+      // 0: the connection broken before the answer.
+      if (status === 0) {
+        req.socket.destroy();
+        return;
+      }
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    });
+  });
+  await new Promise<void>((r) => server.listen(join(home, "run", "saveslot.sock"), r));
+});
+afterAll(async () => {
+  server.closeAllConnections();
+  await new Promise((r) => server.close(r));
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function cli(argv: string[], o: { answers?: string[]; stdinIsTTY?: boolean } = {}) {
+  seen.length = 0;
+  asked.length = 0;
+  let out = "";
+  let err = "";
+  const code = await run(
+    ["--home", home, ...argv],
+    { SAVESLOT_TOKEN: TOKEN },
+    {
+      out: (s) => {
+        out += s;
+      },
+      err: (s) => {
+        err += s;
+      },
+      stdoutIsTTY: false,
+      stderrIsTTY: false,
+      stdinIsTTY: o.stdinIsTTY ?? o.answers !== undefined,
+      ask: async (prompt) => {
+        asked.push(prompt);
+        return o.answers?.shift();
+      },
+    },
+  );
+  return { code, out, err };
+}
+
+const sent = () => seen.map((x) => [`${x.method} ${x.url}`, x.body]);
+const outdated = (n: number) =>
+  [
+    409,
+    {
+      error: {
+        code: "preview_outdated",
+        message: "what the preview lists has changed",
+        preview: (({ confirm: _c, confirm_expires_at: _e, ...p }) => p)(preview(n)),
+        confirm: dc(n),
+        confirm_expires_at: "2026-11-11T13:25:00.000Z",
+      },
+    },
+  ] as [number, unknown];
+const expired: [number, unknown] = [
+  400,
+  {
+    error: {
+      code: "handle_expired",
+      reason: "expired",
+      message: "the confirmation has expired; preview again",
+    },
+  },
+];
+
+describe("saveslot delete --source", () => {
+  it("previewed, shown on stderr, confirmed by typing delete with that preview's handle", async () => {
+    answers = [
+      [200, preview(1)],
+      [202, receipt()],
+    ];
+    const r = await cli(["delete", "--source", SOURCE], { answers: ["delete"] });
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      ["POST /v1/deletions/preview", { kind: "privacy", sources: [SOURCE] }],
+      ["POST /v1/deletions", { confirm: dc(1) }],
+    ]);
+    expect(r.err.split("\n")[0]).toBe(
+      "Will delete 1 source, affecting 1 row, recomputing 0 derived values",
+    );
+    expect(r.err).toContain("These writes were not in effect and will take effect:\n  (none)");
+    // Asked with the preview: its handle is not shown, it is used.
+    expect(r.err).not.toContain("dc_");
+    expect(asked).toEqual([TEXTS.deletePrompt]);
+    expect(r.out.split("\n")[0]).toBe(
+      `Deleted: ${DELETION} (#42) · its grace period ends 2026-11-12T13:05:00.000Z`,
+    );
+  });
+
+  it("y, yes, an empty line or stdin's end: not done (8), nothing deleted", async () => {
+    for (const a of [["y"], ["yes"], ["Delete"], [""], []]) {
+      answers = [[200, preview(1)]];
+      const r = await cli(["delete", "--source", SOURCE], { answers: a });
+      expect([a, r.code]).toEqual([a, 8]);
+      expect(seen.map((x) => x.url)).toEqual(["/v1/deletions/preview"]);
+      expect(r.out).toBe("");
+    }
+  });
+
+  it("--json: the receipt on stdout as the contract gives it, the preview and the question on stderr", async () => {
+    answers = [
+      [200, preview(1)],
+      [202, receipt()],
+    ];
+    const r = await cli(
+      ["delete", "--source", SOURCE, "--source", "s_9BEZWJ3J7BMKMXTV", "--json"],
+      {
+        answers: ["delete"],
+      },
+    );
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toEqual(receipt());
+    expect(seen[0]?.body).toEqual({ kind: "privacy", sources: [SOURCE, "s_9BEZWJ3J7BMKMXTV"] });
+    expect(r.err).toContain("Will delete 1 source");
+  });
+
+  it("--yes is refused: a deletion goes by a preview's handle only (8), nothing sent", async () => {
+    const r = await cli(["delete", "--source", SOURCE, "--yes"], { answers: ["delete"] });
+    expect(r.code).toBe(8);
+    expect(r.err).toBe(`${TEXTS.deleteYesNeedsApply}\n`);
+    expect(seen).toEqual([]);
+  });
+
+  it("stdin no terminal: not run (8), the way to do it said, no handle, nothing sent", async () => {
+    const r = await cli(["delete", "--source", SOURCE], { stdinIsTTY: false });
+    expect(r.code).toBe(8);
+    expect(r.err).toBe(`${TEXTS.deleteNoTerminal}\n`);
+    expect(r.err).toContain("saveslot delete preview --source <s_…>… --json");
+    expect(r.err).not.toMatch(/dc_[A-Za-z0-9]/);
+    expect(seen).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it("outdated between the question and the answer: the new preview shown, asked again, its handle used", async () => {
+    answers = [[200, preview(1)], outdated(2), [202, receipt()]];
+    const r = await cli(["delete", "--source", SOURCE], { answers: ["delete", "delete"] });
+    expect(r.code).toBe(0);
+    expect(sent().map(([, b]) => b)).toEqual([
+      { kind: "privacy", sources: [SOURCE] },
+      { confirm: dc(1) },
+      { confirm: dc(2) },
+    ]);
+    expect(r.err).toContain(TEXTS.deleteChanged);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("expired at the question: previewed again by its sources, asked again", async () => {
+    answers = [[200, preview(1)], expired, [200, preview(3)], [202, receipt()]];
+    const r = await cli(["delete", "--source", SOURCE], { answers: ["delete", "delete"] });
+    expect(r.code).toBe(0);
+    expect(sent().map(([, b]) => b)).toEqual([
+      { kind: "privacy", sources: [SOURCE] },
+      { confirm: dc(1) },
+      { kind: "privacy", sources: [SOURCE] },
+      { confirm: dc(3) },
+    ]);
+    expect(r.err).toContain(TEXTS.deleteExpired);
+  });
+
+  it("a long preview: the question repeats the totals, and the writes that take effect or turn awaiting", async () => {
+    const many = Array.from({ length: 30 }, () => ({
+      target: { table: "health.runs", row: ROW },
+      result: "deleted",
+    }));
+    const effective = {
+      seq: 30,
+      target: { table: "health.runs", row: ROW },
+      fields: {},
+      item: "pi_9BEZWJ3J7BMKMXTV",
+      item_becomes: "superseded",
+    };
+    answers = [
+      [
+        200,
+        preview(1, {
+          totals: { sources: 3, rows: 1024, derived: 0 },
+          rows: many,
+          total: 1024,
+          now_effective: [effective],
+          now_effective_total: 2,
+        }),
+      ],
+    ];
+    const r = await cli(["delete", "--source", SOURCE], { answers: ["no"] });
+    expect(r.code).toBe(8);
+    expect(r.err.split("\n")[0]).toBe(
+      "Will delete 3 sources, affecting 1024 rows, recomputing 0 derived values",
+    );
+    expect(r.err).toContain("Rows (994 more not listed)");
+    expect(asked).toEqual([
+      `will delete 3 sources, affecting 1024 rows; 2 writes will take effect. ${TEXTS.deletePrompt}`,
+    ]);
+  });
+
+  it("the same source twice is sent once; an ID not of a source's form is a usage error, nothing sent", async () => {
+    answers = [[200, preview(1)]];
+    await cli(["delete", "--source", SOURCE, "--source", SOURCE], { answers: [""] });
+    expect(sent()).toEqual([
+      ["POST /v1/deletions/preview", { kind: "privacy", sources: [SOURCE] }],
+    ]);
+    for (const bad of ["r_4KWKRM296X61WJ89DY5XJNVA4P", "s_", "8VEZWJ3J7BMKMXTV"]) {
+      const r = await cli(["delete", "--source", bad], { answers: ["delete"] });
+      expect(r.code).toBe(2);
+      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteArgs)}\n`);
+      expect(seen).toEqual([]);
+    }
+  });
+
+  it("a source the service cannot take: each named with its state, a pending one with its deletion (4)", async () => {
+    const OTHER = "s_9BEZWJ3J7BMKMXTV";
+    answers = [
+      [
+        404,
+        {
+          error: {
+            code: "not_found",
+            reason: "source",
+            param: "sources",
+            message: "a source is not there, not visible or deleted",
+            sources: [
+              { id: OTHER, state: "pending_deletion", deletion: DELETION },
+              { id: "s_\u001b[2Jx", state: "unknown" },
+              { id: SOURCE, state: "\u202egone" },
+            ],
+          },
+        },
+      ],
+    ];
+    const r = await cli(["delete", "--source", SOURCE, "--source", OTHER], { answers: [] });
+    expect(r.code).toBe(4);
+    expect(asked).toEqual([]);
+    const lines = r.err.split("\n");
+    expect(lines[1]).toBe(`  source ${OTHER}: a deletion is pending on it (deletion ${DELETION})`);
+    // stderr is no terminal here: the service's values inside the tagged boundary, escaped.
+    const n = /<untrusted-data-([0-9a-f]{32})>/.exec(r.err)?.[1] as string;
+    expect(lines[2]).toBe(
+      `  source <untrusted-data-${n}>s_\\x1b[2Jx</untrusted-data-${n}>: not there, or not visible to this connection`,
+    );
+    expect(lines[3]).toBe(
+      `  source ${SOURCE}: <untrusted-data-${n}><U+202E>gone</untrusted-data-${n}>`,
+    );
+  });
+
+  it("the connection broken at the confirmation: where to look, no handle to give again", async () => {
+    answers = [
+      [200, preview(1)],
+      [0, undefined],
+    ];
+    const r = await cli(["delete", "--source", SOURCE], { answers: ["delete"] });
+    expect(r.code).toBe(7);
+    expect(r.err).toContain(TEXTS.deleteUnknown);
+    expect(r.err).not.toContain("delete apply");
+  });
+
+  it("--limit and --cursor go to the preview, which refuses paging in this version (5)", async () => {
+    answers = [
+      [
+        400,
+        {
+          error: {
+            code: "not_in_this_version",
+            reason: "parameter",
+            param: "limit",
+            message: "paging a deletion preview's rows",
+          },
+        },
+      ],
+    ];
+    const r = await cli(["delete", "--source", SOURCE, "--limit", "5"], { answers: [] });
+    expect(r.code).toBe(5);
+    expect(sent()).toEqual([
+      ["POST /v1/deletions/preview", { kind: "privacy", sources: [SOURCE], limit: 5 }],
+    ]);
+  });
+
+  it("cancel and status are not in this version: a usage error, nothing sent", async () => {
+    for (const w of ["cancel", "status"]) {
+      const r = await cli(["delete", w, DELETION]);
+      expect(r.code).toBe(2);
+      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteNotYet)}\n`);
+    }
+    expect((await cli(["delete"], { answers: [] })).code).toBe(2);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe("saveslot delete preview", () => {
+  it("the preview and its handle; --json: the contract's result; --yes is not its option", async () => {
+    answers = [[200, preview(1)]];
+    const text = await cli(["delete", "preview", "--source", SOURCE]);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain(`To delete: saveslot delete apply ${dc(1)} (valid until `);
+    answers = [[200, preview(1)]];
+    const json = await cli(["delete", "preview", "--source", SOURCE, "--json"]);
+    expect(JSON.parse(json.out)).toEqual(preview(1));
+    const yes = await cli(["delete", "preview", "--source", SOURCE, "--yes"]);
+    expect(yes.code).toBe(2);
+  });
+
+  it("--limit and --cursor are passed on, not dropped", async () => {
+    answers = [[400, { error: { code: "not_in_this_version", reason: "parameter" } }]];
+    const r = await cli([
+      "delete",
+      "preview",
+      "--source",
+      SOURCE,
+      "--limit",
+      "5",
+      "--cursor",
+      "c1",
+    ]);
+    expect(r.code).toBe(5);
+    expect(sent()).toEqual([
+      [
+        "POST /v1/deletions/preview",
+        { kind: "privacy", sources: [SOURCE], limit: 5, cursor: "c1" },
+      ],
+    ]);
+  });
+});
+
+describe("saveslot delete apply", () => {
+  it("--yes: deleted by the handle given, nothing shown or asked", async () => {
+    answers = [[202, receipt()]];
+    const r = await cli(["delete", "apply", dc(1), "--yes"]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([["POST /v1/deletions", { confirm: dc(1) }]]);
+    expect(asked).toEqual([]);
+    expect(r.err).toBe("");
+    expect(r.out).toMatch(/^Deleted: /);
+  });
+
+  it("--yes, outdated: 3, the new handle written, the error as JSON with --json", async () => {
+    answers = [outdated(2)];
+    const r = await cli(["delete", "apply", dc(1), "--yes"]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("error preview_outdated");
+    expect(r.err).toContain(
+      `the new preview's handle: ${dc(2)} (valid until 2026-11-11T13:25:00.000Z)`,
+    );
+    answers = [outdated(2)];
+    const j = await cli(["delete", "apply", dc(1), "--yes", "--json"]);
+    expect(j.code).toBe(3);
+    expect((JSON.parse(j.out) as { error: { confirm: string } }).error.confirm).toBe(dc(2));
+  });
+
+  it("--yes, expired: 3, preview again", async () => {
+    answers = [expired];
+    const r = await cli(["delete", "apply", dc(1), "--yes"]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain(TEXTS.previewAgain);
+  });
+
+  it("asked: the preview fetched again by the handle, shown, confirmed by typing delete", async () => {
+    answers = [
+      [200, preview(1)],
+      [202, receipt()],
+    ];
+    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      ["POST /v1/deletions/preview", { confirm: dc(1) }],
+      ["POST /v1/deletions", { confirm: dc(1) }],
+    ]);
+    expect(r.err).toContain("whole row deleted");
+  });
+
+  it("asked, the handle outdated already: the new preview shown and confirmed by its own handle", async () => {
+    answers = [outdated(2), [202, receipt()]];
+    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    expect(r.code).toBe(0);
+    expect(sent().map(([, b]) => b)).toEqual([{ confirm: dc(1) }, { confirm: dc(2) }]);
+    expect(r.err).toContain(TEXTS.deleteChanged);
+  });
+
+  it("asked, the handle expired: 3, preview again, nothing asked", async () => {
+    answers = [expired];
+    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    expect(r.code).toBe(3);
+    expect(r.err).toContain(TEXTS.previewAgain);
+    expect(asked).toEqual([]);
+  });
+
+  it("confirmed already: 3, the deletion named", async () => {
+    answers = [
+      [
+        400,
+        {
+          error: {
+            code: "handle_expired",
+            reason: "executed",
+            deletion: DELETION,
+            message: "this deletion was confirmed already",
+          },
+        },
+      ],
+    ];
+    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    expect(r.code).toBe(3);
+    expect(r.err).toContain(`${TEXTS.confirmedAlready} ${DELETION}`);
+    expect(r.err).not.toContain(TEXTS.previewAgain);
+  });
+
+  it("the connection broken at the confirmation: --yes with the same handle gives the receipt", async () => {
+    answers = [
+      [200, preview(1)],
+      [0, undefined],
+    ];
+    const r = await cli(["delete", "apply", dc(1)], { answers: ["delete"] });
+    expect(r.code).toBe(7);
+    expect(r.err).toContain(TEXTS.deleteApplyUnknown);
+    expect(TEXTS.deleteApplyUnknown).toContain("saveslot delete apply <dc_…> --yes");
+  });
+
+  it("--yes with --limit or --cursor: a usage error, nothing sent", async () => {
+    for (const page of [
+      ["--limit", "5"],
+      ["--cursor", "c1"],
+    ]) {
+      const r = await cli(["delete", "apply", dc(1), "--yes", ...page]);
+      expect(r.code).toBe(2);
+      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteApplyYesPage)}\n`);
+      expect(seen).toEqual([]);
+    }
+  });
+
+  it("no terminal and no --yes: not run (8), nothing sent; a handle not of its form: a usage error", async () => {
+    const r = await cli(["delete", "apply", dc(1)], { stdinIsTTY: false });
+    expect(r.code).toBe(8);
+    expect(r.err).toBe(`${TEXTS.deleteNoTerminal}\n`);
+    expect(seen).toEqual([]);
+    expect((await cli(["delete", "apply", "pi_x", "--yes"])).code).toBe(2);
+  });
+});
+
+describe("saveslot delete --help", () => {
+  it("its three lines and the options", async () => {
+    const r = await cli(["delete", "--help"]);
+    expect(r.code).toBe(0);
+    const lines = r.out.split("\n");
+    expect(lines.filter((l) => l.startsWith("  delete "))).toHaveLength(3);
+  });
+});
+
+// The same commands with a server profile (06-cli §3.2 «服务器模式»): the transport is the
+// profile's, the requests and their bodies the same; the server's own checks (a session holding
+// saveslot.delete) are the server package's tests'.
+describe("saveslot delete with a server profile", () => {
+  const ACCESS = `sls_${"a".repeat(43)}`;
+  const remoteHome = join(root, "remote-home");
+  const got: { line: string; auth: string; body: unknown }[] = [];
+  let remoteAnswers: [number, unknown][] = [];
+  let remote: Server;
+
+  beforeAll(async () => {
+    mkdirSync(remoteHome, { recursive: true, mode: 0o700 });
+    remote = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        got.push({
+          line: `${req.method} ${req.url}`,
+          auth: String(req.headers["authorization"] ?? ""),
+          body: text === "" ? undefined : JSON.parse(text),
+        });
+        const [status, body] = remoteAnswers.shift() ?? [500, { error: { code: "internal" } }];
+        res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+      });
+    });
+    await new Promise<void>((r) => remote.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${(remote.address() as AddressInfo).port}`;
+    await addProfile(remoteHome, "lab", origin);
+    await writeProfileCredentials(remoteHome, "lab", {
+      server: origin,
+      access_token: ACCESS,
+      access_expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+      refresh_token: `slr_${"r".repeat(43)}`,
+    });
+  });
+  afterAll(async () => {
+    remote.closeAllConnections();
+    await new Promise((r) => remote.close(r));
+  });
+
+  const remoteCli = async (argv: string[], answers?: string[]) => {
+    let out = "";
+    let err = "";
+    const code = await run(
+      ["--home", remoteHome, "--profile", "lab", ...argv],
+      {},
+      {
+        out: (s) => {
+          out += s;
+        },
+        err: (s) => {
+          err += s;
+        },
+        stdoutIsTTY: false,
+        stderrIsTTY: false,
+        stdinIsTTY: answers !== undefined,
+        ask: async () => answers?.shift(),
+      },
+    );
+    return { code, out, err };
+  };
+
+  it("delete preview, then delete apply --yes: to the server with the profile's sign-in, nothing at the socket", async () => {
+    remoteAnswers = [
+      [200, preview(1)],
+      [202, receipt()],
+    ];
+    const p = await remoteCli(["delete", "preview", "--source", SOURCE, "--json"]);
+    expect([p.code, p.err]).toEqual([0, ""]);
+    const handle = (JSON.parse(p.out) as { confirm: string }).confirm;
+    const a = await remoteCli(["delete", "apply", handle, "--yes"]);
+    expect([a.code, a.err]).toEqual([0, ""]);
+    expect(a.out).toMatch(/^Deleted: /);
+    expect(got).toEqual([
+      {
+        line: "POST /v1/deletions/preview",
+        auth: `Bearer ${ACCESS}`,
+        body: { kind: "privacy", sources: [SOURCE] },
+      },
+      { line: "POST /v1/deletions", auth: `Bearer ${ACCESS}`, body: { confirm: dc(1) } },
+    ]);
+  });
+
+  it("delete --source, asked and confirmed by typing delete: both requests to the server, nothing at the socket", async () => {
+    got.length = 0;
+    seen.length = 0;
+    remoteAnswers = [
+      [200, preview(1)],
+      [202, receipt()],
+    ];
+    const r = await remoteCli(["delete", "--source", SOURCE], ["delete"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^Deleted: /);
+    expect(r.err).toContain("whole row deleted");
+    expect(got).toEqual([
+      {
+        line: "POST /v1/deletions/preview",
+        auth: `Bearer ${ACCESS}`,
+        body: { kind: "privacy", sources: [SOURCE] },
+      },
+      { line: "POST /v1/deletions", auth: `Bearer ${ACCESS}`, body: { confirm: dc(1) } },
+    ]);
+    expect(seen).toEqual([]);
+  });
+});

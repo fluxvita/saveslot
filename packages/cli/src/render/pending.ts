@@ -125,7 +125,7 @@ export function pendingList(r: PendingListResult, now: Date): Line[] {
  * What taking effect would change (06 §5.1): one line per overwritten segment, filled gap,
  * reverted write and referencing row; `deep` indents them under a candidate.
  */
-function impactOf(x: unknown, deep: boolean): Line[] {
+export function impactOf(x: unknown, deep: boolean): Line[] {
   const i = obj(x) as Partial<Record<keyof AwaitingImpact, unknown>>;
   const pre = deep ? t`      ` : t`    `;
   const out: Line[] = [];

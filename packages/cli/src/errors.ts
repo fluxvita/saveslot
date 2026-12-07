@@ -14,7 +14,18 @@ import {
   VALIDATION_DETAIL_CODES,
 } from "@fluxvita/saveslot-client";
 import { blockedBy, closedLines } from "./render/pending.ts";
-import { code, id, join, type Line, num, t, untrusted, words } from "./render/text.ts";
+import {
+  code,
+  confirmHandle,
+  id,
+  join,
+  type Line,
+  num,
+  t,
+  time,
+  untrusted,
+  words,
+} from "./render/text.ts";
 import { periodOf, type R } from "./render/values.ts";
 import { TEXTS } from "./texts.ts";
 
@@ -155,6 +166,47 @@ export function describeError(
       lines.push(
         t`  ${words(TEXTS.itemVersionNow)} ${id(String((current as { item_ver: unknown }).item_ver))}`,
       );
+    }
+    // A deletion whose preview is outdated: the new preview's handle (06 §5.3: without a terminal
+    // the new dc_ is output), or, when the deletion is refused now, why.
+    const confirm = Object.hasOwn(e.body, "confirm") ? e.body["confirm"] : undefined;
+    if (typeof confirm === "string") {
+      lines.push(
+        t`  ${words(TEXTS.newHandle)} ${confirmHandle(confirm)} (${words(TEXTS.validUntil)} ${time(String(e.body["confirm_expires_at"] ?? ""))})`,
+      );
+    }
+    const refused = Object.hasOwn(e.body, "preview_refused")
+      ? e.body["preview_refused"]
+      : undefined;
+    if (typeof refused === "object" && refused !== null) {
+      const x = refused as Record<string, unknown>;
+      lines.push(
+        t`  ${words(TEXTS.refusedNow)} ${code(String(x["code"] ?? ""), CODES)}${typeof x["reason"] === "string" ? t` (${untrusted(x["reason"])})` : []}`,
+      );
+    }
+    // A deletion's handle confirmed already: the deletion it confirmed (04-contract «delete»).
+    const deletion = Object.hasOwn(e.body, "deletion") ? e.body["deletion"] : undefined;
+    if (e.code === "handle_expired" && reason === "executed" && typeof deletion === "string") {
+      lines.push(t`  ${words(TEXTS.confirmedAlready)} ${id(deletion)}`);
+    }
+    // Sources a deletion cannot take (04-contract «deletion_preview» `not_found`): each one and why;
+    // one a deletion is pending on, that deletion's item.
+    const sources = Object.hasOwn(e.body, "sources") ? e.body["sources"] : undefined;
+    if (e.code === "not_found" && Array.isArray(sources)) {
+      for (const s of sources) {
+        const x = (typeof s === "object" && s !== null ? s : {}) as Record<string, unknown>;
+        const state = typeof x["state"] === "string" ? x["state"] : "";
+        const said = Object.hasOwn(TEXTS.sourceState, state)
+          ? [words(TEXTS.sourceState[state as keyof typeof TEXTS.sourceState])]
+          : [untrusted(state)];
+        lines.push(
+          t`  ${words(TEXTS.sourceKey)} ${id(String(x["id"] ?? ""))}: ${said}${
+            typeof x["deletion"] === "string"
+              ? t` (${words(TEXTS.sourceDeletion)} ${id(x["deletion"])})`
+              : []
+          }`,
+        );
+      }
     }
     // An item closed already: how it ended, as its details say it (04-contract-types §9).
     if (e.code === "item_closed") lines.push(...closedLines(e.body as R));

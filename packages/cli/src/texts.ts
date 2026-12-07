@@ -81,6 +81,9 @@ export const TEXTS = {
       "  pending [list] [--slot s] [--type t] [--status open|resolved|superseded|all]",
       "  pending show <pi_…>",
       "  pending resolve <pi_…> <decision> [--candidate n] [--note text] [--yes --item-ver iv_…]",
+      "  delete --source <s_…>…    preview deleting these sources, then confirm by typing delete",
+      "  delete preview --source <s_…>…   the preview and its handle dc_… (valid 10 minutes)",
+      "  delete apply <dc_…> [--yes]   a preview's deletion: shown and confirmed; --yes: neither",
       "  reads [--connection <name or ID>] [--since 10m]",
       "  sources [list | search <words> | get <s_…>] [--slot s] [--kind k] [--from t] [--to t]",
       "  verify                    check the log: chain, checksums, index, gaps",
@@ -397,6 +400,51 @@ export const TEXTS = {
   unknownOutcome: s(
     "the connection broke before the answer: it is not known whether the decision was recorded. See saveslot pending show <pi_…>",
   ),
+
+  // delete (06 §4.6, §5.3, §5.4)
+  deleteArgs: s(
+    "give the sources: saveslot delete --source <s_…>… (repeatable), or saveslot delete preview --source <s_…>…, or saveslot delete apply <dc_…>",
+  ),
+  deleteApplyArgs: s("give one confirmation handle: saveslot delete apply <dc_…>"),
+  deleteNotYet: s(
+    "saveslot delete cancel and saveslot delete status are not in this version: a confirmed deletion cannot be cancelled with the CLI yet",
+  ),
+  deleteYesNeedsApply: s(
+    "not run: --yes deletes only by a preview's handle. Get the preview and its handle with saveslot delete preview --source <s_…>… --json, then run saveslot delete apply <dc_…> --yes",
+  ),
+  deleteNoTerminal: s(
+    "not run: stdin is no terminal to ask on. Get the preview and its handle with saveslot delete preview --source <s_…>… --json, then run saveslot delete apply <dc_…> --yes",
+  ),
+  deletePrompt: s("To confirm the deletion, type delete: "),
+  deleteChanged: s(
+    "what the deletion would do has changed since the preview; this is what it would do now",
+  ),
+  deleteExpired: s("the confirmation expired (10 minutes); this is the preview again"),
+  deleteKeptChanging: s(
+    "not done: what the deletion would do changed each time it was asked about. Try again shortly",
+  ),
+  previewAgain: s("preview again: saveslot delete preview --source <s_…>…"),
+  confirmedAlready: s("this deletion was confirmed already; see it with saveslot pending show"),
+  // By source the handle is not shown, so there is none to give again.
+  deleteUnknown: s(
+    "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion",
+  ),
+  deleteApplyUnknown: s(
+    "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion; saveslot delete apply <dc_…> --yes with the same handle gives the receipt of one confirmed already",
+  ),
+  deleteApplyYesPage: s(
+    "--limit and --cursor page a preview's rows: saveslot delete apply <dc_…> --yes shows no preview",
+  ),
+  sourceKey: s("source"),
+  sourceState: {
+    unknown: s("not there, or not visible to this connection"),
+    pending_deletion: s("a deletion is pending on it"),
+    removed: s("deleted already"),
+  },
+  sourceDeletion: s("deletion"),
+  newHandle: s("the new preview's handle:"),
+  validUntil: s("valid until"),
+  refusedNow: s("the deletion is refused now:"),
 
   // pending, reads, verify (06 §4.5, §4.8)
   pendingListArgs: s("saveslot pending [list] takes options only: --slot, --type, --status"),
