@@ -19,6 +19,7 @@ import {
   type ConnectorManifest,
   ConnectorPlatform,
   type ConnectorProvider,
+  commonFields,
   MAX_RETRIES,
   SaveslotError,
   type SchemaBuilder,
@@ -515,6 +516,30 @@ describe("init", () => {
     expect(drafts[0]?.headers["x-task-id"]).toBe("com.example.mail");
   });
 
+  it("sends each table's and field's labels with the draft, the common fields' included", async () => {
+    const { fn, posts } = fakeService(undefined);
+    const labelled = {
+      ...MESSAGES,
+      labels: { en: "Messages", "zh-CN": "邮件" },
+      fields: [...MESSAGES.fields, commonFields.sourceApp],
+    };
+    const provider = {
+      defineSchema: (s: SchemaBuilder) => s.addSlot("mail", "Asia/Shanghai").addTable(labelled),
+    };
+    await sdkOn(fn, provider).init();
+    const drafts = posts();
+    expect(drafts).toHaveLength(1);
+    const document = drafts[0]?.body?.["document"] as { tables: Record<string, unknown>[] };
+    const table = document.tables[0] ?? {};
+    expect(table["labels"]).toEqual({ en: "Messages", "zh-CN": "邮件" });
+    expect((table["fields"] as Record<string, unknown>[]).at(-1)).toEqual({
+      name: "source_app",
+      type: "text",
+      description: "The app that wrote it",
+      labels: { en: "App", "zh-CN": "来源应用", "zh-TW": "來源應用程式" },
+    });
+  });
+
   it("creates nothing when the slot has every table, even when init is called at once twice", async () => {
     const { fn, posts, seen } = fakeService(MAIL_STATE());
     const sdk = sdkOn(fn);
@@ -583,6 +608,23 @@ describe("init", () => {
       },
     ],
     ["another builder", { defineSchema: () => ({}) as SchemaBuilder }],
+    [
+      "a label under something that is not a language tag",
+      {
+        defineSchema: (s: SchemaBuilder) =>
+          s.addSlot("mail", "UTC").addTable({ ...MESSAGES, labels: { "en US": "Messages" } }),
+      },
+    ],
+    [
+      "an empty label of a field",
+      {
+        defineSchema: (s: SchemaBuilder) =>
+          s.addSlot("mail", "UTC").addTable({
+            ...MESSAGES,
+            fields: [{ ...commonFields.device, labels: { en: " " } }],
+          }),
+      },
+    ],
   ])("refuses a schema with %s", async (_, provider) => {
     const { fn, posts } = fakeService(undefined);
     await expect(sdkOn(fn, provider).init()).rejects.toMatchObject({ code: "invalid_schema" });

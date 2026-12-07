@@ -70,6 +70,10 @@ export interface SourceAccountView {
   readonly records: number;
   readonly layouts: readonly {
     readonly slot: string;
+    /**
+     * The tables as the connector declared them, with what they and their fields are called in
+     * people's languages (`labels`, when it gave them; `displayName` picks one).
+     */
     readonly tables: readonly TableDocument[];
     /** Per table name: the records kept, and those the source deleted. */
     readonly counts: Readonly<Record<string, TableCounts>>;
@@ -111,6 +115,11 @@ export interface RecordView {
 }
 
 export interface RecordsPage {
+  /**
+   * The table, as the connector declared it: its fields' types and descriptions, and what it and
+   * its fields are called in people's languages (`labels`; `displayName` picks one).
+   */
+  readonly table: TableDocument;
   /** In the order of their source key. */
   readonly records: readonly RecordView[];
   /** The cursor of the next page; null on the last. */
@@ -519,6 +528,7 @@ export function createConnectorCore(options: ConnectorCoreOptions): ConnectorCor
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
+        table,
         records: page.map((r) => {
           const values = JSON.parse(r.record_key) as unknown[];
           const key = Object.fromEntries(table.external_key.map((f, i) => [f, values[i]]));

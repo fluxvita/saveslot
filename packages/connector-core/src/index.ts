@@ -25,5 +25,11 @@ export {
   pgPoolDatabase,
   type Queryable,
 } from "./database.ts";
-export { CoreError, type FieldDocument, type TableDocument } from "./model.ts";
+export {
+  CoreError,
+  displayName,
+  type FieldDocument,
+  type Labels,
+  type TableDocument,
+} from "./model.ts";
 export { ORIGIN_FIELD, type SaveslotEndpoint } from "./sync.ts";
