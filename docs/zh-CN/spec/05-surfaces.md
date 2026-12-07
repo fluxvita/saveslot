@@ -40,7 +40,7 @@
 - **工具列表按 scope 裁剪**：凭证没有某个工具所需的 scope，工具列表里就没有它。每个连接实例都有 `saveslot.read`（contract 第 12 节），所以 6 个读工具总在。`saveslot_resolve` 能用哪些处理方式，按 contract 第 6 节的 scope 表判断。服务器的 `instructions`（第 9 节）与 prompts 列表（10.1）按同一组 scope 生成。
 - **slot 范围不改变工具列表**：凭证限定到某几个 slot 时，工具照 scope 给出；范围外的 slot 对这个凭证与不存在完全相同，任何结果、报错、候选与提示里都不出现范围外的名字（第 7 节；contract 第 12 节）。
 - **越权怎么报**：
-  - 调用了不在自己工具列表里的工具（整个请求缺 scope）：MCP 端点在传输层返回 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="<所需 scope>"`（RFC 6750 第 3.1 节的质询）。一个请求里有多次工具调用时，质询给的是其中第一个被拒的调用所需的 scope；`saveslot_resolve` 有 write、schema、delete 任一个就能调用，它被拒时质询给 `saveslot.write`（RFC 6750 的 `scope` 列的是全部都需要的 scope，把三个都列上反而不对）。MCP 授权规范把这个响应当作重新授权（step-up）的信号；客户端是否自动发起重新授权取决于它的实现，不发起时调用方看到的就是一次 403。
+  - 调用了不在自己工具列表里的工具（整个请求缺 scope）：MCP 端点在传输层返回 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="<所需 scope>"`（RFC 6750 第 3.1 节的质询）。一个请求里有多次工具调用时，质询给的是其中第一个被拒的调用所需的 scope；`saveslot_resolve` 有 write、schema、delete 任一个就能调用，它被拒时质询按事项类型给一个（RFC 6750 的 `scope` 列的是全部都需要的 scope，把三个都列上反而不对）：凭证看得见这个事项时，删除给 `saveslot.delete`，schema 变更给 `saveslot.schema`，其余类型给 `saveslot.write`；看不见、不存在、没给事项 ID，或凭证不能读时一律给 `saveslot.write`，不透露事项的任何情况。HTTP 上 `resolve` 这样被拒时，`required_scope` 同此。MCP 授权规范把这个响应当作重新授权（step-up）的信号；客户端是否自动发起重新授权取决于它的实现，不发起时调用方看到的就是一次 403。
   - `saveslot_resolve` 用了当前凭证不可用的处理方式：工具结果 `isError: true`，`error.code` 是 `insufficient_scope`。
 - **每个工具都有可选的 `task` 参数**（contract 第 13 节）。工具描述里写明：**任务标识是一个不含用户内容的短标签**（如 `weekly-review`），不要把用户的话或数据写进去——提交 schema、确认删除这类没有证据的操作，它的任务标识没有来源可沿着删，隐私删除清不到（删除预览的"不会删除"里会列出）。
 
