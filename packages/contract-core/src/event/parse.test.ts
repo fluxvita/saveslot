@@ -792,9 +792,9 @@ describe("parseEvent: format versions by type (§1.6)", () => {
 
   it("slot.policy_set at v = 4, principal.revoked at v = 3, and every other type with no version 2: unknown_version", () => {
     expect(parse(withHeader(confirming, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
-    expect(
-      parse(withHeader(revoked, { v: 3, actor: "system", trigger: "restore" })),
-    ).toMatchObject({ kind: "unknown_version" });
+    expect(parse(withHeader(revoked, { v: 3, actor: "system", trigger: "restore" }))).toMatchObject(
+      { kind: "unknown_version" },
+    );
     for (const s of [genesis, imported, registered, renamed, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
     // The types with a version 2 (principal.revoked for a restore's revocation; for the two
