@@ -860,6 +860,8 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `GET /v1/reads` | `reads.list` | `connection`, `slot`, `table`, `of_task` (lists only reads that carry this task identifier), `since`, `until`, `limit`, `cursor` | User session |
 | `GET /v1/log/verify` | `log.verify` | — | User session |
 | `GET /v1/log/end` | `log.end` | — | User session |
+| `GET /v1/channels` | `channels.list` | — | `saveslot.read`, range all slots |
+| `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`, range all slots |
 | `POST /v1/log/reconcile` | `log.reconcile`: returns synchronously, and the time grows with the size of the log | — | User session |
 | `GET /v1/export` | `export` | `after_seq`, `include_pending_deletion` | User session |
 | `POST /v1/import` | `import`: loads an export into an empty tenant; returns synchronously | The request body is the NDJSON of the export file, `Content-Type: application/x-ndjson`, uploaded as a stream; the segments cut by resuming with `after` are joined in order in the same request body | User session |

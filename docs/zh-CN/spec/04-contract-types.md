@@ -2156,6 +2156,54 @@ interface SlotsRemoveResult {
 { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "spare", "sv": 1, "removed_at": "2026-11-19T10:00:00Z" }
 ```
 
+### 8.7 `channels.list` / `channels.tables`
+
+有 `saveslot.read`、范围为全部 slot 的凭证可调用（[`04-contract.md`](04-contract.md) 第 17 节）。外部只读表的通道，都问提供方（02-architecture「外部只读表的提供方」）；只管理、不读数据。提供方给的文字都是 `UntrustedText`。
+
+```ts
+/** channels.list 不带参数。 */
+interface ChannelsListResult {
+  channels: Array<{
+    channel: string;               // 通道的 ID，channels.tables 用它
+    name: UntrustedText;
+    connected: boolean;
+    last_sync?: Instant;           // 连上了：最近一次同步
+    failing?: boolean;             // 连上了：最近一次同步失败
+    connect_at?: UntrustedText;    // 没连上：去哪里连（用户在浏览器里打开）
+    tables: TableName[];           // 它能给的表
+  }>;
+}
+
+interface ChannelsTablesParams {
+  channel: string;                 // 不存在报 not_found（channel）
+}
+
+interface ChannelsTablesResult {
+  channel: string;
+  tables: Array<{
+    table: TableName;
+    target: string;                // 加成外部只读表时 link.target 填它
+    fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
+    time: { type: "event"; field: FieldName } | { type: "none" };
+    structure_version: string;
+    default_window_days?: number;
+    /** 本租户里已经指向它的外部只读表，在凭证可见的 slot 里；没有时为空数组。 */
+    registered: Array<{
+      slot: SlotName;
+      table: TableName;
+      structure_version: string;   // 登记时的结构版本
+      newer?: true;                // 提供方的结构比登记时新：用 change_link_target 重新指向才用上
+    }>;
+  }>;
+}
+```
+
+例：
+
+```json
+{ "channels": [{ "channel": "ch_watch", "name": "Watch", "connected": true, "last_sync": "2026-12-07T04:00:00Z", "tables": ["sleep"] }] }
+```
+
 ## 9. 错误
 
 ```ts
@@ -2251,7 +2299,7 @@ type ValidationDetailCode =
 |---|---|---|
 | `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项） |
 | `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序） |
-| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
+| `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `channel`（`channels.tables`：提供方没有这个通道）/ `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |
 | `derived_readonly` | — | `table`、`base_tables: TableName[]` |
 | `validation_failed` | `write` / `schema` | `details[]`、`current_sv?`（`write` 的明细码含 `rule_eval_failed` 与 `migrate_failed`：迁移进行中带旧 `sv` 的写入对新版求值失败，拒绝这次写入而不是让切换失败） |
