@@ -128,11 +128,10 @@ repository and a GitHub-hosted runner, so it starts with the first release from 
 
 A package that people use apart from saveslot, and that depends on none of the workspace's
 packages, can be released on a version line of its own: `connector-core` and `connector-ts`, each
-from 0.1.0. Such a
-package is listed in `OWN_LINES` (`scripts/smoke-install.ts`), is not in the fixed group, ships the
-root's `LICENSE` and `NOTICE`, and its README does not call it internal; `pnpm check` checks this
-(`releaseProblems`). Its versions follow its own changes, not saveslot's: before 1.0 a minor
-version may change its interface, a patch version does not.
+from 0.1.0. Such a package is listed in `OWN_LINES` (`scripts/smoke-install.ts`), is not in the
+fixed group, ships the root's `LICENSE` and `NOTICE`, and its README does not call it internal;
+`pnpm check` checks this (`releaseProblems`). Its versions follow its own changes, not saveslot's:
+before 1.0 a minor version may change its interface, a patch version does not.
 
 - **Changesets.** A change to it comes with a changeset that names only packages of its line
   (`changeset version` refuses one that mixes ignored and versioned packages). The fixed group's
@@ -142,8 +141,8 @@ version may change its interface, a patch version does not.
   1. A maintainer opens a pull request `chore(release): <line> <version>` (`chore(release):
      connector-core 0.1.0`) made by `pnpm release:line version <line>`: `changeset version` for that
      package alone, its version and changelog (for connector-ts also `SDK_VERSION` in
-     `src/version.ts`, which the SDK sends in `User-Agent` without reading a file). Not while `.changeset/pre.json` exists: in pre mode
-     every line would be versioned as a prerelease.
+     `src/version.ts`, which the SDK sends in `User-Agent` without reading a file). Not while
+     `.changeset/pre.json` exists: in pre mode every line would be versioned as a prerelease.
   2. Once it is merged and `ci` has passed on that commit of `main`, the maintainer runs the
      `release-line` workflow (`.github/workflows/release-line.yml`) by hand on `main`, with the
      line. It refuses a commit whose `ci` did not pass, and does nothing when the version is tagged
