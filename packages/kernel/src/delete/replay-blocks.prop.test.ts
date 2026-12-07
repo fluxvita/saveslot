@@ -155,6 +155,25 @@ describe("fixed cases", () => {
     }
   }
 
+  // The history of "an item back by a cancellation, its last restatement listed by another
+  // pending deletion": D1's cancellation restates the candidate #31 while D0, which lists D3's
+  // restatement of it, is pending; with D0 cancelled first, D0's list no longer counts, D3's
+  // restatement is readable again, and D1's cancellation restates nothing for #31 (09 §5.9,
+  // "Which items are restated", 1; `deletion.cancelled`).
+  for (const [name, script, restates] of [
+    ["D0 pending", [{ c: 3 }, { c: 1 }, { c: 0 }, { x: 1 }], true],
+    ["D0 cancelled first", [{ c: 3 }, { c: 1 }, { c: 0 }, { x: 0 }, { x: 1 }], false],
+  ] as const)
+    it(`a cancellation and another deletion's list of a restatement, ${name}`, () => {
+      const c = BLOCK_CASES.find((x) => x.name.startsWith("an item back by a cancellation"));
+      if (c === undefined) throw new Error("no such fixed case");
+      const s = runScript(STATE_SCHEMA, c.ops, c.decisions, c.dels, script);
+      const last = s.log.at(-1);
+      expect([last?.kind, last?.id]).toEqual(["cancel", "D1"]);
+      expect((last?.restated ?? []).some((r) => r.item.event === 31)).toBe(restates);
+      expect(s.fromEmpty()).toEqual(s.liveItems());
+    });
+
   it("a deletion cancelled after another cleared the block of an item it had dropped", () => {
     // #50 writes "1" from 11-01 to the next change, resting on #40. A deletes S2 and restates #50 as
     // dropped; B deletes SZ, restating #40 on its own, so B's list clears #50's blocks (by its dep)
