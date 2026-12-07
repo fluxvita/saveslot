@@ -9,8 +9,8 @@
 // clock behind the log's end, and tables over the comfortable line or the tested one (the
 // catalog's `scale`). What the service is not there for is skipped and said so, not passed.
 //
-// Not in this version: overdue physical deletions (there are no deletions yet; the check is not
-// shown at all, rather than always passing).
+// Not in this version: overdue physical deletions (07-scope-v1 §7; the check is not shown at all,
+// rather than always passing).
 
 import { execFile } from "node:child_process";
 import { access, constants, readdir, readFile, stat } from "node:fs/promises";
