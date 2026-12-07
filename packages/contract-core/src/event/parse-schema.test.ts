@@ -1371,6 +1371,22 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, �
       ],
     };
     expect(parse(at(3, pointing, CHANGES))).toMatchObject({ ok: false, kind: "invalid" });
+    // Bounds as a document's (§7): an unknown key in its link or a field, a name a draft could not
+    // have, two names alike without case, aliases on a field, a structure version past 256.
+    for (const bad of [
+      { ...SLEEP, link: { ...SLEEP.link, refresh: true } },
+      { ...SLEEP, fields: [{ ...SLEEP.fields[0], extra: 1 }, SLEEP.fields[1]] },
+      { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], name: "row_id" }] },
+      { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], name: "x\ny" }] },
+      { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], name: "START_AT" }] },
+      { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], aliases: ["a"] }] },
+      { ...SLEEP, fields: [SLEEP.fields[0], { ...SLEEP.fields[1], description: "a\u0000b" }] },
+      { ...SLEEP, link: { ...SLEEP.link, structure_version: "v".repeat(257) } },
+    ])
+      expect(
+        parse(at(3, { ...linked, tables: [...COMPILED.tables, bad] }, CHANGES)),
+        JSON.stringify(bad).slice(0, 120),
+      ).toMatchObject({ ok: false, kind: "invalid" });
     // No physical table, no write-side key, no reference among its fields.
     const withPhysical = { ...SLEEP, physical: { table: "t_t9_v1" } };
     expect(

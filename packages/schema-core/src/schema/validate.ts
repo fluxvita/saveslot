@@ -34,11 +34,17 @@ import { unitCandidates, unitOf } from "./units.ts";
 // ASCII case folding: names are unique without ASCII case (10 «名字不分 ASCII 大小写唯一»).
 export { fold };
 
-const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
+export const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
 /** Field names reserved by the write and query parameters and the restricted SQL system columns. */
-const RESERVED_FIELDS = new Set(["valid", "valid_from", "valid_to", "row_id", "entity_id"]);
+export const RESERVED_FIELDS: ReadonlySet<string> = new Set([
+  "valid",
+  "valid_from",
+  "valid_to",
+  "row_id",
+  "entity_id",
+]);
 /** Boundary markers of the surfaces' untrusted text (04-contract §8). */
-const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
+export const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
 
 const codePoints = (s: string): number => [...s].length;
 
@@ -68,7 +74,7 @@ const TYPE_BOUNDS: ReadonlyMap<string, Partial<SchemaDetail>> = new Map([
   ["quantity", { min: `-${DECIMAL_BOUND}`, max: DECIMAL_BOUND }],
 ]);
 const SCALE_BOUNDS = { min: "0", max: "12" };
-const DESCRIPTION_MAX = 500;
+export const DESCRIPTION_MAX = 500;
 /** The types an event table's time field may have. */
 const TIME_FIELD_TYPES = ["date", "zoned_datetime"];
 

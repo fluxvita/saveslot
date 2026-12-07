@@ -83,6 +83,7 @@ export function compileRule(
     slot: { name: doc.slot },
     tables: bases,
     derivedTables: doc.tables.filter((x) => x.kind === "derived").map((x) => x.name),
+    linkedTables: doc.tables.filter((x) => x.kind === "linked").map((x) => x.name),
     computedAtReadTables: doc.tables
       .filter((x) => x.kind === "derived" && computedAtRead(x))
       .map((x) => x.name),

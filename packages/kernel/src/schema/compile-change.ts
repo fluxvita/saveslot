@@ -1804,10 +1804,15 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     relinked.set(id, again);
     const unitOfField = (f: CompiledLinkedTable["fields"][number]) =>
       "unit" in f ? f.unit.code : undefined;
-    const kept = c.fields.every((f) => {
-      const g = again.fields.find((x) => x.id === f.id);
-      return g !== undefined && g.type === f.type && unitOfField(g) === unitOfField(f);
-    });
+    // Every field kept with its type and unit, and the table's time as it was (its type, and on an
+    // event table the same field): only then in the `add_table` class. A time type changed
+    // changes how every read of it takes a time range, so it waits to be confirmed as a field's
+    // type changed does.
+    const kept =
+      c.fields.every((f) => {
+        const g = again.fields.find((x) => x.id === f.id);
+        return g !== undefined && g.type === f.type && unitOfField(g) === unitOfField(f);
+      }) && sameJson(again.time, c.time);
     record(tid, "change_link_target", "metadata", {
       compatible: true,
       ...(kept ? { autoClass: "add_table" } : { auto: false }),

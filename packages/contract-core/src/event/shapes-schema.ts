@@ -343,6 +343,22 @@ function table(
  * A linked table (§7): its link as resolved, an event or timeless time on one of its date or
  * zoned_datetime fields, the fields as the provider gave them; no physical table, no write-side key.
  */
+/** A linked table's bounds (§7), as the schema document's: names, reserved names, counts, text. */
+const LINKED_NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
+const LINKED_RESERVED: ReadonlySet<string> = new Set([
+  "valid",
+  "valid_from",
+  "valid_to",
+  "row_id",
+  "entity_id",
+]);
+const LINKED_FIELDS_MAX = 200;
+/** Text of at most `max` code points, with no control character but tab and line feed. */
+const boundedText = (v: Json, max: number): boolean =>
+  text(v) &&
+  [...(v as string)].length <= max &&
+  !/\p{Cc}/u.test((v as string).replace(/[\t\n]/g, ""));
+
 function linkedTable(
   v: Json,
   at: string,
@@ -383,6 +399,25 @@ function linkedTable(
   const fields = Array.isArray(v["fields"]) ? v["fields"] : [];
   const ids = fields.map((f) => (isObject(f) ? f["id"] : undefined));
   check(new Set(ids).size === ids.length, `${at}.fields`, "unique ids", issues);
+  // The schema document's bounds, which the kernel held the provider's resolution to (§7): a
+  // definition that breaks them is not one a compiler of this version writes.
+  check(fields.length <= LINKED_FIELDS_MAX, `${at}.fields`, "at most 200", issues);
+  const folded = new Set<string>();
+  fields.forEach((f, i) => {
+    if (!isObject(f)) return;
+    const fat = `${at}.fields[${i}]`;
+    const name = f["name"];
+    const ok = typeof name === "string" && LINKED_NAME.test(name);
+    check(ok && !LINKED_RESERVED.has((name as string).toLowerCase()), fat, "name", issues);
+    if (ok) {
+      check(!folded.has((name as string).toLowerCase()), fat, "name unique when folded", issues);
+      folded.add((name as string).toLowerCase());
+    }
+    check(boundedText(f["description"], 500), fat, "description", issues);
+    check(!("aliases" in f), fat, "no aliases on a linked table's field", issues);
+  });
+  if (isObject(l))
+    check(boundedText(l["structure_version"], 256), lat, "structure_version", issues);
   const time = v["time"];
   const type = isObject(time) ? time["type"] : undefined;
   if (type === "none") keys(time, `${at}.time`, ["type"], [], issues);

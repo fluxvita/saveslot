@@ -184,6 +184,8 @@ export interface AnalyzeInput {
   readonly derivedTables: readonly string[];
   /** Those among them computed when read: reading one is not in this version. */
   readonly computedAtReadTables?: readonly string[];
+  /** The slot's linked tables, by name: a rule does not read one in this version. */
+  readonly linkedTables?: readonly string[];
   readonly fields: readonly DeclaredField[];
   readonly declaredTimeDependency: TimeDependency;
   /** `names`: the rule as written; `ids`: its ID-bound text (tables `t<n>`, fields `f<n>`). */
@@ -1678,6 +1680,13 @@ export class Analyzer extends ExprTyper {
     }
     if (!ids && this.#in.derivedTables.some((d) => fold(d) === key)) {
       return notYet(from.loc, "reading a derived table");
+    }
+    if (!ids && (this.#in.linkedTables ?? []).some((d) => fold(d) === key)) {
+      throw new RsqlError({
+        kind: "not_in_this_version",
+        loc: from.loc,
+        message: "a derived rule does not read a linked table in this version",
+      });
     }
     return reject("rule_sql_rejected", "unknown_name", from.loc, `no table ${from.table}`);
   }

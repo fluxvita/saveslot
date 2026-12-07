@@ -54,21 +54,32 @@ export type LinkResolveResult =
 
 /** What is wrong with a provider's resolution: a fixed set, for the service log (no outside text). */
 export type LinkedProblem =
+  | "answer_shape"
+  | "provider_error"
   | "no_fields"
+  | "too_many_fields"
+  | "field_name"
   | "duplicate_field"
+  | "field_type"
+  | "description"
   | "enum_without_values"
+  | "enum_values"
   | "quantity_without_unit"
   | "decimal_without_scale"
+  | "scale"
+  | "time_type"
   | "time_field"
   | "no_structure_version"
+  | "structure_version"
   | "default_window";
 
 /** A provider's resolution the kernel cannot use: the provider's defect, an internal error. */
 export class LinkedResolutionMalformed extends Error {
   override readonly name = "LinkedResolutionMalformed";
   readonly problem: LinkedProblem;
-  constructor(problem: LinkedProblem) {
-    super(`the provider's resolution: ${problem}`);
+  constructor(problem: LinkedProblem, options?: { readonly cause?: unknown }) {
+    // The fixed code only: never the provider's text (02 «提供方给回的东西内核用不了»).
+    super(`the provider's resolution: ${problem}`, options);
     this.problem = problem;
   }
 }
@@ -124,7 +135,23 @@ export async function resolveLinks(o: {
   readonly tenant: TenantId;
   readonly caller: LinkedCaller;
   readonly links: readonly LinkToResolve[];
+  /**
+   * The check of a resolution, as untyped input: the schema document's rules (the caller's,
+   * ops/schema-linked.ts); this module's own `checkResolution` when not given.
+   */
+  readonly check?: (r: unknown) => LinkedProblem | undefined;
 }): Promise<LinkResolveResult> {
+  const check =
+    o.check ??
+    ((r: unknown) => {
+      try {
+        checkResolution(r as LinkedResolution);
+        return undefined;
+      } catch (e) {
+        if (e instanceof LinkedResolutionMalformed) return e.problem;
+        return "answer_shape";
+      }
+    });
   const resolutions = new Map<string, LinkedResolution>();
   const details: (
     | { path: string; code: "link_target_not_found" }
@@ -134,17 +161,27 @@ export async function resolveLinks(o: {
     const provider = o.providers(l.provider);
     if (provider === undefined)
       return { ok: false, failure: { code: "unavailable", reason: "linked_not_configured" } };
-    const a = await provider.resolve({ tenant: o.tenant, target: l.target, caller: o.caller });
+    // A provider that throws, or answers what the port has no outcome for, is at fault: its error
+    // is never passed on as it is, its text being outside content (02 «提供方给回的东西内核用不了»).
+    let a: Awaited<ReturnType<typeof provider.resolve>>;
+    try {
+      a = await provider.resolve({ tenant: o.tenant, target: l.target, caller: o.caller });
+    } catch (e) {
+      throw new LinkedResolutionMalformed("provider_error", { cause: e });
+    }
     const at = `${l.path}/link/target`;
-    switch (a.outcome) {
-      case "resolved":
-        checkResolution(a.resolution);
+    switch (a?.outcome) {
+      case "resolved": {
+        const problem = check(a.resolution);
+        if (problem !== undefined) throw new LinkedResolutionMalformed(problem);
         resolutions.set(l.path, a.resolution);
         break;
+      }
       case "not_found":
         details.push({ path: at, code: "link_target_not_found" });
         break;
       case "refused":
+        if (typeof a.reason !== "string") throw new LinkedResolutionMalformed("answer_shape");
         details.push({ path: at, code: "link_refused", ...clipped(a.reason) });
         break;
       case "unreachable":
@@ -158,6 +195,8 @@ export async function resolveLinks(o: {
         };
       case "unsupported":
         return { ok: false, failure: { code: "unavailable", reason: "linked_unsupported" } };
+      default:
+        throw new LinkedResolutionMalformed("answer_shape");
     }
   }
   if (details.length > 0) return { ok: false, failure: { code: "validation_failed", details } };

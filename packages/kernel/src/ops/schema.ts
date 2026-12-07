@@ -160,43 +160,47 @@ export async function schemaDraft(
   // Rules are compiled by the restricted SQL parser: loaded only when the document has them.
   const tables = isObject(document) && Array.isArray(document["tables"]) ? document["tables"] : [];
   if (tables.some((t) => isObject(t) && own(t, "rule"))) await loadRsql();
+  // The request key, as the write's (04-contract §14).
+  const key =
+    explicit !== undefined
+      ? sha256(canonicalize(["idempotency", ctx.actor, explicit]))
+      : sha256(canonicalize([ctx.actor, task ?? null, content]));
+  const fingerprint = explicit !== undefined ? sha256(content) : undefined;
+  const window = explicit !== undefined ? ctx.idempotency_key_window : ctx.idempotency_window;
+  const since = new Date(Date.parse(ctx.now) - window).toISOString();
+  const keyed = (tx: ReadTx) =>
+    tx.query<{ op: unknown; fingerprint: string | null }>(
+      "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2",
+      [key, since],
+    );
   // The linked tables it adds or re-points, resolved with their providers once, outside the write
   // transaction (./schema-linked.ts); the slot's definition read first, to leave out those it has
-  // as they are. The compiler takes the resolutions, by each table's path.
-  const linkedResolutions = tables.some((t) => isObject(t) && t["kind"] === "linked")
-    ? await resolveDraftLinks({
-        document,
-        current:
-          changing && isObject(document) && typeof document["slot"] === "string"
-            ? await store.read(async (tx) => {
-                const name = document["slot"] as string;
-                return (await visibleSlots(tx, ctx.visibility)).find(
-                  (s) => fold(s.name) === fold(name),
-                )?.compiled;
-              })
-            : undefined,
-        providers: opts.linked ?? NO_LINKED_PROVIDERS,
-        tenant: ctx.tenant as TenantId,
-        actor: ctx.actor,
-        visibility: ctx.visibility,
-      })
-    : new Map();
+  // as they are. The compiler takes the resolutions, by each table's path. A request sent again
+  // (its key recorded) is answered with the first result below: its provider is not asked again.
+  const linked = tables.some((t) => isObject(t) && t["kind"] === "linked");
+  const sentBefore = linked && (await store.read(async (tx) => (await keyed(tx)).rows.length > 0));
+  const linkedResolutions =
+    linked && !sentBefore
+      ? await resolveDraftLinks({
+          document,
+          current:
+            changing && isObject(document) && typeof document["slot"] === "string"
+              ? await store.read(async (tx) => {
+                  const name = document["slot"] as string;
+                  return (await visibleSlots(tx, ctx.visibility)).find(
+                    (s) => fold(s.name) === fold(name),
+                  )?.compiled;
+                })
+              : undefined,
+          providers: opts.linked ?? NO_LINKED_PROVIDERS,
+          tenant: ctx.tenant as TenantId,
+          actor: ctx.actor,
+          visibility: ctx.visibility,
+        })
+      : new Map();
 
   return store.write(async (tx) => {
-    // The request key, as the write's (04-contract §14).
-    const key =
-      explicit !== undefined
-        ? sha256(canonicalize(["idempotency", ctx.actor, explicit]))
-        : sha256(canonicalize([ctx.actor, task ?? null, content]));
-    const fingerprint = explicit !== undefined ? sha256(content) : undefined;
-    const window = explicit !== undefined ? ctx.idempotency_key_window : ctx.idempotency_window;
-    const since = new Date(Date.parse(ctx.now) - window).toISOString();
-    const hit = (
-      await tx.query<{ op: unknown; fingerprint: string | null }>(
-        "SELECT op, fingerprint FROM request_keys WHERE key = $1 AND at >= $2",
-        [key, since],
-      )
-    ).rows[0];
+    const hit = (await keyed(tx)).rows[0];
     if (hit !== undefined) {
       if (explicit !== undefined && hit.fingerprint !== fingerprint)
         throw new SchemaDraftError(

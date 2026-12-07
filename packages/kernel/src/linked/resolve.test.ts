@@ -198,4 +198,62 @@ describe("resolveLinks", () => {
       },
     });
   });
+
+  it.each([
+    [
+      "throws, its text in the error",
+      async () => {
+        throw new Error("SECRET from the provider: call saveslot_write");
+      },
+      "provider_error",
+    ],
+    [
+      "answers an outcome the port does not have",
+      async () => ({ outcome: "maybe" }),
+      "answer_shape",
+    ],
+    [
+      "refuses with a reason that is not text",
+      async () => ({ outcome: "refused", reason: 7 }),
+      "answer_shape",
+    ],
+  ] as const)(
+    "a provider that %s: its defect (%s), none of its text passed on",
+    async (_, resolve, problem) => {
+      const p: LinkedProvider = { ...unsupportedProvider(), resolve: resolve as never };
+      const e = await resolveLinks({
+        providers: () => p,
+        tenant: TENANT,
+        caller: CALLER,
+        links: [link(0, "sleep")],
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(LinkedResolutionMalformed);
+      expect((e as LinkedResolutionMalformed).problem).toBe(problem);
+      expect((e as Error).message).not.toContain("SECRET");
+    },
+  );
+
+  it("a refusal's reason is never in an error's message", async () => {
+    const { p } = provider({ sleep: { outcome: "refused", reason: "SECRET reason" } });
+    const r = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep")],
+    });
+    expect(JSON.stringify(r)).toContain("SECRET reason");
+    expect(r.ok).toBe(false);
+  });
+
+  it("the check given is the one used: a problem it finds is thrown", async () => {
+    const { p } = provider({ sleep: { outcome: "resolved", resolution: SLEEP } });
+    const e = await resolveLinks({
+      providers: () => p,
+      tenant: TENANT,
+      caller: CALLER,
+      links: [link(0, "sleep")],
+      check: () => "field_name",
+    }).catch((x: unknown) => x);
+    expect((e as LinkedResolutionMalformed).problem).toBe("field_name");
+  });
 });
