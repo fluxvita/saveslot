@@ -68,17 +68,35 @@ export class BlockModel {
     return out;
   }
 
-  /** The blocks last given, `gone` taken away; a cancelled deletion's and those in `skip` left out. */
-  latest(gone: ReadonlySet<string>, skip: readonly string[] = []): Map<string, GivenBlock[]> {
+  /**
+   * The blocks last given, `gone` taken away; a cancelled deletion's and those in `skip` left out,
+   * and the restatements in `unreadable` (by `from` and `item`) as if they were not there.
+   */
+  latest(
+    gone: ReadonlySet<string>,
+    skip: readonly string[] = [],
+    unreadable: ReadonlySet<string> = new Set(),
+  ): Map<string, GivenBlock[]> {
     let m: Map<string, GivenBlock[]> = new Map(
       [...givenByRecords(this.records)].filter(([et]) => !gone.has(et)),
     );
     for (const e of this.log) {
       const off = this.deletions.get(e.id)?.cancelled === true || skip.includes(e.id);
       if (e.kind === "confirm" && off) continue;
-      m = overlay(m, e.restated, gone, this.records);
+      const read = e.restated.filter((r) => !unreadable.has(`${e.id} ${ref(r.item)}`));
+      m = overlay(m, read, gone, this.records);
     }
     return m;
+  }
+
+  /** The blocks the pending deletions but `except` list, by `from` and `item`. */
+  listedByPending(except: string): Set<string> {
+    const out = new Set<string>();
+    for (const [id, d] of this.deletions) {
+      if (d.cancelled || id === except) continue;
+      for (const b of d.positions) out.add(`${b.from} ${b.item}`);
+    }
+    return out;
   }
 
   items() {
@@ -195,6 +213,8 @@ export class BlockModel {
         .map((r) => ref(r.item))
         .filter((k) => !later.has(k)),
     );
+    // The restatements the other pending deletions list do not become readable again (09 §5.9):
+    // an item's last given block is never one of them.
     const back = cancellationResult(
       this.table,
       this.records,
@@ -202,7 +222,7 @@ export class BlockModel {
       d.deleted,
       this.items(),
       onlyCancelledGave(
-        this.latest(others, [id]),
+        this.latest(others, [id], this.listedByPending(id)),
         this.log
           .filter(
             (e) => e.kind === "confirm" && (e.id === id || this.deletions.get(e.id)?.cancelled),
