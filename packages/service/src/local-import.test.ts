@@ -333,6 +333,8 @@ describe("an import into the local tenant", () => {
         (x: unknown) => x,
       );
       expect(reasonOf(e)).toEqual({ code: "import_rejected", reason: "replay_failed" });
+      // Said as what it is: a deletion in its grace period exported as placeholders.
+      expect((e as ContractError).detail["kind"]).toBe("pending_deletion_placeholder");
     },
     T,
   );

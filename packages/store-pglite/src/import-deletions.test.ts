@@ -21,7 +21,11 @@
 //   pending ones only), the deleted content nowhere, and replaying the imported log from empty
 //   gives the same cells.
 //
-// Withdrawn deletions are not here: no operation makes one yet. Fictional data.
+// - A deletion withdrawn before the export: the cancellation is an ordinary event and nothing is
+//   pending, so the default export holds no placeholder and imports; the deletion is cancelled in
+//   the target as in the source, the lunch readable again.
+//
+// Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,6 +45,7 @@ import {
   readTail,
   reconcileDeletionRegistry,
   reconcileLog,
+  resolve,
   runImport,
   schemaDraft,
   type TenantStore,
@@ -259,7 +264,14 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
       now: "2026-11-10T10:00:00.000Z" as never,
     }).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(ImportRejected);
-    expect(refused).toMatchObject({ reason: "replay_failed", seq: at });
+    // Said as what it is, and what to do instead (export again once carried out, or with the
+    // pending content), not as a bare replay failure.
+    expect(refused).toMatchObject({
+      reason: "replay_failed",
+      seq: at,
+      kind: "pending_deletion_placeholder",
+    });
+    expect((refused as Error).message).toContain("include_pending_deletion");
     // Nothing appended to the staging log; the target untouched.
     expect((await staging.read(readTail))?.seq).toBe(staged.manifest.upto);
     expect((await t.dir.current.read(readTail))?.seq).toBe(1);
@@ -450,6 +462,116 @@ describe("an export holding a deletion carried out, imported into an empty tenan
       const compared = await reconcileLog({ live: t.dir.current, scratch });
       expect(compared.mismatches).toEqual([]);
       expect(compared.compared_to).toBe(ev.seq);
+    },
+    T,
+  );
+});
+
+describe("an export taken after a deletion was withdrawn, imported into an empty tenant", () => {
+  it(
+    "by default: no placeholder, the import completes, the deletion cancelled there as in the source, replay from empty the same",
+    async () => {
+      const src = await open("withdrawn-source");
+      const srcAnchor = anchorStore();
+      await createTenant(src, ctx(SOURCE));
+      await schemaDraft(src, ctx(SOURCE), {
+        document: {
+          slot: "home",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "lunches",
+              kind: "base",
+              description: "one row per lunch",
+              time: { type: "none" },
+              fields: [
+                { name: "amount", type: "text", required: true, description: "what it cost" },
+              ],
+            },
+          ],
+        },
+      });
+      await write(src, ctx(SOURCE), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "lunch was 45" }],
+        ops: [{ table: "lunches", intent: "insert", set: { amount: "lunch was 45" } }],
+      });
+      const said = await src.read(
+        async (tx) =>
+          (await tx.query<{ source_id: string }>("SELECT source_id FROM sources")).rows[0]
+            ?.source_id as string,
+      );
+      const { binding } = await previewDeletion(src, { sources: [said] });
+      const confirmed = await confirmDeletion(src, srcAnchor, ctx(SOURCE), {
+        binding,
+        handle: "dc_lunch",
+      });
+      await resolve(src, ctx(SOURCE), { id: confirmed.deletion.id, decision: "cancel" } as never, {
+        anchor: srcAnchor,
+      });
+      expect((await deletionsOf(src)).map((d) => d.state)).toEqual(["cancelled"]);
+      const file: string[] = [];
+      await src.read((tx) =>
+        writeExport(
+          tx,
+          { exportedAt: "2026-11-10T09:00:00.000Z" as never, includePendingDeletion: false },
+          async (l) => {
+            file.push(l.replace(/\n$/, ""));
+          },
+        ),
+      );
+
+      const t = await target();
+      const staging = await open("withdrawn-staging");
+      const staged = await importIntoStaging({ staging, body: bodyOf(file, 999) });
+      expect(staged.placeholders).toEqual([]);
+      const ev = await appendImportEvent(staging, {
+        user: USER as never,
+        tenant: TARGET as never,
+        manifest: staged.manifest,
+        placeholders: staged.placeholders,
+        now: "2026-11-10T10:00:00.000Z" as never,
+      });
+      const r = await runImport({
+        target: t.dir.current,
+        anchor: t.anchor,
+        tenant: TARGET as never,
+        importId: newImportId(),
+        staging,
+        importSeq: ev.seq,
+        importedUpto: ev.importedUpto,
+        swap: async () => {
+          t.dir.current = staging;
+          return staging;
+        },
+      });
+      expect(r).toMatchObject({ finished: true, highWater: ev.seq });
+      // Cancelled there as in the source; the lunch readable again.
+      expect(await deletionsOf(t.dir.current)).toEqual(await deletionsOf(src));
+      const read = await query(t.dir.current, ctx(TARGET), { table: "lunches" });
+      expect(read.rows.map((x) => x.values["amount"])).toEqual(["lunch was 45"]);
+      // ⑥ writes the entries of the deletions the log still has pending (02 §8, its table): none
+      // here. The next opening's reconciliation adds the cancelled one, as the source's registry
+      // has it; then it agrees.
+      const reconcile = () =>
+        reconcileDeletionRegistry({
+          store: t.dir.current,
+          anchor: t.anchor,
+          tenant: TARGET as never,
+        });
+      expect((await t.anchor.read(TARGET as never)).deletions).toEqual([]);
+      expect(await reconcile()).toMatchObject({
+        corrected: [{ deletion: confirmed.deletion.id, step: { kind: "add", state: "cancelled" } }],
+      });
+      expect(
+        (await t.anchor.read(TARGET as never)).deletions.map((e) => [e.deletion, e.state]),
+      ).toEqual(
+        (await srcAnchor.read(SOURCE as never)).deletions.map((e) => [e.deletion, e.state]),
+      );
+      expect(await reconcile()).toMatchObject({ kind: "agrees", corrected: [] });
+      const scratch = await open("withdrawn-scratch");
+      expect((await reconcileLog({ live: t.dir.current, scratch })).mismatches).toEqual([]);
     },
     T,
   );

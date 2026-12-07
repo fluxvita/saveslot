@@ -2341,7 +2341,7 @@ type ValidationDetailCode =
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有算目标改动的删除确认或撤回删除时，即逐行结果列了目标、结局不是 `sources_changed` 的：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的那个待确认撤销，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
-| `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：只在 `unsupported_format` 时有，`newer_version` / `unrecognized`（[`04-contract.md`](04-contract.md)） |
+| `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：`unsupported_format` 时一定有，`newer_version` / `unrecognized`；`replay_failed` 时只在这一版有意不接的形状上有，`pending_deletion_placeholder`（[`04-contract.md`](04-contract.md)） |
 | `referenced`（`@later`） | — | `referrers`、`alternatives` |
 | `lease_expired`（`@later`） | `expired` / `migration_abandoned` / `migration_switched` | — |
 

@@ -271,7 +271,7 @@ export type ImportContractError =
       readonly reason: ImportRejected["reason"];
       readonly seq?: Seq;
       readonly path?: string;
-      /** With `unsupported_format` only. */
+      /** With `unsupported_format`; with `replay_failed` for a shape this version refuses. */
       readonly kind?: NonNullable<ImportRejected["kind"]>;
     }
   | { readonly code: "too_large"; readonly reason: "import_line"; readonly limit_bytes: number }
