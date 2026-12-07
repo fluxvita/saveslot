@@ -26,6 +26,7 @@ connector-core is a **library, not a service**. A host server creates it, mounts
 - [Install](#install)
 - [Set it up in a host](#set-it-up-in-a-host)
 - [Connect a connector](#connect-a-connector)
+- [Disconnect, or forget a source](#disconnect-or-forget-a-source)
 - [What a connector reports](#what-a-connector-reports)
 - [Show a source's records](#show-a-sources-records)
 - [Subscribe a slot](#subscribe-a-slot)
@@ -116,6 +117,28 @@ await sdk.revoke(deletedRecords);
 ```
 
 The credential stops working when the host calls `disconnect`, or connects the same installation again. Either way every call answers **`401 unauthenticated`**, whatever the reason, and the SDK does not retry it: the host signs the person in again and connects again for a new credential. A phone that syncs in the background stops and tells the person the next time the app is open.
+
+## Disconnect, or forget a source
+
+Ending a connection and removing what a source reported are two calls; the host chooses by its own data policy, per source:
+
+```ts
+// Stops one connection: its credential answers 401. The source account, its records and its
+// subscriptions stay: connecting again goes on from them.
+await core.disconnect(account, connection.id);
+
+// Removes the source account and everything kept for it, in one transaction.
+const { connections } = await core.forgetSourceAccount(account, connection.sourceAccount);
+for (const id of connections) await revokeServiceConnection(id); // the host's own call to the service
+```
+
+`forgetSourceAccount` removes the source account's connections (every installation's credential answers 401 from then on), its layouts, records and idempotency keys, and the subscriptions that take from it, with the records they set aside. It gives the service connections of those subscriptions, which the host must revoke, as with `unsubscribe`. A write into the source account under way finishes first and is removed with the rest.
+
+- The data already synced into a slot is not affected: it is the slot's own data now, which the person manages in the slot. From the call on, nothing more is synced into it. Do not tell people the slot's copy was deleted when a source was forgotten.
+- It cannot be undone: what connector-core kept for the source is gone.
+- Only the account's own source accounts: another account's is `404 not_found` (`reason: source_account`), and nothing is removed.
+- Called again for a source account already removed, it is `404 not_found` (`reason: source_account`): the host can take that as done, as there is nothing left to revoke.
+- Connecting the same source again makes a new source account, with nothing in it.
 
 ## What a connector reports
 
@@ -247,6 +270,7 @@ sequenceDiagram
 | `catchUp()` | Syncs every subscription that is behind; clears expired idempotency keys. |
 | `idle()` | Waits for the syncs under way (tests, shutdown). |
 | `forgetAccount(account)` | Deletes everything kept for the account: connections, records, subscriptions. `{ connections }`: the service connections of its subscriptions, to revoke. |
+| `forgetSourceAccount(account, sourceAccount)` | Deletes one source account of the account and everything kept for it: connections, layouts, records, the subscriptions that take from it. `{ connections }`: those subscriptions' service connections, to revoke. `404` when it is not the account's or is already deleted ([Disconnect, or forget a source](#disconnect-or-forget-a-source)). |
 
 ### Database adapters
 

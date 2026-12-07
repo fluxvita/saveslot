@@ -171,6 +171,37 @@ describe.skipIf(url === "")("on PostgreSQL", () => {
     // The watch's write waited for the phone's to commit: one write at a time per source account.
     expect(watchDoneFirst).toBe(false);
   });
+  it("forgetting a source account waits for a write into it under way, and removes what it wrote", async () => {
+    const gate = gatedPool(pool);
+    const core: ConnectorCore = createConnectorCore({
+      database: pgPoolDatabase(gate.gated),
+      schema: SCHEMA,
+      key: KEY,
+      saveslot: { baseUrl: "http://saveslot.test/", fetch: fakeService().fetch },
+    });
+    await core.migrate();
+    const phone = await connected(core, "acc_forget", "inst_phone");
+    gate.hold();
+    const writing = write(core, phone.token, [nightOp("late", { minutes: 400 })]);
+    await gate.held;
+    let forgotten = false;
+    const forgetting = core.forgetSourceAccount("acc_forget", phone.sourceAccount).then((r) => {
+      forgotten = true;
+      return r;
+    });
+    await Promise.race([forgetting, new Promise((r) => setTimeout(r, 500))]);
+    const forgottenFirst = forgotten;
+    gate.release();
+    await writing;
+    expect(await forgetting).toEqual({ connections: [] });
+    expect(forgottenFirst).toBe(false);
+    const { rows } = await pool.query<{ n: number }>(
+      `select count(*)::int as n from ${SCHEMA}.records where source_account_id = $1`,
+      [phone.sourceAccount],
+    );
+    expect(rows).toEqual([{ n: 0 }]);
+    expect(await core.sources("acc_forget")).toEqual([]);
+  });
   it("pages a table's records from its primary key, whatever the database's collation", async () => {
     // The order records() asks for, by the key's bytes, must be the primary key's: no Sort, even
     // on a database whose collation is not "C" (PGlite's always is, so only this file shows it).
