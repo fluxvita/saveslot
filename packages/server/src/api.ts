@@ -266,6 +266,13 @@ const ROUTES: readonly Route[] = [
     parts: ["slot"],
     params: ([slot], q) => ({ ...q, slot }),
   }),
+  // The channels of linked tables (linked-tables decision §4): the account's, and one's tables.
+  route("GET", "/v1/channels", "channels_list", { operation: "channels.list" }),
+  route("GET", "/v1/channels/{}/tables", "channels_tables", {
+    operation: "channels.tables",
+    parts: ["any"],
+    params: ([channel], q) => ({ ...q, channel }),
+  }),
   // The slot's name in the path; the body `{ "auto_apply": [...] }` (04-contract §17).
   route("PUT", "/v1/slots/{}/policy", "policy_set", {
     operation: "policy.set",

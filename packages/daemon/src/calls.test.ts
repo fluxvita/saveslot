@@ -475,6 +475,75 @@ describe("the operations run once more on a lost connection", () => {
   });
 });
 
+// The providers of linked tables, carried by the served tenant (02-architecture §4 «外部只读表的
+// 提供方»): schema_draft hands a linked table's target to the provider to resolve before anything
+// is written, and the channel operations ask it.
+describe("a served tenant's provider of linked tables", () => {
+  it("schema_draft resolves a linked table's target with it; channels.list asks it", async () => {
+    const asked: string[] = [];
+    const provider = {
+      resolve: async ({ target }: { target: string }) => {
+        asked.push(`resolve ${target}`);
+        return { outcome: "not_found" as const };
+      },
+      read: async () => ({ outcome: "unsupported" as const }),
+      channels: async () => {
+        asked.push("channels");
+        return { outcome: "channels" as const, channels: [] };
+      },
+      channelTables: async () => ({ outcome: "unsupported" as const }),
+    };
+    const served = {
+      ...localServedTenant(t, credentials),
+      linked: (name: string) => (name === "channels" ? provider : undefined),
+    };
+    const run = async (operation: Operation, body: unknown) => {
+      try {
+        return (await runOperation({
+          tenant: served,
+          cursors,
+          operation,
+          call: kernelCall({
+            principal: user,
+            tenant: t,
+            operation,
+            body,
+            now: NOW,
+            windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+            cursors,
+          }),
+          warn: () => {},
+        })) as Record<string, unknown>;
+      } catch (e) {
+        if (e instanceof ContractError) return { refused: e.code, ...e.detail };
+        throw e;
+      }
+    };
+    const r = await run("schema_draft", {
+      document: {
+        slot: "nights",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "sleep",
+            kind: "linked",
+            description: "nights",
+            link: { provider: "channels", target: "sleep-v1" },
+          },
+        ],
+      },
+    });
+    expect(asked).toEqual(["resolve sleep-v1"]);
+    expect(r).toMatchObject({
+      refused: "validation_failed",
+      details: [{ path: "tables/0/link/target", code: "link_target_not_found" }],
+    });
+    expect(await run("channels.list", {})).toEqual({ channels: [] });
+    expect(asked).toEqual(["resolve sleep-v1", "channels"]);
+  });
+});
+
 // A table not there (42P01), as a read on one process meets a slot's table another removed (02
 // §7 «读到别的进程刚删掉的表»): only a read-only operation is done again, and only for a slot's
 // physical table; a write is answered busy and not done again; any other table not there is a

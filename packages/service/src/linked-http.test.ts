@@ -236,9 +236,7 @@ describe("HttpLinkedProvider", () => {
       rows: [{ minutes: 420 }],
       filtered: [{ from: "2026-12-01", reason: "x".repeat(512), reason_truncated: true }],
     });
-    expect(
-      (got.find((g) => g.path === "read")?.body as { structure_version: string }).structure_version,
-    ).toBe("1");
+    expect(got.find((g) => g.path === "read")?.body).toMatchObject({ structure_version: "1" });
     expect(await ask()).toEqual({ outcome: "structure_unavailable", current_version: "2" });
     // More rows than asked for: the provider's defect.
     await expect(ask()).rejects.toBeInstanceOf(LinkedResolutionMalformed);

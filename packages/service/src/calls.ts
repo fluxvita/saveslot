@@ -49,6 +49,10 @@ export const OPERATIONS = {
   pending: { scope: "saveslot.read", paged: true },
   // A management operation that any credential with saveslot.read may call (04-contract «policy.get»).
   "policy.get": { scope: "saveslot.read", management: true },
+  // The channels of linked tables (linked-tables decision §4): manage, read no data; a connection
+  // with a limited range is refused in the operation (channels.ts).
+  "channels.list": { scope: "saveslot.read", management: true },
+  "channels.tables": { scope: "saveslot.read", management: true },
   sources: { scope: "saveslot.read", paged: true },
   // A preview deletes nothing and is a read (04-contract «deletion_preview»): any credential that
   // reads; its handle confirms only with saveslot.delete.
