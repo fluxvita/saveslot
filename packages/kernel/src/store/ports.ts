@@ -93,6 +93,16 @@ export type PurgeOutcome =
       readonly ok: false;
       /** `signal` aborted: the step running finished, none after it ran (02 §7 «物理删除按时执行»). */
       readonly why: "stopped";
+    }
+  | {
+      readonly ok: false;
+      /**
+       * A statement did not get its locks within its bound (PostgreSQL, SQLSTATE 55P03): another
+       * session held a lock it waits for, such as a read's on a table `VACUUM FULL` rewrites. Which
+       * step it was, as `PurgePermissionError` names one.
+       */
+      readonly why: "lock_timeout";
+      readonly step: string;
     };
 
 /** Options of `TenantStore.purgeResidue`. */

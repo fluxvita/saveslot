@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   answerDeviceCode,
+  CLI_CLIENT_ID,
   CODE_SECONDS,
   DEVICE_VERIFY_PATH,
   escapeHtml,
@@ -215,7 +216,12 @@ export async function handleDeviceVerify(
   // A login that ends before the CLI's next poll would give an approval that fails at the token
   // endpoint: sign in again first, on GET and on the answer alike.
   if (who === undefined || Date.parse(who.expiresAt) - Date.parse(now) < CODE_SECONDS * 1000) {
-    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo));
+    // Only the CLI starts a device authorization, so every sign-in from this page is the CLI's,
+    // with or without a user code in the address; nothing is looked up for it.
+    return identityResponse(
+      res,
+      await ctx.identity.beginLogin(ident, returnTo, { client: CLI_CLIENT_ID }),
+    );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
     return errorPage(res, t, 403, t.errors.user);

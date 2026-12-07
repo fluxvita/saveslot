@@ -169,7 +169,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connections list / revoke` |
 | 打印放进宿主长期记忆或规则文件的文案与接入收尾话术 | `saveslot snippet` |
 | 处理待处理事项 | `saveslot pending`、`saveslot pending show`、`saveslot pending resolve` |
-| 删除与撤回（0.2.0 尚未提供） | `saveslot delete`、`saveslot delete cancel` |
+| 删除与宽限期内撤回（0.4.0 起：预览、确认、按预览的句柄执行、撤回） | `saveslot delete`、`saveslot delete preview`、`saveslot delete apply`、`saveslot delete cancel` |
 | 查数据、看历史 | `saveslot query`、`saveslot history`、`saveslot sql`、`saveslot sources` |
 | 看谁读过什么 | `saveslot reads` |
 | 校验、对拍（对拍 0.2.0 尚未提供） | `saveslot verify`、`saveslot verify --replay` |
@@ -179,7 +179,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 - **命令行不做业务写入。** 没有 `saveslot write`。写入需要把一句话变成意图、行、值和证据，这是 Agent 的事。人想改数据，对 Agent 说，那句话就是证据。
 - **命令行不直接碰数据目录。** 除了初始化那一次，所有命令都经 saveslot 服务。这样单写者和读取留痕都不会被绕过。
-- **确认时绑定的是人刚看到的那一份。** 处理事项时，命令行先把详情展示出来，再用展示时拿到的事项版本去执行；删除时用的是刚展示的那份预览的句柄，确认要求输入完整的 `delete`，不接受按一下 `y`（删除 0.2.0 尚未提供，见上表）。
+- **确认时绑定的是人刚看到的那一份。** 处理事项时，命令行先把详情展示出来，再用展示时拿到的事项版本去执行；删除时用的是刚展示的那份预览的句柄，确认要求输入完整的 `delete`，不接受按一下 `y`（删除 0.4.0 起提供，见上表）。
 
 规格：[`../spec/06-cli.md`](../spec/06-cli.md)。
 
@@ -489,7 +489,7 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 | 开发者 SDK（把 saveslot 嵌进别人的 Agent） | 只有 saveslot 服务这一种形态 |
 | 表级、字段级的数据权限 | 四种动作权限 × slot 范围 |
 | 多人共享的 slot | 一个租户就是一个用户 |
-| 加密 | saveslot 不做应用层加密；云服务的存储在基础设施层加密，运营方读得到；自部署、本机由磁盘加密决定。删除靠物理删除。导出文件可以用口令加密（第 6 节） |
+| 加密 | saveslot 不做应用层加密；静态加密在服务器模式下由部署方决定、在本机模式下由磁盘加密决定，服务器的运营方（包括云服务）读得到数据。删除靠物理删除。导出文件可以用口令加密（第 6 节） |
 | 弹窗确认（MCP 的 elicitation） | Agent 在对话里征得用户同意后再调用 |
 | 删除整个账号、整个 slot | 逐条隐私删除；本机模式删掉数据目录与配置目录（第 8 章第 8 节） |
 | 连接器（定时同步外部系统的程序） | 不属于 saveslot；第一版提供它要的凭证范围、来源键与重发识别（第 2 节） |

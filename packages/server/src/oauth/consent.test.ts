@@ -59,10 +59,13 @@ const SIGN_INS = new Map([
   ["s-user-60", { user: USER, session: "session-5", name: "Alex <Example>", expiresAt: left(60) }],
 ]);
 let loginsBegun: string[] = [];
+/** The client each sign-in begun was given, in order: undefined where none was. */
+let clientsBegun: (string | undefined)[] = [];
 const identity: IdentityProvider = {
   currentUser: async (req: IdentityRequest) => SIGN_INS.get(req.cookies.get("sid") ?? ""),
-  beginLogin: async (_req, returnTo) => {
+  beginLogin: async (_req, returnTo, o) => {
     loginsBegun.push(returnTo);
+    clientsBegun.push(o?.client);
     return {
       kind: "redirect",
       location: `/account/login?return_to=${encodeURIComponent(returnTo)}`,
@@ -134,6 +137,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   loginsBegun = [];
+  clientsBegun = [];
   clientName = "Example <Agent>";
   redirects = [REDIRECT];
   known = undefined;
@@ -217,6 +221,8 @@ describe("signed out", () => {
       const r = await get(q);
       expect(r.status).toBe(302);
       expect(loginsBegun).toEqual([`/oauth/authorize?${q}`]);
+      // The request's client goes with it, for the external login to keep.
+      expect(clientsBegun).toEqual([ID]);
       expect(r.headers.get("location")).toBe(
         `/account/login?return_to=${encodeURIComponent(`/oauth/authorize?${q}`)}`,
       );
@@ -342,6 +348,60 @@ describe("signed in", () => {
       );
       expect(html).not.toContain("Example &lt;Agent&gt;");
       expect(entities(name as string)).toMatch(/^Listed Client( \d+)?$/);
+    },
+    T,
+  );
+
+  it(
+    "a known app with its operator and notice: both shown in the page's language, the link the only markup",
+    async () => {
+      const icon = "data:image/png;base64,iVBORw0KGgo=";
+      const entry = {
+        name: "Listed Client",
+        icon,
+        operator: "Example <Data> Ltd.",
+        notice: {
+          en: "Reads your records <b>to answer</b>; withdraw under Connections. See https://client.example/privacy?a=1&b=2.",
+          "zh-CN": "读取你的记录用于回答；在“连接”里撤回。详见 https://client.example/privacy。",
+        },
+      };
+      known = parseKnownApps(JSON.stringify([{ ...entry, hosts: ["client.example"] }]));
+      const en = (await shown(await get(query(), "s-user", "en"))).html;
+      expect(en).toContain(
+        "<span><strong>Listed Client</strong>, run by <strong>Example &lt;Data&gt; Ltd.</strong>, wants access to your saveslot.</span>",
+      );
+      expect(en).toContain(
+        '<p class="note notice">Reads your records &lt;b&gt;to answer&lt;/b&gt;; withdraw under Connections. See <a href="https://client.example/privacy?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">https://client.example/privacy?a=1&amp;b=2</a>.</p>',
+      );
+      const zh = (await shown(await get(query(), "s-user", "zh-CN"))).html;
+      expect(zh).toContain(
+        "<span><strong>Example &lt;Data&gt; Ltd.</strong>运营的 <strong>Listed Client</strong> 请求访问你的 saveslot。</span>",
+      );
+      expect(zh).toContain(
+        '<p class="note notice">读取你的记录用于回答；在“连接”里撤回。详见 <a href="https://client.example/privacy" target="_blank" rel="noopener noreferrer">https://client.example/privacy</a>。</p>',
+      );
+
+      // A notice without a link: escaped all the same.
+      known = parseKnownApps(
+        JSON.stringify([
+          {
+            ...entry,
+            notice: { en: 'Reads <b>records</b> & "notes"; no link.' },
+            hosts: ["client.example"],
+          },
+        ]),
+      );
+      const plain = (await shown(await get(query(), "s-user", "en"))).html;
+      expect(plain).toContain(
+        '<p class="note notice">Reads &lt;b&gt;records&lt;/b&gt; &amp; &quot;notes&quot;; no link.</p>',
+      );
+
+      // A client the list does not have: no operator, no notice, the page as before.
+      known = parseKnownApps(JSON.stringify([{ ...entry, hosts: ["other.example"] }]));
+      const other = (await shown(await get(query(), "s-user", "en"))).html;
+      expect(other).not.toContain("Example &lt;Data&gt; Ltd.");
+      expect(other).not.toContain('class="note notice"');
+      expect(other).toContain("<strong>client.example</strong>");
     },
     T,
   );

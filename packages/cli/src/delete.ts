@@ -1,0 +1,214 @@
+// `saveslot delete` (docs/zh-CN/spec/06-cli.md §4.6, §5.3, §5.4): a privacy deletion by source,
+// previewed, shown, and confirmed by typing `delete` with the handle of the preview just shown.
+//
+// - `delete --source <s_…>…`: `deletion_preview` (`kind: privacy`), the preview on stderr, the
+//   question, `delete` with that preview's `dc_`, the receipt. `--yes` is refused: without a
+//   terminal a deletion goes only by a handle (`delete apply`), 8.
+// - `delete preview --source <s_…>…`: the preview and its `dc_` (10 minutes).
+// - `delete apply <dc_…>`: the preview again by that handle (it may be another caller's), shown and
+//   asked; with `--yes` neither, `delete` at once: what runs is the scope bound when the handle was
+//   made.
+// - Asked: a preview that changed under the question (`preview_outdated`) is shown again and asked
+//   again with its new handle; an expired handle is previewed again by its sources, when the
+//   command has them. Without a terminal, those are errors, 3, with the new handle (06 §6.3).
+// - `delete cancel <pi_…>`: `resolve` (`cancel` on the deletion item), within the grace period,
+//   asked `y/N` first unless `--yes` (06 §5.3, §5.4); no item version is bound. Its receipt.
+// - The deletion's status comes later (07-scope-v1 §7).
+
+import {
+  type Client,
+  ContractCallError,
+  type DeletionPreviewResult,
+} from "@fluxvita/saveslot-client";
+import { cancelReceipt, deleteReceipt, deletionPreview, deletionScale } from "./render/deletion.ts";
+import { type Line, render, t, words } from "./render/text.ts";
+import { TEXTS } from "./texts.ts";
+import { NotDone, UsageError } from "./usage.ts";
+
+export interface DeleteIO {
+  readonly stdinIsTTY?: boolean;
+  readonly ask?: (prompt: string) => Promise<string | undefined>;
+  /** Writes lines to stderr, as the command's boundary has it. */
+  readonly say: (lines: Line[]) => void;
+}
+
+/** --limit and --cursor as given, for the preview. */
+export interface DeletePage {
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+
+interface Done {
+  readonly json: unknown;
+  readonly lines: Line[];
+}
+
+/** An item's ID, as `pending resolve` takes it: the exact shape, so a mistyped one is a usage error. */
+export const ITEM_ID = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
+
+/** The sources given with `--source`: at least one, each a source's ID. */
+function sourcesOf(given: readonly string[]): `s_${string}`[] {
+  if (given.length === 0 || given.some((x) => !/^s_\S+$/.test(x))) {
+    throw new UsageError(TEXTS.deleteArgs);
+  }
+  return [...new Set(given)] as `s_${string}`[];
+}
+
+/** `saveslot delete preview --source <s_…>…`: the preview and its handle. */
+export async function deletePreview(
+  args: readonly string[],
+  given: readonly string[],
+  client: () => Promise<Client>,
+  page: DeletePage = {},
+): Promise<Done> {
+  if (args.length > 0) throw new UsageError(TEXTS.deleteArgs);
+  const p = await (await client()).deletionPreview({
+    kind: "privacy",
+    sources: sourcesOf(given),
+    ...page,
+  });
+  return { json: p, lines: deletionPreview(p, { handle: true }) };
+}
+
+/** `saveslot delete --source <s_…>…` (06 §5.3): asked on a terminal only. */
+export async function deleteBySources(
+  args: readonly string[],
+  given: readonly string[],
+  yes: boolean,
+  client: () => Promise<Client>,
+  io: DeleteIO,
+  page: DeletePage = {},
+): Promise<Done> {
+  // `delete status <pi_…>` comes later: said so, not taken for sources.
+  if (args[0] === "status") throw new UsageError(TEXTS.deleteNotYet);
+  if (args.length > 0) throw new UsageError(TEXTS.deleteArgs);
+  const sources = sourcesOf(given);
+  if (yes) throw new NotDone(TEXTS.deleteYesNeedsApply);
+  const preview = async () =>
+    (await client()).deletionPreview({ kind: "privacy", sources, ...page });
+  const ask = askable(io);
+  return confirmed(ask, await preview(), client, io, preview);
+}
+
+/** `saveslot delete apply <dc_…>` (06 §5.3, §5.4). */
+export async function deleteApply(
+  args: readonly string[],
+  yes: boolean,
+  client: () => Promise<Client>,
+  io: DeleteIO,
+  page: DeletePage = {},
+): Promise<Done> {
+  const [handle, ...extra] = args;
+  if (handle === undefined || extra.length > 0 || !/^dc_\S+$/.test(handle)) {
+    throw new UsageError(TEXTS.deleteApplyArgs);
+  }
+  if (yes) {
+    if (Object.keys(page).length > 0) throw new UsageError(TEXTS.deleteApplyYesPage);
+    const r = await (await client()).delete({ confirm: handle });
+    return { json: r, lines: deleteReceipt(r) };
+  }
+  const ask = askable(io);
+  let first: DeletionPreviewResult;
+  try {
+    first = await (await client()).deletionPreview({ confirm: handle, ...page });
+  } catch (e) {
+    // Changed since the handle was made: the preview as it is now, with its own handle.
+    const now = outdated(e);
+    if (now === undefined) throw e;
+    io.say([[words(TEXTS.deleteChanged)]]);
+    first = now;
+  }
+  return confirmed(ask, first, client, io, undefined);
+}
+
+/**
+ * `saveslot delete cancel <pi_…>` (06 §5.3, §5.4): asked `y/N` on a terminal, as the cancellation
+ * judges again the writes made on what the deletion changed; `--yes` asks nothing. The contract
+ * binds no item version to it, so nothing is read first.
+ */
+export async function deleteCancel(
+  args: readonly string[],
+  yes: boolean,
+  client: () => Promise<Client>,
+  io: DeleteIO,
+): Promise<Done> {
+  const [id, ...extra] = args;
+  if (id === undefined || extra.length > 0 || !ITEM_ID.test(id)) {
+    throw new UsageError(TEXTS.deleteCancelArgs);
+  }
+  if (!yes) {
+    if (io.stdinIsTTY !== true || io.ask === undefined) {
+      throw new NotDone(TEXTS.deleteCancelNoTerminal);
+    }
+    const answer = await io.ask(`${TEXTS.deleteCancelAsk} ${id}? [y/N] `);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await (await client()).resolve({ id: id as `pi_${string}`, decision: "cancel" });
+  return { json: r, lines: cancelReceipt(r) };
+}
+
+/** The question, when stdin is a terminal to ask on; not done (8) otherwise. */
+function askable(io: DeleteIO): (prompt: string) => Promise<string | undefined> {
+  if (io.stdinIsTTY !== true || io.ask === undefined) throw new NotDone(TEXTS.deleteNoTerminal);
+  return io.ask;
+}
+
+/** The new preview a `preview_outdated` carries, with its new handle; undefined for any other error. */
+function outdated(e: unknown): DeletionPreviewResult | undefined {
+  if (!(e instanceof ContractCallError) || e.code !== "preview_outdated") return undefined;
+  const preview = e.body["preview"];
+  const confirm = e.body["confirm"];
+  if (typeof preview !== "object" || preview === null || typeof confirm !== "string")
+    return undefined;
+  return {
+    ...(preview as DeletionPreviewResult),
+    confirm,
+    confirm_expires_at: String(e.body["confirm_expires_at"] ?? ""),
+  };
+}
+
+/**
+ * Shows the preview, asks for `delete`, and confirms with that preview's handle (06 §5.3). A
+ * preview that changed meanwhile is shown and asked again; an expired handle is previewed again by
+ * `again` when there is one. A few times, then not done (8).
+ */
+async function confirmed(
+  ask: (prompt: string) => Promise<string | undefined>,
+  first: DeletionPreviewResult,
+  client: () => Promise<Client>,
+  io: DeleteIO,
+  again: (() => Promise<DeletionPreviewResult>) | undefined,
+): Promise<Done> {
+  let shown = first;
+  for (let round = 0; round < 3; round++) {
+    const lines = deletionPreview(shown, { handle: false });
+    io.say(lines);
+    const scale = deletionScale(shown, lines.length);
+    const prompt =
+      scale.length > 0
+        ? `${render([t`${scale}. `], { kind: "plain" })}${TEXTS.deletePrompt}`
+        : TEXTS.deletePrompt;
+    // The whole word: a single key is not taken (06 §5.3). Spaces around it are let through on
+    // purpose; a different case (`Delete`) is not.
+    if ((await ask(prompt))?.trim() !== "delete") throw new NotDone(TEXTS.declined);
+    try {
+      const r = await (await client()).delete({ confirm: shown.confirm });
+      return { json: r, lines: deleteReceipt(r) };
+    } catch (e) {
+      const now = outdated(e);
+      if (now !== undefined) {
+        io.say([[words(TEXTS.deleteChanged)]]);
+        shown = now;
+        continue;
+      }
+      const expired =
+        e instanceof ContractCallError &&
+        e.code === "handle_expired" &&
+        e.body["reason"] === "expired";
+      if (!expired || again === undefined) throw e;
+      io.say([[words(TEXTS.deleteExpired)]]);
+      shown = await again();
+    }
+  }
+  throw new NotDone(TEXTS.deleteKeptChanging);
+}

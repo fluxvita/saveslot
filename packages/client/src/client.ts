@@ -31,6 +31,10 @@ import type {
   ConnectionsRevokeResult,
   ConnectionsUpdateParams,
   ConnectionsUpdateResult,
+  DeleteParams,
+  DeleteResult,
+  DeletionPreviewParams,
+  DeletionPreviewResult,
   ExportHeader,
   ExportParams,
   HistoryParams,
@@ -159,6 +163,10 @@ export interface Client {
   pending(p?: PendingParams): Promise<PendingResult>;
   resolve(p: ResolveParams): Promise<ResolveResult>;
   schemaDraft(p: SchemaDraftParams): Promise<SchemaDraftResult>;
+  /** A deletion's preview and its `dc_` handle, by sources or again by a handle (04-contract «deletion_preview»). */
+  deletionPreview(p: DeletionPreviewParams): Promise<DeletionPreviewResult>;
+  /** Confirms what a `dc_` handle binds (04-contract «delete»): its receipt (202). */
+  delete(p: DeleteParams): Promise<DeleteResult>;
   readonly connections: {
     issue(p: ConnectionsIssueParams): Promise<ConnectionsIssueResult>;
     list(p?: ConnectionsListParams): Promise<ConnectionsListResult>;
@@ -318,6 +326,9 @@ export function createClient(o: ClientOptions): Client {
       return withBody("POST", `/v1/pending/${seg(id)}/resolution`, rest) as Promise<ResolveResult>;
     },
     schemaDraft: async (p) => withBody("POST", "/v1/drafts", p) as Promise<SchemaDraftResult>,
+    deletionPreview: async (p) =>
+      withBody("POST", "/v1/deletions/preview", p) as Promise<DeletionPreviewResult>,
+    delete: async (p) => withBody("POST", "/v1/deletions", p) as Promise<DeleteResult>,
     connections: {
       issue: async (p) => withBody("POST", "/v1/connections", p) as Promise<ConnectionsIssueResult>,
       list: async (p = {}) => get("/v1/connections", p) as Promise<ConnectionsListResult>,

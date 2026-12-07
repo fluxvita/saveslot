@@ -49,6 +49,7 @@ import { appendOperation, readEvents, readTail } from "../log/log.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
@@ -136,6 +137,26 @@ export async function deletionRow(tx: ReadTx, id: string): Promise<DeletionRow |
         confirmed: Number(x.confirmed_seq) as Seq,
         slot: x.slot,
       };
+}
+
+/**
+ * An executed deletion's `resolution`, the execute branch (04-contract-types `ItemResolution`): its
+ * tombstone (09-event-format §5.9 `deletion.executed`), the head event of a system operation.
+ */
+async function executedResolution(
+  tx: ReadTx,
+  id: string,
+): Promise<{ executed: true; seq: Seq; at: string; reason: string } | undefined> {
+  const r = await tx.query<{ seq: unknown; at: string; body: string }>(
+    `SELECT e.seq, e.at, c.body FROM events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.type = 'deletion.executed' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'deletion') = $1
+     ORDER BY e.seq LIMIT 1`,
+    [id],
+  );
+  const x = r.rows[0];
+  if (x === undefined) return undefined;
+  const target = JSON.parse(x.body) as { reason: string };
+  return { executed: true, seq: Number(x.seq) as Seq, at: x.at, reason: target.reason };
 }
 
 const notFound = () => new WriteError("not_found", "no such item", { reason: "item", param: "id" });
@@ -651,8 +672,16 @@ export async function cancelDeletion(
       }
       // Past its grace period: executed, or due and not yet executed.
       if (d.state === "executed") {
+        const resolution = await executedResolution(tx, d.id);
+        // An executed deletion always has its tombstone; without one, the registry and the log disagree.
+        if (resolution === undefined) {
+          throw new WriteError("internal", "an executed deletion without its tombstone", {
+            reason: "inconsistent",
+          });
+        }
         throw new WriteError("item_closed", "the deletion's grace period is over", {
           reason: "expired",
+          resolution,
         } as never);
       }
       if (Date.parse(ctx.now) >= Date.parse(d.dueAt)) {

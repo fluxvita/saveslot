@@ -3,8 +3,9 @@
 // untrusted (everything else, written as ../untrusted.ts says).
 //
 // Outside the boundary only, each checked by its shape, never trusted by the field it came from:
-// IDs as the kernel writes them, versions, paging handles, slot / table / field names as the spec
-// allows them (07-schema-evolution «名字»), profile names as 06 §2 allows them, a device sign-in's user code, canonical decimal numbers where the renderer says a
+// IDs as the kernel writes them, versions, paging handles, deletion confirmation handles, slot /
+// table / field names as the spec allows them (07-schema-evolution «名字»), profile names as 06 §2
+// allows them, a device sign-in's user code, canonical decimal numbers where the renderer says a
 // number stands, JSON numbers, booleans and null, UTC moments the service recorded, and contract
 // codes from a set the renderer gives. A value of another shape goes inside, whatever it looks
 // like. The strings of a stored value always go inside, even when they look like an ID (the
@@ -52,6 +53,8 @@ const SHAPES = {
   ),
   // A paging handle as the service signs it.
   handle: /^cur_[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/,
+  // A deletion's confirmation handle as the service signs it (04-contract «delete»).
+  confirm: /^dc_[A-Za-z0-9_-]{1,16384}\.[A-Za-z0-9_-]{43}$/,
   // Slot, table and field names: a letter, then letters, digits, underscores; at most 63.
   name: /^[A-Za-z][A-Za-z0-9_]{0,62}$/,
   // A profile's name (06 §2): 1 to 32 of a-z, 0-9 and -, not starting with -.
@@ -73,6 +76,7 @@ function shaped(ok: boolean, v: string): Part {
 
 export const id = (v: string): Part => shaped(SHAPES.id.test(v), v);
 export const handle = (v: string): Part => shaped(SHAPES.handle.test(v), v);
+export const confirmHandle = (v: string): Part => shaped(SHAPES.confirm.test(v), v);
 export const name = (v: string): Part => shaped(SHAPES.name.test(v), v);
 export const table = (v: string): Part => shaped(SHAPES.table.test(v), v);
 export const profile = (v: string): Part => shaped(SHAPES.profile.test(v), v);

@@ -295,6 +295,31 @@
 
 可序列化是为了将来非 JS 宿主经 sidecar 进程调用时，上下文能原样跨进程传递。存储与锚点存储两个端口不在上下文里：它们在打开租户时由宿主交给内核。
 
+### 外部只读表的提供方
+
+外部只读表（决定稿 [`linked-tables.md`](../process/decisions/linked-tables.md)）的行不在日志里：读的时候向**提供方**现取，表的字段在加表时向提供方解析一次。本节写内核与提供方之间的接口：两边在什么时候交换什么，以及这个接口在 HTTP 上的细则。提供方的实现在内核之外，由部署配置。
+
+| 时机 | 内核给提供方 | 提供方给内核 |
+|---|---|---|
+| 编译（加外部只读表、改指向） | `target`；租户；提交方（主体 ID、是用户会话还是连接、连接的 Slot 范围是否为全部）；表要加进的 Slot | 字段、类型、单位、精度、时间类型（事件类或无时间类）、结构版本、缺省读取窗口（小时，可不给）；或拒绝 |
+| 读 | `target`；登记时的结构版本（编译结果里 `link.structure_version`）；租户；调用方（同上）；业务时间范围；要的字段；上限 | 按那个结构版本给的行（因上限没给全时标明截在哪个上限）；被过滤掉的部分的说明（业务时间段，或扣下的字段）；或「这个结构版本给不了了」（附提供方现在的结构版本）；或「这个 `target` 已经没有了」；或不可用 |
+
+- **接口**：内核向提供方的调用走内网 HTTP，接口写成 JSON Schema，附一致性用例（都在 `@fluxvita/saveslot-contract/linked-provider`：每个调用的请求与应答各一份 Schema；`checkLinkedProvider` 对任意提供方地址跑一遍用例，报出不合的地方，只用 `fetch`。照规格行为的假提供方在 `/linked-provider/fake`，测试用。用例对解析结果按内核编译它时的同一套规则查：字段名的形式与保留名、名字不分 ASCII 大小写唯一、字段数、类型、`quantity` 的单位在单位词表里、精度、枚举值、描述、时间字段、结构版本、缺省窗口；单位词表与内核共用一份，其余规则在套件里另写一份，由测试拿同一组用例核对两边判定相同）：解析 `target`、读行、批量取目录信息、列通道、列通道的表（这一版就这五个调用，以后要加按接口版本加）。**版本与能力**：内核与提供方分开发布，内核先问提供方支持哪些调用；提供方遇到不认识的调用明确回答「不支持」，内核报 `linked_unsupported`，不因为对方旧而出怪错。
+- **HTTP 接口的细则**（服务器模式的实现）：
+  - 每个请求以 `Authorization: Bearer <服务密钥>` 带密钥，提供方对六个调用（含 `capabilities`）每一个都核对，不带或不对的一律回 401 或 403：给数据的是另外五个，提供方信任内核给的身份只靠这个密钥。提供方拒绝这个密钥（401、403）是部署的配置问题，用到它的调用答 `internal`，服务日志写明。
+  - 等待 5 秒（初值，08）。没有回答、连不上、5xx、429 都按取不到（`linked_unreachable`），`retry_after` 取提供方的 `Retry-After`，限在 1 秒到 1 小时之间，没给就是 30 秒。
+  - **能力交换**：每个提供方在本进程里第一次被用到时问一次它支持的接口版本与调用（`GET /capabilities`），结果缓存在进程里 10 分钟（初值，08），多进程各自缓存。提供方对某个调用回「不认识」（404、501）时立刻重问一次：同一个提供方在缓存过期之前，因此至多立刻重问一次，免得一个坏掉的提供方让每次调用都多一次往返；重问之后仍不支持，才报 `linked_unsupported`。问不到按 `linked_unreachable`，失败不缓存。能力的应答也是外来内容：接口版本与调用名照本进程认识的白名单取，认不出的忽略，不原样写进应答或日志。
+  - 提供方的每个应答都按形状读：不合接口形状的（不是 JSON、多出不认识的回答种类、字段的类型不在可用的取值里、读回的行数超过所给的上限）是提供方的缺陷，报 `internal`，服务日志记 `linked_problem: "answer_shape"`。提供方给的文字（拒绝的原因、被过滤部分的说明、通道的名字）都至多 512 个码点，超出截断；原因与说明截断时标明，通道的名字不另标。
+  - **调用与形状**（接口版本 1）：地址是配置的提供方地址（去掉末尾的 `/`）加 `/` 与调用名；请求体与应答都是 JSON（UTF-8）；能力用 `GET`，其余都用 `POST`。调用方在请求里写成 `caller: {principal, kind: "user" | "connection", all_slots: boolean}`。
+    - `GET capabilities` → `{interface_versions: number[], calls: string[]}`；这一版认识的接口版本是 `1`，调用是 `resolve`、`read`、`catalog`、`channels`、`channel_tables`。
+    - `POST resolve`：`{tenant, target, caller, slot?}` → `{outcome: "resolved", resolution}`、`{outcome: "not_found"}` 或 `{outcome: "refused", reason}`。`slot` 是表要加进的 Slot 的名字（加表、改指向时给），提供方可以按 Slot 拒绝（比如用户刚从这个 Slot 删掉的来源又被 Agent 加回来）。`resolution` 是 `{fields, time, structure_version, default_window_hours?}`：`fields` 每项 `{name, type, description, values?, unit?, scale?}`，`type` 是 contract-types 的 `FieldType` 除 `ref` 外；`time` 是 `{type: "event", field}` 或 `{type: "none"}`；`structure_version` 是提供方给的字符串，内核只比较相等；`default_window_hours` 是缺省读取窗口，至少 1 的整数小时（一秒一行的表，一天就超过每张表的行数上限）。`decimal` 与 `quantity` 必须给 `scale`：提供方知道自己的来源（比如货币按 ISO 4217 的小数位），内核不替它猜。`quantity` 的单位由提供方在解析时声明，读回的值都按这个单位给，换算是提供方的事；连接器报的单位它换算不了时，就声明连接器报的那个单位（须在单位词表里）。
+    - `POST read`：`{tenant, target, structure_version, caller, range?: {from?, to?}, fields, limits: {rows, bytes}}` → `{outcome: "rows", rows, filtered?, truncated?}`、`{outcome: "structure_unavailable", current_version}` 或 `{outcome: "target_not_found"}`。`rows` 每行是字段名到值的对象，按请求里的结构版本，至多 `limits.rows` 行；范围里的行比给的多、截在 `limits.rows` 或 `limits.bytes` 上时，`truncated` 写 `"rows"` 或 `"bytes"`，内核不把截过的应答当完整结果给出去；每行恰好是请求的 `fields`，一个不多、一个不少，提供方已不再有的字段给 `null`；值沿用契约的值写法（contract-types §1：`integer`、`decimal` 写十进制字符串，`quantity` 带单位，日期与时刻照契约的写法：`zoned_datetime` 照 contract-types §1.3 给出时的写法，到秒、毫秒不为 0 才写，偏移写 `±HH:MM`、UTC 写 `+00:00[UTC]`，方括号里是时区名），与读别的表时给调用方的一致，内核不替提供方改写。`range` 的 `from`、`to` 是带时区偏移的时刻（RFC 3339），`from` 含、`to` 不含；事件时间是 `date` 的表，内核按 slot 的时区把日子换成时刻再交给提供方；应答体至多 `limits.bytes` 再加 64 KiB。事件类表的行，时间字段没有值的不在任何范围里，不给；时间字段是 `date` 的表，一个日期在范围里，指它不早于 `from` 的日期、早于 `to` 的日期，两端各按自己带的偏移取日期（提供方不知道 slot 的时区，内核换算时已按它取了日界）：内核把每一端写成 slot 时区里那一天的零点、带 slot 时区在那一刻的偏移，比如 +08:00 的 12 月 1 日写 `2026-12-01T00:00:00+08:00`，不写成 UTC 的 `2026-11-30T16:00:00Z`（那样按自己的偏移取日期是 11 月 30 日）。`filtered` 每项 `{from?, to?, fields?, reason}`：给调用方过滤掉的业务时间段，`fields` 是扣下不给的字段（来源的条款只许给部分字段时），以及原因；字段的事写在 `fields`，不写进 `reason`。
+    - `POST catalog`：`{tenant, caller, targets: [{target, structure_version}]}` → `{outcome: "catalog", entries}`，每个请求的 `target` 恰好一项：`{target, rows?, earliest?, latest?}`（行数与最早、最晚的业务时间，RFC 3339 时刻，`earliest` 不晚于 `latest`），或给不了时 `{target, unavailable: true}`（`target` 不存在也是这一种）。这是给 `catalog` 的提示，不是数据：提供方可以用短时间的缓存回答。
+    - `POST channels`：`{tenant, caller}` → `{outcome: "channels", channels}`，每项 `{channel, name, connected, last_sync?, failing?, connect_at?, tables}`（contract-types 8.7）。只限部分 Slot 的连接（`all_slots: false`），内核不调 `channels` 与 `channel_tables`。
+    - `POST channel_tables`：`{tenant, channel, caller}` → `{outcome: "tables", tables}` 或 `{outcome: "not_found"}`；`tables` 每项是 `resolution` 的各项再加 `table` 与 `target`。
+    - 别的 HTTP 状态按上面几条：401、403 是密钥被拒，404、501 是不认识这个调用，429、5xx 是取不到；成功只认 200，其余状态都按应答不合形状处理。
+- **服务间凭证**：两边配置同一个密钥（提供方的地址与密钥在服务器配置里），请求里带租户与调用方；提供方信任内核给的身份，靠的就是这个密钥。本机模式默认不配置提供方。
+
 ## 5. 服务层
 
 | 组件 | 做什么 | 存在哪 |
@@ -332,12 +357,12 @@
 
   | 表 | 存什么 |
   |---|---|
-  | `control_meta` | 控制面库各组表的格式版本，一组一行：控制面自己的（`format`，现为 4）、远程授权的（`oauth_format`，现为 4）、本地账户的（`accounts_format`，现为 1）、外部登录的（`external_format`，现为 2）。旧的由 §8「控制面库的升级」升上来，这个版本不认识的拒绝使用。打开控制面库时库里有内核的表，就是把控制面指到了租户库上，同样拒绝。另有一行服务器代数（`server_generation`，从 0 起；每次有会话独占地取得「服务器在运行」的锁时加 1，用来认出断开期间有没有人独占过，§7「控制面库断开」），一行配置指纹：各进程必须相同的那组配置，每一项一个哈希（[`06-cli.md`](06-cli.md) §4.1「各进程相同的配置」），不存配置的值 |
+  | `control_meta` | 控制面库各组表的格式版本，一组一行：控制面自己的（`format`，现为 4）、远程授权的（`oauth_format`，现为 4）、本地账户的（`accounts_format`，现为 1）、外部登录的（`external_format`，现为 3）。旧的由 §8「控制面库的升级」升上来，这个版本不认识的拒绝使用。打开控制面库时库里有内核的表，就是把控制面指到了租户库上，同样拒绝。另有一行服务器代数（`server_generation`，从 0 起；每次有会话独占地取得「服务器在运行」的锁时加 1，用来认出断开期间有没有人独占过，§7「控制面库断开」），一行配置指纹：各进程必须相同的那组配置，每一项一个哈希（[`06-cli.md`](06-cli.md) §4.1「各进程相同的配置」），不存配置的值 |
   | `tenants` | 租户目录与路由：租户 ID、属主用户（第一版一个用户一个租户）、所在 cell、租户存储所在的 database、状态、导入的暂存 database。同一个 cell 里，所有租户的 database 与暂存 database 合起来两两不重名（一个库不能既是一个租户的又是另一个租户的暂存）；不同 cell 是不同的 PostgreSQL，可以同名。库名合 PostgreSQL 库名的形状，不是服务器自带的库（`postgres`、`template0`、`template1`），也不以 `_reconcile` 结尾（留给对拍的临时库，§3），登记与设暂存时就核，不合即拒绝。状态 `creating` 是已登记、存储里还没有创世事件，`active` 才对外服务。§8 导入第 ⑤ 步的换入，就是在一次更新里把两者对调：暂存 database 成为租户的 database，被换下的那个（只有创世事件）记在暂存的位置，删掉之后才清掉这一项。另有一项「正在导入」的占有标记：记着占有这个租户的那次导入，没有就为空（§8 导入「跨进程的占有」；与锚点存储里第 ④ 步才写下的「导入进行中」标记分开）。它与一把占有锁一起用：控制面库上以这个租户为键的会话级 advisory lock，键是租户 ID 的 SHA-256 的前 8 个字节（作有符号的 bigint）；代码里另有几把固定的 advisory lock，键是常量。两个租户的键撞上时，后果只是一个租户的导入被误判为 `busy`，或另一个租户的占有者被误判为还活着，不丢数据 |
   | `credentials` | 令牌哈希 → 凭证种类（用户会话 / 连接实例）、主体、租户、过期时刻（只有会过期的凭证有）、来自哪次授权（来自 OAuth 授权的凭证记它属于哪次授权，退出一次授权不动同一主体别的授权）。只用来由凭证找到租户与主体：scope、slot 范围与主体状态以租户日志为准，主体已吊销而哈希仍在时照样拒绝。来自授权的凭证（访问令牌、带授权的用户会话）过期满一天后由授权服务器的定期清理删掉；静态令牌与不带授权的会话不清。按来自哪次授权建索引：作废一次授权时按它删凭证 |
   | `anchors`、`anchor_deletions` | 锚点存储（§8）：每个租户的高水位、恢复次数、"恢复进行中"与"导入进行中"标记，删除登记按登记的先后逐项存，每项连同它的全部字段（含恢复流程记下的"恢复时不在日志里"标记）存在一起。每次写入是控制面库自己的一个事务，提交后才返回，不与任何租户存储的事务合在一起 |
   | `accounts`、`web_logins` | 只有用内置本地账户（§12「身份提供者」）的部署才有，由本地账户自己的初始化建表，格式版本记作 `control_meta` 的 `accounts_format`。`accounts`：用户 ID、账户名（唯一）、口令哈希、状态（启用 / 停用）、会话最后一次被结束的时刻（改口令时记下，只往后不往前；从没有过就是空）。`web_logins`：网页登录态，一行一次登录：登录的 ID（即 `currentUser` 给出的 `session`）、登录 cookie 的哈希（不存 cookie 本身）、用户、过期时刻 |
-  | `external_users`、`external_logins`、`external_states`、`external_jti`、`external_ended` | 只有用外部登录（§12「身份提供者」）的部署才有，由外部登录自己的初始化建表，格式版本记作 `control_meta` 的 `external_format`。`external_users`：（签发方，账户 ID）→ 用户，与账户状态（启用 / 停用）；第一次见到的账户在这里得到用户，再建它的租户。`external_logins`：网页登录态，一行一次登录：登录的 ID（即 `session`）、登录 cookie 的哈希、用户、声明里的平台会话 ID（必有）与显示名、过期时刻（十分钟）。`external_states`：发起登录时的 `state`：它的哈希、绑定浏览器的 cookie 里那个随机秘密的哈希（`state` 本身出现在平台的登录与回调地址里，cookie 放的是另一个秘密，回调时核对它）、登录后回到的路径、过期时刻（十分钟），用过即删。`external_jti`：用过的令牌 ID，按签发方记，身份声明与退出令牌各加一个前缀分开存，存到令牌过期为止，进程重启后照样拒绝重放。`external_ended`：已经结束的平台会话与账户（§12「退出之后才到的声明」）：（签发方，种类，值）→ 结束时刻、保留到的时刻；种类是会话（值为 `sid`）或账户（值为账户 ID），不论这个账户在不在 `external_users` 里都记；保留到结束时刻之后 150 秒。这两张表里，「见过」「有记录」都只算还没过期、还没过保留到时刻的行。后四张表按过期或保留到的时刻建索引，过期的行在下一次写这张表时删掉 |
+  | `external_users`、`external_logins`、`external_states`、`external_jti`、`external_ended` | 只有用外部登录（§12「身份提供者」）的部署才有，由外部登录自己的初始化建表，格式版本记作 `control_meta` 的 `external_format`。`external_users`：（签发方，账户 ID）→ 用户，与账户状态（启用 / 停用）；第一次见到的账户在这里得到用户，再建它的租户。`external_logins`：网页登录态，一行一次登录：登录的 ID（即 `session`）、登录 cookie 的哈希、用户、声明里的平台会话 ID（必有）与显示名、过期时刻（十分钟）。`external_states`：发起登录时的 `state`：它的哈希、绑定浏览器的 cookie 里那个随机秘密的哈希（`state` 本身出现在平台的登录与回调地址里，cookie 放的是另一个秘密，回调时核对它）、登录后回到的路径、发起这次登录的 OAuth 客户端 ID（可空，§12「发起登录的客户端」）、过期时刻（十分钟），用过即删（平台查客户端不算用）。`external_jti`：用过的令牌 ID，按签发方记，身份声明、退出令牌与客户端令牌各加一个前缀分开存，存到令牌过期为止，进程重启后照样拒绝重放。`external_ended`：已经结束的平台会话与账户（§12「退出之后才到的声明」）：（签发方，种类，值）→ 结束时刻、保留到的时刻；种类是会话（值为 `sid`）或账户（值为账户 ID），不论这个账户在不在 `external_users` 里都记；保留到结束时刻之后 150 秒。这两张表里，「见过」「有记录」都只算还没过期、还没过保留到时刻的行。后四张表按过期或保留到的时刻建索引，过期的行在下一次写这张表时删掉 |
   | `oauth_clients` | 远程授权的客户端 ID 元数据文档的缓存：客户端 ID（客户端自己域名下的 HTTPS 地址）→ 取回的文档原文、取回时刻、过期时刻。只是缓存：过期了按地址重取，删掉不丢任何东西。saveslot 的 CLI 是内置客户端，不在这里；动态注册的客户端也不在这里，它登记的内容就在客户端 ID 里，授权过之后靠 `oauth_grants` 认 |
   | `oauth_grants` | 一次授权：授权 ID、种类（连接实例 / 用户会话：CLI 登录的与工作台的）、主体、租户、客户端 ID、签发时的对外地址（令牌的 audience）、建立时刻、作废时刻、兑换它的授权码的哈希，以及它来自哪次登录：网页登录的 ID（`login`，经授权页或设备码验证页建的才有）与那次登录的平台会话 ID（`login_sid`，只有外部登录有）。来源在建授权时从授权码或设备码抄过来（工作台的取自身份声明），之后不改；没作废的用户会话授权，两项至少有一项（约束）。退出登录按来源找到要作废的授权（§12「身份提供者」）。按 `login`、`login_sid` 各有一个只含没作废授权的索引。连接实例的一次授权就是一个连接实例；经它签发的访问令牌是 `credentials` 里带过期时刻、记着这次授权的一行，刷新令牌在 `oauth_refresh_tokens`，授权作废时一起删掉。授权服务器的定期清理删掉建立已超过一天、名下既没有凭证也没有刷新令牌的用户会话授权；连接实例的授权不删 |
   | `oauth_codes` | 授权码的哈希 → 客户端、回调地址、`code_challenge`、对外地址、用户与租户、同意授权时的那次登录（`currentUser` 给出的 `session`）与它的平台会话 ID（外部登录才有）、请求里的 scope、用户在授权页上定下的名字与 scope、过期时刻。兑换时在同一个事务里删掉，所以一个码只能换一次 |
@@ -490,7 +515,7 @@
   | 要清的内容块校验和不符 | 读不到 | 照删；在 `verify` 里如实报告 |
   | 残留清理的语句报错（权限类除外） | 读不到 | 照常对外服务；PGlite 上按 worker 故障处理（结束 worker、存储进入 `worker_failed`，与其他 worker 故障同一条路）；进度不推进，重开后从头重做 |
   | 原地清理遇到权限类的报错（PostgreSQL） | 读不到 | 不反复重试原地那一串：这个租户的残留不清，留在库的文件里；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`，下文「拿不到下一节的权限时」）；同一次打开里不再试，补齐之后，下次打开再清 |
-  | 残留清理没成：等待超时（`snapshot_timeout`），或等待要读的视图读不到（`horizon_unreadable`） | 读不到 | 不是故障：照常对外服务，worker 照常；进度不推进，按退避重试（初值 1 分钟、每次加倍、上限 1 小时，内核常量），下次打开时也重试；`saveslot doctor` 与 `saveslot status` 有一行"残留清理未完成"（自哪条墓碑起、最近一次没成的原因与时刻；等待超时时还有挡着它的持有者，见「残留清理的做法」的成功判据），是提醒，不是不通过；服务日志每次记一条 `residue_cleanup_not_done`（§9「服务日志」） |
+  | 残留清理没成：等待超时（`snapshot_timeout`），等待要读的视图读不到（`horizon_unreadable`），或一条语句等锁超时（`lock_timeout`，PostgreSQL） | 读不到 | 不是故障：照常对外服务，worker 照常；进度不推进，按退避重试（初值 1 分钟、每次加倍、上限 1 小时，内核常量），下次打开时也重试；`saveslot doctor` 与 `saveslot status` 有一行"残留清理未完成"（自哪条墓碑起、最近一次没成的原因与时刻；等待超时时还有挡着它的持有者，等锁超时时还有是哪一步，见「残留清理的做法」的成功判据），是提醒，不是不通过；服务日志每次记一条 `residue_cleanup_not_done`（§9「服务日志」） |
   | 恢复流程里的补删没做完 | **读得到**：恢复出的数据里没有这次删除 | 不对外服务，直到补删完成 |
 
 ### 残留清理的做法
@@ -515,7 +540,8 @@ PGlite 是单用户模式，没有别的会话，没有第 1、4 步。
   - `pg_replication_slots`：**所有**复制槽的 `xmin` 与 `catalog_xmin`，不论槽属于哪个库：物理槽的 `xmin`（备库开了 `hot_standby_feedback` 时由备库推着走）挡所有表；逻辑槽的 `catalog_xmin` 挡每个库的系统表，`pg_statistic` 在内（实测：别的库里的逻辑槽同样让本库 `pg_statistic` 的旧统计行留在新文件里）。
 
   比较用 `age()`：事务号会回绕，不能直接比大小。事务号与快照都不比参照旧的，看不到这些死行，不挡。这样数是保守的：PostgreSQL 自己不算的也算进去（普通 `VACUUM` 与 autovacuum 的快照，第一次等待时逻辑槽的 `catalog_xmin`），最多多等，不会漏。用例覆盖本库会话的快照、别的库里有事务号的事务、本库与别的库的两阶段事务、本库与别的库的逻辑复制槽；物理槽与备库反馈没有实测，查询照样把它们算进去。
-- **成功判据**：两次等待都在时限内等到、其余步骤都做完，才算成功；不事后检查。等待超时：没成，原因 `snapshot_timeout`，并点名到时仍挡着的持有者，供运维找到它：会话给库与 pid，两阶段事务给库与 GID，复制槽给槽名、所属的库与在用它的 pid；角色读得到时还给开始时刻（会话的事务开始时刻、两阶段事务的准备时刻）；每类给最旧的至多十个。三个视图有一个读不到：没成，原因 `horizon_unreadable`，带视图名与 SQLSTATE，不把读不到当作没有持有者。两者都是上表"没成"一行：这次不算，进度不推进。
+- **成功判据**：两次等待都在时限内等到、每条语句都在等锁上限内拿到锁、其余步骤都做完，才算成功；不事后检查。等待超时：没成，原因 `snapshot_timeout`，并点名到时仍挡着的持有者，供运维找到它：会话给库与 pid，两阶段事务给库与 GID，复制槽给槽名、所属的库与在用它的 pid；角色读得到时还给开始时刻（会话的事务开始时刻、两阶段事务的准备时刻）；每类给最旧的至多十个。三个视图有一个读不到：没成，原因 `horizon_unreadable`，带视图名与 SQLSTATE，不把读不到当作没有持有者。一条语句等锁超时：没成，原因 `lock_timeout`，带那一步的名字（与缺授权时点名的步骤同一套名字）。三者都是上表"没成"一行：这次不算，进度不推进。
+- **等锁有上限**（PostgreSQL）：清理的每条语句执行前把会话的 `lock_timeout` 设为 5 秒，执行完就复位，所以两条语句之间插进来的这个租户的事务照常等锁，不受它影响；与移除 slot 删表的等待上限（§7「删表有等待上限」）同一个数。`lock_timeout` 管的是每一次等锁，一条语句要等几把锁时各等至多 5 秒。要有这个上限，是因为清理的语句和这个租户的事务排在同一条队里：`VACUUM FULL` 要表上的 `ACCESS EXCLUSIVE` 锁，别的进程里读过这张表、还没结束的事务一直持着 `ACCESS SHARE`，没有上限时它等多久，这个进程对这个租户的读写就跟着排多久，别的进程新来用这张表的也排在这把等着的锁后面；而别处的读事务多长，规格不设上限。等锁超时（SQLSTATE `55P03`）不是语句报错，按上表"没成"一行处理：原因 `lock_timeout`，带超时的那一步，进度不推进，退避重试，下次从头重做。等锁的请求一旦排上，后来的锁请求都排在它后面，它只等此刻已持锁的；所以只有持锁超过 5 秒的事务才会让清理没成，短读一个接一个不会。等锁超时落在 `analyze` 这一步时，各表的统计已经清掉：到后面某次清理做过这一步之前，这些表没有统计信息，清理在同一处被停下时也是这样；全库的 `ANALYZE` 要等每张表的 `SHARE UPDATE EXCLUSIVE` 锁，防回绕的 autovacuum 持着它、不给等锁的让路，它跑多久，清理就可能一直在这一步没成。
 - **不读服务器的文字**：判断一步做没做、能不能算成功，只用事务号、系统视图、文件节点、权限函数与 SQLSTATE，不读服务器返回的提示与报告（`lc_messages` 只有超级用户能在会话里改，托管与用户的实例可能是任何语言）。
 - **被跳过的步骤**：PostgreSQL 对角色没有权限的 `VACUUM`、`ANALYZE` 只给警告、跳过那张表，不报错。所以 `VACUUM FULL` 前后各读一次 `pg_relation_filenode`，没变就是被跳过了；清统计与 `ANALYZE` 之前用 `has_table_privilege(…, 'MAINTAIN')` 查每张表与 `pg_statistic`。两者都按缺授权处理（上表权限类一行），在 PostgreSQL 上报 `purge_permission`。
 - 语句清单固定在存储后端里，不接受外部 SQL；全部语句幂等，中途崩溃或没成都从头重做。两条语句之间插进来的写入不影响：进度按墓碑位置记，新写入里没有已删的原文。
@@ -558,7 +584,7 @@ interface StorageBackend {
 interface TenantStore {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>     // 串行写事务；本机模式开头核对 epoch（格式只在打开时读），服务器模式开头取锁、核对格式与封存
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>  // PGlite 上与写同一队列
-  purgeResidue(tables: string[], opts?: { signal?: AbortSignal }): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；做法与判据见 §7「残留清理的做法」。signal 中止（宿主下线）时，正在执行的那一步做完，之后的不做，回 { ok: false, why: "stopped" }。residueMode（打开时核对）不是原地时，一开头就抛 purge_permission（step 为 grants，missing 列出缺的各项），一步也不做；同一个存储上已有一次在跑时抛 purge_running。residueMode?: "in_place" | { inPlace: false, missing: ("pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle")[] }，没有这个属性就是总能原地（PGlite）。PurgeOutcome = { ok: true } | { ok: false, why: "stopped" } | { ok: false, why: "snapshot_timeout", holders: PurgeHolder[] } | { ok: false, why: "horizon_unreadable", view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots", sqlState?: string }，PurgeHolder = { kind: "session" | "prepared" | "slot", database?, pid?, name?, since? }（name 是 GID 或槽名，since 是 UTC 的 ISO 8601）；没成不是故障；语句报错照抛，缺授权或步骤因缺授权被跳过（PostgreSQL）抛 purge_permission
+  purgeResidue(tables: string[], opts?: { signal?: AbortSignal }): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；做法与判据见 §7「残留清理的做法」。signal 中止（宿主下线）时，正在执行的那一步做完，之后的不做，回 { ok: false, why: "stopped" }。residueMode（打开时核对）不是原地时，一开头就抛 purge_permission（step 为 grants，missing 列出缺的各项），一步也不做；同一个存储上已有一次在跑时抛 purge_running。residueMode?: "in_place" | { inPlace: false, missing: ("pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle")[] }，没有这个属性就是总能原地（PGlite）。PurgeOutcome = { ok: true } | { ok: false, why: "stopped" } | { ok: false, why: "snapshot_timeout", holders: PurgeHolder[] } | { ok: false, why: "horizon_unreadable", view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots", sqlState?: string } | { ok: false, why: "lock_timeout", step: string }（PostgreSQL：一条语句等锁超时，step 是那一步），PurgeHolder = { kind: "session" | "prepared" | "slot", database?, pid?, name?, since? }（name 是 GID 或槽名，since 是 UTC 的 ISO 8601）；没成不是故障；语句报错照抛，缺授权或步骤因缺授权被跳过（PostgreSQL）抛 purge_permission
   snapshot(): Promise<SnapshotRef>                     // 物理快照，只用来加速；按备份对待（第一版不做）
   formatVersion: number
   close(): Promise<void>
@@ -780,12 +806,12 @@ interface AnchorStore {
     - **各组的步骤**：
       - 控制面 1 → 2：`tenants` 加「正在导入」的占有标记一列，`control_meta` 可以有配置指纹那一行。2 → 3：`credentials` 按来自哪次授权建索引。3 → 4：`control_meta` 加服务器代数一行，从 0 起；已经有这一行（取到独占时先加了代数）就保留。
       - 远程授权 3 → 4（一个事务）：`oauth_codes`、`oauth_device_codes` 加平台会话 ID，`oauth_grants` 加 `login`、`login_sid` 与它们的索引；作废全部用户会话授权（`voided_at` 记为升级时刻），删掉它们的刷新令牌与全部用户会话凭证；清空 `oauth_codes`、`oauth_device_codes`、`web_forms`；加 §5 `oauth_grants` 的约束。升级之后命令行要重新登录一次，连接实例不受影响；日志里带作废的授权数、删掉的凭证与码的数目。库大时这一步要一段时间：升级期间 `/ready` 一直回 503，启动探针或存活探针的时限要盖住升级时间，否则正在升级的进程被杀掉、这一步整步回滚，重启后又从头做；也可以先用 `server init` 在探针之外把库升完，再起服务。等着取锁的别的进程会等满 30 秒退出、由进程管理器再拉起。
-      - 外部登录 1 → 2（一个事务）：建 `external_ended`；给 `external_jti` 已有的行补上身份声明的前缀（不删：升级之后两分钟内它们还能被重放）；删掉全部 `external_logins`（升级前的可能没有平台会话 ID），并把它的平台会话 ID 改为必有。正在登录的人重新登录一次即可。
+      - 外部登录 1 → 2（一个事务）：建 `external_ended`；给 `external_jti` 已有的行补上身份声明的前缀（不删：升级之后两分钟内它们还能被重放）；删掉全部 `external_logins`（升级前的可能没有平台会话 ID），并把它的平台会话 ID 改为必有。正在登录的人重新登录一次即可。2 → 3（一个事务）：`external_states` 加客户端 ID 一列，可空；已有的 state 留空（升级之前发起的登录不带客户端，平台查到的是 `{}`）。不删任何行，正在登录的人不受影响。
       - 本地账户：只有格式 1。
   - **格式升级分两类**：可回滚的兼容扩展（加表、加可空列）随版本发布；不可回滚的单独发布、先灰度，发布前保留快照——否则新版升级了格式、部署一回滚，旧版拒绝打开，就回不去了。
   - **每个版本的升级方式**：服务器模式下，一个版本的升级要么是**滚动**（上一版本与这一版本的进程可以同时运行，规则见 [`server-more-than-one-process.md`](../process/decisions/server-more-than-one-process.md) 第 8 条），要么是**全部停下**：改了控制面库任何一组的格式，就只能全部停下（上面「控制面库的升级」）。发布说明写明是哪一种、全部停下的原因，以及升级之后能不能退回上一版本。
     - **全部停下的版本不用先发读得懂的版本**：引入新的事件形状、新的规则版本或新的受限 SQL 版本时，第 8 条要求先发一个读得懂它的版本、下一个版本才写它，防的是旧进程读到它。一个本来就要全部停下的版本不会与上一版本同时运行（旧进程还在时新版本拒绝启动，`control_format_old`；升级之后旧版本拒绝启动），所以它可以在同一个版本里既读又写新形状。
-    - **0.4.0 是全部停下的升级**：原因是控制面 3 → 4。在 0.4.0 里就开始写的新形状：`principal.scope_changed`、`schema.compiled` 的版本 2；租户存储格式 5 → 6（下面「现状」）；0.4.0 带的别的新形状，落进规格时加在这里。
+    - **0.4.0 是全部停下的升级**：原因是控制面 3 → 4；外部登录 2 → 3（§12「发起登录的客户端」）也在这一次。在 0.4.0 里就开始写的新形状：`principal.scope_changed`、`schema.compiled` 的版本 2；租户存储格式 5 → 6（下面「现状」）；0.4.0 带的别的新形状，落进规格时加在这里。
     - **0.4.0 运行过之后不能退回 0.3**：服务器模式下 0.3 见到控制面格式 4 拒绝启动；两种模式下 0.3 打开 0.4.0 升级过的租户存储时都见到格式 6，以 `format_too_new` 拒绝、不改任何东西，所以走不到重放、读不到带新形状的日志。新形状只会经导出文件到 0.3 手里（导出文件的清单不带存储格式）：0.3 导入时在第一条这样的事件上停下，它之后什么都不落账（09-event-format §1.6）：`schema.compiled` 的版本 2 是它不认识的版本，报 `import_rejected`（`unsupported_format`，`newer_version`，带那条事件的 `seq`）；`principal.scope_changed` 是它不认识的类型，报 `import_rejected`（`unsupported_format`，`unrecognized`，带那条事件的 `seq`）。要退回只能恢复升级之前做的备份，之后写下的一切都会丢。
 
   **升级机制**（租户存储）：
@@ -961,7 +987,7 @@ interface AnchorStore {
   | `tenant_seal_lifted` | 打开租户时解除了一个没有导入为它负责的封存（§8「跨进程的占有」） |
   | `tenant_close_failed` | 关闭一个租户的某一步失败（`step`），租户留着、下次再试 |
   | `tenant_staging_left` | 导入留下的暂存库在打开租户时没能删掉，下次打开再试 |
-  | `residue_cleanup_not_done` | 一次残留清理没成（§7「物理删除按时执行」）：`tenant`、`why`（`snapshot_timeout`、`horizon_unreadable` 或 `purge_permission`）、`from`（自哪条墓碑起）、`next_at`（下次什么时候试，缺授权时没有）；等待超时另有 `holders`（挡着它的持有者：会话的库与 pid、两阶段事务的库与 GID、复制槽的名字与库，读得到时带开始时刻），视图读不到另有 `view` 与 `sql_state`，缺授权另有 `step`（一开头就拒绝时是 `grants`）与 `missing`（缺的各项，逗号隔开） |
+  | `residue_cleanup_not_done` | 一次残留清理没成（§7「物理删除按时执行」）：`tenant`、`why`（`snapshot_timeout`、`horizon_unreadable`、`lock_timeout` 或 `purge_permission`）、`from`（自哪条墓碑起）、`next_at`（下次什么时候试，缺授权时没有）；等待超时另有 `holders`（挡着它的持有者：会话的库与 pid、两阶段事务的库与 GID、复制槽的名字与库，读得到时带开始时刻），视图读不到另有 `view` 与 `sql_state`，等锁超时另有 `step`（超时的语句是哪一步的），缺授权另有 `step`（一开头就拒绝时是 `grants`）与 `missing`（缺的各项，逗号隔开） |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
   | `upgrading` | 打开租户时开始升级它的存储格式（§8） |
   | `upgrade_step` | 租户存储格式升级的一步做完（§8） |
@@ -1005,7 +1031,7 @@ interface AnchorStore {
 | 用法 | 可信 | 不可信 | 能保证到哪 |
 |---|---|---|---|
 | saveslot 服务 · 本机模式 | saveslot 进程自己 | 经 MCP / HTTP 进来的一切：Agent、模型、脚本、客户端自报的信息、源数据原文 | 经接口的一切操作守住内核不变量，权限在 saveslot 进程边界上执行；**数据真实性与"确认是否出自人"委托给调用方 Agent**（例外：slot 策略 `undo_revoke_others` 为 `user_confirms` 时，撤回、撤销别的写入方的写入只接受用户会话，见 §3），saveslot 只保证留痕、确认绑定内容、删除可撤回。本机上能直接读写数据目录的程序（包括有 shell 的 Agent）绕得过 saveslot 的接口，saveslot 防不住 |
-| saveslot 服务 · 服务器模式（云服务 / 自部署） | saveslot 进程与部署方的运维（云服务是我们，自部署是用户自己） | 同上 | 同上；对运营方不提供防篡改证明——完整性的目标就是溯源 + 防误操作（见下）。存储的静态加密由部署方在基础设施层提供（数据库存储卷、备份与冷归档放在加密的存储上），它防的是存储介质被带离之后被读，不改变运营方读得到明文这一事实 |
+| saveslot 服务 · 服务器模式（云服务 / 自部署） | saveslot 进程与部署方的运维（云服务是我们，自部署是用户自己） | 同上 | 同上；对运营方不提供防篡改证明——完整性的目标就是溯源 + 防误操作（见下）。存储是否做静态加密由部署方决定；哪种加密都不改变运营方读得到明文这一事实 |
 | SDK 嵌入（后续） | 宿主应用（数据的主人） | 模型、源数据原文 | 经 saveslot 接口的操作守住内核不变量；防不住宿主本身（它能直接打开数据库） |
 | SDK 连接数据中心（后续） | 数据中心那一侧的 saveslot 服务 | 同 saveslot 服务 | 同 saveslot 服务 |
 
@@ -1035,8 +1061,8 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 
 | 包 | 内容 | 依赖 |
 |---|---|---|
-| `contract-core` | 数据的形状：值编码、证据、标记、意图、领域错误；事件格式的类型 | 无 |
-| `schema-core` | 读 schema 文档与校验写入的值，不带内核与存储：文档解析、编译规则的校验与基础表的编译（含派生表的文档由内核编译）、单位词表、写入请求的校验与值的规范化、十进制运算与单位换算、时区换算。内核从这里导入，不带内核的调用方用同一套规则 | contract-core |
+| `contract-core` | 数据的形状：值编码、证据、标记、意图、领域错误；事件格式的类型；单位词表 | 无 |
+| `schema-core` | 读 schema 文档与校验写入的值，不带内核与存储：文档解析、编译规则的校验与基础表的编译（含派生表的文档由内核编译）、单位词表（取自 contract-core，原样导出）、写入请求的校验与值的规范化、十进制运算与单位换算、时区换算。内核从这里导入，不带内核的调用方用同一套规则 | contract-core |
 | `kernel` | §4 的全部模块与 `ops`；两个端口的接口；锚点存储的文件实现 | contract-core、schema-core；存储只依赖 §8 的接口 |
 | `store-pglite`、`store-postgres` | 两个后端 | kernel 的存储接口 |
 | `contract` | 对外契约：操作定义、外化面专用的字段与错误的类型 | contract-core |
@@ -1189,9 +1215,9 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 | 成员 | 做什么 |
 |---|---|
 | `currentUser(请求)` | 按提供者自己的登录态，给出这个请求的用户、`session`（这次登录的 ID：登录持续期间不变、不透明，不是 cookie 本身；同意表单的一次性令牌绑在它上面）、显示用的名字、这次登录的过期时刻（`expiresAt`，`toISOString` 形式的时刻），以及这次登录的平台会话 ID（只有外部登录有：声明里的 `sid`）；没有登录就是没有。授权页与设备码验证页把 `session` 与平台会话 ID 记进授权码与设备码，建授权时抄过去（§5 `oauth_grants`） |
-| `beginLogin(请求, returnTo)` | 把没登录的浏览器送去登录，登录后回到 `returnTo` |
-| `paths` | 提供者自己应答的路径（本地账户：`/account/login`、`/account/logout`；外部登录：`/oauth/identity/callback`、`/oauth/identity/logout`）。服务只对这些路径读请求的表单、交给 `handle`；请求体只能读一次，别的路径（如令牌端点）的请求体原样留给它们自己的处理 |
-| `handle(请求)` | 应答 `paths` 里的路径；不是它的路径就不接。应答是跳转、页面，或者一个状态码加响应头与可选的 JSON 体（退出端点用：`200` 空体、`400` 的错误体、`405`、带 `Retry-After` 的 `503`） |
+| `beginLogin(请求, returnTo, 客户端?)` | 把没登录的浏览器送去登录，登录后回到 `returnTo`。`客户端` 是发起这次登录的授权请求的 OAuth 客户端 ID，没有就不给（下面「发起登录的客户端」）；外部登录把它和 `state` 存在一起，本地账户不读 |
+| `paths` | 提供者自己应答的路径（本地账户：`/account/login`、`/account/logout`；外部登录：`/oauth/identity/callback`、`/oauth/identity/logout`、`/oauth/identity/client`）。服务只对这些路径读请求的表单、交给 `handle`；请求体只能读一次，别的路径（如令牌端点）的请求体原样留给它们自己的处理 |
+| `handle(请求)` | 应答 `paths` 里的路径；不是它的路径就不接。应答是跳转、页面，或者一个状态码加响应头与可选的 JSON 体（退出端点与查客户端的端点用：`200` 空体或 JSON 体、`400` 的错误体、`405`、带 `Retry-After` 的 `503`） |
 | `userState(用户)` | 启用、停用或不认识。停用：这个租户的全部凭证在认证时被拒；不认识按凭证无效处理 |
 | `issueUserSession(用户, 来源)` | 签发用户会话：从一次登录（`currentUser` 给出的 `session`），从 `acceptAssertion` 刚接受的声明（只有有它的提供者收），或从一次刷新（带上那次授权的授予时刻 `grantedAt`；刷新时登录早已结束，没有登录可锁）。在控制面库的一个事务里依次对账户行、那次登录（刷新时没有）、这份授权（有授权时）加共享锁；授权已作废就不写会话，报登录已结束。外部登录从声明签发时，来源里带上声明的 `sid` 与 `iat`，先取以（签发方，账户 ID）为键的事务级 advisory lock 的共享，再加上面的锁，并核对「退出之后才到的声明」（下面），不合就不签发、报登录已结束（工作台的授权在签发之前已经记下，由授权服务器作废这次授权）。账户在而不是启用状态（如已停用），从哪种来源都不签发，报账户暂不可用（`account_inactive`：再启用后照常）；提供者不认识这个账户、登录已结束或已过期、刷新的授予时刻不晚于账户的会话最后一次被结束的时刻（§5：本地账户改口令），都不签发，报登录已结束（`login_ended`：不会再好）；账户启用而用户没有启用的租户也不签发。会话写进 `credentials` |
 | `acceptAssertion(声明, 来源)`（可选） | 只有外部登录有：核一份用于换会话的身份声明，给出用户、`session` 与声明的 `sid`、`iat`；第一次见到的账户在这里建租户，按来源计数：一小时内同一来源至多 5 个新用户，IPv6 地址按它所在的 /64 计，它所在的 /48 另记一份、至多 20 个；先查先记，表满时新的来源按已到上限处理。没有这个成员的提供者，令牌端点对这种授权方式回 `unsupported_grant_type` |
@@ -1204,6 +1230,16 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 - 用户与租户的对应在控制面。用户的租户由第一个知道这个用户的实现建：本地账户在运维命令建账户时建，外部登录在第一次收到这个账户的有效身份声明时建。
 - **身份声明**（只有外部登录）：平台签的 JWT，用于登录回调（`purpose` 为 `authorize`）与工作台换会话（`purpose` 为 `session`）。依次核对，有一项不合就拒绝，拒绝时不说是哪一项：至多 8192 个字符，三段 base64url；头部 `alg` 是 `EdDSA`，不带 `crit`，`kid` 是 `SAVESLOT_IDENTITY_KEYS_FILE` 里的一把公钥；用这把公钥核签名；`iss` 是 `SAVESLOT_IDENTITY_ISSUER`，`aud` 是 `SAVESLOT_PUBLIC_URL`（或者只含它一个值的数组）；`exp` 与 `iat` 是整数秒，`exp` 未过，`exp` 晚于 `iat` 且 `exp − iat` 至多 120 秒，`iat` 至多比本机时钟快 30 秒，`nbf` 出现时也是整数秒、至多快 30 秒；`sub`、`sid` 与 `jti` 是 1 到 128 个字符、不含控制字符，`name` 出现时也是；`sid` 必有：同一个平台会话的每份声明 `sid` 相同；`purpose` 是这一用途的，`authorize` 时 `nonce` 必须是这次登录的 `state`；头部 `typ` 是 `logout+jwt`、或者带 `events` 的一律拒绝（那是退出令牌）。`jti` 没用过：这一项在其余各项都核过之后才查、才记（§5 `external_jti`，带身份声明的前缀，记到声明的 `exp` 为止），伪造的声明用不掉别人的 `jti`。
 - **退出令牌**（只有外部登录）：平台签的 JWT，用于平台的退出通知。与身份声明共用的核对：长度与三段、`alg`、`crit`、`kid`、签名、`iss`、`aud`、`exp`、`iat`、`nbf`、`jti` 的形状，与上面相同；另外：头部 `typ` 是 `logout+jwt`；`events` 恰好一个键 `http://schemas.openid.net/event/backchannel-logout`，值是对象；`sub` 必有，形状同身份声明；`sid` 可有，形状同上；不带 `nonce`，也不带 `purpose`。所以两类令牌互不冒充。`jti` 带退出令牌的前缀记在 `external_jti`，与身份声明的分开。
+- **客户端令牌**（只有外部登录）：平台的服务器问一次登录是哪个 OAuth 客户端发起的时候签的 JWT（[`05-surfaces.md`](05-surfaces.md) 第 15 节「发起登录的客户端」）。与身份声明共用的核对：长度与三段、`alg`、`crit`、`kid`、签名、`iss`、`aud`、`exp`、`iat`、`nbf`，与上面相同；另外：头部 `typ` 是 `logout+jwt`、或者带 `events` 的拒绝（那是退出令牌）；`purpose` 是 `client`；`nonce` 是要问的那次登录的 `state`；`jti` 必有；`nonce` 与 `jti` 都是 1 到 128 个字符、不含控制字符。`sub`、`sid`、`name` 不读：它不指任何账户。身份声明的 `purpose` 只有 `authorize` 与 `session`，所以三类令牌互不冒充。`jti` 带客户端令牌的前缀记在 `external_jti`，与另两类分开，记到令牌的 `exp` 为止；照样在其余各项都核过之后才查、才记。
+- **发起登录的客户端**（只有外部登录）：平台要按用户从哪个应用来，决定新账户适用哪个应用的条款（对一些部署，还有不能再改的服务区域），所以要知道一次登录是哪个 OAuth 客户端发起的。`beginLogin` 把客户端 ID（CIMD 的客户端就是它的文档地址）和这次登录的 `state` 存在一起（§5 `external_states`）：
+  - 授权页（`/oauth/authorize`）发起的：这次授权请求的客户端，回调地址已经核过。
+  - 设备码验证页发起的：一律存 `saveslot-cli`，不论地址里有没有、有几个 `user_code`：设备码授权只收这个客户端（05-surfaces 第 15 节「设备码」），所以不为它查设备码。
+  - 工作台自己的登录不经 `beginLogin`（平台签身份声明直接换会话），没有 `state`，也就没有可查的。
+  - 平台的服务器拿 `state` 来查（05-surfaces 第 15 节「发起登录的客户端」），带一份客户端令牌；回答是存下的客户端 ID，或者没有。查不用掉 `state`：浏览器之后照常带着它回到登录回调。登录地址仍只带 `state`，不带客户端；saveslot 不为这一项签任何东西，不加密钥与设置，不查的部署什么都不变。
+  - **证据的强度**：回答说的是「一次指名这个客户端的授权请求发起了这次登录」，不是「这个客户端自己发起的」。公开客户端的 ID 是公开的，任何请求都能指名它；授权码仍只发到这个客户端登记的回调地址，冒名的人拿不到授权，但这次登录、以及平台因此建出的账户，仍会被记成从这个客户端来。按客户端 ID 的种类，平台能依赖的不同：
+    - 内置客户端（`saveslot-cli`）：是 saveslot 自己的命令行。
+    - CIMD 的客户端：ID 是它的文档地址，地址所在的域名说明文档归谁；但任何请求都能指名这个地址。
+    - 动态注册的客户端（`dcr_` 开头）：ID 由注册的人自己定，里面的名字也是他起的，不代表哪个应用：任何人都能注册一个起了任意名字、回调地址归自己的客户端，并完整走完授权。ID 的格式是 saveslot 内部的编码，不供平台解析；平台只能把它当作客户端的自称来展示，不能拿来认定是哪个应用。
 - **退出之后才到的声明**（只有外部登录）：平台在退出之前签出、退出处理完之后才送到的声明，不得建出新的登录与会话。外部登录在 `external_ended`（§5）记下已结束的东西，不论这个账户在不在 `external_users` 里：带 `sid` 的退出记这个会话，只带 `sub` 的退出记这个账户；结束时刻是收到退出的时刻，保留到结束时刻之后 150 秒（声明至多 120 秒有效，加 30 秒时钟偏差）；同一个会话或账户再来一次时，结束时刻与保留到的时刻都取较晚的。登录回调插网页登录行、从声明签发会话时，在同一个事务里先取（签发方，账户 ID）的 advisory lock 的共享，再核对：这份声明的（签发方，`sid`）有记录，拒绝；这份声明的（签发方，账户 ID）有记录、而声明的 `iat` 不晚于「结束时刻 + 30 秒」，拒绝（`iat` 是平台的钟，30 秒是上面允许的时钟偏差，与 150 秒里的 30 秒是同一个常量；它同时要盖住处理退出与处理声明的两个进程之间的钟差）。「有记录」只算还没过保留到时刻的行。拒绝时回答与别的失败相同。登录回调与从声明签发会话，第一次见到一个账户时都经过同一处「找到或建出这个账户的用户与租户」；它在建之前先不加锁查一次记录，查到就拒绝，不白建；插登录行或签发会话时在锁下的那一次才算数。所以退出先提交时，迟到的声明不建用户；与退出并发时可能留下一个用户与空租户，但不留下登录与会话。
 - 请求的头、cookie、查询参数与表单交给提供者时是「名字 → 值」的映射，不是普通对象：`__proto__` 这样的名字与别的名字一样对待。每个名字一个值，名字重复出现时，构造请求的一方只取第一个；需要多值的调用方自己解析原始请求。
 - `returnTo` 只收以单个 `/` 开头、路径在 `/oauth/` 下、不超过 4 KiB、只含可打印 ASCII（0x21–0x7E，原样写得进 `Location` 头）的值；带协议头或反斜杠的拒绝；路径部分（`?`、`#` 之前）不含 `.`、`..` 段，也不含任何大小写的 `%2e`、`%2f`、`%5c`、`%25`（再解码几次也解不出这几样）；超长的也拒绝，不截断；写进页面时一律转义。

@@ -2174,6 +2174,56 @@ interface SlotsRemoveResult {
 { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "spare", "sv": 1, "removed_at": "2026-11-19T10:00:00Z" }
 ```
 
+### 8.7 `channels.list` / `channels.tables`
+
+外部只读表的通道：账户下的通道，与一个通道能给的表（02-architecture「外部只读表的提供方」）。形状与提供方接口的 `channels`、`channel_tables` 应答相同，另加本租户里已经指向它的外部只读表（`registered`）；只管理、不读数据。提供方给的文字都是 `UntrustedText`。
+
+```ts
+/** channels.list 不带参数。 */
+interface ChannelsListParams {}
+
+interface ChannelsListResult {
+  channels: Array<{
+    channel: string;               // 通道的 ID，channels.tables 用它
+    name: UntrustedText;
+    connected: boolean;
+    last_sync?: Instant;           // 连上了：最近一次同步
+    failing?: boolean;             // 连上了：最近一次同步失败
+    connect_at?: UntrustedText;    // 没连上：去哪里连（用户在浏览器里打开）
+    tables: TableName[];           // 它能给的表
+  }>;
+}
+
+interface ChannelsTablesParams {
+  channel: string;                 // 不存在报 not_found（channel）
+}
+
+interface ChannelsTablesResult {
+  channel: string;
+  tables: Array<{
+    table: TableName;
+    target: string;                // 加成外部只读表时 link.target 填它
+    fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
+    time: { type: "event"; field: FieldName } | { type: "none" };
+    structure_version: string;
+    default_window_hours?: number;
+    /** 本租户里已经指向它的外部只读表，在凭证可见的 slot 里；没有时为空数组。 */
+    registered: Array<{
+      slot: SlotName;
+      table: TableName;
+      structure_version: string;   // 登记时的结构版本
+      newer?: true;                // 提供方的结构比登记时新：用 change_link_target 重新指向才用上
+    }>;
+  }>;
+}
+```
+
+例：
+
+```json
+{ "channels": [{ "channel": "ch_watch", "name": "Watch", "connected": true, "last_sync": "2026-12-07T04:00:00Z", "tables": ["sleep"] }] }
+```
+
 ## 9. 错误
 
 ```ts
@@ -2281,7 +2331,7 @@ type ValidationDetailCode =
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，0.4.0 起所有位置多了调用方的范围；从首页重读，范围没变也一样） | `deletion?: ItemId`（已执行过的 `dc_`） |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有算目标改动的删除确认或撤回删除时，即逐行结果列了目标、结局不是 `sources_changed` 的：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4）；`item?: ItemId`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的那个待确认撤销，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（0.2.0 的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有算目标改动的删除确认或撤回删除时，即逐行结果列了目标、结局不是 `sources_changed` 的：这些删除，按操作号排序，见 [`07-scope-v1.md`](07-scope-v1.md) §3.4）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的那个待确认撤销，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：只在 `unsupported_format` 时有，`newer_version` / `unrecognized`（[`04-contract.md`](04-contract.md)） |

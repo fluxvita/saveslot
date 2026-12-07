@@ -169,7 +169,7 @@ What people do with the command line:
 | Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connections list / revoke` |
 | Print the text for the host's long-term memory or rules file and the connecting message | `saveslot snippet` |
 | Handle pending items | `saveslot pending`, `saveslot pending show`, `saveslot pending resolve` |
-| Delete and cancel (not provided yet in 0.2.0) | `saveslot delete`, `saveslot delete cancel` |
+| Delete and cancel within the grace period (from 0.4.0: preview, confirm, apply a preview's handle, cancel) | `saveslot delete`, `saveslot delete preview`, `saveslot delete apply`, `saveslot delete cancel` |
 | Query data, see history | `saveslot query`, `saveslot history`, `saveslot sql`, `saveslot sources` |
 | See who read what | `saveslot reads` |
 | Verify, replay comparison (the replay comparison is not provided yet in 0.2.0) | `saveslot verify`, `saveslot verify --replay` |
@@ -179,7 +179,7 @@ Three design points are worth knowing:
 
 - **The command line does no business writes.** There is no `saveslot write`. A write needs a sentence turned into an intent, rows, values and evidence, and that is the agent's job. A person who wants to change data tells the agent, and that sentence is the evidence.
 - **The command line does not touch the data directory directly.** Apart from the one-time initialization, all commands go through the saveslot service. This way the single writer and the recording of reads cannot be bypassed.
-- **What is bound at confirmation is the very version the person just saw.** When handling an item, the command line first shows the details, then executes with the item version obtained at display time; for a deletion, it uses the handle of the preview just shown, and confirming requires typing the full word `delete`; pressing `y` is not accepted (deletion is not provided yet in 0.2.0; see the table above).
+- **What is bound at confirmation is the very version the person just saw.** When handling an item, the command line first shows the details, then executes with the item version obtained at display time; for a deletion, it uses the handle of the preview just shown, and confirming requires typing the full word `delete`; pressing `y` is not accepted (deletion is provided from 0.4.0; see the table above).
 
 Specification: [`../spec/06-cli.md`](../spec/06-cli.md).
 
@@ -489,7 +489,7 @@ Related to deployment and integration:
 | A developer SDK (embedding saveslot in someone else's agent) | There is only one form, the saveslot service |
 | Table-level and field-level data permissions | Four action permissions × slot range |
 | Slots shared by several people | One tenant is one user |
-| Encryption | saveslot does no application-layer encryption; the cloud service's storage is encrypted at the infrastructure layer, and the operator can read it; for self-hosting and local mode it is determined by disk encryption. Deletion relies on physical erasure. An export file can be encrypted with a passphrase (section 6) |
+| Encryption | saveslot does no application-layer encryption; encryption at rest is the deployer's choice in server mode and the disk encryption's in local mode, and the operator of a server, the cloud service included, can read the data. Deletion relies on physical erasure. An export file can be encrypted with a passphrase (section 6) |
 | Confirmation pop-ups (MCP elicitation) | The agent obtains the user's agreement in the conversation before calling |
 | Deleting a whole account or a whole slot | Privacy deletion one item at a time; in local mode, delete the data directory and the configuration directory (chapter 8, section 8) |
 | Connectors (programs that periodically sync external systems) | Not part of saveslot; the first version provides the credential range, external keys and resend recognition that they need (section 2) |

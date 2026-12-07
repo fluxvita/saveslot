@@ -2171,6 +2171,56 @@ Example:
 { "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "spare", "sv": 1, "removed_at": "2026-11-19T10:00:00Z" }
 ```
 
+### 8.7 `channels.list` / `channels.tables`
+
+The channels of linked tables: the account's channels, and the tables a channel can give (02-architecture "The provider of linked tables"). Their shapes are those of the provider interface's `channels` and `channel_tables` answers, with the linked tables of this tenant that already point to a table added (`registered`); they manage and read no data. Every text the provider gives is `UntrustedText`.
+
+```ts
+/** channels.list takes no parameters. */
+interface ChannelsListParams {}
+
+interface ChannelsListResult {
+  channels: Array<{
+    channel: string;               // the channel's ID, for channels.tables
+    name: UntrustedText;
+    connected: boolean;
+    last_sync?: Instant;           // connected: the last sync
+    failing?: boolean;             // connected: the last sync failed
+    connect_at?: UntrustedText;    // not connected: where to connect it (the user opens it in a browser)
+    tables: TableName[];           // the tables it can give
+  }>;
+}
+
+interface ChannelsTablesParams {
+  channel: string;                 // one that does not exist reports not_found (channel)
+}
+
+interface ChannelsTablesResult {
+  channel: string;
+  tables: Array<{
+    table: TableName;
+    target: string;                // link.target when adding it as a linked table
+    fields: Array<{ name: FieldName; type: FieldType; description: UntrustedText; unit?: string; scale?: number; values?: string[] }>;
+    time: { type: "event"; field: FieldName } | { type: "none" };
+    structure_version: string;
+    default_window_hours?: number;
+    /** The linked tables of this tenant that already point to it, in the slots the credential sees; an empty array when none. */
+    registered: Array<{
+      slot: SlotName;
+      table: TableName;
+      structure_version: string;   // the structure version registered
+      newer?: true;                // the provider's structure is newer than the one registered: re-point with change_link_target to take it
+    }>;
+  }>;
+}
+```
+
+Example:
+
+```json
+{ "channels": [{ "channel": "ch_watch", "name": "Watch", "connected": true, "last_sync": "2026-12-07T04:00:00Z", "tables": ["sleep"] }] }
+```
+
 ## 9. Errors
 
 ```ts
@@ -2278,7 +2328,7 @@ The accompanying fields of each error code:
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running) | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range in 0.4.0; re-read from the first page, also when the range did not change) | `deletion?: ItemId` (the `dc_` that has already been executed) |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is followed by deletion confirmations or cancellations that count as changes of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4); `item?: ItemId` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revoke to decide first, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of 0.2.0 cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (when the version a write saw is followed by deletion confirmations or cancellations that count as changes of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`: those deletions, by operation number, see [`07-scope-v1.md`](07-scope-v1.md) §3.4); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revoke to decide first, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` | `retry_after?` |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: only with `unsupported_format`, `newer_version` / `unrecognized` ([`04-contract.md`](04-contract.md)) |

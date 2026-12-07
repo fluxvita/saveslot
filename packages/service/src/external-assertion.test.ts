@@ -4,13 +4,15 @@
 // future, `sub` too long or with a control character, a purpose used in the other's place, a
 // `nonce` of another login, a logout token in an assertion's place, and what is not an assertion at
 // all. Then a logout token: taken with and without a session, refused on the shared checks and on
-// each of its own. Fictional accounts.
+// each of its own. Then a client token: taken with its state, refused on the shared checks, and no
+// kind passing for another. Fictional accounts.
 
 import { describe, expect, it } from "vitest";
 import {
   BACKCHANNEL_LOGOUT,
   GOOD_HEADER,
   goodClaims,
+  goodClientClaims,
   goodLogoutClaims,
   LOGOUT_HEADER,
   OTHER_KEY,
@@ -25,6 +27,7 @@ import {
   assertionKeys,
   type Purpose,
   verifyAssertion,
+  verifyClientToken,
   verifyLogoutToken,
 } from "./external-assertion.ts";
 
@@ -277,5 +280,83 @@ describe("a logout token", () => {
     expect(logoutRefusal(checkLogout(logout((c) => ({ ...c, purpose: "session" }))))).toBe(
       "purpose",
     );
+  });
+});
+
+const checkClient = (token: string) =>
+  verifyClientToken(token, { keys, issuer: TEST_ISSUER, audience: TEST_AUDIENCE, now: NOW });
+
+const clientRefusal = (r: ReturnType<typeof checkClient>): AssertionRefusal | "taken" =>
+  "refused" in r ? r.refused : "taken";
+
+/** A client token asking about state `st`, changed by `edit`. */
+const client = (
+  edit: (c: Record<string, unknown>) => Record<string, unknown> = (c) => c,
+  header: Record<string, unknown> = GOOD_HEADER,
+) => signAssertion(header, edit(goodClientClaims(NOW, "st")));
+
+// A client token (02-architecture §12 «客户端令牌»): the checks it shares with an assertion, then
+// purpose `client`, the state as `nonce`, a `jti`; no account read.
+describe("a client token", () => {
+  it("is taken with its state, jti and expiry, naming no account", () => {
+    expect(checkClient(client())).toEqual({
+      state: "st",
+      jti: expect.stringMatching(/^client-/),
+      exp: Math.floor(NOW / 1000) + 60,
+    });
+    expect(clientRefusal(checkClient(client((c) => ({ ...c, sub: "acct_1", sid: "s" }))))).toBe(
+      "taken",
+    );
+  });
+
+  it("fails the checks it shares with an assertion as an assertion does", () => {
+    const now = Math.floor(NOW / 1000);
+    expect(
+      clientRefusal(
+        checkClient(signAssertion(GOOD_HEADER, goodClientClaims(NOW, "st"), OTHER_KEY)),
+      ),
+    ).toBe("signature");
+    expect(clientRefusal(checkClient(client((c) => ({ ...c, iss: "https://evil.example" }))))).toBe(
+      "iss",
+    );
+    expect(
+      clientRefusal(checkClient(client((c) => ({ ...c, aud: "https://other.example" })))),
+    ).toBe("aud");
+    expect(clientRefusal(checkClient(client((c) => ({ ...c, iat: now - 60, exp: now }))))).toBe(
+      "expired",
+    );
+    expect(clientRefusal(checkClient(client((c) => ({ ...c, iat: now, exp: now + 121 }))))).toBe(
+      "lifetime",
+    );
+  });
+
+  it("without a jti, or without a state of the shape, is refused", () => {
+    expect(clientRefusal(checkClient(client(({ jti: _, ...c }) => c)))).toBe("jti");
+    expect(clientRefusal(checkClient(client(({ nonce: _, ...c }) => c)))).toBe("nonce");
+    expect(clientRefusal(checkClient(client((c) => ({ ...c, nonce: "" }))))).toBe("nonce");
+    expect(clientRefusal(checkClient(client((c) => ({ ...c, nonce: "a".repeat(129) }))))).toBe(
+      "nonce",
+    );
+  });
+
+  it("is no assertion or logout token, and neither of them is one", () => {
+    expect(clientRefusal(checkClient(authorize()))).toBe("purpose");
+    expect(
+      clientRefusal(
+        checkClient(signAssertion(GOOD_HEADER, goodClaims(NOW, { purpose: "session" }))),
+      ),
+    ).toBe("purpose");
+    expect(clientRefusal(checkClient(logout()))).toBe("logout");
+    expect(clientRefusal(checkClient(client(undefined, LOGOUT_HEADER)))).toBe("logout");
+    expect(refusal(check(client(), "authorize"))).toBe("sub");
+    expect(
+      refusal(
+        check(
+          client((c) => ({ ...c, sub: "acct_1", sid: "s" })),
+          "authorize",
+        ),
+      ),
+    ).toBe("purpose");
+    expect(logoutRefusal(checkLogout(client()))).toBe("typ");
   });
 });

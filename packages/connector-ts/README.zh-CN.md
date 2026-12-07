@@ -134,6 +134,7 @@ class MailProvider implements ConnectorProvider {
 |---|---|---|
 | `name` | 是 | 字母、数字、下划线，字母开头，最多 63 个字符；在 slot 内不区分大小写地唯一 |
 | `description` | 是 | 一行是什么 |
+| `labels` | 否 | 这张表在各种语言里叫什么，按 BCP 47 语言标签：`{ en: "Messages", "zh-CN": "邮件" }`；见[各语言里的名字](#各语言里的名字) |
 | `time` | 是 | `{ type: "event", field }`：每行是在 `field`（必填的 `date` 或 `zoned_datetime`）发生的一件事；`{ type: "state", granularity }`：取值随时间变化的实体；`{ type: "none" }`：没有时间 |
 | `fields` | 是 | 字段 |
 | `entityKey` | 状态类表 | 实体的自然键（必填字段） |
@@ -146,6 +147,7 @@ class MailProvider implements ConnectorProvider {
 | `name` | 是 | 同表名 |
 | `type` | 是 | `text`、`integer`、`decimal`、`boolean`、`enum`、`date`、`zoned_datetime`、`quantity`、`ref` |
 | `description` | 是 | 字段装的是什么 |
+| `labels` | 否 | 这个字段在各种语言里叫什么，同表 |
 | `required` | 否 | 是否每行都必须有 |
 | `unit` | `quantity` | 取自单位词表，如 `km`、`min`、`CNY` |
 | `values` | `enum` | 允许的取值 |
@@ -153,6 +155,25 @@ class MailProvider implements ConnectorProvider {
 | `ref` | `ref` | 同一 slot 里指向的表：`{ table, target: "row" \| "entity" }` |
 
 别名在服务的后续版本才有，现在的服务会拒绝它，所以这个版本的 SDK 不提供。见[当前限制](#当前限制)。
+
+#### 各语言里的名字
+
+`labels` 写表和字段在各种语言里叫什么，宿主在用户查看某个数据源的记录、或挑选要从数据源拿什么时，可以显示「体重」或 "Weight"，而不是 `kg`。键是 BCP 47 语言标签（`en`、`zh-CN`、`zh-Hant`），值 1–200 个字符；不符合时 `defineSchema` 抛 `invalid_schema`。至少给 `en`：宿主找不到对应语言时先退到它，再退到描述。
+
+很多数据源都有的字段在 `commonFields` 里现成可用，带好了 labels：`startAt`（`start_at`，记录开始的时间）、`endAt`（`end_at`）、`sourceApp`（`source_app`，写入它的应用）和 `device`（`device`）。直接用，或者改一改再用：
+
+```ts
+import { commonFields } from "@fluxvita/saveslot-connector-ts";
+
+fields: [
+  { name: "record_id", type: "text", required: true, description: "The store's ID", labels: { en: "ID", "zh-CN": "编号" } },
+  { ...commonFields.startAt, required: true },
+  commonFields.endAt,
+  commonFields.sourceApp,
+],
+```
+
+labels 是给 connector-core 的：它和布局一起保存，交给宿主。slot 自己的 schema 没有 labels：SDK 直接连服务时，服务会拒绝这个键，`init` 就去掉所有 labels 再建一次 slot。
 
 ### 3. 把记录对应成行
 
@@ -298,7 +319,7 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 
 1. 调用 `defineSchema`。
 2. 读这个 slot；同时也检查了服务是否接受这个凭证。
-3. slot 不存在时，用一份 schema 草稿把它连同所有表一起建好。
+3. slot 不存在时，用一份 schema 草稿把它连同所有表一起建好。服务拒绝 `labels` 时（服务本身不存 labels，只有 connector-core 存），去掉它们再发一次草稿。
 4. 核对每张声明的表都在、声明的字段都有、来源键与声明的相同（没声明就是没有）；否则以 `schema_mismatch` 拒绝，列出哪里不同，什么都不改。只比较名字，不比较字段类型或是否必填：已有 slot 里类型不同的字段，到 `write` 时由服务拒绝。
 
 这个版本不能改已有的 slot（加表、加字段或加来源键）：服务在后续版本之前会拒绝。按 slot 现有的样子声明，或者写到一个新的 slot。

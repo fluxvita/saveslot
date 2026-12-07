@@ -59,6 +59,7 @@ import {
 import {
   CallRecorder,
   type CellIdentity,
+  CLIENT_PATH,
   ConfigFingerprintMismatch,
   ConfigFingerprintNotRecorded,
   ContractError,
@@ -950,9 +951,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         if (identity.paths.has(path)) {
           const form = await readForm(req);
           if (form === "too_large") {
-            // The platform's sign-out reads 400 as a malformed request (05-surfaces §15
-            // «平台退出登录»): a body past the limit is one; another identity path answers 413.
-            if (path === LOGOUT_PATH) {
+            // The platform's server reads 400 as a malformed request (05-surfaces §15
+            // «平台退出登录», «发起登录的客户端»): a body past the limit is one; another identity
+            // path answers 413.
+            if (path === LOGOUT_PATH || path === CLIENT_PATH) {
               sendIdentityResponse(res, {
                 kind: "status",
                 status: 400,

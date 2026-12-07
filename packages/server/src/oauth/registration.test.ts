@@ -472,6 +472,50 @@ describe("the authorization page for a dynamically registered client", () => {
   );
 
   it(
+    "a listed app's operator and notice: never for a client that only calls itself by the listed name",
+    async () => {
+      known = parseKnownApps(
+        JSON.stringify([
+          {
+            name: "Listed Agent",
+            icon: LISTED_ICON,
+            hosts: ["agent.example"],
+            operator: "Listed Operator Ltd",
+            notice: { en: "Listed notice text.", "zh-CN": "名单上的告知。" },
+          },
+        ]),
+      );
+      try {
+        // The listed host: shown, so the absences below are not a page that never shows them.
+        const listed = await registered({ client_name: "Listed Agent", redirect_uris: [REDIRECT] });
+        const shown = await (await page(query(listed))).text();
+        expect(shown).toContain("Listed Operator Ltd");
+        expect(shown).toContain("Listed notice text.");
+        // The same name on an unlisted https host, on loopback, on an app's scheme (one whose
+        // authority is a listed host included): neither the operator nor the notice.
+        const unlisted = "https://unlisted.example/cb";
+        const loop = "http://127.0.0.1:8787/callback";
+        const scheme = "com.example.app://agent.example/cb";
+        for (const uri of [unlisted, loop, scheme]) {
+          const id = await registered({ client_name: "Listed Agent", redirect_uris: [uri] });
+          for (const lang of ["en", "zh-CN"]) {
+            const html = await (await page(query(id, uri), lang)).text();
+            expect(html, `${uri} ${lang}`).toContain("Listed Agent");
+            expect(html, `${uri} ${lang}`).not.toContain("Listed Operator Ltd");
+            expect(html, `${uri} ${lang}`).not.toContain("Listed notice text.");
+            expect(html, `${uri} ${lang}`).not.toContain("名单上的告知。");
+            expect(html, `${uri} ${lang}`).not.toContain('class="note notice"');
+            expect(html, `${uri} ${lang}`).not.toContain(LISTED_ICON);
+          }
+        }
+      } finally {
+        known = undefined;
+      }
+    },
+    T,
+  );
+
+  it(
     "a client registered with a listed and an unlisted redirect: authorizing with the unlisted one shows the unknown-app page",
     async () => {
       known = parseKnownApps(

@@ -1,4 +1,4 @@
-// Generates packages/schema-core/src/schema/units-currency.ts from ISO 4217 "list one" (the current
+// Generates packages/contract-core/src/units/units-currency.ts from ISO 4217 "list one" (the current
 // currency and funds codes), as published by the maintenance agency (SIX).
 //
 // docs/zh-CN/spec/03-data-model/10-types-and-units.md «精度与舍入»: the default scale of a currency
@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const SOURCE =
   "https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml";
-const OUT = new URL("../packages/schema-core/src/schema/units-currency.ts", import.meta.url);
+const OUT = new URL("../packages/contract-core/src/units/units-currency.ts", import.meta.url);
 
 /** The published date and the minor unit of every code that has one, from the XML text. */
 export function parseListOne(xml: string): { published: string; minor: Map<string, number> } {
