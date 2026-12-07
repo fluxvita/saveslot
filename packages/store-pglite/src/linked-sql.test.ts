@@ -1,0 +1,378 @@
+// Reading linked tables with `sql` (04-contract «读外部只读表»; 03-data-model «受限 SQL»), with a
+// provider standing in for one: each linked table fetched once a call, outside the transaction, the
+// union of its references' ranges asked; `FOR VALID_TIME FROM … TO …` the range pushed down, the
+// default window without one; joined with a slot's own table; the statement's limits over all its
+// linked tables, a cut answer never complete; the definition changed between the fetch and the
+// statement; the read recorded at table level with the rows fetched. Fictional names and values.
+
+import {
+  createOpsContext,
+  createTenant,
+  type LinkedProvider,
+  type LinkedReadAnswer,
+  type LinkedResolution,
+  loadRsql,
+  readsList,
+  schemaDraft,
+  sql,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"6".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const NOW = "2026-12-07T03:00:00.000Z";
+
+const SLEEP: LinkedResolution = {
+  fields: [
+    { name: "start_at", type: "zoned_datetime", description: "when the night began" },
+    { name: "minutes", type: "integer", description: "how long it lasted" },
+    { name: "deep", type: "quantity", unit: "min", scale: 0, description: "deep sleep" },
+  ],
+  time: { type: "event", field: "start_at" },
+  structure_version: "1",
+  default_window_hours: 336,
+};
+const STEPS: LinkedResolution = {
+  fields: [
+    { name: "day", type: "date", description: "the day" },
+    { name: "steps", type: "integer", description: "steps that day" },
+  ],
+  time: { type: "event", field: "day" },
+  structure_version: "1",
+};
+const NIGHTS = [
+  {
+    start_at: "2026-12-04T23:00:00+08:00[Asia/Shanghai]",
+    minutes: "420",
+    deep: { value: "90", unit: "min" },
+  },
+  { start_at: "2026-12-05T23:30:00+08:00[Asia/Shanghai]", minutes: "380", deep: null },
+  {
+    start_at: "2026-12-06T22:45:00+08:00[Asia/Shanghai]",
+    minutes: "455",
+    deep: { value: "110", unit: "min" },
+  },
+];
+
+/** What the provider answers a read with, by target, and the reads it was asked. */
+let answer: (target: string) => Promise<LinkedReadAnswer>;
+const asked: Any[] = [];
+const provider: LinkedProvider = {
+  ...unsupportedProvider(),
+  resolve: async ({ target }) => ({
+    outcome: "resolved",
+    resolution: target.startsWith("watch/steps") ? STEPS : SLEEP,
+  }),
+  read: async (input) => {
+    asked.push(input);
+    return answer(input.target);
+  },
+};
+const providers = (name: string) => (name === "channels" ? provider : undefined);
+
+let s: ReusableStore;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" } as never,
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: NOW,
+    confirmation: null,
+  });
+const run = (text: string, linked = providers): Promise<Any> =>
+  sql(s.store, ctx(), { sql: text }, { linked });
+const refused = (p: Promise<unknown>): Promise<Any> =>
+  p.then(
+    () => {
+      throw new Error("not refused");
+    },
+    (e: unknown) => e,
+  );
+const linkedTable = (name: string, target: string) => ({
+  name,
+  kind: "linked",
+  description: `${name}, from the watch`,
+  link: { provider: "channels", target },
+});
+
+beforeAll(async () => {
+  await loadRsql();
+  s = await openReusable("saveslot-linked-sql-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  asked.length = 0;
+  answer = async () => ({ outcome: "rows", rows: NIGHTS, filtered: [] });
+  await createTenant(s.store, ctx());
+  await schemaDraft(
+    s.store,
+    ctx(),
+    {
+      document: {
+        slot: "health",
+        base_version: null,
+        timezone: "Asia/Shanghai",
+        tables: [
+          {
+            name: "runs",
+            kind: "base",
+            description: "one row per run",
+            time: { type: "none" },
+            fields: [{ name: "km", type: "decimal", scale: 1, description: "how far" }],
+          },
+          linkedTable("sleep", "watch/sleep"),
+        ],
+      },
+    },
+    { linked: providers },
+  );
+}, T);
+
+describe("sql over a linked table", () => {
+  it(
+    "its rows as columns of the compiled types; the default window asked once and said; no next page",
+    async () => {
+      const r = await run("SELECT minutes, deep FROM health.sleep ORDER BY minutes");
+      expect(r.columns).toEqual([
+        { name: "minutes", type: "integer" },
+        { name: "deep", type: "quantity", unit: "min" },
+      ]);
+      expect(r.rows).toEqual([
+        ["380", null],
+        ["420", "90"],
+        ["455", "110"],
+      ]);
+      expect(r.linked).toEqual([
+        {
+          table: "health.sleep",
+          range: { from: "2026-11-23T03:00:00.000Z", to: NOW },
+          default_window_hours: 336,
+        },
+      ]);
+      expect(r).not.toHaveProperty("next_position");
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({
+        target: "watch/sleep",
+        structure_version: "1",
+        range: { from: "2026-11-23T03:00:00.000Z", to: NOW },
+        limits: { rows: 5_001 },
+      });
+    },
+    T,
+  );
+
+  it(
+    "FOR VALID_TIME FROM … TO … is the range asked; rows the provider gave outside it are not read",
+    async () => {
+      const r = await run(
+        "SELECT count(*) AS n FROM health.sleep FOR VALID_TIME FROM '2026-12-05T00:00:00+08:00' TO '2026-12-08T00:00:00+08:00'",
+      );
+      expect(asked[0].range).toEqual({
+        from: "2026-12-04T16:00:00.000Z",
+        to: "2026-12-07T16:00:00.000Z",
+      });
+      expect(r.linked[0]).not.toHaveProperty("default_window_hours");
+      // The provider gave all three nights; the one before the range is not read.
+      expect(r.rows).toEqual([["2"]]);
+    },
+    T,
+  );
+
+  it(
+    "two references to one table: fetched once, the union of their ranges asked",
+    async () => {
+      const r = await run(
+        `SELECT a.minutes AS a, b.minutes AS b
+           FROM health.sleep FOR VALID_TIME FROM '2026-12-04T00:00:00+08:00' TO '2026-12-05T00:00:00+08:00' AS a
+           CROSS JOIN health.sleep FOR VALID_TIME FROM '2026-12-06T00:00:00+08:00' TO '2026-12-07T00:00:00+08:00' AS b`,
+      );
+      expect(asked).toHaveLength(1);
+      expect(asked[0].range).toEqual({
+        from: "2026-12-03T16:00:00.000Z",
+        to: "2026-12-06T16:00:00.000Z",
+      });
+      expect(r.rows).toEqual([["420", "455"]]);
+    },
+    T,
+  );
+
+  it(
+    "joined with a slot's own table",
+    async () => {
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ table: "health.runs", intent: "insert", set: { km: "5.2" } }],
+      });
+      const r = await run(
+        "SELECT r.km, s.minutes FROM health.runs AS r CROSS JOIN health.sleep AS s ORDER BY s.minutes",
+      );
+      expect(r.rows).toEqual([
+        ["5.2", "380"],
+        ["5.2", "420"],
+        ["5.2", "455"],
+      ]);
+      expect(r.linked.map((x: Any) => x.table)).toEqual(["health.sleep"]);
+    },
+    T,
+  );
+
+  it(
+    "a table by day: the range's ends asked with the slot zone's offset",
+    async () => {
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "health",
+            base_version: 1,
+            timezone: "Asia/Shanghai",
+            tables: [linkedTable("steps", "watch/steps")],
+          },
+        },
+        { linked: providers },
+      );
+      answer = async () => ({
+        outcome: "rows",
+        rows: [
+          { day: "2026-11-30", steps: "6000" },
+          { day: "2026-12-01", steps: "8000" },
+        ],
+        filtered: [],
+      });
+      const r = await run(
+        "SELECT sum(steps) AS n FROM health.steps FOR VALID_TIME FROM '2026-12-01' TO '2026-12-03'",
+      );
+      expect(asked[0].range).toEqual({
+        from: "2026-12-01T00:00:00+08:00",
+        to: "2026-12-03T00:00:00+08:00",
+      });
+      expect(r.rows).toEqual([["8000"]]);
+    },
+    T,
+  );
+
+  it(
+    "over the statement's limits (20,000 rows over its linked tables): too_large, nothing run",
+    async () => {
+      const names = ["a", "b", "c", "d", "e"];
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "many",
+            base_version: null,
+            timezone: "UTC",
+            // A slot holds at least one base table (07 «schema 文档格式»).
+            tables: [
+              {
+                name: "notes",
+                kind: "base",
+                description: "a note a day",
+                time: { type: "none" },
+                fields: [{ name: "text", type: "text", description: "the note" }],
+              },
+              ...names.map((n) => linkedTable(n, `watch/steps-${n}`)),
+            ],
+          },
+        },
+        { linked: providers },
+      );
+      // 4,001 rows a table: each within its own limit, five of them over the statement's.
+      const day = Array.from({ length: 4_001 }, () => ({ day: "2026-12-01", steps: "1" }));
+      answer = async () => ({ outcome: "rows", rows: day, filtered: [] });
+      const e = await refused(
+        run(names.map((n) => `SELECT steps FROM many.${n}`).join(" UNION ALL ")),
+      );
+      expect(e).toMatchObject({
+        code: "too_large",
+        detail: { reason: "linked", limit_rows: 20_000, limit_bytes: 16 * 1024 * 1024 },
+      });
+    },
+    T,
+  );
+
+  it(
+    "an answer the provider cut: too_large, never read as complete",
+    async () => {
+      answer = async () => ({ outcome: "rows", rows: NIGHTS, filtered: [], truncated: "bytes" });
+      expect(await refused(run("SELECT count(*) FROM health.sleep"))).toMatchObject({
+        code: "too_large",
+        detail: { reason: "linked", table: "health.sleep" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "the table re-pointed between the fetch and the statement: handle_expired, definition_changed",
+    async () => {
+      answer = async () => {
+        await schemaDraft(
+          s.store,
+          ctx(),
+          {
+            document: {
+              slot: "health",
+              base_version: 1,
+              timezone: "Asia/Shanghai",
+              tables: [linkedTable("sleep", "watch/sleep-2")],
+            },
+          },
+          { linked: providers },
+        );
+        return { outcome: "rows", rows: NIGHTS, filtered: [] };
+      };
+      expect(await refused(run("SELECT count(*) FROM health.sleep"))).toMatchObject({
+        code: "handle_expired",
+        detail: { reason: "definition_changed" },
+      });
+    },
+    T,
+  );
+
+  it(
+    "recorded at table level with the rows fetched",
+    async () => {
+      await run("SELECT minutes FROM health.sleep");
+      const reads = (await readsList(s.store, ctx(), {})) as Any;
+      const mine = reads.reads.find((x: Any) => x.operation === "sql");
+      expect(mine).toMatchObject({
+        table: "health.sleep",
+        coarse: [{ table: "health.sleep" }],
+        fetched_rows: 3,
+      });
+    },
+    T,
+  );
+
+  it(
+    "no provider configured: unavailable; AS OF on a linked table: refused before anything is asked",
+    async () => {
+      expect(
+        await refused(run("SELECT count(*) FROM health.sleep", () => undefined)),
+      ).toMatchObject({ code: "unavailable", detail: { reason: "linked_not_configured" } });
+      expect(
+        await refused(
+          run("SELECT minutes FROM health.sleep FOR VALID_TIME AS OF '2026-12-05T00:00:00+08:00'"),
+        ),
+      ).toMatchObject({ code: "sql_rejected" });
+      expect(asked).toHaveLength(0);
+    },
+    T,
+  );
+});

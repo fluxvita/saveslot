@@ -357,7 +357,8 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const slot = slotOf.get(rt.slot);
     const table = slot?.tables.find((t) => t.id === rt.table);
     if (slot === undefined || table === undefined) throw new Error("a table the call cannot see");
-    if (table.kind === "linked") return `(${linkedText(table, book)}) AS ${quoteIdent(f.alias)}`;
+    if (table.kind === "linked")
+      return `(${linkedText(table, f, slot, book)}) AS ${quoteIdent(f.alias)}`;
     tablesRead.set(`${slot.slot}/${table.id}`, {
       slot: slot.slot as SlotId,
       slotName: slot.name,
@@ -373,8 +374,10 @@ export function rewriteSql(input: RewriteInput): Rewritten {
   /**
    * A linked table: the rows fetched for it, a parameter row set of the compiled types, as if a
    * table that exists for this statement only; nothing physical, no identity (its rows have none).
+   * The rows were fetched once for every reference to the table, over the union of their ranges:
+   * a reference with `FOR VALID_TIME FROM … TO …` keeps the rows in its own range.
    */
-  function linkedText(t: CompiledLinkedTable, book: Book): string {
+  function linkedText(t: CompiledLinkedTable, f: TableRef, slot: SqlSlot, book: Book): string {
     const rows = input.linked?.get(t.id);
     if (rows === undefined) throw new Error(`no rows fetched for linked table ${t.id}`);
     const cols = t.fields.map((x) => {
@@ -395,7 +398,20 @@ export function rewriteSql(input: RewriteInput): Rewritten {
                 ? "timestamptz"
                 : "text";
     const data = book.add(JSON.stringify(rows), "jsonb");
-    return `SELECT ${cols.map((x) => `"f_${x.id}" AS ${quoteIdent(x.name)}`).join(", ")} FROM jsonb_to_recordset(${data}) AS "x"(${cols.map((x) => `"f_${x.id}" ${held(x.type)}`).join(", ")})`;
+    const text = `SELECT ${cols.map((x) => `"f_${x.id}" AS ${quoteIdent(x.name)}`).join(", ")} FROM jsonb_to_recordset(${data}) AS "x"(${cols.map((x) => `"f_${x.id}" ${held(x.type)}`).join(", ")})`;
+    const clause = f.time;
+    if (clause === undefined || clause.k !== "during" || t.time.type !== "event") return text;
+    const timeField = t.time.field;
+    const byDay = t.fields.find((x) => x.id === timeField)?.type === "date";
+    const g = byDay ? "date" : "instant";
+    const a = call.operand(clause.from, g, slot.timezone);
+    const b = call.operand(clause.to, g, slot.timezone);
+    if (!(a < b))
+      throw new SqlRuntime("FOR VALID_TIME FROM … TO …: the interval does not run forward");
+    times.set(f, { slot: slot.slot as SlotId, read: { during: [a, b] } });
+    const type = byDay ? "date" : "timestamptz";
+    const col = `"f_${timeField}"`;
+    return `${text} WHERE ${col} >= ${book.add(a, type)} AND ${col} < ${book.add(b, type)}`;
   }
 
   /**
@@ -634,6 +650,9 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const slot = slotOf.get(rt.slot);
     const table = slot?.tables.find((t) => t.id === rt.table);
     if (slot === undefined || table === undefined) throw new Error("a table the call cannot see");
+    // A linked table's rows have no identity: its read is recorded at table level, with the rows
+    // fetched, by the caller (read/sql.ts), not here.
+    if (table.kind === "linked") continue;
     if (table.kind === "derived" && computedAtRead(table)) {
       // A derived table computed when read has no rows of its own: what is read is the base tables
       // its rule reads, each recorded whole (a superset of the rows its aggregate read).

@@ -697,6 +697,12 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   };
 
   const recorded = await recordedOf(tx, rewritten.tables, restore, identities);
+  const readIds = [
+    ...new Set([
+      ...rewritten.tables.map((t) => t.table.id as string),
+      ...(input.linked?.keys() ?? []),
+    ]),
+  ];
   const outWarnings = [
     ...analysis.warnings,
     ...new Map(warnings.map((w) => [JSON.stringify(w), w])).values(),
@@ -715,9 +721,8 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     pos: (position?.seq ?? latest) as never,
     operation: "sql",
     ...(only !== undefined ? { slot: only[0] as SlotId, sv: only[1].sv } : {}),
-    ...(rewritten.tables.length === 1
-      ? { table: (rewritten.tables[0] as TableRead).table.id as TableId }
-      : {}),
+    // The one table the statement read, linked tables counted.
+    ...(readIds.length === 1 ? { table: readIds[0] as TableId } : {}),
     shape: fingerprintOf(analysis),
     ...(valid !== undefined ? { valid } : {}),
     rows: recorded.rows,

@@ -1725,7 +1725,11 @@ function outTy(t: Ty): Ty {
  * everything it depends on is visible too (11 «名字 · 可见范围»).
  */
 function visibleOf(s: SqlSlot): readonly CompiledTable[] {
-  const ids = new Set(s.tables.filter((t) => t.kind === "base").map((t) => t.id as string));
+  // A linked table is read like a base table: its rows come from its provider (04-contract
+  // «读外部只读表»).
+  const ids = new Set(
+    s.tables.filter((t) => t.kind === "base" || t.kind === "linked").map((t) => t.id as string),
+  );
   let changed = true;
   const shown = new Set<string>();
   while (changed) {
@@ -1739,7 +1743,7 @@ function visibleOf(s: SqlSlot): readonly CompiledTable[] {
       }
     }
   }
-  return s.tables.filter((t) => t.kind === "base" || shown.has(t.id));
+  return s.tables.filter((t) => t.kind === "base" || t.kind === "linked" || shown.has(t.id));
 }
 
 // --- the entry ----------------------------------------------------------------------------------
