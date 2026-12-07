@@ -208,6 +208,7 @@ export const LINKED_PROVIDER_SCHEMAS = {
           ["rows"],
         ),
         outcome("structure_unavailable", { current_version: nonEmpty }, ["current_version"]),
+        outcome("target_not_found"),
       ],
     }),
   },

@@ -27,7 +27,9 @@ export type FakeDefect =
   /** An enum without its values. */
   | "enum_without_values"
   /** A member the interface does not have in an answer. */
-  | "extra_member";
+  | "extra_member"
+  /** Reads a target it does not have as one with no rows. */
+  | "missing_target_rows";
 
 const TENANT = "tn_FAKEPROVIDERTENANT000000";
 const VERSION = "2";
@@ -124,6 +126,12 @@ export async function fakeLinkedProvider(
           return answer({ outcome: "not_found" });
         return answer({ outcome: "resolved", resolution });
       case "POST read": {
+        if (body["target"] !== FAKE_SCENARIO.target)
+          return answer(
+            has("missing_target_rows")
+              ? { outcome: "rows", rows: [] }
+              : { outcome: "target_not_found" },
+          );
         if (body["structure_version"] !== VERSION && !has("any_version"))
           return answer({ outcome: "structure_unavailable", current_version: VERSION });
         const range = (body["range"] ?? {}) as { from?: string; to?: string };

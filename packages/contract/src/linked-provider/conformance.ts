@@ -304,6 +304,24 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
       p.push("current_version is not the version the target resolves to");
   });
 
+  await run("read: a target it does not have, target_not_found", async (p) => {
+    const a = await call(
+      "read",
+      {
+        tenant: s.tenant,
+        target: s.missingTarget,
+        structure_version: String(resolution?.["structure_version"] ?? "1"),
+        caller: s.caller,
+        range: s.range,
+        fields: [String((resolution?.["fields"] as R[] | undefined)?.[0]?.["name"] ?? "x")],
+        limits: { rows: 1, bytes: 1 << 20 },
+      },
+      p,
+    );
+    if (a !== undefined && a["outcome"] !== "target_not_found")
+      p.push(`outcome ${String(a["outcome"])}, not target_not_found`);
+  });
+
   await run("channels: the account's, the scenario's among them", async (p) => {
     const a = await call("channels", { tenant: s.tenant, caller: s.caller }, p);
     if (a === undefined) return;

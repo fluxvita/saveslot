@@ -354,6 +354,8 @@ export class HttpLinkedProvider implements LinkedProvider {
       }
       case "structure_unavailable":
         return { outcome: "structure_unavailable", current_version: str(b["current_version"]) };
+      case "target_not_found":
+        return { outcome: "target_not_found" };
       default:
         return bad();
     }

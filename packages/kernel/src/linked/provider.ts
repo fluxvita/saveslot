@@ -96,6 +96,7 @@ export interface LinkedFiltered {
  * decision §3 «读时按登记的结构版本»):
  * - `rows`: in that version, with what was filtered out for the caller;
  * - `structure_unavailable`: that version can no longer be served; the provider's current one;
+ * - `target_not_found`: the target is gone (the channel disconnected, say): not retryable;
  * - `unreachable`, `unsupported`.
  */
 export type LinkedReadAnswer =
@@ -105,6 +106,7 @@ export type LinkedReadAnswer =
       readonly filtered: readonly LinkedFiltered[];
     }
   | { readonly outcome: "structure_unavailable"; readonly current_version: string }
+  | { readonly outcome: "target_not_found" }
   | LinkedUnreachable
   | LinkedUnsupported
   | LinkedKeyRefused;

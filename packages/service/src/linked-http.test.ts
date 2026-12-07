@@ -204,7 +204,7 @@ describe("HttpLinkedProvider", () => {
     },
   );
 
-  it("a read: the recorded structure version sent; rows, filtered (cut and said), or the version not served", async () => {
+  it("a read: the recorded structure version sent; rows, filtered (cut and said), the version not served, or the target gone", async () => {
     const long = "x".repeat(600);
     replies = {
       capabilities: [CAPS],
@@ -218,6 +218,7 @@ describe("HttpLinkedProvider", () => {
           },
         },
         { status: 200, body: { outcome: "structure_unavailable", current_version: "2" } },
+        { status: 200, body: { outcome: "target_not_found" } },
         { status: 200, body: { outcome: "rows", rows: [{}, {}, {}] } },
       ],
     };
@@ -239,6 +240,8 @@ describe("HttpLinkedProvider", () => {
     });
     expect(got.find((g) => g.path === "read")?.body).toMatchObject({ structure_version: "1" });
     expect(await ask()).toEqual({ outcome: "structure_unavailable", current_version: "2" });
+    // The target gone at the provider (a channel disconnected).
+    expect(await ask()).toEqual({ outcome: "target_not_found" });
     // More rows than asked for: the provider's defect.
     await expect(ask()).rejects.toBeInstanceOf(LinkedResolutionMalformed);
   });
