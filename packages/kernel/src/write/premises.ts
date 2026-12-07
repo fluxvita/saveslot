@@ -40,7 +40,13 @@ import { decodeColumns, type NormalizedField, type NormalizedPremise } from "../
 import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.ts";
 import { dateInZone, type Interval, type IntervalSet, nextDay, startOfDay } from "../time/index.ts";
-import { rowChangedAfter, stretchesOf, stretchOf, touchedIn } from "./erased-versions.ts";
+import {
+  changesIn,
+  rowChangedAfter,
+  stretchesOf,
+  stretchOf,
+  touchedIn,
+} from "./erased-versions.ts";
 import { entitiesByKey } from "./keys.ts";
 import { deletionChanges, rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
 
@@ -502,6 +508,15 @@ async function stateWhenWritten(
           later.splice(i, 1);
     }
   }
+  // A change inside a stretch after the version seen (told from the event heads there,
+  // `changesIn`): its values are read where they are readable again, at the stretch's end c, and the
+  // change is taken to start there, as for a version seen inside one (02-integrity «执行过的删除抹去的
+  // 区段里看到的版本»).
+  for (const op of await changesIn(tx, t.id, id, stretches, from)) {
+    const end = stretchOf(stretches, op)?.to;
+    if (end !== undefined && !later.includes(end)) later.push(end);
+  }
+  later.sort((a, b) => a - b);
   if (later.length === 0) return r;
   const scope = scopeOf(r, t, ctx);
   const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });

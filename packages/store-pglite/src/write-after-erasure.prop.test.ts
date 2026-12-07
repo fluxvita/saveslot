@@ -762,6 +762,39 @@ describe("a counterexample, as a fixed case", () => {
   );
 
   it(
+    "a premise seen before a stretch, the row changed inside it: changed before the execution, changed from c after it",
+    async () => {
+      // An event table. #10 a lunch (S0); #13 the amount v1, from #10; #16 the place corroborated
+      // (S2); #19 the place v3. S2 deleted (c = 22): the stretch is [16, 22), #19 in it. A premise
+      // on #13's ver, before the stretch: #19 changed the place after it.
+      const steps: Step[] = [
+        { k: "update", field: 0, stale: null, by: 1 },
+        { k: "corroborate", field: 1, by: 1 },
+        { k: "update", field: 1, stale: null, by: 1 },
+      ];
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("event", steps);
+        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16, 19]);
+        const d = await deleteSaid((a.done[2] as Done).text);
+        if (carry) await execute(d.deletion.id);
+        return { premise: await premiseOn(a, a.done[1]?.ver as string), c: d.seq as number };
+      };
+      const before = await run(false);
+      const after = await run(true);
+      expect(before).toEqual({
+        premise: { state: "changed", since: 19, reason: "update" },
+        c: 22,
+      });
+      // 01-objects «版本标记 `ver`»: a change inside the stretch is told from the event heads; its
+      // values are read again at c, and the change is taken from there (02-integrity «执行过的删除抹
+      // 去的区段里看到的版本»): still changed, never current.
+      expect(after).toEqual({ premise: { state: "changed", since: 22, reason: "deleted" }, c: 22 });
+    },
+    T,
+  );
+
+  it(
     "an entity revoked, refilled, the revoke's undo changing nothing, the insert's statement deleted: the refill's ver missed the deletion, before the execution and after it",
     async () => {
       // A state table. #10 an entity from 2026-11-01, 12 at home (S); #13 revoked; #16 the amount v2
