@@ -339,9 +339,9 @@ app.all("/linked/*", (c) => core.linked.handle(c.req.raw));
 
 - **The key.** Every call carries `Authorization: Bearer <key>`; without it, with another, or with no `key` given to connector-core, the answer is `401` before anything else. The tenant and the caller in a request are taken as saveslot says them, which the key is what makes safe; the tenant is the host's account.
 - A call it does not know is `404`; a call by the wrong method `405`; a body that is not of its call's shape `400` (`invalid_argument`, `param` naming the member).
-- `resolve` answers `resolved` with the resolution below, `not_found`, or `refused` with the reason. `read` answers `rows` (and `filtered`), `structure_unavailable` with the current version, or `target_not_found` (also for a target that no longer resolves). `catalog` answers an entry per target asked, `unavailable` for one it does not have. `channels` lists the connected channels (`channel` is the source account's ID; `failing` when none of its connections is connected) and the host's `connectable` ones, but for a source the account has already connected. `channel_tables` lists each table of the channel that can be linked, with its `target` and resolution, enough to add the whole channel to a slot at once; `not_found` for a channel that is not the tenant's.
+- `resolve` (with the `slot` the table is being added to, when saveslot gives it) answers `resolved` with the resolution below, `not_found`, or `refused` with the reason. `read` answers `rows` (with `truncated` and `filtered` when there are), `structure_unavailable` with the current version, or `target_not_found` (also for a target that no longer resolves). `catalog` answers an entry per target asked, `unavailable` for one it does not have. `channels` lists the connected channels (`channel` is the source account's ID; `failing` when none of its connections is connected) and the host's `connectable` ones, but for a source the account has already connected. `channel_tables` lists each table of the channel that can be linked, with its `target` and resolution, enough to add the whole channel to a slot at once; `not_found` for a channel that is not the tenant's.
 - A connection limited to some slots gets no channels and `not_found` for a channel's tables: saveslot refuses it before it asks.
-- The provider's text (a reason, a channel's name, a description) is at most 512 code points. The interface says what range a read held back, not which fields: fields held back are named at the start of the reason.
+- The provider's text (a reason, a channel's name, a description) is at most 512 code points. A read's `filtered` gives each part held back with its range, the fields held back (`fields`, when not whole rows) and its reason; `truncated` says when the rows were cut by the rows or the bytes asked for.
 
 ### Targets
 
@@ -357,7 +357,7 @@ The functions take who asks as `{ principal, kind: "user" | "connection", slots?
 const r = await core.linked.resolve({ account, target, submitter, slot: "fitness" });
 // { ok: true, table: { target, channel: { sourceAccount, source, slot, table }, description,
 //   fields: [{ name, type, description, unit?, scale?, values? }], time: { type: "event", field } | { type: "none" },
-//   structureVersion: "s1-…", defaultWindowDays: 2 } }
+//   structureVersion: "s1-…", defaultWindowHours: 50 } }
 // or { ok: false, code: "link_target_not_found" | "link_refused", reason }
 ```
 
@@ -365,7 +365,7 @@ const r = await core.linked.resolve({ account, target, submitter, slot: "fitness
 - `link_refused`, with a reason in English: a state table (only event tables and tables with no time can be linked), an event table whose time field is not a `date` or a `zoned_datetime`, a field of a type a linked table cannot have (a reference), or the hold after a removal (below).
 - **Fields** are as a schema document writes them: a description always (the field's name when the connector gave none), a quantity's unit, an enum's values, and a decimal's or a quantity's `scale` always: the one the connector declared (`scale`, or `precision.scale`), 6 when it declared none.
 - **`structureVersion`** is a digest of the time type and the fields' names, types, units, scales and values, as the target sees them: two targets choosing the same fields have the same one.
-- **`defaultWindowDays`**, the window a read with no range of its own should take, comes from the table's density: the records whose event time is in the last 7 days, over the days they cover (from the earliest of them to now, a day at least), give a rate a day; the window is the whole days that take 3,000 rows at that rate (`WINDOW_ROW_BUDGET`, half of the 5,000 a reference may take), kept from 1 to 30 days. A reading a minute is 2 days; one a night, 30 days; a table denser than 3,000 a day still gets 1 day, the least there is. It is null for a table with no time or with no recent record, and saveslot's default applies. `defaultWindowDays(recent, earliest, now)` is the rule on its own.
+- **`defaultWindowHours`**, the window a read with no range of its own should take, comes from the table's density: the records whose event time is in the last 7 days, over the days they cover (from the earliest of them to now, a day at least), give a rate a day; the window is the whole hours that take 3,000 rows at that rate (`WINDOW_ROW_BUDGET`, half of the 5,000 a reference may take), kept from 1 hour to 30 days (720 hours). A reading a minute is 50 hours; one a night, 720; one a second, 1 hour. It is null for a table with no time or with no recent record, and saveslot's default applies. `defaultWindowHours(recent, earliest, now)` is the rule on its own.
 
 ### Reading rows
 
@@ -397,7 +397,7 @@ await core.linked.channels(account, caller);
 // { connected: [{ sourceAccount, source, lastSyncAt, error: null | "disconnected", connections, tables: ["heart_rate"] }],
 //   connectable: [...] }   // what the host's `connectable` gives, as it is; [] without it
 await core.linked.tables(account, sourceAccount, caller, registered?);
-// { channel, tables: [{ slot, name, table, description, fields, linkable: true, time, target, structureVersion, defaultWindowDays }
+// { channel, tables: [{ slot, name, table, description, fields, linkable: true, time, target, structureVersion, defaultWindowHours }
 //                    | { …, linkable: false, time, reason }],
 //   registered: [{ target, structureVersion, current, newer }] }
 ```
@@ -413,7 +413,7 @@ await core.linked.tables(account, sourceAccount, caller, registered?);
 
 ### After the person removed a linked table
 
-The host tells: `core.linked.revoked({ account, slot, target })`. For `holdAfterRevoke` (24 hours by default; `0` turns it off), a connection resolving the same table for that slot is refused (`link_refused`); the person themselves is not. The same table with other fields chosen is the same table. A `resolve` that does not give the slot, as a call over HTTP does not, is held by a removal from any slot. A target of no table of the account's is not recorded (`recorded: false`). It is kept in the database (layout version 5), so that it holds across restarts and for every process, and it goes with its source account.
+The host tells: `core.linked.revoked({ account, slot, target })`. For `holdAfterRevoke` (24 hours by default; `0` turns it off), a connection resolving the same table for that slot is refused (`link_refused`); the person themselves is not. The same table with other fields chosen is the same table. saveslot gives the slot the table is being added to (`slot` on `resolve`); a `resolve` that does not give one is held by a removal from any slot. A target of no table of the account's is not recorded (`recorded: false`). It is kept in the database (layout version 5), so that it holds across restarts and for every process, and it goes with its source account.
 
 ### Capabilities
 

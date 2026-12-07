@@ -183,8 +183,8 @@ describe("the calls", () => {
           ],
           time: { type: "event", field: "measured_at" },
           structure_version: expect.stringMatching(/^s1-/),
-          // Three readings in a day: far more than 30 days of them fit.
-          default_window_days: 30,
+          // Three readings in a day: far more than 30 days of them fit, 720 hours.
+          default_window_hours: 720,
         },
       },
     });
@@ -210,8 +210,20 @@ describe("the calls", () => {
     ).toEqual({ outcome: "refused", reason: expect.stringContaining("time type state") });
   });
 
-  it("resolve: refuses a connection the table was removed from recently, in any slot", async () => {
+  it("resolve: refuses a connection the table was removed from recently, in the slot it names", async () => {
     await core.linked.revoked({ account: "acc_ada", slot: "fitness", target });
+    const agent = (slot?: string) =>
+      provider("resolve", {
+        tenant: "acc_ada",
+        target,
+        caller: AGENT,
+        ...(slot === undefined ? {} : { slot }),
+      });
+    expect((await agent("fitness")).body).toMatchObject({ outcome: "refused" });
+    expect((await agent("diary")).body).toMatchObject({ outcome: "resolved" });
+    // Not told the slot: a removal from any slot holds.
+    expect((await agent()).body).toMatchObject({ outcome: "refused" });
+    expect((await agent("")).status).toBe(400);
     expect(
       (await provider("resolve", { tenant: "acc_ada", target, caller: AGENT })).body,
     ).toMatchObject({
@@ -244,11 +256,18 @@ describe("the calls", () => {
         { measured_at: "2026-11-30T12:00:00Z", bpm: "62", spo2: null },
       ],
     });
-    expect((await read({ limits: { rows: 1, bytes: 1 << 20 } })).body["rows"]).toHaveLength(1);
+    // Cut by the rows asked for, and said.
+    expect((await read({ limits: { rows: 1, bytes: 1 << 20 } })).body).toEqual({
+      outcome: "rows",
+      rows: [{ measured_at: "2026-11-30T11:00:00Z", bpm: "61", spo2: null }],
+      truncated: "rows",
+    });
     // Within the bytes asked for: the rows that fit (one is 62 bytes, with the brackets 64).
-    expect((await read({ limits: { rows: 10, bytes: 70 } })).body["rows"]).toEqual([
-      { measured_at: "2026-11-30T11:00:00Z", bpm: "61", spo2: null },
-    ]);
+    expect((await read({ limits: { rows: 10, bytes: 70 } })).body).toEqual({
+      outcome: "rows",
+      rows: [{ measured_at: "2026-11-30T11:00:00Z", bpm: "61", spo2: null }],
+      truncated: "bytes",
+    });
     expect((await read({ structure_version: "s1-other" })).body).toEqual({
       outcome: "structure_unavailable",
       current_version: r["structure_version"],
@@ -292,9 +311,8 @@ describe("the calls", () => {
       to: "2026-11-30T11:00:00.000Z",
       reason: "kept from AI",
     });
-    // Named in the reason, which is cut at 512 code points.
-    expect(filtered[1]?.reason.startsWith("bpm: xxx")).toBe(true);
-    expect([...(filtered[1]?.reason ?? "")]).toHaveLength(512);
+    // The fields held back by name, the reason as the host gave it, cut at 512 code points.
+    expect(filtered[1]).toEqual({ fields: ["bpm"], reason: "x".repeat(512) });
   });
 
   it("catalog: one entry a target asked, unavailable for one it does not have", async () => {

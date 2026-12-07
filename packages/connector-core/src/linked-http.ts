@@ -79,11 +79,14 @@ export async function handleLinked(
 // ── Calls ────────────────────────────────────────────────────────────────────────────────────────
 
 async function resolve(provider: LinkedProvider, body: Json): Promise<Json> {
-  only(body, ["tenant", "target", "caller"]);
+  only(body, ["tenant", "target", "caller", "slot"]);
+  // The slot the table is being added to: the hold after a removal is judged for it.
+  const slot = body["slot"] === undefined ? undefined : text(body, "slot");
   const r = await provider.resolve({
     account: tenant(body),
     target: text(body, "target"),
     submitter: caller(body),
+    ...(slot === undefined ? {} : { slot }),
   });
   if (r.ok) {
     return {
@@ -92,7 +95,7 @@ async function resolve(provider: LinkedProvider, body: Json): Promise<Json> {
         r.table.fields,
         r.table.time,
         r.table.structureVersion,
-        r.table.defaultWindowDays,
+        r.table.defaultWindowHours,
       ),
     };
   }
@@ -140,10 +143,16 @@ async function read(provider: LinkedProvider, body: Json): Promise<Json> {
     const filtered = r.withheld.map((w) => ({
       ...(w.from === null ? {} : { from: w.from }),
       ...(w.to === null ? {} : { to: w.to }),
-      // The interface says what range was held back, not which fields: they are named in the reason.
-      reason: clip(w.fields === null ? w.reason : `${w.fields.join(", ")}: ${w.reason}`),
+      ...(w.fields === null ? {} : { fields: [...w.fields] }),
+      reason: clip(w.reason),
     }));
-    return { outcome: "rows", rows: r.rows, ...(filtered.length > 0 ? { filtered } : {}) };
+    return {
+      outcome: "rows",
+      rows: r.rows,
+      // Cut by the rows or the bytes asked for: saveslot does not take a cut answer as whole.
+      ...(r.limitedBy === null ? {} : { truncated: r.limitedBy }),
+      ...(filtered.length > 0 ? { filtered } : {}),
+    };
   }
   if (r.code === "structure_changed")
     return { outcome: "structure_unavailable", current_version: r.current };
@@ -227,7 +236,7 @@ async function channelTables(provider: LinkedProvider, body: Json): Promise<Json
               {
                 table: t.table,
                 target: t.target,
-                ...resolution(t.fields, t.time, t.structureVersion, t.defaultWindowDays),
+                ...resolution(t.fields, t.time, t.structureVersion, t.defaultWindowHours),
               },
             ]
           : [],
@@ -251,7 +260,7 @@ function resolution(
     fields: fields.map((f) => ({ ...f, description: clip(f.description) })),
     time,
     structure_version: version,
-    ...(windowDays === null ? {} : { default_window_days: windowDays }),
+    ...(windowDays === null ? {} : { default_window_hours: windowDays }),
   };
 }
 

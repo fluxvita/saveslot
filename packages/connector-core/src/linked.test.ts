@@ -8,7 +8,7 @@ import {
   type CoreDatabase,
   CoreError,
   createConnectorCore,
-  defaultWindowDays,
+  defaultWindowHours,
   formatTarget,
   type LinkedCaller,
   type LinkedOptions,
@@ -237,31 +237,31 @@ describe("the default window", () => {
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
 
   it.each([
-    // A reading a minute for a week: 1,440 a day, 3,000 rows are 2.08 days: 2.
-    ["a reading a minute", 1440 * 7, ago(7), 2],
+    // A reading a minute for a week: 1,440 a day, 3,000 rows are 50 hours.
+    ["a reading a minute", 1440 * 7, ago(7), 50],
     // A table a day old with the same rate: measured over the day it has, not a week.
-    ["a reading a minute, a day of them", 1440, ago(1), 2],
-    // 200 a day: 15 days.
-    ["200 a day", 200 * 7, ago(7), 15],
-    // 1,000 a day: 3 days.
-    ["1,000 a day", 1000 * 7, ago(7), 3],
-    // A night a day: far more than 30 days of them fit; 30 days.
-    ["a night a day", 7, ago(7), 30],
-    // 2,000 a day: 1.5 days, down to 1.
-    ["2,000 a day", 2000 * 7, ago(7), 1],
-    // A reading a second: less than a day's worth fits, and a day is the least there is.
+    ["a reading a minute, a day of them", 1440, ago(1), 50],
+    // 200 a day: 360 hours.
+    ["200 a day", 200 * 7, ago(7), 360],
+    // 2,000 a day: 36 hours.
+    ["2,000 a day", 2000 * 7, ago(7), 36],
+    // 5,000 a day: 14.4 hours, down to 14.
+    ["5,000 a day", 5000 * 7, ago(7), 14],
+    // A night a day: far more than 30 days of them fit; 720 hours.
+    ["a night a day", 7, ago(7), 720],
+    // A reading a second: 3,000 rows are less than an hour; an hour, the least there is.
     ["a reading a second", 86_400 * 7, ago(7), 1],
-  ])("for %s", (_what, recent, earliest, days) => {
-    expect(defaultWindowDays(recent, earliest, now)).toBe(days);
+  ])("for %s", (_what, recent, earliest, hours) => {
+    expect(defaultWindowHours(recent, earliest, now)).toBe(hours);
   });
 
   it("is none for a table with no recent records", () => {
-    expect(defaultWindowDays(0, null, now)).toBeNull();
+    expect(defaultWindowHours(0, null, now)).toBeNull();
   });
 
   it("counts a table younger than a day as a day", () => {
-    // 1,000 readings in the last hour: 1,000 a day (3 days), not 24,000 (1 day).
-    expect(defaultWindowDays(1000, new Date(now.getTime() - 3_600_000), now)).toBe(3);
+    // 1,000 readings in the last hour: 1,000 a day (72 hours), not 24,000 (3 hours).
+    expect(defaultWindowHours(1000, new Date(now.getTime() - 3_600_000), now)).toBe(72);
   });
 });
 
@@ -286,7 +286,7 @@ describe("resolve", () => {
       ],
       time: { type: "event", field: "measured_at" },
       structureVersion: expect.stringMatching(/^s1-[0-9a-f]{16}$/),
-      defaultWindowDays: 2,
+      defaultWindowHours: 50,
     });
     const weight = await resolved(`cc1:${sourceAccount}/body/weight`);
     // The scale as the draft declares it (`precision.scale`); 6 when it declares none.
@@ -308,17 +308,17 @@ describe("resolve", () => {
 
   it("gives no window for a table with no recent records, or with no time", async () => {
     const { sourceAccount } = await wearable();
-    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowDays).toBeNull();
+    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowHours).toBeNull();
     const devices = await resolved(`cc1:${sourceAccount}/body/devices`);
     expect(devices.time).toEqual({ type: "none" });
-    expect(devices.defaultWindowDays).toBeNull();
+    expect(devices.defaultWindowHours).toBeNull();
   });
 
   it("measures density on records of the last 7 days only, none after now", async () => {
     const { sourceAccount } = await wearable();
     // A reading a minute for the last 2 days: 2 days.
     await readings(sourceAccount, 2 * 86_400);
-    // A reading a second for a day a month ago, and for a day ahead: counted, they would make it 1.
+    // A reading a second for a day a month ago, and for a day ahead: counted, they would make it 2.
     await readings(sourceAccount, 86_400, 1, new Date(time.now.getTime() - 30 * 86_400_000), "old");
     await readings(
       sourceAccount,
@@ -327,7 +327,7 @@ describe("resolve", () => {
       new Date(time.now.getTime() + 2 * 86_400_000),
       "ahead",
     );
-    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowDays).toBe(2);
+    expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowHours).toBe(50);
   });
 
   it("takes the fields a target chooses, the time field always among them, in the declared order", async () => {
@@ -920,7 +920,7 @@ describe("channels and their tables", () => {
       time: { type: "event", field: "measured_at" },
       target: `cc1:${sourceAccount}/body/heart_rate`,
       structureVersion: resolvedHr.structureVersion,
-      defaultWindowDays: resolvedHr.defaultWindowDays,
+      defaultWindowHours: resolvedHr.defaultWindowHours,
     });
     expect(view.tables.find((t) => t.name === "battery")).toMatchObject({
       linkable: false,
@@ -946,13 +946,13 @@ describe("channels and their tables", () => {
     const view = await core.linked.tables("acc_ada", sourceAccount, USER);
     const windows = statements.filter((st) => st.sql.includes("cross join lateral"));
     expect(windows).toHaveLength(1);
-    expect(view.tables.flatMap((t) => (t.linkable ? [[t.name, t.defaultWindowDays]] : []))).toEqual(
-      [
-        ["devices", null],
-        ["heart_rate", 2],
-        ["weight", null],
-      ],
-    );
+    expect(
+      view.tables.flatMap((t) => (t.linkable ? [[t.name, t.defaultWindowHours]] : [])),
+    ).toEqual([
+      ["devices", null],
+      ["heart_rate", 50],
+      ["weight", null],
+    ]);
   });
 
   it("names a table by its layout slot too when another slot has a table of that name", async () => {

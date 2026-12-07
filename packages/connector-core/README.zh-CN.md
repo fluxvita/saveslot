@@ -338,9 +338,9 @@ app.all("/linked/*", (c) => core.linked.handle(c.req.raw));
 
 - **密钥。** 每个调用都带 `Authorization: Bearer <密钥>`；不带、带的不对、或没有给 connector-core 配 `key`，一律先回 `401`。请求里的租户和调用方照 saveslot 给的取，能这样信任靠的就是密钥；租户就是宿主的账号。
 - 不认识的调用回 `404`；方法不对回 `405`；请求体不合这个调用的形状回 `400`（`invalid_argument`，`param` 指出哪一项）。
-- `resolve` 回 `resolved`（附下面的解析结果）、`not_found` 或 `refused`（附原因）。`read` 回 `rows`（和 `filtered`）、`structure_unavailable`（附现在的版本）或 `target_not_found`（`target` 已经解析不了的也是这个）。`catalog` 对请求的每个 target 回一项，没有的标 `unavailable`。`channels` 列出已连接的通道（`channel` 是来源账号 ID；它的连接都断开时标 `failing`）和宿主 `connectable` 给的，账号已经连接的来源不重复列。`channel_tables` 列出通道里每张能登记的表，带 `target` 和解析结果，够把整条通道一次加进 slot；不是这个租户的通道回 `not_found`。
+- `resolve`（saveslot 给出要加到的 `slot` 时带上它）回 `resolved`（附下面的解析结果）、`not_found` 或 `refused`（附原因）。`read` 回 `rows`（有截断、有扣下时附 `truncated`、`filtered`）、`structure_unavailable`（附现在的版本）或 `target_not_found`（`target` 已经解析不了的也是这个）。`catalog` 对请求的每个 target 回一项，没有的标 `unavailable`。`channels` 列出已连接的通道（`channel` 是来源账号 ID；它的连接都断开时标 `failing`）和宿主 `connectable` 给的，账号已经连接的来源不重复列。`channel_tables` 列出通道里每张能登记的表，带 `target` 和解析结果，够把整条通道一次加进 slot；不是这个租户的通道回 `not_found`。
 - Slot 范围受限的连接：通道列表为空，通道的表回 `not_found`。saveslot 在问之前就会拒绝它。
-- 提供方给的文字（原因、通道名、说明）至多 512 个码点。接口只说读时扣下了哪段时间，不说哪些字段：扣下的字段写在原因的开头。
+- 提供方给的文字（原因、通道名、说明）至多 512 个码点。读的 `filtered` 列出每一项扣下的部分：时间段、扣下的字段（`fields`，扣整行时不写）和原因；按行数或字节数截断时，`truncated` 说明是哪一个。
 
 ### 指向（target）
 
@@ -356,7 +356,7 @@ app.all("/linked/*", (c) => core.linked.handle(c.req.raw));
 const r = await core.linked.resolve({ account, target, submitter, slot: "fitness" });
 // { ok: true, table: { target, channel: { sourceAccount, source, slot, table }, description,
 //   fields: [{ name, type, description, unit?, scale?, values? }], time: { type: "event", field } | { type: "none" },
-//   structureVersion: "s1-…", defaultWindowDays: 2 } }
+//   structureVersion: "s1-…", defaultWindowHours: 50 } }
 // 或 { ok: false, code: "link_target_not_found" | "link_refused", reason }
 ```
 
@@ -364,7 +364,7 @@ const r = await core.linked.resolve({ account, target, submitter, slot: "fitness
 - `link_refused`，附英文原因：状态类表（只有事件类表和无时间类表能登记）、时间字段不是 `date` 或 `zoned_datetime` 的事件类表、有外部只读表不能有的字段类型（引用）、删除后的冷却期（见下）。
 - **字段**照 schema 文档的写法：总有说明（连接器没给时用字段名）；数量类给单位，枚举给取值；小数和数量类总给 `scale`：连接器声明的（`scale` 或 `precision.scale`），没声明是 6。
 - **`structureVersion`** 是时间类型和字段的名字、类型、单位、`scale`、取值的摘要，按 target 看到的字段算：选了同样字段的两个 target，结构版本相同。
-- **`defaultWindowDays`** 是不给时间范围的读应取的窗口，按表的密度算：取事件时间在最近 7 天内的记录，除以它们覆盖的天数（从其中最早的一条到现在，至少算 1 天），得到每天的行数；窗口是按这个速率取 3,000 行要的整天数（`WINDOW_ROW_BUDGET`，单个引用上限 5,000 行的一半），限制在 1 到 30 天。每分钟一条是 2 天；每晚一条是 30 天；每天超过 3,000 行的表也给 1 天，这是能给的最小值。无时间类表、最近没有记录的表给 null，用 saveslot 自己的缺省。这条规则单独是 `defaultWindowDays(recent, earliest, now)`。
+- **`defaultWindowHours`** 是不给时间范围的读应取的窗口，按表的密度算：取事件时间在最近 7 天内的记录，除以它们覆盖的天数（从其中最早的一条到现在，至少算 1 天），得到每天的行数；窗口是按这个速率取 3,000 行要的整小时数（`WINDOW_ROW_BUDGET`，单个引用上限 5,000 行的一半），限制在 1 小时到 30 天（720 小时）。每分钟一条是 50 小时；每晚一条是 720 小时；每秒一条是 1 小时。无时间类表、最近没有记录的表给 null，用 saveslot 自己的缺省。这条规则单独是 `defaultWindowHours(recent, earliest, now)`。
 
 ### 读行
 
@@ -396,7 +396,7 @@ await core.linked.channels(account, caller);
 // { connected: [{ sourceAccount, source, lastSyncAt, error: null | "disconnected", connections, tables: ["heart_rate"] }],
 //   connectable: [...] }   // 宿主的 `connectable` 给什么就是什么；没注入是 []
 await core.linked.tables(account, sourceAccount, caller, registered?);
-// { channel, tables: [{ slot, name, table, description, fields, linkable: true, time, target, structureVersion, defaultWindowDays }
+// { channel, tables: [{ slot, name, table, description, fields, linkable: true, time, target, structureVersion, defaultWindowHours }
 //                    | { …, linkable: false, time, reason }],
 //   registered: [{ target, structureVersion, current, newer }] }
 ```
@@ -412,7 +412,7 @@ await core.linked.tables(account, sourceAccount, caller, registered?);
 
 ### 用户删掉外部只读表之后
 
-由宿主告知：`core.linked.revoked({ account, slot, target })`。之后 `holdAfterRevoke` 内（默认 24 小时；`0` 关掉），连接为这个 slot 解析同一张表会被拒绝（`link_refused`）；用户本人不受影响。同一张表选了别的字段也算同一张表。`resolve` 没给 slot 时（经 HTTP 的调用都不给），任何 slot 里的删除都算。指向的不是这个账号的表时不记（`recorded: false`）。它记在数据库里（结构版本 5），重启后仍然有效、对每个进程都有效，随来源账号一起删除。
+由宿主告知：`core.linked.revoked({ account, slot, target })`。之后 `holdAfterRevoke` 内（默认 24 小时；`0` 关掉），连接为这个 slot 解析同一张表会被拒绝（`link_refused`）；用户本人不受影响。同一张表选了别的字段也算同一张表。saveslot 会给出要加到的 slot（`resolve` 的 `slot`）；`resolve` 没给 slot 时，任何 slot 里的删除都算。指向的不是这个账号的表时不记（`recorded: false`）。它记在数据库里（结构版本 5），重启后仍然有效、对每个进程都有效，随来源账号一起删除。
 
 ### 能力
 

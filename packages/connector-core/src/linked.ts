@@ -112,10 +112,10 @@ export interface ResolvedTable {
   /** Changes when a field's name, type, unit, scale or values, or the time type, change. */
   readonly structureVersion: string;
   /**
-   * Days of event time a read with no range of its own should take, from how dense the table has
-   * been recently (`defaultWindowDays`); null for a table with no time, or with no recent records.
+   * Hours of event time a read with no range of its own should take, from how dense the table has
+   * been recently (`defaultWindowHours`); null for a table with no time, or with no recent records.
    */
-  readonly defaultWindowDays: number | null;
+  readonly defaultWindowHours: number | null;
 }
 
 export type Refusal = {
@@ -262,7 +262,7 @@ export type ChannelTable = {
       readonly target: string;
       readonly structureVersion: string;
       /** As `resolve` gives it for the target. */
-      readonly defaultWindowDays: number | null;
+      readonly defaultWindowHours: number | null;
     }
   | { readonly linkable: false; readonly time: { readonly type: string }; readonly reason: string }
 );
@@ -388,21 +388,24 @@ const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
 /**
- * The default window of an event table, in days, from its density: its records whose event time is
+ * The default window of an event table, in hours, from its density: its records whose event time is
  * in the last 7 days, over the days they cover (from the earliest of them to now, a day at least),
- * give a rate a day. The window is the whole days that take `WINDOW_ROW_BUDGET` rows at that rate,
- * kept from 1 to 30 days. Null when there is no such record: the kernel's own default (30 days)
- * applies.
+ * give a rate a day. The window is the whole hours that take `WINDOW_ROW_BUDGET` rows at that rate,
+ * kept from 1 hour to 30 days (720 hours). Null when there is no such record: the kernel's own
+ * default (30 days) applies.
  *
- * A record a minute (heart rate) is 1,440 a day: 3,000 rows are 2.08 days, so 2. One a night is 30
- * days. A table denser than 3,000 a day still gets 1 day, the least the interface can say: more
- * rows than the budget.
+ * A record a minute (heart rate) is 1,440 a day: 3,000 rows are 50 hours. One a night is 30 days;
+ * one a second, 1 hour (3,600 rows, within the 5,000 a reference may take).
  */
-export function defaultWindowDays(recent: number, earliest: Date | null, now: Date): number | null {
+export function defaultWindowHours(
+  recent: number,
+  earliest: Date | null,
+  now: Date,
+): number | null {
   if (recent <= 0 || earliest === null) return null;
   const days = Math.max(1, (now.getTime() - earliest.getTime()) / DAY_MS);
   const perDay = recent / days;
-  return Math.min(30, Math.max(1, Math.floor(WINDOW_ROW_BUDGET / perDay)));
+  return Math.min(30 * 24, Math.max(1, Math.floor((WINDOW_ROW_BUDGET * 24) / perDay)));
 }
 
 /** A table's structure version: a digest of its time type and its fields' names, types, units, scales and values. */
@@ -482,7 +485,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
   };
 
   /**
-   * The default window of each of a source account's tables given (`defaultWindowDays`), by
+   * The default window of each of a source account's tables given (`defaultWindowHours`), by
    * `key(slot, table)`: one statement, by the event-time index.
    */
   const windows = async (
@@ -516,7 +519,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
     for (const r of rows) {
       out.set(
         key(r.slot, r.table_name),
-        defaultWindowDays(Number(r.n), r.earliest ? new Date(r.earliest) : null, now),
+        defaultWindowHours(Number(r.n), r.earliest ? new Date(r.earliest) : null, now),
       );
     }
     return out;
@@ -582,7 +585,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           fields: view.fields,
           time: view.time,
           structureVersion: structureVersion(view.time, view.fields),
-          defaultWindowDays: window,
+          defaultWindowHours: window,
         },
       };
     },
@@ -827,7 +830,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
           time: view.time,
           target: formatTarget({ sourceAccount, slot, table: definition.name }),
           structureVersion: structureVersion(view.time, view.fields),
-          defaultWindowDays:
+          defaultWindowHours:
             view.time.type === "event" ? (dense.get(key(slot, definition.name)) ?? null) : null,
         };
       });
