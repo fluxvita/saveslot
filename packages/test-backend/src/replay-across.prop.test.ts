@@ -815,11 +815,18 @@ async function compared(tx: ReadTx): Promise<Map<string, Compared>> {
 }
 
 /**
- * The compared tables empty on both sides in the fixed histories: no step writes them. `deletions`
- * and `pending_blocks` are written by a confirmed deletion's apply, and no operation confirms one
- * yet; `erased_stretches` by a tombstone's apply, and no step carries a deletion out.
+ * The compared tables empty on both sides in the fixed histories: no step writes them. `deletions`,
+ * `pending_blocks` and `deletion_versions` are written by a confirmed deletion's apply, and no
+ * operation confirms one yet; `erased_stretches` by a tombstone's apply, and no step carries a
+ * deletion out.
  */
-const EMPTY = ["deletions", "erased_stretches", "migrations", "pending_blocks"];
+const EMPTY = [
+  "deletion_versions",
+  "deletions",
+  "erased_stretches",
+  "migrations",
+  "pending_blocks",
+];
 
 const cell = testCell();
 const pg = testPostgres(cell);
