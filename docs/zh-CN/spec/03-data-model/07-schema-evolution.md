@@ -141,7 +141,7 @@
   | 改指向 | 能 | 能（需 `saveslot.schema`） | 不能 |
   | 改表的说明、别名 | 能 | 能（需 `saveslot.schema`） | 能（需 `saveslot.schema`，在它能访问的 slot 里） |
 
-  受限的连接不能加、不能改指向：外部只读表登记在它能访问的 slot 里，它就读得到通道的数据，等于放宽了它自己的范围。报 `insufficient_scope`，`required_scope: "all_slots"`；没有 `saveslot.schema` 的先报缺它（与范围受限的凭证新建 slot 同一个先例）。范围按提交那一刻判断，之后连接的范围被收窄，它加过的外部只读表不受影响。受限的连接能读它能访问的 slot 里已有的外部只读表，也能提交删除：删除只会收窄访问。
+  受限的连接不能加、不能改指向：外部只读表登记在它能访问的 slot 里，它就读得到通道的数据，等于放宽了它自己的范围。报 `insufficient_scope`，`required_scope: "all_slots"`；没有 `saveslot.schema` 的先报缺它（与范围受限的凭证新建 slot 同一个先例）。范围在编译之前查，每份草稿都一样：受限的连接交来加或改指向外部只读表的草稿，先报 `insufficient_scope`，即使这份草稿另有 `not_in_this_version`、`draft_outdated` 或形式上的错误。范围按提交那一刻判断，之后连接的范围被收窄，它加过的外部只读表不受影响。受限的连接能读它能访问的 slot 里已有的外部只读表，也能提交删除：删除只会收窄访问。
 
 ### 什么自动、什么不自动
 
