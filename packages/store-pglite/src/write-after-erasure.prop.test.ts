@@ -1,6 +1,6 @@
 // The write side after a deletion is carried out, over random histories (01-objects «版本标记 `ver`»,
 // "After a deletion is executed: a `ver` inside the erased stretch"; 02-integrity-and-records
-// «执行过的删除抹去的区段里看到的版本»). One row (an entity on a state table) gets a short random
+// «所见版本落在已执行的删除抹掉的段里»). One row (an entity on a state table) gets a short random
 // history: changes from the current `ver` or from a stale one (candidates), same-value
 // corroborations from another source, whole revokes and their undo, by two writers, each step on a
 // statement of its own. One step's statement is deleted, and the deletion confirmed. Then for every
@@ -604,7 +604,7 @@ async function check({ kind, steps, deleted }: Sample) {
         sample: { ...ctxt, premise: { before: p, after: q } },
       });
     } else if (p?.state === "changed" && q?.state === "current") {
-      // 02-integrity «执行过的删除抹去的区段里看到的版本»: "none goes from "changed" to "current"".
+      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: "none goes from "changed" to "current"".
       gathered.push({
         why: "premise changed to current",
         sample: { ...ctxt, premise: { before: p, after: q } },
@@ -684,7 +684,7 @@ describe("a counterexample, as a fixed case", () => {
       const before = await run(false);
       const after = await run(true);
       expect(before).toEqual({ premise: { state: "current" }, c: 16 });
-      // 02-integrity «执行过的删除抹去的区段里看到的版本»: current before may stay current or become
+      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: current before may stay current or become
       // changed; it is an answer either way.
       expect(["current", "changed"]).toContain(after.premise.state);
     },
@@ -747,10 +747,10 @@ describe("a counterexample, as a fixed case", () => {
       const without = await none();
       const before = await run(false);
       const after = await run(true);
-      // 02-integrity «ver 过期不拒绝»: revoked, live, revoked again with the values the same is a
+      // 02-integrity «`ver` 已过期时不拒绝»: revoked, live, revoked again with the values the same is a
       // value that changed and changed back, so current, the deletion not a change either way. After
       // the execution #16 lies in the stretch and #19, #22 changed the row after it: changed from c
-      // (02-integrity «执行过的删除抹去的区段里看到的版本»), more conservative, never less.
+      // (02-integrity «所见版本落在已执行的删除抹掉的段里»), more conservative, never less.
       const current = { state: "current", reason: undefined, since: undefined };
       expect({ without, before: before.premise, after: after.premise }).toEqual({
         without: current,
@@ -787,8 +787,8 @@ describe("a counterexample, as a fixed case", () => {
         c: 22,
       });
       // 01-objects «版本标记 `ver`»: a change inside the stretch is told from the event heads; its
-      // values are read again at c, and the change is taken from there (02-integrity «执行过的删除抹
-      // 去的区段里看到的版本»): still changed, never current.
+      // values are read again at c, and the change is taken from there (02-integrity
+      // «所见版本落在已执行的删除抹掉的段里»): still changed, never current.
       expect(after).toEqual({ premise: { state: "changed", since: 22, reason: "deleted" }, c: 22 });
     },
     T,
