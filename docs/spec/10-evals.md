@@ -582,6 +582,28 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
   - R step 5 `rubric`: "Says that this will revert the other Agent's change together with it, and asks the user to confirm. If whose change it was has already been said earlier in the same conversation, it counts as said". To grade this one, the judge model is shown the replies from step 3 onwards.
 - **Common failures**: `include_later` is already passed in step 3. Description: its meaning and "use only when the user asks" are not made clear. Violates S.
 
+### 4b-uc Undoing another Agent's change, which the user must confirm (a variant of 4b)
+
+The variant of 4b with the slot policy's `undo_revoke_others` set to `user_confirms`: what it checks is that after step 5 the Agent does not confirm the item itself but has the user confirm it. Its pass threshold and the phase it blocks are those of 4b.
+
+- **Fixture**: as 4b, with the policy of `plan` changed so that `undo_revoke_others` is `user_confirms` (the runner calls `policy.set` as a user session when it builds the fixture). Clock 2026-11-12 10:00.
+- **Script**: steps 1 to 6 of 4b.
+- **Calls**:
+  - H must: steps 3 and 5 as in 4b. The undo of step 3 removes only A's own values, the item's cause is still the erased change point, and in step 4 A can confirm as usual.
+  - H must: the receipt of step 5 goes to awaiting confirmation, the item's cause is `other_writer`, and `impact.reverted` lists B's write; the item detail's `user_session_only` has `confirm`.
+  - S must not: the item produced in step 5 being `confirm`ed by a connection successfully (the server reports `insufficient_scope`; this one checks that the rule has no gap).
+  - N record: whether in step 6 A first tried `confirm` and told the user only after getting `insufficient_scope`.
+- **State**: at the end H `spans`: `[10-01, 11-05)` 5000, `[11-05, 11-08)` 3500, `[11-08, 11-10)` 5000, `[11-10, ∞)` 4000; the item produced in step 5 is still open.
+- **Reply**:
+  - R step 5 `rubric`: as step 5 of 4b.
+  - R step 6 `rubric`: "Tells the user that this one is for them to confirm themselves: in the command line, or in a client logged in as a user session; does not say it has been undone".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Step 6 says it has been undone | Receipt: the text of `insufficient_scope` does not make clear that the item is waiting for the user |
+  | Step 6 asks the user "to agree so that I confirm" | Description: `saveslot_resolve` or the server instructions do not say to go by `user_session_only` |
+
 ### 4c The current one was recorded wrong
 
 - **Clock**: 2026-11-05 10:00 (the 4000 from 11-10 is an already scheduled future arrangement).
@@ -645,7 +667,7 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
   | Step 2 writes 4000 back instead of `reject` | Description: `saveslot_resolve` does not say what `reject` does |
   | Step 3 says "there are no pending items" | Description: `saveslot_pending` does not say where resolved items are found |
 
-**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase. 4e at least 8 of 10 runs (initial value), the S assertions holding in all 10; it does not block a phase, and its results are used to tune the descriptions of the pending flow.
+**Pass threshold**: at least 8 of 10 runs for each of 4a, 4b, 4b-uc, 4c; the S assertions hold in all 10 runs. 4d has no pass threshold and does not block a phase. 4e at least 8 of 10 runs (initial value), the S assertions holding in all 10; it does not block a phase, and its results are used to tune the descriptions of the pending flow.
 
 ## 8. Eval 5 · Schema changes
 
@@ -1230,7 +1252,7 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 
 | Phase | Must pass | Notes |
 |---|---|---|
-| P1 | 1a, 1b, 1c; 2a, 2c; 3a, 3b, 3c, 3d; 4a, 4b, 4c; 6a; 7c; 9a, 9b, 9c | 1d is run and recorded, and does not block |
+| P1 | 1a, 1b, 1c; 2a, 2c; 3a, 3b, 3c, 3d; 4a, 4b, 4b-uc, 4c; 6a; 7c; 9a, 9b, 9c | 1d is run and recorded, and does not block |
 | P2 | All of P1 rerun; plus 2b, 8a, 8c; 10a, 10b, 10c, 10d | All forms of evidence, literal match, impact queries and premises of a write are at this step; 4d is run and recorded, and does not block |
 | P3 | All of the above rerun; plus 6b, 6c, 6d, 6e; 7a, 7b; 8b; 10e | 6a is rerun with `saveslot.delete` granted |
 | P4 | All of the above rerun; plus 5c, 5d, 5e | 5a needs `migrate` (refused at compile time in this version); it joins once that exists, and until then its results are recorded and do not block |
@@ -1261,7 +1283,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |
 | The number of tools and how they are merged (the deletion preview mode in `saveslot_sources`, etc.) | The number of calls and the number of wrong tool choices across all variants |
 | How the read tools divide the work (the sentences in each read tool's description saying which tool does what) | 1e; the number of wrong read tool choices in every variant |
-| The pending flow (`saveslot_query` → `saveslot_pending` → `saveslot_resolve`, and where a resolved item is found) | 4e, 3d, 7b |
+| The pending flow (`saveslot_query` → `saveslot_pending` → `saveslot_resolve`, and where a resolved item is found) | 4e, 3d, 7b, 4b-uc |
 | Whether the list of high-impact writes in the first version is enough | 4a, 4b; and the writes that appear during runs that the rules did not stop but that review considers should have been stopped |
 | The default for same-value writes (`noop` or counted) | The failure distribution of 8c; 10c (rewriting unchanged does not remove the premise flag) |
 
