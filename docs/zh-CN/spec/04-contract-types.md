@@ -2242,7 +2242,7 @@ type ValidationDetailCode =
   // 外部只读表（02-architecture「外部只读表的提供方」；data-model「外部只读表的改动」）
   | "link_target_not_found"         // link.target 不存在，或不属于这个租户（path 指到 tables/<i>/link/target）
   | "link_refused"                  // 提供方自己对提交方的规则拒绝了这个指向；provider_reason 是提供方给的原因
-  | "linked_structure";             // 外部只读表上的结构改动：改 time、fields，或写 external_key、entity_key、duplicate_keys、together
+  | "linked_structure";             // 外部只读表上不能改的：改 time、fields（含字段的说明与别名），或写 external_key、entity_key、duplicate_keys、together、ref
 ```
 
 每个错误码的附带字段：

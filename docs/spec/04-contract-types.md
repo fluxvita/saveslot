@@ -2239,7 +2239,7 @@ type ValidationDetailCode =
   // linked tables (02-architecture "The provider of linked tables"; data model "Changes to linked tables")
   | "link_target_not_found"         // link.target does not exist, or is not this tenant's (path at tables/<i>/link/target)
   | "link_refused"                  // a rule of the provider's own about the submitter refused the target; provider_reason is the reason it gave
-  | "linked_structure";             // a structural change on a linked table: changing time or fields, or writing external_key, entity_key, duplicate_keys or together
+  | "linked_structure";             // what cannot change on a linked table: its time or fields (the fields' descriptions and aliases included), or writing external_key, entity_key, duplicate_keys, together or ref
 ```
 
 The accompanying fields of each error code:

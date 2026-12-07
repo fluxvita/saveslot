@@ -52,9 +52,25 @@ export type LinkResolveResult =
   | { readonly ok: true; readonly resolutions: ReadonlyMap<string, LinkedResolution> }
   | { readonly ok: false; readonly failure: LinkResolveFailure };
 
-/** A provider's resolution the kernel cannot use. */
+/** What is wrong with a provider's resolution: a fixed set, for the service log (no outside text). */
+export type LinkedProblem =
+  | "no_fields"
+  | "duplicate_field"
+  | "enum_without_values"
+  | "quantity_without_unit"
+  | "decimal_without_scale"
+  | "time_field"
+  | "no_structure_version"
+  | "default_window";
+
+/** A provider's resolution the kernel cannot use: the provider's defect, an internal error. */
 export class LinkedResolutionMalformed extends Error {
   override readonly name = "LinkedResolutionMalformed";
+  readonly problem: LinkedProblem;
+  constructor(problem: LinkedProblem) {
+    super(`the provider's resolution: ${problem}`);
+    this.problem = problem;
+  }
 }
 
 const TIME_TYPES = new Set(["date", "zoned_datetime"]);
@@ -75,32 +91,31 @@ function clipped(reason: string): { readonly reason: string; readonly truncated:
 
 /** Throws `LinkedResolutionMalformed` when `r` is not a definition the kernel can compile. */
 export function checkResolution(r: LinkedResolution): void {
-  const bad = (what: string) => {
-    throw new LinkedResolutionMalformed(`the provider's resolution: ${what}`);
+  const bad = (problem: LinkedProblem) => {
+    throw new LinkedResolutionMalformed(problem);
   };
-  if (r.fields.length === 0) bad("no field");
+  if (r.fields.length === 0) bad("no_fields");
   const names = new Set<string>();
   for (const f of r.fields) {
-    if (f.name === "" || names.has(f.name)) bad("a field name empty or given twice");
+    if (f.name === "" || names.has(f.name)) bad("duplicate_field");
     names.add(f.name);
     if (f.type === "enum" && (f.values === undefined || f.values.length === 0))
-      bad("an enum field without values");
-    if (f.type === "quantity" && f.unit === undefined) bad("a quantity field without a unit");
+      bad("enum_without_values");
+    if (f.type === "quantity" && f.unit === undefined) bad("quantity_without_unit");
     if ((f.type === "decimal" || f.type === "quantity") && f.scale === undefined)
-      bad("a decimal field without its scale");
+      bad("decimal_without_scale");
   }
   if (r.time.type === "event") {
     const timeField = r.time.field;
     const t = r.fields.find((f) => f.name === timeField);
-    if (t === undefined || !TIME_TYPES.has(t.type))
-      bad("an event time field that is not a date or instant field");
+    if (t === undefined || !TIME_TYPES.has(t.type)) bad("time_field");
   }
-  if (r.structure_version === "") bad("no structure version");
+  if (r.structure_version === "") bad("no_structure_version");
   if (
     r.default_window_days !== undefined &&
     (!Number.isSafeInteger(r.default_window_days) || r.default_window_days < 1)
   )
-    bad("a default window that is not a whole number of days");
+    bad("default_window");
 }
 
 /** Resolves every link of a draft with the providers configured, for `caller` of `tenant`. */

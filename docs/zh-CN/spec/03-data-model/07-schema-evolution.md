@@ -120,7 +120,7 @@
 
 ### 外部只读表的改动
 
-外部只读表（data-model「对象」）的定义只能整张加、整张删、改指向，另可改说明与别名；它的字段与时间类型由提供方给出，内核不改。
+外部只读表（data-model「对象」）的定义只能整张加、整张删、改指向，另可改表的说明与别名。**字段归提供方**：字段的名字、类型、单位、说明、别名与表的时间类型都由提供方给出，草稿里不能改；提供方改了，改指向重新解析时跟上。
 
 - **加**：草稿写 `name`、`kind: "linked"`、`description`、`aliases`（可选）与 `link`，不写 `time`、`fields`。提交时在写事务之外向提供方解析 `link.target` 一次（[`02-architecture.md`](../02-architecture.md)「外部只读表的提供方」），按解析结果编译：字段 ID 照常由 saveslot 分配，时间类型只能是事件类或无时间类。改动码 `add_table`，归 `auto_apply` 类别 `add_table`。
 - **删**：照删表（`drop_tables`，改动码 `drop_table`）：不属于任何 `auto_apply` 类别，谁提交都进待确认，用户会话也一样。外部只读表没有行，删了不丢数据。
@@ -128,8 +128,8 @@
   - 按名字对上的字段保留原来的字段 ID；新出现的字段分配新 ID；
   - 依赖方照「依赖方」：派生规则读到的字段没了，编译报 `still_referenced`；类型或单位变了，依赖的规则在同一份草稿里重新编译；
   - 原有字段全都还在、类型和单位都没变时，这一项归 `add_table` 类别；去掉或改了任何一个字段时没有类别，要确认，不看策略。
-- **改说明、别名**：照别的表（`change_description`、`change_aliases`，类别 `description`）。
-- **别的结构改动整份拒绝**：改它的 `time`、`fields`，或给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。`catalog` 给出的完整文档原样再提交，外部只读表上照抄的 `time`、`fields` 不算改动（`no_change`）。别的表的 `ref` 字段不能指向它（`key_not_applicable`，`path` 指到 `ref/table`，与指向派生表相同）：它的行没有稳定的身份。
+- **改表的说明、别名**：照别的表（`change_description`、`change_aliases`，类别 `description`，自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
+- **别的改动整份拒绝**：改它的 `time`、`fields`（含字段的说明与别名），或给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。`catalog` 给出的完整文档原样再提交，外部只读表上照抄的 `time`、`fields` 不算改动（`no_change`）；照抄时字段的说明或别名与 `catalog` 给出的不一样，同样报 `linked_structure`。别的表的 `ref` 字段不能指向它（`key_not_applicable`，`path` 指到 `ref/table`，与指向派生表相同）：它的行没有稳定的身份。
 - **谁能加、删、改指向**：
 
   | 改动 | 用户会话 | Slot 范围是「全部」的连接 | Slot 范围受限的连接 |
@@ -137,6 +137,7 @@
   | 加 | 能 | 能（需 `saveslot.schema`） | 不能 |
   | 删 | 能提交，待确认 | 能提交，待确认 | 能提交，待确认（在它能访问的 slot 里） |
   | 改指向 | 能 | 能（需 `saveslot.schema`） | 不能 |
+  | 改表的说明、别名 | 能 | 能（需 `saveslot.schema`） | 能（在它能访问的 slot 里） |
 
   受限的连接不能加、不能改指向：外部只读表登记在它能访问的 slot 里，它就读得到通道的数据，等于放宽了它自己的范围。报 `insufficient_scope`，`required_scope: "all_slots"`；没有 `saveslot.schema` 的先报缺它（与范围受限的凭证新建 slot 同一个先例）。范围按提交那一刻判断，之后连接的范围被收窄，它加过的外部只读表不受影响。受限的连接能读它能访问的 slot 里已有的外部只读表，也能提交删除：删除只会收窄访问。
 

@@ -328,7 +328,8 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
   | `target` 不存在，或不属于这个租户 | `validation_failed`，明细码 `link_target_not_found`，`path` 指到 `tables/<i>/link/target` |
   | 提供方自己对提交方的规则 | `validation_failed`，明细码 `link_refused`，同一个 `path`，带提供方给的原因 `provider_reason`（外部文字，见下） |
 
-  一份草稿里有几张外部只读表时逐个解析：遇到第一个 `unavailable` 就停，整份草稿拒绝；两个明细码对所有指向一起给出。提供方给回的定义内核用不了（没有字段、字段重名、事件类的时间字段不是它的日期或时刻字段、缺单位或精度）是提供方的缺陷，报 `internal`。
+  一份草稿里有几张外部只读表时逐个解析：遇到第一个 `unavailable` 就停，整份草稿拒绝；两个明细码对所有指向一起给出。
+- **提供方给回的东西内核用不了**：解析时给回的表定义用不了（没有字段、字段重名、枚举没有取值、缺单位或精度、事件类表的时间字段不是它的日期或时刻字段），或者读时给回的行和编译结果的类型对不上：报 `internal`，附 `incident`（[`04-contract.md`](04-contract.md) 错误码表里的 `internal`）。在调用方看来提供方是服务端的一部分，这是它的缺陷，调用方自己改不了。哪里不对记进服务日志（`internal` 带 `linked_problem`，§9），不放进应答。不用 `linked_unsupported`：那是「接口版本不支持这次调用」。
 - **提供方给的原因是外来内容**：至多 512 个码点（初值，08），超出的截断，并带 `provider_reason_truncated: true` 标明；MCP 里与别的用户可控内容一样放在边界之内、按同样的规则转义，不出现在边界之外（[`05-surfaces.md`](05-surfaces.md) 第 5 节「不可信边界」）；服务日志不记它，只记明细码。
 - **提供方拒绝加的理由只有两类**：`target` 不存在或不属于这个租户；提供方自己对提交方的规则。按数据源条款过滤一律在读时做、标 `linked_filtered`，从来不是拒绝加的理由。
 - **接口**：内核向提供方的调用走内网 HTTP，接口写成 JSON Schema，附一致性用例：解析 `target`、读行、批量取目录信息、列通道、列通道的表。**版本与能力**：内核与提供方分开发布，内核先问提供方支持哪些调用；提供方遇到不认识的调用明确回答「不支持」，内核报 `linked_unsupported`，不因为对方旧而出怪错。
@@ -1021,7 +1022,7 @@ interface AnchorStore {
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
-  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码） |
+  | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定，不带提供方的文字，§4「外部只读表的提供方」） |
   | `not_implemented` | 契约调用走到这一版没有做的路径，回 `not_in_this_version`（按结构写出的参数路径） |
   | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
   | `oauth.authorize_failed` | 授权页以没有处理的错误结束 |

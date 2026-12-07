@@ -120,7 +120,7 @@ Changes fall into three categories, each costlier than the one before; in design
 
 ### Changes to linked tables
 
-A linked table (the data model's "Objects") can only be added whole, dropped whole or re-pointed, and its description and aliases changed; its fields and time type come from the provider, and the kernel does not change them.
+A linked table (the data model's "Objects") can only be added whole, dropped whole or re-pointed, and the table's description and aliases changed. **The fields are the provider's**: the fields' names, types, units, descriptions and aliases, and the table's time type, come from the provider and cannot be changed in a draft; when the provider changes them, re-pointing follows when it resolves again.
 
 - **Adding**: the draft writes `name`, `kind: "linked"`, `description`, `aliases` (optional) and `link`, not `time` or `fields`. At submission `link.target` is resolved with the provider once, outside the write transaction ([`02-architecture.md`](../02-architecture.md) "The provider of linked tables"), and compiled from the resolution: field IDs are given by saveslot as usual, and the time type can only be event or timeless. Change code `add_table`, in the `auto_apply` category `add_table`.
 - **Dropping**: as dropping any table (`drop_tables`, change code `drop_table`): in no `auto_apply` category, it goes to confirmation whoever submits it, the user session too. A linked table has no rows; dropping it loses no data.
@@ -128,8 +128,8 @@ A linked table (the data model's "Objects") can only be added whole, dropped who
   - fields matched by name keep their field IDs; new fields get new IDs;
   - dependents follow "Dependents": a removed field that a derived rule reads fails compiling with `still_referenced`; a type or unit change recompiles the dependent rules in the same draft;
   - when every existing field stays with the same type and unit, the change is in the category `add_table`; when any field is removed or changed it has no category and needs confirmation, whatever the policy.
-- **Changing the description or aliases**: as for any table (`change_description`, `change_aliases`, category `description`).
-- **Any other structural change refuses the whole draft**: changing its `time` or `fields`, or writing `external_key`, `entity_key`, `duplicate_keys` or `together` on it, is `validation_failed` with the detail code `linked_structure`, `path` at that key. The whole document `catalog` gives, submitted again as it is, is no change (`no_change`): the `time` and `fields` copied on a linked table are not a change. No other table's `ref` field can point to it (`key_not_applicable`, `path` at `ref/table`, as for a derived table): its rows have no stable identity.
+- **Changing the table's description or aliases**: as for any table (`change_description`, `change_aliases`, category `description`, automatic): they are metadata the draft's author adds, they do not touch the provider, and changing them widens no access.
+- **Any other change refuses the whole draft**: changing its `time` or `fields` (the fields' descriptions and aliases included), or writing `external_key`, `entity_key`, `duplicate_keys`, `together` or `ref` on it, is `validation_failed` with the detail code `linked_structure`, `path` at that key. The whole document `catalog` gives, submitted again as it is, is no change (`no_change`): the `time` and `fields` copied on a linked table are not a change; copied with a field's description or aliases other than `catalog` gives, it is `linked_structure` as well. No other table's `ref` field can point to it (`key_not_applicable`, `path` at `ref/table`, as for a derived table): its rows have no stable identity.
 - **Who may add, drop or re-point**:
 
   | Change | User session | Connection whose slot range is every slot | Connection with a limited slot range |
@@ -137,6 +137,7 @@ A linked table (the data model's "Objects") can only be added whole, dropped who
   | Add | Yes | Yes (needs `saveslot.schema`) | No |
   | Drop | May submit; goes to confirmation | May submit; goes to confirmation | May submit; goes to confirmation (in the slots it can reach) |
   | Re-point | Yes | Yes (needs `saveslot.schema`) | No |
+  | Change the table's description or aliases | Yes | Yes (needs `saveslot.schema`) | Yes (in the slots it can reach) |
 
   A connection with a limited range can neither add nor re-point: a linked table registered in a slot it can reach lets it read the channel's data, which would widen its own range. It is `insufficient_scope` with `required_scope: "all_slots"`; one without `saveslot.schema` is told that first (the same precedent as a credential with a limited range creating a slot). The range is judged at submission; narrowing a connection's range later does not touch the linked tables it added. A connection with a limited range reads the linked tables already in the slots it can reach, and may submit a drop: dropping only narrows access.
 

@@ -141,18 +141,12 @@ describe("resolveLinks", () => {
   });
 
   it.each([
-    ["no field", { ...SLEEP, fields: [] }],
-    ["a name twice", { ...SLEEP, fields: [SLEEP.fields[0], SLEEP.fields[0]] }],
+    ["no_fields", { ...SLEEP, fields: [] }],
+    ["duplicate_field", { ...SLEEP, fields: [SLEEP.fields[0], SLEEP.fields[0]] }],
+    ["time_field", { ...SLEEP, time: { type: "event", field: "minutes" } }],
+    ["time_field", { ...SLEEP, time: { type: "event", field: "end_at" } }],
     [
-      "an event time field that is not a time field",
-      { ...SLEEP, time: { type: "event", field: "minutes" } },
-    ],
-    [
-      "an event time field it does not have",
-      { ...SLEEP, time: { type: "event", field: "end_at" } },
-    ],
-    [
-      "a quantity without its unit",
+      "quantity_without_unit",
       {
         ...SLEEP,
         fields: [
@@ -161,21 +155,21 @@ describe("resolveLinks", () => {
         ],
       },
     ],
-    ["a window not in whole days", { ...SLEEP, default_window_days: 1.5 }],
+    ["default_window", { ...SLEEP, default_window_days: 1.5 }],
   ] as const)(
-    "a resolution the kernel cannot use (%s): the provider's defect, thrown",
-    async (_, bad) => {
+    "a resolution the kernel cannot use (%s): the provider's defect, thrown with what is wrong",
+    async (problem, bad) => {
       const { p } = provider({
         sleep: { outcome: "resolved", resolution: bad as LinkedResolution },
       });
-      await expect(
-        resolveLinks({
-          providers: () => p,
-          tenant: TENANT,
-          caller: CALLER,
-          links: [link(0, "sleep")],
-        }),
-      ).rejects.toBeInstanceOf(LinkedResolutionMalformed);
+      const e = await resolveLinks({
+        providers: () => p,
+        tenant: TENANT,
+        caller: CALLER,
+        links: [link(0, "sleep")],
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(LinkedResolutionMalformed);
+      expect((e as LinkedResolutionMalformed).problem).toBe(problem);
     },
   );
 
