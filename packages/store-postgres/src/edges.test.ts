@@ -461,3 +461,43 @@ describe("telling a cell's cluster apart", () => {
     expect(await codeOf(backend.clusterIdentity("elsewhere"))).toBe("unknown_cell");
   });
 });
+
+describe("the residue clean-up's lock wait, by the SQLSTATE a statement is refused with", () => {
+  /** A store whose clean-up gets as far as rewriting table `notes`, which is refused with `code`. */
+  async function refusedAtRewrite(code: string) {
+    const { store, client } = await opened();
+    client.script = (sql) => {
+      if (sql.includes("FROM pg_class WHERE relnamespace")) return { rows: [{ name: "notes" }] };
+      if (sql.includes("current_setting('wal_recycle') = 'off'")) return { rows: [{ off: true }] };
+      if (sql.includes("pg_snapshot_xmax")) return { rows: [{ x: "100" }] };
+      if (sql.includes("pg_relation_filenode")) return { rows: [{ f: "1" }] };
+      if (sql.startsWith("VACUUM FULL")) return serverError("ERROR", code);
+      return undefined;
+    };
+    return { outcome: store.purgeResidue(["notes"]).catch((e: unknown) => e), client };
+  }
+
+  it("55P03 (lock not available): not done, lock_timeout naming the step, the session's bound reset", async () => {
+    const { outcome, client } = await refusedAtRewrite("55P03");
+    expect(await outcome).toEqual({ ok: false, why: "lock_timeout", step: "rewrite" });
+    const vacuum = client.sent.indexOf('VACUUM FULL public."notes"');
+    expect(client.sent.slice(vacuum - 1, vacuum + 2)).toEqual([
+      "SET lock_timeout =",
+      'VACUUM FULL public."notes"',
+      "RESET lock_timeout",
+    ]);
+  });
+
+  for (const [code, what] of [
+    ["40P01", "a deadlock"],
+    ["57014", "a statement cancelled"],
+  ] as const) {
+    it(`${code} (${what}): an error of the statement, not a lock wait that ran out`, async () => {
+      const { outcome } = await refusedAtRewrite(code);
+      const e = await outcome;
+      expect(e).toBeInstanceOf(PostgresStoreError);
+      expect((e as PostgresStoreError).code).toBe("query_failed");
+      expect((e as PostgresStoreError).sqlState).toBe(code);
+    });
+  }
+});

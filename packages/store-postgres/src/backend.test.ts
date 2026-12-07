@@ -1002,6 +1002,89 @@ describe.skipIf(cell === undefined)("against a server", () => {
       TP,
     );
 
+    it(
+      "another session holding a lock on a table it rewrites: not done (lock_timeout) within the bound, a write queued meanwhile not held",
+      async (ctx) => {
+        const LOCK_WAIT_MS = 500;
+        const bounded = new PostgresBackend({
+          cells: { [CELL]: pg.cell },
+          purgeSnapshotWaitMs: 300,
+          purgeLockWaitMs: LOCK_WAIT_MS,
+        });
+        await withNotes(bounded, async (s, db) => {
+          const { su, off } = await expectedMode(db);
+          if (!su || !off) ctx.skip();
+          // A read in READ COMMITTED that has read the table: its lock held to its end, and no
+          // snapshot between its statements, so nothing for the clean-up's wait to wait for.
+          const other = await Connection.connect(pg.cell, db);
+          try {
+            await other.run("BEGIN");
+            await other.run("LOCK TABLE notes IN ACCESS SHARE MODE");
+            /** The clean-up's VACUUM FULL waiting for that lock, as the server shows it. */
+            const waiting = async () =>
+              (
+                await pg.sql(
+                  db,
+                  `SELECT count(*)::int AS n FROM pg_locks
+                   WHERE relation = 'notes'::regclass AND mode = 'AccessExclusiveLock' AND NOT granted`,
+                )
+              ).rows[0]?.["n"] === 1;
+            /** The session's lock_timeout as a tenant transaction sees it, with a row written. */
+            const write = () =>
+              s.write(async (tx) => {
+                await tx.exec("INSERT INTO notes (body) VALUES ('kept')");
+                return (
+                  await tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v")
+                ).rows[0]?.v;
+              });
+            // The run's other files' transactions may keep the first wait from ending, at times for
+            // most of a minute (as for `doneSoon`): tried again a second apart until a deadline.
+            const until = performance.now() + 120_000;
+            for (;;) {
+              const at = performance.now();
+              let settled = false;
+              const purge = s.purgeResidue(["notes"]).finally(() => {
+                settled = true;
+              });
+              while (!settled && !(await waiting())) await new Promise((f) => setTimeout(f, 20));
+              if (settled) {
+                const r = await purge;
+                // Over before the poll saw the lock wait (a loaded machine): the bound reached all
+                // the same, and reset after it.
+                if (!r.ok && r.why === "lock_timeout") {
+                  expect(r).toEqual({ ok: false, why: "lock_timeout", step: "rewrite" });
+                  expect(performance.now() - at).toBeLessThan(15_000);
+                  expect(await write()).toBe("0");
+                  break;
+                }
+                expect(outcomeOf(r)).toBe("snapshot_timeout");
+                if (performance.now() >= until)
+                  throw new Error(`the first wait held until the deadline: ${JSON.stringify(r)}`);
+                await new Promise((f) => setTimeout(f, 1000));
+                continue;
+              }
+              // Queued behind the waiting VACUUM FULL: done once it gave up, the lock still held,
+              // and with the session's lock_timeout as it was.
+              const queued = write();
+              // Without the bound it waits for the other session, which only ends after this.
+              const r = await Promise.race([
+                purge,
+                new Promise((f) => setTimeout(() => f("still waiting"), 20_000)),
+              ]);
+              expect(r).toEqual({ ok: false, why: "lock_timeout", step: "rewrite" });
+              expect(performance.now() - at).toBeLessThan(15_000);
+              expect(await queued).toBe("0");
+              break;
+            }
+          } finally {
+            await other.run("COMMIT").catch(() => {});
+            await other.end();
+          }
+        });
+      },
+      TP,
+    );
+
     /**
      * Whether the deleted rows' text is in table `notes`' file as the server has it on disk: read
      * through the server, which takes a superuser (undefined otherwise). VACUUM FULL writes the new

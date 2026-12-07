@@ -99,10 +99,15 @@ const PHYSICAL = /^[td]_(.+)_v[0-9]+(?:__ver)?$/;
 /**
  * Why the last clean-up was not done: something could still see the deleted rows past a wait
  * (`snapshot_timeout`, with `holders`); a view the wait reads could not be read
- * (`horizon_unreadable`, with `view` and `sqlState`); a step refused or skipped for want of a grant
+ * (`horizon_unreadable`, with `view` and `sqlState`); a statement that did not get its locks within
+ * its bound (`lock_timeout`, with `step`); a step refused or skipped for want of a grant
  * (`purge_permission`, with `step`), not tried again in place.
  */
-export type ResidueWhy = "snapshot_timeout" | "horizon_unreadable" | "purge_permission";
+export type ResidueWhy =
+  | "snapshot_timeout"
+  | "horizon_unreadable"
+  | "lock_timeout"
+  | "purge_permission";
 
 /** A clean-up not done, as kept for the reminder and the back-off. */
 export interface ResidueNotDone {
@@ -114,7 +119,10 @@ export interface ResidueNotDone {
   /** `horizon_unreadable`: the view, and the SQLSTATE it was refused with. */
   readonly view?: string;
   readonly sqlState?: string;
-  /** `purge_permission`: the step refused or skipped (`grants`: refused before any step). */
+  /**
+   * `lock_timeout`: the step whose statement did not get its locks; `purge_permission`: the step
+   * refused or skipped (`grants`: refused before any step).
+   */
   readonly step?: string;
   /** `purge_permission`: what is missing, when the backend knows (every grant, or `wal_recycle`). */
   readonly missing?: readonly ResidueGrant[];
@@ -219,6 +227,7 @@ export async function runResidueCleanUp(
       if (r.why === "stopped") return { outcome: "stopped" };
       why = r.why;
       if (r.why === "snapshot_timeout") detail = { holders: r.holders };
+      else if (r.why === "lock_timeout") detail = { step: r.step };
       else detail = { view: r.view, ...(r.sqlState !== undefined ? { sqlState: r.sqlState } : {}) };
     } catch (e) {
       // Another clean-up on this store's backend, through another store object: this one is not.

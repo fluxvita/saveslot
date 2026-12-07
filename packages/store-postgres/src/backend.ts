@@ -80,6 +80,8 @@ export interface PostgresBackendOptions {
   readonly formatUpgrade?: { readonly format: number; readonly steps: readonly SqlUpgradeStep[] };
   /** Tests only: how long the residue clean-up waits for other sessions' snapshots (default a minute). */
   readonly purgeSnapshotWaitMs?: number;
+  /** Tests only: how long each statement of the residue clean-up waits for its locks (default `PURGE_LOCK_WAIT_MS`). */
+  readonly purgeLockWaitMs?: number;
   /** Tests only: called before each step of the residue clean-up, which waits for it, with the step's name. */
   readonly purgeBeforeStep?: (step: string) => Promise<void>;
   /**
@@ -192,6 +194,7 @@ export class PostgresBackend implements StorageBackend {
   readonly #upgradeSteps: readonly UpgradeStep[];
   readonly #onEvent: PostgresBackendOptions["onEvent"];
   readonly #purgeSnapshotWaitMs: number;
+  readonly #purgeLockWaitMs: number;
   readonly #purgeBeforeStep: PostgresBackendOptions["purgeBeforeStep"];
 
   /** `make` is for tests: the driver's client is made by it instead. */
@@ -202,6 +205,7 @@ export class PostgresBackend implements StorageBackend {
     this.#upgradeSteps = opts.formatUpgrade?.steps.map(sqlStep) ?? UPGRADE_STEPS;
     this.#onEvent = opts.onEvent;
     this.#purgeSnapshotWaitMs = opts.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
+    this.#purgeLockWaitMs = opts.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
     this.#purgeBeforeStep = opts.purgeBeforeStep;
   }
 
@@ -345,6 +349,7 @@ export class PostgresBackend implements StorageBackend {
         formatVersion,
         residueMode: await residueModeOf(conn),
         purgeSnapshotWaitMs: this.#purgeSnapshotWaitMs,
+        purgeLockWaitMs: this.#purgeLockWaitMs,
         ...(this.#purgeBeforeStep !== undefined ? { purgeBeforeStep: this.#purgeBeforeStep } : {}),
         ...tenant,
       });
@@ -804,6 +809,19 @@ const REFERENCE_XID_SQL = "SELECT xid(pg_snapshot_xmax(pg_current_snapshot()))::
 /** How long the residue clean-up waits for those snapshots, and how often it looks. */
 const SNAPSHOT_WAIT_MS = 60_000;
 const SNAPSHOT_POLL_MS = 50;
+/**
+ * How long each statement of the residue clean-up waits for its locks (`lock_timeout`): a
+ * `VACUUM FULL` waits for every other session's lock on its table, and the tenant's queue with it.
+ */
+const PURGE_LOCK_WAIT_MS = 5_000;
+/** A statement of the residue clean-up that did not get its locks in time, at `step`. */
+class PurgeLockTimeout extends Error {
+  readonly step: string;
+  constructor(step: string) {
+    super(`the residue clean-up's ${step} did not get its locks in time`);
+    this.step = step;
+  }
+}
 
 export class PostgresTenantStore implements TenantStore {
   readonly formatVersion: number;
@@ -814,6 +832,7 @@ export class PostgresTenantStore implements TenantStore {
   /** Which residue clean-up the role and the instance allow, as checked at open. */
   readonly residueMode: ResidueMode;
   readonly #purgeSnapshotWaitMs: number;
+  readonly #purgeLockWaitMs: number;
   readonly #purgeBeforeStep: ((step: string) => Promise<void>) | undefined;
   /** The running clean-up's signal (`purgeResidue`'s `signal`), between its steps. */
   #purgeSignal: AbortSignal | undefined;
@@ -829,6 +848,7 @@ export class PostgresTenantStore implements TenantStore {
     formatVersion: number;
     residueMode: ResidueMode;
     purgeSnapshotWaitMs?: number;
+    purgeLockWaitMs?: number;
     purgeBeforeStep?: (step: string) => Promise<void>;
     database: string;
     cell: string;
@@ -836,6 +856,7 @@ export class PostgresTenantStore implements TenantStore {
     this.#conn = init.conn;
     this.residueMode = init.residueMode;
     this.#purgeSnapshotWaitMs = init.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
+    this.#purgeLockWaitMs = init.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
     this.#purgeBeforeStep = init.purgeBeforeStep;
     this.formatVersion = init.formatVersion;
     this.database = init.database;
@@ -921,7 +942,9 @@ export class PostgresTenantStore implements TenantStore {
    * 6. The write-ahead log.
    * 7. `wal_recycle` read before step 1 and after step 6.
    * Both waits done in time: done. A wait that runs out: `snapshot_timeout`; a source that cannot be
-   * read: `horizon_unreadable`, never done without it. A name that is not one of this database's
+   * read: `horizon_unreadable`, never done without it. Each statement waits for its locks at most
+   * `PURGE_LOCK_WAIT_MS` (a `VACUUM FULL` behind another session's read holds the tenant's queue):
+   * one that runs out, `lock_timeout`, naming the step. A name that is not one of this database's
    * tables is refused before any step runs; a step refused for want of a grant, or skipped for want
    * of one, throws `PurgePermissionError`: the caller does no clean-up in place (`residueMode`).
    */
@@ -976,6 +999,7 @@ export class PostgresTenantStore implements TenantStore {
       return { ok: true };
     } catch (e) {
       if (e === STOPPED) return { ok: false, why: "stopped" };
+      if (e instanceof PurgeLockTimeout) return { ok: false, why: "lock_timeout", step: e.step };
       throw e;
     } finally {
       this.#purgeSignal = undefined;
@@ -1088,9 +1112,13 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   /**
-   * One statement of `purgeResidue`, queued between the tenant's transactions. Refused for want of
-   * a grant (SQLSTATE 42501): `PurgePermissionError`, naming the step. A VACUUM PostgreSQL skips for
-   * want of a grant is not refused, only warned of: `#rewrite` tells it by the file.
+   * One statement of `purgeResidue`, queued between the tenant's transactions, waiting for its
+   * locks at most `#purgeLockWaitMs`: the session's `lock_timeout` set for it alone and reset after
+   * it, so that the tenant's transactions between two of them wait as they would without it (a
+   * `VACUUM` cannot run in a transaction, where `SET LOCAL` would do). Its locks not had in time
+   * (SQLSTATE 55P03): `PurgeLockTimeout`, naming the step. Refused for want of a grant (SQLSTATE
+   * 42501): `PurgePermissionError`, naming the step. A VACUUM PostgreSQL skips for want of a grant
+   * is not refused, only warned of: `#rewrite` tells it by the file.
    */
   async #purgeStep(step: string, sql: string, params?: readonly SqlValue[]) {
     // Stopped: the statement that ran finished, none after it runs.
@@ -1099,9 +1127,20 @@ export class PostgresTenantStore implements TenantStore {
     return this.#enqueue(async () => {
       this.#ensureUsable();
       try {
-        return { result: await this.#conn.run(sql, params) };
+        await this.#conn.run(`SET lock_timeout = '${this.#purgeLockWaitMs}ms'`, undefined);
+        try {
+          return { result: await this.#conn.run(sql, params) };
+        } finally {
+          // RESET restores the session's default (the role's, the database's or the startup
+          // value), not a value set before the step: no path of this backend sets lock_timeout
+          // for the store's session, so the two are the same. One that does would need it read
+          // and restored with set_config, as `execBounded` does.
+          if (!this.#conn.gone) await this.#conn.run("RESET lock_timeout", undefined);
+        }
       } catch (e) {
         if (e instanceof Gone && this.#state === "open") this.#state = "failed";
+        if (e instanceof Refused && e.sqlState === LOCK_NOT_AVAILABLE)
+          throw new PurgeLockTimeout(step);
         if (e instanceof Refused && e.sqlState === "42501") {
           throw new PurgePermissionError(
             `the role may not run the residue clean-up's ${step}`,
