@@ -177,15 +177,63 @@ describe("a cancellation bringing back an item whose last restatement another pe
           binding,
           handle: `dc_${++h}`,
         });
-        return r.deletion.id as string;
+        return { id: r.deletion.id as string, seq: r.seq as number };
       };
       const d3 = await deleteSaid("the budget is 1 from october");
       const d1 = await deleteSaid("2 from the third to the fifth");
       const d0 = await deleteSaid("no budget in the first week of november");
-      await resolve(s.store, ctx(), { id: d1, decision: "cancel" } as never, { anchor } as never);
+      await resolve(
+        s.store,
+        ctx(),
+        { id: d1.id, decision: "cancel" } as never,
+        { anchor } as never,
+      );
+      // The shape: the candidate's base event; D0 lists D3's restatement of it and gives it
+      // no restatement of its own; the cancellation restates it.
+      const blocks = (seq: number) =>
+        s.store.read(
+          async (tx: ReadTx) =>
+            (
+              await tx.query<{ path: string; body: string }>(
+                "SELECT path, body FROM content WHERE seq = $1 AND body IS NOT NULL",
+                [seq],
+              )
+            ).rows,
+        );
+      const restatedOf = async (seq: number) =>
+        (await blocks(seq))
+          .filter((x) => /^restated\/\d+$/.test(x.path))
+          .map((x) => ({ path: x.path, event: (JSON.parse(x.body) as { event: number }).event }));
+      const base = (
+        await s.store.read((tx: ReadTx) =>
+          tx.query<{ seq: unknown }>(
+            "SELECT seq FROM events WHERE type = 'write.base' AND op = $1",
+            [candidate.seq],
+          ),
+        )
+      ).rows.map((x) => Number(x.seq))[0] as number;
+      const fromD3 = (await restatedOf(d3.seq)).filter((x) => x.event === base);
+      expect(fromD3.length).toBeGreaterThan(0);
+      const d0Lists = JSON.parse(
+        (await blocks(d0.seq)).find((x) => x.path === "positions")?.body ?? "[]",
+      ) as { seq: number; path: string }[];
+      for (const x of fromD3) {
+        expect(d0Lists.some((p) => p.seq === d3.seq && p.path === x.path)).toBe(true);
+      }
+      expect((await restatedOf(d0.seq)).filter((x) => x.event === base)).toEqual([]);
+      const cancellation = (
+        await s.store.read((tx: ReadTx) =>
+          tx.query<{ seq: unknown }>(
+            "SELECT max(seq) AS seq FROM events WHERE type = 'deletion.cancelled'",
+          ),
+        )
+      ).rows.map((x) => Number(x.seq))[0] as number;
+      expect((await restatedOf(cancellation)).filter((x) => x.event === base).length).toBe(
+        fromD3.length,
+      );
       expect(await replays()).toEqual({ whole: [], batch1: [] });
 
-      for (const id of [d3, d0]) {
+      for (const { id } of [d3, d0]) {
         await executeDeletion(s.store, anchor, {
           tenant: TENANT as never,
           id,
