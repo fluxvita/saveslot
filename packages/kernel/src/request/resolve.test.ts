@@ -16,6 +16,10 @@ const refused = (params: unknown) => {
 };
 
 describe("normalizeResolve", () => {
+  it("a deletion's cancel: taken, with no item version needed", () => {
+    expect(ok({ id: ID, decision: "cancel" })).toMatchObject({ id: ID, decision: "cancel" });
+  });
+
   it("the item, the decision, the item version, the candidate, the note", () => {
     const r = ok({
       id: ID,
@@ -95,7 +99,7 @@ describe("normalizeResolve", () => {
   });
 
   it.each([
-    ["a later decision", { id: ID, decision: "cancel" }, "decision"],
+    ["a later decision", { id: ID, decision: "accept_all" }, "decision"],
     [
       "evidence_by_field",
       { id: ID, decision: "confirm", evidence_by_field: {} },

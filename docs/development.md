@@ -17,6 +17,7 @@ Besides the build, the tests and the repository checks, you can run the service 
 | Package | What is in it |
 |---|---|
 | `contract-core` | The data shapes the kernel and the contract share: value encoding, evidence, flags, intents, domain errors, event format types |
+| `schema-core` | Reading schema documents and checking written values, without the kernel and its storage; the kernel imports them from here |
 | `kernel` | The log, apply, judging, writes, reads, deletion and the operation layer; the storage ports |
 | `store-pglite` | The PGlite storage backend, used in local mode |
 | `store-postgres` | The PostgreSQL storage backend, used in server mode |
@@ -106,7 +107,7 @@ CI runs `pnpm check`, split into three jobs (`check:static`, `test:unit`, `test:
 | `pnpm mr-title "<title>"` | The pull request title is a Conventional Commit |
 | `pnpm terms` | Code and the spec cite spec sections, not internal ruling numbers. The project's term list is not in the repository, so a local run prints a warning and skips that part |
 
-CI also scans the commits for secrets with gitleaks. After a merge it also runs `pnpm test:postgres`, and `pnpm check` on Node 26.
+CI also scans the commits for secrets with gitleaks. On a pull request that changes connector-core or connector-ts it runs connector-core's tests on PostgreSQL (`pnpm test:postgres:connector-core`). After a merge it also runs `pnpm test:postgres`, and `pnpm check` on Node 26.
 
 ## Run one test
 

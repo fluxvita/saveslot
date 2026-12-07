@@ -16,30 +16,32 @@ English · [简体中文](README.zh-CN.md)
 
 **The open-source database all your AI agents share**
 
-Your agents turn emails, documents, conversations and business data into structured records they can query with SQL and change like code in Git, with version history and rollback.
+Stop letting your agents guess on their own—query exact records with SQL over MCP, backed by original evidence and full change history.
+
+![One agent flags a duplicate order already in saveslot before writing; another agent queries that order and computes remaining stock across tables](docs/assets/readme-dual-agent-demo.png)
+
+*Left: when asked to record Mia Wang's order again, Agent A checks `shop_order_book.orders`, flags the existing row, and asks before writing a duplicate. Right: Agent B (Codex) queries the same saveslot database for Mia Wang's order and computes remaining stock (`30 − 3 = 27 bags`).*
 
 ## Get started
 
-You need macOS or a Linux with glibc, and Node 24.22.1 or later on the 24 line, or 26.12.1 or later. musl distributions such as Alpine, `node:alpine` images included, are not supported yet.
-
 ```sh
 npm install -g @fluxvita/saveslot
-saveslot setup      # pick the running template; it adds saveslot to the agents it finds, such as Claude Code and Codex
+saveslot setup      # pick the running template; connects local agents such as Claude Code and Codex
 ```
 
 Then tell your agent:
 
 > I ran 5 km this morning in 28 minutes, felt easy.
 
-The first time, Claude Code asks whether the agent may use saveslot's tools; allow it. The run is now on record, with your words as its evidence: ask any connected agent about it, or run `saveslot query health.runs`.
+If your agent asks whether it may use saveslot's tools, allow it. The run is now stored as a structured row with your exact words as evidence—ask any other connected agent about it, or run `saveslot query health.runs`.
 
-Server mode, other hosts, scripts without a terminal and installing from source: [`docs/guide/11-deployment.md`](docs/guide/11-deployment.md) and [`docs/spec/06-cli.md`](docs/spec/06-cli.md) §3 (which also covers `EACCES` from `npm install -g` on Linux).
+> **Requirements:** macOS or Linux (glibc; musl/Alpine not supported yet) with Node `>=24.22.1 <25` or `>=26.12.1`. For server mode, other hosts, headless scripts, or installing from source, see [`docs/guide/11-deployment.md`](docs/guide/11-deployment.md) and [`docs/spec/06-cli.md`](docs/spec/06-cli.md) §3 (which also covers `EACCES` from `npm install -g` on Linux).
 
-## What it is
+## Why saveslot
 
-- **Time is first-class.** saveslot stores the timeline of a thing: what it is now, how it got there, and the evidence behind every step.
-- **Agents interpret, saveslot enforces.** The agent turns what you say into structured writes; saveslot only checks, records and executes, deterministically, and calls no model on its core path.
-- **All state comes from one append-only log.** Everything else is derived from it, so an export is the log, and replaying it on any backend yields the same state.
+- **Exact SQL, not fuzzy guesses.** Agents interpret what you say into structured writes; saveslot validates, stores, and queries them deterministically with SQL—calling no model on its core path.
+- **Shared across every agent.** One local-first database (embedded PGlite locally, PostgreSQL in server mode) shared by Claude Code, Codex, Cursor, Claude Desktop, VS Code, and your scripts.
+- **Full history, evidence, and explicit conflicts.** All state is derived from one append-only log. Every value keeps its timeline and source quote; conflicting updates are surfaced instead of silently clobbered.
 
 ```mermaid
 flowchart LR
@@ -54,15 +56,18 @@ flowchart LR
   L -- "export" --> E["Your data, as the log"]
 ```
 
-## How it differs
+## How it fits with RAG and `MEMORY.md`
 
-| | What it keeps | Who reads and writes it | Why a value changed |
-|---|---|---|---|
-| A conventional database | The current values | The programs you write | Not recorded |
-| An agent's built-in memory | Things that were said | That one agent | Not recorded |
-| saveslot | The timeline of each thing | All of your agents | Every value carries its sources and its history |
+saveslot complements vector memory and flat markdown notes rather than replacing them: use RAG for fuzzy recall, and use saveslot for structured facts that need exact math, cross-agent sharing, and auditability.
 
-## What it connects to
+| | Best at | Exact counts & SQL | Shared across agents | History & source evidence |
+|---|---|---|---|---|
+| Vector memory / RAG | Fuzzy semantic recall | No | Varies | Usually not |
+| `MEMORY.md` / flat files | Lightweight preferences & notes | No | Manual | No |
+| Conventional database | App-owned current state | Yes | App-specific | Not built in |
+| **saveslot** | **Structured facts & timelines** | **Yes** | **Yes (MCP + HTTP)** | **Every write** |
+
+## Supported hosts
 
 | Host | How it is added |
 |---|---|
@@ -72,37 +77,30 @@ flowchart LR
 | Claude Desktop | `saveslot connect claude-desktop` prints the configuration to paste |
 | VS Code (GitHub Copilot Chat, Agent mode) | `saveslot connect vscode` prints the command to run (`code --add-mcp …`) |
 
-Agents reach saveslot over MCP: locally through `saveslot mcp`, and in server mode over remote MCP, where most hosts sign in with OAuth and Cursor uses a token from `saveslot connect http` ([`06-cli.md`](docs/spec/06-cli.md) §3.2). Scripts and connectors use HTTP; people use the `saveslot` command.
+Locally, agents connect via `saveslot mcp` (stdio). In server mode, hosts connect over remote MCP (OAuth, or a token from `saveslot connect http` for Cursor; see [`06-cli.md`](docs/spec/06-cli.md) §3.2). Scripts and connectors use HTTP; people use the `saveslot` CLI.
 
 ## Status
 
-The current version is **0.2**, with a local mode and a server mode (hosted or self-hosted). saveslot is before 1.0: interfaces may change between minor versions. Some parts of the design are not in 0.2 yet; see [what 0.2.0 provides](docs/spec/07-scope-v1.md#7-what-020-provides).
+Current version: **0.2** (local mode and hosted/self-hosted server mode). saveslot is pre-1.0, so interfaces may change between minor versions. See [what 0.2.0 provides](docs/spec/07-scope-v1.md#7-what-020-provides) for current scope and limitations.
 
 ## Documentation
 
-The documents are under `docs/`, in two directories, each with one job. The guide and the specification have two editions, English and Chinese: the Chinese one is under `docs/zh-CN/`, the English one at the same path under `docs/` without `zh-CN/`, and [`docs/README.md`](docs/README.md) lists them. The two editions are aligned in meaning: a change to one changes the other in the same pull request, and a difference between them is a defect, to be reported as an issue.
+Both English (`docs/`) and Chinese (`docs/zh-CN/`) editions are maintained in lockstep ([`docs/README.md`](docs/README.md)). Where the guide and specification differ, the specification holds.
 
-| Where | What |
-|---|---|
-| [`docs/guide/`](docs/guide/README.md) | **Guide**: for people meeting saveslot for the first time, read in order. The problem it solves, one example from start to finish, the core concepts, the architecture, why each mechanism is designed the way it is |
-| [`docs/spec/`](docs/spec/README.md) | **Specification**: the complete definition of every rule, for implementing and reviewing, looked up as needed. Its contents and reading order are in [`docs/spec/README.md`](docs/spec/README.md) |
-
-Where the guide and the specification differ, the specification holds.
-
-To connect an agent or an application to saveslot, start at the [integration guide](docs/integration/README.md).
+- **New to saveslot:** [`docs/guide/`](docs/guide/README.md) — problem, walkthrough, concepts, and architecture.
+- **Connecting an agent or app:** [Integration guide](docs/integration/README.md).
+- **Exact rules & contracts:** [`docs/spec/`](docs/spec/README.md).
 
 ## Getting help and contributing
 
-- Questions: [Discussions](https://github.com/fluxvita/saveslot/discussions); bugs and tasks: [Issues](https://github.com/fluxvita/saveslot/issues). See [`SUPPORT.md`](SUPPORT.md).
-- Security issues: privately, as [`SECURITY.md`](SECURITY.md) says.
-- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Who decides what: [`GOVERNANCE.md`](GOVERNANCE.md). Everyone follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Questions:** [Discussions](https://github.com/fluxvita/saveslot/discussions) · **Bugs & tasks:** [Issues](https://github.com/fluxvita/saveslot/issues) (see [`SUPPORT.md`](SUPPORT.md))
+- **Security:** report privately per [`SECURITY.md`](SECURITY.md)
+- **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Governance:** [`GOVERNANCE.md`](GOVERNANCE.md) · **Conduct:** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
 
 ## Development
 
-Read the [development guide](docs/development.md) first: set up, run the checks, run one test, find where a change belongs, and rehearse a small fix. How the code is organized and why is in [guide chapter 12](docs/guide/12-contributing.md) and [spec `02-architecture.md`](docs/spec/02-architecture.md).
-
-For agents: follow [`AGENTS.md`](AGENTS.md).
+Start with the [development guide](docs/development.md) to set up, run checks, and test locally. Codebase layout is covered in [guide chapter 12](docs/guide/12-contributing.md) and [`02-architecture.md`](docs/spec/02-architecture.md). For agents: follow [`AGENTS.md`](AGENTS.md).
 
 ## License
 
-[Apache-2.0](LICENSE), for the code and the documents alike. The name and logo are covered by the [trademark policy](TRADEMARKS.md).
+[Apache-2.0](LICENSE) for both code and documentation. Name and logo use is covered by [`TRADEMARKS.md`](TRADEMARKS.md).

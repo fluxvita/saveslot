@@ -56,8 +56,11 @@ function home(): string {
   return h;
 }
 
-const step = (from: number, sql: string): UpgradeStep => ({ from, sql });
-const STEP = () => step(F, "CREATE TABLE up_b (x int);");
+const step = (from: number, ...statements: string[]): UpgradeStep => ({
+  from,
+  statements,
+});
+const STEP = () => step(F, "CREATE TABLE up_b (x int)");
 
 /** The service on home `h`, its store upgraded by `steps`, its log lines in `lines`. */
 function service(
@@ -242,7 +245,7 @@ describe("the backup before an upgrade", () => {
 
   it("made, then the upgrade fails: the next start reuses it, untouched, and upgrades", async () => {
     const h = home();
-    const s = await service(h, [step(F, "SELECT 1/0;")], []);
+    const s = await service(h, [step(F, "SELECT 1/0")], []);
     expect([s.state, s.reason]).toEqual(["failed", "upgrade_failed"]);
     await s.stop();
     const b = upgradeBackupDir(h, F);
@@ -293,7 +296,7 @@ describe("the backup before an upgrade", () => {
     for (const [what, use] of cases) {
       it(`${what} differs`, async () => {
         const h = home();
-        const s = await service(h, [step(F, "SELECT 1/0;")], []);
+        const s = await service(h, [step(F, "SELECT 1/0")], []);
         await s.stop();
         const b = upgradeBackupDir(h, F);
         const record = readFileSync(join(b, "backup.json"), "utf8");
@@ -426,7 +429,7 @@ describe("the backup before an upgrade", () => {
 
   it("reused or skipped, the upgrade's own room is checked still", async () => {
     const h = home();
-    const first = await service(h, [step(F, "SELECT 1/0;")], []);
+    const first = await service(h, [step(F, "SELECT 1/0")], []);
     await first.stop();
     expect(existsSync(upgradeBackupDir(h, F))).toBe(true);
     const reused: string[] = [];

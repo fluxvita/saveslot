@@ -1,8 +1,15 @@
 // Runs on PostgreSQL the tests that open their stores through the test backend
-// (02-architecture §11 «测试矩阵»: the kernel's tests run on both backends), store-postgres's own, and
-// the server mode's control plane (service), whose database is PostgreSQL in that mode.
+// (02-architecture §11 «测试矩阵»: the kernel's tests run on both backends), store-postgres's own,
+// the server mode's control plane (service), whose database is PostgreSQL in that mode, and
+// connector-core's tests that need a server.
 //
 // Usage: SAVESLOT_TEST_POSTGRES_URL=postgres://… node scripts/test-postgres.ts [vitest arguments…]
+//        SAVESLOT_TEST_POSTGRES_URL=postgres://… node scripts/test-postgres.ts --connector-core [vitest arguments…]
+//
+// With --connector-core it runs connector-core's tests only (`CONNECTOR_CORE`), as CI does on a
+// pull request that touches the package. Its tests open connector-core on a database of the run
+// on the server (packages/connector-core/src/testing/core.fixture.ts), and those that need
+// transactions running at the same time, which PGlite never has, run there only.
 //
 // The tests are those of packages/store-pglite/src: they hold the kernel's tests on a real store,
 // and with SAVESLOT_TEST_BACKEND=postgres the test backend gives them PostgreSQL where they ask for
@@ -10,7 +17,9 @@
 // reason, are the files that test PGlite's backend itself.
 //
 // Three files there start PGlite themselves, in memory, and are the same on any run:
-// format-v1.test.ts, derived-eval.prop.test.ts and rsql-exec.prop.test.ts.
+// format-v1.test.ts, derived-eval.prop.test.ts and rsql-exec.prop.test.ts. Of connector-core's,
+// database.test.ts tests the adapters themselves (PGlite in memory, and a `pg` pool stood in for)
+// and is the same on any run; the local service its syncs write to keeps its store on PGlite.
 
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -40,6 +49,11 @@ export const TESTED = [
   // `saveslot server start`: the process, and the contract tests over it.
   "packages/daemon/src/run-server.test.ts",
   "packages/daemon/src/server-contract.test.ts",
+  // Two processes of one build on one tenant, the newer upgrading its storage format, over HTTP.
+  "packages/daemon/src/tenant-format-two-processes.test.ts",
+  // The previous release and this build on one control database and one cell (the previous
+  // release installed where SAVESLOT_TEST_PREVIOUS says; skipped without it, but in CI).
+  "packages/daemon/src/previous-release.test.ts",
   // The storage format's samples of the server mode: pg_dump scripts, restored and read.
   "packages/daemon/src/format-sample-server.test.ts",
   // `saveslot server restore`: the restore flow on a server tenant, from the service and the command.
@@ -51,7 +65,12 @@ export const TESTED = [
   "packages/service/src/oauth-assertion.test.ts",
   // log.reconcile's scratch database in that mode.
   "packages/service/src/reconcile.test.ts",
+  // connector-core on PostgreSQL, where its writes run at the same time.
+  "packages/connector-core/src",
 ];
+
+/** connector-core's tests: what `--connector-core` runs. */
+export const CONNECTOR_CORE = "packages/connector-core/src";
 
 /** Files not run on PostgreSQL, each with why. */
 export const EXCLUDED: readonly { readonly file: string; readonly why: string }[] = [
@@ -68,6 +87,10 @@ export const EXCLUDED: readonly { readonly file: string; readonly why: string }[
     why: "tests PgliteBackend's upgrade at open (its `formatUpgrade` option, the DB Worker's `upgrade` request, the ANALYZE after it, its events and error class). The upgrade on PostgreSQL, under the tenant's lock and the ownership epoch, is tested in packages/store-postgres/src/upgrade.test.ts.",
   },
   {
+    file: "packages/store-pglite/src/format-6-upgrade.test.ts",
+    why: "takes a local store back to format 5's shape and opens it with PgliteBackend's `formatUpgrade` option, its error class and its SQLSTATE. The step from 5 to 6 on PostgreSQL is tested by the server samples of format 5 (opened, upgraded, compared with a replay, indexes included) in packages/daemon/src/format-sample-server.test.ts, and the upgrade's transaction there by packages/store-postgres/src/upgrade.test.ts.",
+  },
+  {
     file: "packages/store-pglite/src/size-budget.slow.test.ts",
     why: "bounds the disk a local home takes per row (#59), measured on PGlite: on PostgreSQL the size depends on the server's own settings and on what else shares the database, and the server's operator sizes its disk.",
   },
@@ -81,16 +104,20 @@ if (import.meta.main) {
     );
     process.exit(2);
   }
-  for (const x of EXCLUDED) console.error(`not run on PostgreSQL: ${x.file}\n  ${x.why}`);
+  const onlyConnectorCore = process.argv[2] === "--connector-core";
+  const args = process.argv.slice(onlyConnectorCore ? 3 : 2);
+  const tested = onlyConnectorCore ? [CONNECTOR_CORE] : TESTED;
+  const excluded = EXCLUDED.filter((x) => tested.some((dir) => x.file.startsWith(`${dir}/`)));
+  for (const x of excluded) console.error(`not run on PostgreSQL: ${x.file}\n  ${x.why}`);
   const repo = resolve(import.meta.dirname, "..");
   const r = spawnSync(
     process.execPath,
     [
       resolve(repo, "node_modules/vitest/vitest.mjs"),
       "run",
-      ...TESTED,
-      ...EXCLUDED.flatMap((x) => ["--exclude", x.file]),
-      ...process.argv.slice(2),
+      ...tested,
+      ...excluded.flatMap((x) => ["--exclude", x.file]),
+      ...args,
     ],
     {
       cwd: repo,

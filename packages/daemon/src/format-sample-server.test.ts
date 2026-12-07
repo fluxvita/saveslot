@@ -246,10 +246,15 @@ async function readSample(dir: string): Promise<void> {
     const now = await expectedOf(server.address, session, {
       switched: t.expected.switched === true,
     });
-    // Reads made since the sample was dumped are more reads, and nothing else.
-    expect({ ...now, reads_at_least: t.expected.reads_at_least }).toEqual(t.expected);
+    // Reads made since the sample was dumped are more reads, and nothing else; the format it was
+    // dumped in is its own (a tenant of an older one is upgraded when opened: checked below).
+    expect({
+      ...now,
+      reads_at_least: t.expected.reads_at_least,
+      storage_format: t.expected.storage_format,
+    }).toEqual(t.expected);
     expect(now.reads_at_least).toBeGreaterThanOrEqual(t.expected.reads_at_least);
-    expect(now.storage_format).toBe(sample.storage_format);
+    expect(t.expected.storage_format).toBe(sample.storage_format);
   }
   await server.close();
   // Every group of the control database's tables the sample holds was upgraded to this version's
@@ -275,6 +280,15 @@ async function readSample(dir: string): Promise<void> {
   for (const t of sample.tenants) {
     const live = await d.backend.open({ kind: "postgres", cell: CELL, database: t.database }, {});
     try {
+      // Opened by this version, the tenant's storage is of this version's format.
+      const format = await live.read(async (tx) => {
+        const m = await tx.query<{ value: string }>(
+          "SELECT value FROM meta WHERE key = 'storage_format'",
+        );
+        return Number(m.rows[0]?.value);
+      });
+      expect(format).toBe(CURRENT_FORMAT);
+      // Its indexes included: those the upgrade built, against those replay builds.
       const r = await reconciler.reconcile(t.tenant as TenantId, (fn) => fn(live));
       expect(r.mismatches).toEqual([]);
       expect(r.compared_to).toBe(t.expected.log_end);

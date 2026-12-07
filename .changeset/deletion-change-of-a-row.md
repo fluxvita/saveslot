@@ -1,0 +1,5 @@
+---
+"@fluxvita/saveslot-kernel": patch
+---
+
+On the write side, a deletion confirmation or cancellation counts as a change of a row or entity only where its results list the row with an outcome other than `sources_changed`. Two answers change. A `ver` read before a deletion that only swapped a value's giver (another source corroborated the same value) is now the current version: the write is judged as one that saw the current state, recorded with `ver.current`, and is no longer refused as `not_in_this_version` (`not_implemented`). On an event or timeless table, a row revoked both before and after a deletion is not listed in its results: an update carrying a `ver` read before the deletion is now answered `revoked`, as one with no `ver`, where it was refused as `not_implemented`. A deletion with any other outcome counts as before: a `ver` read before it is not current, and a write with it is still refused until the row is read again. Reads keep giving the deletion's operation as the row's `ver` wherever it opened or closed a cell.

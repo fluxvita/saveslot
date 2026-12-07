@@ -106,7 +106,8 @@ export interface ExportFileSummary {
   /**
    * The first segment's manifest, but its end (`upto`, `upto_hash`) and restore count the last
    * segment's: where the file ends, and the count when the last segment was exported (§8). The
-   * export time and the pending deletions are the first's, and so is `events`, which nothing reads
+   * export time and the pending deletions are the first's (which deletions are placeholders is
+   * {@link ExportFileSummary.placeholders}), and so is `events`, which nothing reads
    * (the whole file's count is {@link ExportFileSummary.events}).
    */
   readonly manifest: ExportManifest;
@@ -114,6 +115,11 @@ export interface ExportFileSummary {
   readonly upto: Seq;
   readonly events: number;
   readonly segments: number;
+  /**
+   * The `deletion.confirmed` whose content the file holds as placeholders, ascending: judged by the
+   * blocks, not by the manifest's `pending_deletions` (§5.2), which only the first segment's gives.
+   */
+  readonly placeholders: readonly Seq[];
 }
 
 type Obj = Record<string, unknown>;
@@ -198,6 +204,8 @@ export class ExportFileReader {
   private readonly awaitingTombstone = new Map<Seq, Set<string>>();
   /** `deletion.confirmed` `seq` → the placeholders naming it, as `seq/path`. */
   private readonly awaitingConfirmation = new Map<Seq, Set<string>>();
+  /** Every `deletion.confirmed` a placeholder named, kept once it is resolved. */
+  private readonly placeholderOf = new Set<Seq>();
 
   line(text: string): ExportedEvent | undefined {
     let v: unknown;
@@ -261,6 +269,7 @@ export class ExportFileReader {
       upto: this.lastSeq ?? this.first.upto,
       events: this.count,
       segments: this.segments,
+      placeholders: [...this.placeholderOf].sort((a, b) => a - b),
     };
   }
 
@@ -391,8 +400,11 @@ export class ExportFileReader {
         add(this.awaitingTombstone, b.by, at);
         return;
       case "placeholder":
-        if (b.of <= seq) throw this.atBlock(at, "a placeholder of a deletion before it");
+        // A deletion lists blocks of its own (the impact summary, 03-deletion «由源数据派生出的内容»):
+        // a placeholder may name the event it is in, settled by `resolves` below.
+        if (b.of < seq) throw this.atBlock(at, "a placeholder of a deletion before it");
         add(this.awaitingConfirmation, b.of, at);
+        this.placeholderOf.add(b.of);
         return;
     }
   }

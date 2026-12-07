@@ -197,12 +197,14 @@ export async function derivedPositions(
   // deleted contribution, this deletion's or an earlier one's not withdrawn (03-deletion
   // «由源数据派生出的内容»: "持有它的那一次的来源被删除、且分组因删除变空时清除", not both in the
   // same deletion): a holder registered from rows no deletion takes away is not listed. An earlier
-  // deletion's reach shows as the holder's `checksum` listed by a pending deletion or removed (a
-  // write holding a key always has one, and it is listed whenever its read set is reached).
+  // deletion's reach is read off the holder's read set itself (`readsTakenEarlier`), not off its
+  // `checksum`: a holder written after that deletion was never reached by it.
+  const emptiedHolders = input.emptied.flatMap((p) => holders.get(p) ?? []);
+  const readTakenEarlier = await readsTakenEarlier(tx, emptiedHolders);
   for (const partition of input.emptied) {
     const holder = holders.get(partition);
     if (holder === undefined) continue;
-    if (reached.has(holder) || (await checksumTaken(tx, holder))) add(holder, "key");
+    if (reached.has(holder) || readTakenEarlier.has(holder)) add(holder, "key");
   }
   if (candidates.size === 0) return [];
   // Only the blocks there and not removed, one event at a time (few: the derived writes reached).
@@ -218,13 +220,47 @@ export async function derivedPositions(
   return [...candidates.entries()].filter(([k]) => present.has(k)).map(([, v]) => v);
 }
 
-/** Whether a deletion not withdrawn lists or removed the `checksum` of a derived write. */
-async function checksumTaken(tx: ReadTx, seq: number): Promise<boolean> {
-  const r = await tx.query(
-    `SELECT 1 FROM content c WHERE c.seq = $1 AND c.path = 'checksum'
-       AND (c.removed_by IS NOT NULL
-         OR EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = 'checksum'))`,
-    [seq],
+/**
+ * Of the derived writes `seqs`, those whose read set holds a contribution a deletion not withdrawn
+ * took away: on a base table the write reads (`derived_reads`), a `write.base` at or before its
+ * `read_pos` with a contribution block listed by a deletion still pending or removed: a field
+ * item's (`fields/…`), or an interval's (`span/…`), an existence interval's included (a deletion
+ * that takes only an interval revoke's interval source lists its `span/existence/<k>` and no
+ * `fields/…` block) (09 §5.7: "它自己的读集里有贡献被删除", the deletion this one or an earlier one;
+ * judged by table and position, not by group). A `span/…` block a deletion lists only to restate
+ * it counts too: it lists more, never less.
+ *
+ * Driven by the blocks taken, not by the base writes: the pending ones from `pending_blocks`, the
+ * removed ones from the `positions` of the tombstones (`deletion.executed`, by `events`' type index;
+ * every removed block is listed by the tombstone that removed it, 09 §3.2), each joined to its
+ * event by key; per base table the earliest `write.base` with one, compared with each read's
+ * `read_pos`. One query for all of them; it reads block addresses only, never a body but the
+ * tombstones' `positions`. Its cost grows with the blocks pending and the positions the tombstones
+ * list, not with the content of the store.
+ */
+async function readsTakenEarlier(tx: ReadTx, seqs: readonly number[]): Promise<Set<number>> {
+  if (seqs.length === 0) return new Set();
+  const r = await tx.query<{ derived_seq: unknown }>(
+    `WITH reads AS (
+       SELECT derived_seq, base_table_id, read_pos FROM derived_reads WHERE derived_seq = ANY($1)
+     ), taken AS (
+       SELECT p.seq FROM pending_blocks p
+       WHERE p.path LIKE 'fields/%' OR p.path LIKE 'span/%'
+       UNION
+       SELECT (x ->> 'seq')::bigint FROM events t
+         JOIN content tc ON tc.seq = t.seq AND tc.path = 'positions' AND tc.body IS NOT NULL
+         CROSS JOIN LATERAL jsonb_array_elements(tc.body::jsonb) x
+       WHERE t.type = 'deletion.executed'
+         AND (x ->> 'path' LIKE 'fields/%' OR x ->> 'path' LIKE 'span/%')
+     ), earliest AS (
+       SELECT e.target_table, min(e.seq) AS seq FROM taken
+         JOIN events e ON e.seq = taken.seq AND e.type = 'write.base'
+       WHERE e.target_table IN (SELECT base_table_id FROM reads)
+       GROUP BY e.target_table
+     )
+     SELECT DISTINCT d.derived_seq FROM reads d
+       JOIN earliest m ON m.target_table = d.base_table_id AND m.seq <= d.read_pos`,
+    [seqs] as never,
   );
-  return r.rows.length > 0;
+  return new Set(r.rows.map((x) => Number(x.derived_seq)));
 }

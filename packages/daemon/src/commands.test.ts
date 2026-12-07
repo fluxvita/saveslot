@@ -205,7 +205,7 @@ describe("init", () => {
       testBackend({
         formatUpgrade: {
           format: before.format + 1,
-          steps: [{ from: before.format, sql: "CREATE TABLE up_x (x int);" }],
+          steps: [{ from: before.format, statements: ["CREATE TABLE up_x (x int)"] }],
         },
       }),
     );

@@ -14,6 +14,7 @@ import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import {
+  checkedAtRestore,
   type LogDeletion,
   type LogDeletionState,
   type ReconcileAction,
@@ -39,7 +40,7 @@ export type RegistryReconciled =
   | { readonly kind: "log_behind_registry"; readonly mismatches: readonly RegistryMismatch[] };
 
 /** A deletion as the log has it: the `deletions` table `apply` keeps from the log's events. */
-interface LoggedDeletion {
+export interface LoggedDeletion {
   readonly id: string;
   readonly kind: string;
   readonly state: Exclude<LogDeletionState, "none">;
@@ -47,7 +48,7 @@ interface LoggedDeletion {
   readonly confirmedSeq: Seq;
 }
 
-async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
+export async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
   const r = await tx.query<{
     id: string;
     kind: string;
@@ -65,10 +66,27 @@ async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
 }
 
 /**
- * A registry entry made from the log, for a deletion the registry lacks: its sources and positions
- * from its `deletion.confirmed` event (09 §5.9 `target`, `positions`: metadata, never removed).
+ * The restore counts of the log's `tenant.restored` events: an "absent at restore" mark holds while
+ * the log has the restore it names (03-deletion «恢复时不在日志里»). Import events do not count.
  */
-async function entryFromLog(
+async function restoreCountsInLog(tx: ReadTx): Promise<Set<number>> {
+  const r = await tx.query<{ header: string }>(
+    "SELECT header FROM events WHERE type = 'tenant.restored'",
+  );
+  const counts = new Set<number>();
+  for (const row of r.rows) {
+    const n = (JSON.parse(row.header) as { restore_count?: unknown }).restore_count;
+    if (typeof n === "number") counts.add(n);
+  }
+  return counts;
+}
+
+/**
+ * A registry entry made from the log, for a deletion the registry lacks (here, and at an import's
+ * step ⑥): its sources and positions from its `deletion.confirmed` event (09 §5.9 `target`,
+ * `positions`: metadata, never removed).
+ */
+export async function entryFromLog(
   tx: ReadTx,
   d: LoggedDeletion,
   state: DeletionEntry["state"],
@@ -111,15 +129,18 @@ export async function reconcileDeletionRegistry(o: {
       deletion: d.id as DeletionId,
       state: d.state,
     }));
-    const plan = reconcileDeletions(entries, log);
+    const restoreCounts = await restoreCountsInLog(tx);
+    const plan = reconcileDeletions(entries, log, restoreCounts);
     if (plan.needsRestore) {
-      const entryOf = new Map(entries.map((e) => [e.deletion as string, e.state]));
+      const entryOf = new Map(entries.map((e) => [e.deletion as string, e]));
       const logOf = new Map(logged.map((d) => [d.id, d.state]));
       const ids = [...new Set([...entryOf.keys(), ...logOf.keys()])].sort();
       const mismatches = ids.flatMap((id): RegistryMismatch[] => {
-        const registry = entryOf.get(id) ?? "absent";
+        const entry = entryOf.get(id);
+        const registry = entry?.state ?? "absent";
         const state = logOf.get(id) ?? "none";
-        return reconcileStep(registry, state).kind === "impossible"
+        return reconcileStep(registry, state, checkedAtRestore(entry, restoreCounts)).kind ===
+          "impossible"
           ? [{ deletion: id as DeletionId, registry, log: state }]
           : [];
       });

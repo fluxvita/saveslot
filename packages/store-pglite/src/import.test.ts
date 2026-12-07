@@ -206,6 +206,7 @@ describe("a file replayed into an empty storage", () => {
         importedUpto: tail?.seq,
         events: tail?.seq,
         segments: 1,
+        placeholders: [],
       });
       expect(await staging.store.read(replicated)).toEqual(await source.read(replicated));
       expect(await staging.store.read((tx) => verifyLog(tx))).toEqual(

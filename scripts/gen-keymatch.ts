@@ -1,4 +1,4 @@
-// Generates packages/kernel/src/request/keymatch/data.ts, the Unicode data of keymatch@1, from the
+// Generates packages/schema-core/src/request/keymatch/data.ts, the Unicode data of keymatch@1, from the
 // Unicode Character Database 17.0.0 in third_party/unicode/17.0.0 (as published, unchanged).
 //
 // docs/zh-CN/spec/03-data-model/10-types-and-units.md «相近的键»: the data is fixed with keymatch@1
@@ -20,7 +20,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const DIR = new URL("../third_party/unicode/17.0.0/", import.meta.url);
-const OUT = new URL("../packages/kernel/src/request/keymatch/data.ts", import.meta.url);
+const OUT = new URL("../packages/schema-core/src/request/keymatch/data.ts", import.meta.url);
 export const VERSION = "17.0.0";
 /** The files read, by name. */
 export const FILES = [

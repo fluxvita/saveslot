@@ -1,6 +1,6 @@
 # 决定稿：拿不到授权的 PostgreSQL 上，残留清理用重建，能保证到哪一步
 
-> 状态：已采纳（2026-11-28，选 A）。
+> 状态：已采纳（2026-11-28，选 A）。**补记（2026-12-05）**：同实例新库重建改为**候选，第一版不提供**（规格 07-scope-v1 风险 7）。拿不到授权的 PostgreSQL 上，第一版不做原地清理：清理一开头就以 `purge_permission` 拒绝，拒绝与服务日志 `residue_cleanup_not_done` 带着缺的各项（02 §7「拿不到下一节的权限时」）。下文第 5 节第 3、4 条（回执的 `method: "rebuild"`、doctor 的重建那一行）不实现；回执与 `saveslot doctor` 的说法改由残留清理接到期执行的那一步写，口径是「没清、缺哪一项」。第 2 节的实测与第 5 节其余各条，留作以后提供重建时的依据。
 > 涉及：`spec/02-architecture.md` §7「物理删除按时执行」「残留清理的做法」「残留清理在 PostgreSQL 上需要的权限」、§9「自部署的前提」；`spec/07-scope-v1.md` 第 7 项实验的退路；`spec/03-data-model/03-deletion.md`「明文残留清单」；自部署指南（`guide/13-self-hosting.md`，中英两版）；删除回执、`saveslot doctor`。
 > 改的是对用户的删除保证在一类部署上的说法，不改事件格式，不改内核不变量。对照 K1–K14（[`../../spec/02-architecture.md`](../../spec/02-architecture.md) §3）核对过，相关的一条：K11（由源数据派生出的内容都在级联范围内）。它管的是 saveslot 能清的地方；本稿说的是 saveslot 清不了、也核对不了的两处，不缩小 K11。其余各条不涉及。
 > 依据：实验 7 的结果报告（[`../experiments/exp-7-residue-cleanup.md`](../experiments/exp-7-residue-cleanup.md)），含本稿补的候选 D′。
@@ -59,11 +59,11 @@
    - 实例的预写日志：被删原文在旧的日志段里留到它们被回收并被新写入覆盖为止。时长取决于实例自己的检查点与写入量，saveslot 不能强制，也核对不了。D′ 的实测量级见第 2 节。
    - 托管方的备份与日志归档：按托管方的保留期留着，saveslot 管不到。这一条与 03-deletion「托管服务的静态加密不改变删除的做法」里「备份里的旧数据仍要等保留期过了才消失」是同一类。
    - 文件系统空闲块与固态硬盘：与原地清理相同，不处理，如实说明。
-3. **删除回执**（这项删除执行之后，用的是重建时）在 `residue` 里写这一段，原话：
+3. **（不实现，见文首补记）删除回执**（这项删除执行之后，用的是重建时）在 `residue` 里写这一段，原话：
    - `method`: `"rebuild"`
    - `note`: `"The deleted content was removed from this tenant's database, which was rebuilt; it was not writable for {duration}. Copies can remain in the database server's write-ahead log until the server recycles it, and in your provider's backups until their retention ends; saveslot cannot force or check either."`
    - 中文说明：被删内容已从这个租户的数据库里清掉（重建，期间不可写 {duration}）。数据库服务器的预写日志里在服务器回收之前、托管方备份里在保留期结束之前，可能还有副本；这两样 saveslot 无法强制，也无法核对。
-4. **`saveslot doctor`** 在用重建的部署上写一行（提醒，不是不通过），原话：
+4. **（不实现，见文首补记）`saveslot doctor`** 在用重建的部署上写一行（提醒，不是不通过），原话：
    - `"residue clean-up: rebuild (missing: {grants}). Deleted content is removed from tenant databases; the server's write-ahead log and your provider's backups keep it until they are recycled or expire. Grant {grants} to clean up in place."`
    - 中文说明：残留清理用重建，缺 {grants}。被删内容会从租户数据库里清掉；服务器的预写日志与托管方备份要等回收或过期。补上 {grants} 就能原地清理。
 5. **自部署指南**删去「saveslot 照样能删干净」，改成第 2 条的三处说法，并写明托管实例上授权给不了时就是这样。

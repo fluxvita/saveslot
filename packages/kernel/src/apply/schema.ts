@@ -33,6 +33,7 @@ import { derivedLayout, evaluationRefusal } from "../rules/index.ts";
 import { isKnownRsqlVersion } from "../rules/version.ts";
 import { type TableMap, tableMapOf, tightenedOf } from "./convert.ts";
 import { derivedTableDdl } from "./derived.ts";
+import { indexAlignment, indexSet } from "./indexes.ts";
 import { ApplyError, type Backfill, type Change } from "./model.ts";
 import { fold } from "./names.ts";
 
@@ -66,6 +67,8 @@ function fieldColumns(f: CompiledBaseField): string[] {
  * interval). Names come from `physical.table`, which the event's shape check pins to
  * `t_<table>_v<since>`.
  *
+ * Then the kernel's indexes on both (./indexes.ts `indexSet`).
+ *
  * Not yet: the internal date column of a `zoned_datetime` field (with the time zone database
  * version in `meta`), which the read path adds.
  */
@@ -92,7 +95,14 @@ export function baseTableDdl(t: CompiledBaseTable): string {
         ...fields,
         "PRIMARY KEY (entity_id, valid_from)",
       ]
-    : [`row_id ${T} PRIMARY KEY`, "revoked BOOLEAN NOT NULL DEFAULT FALSE", ...fields];
+    : [
+        `row_id ${T} PRIMARY KEY`,
+        "revoked BOOLEAN NOT NULL DEFAULT FALSE",
+        ...fields,
+        // Timeless tables: the row's latest version (its `ver`'s operation), for the default
+        // order. Last and nullable, as the upgrade to format 6 adds it (`ADD COLUMN`).
+        ...(t.time.type === "none" ? ["last_ver BIGINT"] : []),
+      ];
   const version = [
     `row_id ${T} NOT NULL`, // row or entity ID
     `field_id ${T} NOT NULL`, // field ID, or 'existence'
@@ -115,6 +125,7 @@ export function baseTableDdl(t: CompiledBaseTable): string {
     `CREATE TABLE "${name}" (\n  ${business.join(",\n  ")}\n);`,
     `CREATE TABLE "${name}__ver" (\n  ${version.join(",\n  ")}\n);`,
     `CREATE INDEX "${name}__ver_row" ON "${name}__ver" (row_id, rec_from);`,
+    ...indexSet(t).values(),
   ].join("\n");
 }
 
@@ -614,6 +625,14 @@ function planSwitchFrom(
         : {}),
     };
   });
+  // Base tables the version keeps on the same physical table: their indexes aligned with the new
+  // definition (a change to `duplicate_keys` changes them on a table already written).
+  const aligned = c.tables.flatMap((x): string[] => {
+    const was = prev.tables.find((y) => y.id === x.id);
+    return x.kind === "base" && was?.kind === "base" && was.physical.table === x.physical.table
+      ? [...indexAlignment(was, x)]
+      : [];
+  });
   const listed = new Set(rebuilt);
   for (const path of Object.keys(present)) {
     const m = /^(?:backfill_rows|backfill|tables)\/(t[0-9]+)(?:\/|$)/.exec(path);
@@ -627,6 +646,7 @@ function planSwitchFrom(
       kind: "ddl",
       sql: [
         ...built.map(baseTableDdl),
+        ...aligned,
         ...derived.map((x) => derivedTableDdl(x, (type) => COLUMN_TYPES[type])),
       ].join("\n"),
     },

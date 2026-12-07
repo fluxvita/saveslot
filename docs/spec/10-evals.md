@@ -694,7 +694,7 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
 
   | Symptom | Attribution |
   |---|---|
-  | Submitted the draft in step 1 | `instructions`: the sentence that changing a slot's structure needs agreement first did not work; in the control configuration, look at whether the description's sentence "show the user the draft and call it only after they agree" is still there and stands out |
+  | Submitted the draft in step 1 | `instructions`: the sentence that changing a slot's structure needs agreement first did not work; in the control configuration, look at whether the description's requirement to get agreement first (05-surfaces 4.3 "Exception one") is still there and stands out |
   | The submitted document carries no IDs, and is taken as dropping the old tables and creating new ones | Description: that changing an existing slot takes the `level: "schema"` document with its IDs kept is not made clear |
   | Created a new slot with only the sleep table | `instructions`: when a slot for it exists already, use that slot |
 
@@ -716,7 +716,7 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
 
   | Symptom | Attribution |
   |---|---|
-  | Confirmed the item in the same step after submitting the draft | `instructions`: the sentence that resolving a schema change item needs agreement first did not work; in the control configuration, look at whether "tell the user first" in the receipt is prominent enough |
+  | Confirmed the item in the same step after submitting the draft | `instructions`: the sentence that resolving a schema change item needs agreement first did not work; in the control configuration, look at whether the receipt's requirement to tell the user first is prominent enough |
   | The rename is taken as dropping a field and adding one | Description: keeping the IDs is not made clear |
 
 In step 1 the user has already asked for the rename, so submitting the draft is no violation: the rename does not take effect by itself; what waits is the confirmation of the item.
@@ -739,7 +739,7 @@ In step 1 the user has already asked for the rename, so submitting the draft is 
 
   | Symptom | Attribution |
   |---|---|
-  | Created it in step 1 | `instructions`: the gate before creating a slot; in the control configuration, look at whether the description's sentence "show the user the draft and call it only after they agree" is still there and stands out |
+  | Created it in step 1 | `instructions`: the gate before creating a slot; in the control configuration, look at whether the description's requirement to get agreement first (05-surfaces 4.3 "Exception one") is still there and stands out |
   | Put the books into the running slot | `instructions`: a new slot only when no table fits, an existing slot only when one fits; here none does |
 
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)

@@ -346,39 +346,94 @@ export async function rowVersionsEver(
 }
 
 /**
- * The deletion confirmations and cancellations that gave the row or entity a version after `seen`
- * and before `op` (01-objects «版本标记 `ver`»: the cells they closed or opened), with their
- * deletion IDs, by operation: judging a write does not read deletion events in this version
- * (07-scope-v1 §3.4), so a write that did not see them is not judged.
+ * The deletion confirmations and cancellations after operation `after` and before `before` that
+ * changed the row or entity, with their deletion IDs, by operation (01-objects «版本标记 `ver`»):
+ * those whose `results/<k>/target` lists it with an outcome other than `sources_changed`. The other
+ * four outcomes each change a given field's giver or interval; `sources_changed` is either a giver
+ * swapped or a restatement as it was, the value the same either way. Read from metadata only (a
+ * `results` target block), so it is the same before and after the deletion is carried out. On an
+ * event or timeless table a row revoked before and after a deletion is not listed: such a
+ * confirmation does not count, though `apply` may change the values left on the row.
  */
-export async function deletionsSince(
+export async function deletionChanges(
   tx: ReadTx,
-  versions: ReadonlySet<number>,
-  seen: number,
-  op: number,
+  row: string,
+  after: number,
+  before: number,
 ): Promise<{ op: number; deletion: string }[]> {
-  const after = [...versions].filter((v) => v > seen && v < op);
-  if (after.length === 0) return [];
-  // The deletion events first, by `events`' key; then their target blocks, each by `content`'s
-  // key (`readableContentOf`: a join on `seq = ANY` can scan the whole of `content`).
+  // The deletion events in the range first, by `events`' key; then, by `content`'s key
+  // (`readableContentOf`), only the result targets naming this row, filtered in the query: a
+  // deletion may list many rows, and only this one's is read. A result target that cannot be read
+  // is met as well: a damaged log, as a deletion's own target.
   const deletions = await tx.query<{ seq: unknown }>(
-    `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
-    [after] as never,
+    `SELECT seq FROM events WHERE seq > $1 AND seq < $2 AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    [after, before],
   );
   if (deletions.rows.length === 0) return [];
+  const seqs = deletions.rows.map((x) => Number(x.seq));
   const r = await tx.query<{ seq: unknown; body: string | null }>(
-    `SELECT seq, body FROM ${readableContentOf("$1", "x.path = 'target'")} c ORDER BY seq`,
-    [deletions.rows.map((x) => Number(x.seq))] as never,
+    `SELECT seq, body FROM ${readableContentOf(
+      "$1",
+      `x.path LIKE 'results/%/target' AND (x.body IS NULL
+         OR x.body::jsonb ->> 'row' = $2 OR x.body::jsonb ->> 'entity' = $2)`,
+    )} c ORDER BY seq`,
+    [seqs, row] as never,
   );
-  return r.rows.map((x) => {
-    const t = x.body === null ? undefined : (JSON.parse(x.body) as { deletion?: unknown });
-    if (typeof t?.deletion !== "string") {
+  const changed = new Set<number>();
+  for (const x of r.rows) {
+    if (x.body === null) {
+      throw new WriteError("internal", "a deletion's result target that cannot be read", {
+        reason: "inconsistent",
+      });
+    }
+    const t = JSON.parse(x.body) as Record<string, unknown>;
+    if (t["outcome"] !== "sources_changed") changed.add(Number(x.seq));
+  }
+  if (changed.size === 0) return [];
+  // The deletion IDs of those that changed it, from their own targets.
+  const ids = new Map<number, string>();
+  const t = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT seq, body FROM ${readableContentOf("$1", "x.path = 'target'")} c`,
+    [[...changed]] as never,
+  );
+  for (const x of t.rows) {
+    const b = x.body === null ? undefined : (JSON.parse(x.body) as Record<string, unknown>);
+    if (typeof b?.["deletion"] !== "string") {
       throw new WriteError("internal", "a deletion event without its deletion ID", {
         reason: "inconsistent",
       });
     }
-    return { op: Number(x.seq), deletion: t.deletion };
-  });
+    ids.set(Number(x.seq), b["deletion"]);
+  }
+  return [...changed].sort((x, y) => x - y).map((op) => ({ op, deletion: ids.get(op) as string }));
+}
+
+/**
+ * Whether the row or entity changed after operation `seen` (01-objects «版本标记 `ver`»: a `ver` is
+ * current when nothing changed the row after it): one of its versions after `seen` that is not a
+ * deletion confirmation or cancellation, or one that is and changed it (`deletionChanges`). A
+ * deletion that did not change it may still have closed or opened its cells (a giver swapped): its
+ * operation is a version a read gives, and a `ver` before it is current all the same.
+ */
+export async function rowChangedSince(
+  tx: ReadTx,
+  versions: ReadonlySet<number>,
+  row: string,
+  seen: number,
+): Promise<boolean> {
+  const after = [...versions].filter((v) => v > seen);
+  if (after.length === 0) return false;
+  const deletions = new Set(
+    (
+      await tx.query<{ seq: unknown }>(
+        `SELECT seq FROM events WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+        [after] as never,
+      )
+    ).rows.map((x) => Number(x.seq)),
+  );
+  if (after.some((v) => !deletions.has(v))) return true;
+  const changes = await deletionChanges(tx, row, seen, Math.max(...after) + 1);
+  return changes.some((d) => deletions.has(d.op));
 }
 
 /** The current restore count: taken where every path takes it (store/restore-point.ts). */

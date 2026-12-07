@@ -1,0 +1,64 @@
+{
+  "name": "@fluxvita/saveslot-schema-core",
+  "version": "0.3.0",
+  "description": "Reading schema documents and checking the values a write carries, as the kernel does, without the kernel and its storage.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fluxvita/saveslot.git",
+    "directory": "packages/schema-core"
+  },
+  "homepage": "https://github.com/fluxvita/saveslot#readme",
+  "bugs": "https://github.com/fluxvita/saveslot/issues",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./request": {
+      "source": "./src/request/index.ts",
+      "types": "./dist/request/index.d.ts",
+      "default": "./dist/request/index.js"
+    },
+    "./schema": {
+      "source": "./src/schema/index.ts",
+      "types": "./dist/schema/index.d.ts",
+      "default": "./dist/schema/index.js"
+    },
+    "./time": {
+      "source": "./src/time/index.ts",
+      "types": "./dist/time/index.d.ts",
+      "default": "./dist/time/index.js"
+    },
+    "./values": {
+      "source": "./src/values/index.ts",
+      "types": "./dist/values/index.d.ts",
+      "default": "./dist/values/index.js"
+    },
+    "./fold": {
+      "source": "./src/fold.ts",
+      "types": "./dist/fold.d.ts",
+      "default": "./dist/fold.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.fixture.*",
+    "!dist/.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=24.22.1 <25 || >=26.12.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@fluxvita/saveslot-contract-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@fluxvita/saveslot-reference": "workspace:*",
+    "fast-check": "4.10.2"
+  }
+}

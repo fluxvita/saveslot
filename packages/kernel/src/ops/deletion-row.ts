@@ -107,16 +107,30 @@ export interface RowInputs {
   readonly keptEffective: ReadonlySet<string>;
   /** The deletion events that touched the row. */
   readonly touchedBy: readonly Seq[];
+  /**
+   * With a deletion being cancelled (`rowInputs`' `cancelling`): its restatements and those of the
+   * deletions cancelled before it, on the row (`onlyCancelledGave`), and the items whose last
+   * interval block came from it (09 §5.9 rule 3: its restatements not as dropped, not restated
+   * again by a later event in force).
+   */
+  readonly cancelling?: {
+    readonly cancelledGave: readonly Restatement[];
+    readonly fromCancelled: ReadonlySet<string>;
+  };
 }
 
 /**
  * The deletion replay's inputs for one row: `events`, the row's own (`rowEvents`); `prior`, the
  * slot's deletions. Refused (`PriorRefusal`) where this version does not read the row.
+ * `cancelling`: the ID of a pending deletion being cancelled: the inputs are then those of the log
+ * without it (03-deletion «撤回»: the deletion cancelled no longer counts): not among the pending,
+ * its blocks not counted (09 §5.7), with what `RowInputs.cancelling` gives besides.
  */
 export function rowInputs(
   ctx: RowContext,
   events: readonly StoredEvent[],
   prior: PriorLog,
+  cancelling?: string,
 ): RowInputs | PriorRefusal {
   // The item events a deletion or cancellation appended after its own event (same operation):
   // not the row's operations. An item.refreshed re-giving candidates is one of them.
@@ -150,7 +164,9 @@ export function rowInputs(
     if (after !== undefined) return { kind: "ops_after_deletion", op: after.header.op ?? 0 };
   }
   const byId = new Map(prior.deletions.map((d) => [d.id, d]));
-  const pending = prior.deletions.filter((d) => d.state === "pending");
+  // The deletion being cancelled counts as cancelled already: its blocks are not counted.
+  const stateOf = (d: PriorDeletion) => (d.id === cancelling ? "cancelled" : d.state);
+  const pending = prior.deletions.filter((d) => stateOf(d) === "pending");
   const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted]));
   const idOf = (r: DeletionRecord) => r.id;
   const latestWith = (skipPending: boolean): LatestGiven => {
@@ -162,7 +178,11 @@ export function rowInputs(
       if (r.kind === "deletion") {
         const d = byId.get(idOf(r));
         // A cancelled deletion's blocks never count (09 §5.7); alone, nor the pending ones'.
-        if (d === undefined || d.state === "cancelled" || (skipPending && d.state === "pending"))
+        if (
+          d === undefined ||
+          stateOf(d) === "cancelled" ||
+          (skipPending && stateOf(d) === "pending")
+        )
           continue;
       }
       m = overlay(m, onRow(r.restated), gone, records);
@@ -183,5 +203,40 @@ export function rowInputs(
     latestAlone: latestWith(true),
     keptEffective,
     touchedBy,
+    ...(cancelling !== undefined
+      ? { cancelling: cancellingOf(decoded, byId, cancelling, onRow) }
+      : {}),
   };
+}
+
+/** See `RowInputs.cancelling`. */
+function cancellingOf(
+  decoded: readonly (DeletionRecord | CancellationRecord)[],
+  byId: ReadonlyMap<string, PriorDeletion>,
+  id: string,
+  onRow: (r: readonly Restatement[]) => Restatement[],
+): NonNullable<RowInputs["cancelling"]> {
+  const item = (r: Restatement) => `${r.item.event}/${r.item.target}/${r.item.k}`;
+  const cancelledBefore = (r: DeletionRecord) =>
+    r.id === id || byId.get(r.id)?.state === "cancelled";
+  const cancelledGave = decoded.flatMap((r) =>
+    r.kind === "deletion" && cancelledBefore(r) ? onRow(r.restated) : [],
+  );
+  const at = decoded.findIndex((r) => r.kind === "deletion" && r.id === id);
+  // Restated again by a later event in force: a later confirmation not cancelled, or a
+  // cancellation (its restatements count, 03-deletion «回掉的权威定义» step 6).
+  const later = new Set(
+    decoded
+      .slice(at + 1)
+      .filter((r) => !(r.kind === "deletion" && cancelledBefore(r)))
+      .flatMap((r) => onRow(r.restated).map(item)),
+  );
+  const own = at < 0 ? [] : onRow((decoded[at] as DeletionRecord).restated);
+  const fromCancelled = new Set(
+    own
+      .filter((r) => r.status !== "dropped")
+      .map(item)
+      .filter((k) => !later.has(k)),
+  );
+  return { cancelledGave, fromCancelled };
 }

@@ -10,6 +10,10 @@
 // - the derived table is the rule over the base rows as they now are;
 // - the mappings (`partitions`) are those the log's derived writes leave.
 //
+// Sometimes a pending deletion is cancelled: then the derived table is the rule over the base rows
+// again, a later deletion's `takenEarlier` leaves out what the cancelled one took away, and a
+// `key` the cancelled one listed is not due again (the reference's `CancellationEntry`).
+//
 // And the log replayed from nothing gives the same store. A deletion this version refuses (a row
 // written after an earlier deletion, …) is skipped, and counted: most samples must reach some.
 
@@ -34,6 +38,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import {
+  type CancellationEntry,
   type DeletionEntry,
   type DerivedEntry,
   type DerivedWritten,
@@ -113,7 +118,8 @@ type Step =
   | { readonly kind: "correct"; readonly pick: number; readonly kcal: number }
   | { readonly kind: "revoke"; readonly pick: number }
   | { readonly kind: "switch"; readonly to: RuleName }
-  | { readonly kind: "delete"; readonly picks: readonly number[] };
+  | { readonly kind: "delete"; readonly picks: readonly number[] }
+  | { readonly kind: "cancel"; readonly pick: number };
 
 /** Half under the rule's line of 100 after a switch, half over: groups the new rule drops are met. */
 const KCAL = fc.oneof(fc.integer({ min: 1, max: 100 }), fc.integer({ min: 101, max: 900 }));
@@ -151,6 +157,7 @@ const steps = fc.array(
         picks: fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
       }),
     },
+    { weight: 1, arbitrary: fc.record({ kind: fc.constant("cancel" as const), pick: fc.nat() }) },
   ),
   { minLength: 3, maxLength: 12 },
 );
@@ -207,23 +214,44 @@ async function derivedLog(upTo: number) {
     [upTo],
   );
   // The switches: each gives up the derived table's mappings (its rule changed, or it was made).
-  const entries: (DerivedEntry | SwitchEntry | DeletionEntry)[] = (
+  const entries: (DerivedEntry | SwitchEntry | DeletionEntry | CancellationEntry)[] = (
     await rows(
       "SELECT seq, COALESCE(op, seq) AS op FROM events WHERE type = 'schema.switched' AND seq <= $1",
       [upTo],
     )
   ).map((x) => ({ seq: Number(x["seq"]), op: Number(x["op"]), switched: [dailyId] }));
-  // The deletions, with the `key` blocks each lists.
+  // The deletions, with the `key` blocks each lists: its event's `positions` (a cancelled one's
+  // blocks are pending no more, its list stays in its event).
+  const keysOf = new Map<number, Set<number>>();
   for (const d of await rows(
     "SELECT seq FROM events WHERE type = 'deletion.confirmed' AND seq <= $1",
     [upTo],
   )) {
     const seq = Number(d["seq"]);
-    const keys = await rows(
-      "SELECT seq FROM pending_blocks WHERE deletion_seq = $1 AND path = 'key'",
+    const pos = await rows(
+      "SELECT body FROM content WHERE seq = $1 AND path = 'positions' AND body IS NOT NULL",
       [seq],
     );
-    entries.push({ seq, keysListed: new Set(keys.map((k) => Number(k["seq"]))) });
+    const listed = (
+      JSON.parse((pos[0]?.["body"] as string) ?? "[]") as { seq: number; path: string }[]
+    )
+      .filter((x) => x.path === "key")
+      .map((x) => x.seq);
+    keysOf.set(seq, new Set(listed));
+    entries.push({ seq, keysListed: new Set(listed) });
+  }
+  // The cancellations: the keys the deletion cancelled listed, released.
+  for (const c of await rows(
+    `SELECT e.seq, d.confirmed_seq FROM events e
+     JOIN content t ON t.seq = e.seq AND t.path = 'target'
+     JOIN deletions d ON d.id = (t.body::jsonb ->> 'deletion')
+     WHERE e.type = 'deletion.cancelled' AND e.seq <= $1`,
+    [upTo],
+  )) {
+    entries.push({
+      seq: Number(c["seq"]),
+      keysReleased: keysOf.get(Number(c["confirmed_seq"])) ?? new Set(),
+    });
   }
   const written: DerivedWritten[] = [];
   const keyOfSeq = new Map<number, string>();
@@ -280,6 +308,37 @@ const sourceIdOfOp = async (op: number) =>
     )
   )[0]?.["source_id"] as string | undefined;
 
+/**
+ * The refusals of this version the property's steps reach, by the step that raises them. The
+ * steps are meals, revocations, corrections, switches of the derived rule and deletions with their
+ * cancellations: no external key, premise, constant backfill or reference, no execution, no
+ * rebuild of the base table. A conflict is opened only by a stale write after a deletion changed
+ * the row's version, so its row was written after that deletion, which `ops_after_deletion` refuses
+ * first. So the one shape is a row written or decided on after an earlier deletion (07-scope-v1's
+ * list of what this version refuses): at the preview of the later deletion, or at the
+ * cancellation of the earlier one.
+ */
+const REFUSED: Readonly<Record<"preview" | "cancel", readonly string[]>> = {
+  preview: ["ops_after_deletion"],
+  cancel: ["ops_after_deletion"],
+};
+
+/**
+ * Whether `e` is a refusal the property expects at `step`, as the kernel raises it: `internal`
+ * with `reason: "not_implemented"` and a `kind` of `REFUSED[step]` (the service gives it callers as
+ * `not_in_this_version`). Its kind, or undefined: any other error, a refusal of another kind
+ * included, is not skipped.
+ */
+const refusedKind = (e: unknown, step: "preview" | "cancel"): string | undefined => {
+  const x = e as { code?: unknown; detail?: { reason?: unknown; kind?: unknown } };
+  return x.code === "internal" &&
+    x.detail?.reason === "not_implemented" &&
+    typeof x.detail.kind === "string" &&
+    REFUSED[step].includes(x.detail.kind)
+    ? x.detail.kind
+    : undefined;
+};
+
 const seen = {
   samples: 0,
   deletions: 0,
@@ -288,6 +347,10 @@ const seen = {
   switched: 0,
   keyChanged: 0,
   revoked: 0,
+  cancelled: 0,
+  cancelRefused: 0,
+  /** The kinds refused, at the preview and at a cancellation. */
+  refusedKinds: [] as string[],
 };
 /** The derived table's ID (the slot's second table: `t2`). */
 const dailyId = "t2";
@@ -318,7 +381,31 @@ async function run(plan: readonly Step[]): Promise<void> {
     /** Each row's version now, and the rows revoked. */
     const verOf = new Map<string, string>();
     const revoked = new Set<string>();
+    /** The deletions confirmed and still pending, each with the writes it took away. */
+    const pendingDeletions: { id: string; writes: (typeof writes)[number][] }[] = [];
     for (const st of plan) {
+      if (st.kind === "cancel") {
+        const d = pendingDeletions[st.pick % Math.max(pendingDeletions.length, 1)];
+        if (d === undefined) continue;
+        try {
+          await resolve(s.store, ctx(), { id: d.id, decision: "cancel" } as never, { anchor });
+        } catch (e) {
+          // A cancellation this version refuses (a row written after the deletion, …): skipped.
+          const kind = refusedKind(e, "cancel");
+          if (kind !== undefined) {
+            seen.cancelRefused++;
+            seen.refusedKinds.push(`cancel:${kind}`);
+            continue;
+          }
+          throw e;
+        }
+        pendingDeletions.splice(pendingDeletions.indexOf(d), 1);
+        for (const w of d.writes) w.deleted = false;
+        seen.cancelled++;
+        // The derived table is the rule over the base rows again.
+        expect(await derivedNow(rule.by)).toEqual(groupsOf(rule, await baseRows()));
+        continue;
+      }
       if (st.kind === "meal") {
         const r = (await write(s.store, ctx(), {
           sv,
@@ -353,11 +440,18 @@ async function run(plan: readonly Step[]): Promise<void> {
         const live = writes.filter((w) => !w.deleted);
         const w = live[st.pick % Math.max(live.length, 1)];
         if (w === undefined) continue;
-        const r = (await write(s.store, ctx(), {
-          sv,
-          evidence: [{ kind: "user_message", text: `correction ${++n}` }],
-          ops: [{ intent: "correct", table: "meals", row: w.row, set: { kcal: st.kcal } }],
-        })) as Any;
+        let r: Any;
+        try {
+          r = await write(s.store, ctx(), {
+            sv,
+            evidence: [{ kind: "user_message", text: `correction ${++n}` }],
+            ops: [{ intent: "correct", table: "meals", row: w.row, set: { kcal: st.kcal } }],
+          });
+        } catch (e) {
+          // A row revoked, or one a deletion removed: skipped as the operation refuses it.
+          if ((e as Any).code === undefined) throw e;
+          continue;
+        }
         if (r.ops?.[0]?.ver !== undefined) {
           writes.push({ op: r.seq, row: w.row, ver: r.ops[0].ver, deleted: false });
           verOf.set(w.row, r.ops[0].ver);
@@ -398,8 +492,12 @@ async function run(plan: readonly Step[]): Promise<void> {
         try {
           p = await previewDeletion(s.store, { sources });
         } catch (e) {
-          if ((e as Any).code === "not_in_this_version") {
+          // A deletion this version refuses (a row written after an earlier deletion, …): refused
+          // at the preview, before anything is appended; skipped.
+          const kind = refusedKind(e, "preview");
+          if (kind !== undefined) {
             seen.refused++;
+            seen.refusedKinds.push(`preview:${kind}`);
             continue;
           }
           throw e;
@@ -421,9 +519,11 @@ async function run(plan: readonly Step[]): Promise<void> {
           handle: "dc_test",
         })) as Any;
         const seq = receipt.seq as number;
-        // The base writes earlier deletions took away (none is withdrawn: the steps cancel none).
+        // The base writes earlier deletions took away, those cancelled since left out: a cancelled
+        // deletion's writes are no longer marked deleted.
         const earlier = writes.filter((w) => w.deleted).map((w) => w.op);
         for (const w of chosen) w.deleted = true;
+        pendingDeletions.push({ id: receipt.deletion.id as string, writes: chosen });
         seen.deletions++;
         const groupsAfter = groupsOf(rule, await baseRows());
         const emptiedKeys = [...groupsBefore.keys()].filter((k) => !groupsAfter.has(k));
@@ -482,6 +582,34 @@ afterAll(async () => {
   await scratch?.close();
 });
 
+describe("what the property skips as refused in this version", () => {
+  const refusal = (kind: string) =>
+    Object.assign(new Error("not implemented"), {
+      code: "internal",
+      detail: { reason: "not_implemented", kind },
+    });
+  it("its own shape at each step; another kind, another code or reason, not", () => {
+    expect(refusedKind(refusal("ops_after_deletion"), "preview")).toBe("ops_after_deletion");
+    expect(refusedKind(refusal("ops_after_deletion"), "cancel")).toBe("ops_after_deletion");
+    // A refusal the steps do not reach is thrown, not skipped: a new one is not swallowed.
+    for (const kind of ["executed_deletion_on_row", "items_restored", "cancellation_opens_item"]) {
+      expect(refusedKind(refusal(kind), "preview")).toBeUndefined();
+      expect(refusedKind(refusal(kind), "cancel")).toBeUndefined();
+    }
+    // The callers' code, or the kernel's code for another reason: not a refusal here.
+    const asCalled = Object.assign(new Error("x"), {
+      code: "not_in_this_version",
+      detail: { reason: "not_implemented", kind: "ops_after_deletion" },
+    });
+    const inconsistent = Object.assign(new Error("x"), {
+      code: "internal",
+      detail: { reason: "inconsistent", kind: "ops_after_deletion" },
+    });
+    expect(refusedKind(asCalled, "preview")).toBeUndefined();
+    expect(refusedKind(inconsistent, "preview")).toBeUndefined();
+  });
+});
+
 describe("deletions on a table a derived table reads, against the reference evaluator", () => {
   it("lists the derived blocks the reference works out, leaves the rule's result and the mappings it gives", async () => {
     // Counterexamples, fixed. The switch leaves the first day with no row (1 kcal), so no mapping:
@@ -524,6 +652,57 @@ describe("deletions on a table a derived table reads, against the reference eval
       { kind: "delete", picks: [0] },
       { kind: "delete", picks: [0] },
     ]);
+    // #458's review, for the cancellation: alpha's source deleted, that deletion cancelled, the
+    // group emptied by beta's: alpha's key is not listed (the cancelled deletion is not earlier).
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 500 },
+      { kind: "revoke", pick: 0 },
+      { kind: "meal", day: 0, course: 0, kcal: 300 },
+      { kind: "delete", picks: [0] },
+      { kind: "cancel", pick: 0 },
+      { kind: "delete", picks: [1] },
+    ]);
+    // A group emptied, back in the grace period with a key of its own, the deletion cancelled.
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 300 },
+      { kind: "delete", picks: [0] },
+      { kind: "meal", day: 0, course: 0, kcal: 200 },
+      { kind: "cancel", pick: 0 },
+      { kind: "meal", day: 1, course: 0, kcal: 100 },
+    ]);
+    // A deletion cancelled, the group emptied by the next: the cancelled one's key not due again.
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 300 },
+      { kind: "delete", picks: [0] },
+      { kind: "cancel", pick: 0 },
+      { kind: "meal", day: 0, course: 1, kcal: 200 },
+    ]);
+    // #567 (seed 7777): A on the first, revoked, its source deleted; B and C on the third; B
+    // revoked; C's source deleted. The third's group empties; its key is held by B's derived
+    // write, written after the first deletion, whose read set holds A's taken contribution: the
+    // reference lists it, as 09 §5.7 does.
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 300 },
+      { kind: "revoke", pick: 0 },
+      { kind: "delete", picks: [0] },
+      { kind: "meal", day: 2, course: 0, kcal: 400 },
+      { kind: "meal", day: 2, course: 1, kcal: 200 },
+      { kind: "revoke", pick: 0 },
+      { kind: "delete", picks: [1] },
+    ]);
+    // Seed 4's counterexample: a deletion cancelled, its row corrected twice, then deleted again.
+    // The row was written after the earlier (cancelled) deletion: this version refuses the second
+    // deletion at its preview (`ops_after_deletion`), and the property skips it, counted.
+    const refusedBefore = seen.refusedKinds.length;
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 1 },
+      { kind: "delete", picks: [0] },
+      { kind: "cancel", pick: 0 },
+      { kind: "correct", pick: 0, kcal: 101 },
+      { kind: "correct", pick: 0, kcal: 1 },
+      { kind: "delete", picks: [0] },
+    ]);
+    expect(seen.refusedKinds.slice(refusedBefore)).toEqual(["preview:ops_after_deletion"]);
     await fc.assert(
       fc.asyncProperty(steps, (plan) => run(plan)),
       {
@@ -539,5 +718,6 @@ describe("deletions on a table a derived table reads, against the reference eval
     expect(seen.switched).toBeGreaterThan(0);
     expect(seen.keyChanged).toBeGreaterThan(0);
     expect(seen.revoked).toBeGreaterThan(0);
+    expect(seen.cancelled).toBeGreaterThan(0);
   });
 });

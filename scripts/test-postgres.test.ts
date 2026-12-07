@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EXCLUDED, TESTED } from "./test-postgres.ts";
+import { CONNECTOR_CORE, EXCLUDED, TESTED } from "./test-postgres.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
 
@@ -21,10 +21,18 @@ describe("the run on PostgreSQL", () => {
     }
   });
 
-  it("is a script of the repository: pnpm test:postgres", () => {
+  it("is a script of the repository: pnpm test:postgres, and connector-core's alone", () => {
     const pkg = JSON.parse(readFileSync(resolve(REPO, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
     };
     expect(pkg.scripts["test:postgres"]).toBe("node scripts/test-postgres.ts");
+    expect(pkg.scripts["test:postgres:connector-core"]).toBe(
+      "node scripts/test-postgres.ts --connector-core",
+    );
+  });
+
+  it("runs connector-core's tests in the whole run too", () => {
+    expect(existsSync(resolve(REPO, CONNECTOR_CORE))).toBe(true);
+    expect(TESTED).toContain(CONNECTOR_CORE);
   });
 });
