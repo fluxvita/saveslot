@@ -76,8 +76,12 @@ const ALLOWED: Readonly<Record<string, { readonly uses: number; readonly why: st
     why: "the step's tests: the store before it holds the old tables, and one case breaks the chain in them",
   },
   "store-postgres/src/upgrade.test.ts": {
-    uses: 1,
-    why: "the step failing on PostgreSQL leaves the old tables; it lists which log tables are there",
+    uses: 3,
+    why: "the step failing on PostgreSQL leaves the old tables: which log tables are there, and another session's lock on one and a view on one, which the drop meets",
+  },
+  "kernel/src/upgrade/format-6-order.test.ts": {
+    uses: 2,
+    why: "the step's last statements are the drops of the old tables",
   },
   "kernel/src/content-readers.test.ts": {
     uses: 1,

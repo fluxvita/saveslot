@@ -75,6 +75,13 @@ export type LogTablesFault =
   | { readonly kind: "alter_value"; readonly seq: number; readonly path: string }
   /** The event's stored hash is `hash` (bytes when lowercase hex, else its text). */
   | { readonly kind: "header_hash"; readonly seq: number; readonly hash: string }
+  /**
+   * The block's stored checksum is `to` (bytes when lowercase hex, else its text), its value left:
+   * other bytes, the same hex as upper-case text, or an upper-case text normalized to bytes.
+   */
+  | { readonly kind: "checksum"; readonly seq: number; readonly path: string; readonly to: string }
+  /** A placeholder row copied as an empty block (`placeholder_of` left out). */
+  | { readonly kind: "placeholder_as_empty"; readonly seq: number; readonly path: string }
   /** The filtered reader does not filter by `pending_blocks`. */
   | { readonly kind: "unfiltered_reader" };
 
@@ -525,6 +532,19 @@ async function makeFault(tx: UpgradeTx, f: LogTablesFault): Promise<void> {
         [f.seq, f.hash],
       );
       return;
+    case "checksum":
+      await tx.query(
+        `UPDATE log_content SET checksum = ${asBytes("$3::text")},
+           checksum_text = ${asText("$3::text")} WHERE seq = $1 AND path = $2`,
+        [f.seq, f.path, f.to],
+      );
+      return;
+    case "placeholder_as_empty":
+      await tx.query("UPDATE log_content SET placeholder_of = NULL WHERE seq = $1 AND path = $2", [
+        f.seq,
+        f.path,
+      ]);
+      return;
     case "unfiltered_reader":
       return;
   }
@@ -579,6 +599,15 @@ export async function swapLogTables(tx: UpgradeTx, fault?: LogTablesFault): Prom
 
 /** The step's last part, before its commit: the old tables, read by no one any more. */
 export async function dropOldLogTables(tx: UpgradeTx): Promise<void> {
+  // Another session's transaction that has read an old table (a dump, a console, a report) holds a
+  // lock the drop waits for, while the step holds the tenant's: bounded as the residue clean-up's
+  // statements are. Past it the drop fails (55P03), the step rolls back whole and the store stays
+  // of format 5, upgraded at a later open. Set back after the drops: the bound is theirs only.
+  await tx.query(`SET LOCAL lock_timeout = '${DROP_LOCK_TIMEOUT}'`);
   await tx.query("DROP TABLE content");
   await tx.query("DROP TABLE events");
+  await tx.query("SET LOCAL lock_timeout TO DEFAULT");
 }
+
+/** How long dropping an old log table waits for another session's lock (PostgreSQL). */
+export const DROP_LOCK_TIMEOUT = "5s";

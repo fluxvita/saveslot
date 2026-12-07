@@ -5,7 +5,9 @@
 // fault made in the new tables (or in the step's filtered reader) fails the step with its class
 // and `seq`, the store left of format 5 and upgraded at the next open. After the upgrade, the
 // deletion's blocks stay unread until it is cancelled, and a block whose checksum format 5 held in
-// upper case is cleared whole and leaves nothing in the store's files. Fictional data.
+// upper case is cleared whole and leaves nothing in the store's files. The cases without a fault
+// run on PostgreSQL too, in its run (the test backend); the fault cases copy a local data
+// directory for each case, and run on PGlite only. Fictional data.
 
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -34,6 +36,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { requiredPaths } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
 import type { PgliteTenantStore } from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
 import { toFormat5 } from "./testing/format-5.fixture.ts";
@@ -497,216 +500,350 @@ describe("the log's tables in the step from format 5 to 6", () => {
         );
         expect(cleared.rows).toEqual([{ body: null, checksum: null, checksum_text: null }]);
         expect(await t.purgeResidue(["log_content"])).toEqual({ ok: true });
+        // The store's files are a local data directory's; on PostgreSQL they are the server's.
+        if (TEST_BACKEND !== "postgres")
+          expect({ value: filesWith(dir, body), checksum: filesWith(dir, upper) }).toEqual({
+            value: [],
+            checksum: [],
+          });
+      } finally {
+        await t.close();
+      }
+      if (TEST_BACKEND !== "postgres")
         expect({ value: filesWith(dir, body), checksum: filesWith(dir, upper) }).toEqual({
           value: [],
           checksum: [],
         });
-      } finally {
-        await t.close();
-      }
-      expect({ value: filesWith(dir, body), checksum: filesWith(dir, upper) }).toEqual({
-        value: [],
-        checksum: [],
-      });
     },
     T,
   );
 
-  describe("a fault in the new tables or in the step's filtered reader", () => {
-    /** The store of format 5 each case starts from, and the case's own copy of it. */
-    let base: string;
-    let dir: string;
-    /** Positions in the store, found at format 6 before it is taken back to 5. */
-    let at: {
-      present: { seq: number; path: string };
-      pending: { seq: number; path: string };
-      middle: number;
-      last: number;
-      beforeLastHash: string;
-    };
-    beforeAll(async () => {
-      const m = await made();
-      base = m.dir;
-      at = await m.s.read(async (tx) => {
-        const one = async (sql: string) => {
-          const r = (await tx.query<{ seq: unknown; path: string }>(sql)).rows[0];
-          if (r === undefined) throw new Error(`nothing for ${sql}`);
-          return { seq: Number(r.seq), path: r.path };
-        };
-        const present = await one(
-          `SELECT seq, path FROM log_content c WHERE body IS NOT NULL AND path LIKE 'ops/%'
-            AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
-            ORDER BY seq DESC, path LIMIT 1`,
-        );
-        // A data block, so an optional one: verify cannot tell it went missing.
-        const p = (
-          await tx.query<{ seq: unknown; path: string; type: string }>(
-            `SELECT p.seq, p.path, e.type FROM pending_blocks p JOIN log_events e ON e.seq = p.seq
-              ORDER BY p.seq, p.path LIMIT 1`,
+  it(
+    "a store with a placeholder row (as an import's staging storage has): upgraded, the row carried over as it was, verify and export the same",
+    async () => {
+      const { dir, s } = await made();
+      const block = await s.write(async (tx) => {
+        const r = (
+          await tx.query<{ seq: unknown; path: string }>(
+            `SELECT seq, path FROM log_content c WHERE body IS NOT NULL AND path LIKE 'ops/%'
+              AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
+              ORDER BY seq, path LIMIT 1`,
           )
         ).rows[0];
-        if (p === undefined) throw new Error("no pending block");
-        expect(requiredPaths(p.type)).not.toContain(p.path);
-        const pending = { seq: Number(p.seq), path: p.path };
-        const last = Number(
-          (await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM log_events")).rows[0]?.m,
+        if (r === undefined) throw new Error("no block");
+        const b = { seq: Number(r.seq), path: r.path };
+        await tx.query(
+          `UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, placeholder_of = $1
+            WHERE seq = $1 AND path = $2`,
+          [b.seq, b.path],
         );
-        const h = await tx.query<{ h: string }>(
-          "SELECT encode(header_hash, 'hex') AS h FROM log_events WHERE seq = $1",
-          [last - 1],
-        );
-        return {
-          present,
-          pending,
-          middle: Math.floor(last / 2),
-          last,
-          beforeLastHash: h.rows[0]?.h as string,
-        };
+        return b;
       });
-      await toFormat5(m.s);
-    }, T);
-    // A case whose fault the step fails to see upgrades its store: the next case is not left with
-    // a store of format 6.
-    beforeEach(() => {
-      dir = join(tempDir("saveslot-log-tables-fault-"), "tenant");
-      cpSync(base, dir, { recursive: true });
-    });
+      const before = await logOf(s);
+      await toFormat5(s);
 
-    /** Opens the store with `fault` in the step: what the open threw, and the store after. */
-    const failsWith = async (fault: LogTablesFault) => {
-      const e = await faulty(fault)
-        .open(ref(dir))
-        .then(
-          async (t) => {
-            await t.close();
-            return undefined;
-          },
-          (x: unknown) => x,
-        );
-      expect(e).toBeInstanceOf(PgliteStoreError);
-      const err = e as PgliteStoreError;
-      expect(err.code).toBe("upgrade_failed");
-      expect(err.sqlState).toBeUndefined();
-      // Left of format 5, its old tables there and no new ones.
-      const five = await atFormat5().open(ref(dir));
+      const t = await current().open(ref(dir));
       try {
-        expect({ format: await formatOf(five), tables: await tables(five) }).toEqual({
-          format: 5,
-          tables: ["content", "events"],
-        });
+        expect(await formatOf(t)).toBe(F);
+        expect(await logOf(t)).toEqual(before);
+        const row = await t.read((tx) =>
+          tx.query(
+            `SELECT body, checksum, checksum_text, removed_by, placeholder_of::text AS p
+              FROM log_content WHERE seq = $1 AND path = $2`,
+            [block.seq, block.path],
+          ),
+        );
+        expect(row.rows).toEqual([
+          {
+            body: null,
+            checksum: null,
+            checksum_text: null,
+            removed_by: null,
+            p: String(block.seq),
+          },
+        ]);
       } finally {
-        await five.close();
+        await t.close();
       }
-      return err.mismatch;
-    };
+    },
+    T,
+  );
 
-    it(
-      "a block dropped: block_presence at its event",
-      async () => {
-        expect(await failsWith({ kind: "drop_block", ...at.present })).toEqual({
-          class: "block_presence",
-          seq: at.present.seq,
+  // Each case copies the local data directory of one store of format 5.
+  describe.skipIf(TEST_BACKEND === "postgres")(
+    "a fault in the new tables or in the step's filtered reader",
+    () => {
+      /** The store of format 5 each case starts from, and the case's own copy of it. */
+      let base: string;
+      let dir: string;
+      /** Positions in the store, found at format 6 before it is taken back to 5. */
+      let at: {
+        present: { seq: number; path: string };
+        pending: { seq: number; path: string };
+        /** A block whose checksum format 5 holds in upper case, and its lowercase hex. */
+        upper: { seq: number; path: string; hex: string };
+        /** A placeholder row. */
+        placeholder: { seq: number; path: string };
+        /** The present block's checksum, lowercase hex. */
+        presentHex: string;
+        middle: number;
+        last: number;
+        beforeLastHash: string;
+      };
+      beforeAll(async () => {
+        const m = await made();
+        base = m.dir;
+        at = await m.s.write(async (tx) => {
+          const one = async (sql: string) => {
+            const r = (await tx.query<{ seq: unknown; path: string }>(sql)).rows[0];
+            if (r === undefined) throw new Error(`nothing for ${sql}`);
+            return { seq: Number(r.seq), path: r.path };
+          };
+          const present = await one(
+            `SELECT seq, path FROM log_content c WHERE body IS NOT NULL AND path LIKE 'ops/%'
+            AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
+            ORDER BY seq DESC, path LIMIT 1`,
+          );
+          // A data block, so an optional one: verify cannot tell it went missing.
+          const p = (
+            await tx.query<{ seq: unknown; path: string; type: string }>(
+              `SELECT p.seq, p.path, e.type FROM pending_blocks p JOIN log_events e ON e.seq = p.seq
+              ORDER BY p.seq, p.path LIMIT 1`,
+            )
+          ).rows[0];
+          if (p === undefined) throw new Error("no pending block");
+          expect(requiredPaths(p.type)).not.toContain(p.path);
+          const pending = { seq: Number(p.seq), path: p.path };
+          const last = Number(
+            (await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM log_events")).rows[0]?.m,
+          );
+          const h = await tx.query<{ h: string }>(
+            "SELECT encode(header_hash, 'hex') AS h FROM log_events WHERE seq = $1",
+            [last - 1],
+          );
+          const hexOf = async (b: { seq: number; path: string }) =>
+            (
+              await tx.query<{ h: string }>(
+                "SELECT encode(checksum, 'hex') AS h FROM log_content WHERE seq = $1 AND path = $2",
+                [b.seq, b.path],
+              )
+            ).rows[0]?.h as string;
+          // Two more blocks, neither the present one nor pending: one whose checksum is kept as
+          // upper-case text, one made a placeholder row.
+          const others = (
+            await tx.query<{ seq: unknown; path: string }>(
+              `SELECT seq, path FROM log_content c WHERE body IS NOT NULL AND path LIKE 'ops/%'
+              AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
+              AND NOT (seq = $1 AND path = $2)
+              ORDER BY seq, path LIMIT 2`,
+              [present.seq, present.path],
+            )
+          ).rows.map((r) => ({ seq: Number(r.seq), path: r.path }));
+          const [upperAt, placeholder] = others;
+          if (upperAt === undefined || placeholder === undefined) throw new Error("too few blocks");
+          const upperHex = await hexOf(upperAt);
+          await tx.query(
+            `UPDATE log_content SET checksum_text = upper(encode(checksum, 'hex')), checksum = NULL
+            WHERE seq = $1 AND path = $2`,
+            [upperAt.seq, upperAt.path],
+          );
+          await tx.query(
+            `UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, placeholder_of = $1
+            WHERE seq = $1 AND path = $2`,
+            [placeholder.seq, placeholder.path],
+          );
+          return {
+            present,
+            pending,
+            upper: { ...upperAt, hex: upperHex },
+            placeholder,
+            presentHex: await hexOf(present),
+            middle: Math.floor(last / 2),
+            last,
+            beforeLastHash: h.rows[0]?.h as string,
+          };
         });
-      },
-      T,
-    );
+        await toFormat5(m.s);
+      }, T);
+      // A case whose fault the step fails to see upgrades its store: the next case is not left with
+      // a store of format 6.
+      beforeEach(() => {
+        dir = join(tempDir("saveslot-log-tables-fault-"), "tenant");
+        cpSync(base, dir, { recursive: true });
+      });
 
-    it(
-      "an optional block a pending deletion lists dropped (verify cannot tell): block_presence at its event",
-      async () => {
-        expect(await failsWith({ kind: "drop_block", ...at.pending })).toEqual({
-          class: "block_presence",
-          seq: at.pending.seq,
-        });
-      },
-      T,
-    );
-
-    it(
-      "a present block marked removed: block_state",
-      async () => {
-        expect(await failsWith({ kind: "mark_removed", ...at.present, by: at.last })).toEqual({
-          class: "block_state",
-          seq: at.present.seq,
-        });
-      },
-      T,
-    );
-
-    it(
-      "a character of a header changed: header",
-      async () => {
-        expect(await failsWith({ kind: "alter_header", seq: at.middle })).toEqual({
-          class: "header",
-          seq: at.middle,
-        });
-      },
-      T,
-    );
-
-    it(
-      "an index column moved to a wrong value: index_columns",
-      async () => {
-        expect(await failsWith({ kind: "index_column", seq: at.middle })).toEqual({
-          class: "index_columns",
-          seq: at.middle,
-        });
-      },
-      T,
-    );
-
-    it(
-      "a value changed with its checksum: value",
-      async () => {
-        expect(await failsWith({ kind: "alter_value", ...at.present })).toEqual({
-          class: "value",
-          seq: at.present.seq,
-        });
-      },
-      T,
-    );
-
-    it(
-      "the filtered reader not filtering by pending_blocks: pending_readable at the first listed block",
-      async () => {
-        expect(await failsWith({ kind: "unfiltered_reader" })).toEqual({
-          class: "pending_readable",
-          seq: at.pending.seq,
-        });
-      },
-      T,
-    );
-
-    it(
-      "the last event's hash swapped for the one before: header_hash; then the same after a break earlier in the chain, which verify alone would not show; the next open upgrades",
-      async () => {
-        const swap = { kind: "header_hash", seq: at.last, hash: at.beforeLastHash } as const;
-        expect(await failsWith(swap)).toEqual({ class: "header_hash", seq: at.last });
-
-        // A break at the middle event (its stored hash not its header's), at format 5.
+      /** Opens the store with `fault` in the step: what the open threw, and the store after. */
+      const failsWith = async (fault: LogTablesFault) => {
+        const e = await faulty(fault)
+          .open(ref(dir))
+          .then(
+            async (t) => {
+              await t.close();
+              return undefined;
+            },
+            (x: unknown) => x,
+          );
+        expect(e).toBeInstanceOf(PgliteStoreError);
+        const err = e as PgliteStoreError;
+        expect(err.code).toBe("upgrade_failed");
+        expect(err.sqlState).toBeUndefined();
+        // Left of format 5, its old tables there and no new ones.
         const five = await atFormat5().open(ref(dir));
         try {
-          await five.write((tx) =>
-            tx.query("UPDATE events SET header_hash = repeat('0', 64) WHERE seq = $1", [at.middle]),
-          );
+          expect({ format: await formatOf(five), tables: await tables(five) }).toEqual({
+            format: 5,
+            tables: ["content", "events"],
+          });
         } finally {
           await five.close();
         }
-        expect(await failsWith(swap)).toEqual({ class: "header_hash", seq: at.last });
+        return err.mismatch;
+      };
 
-        // Without a fault, the store with its break is upgraded, the break carried over.
-        const t = await current().open(ref(dir));
-        try {
-          expect(await formatOf(t)).toBe(F);
-          expect((await logVerify(t, ctx())).chain).toEqual({
-            intact: false,
-            broken_at: at.middle,
+      it(
+        "a block dropped: block_presence at its event",
+        async () => {
+          expect(await failsWith({ kind: "drop_block", ...at.present })).toEqual({
+            class: "block_presence",
+            seq: at.present.seq,
           });
-        } finally {
-          await t.close();
-        }
-      },
-      T,
-    );
-  });
+        },
+        T,
+      );
+
+      it(
+        "an optional block a pending deletion lists dropped (verify cannot tell): block_presence at its event",
+        async () => {
+          expect(await failsWith({ kind: "drop_block", ...at.pending })).toEqual({
+            class: "block_presence",
+            seq: at.pending.seq,
+          });
+        },
+        T,
+      );
+
+      it(
+        "a present block marked removed: block_state",
+        async () => {
+          expect(await failsWith({ kind: "mark_removed", ...at.present, by: at.last })).toEqual({
+            class: "block_state",
+            seq: at.present.seq,
+          });
+        },
+        T,
+      );
+
+      it(
+        "a character of a header changed: header",
+        async () => {
+          expect(await failsWith({ kind: "alter_header", seq: at.middle })).toEqual({
+            class: "header",
+            seq: at.middle,
+          });
+        },
+        T,
+      );
+
+      it(
+        "an index column moved to a wrong value: index_columns",
+        async () => {
+          expect(await failsWith({ kind: "index_column", seq: at.middle })).toEqual({
+            class: "index_columns",
+            seq: at.middle,
+          });
+        },
+        T,
+      );
+
+      it(
+        "a value changed with its checksum: value",
+        async () => {
+          expect(await failsWith({ kind: "alter_value", ...at.present })).toEqual({
+            class: "value",
+            seq: at.present.seq,
+          });
+        },
+        T,
+      );
+
+      it(
+        "only a checksum changed, its value left: to other bytes, to the same hex as upper-case text, and an upper-case text to bytes: checksum each time",
+        async () => {
+          const other = createHash("sha256").update("other").digest("hex");
+          expect(await failsWith({ kind: "checksum", ...at.present, to: other })).toEqual({
+            class: "checksum",
+            seq: at.present.seq,
+          });
+          expect(
+            await failsWith({ kind: "checksum", ...at.present, to: at.presentHex.toUpperCase() }),
+          ).toEqual({ class: "checksum", seq: at.present.seq });
+          expect(
+            await failsWith({
+              kind: "checksum",
+              seq: at.upper.seq,
+              path: at.upper.path,
+              to: at.upper.hex,
+            }),
+          ).toEqual({ class: "checksum", seq: at.upper.seq });
+        },
+        T,
+      );
+
+      it(
+        "a placeholder row copied as an empty block: block_state",
+        async () => {
+          expect(await failsWith({ kind: "placeholder_as_empty", ...at.placeholder })).toEqual({
+            class: "block_state",
+            seq: at.placeholder.seq,
+          });
+        },
+        T,
+      );
+
+      it(
+        "the filtered reader not filtering by pending_blocks: pending_readable at the first listed block",
+        async () => {
+          expect(await failsWith({ kind: "unfiltered_reader" })).toEqual({
+            class: "pending_readable",
+            seq: at.pending.seq,
+          });
+        },
+        T,
+      );
+
+      it(
+        "the last event's hash swapped for the one before: header_hash; then the same after a break earlier in the chain, which verify alone would not show; the next open upgrades",
+        async () => {
+          const swap = { kind: "header_hash", seq: at.last, hash: at.beforeLastHash } as const;
+          expect(await failsWith(swap)).toEqual({ class: "header_hash", seq: at.last });
+
+          // A break at the middle event (its stored hash not its header's), at format 5.
+          const five = await atFormat5().open(ref(dir));
+          try {
+            await five.write((tx) =>
+              tx.query("UPDATE events SET header_hash = repeat('0', 64) WHERE seq = $1", [
+                at.middle,
+              ]),
+            );
+          } finally {
+            await five.close();
+          }
+          expect(await failsWith(swap)).toEqual({ class: "header_hash", seq: at.last });
+
+          // Without a fault, the store with its break is upgraded, the break carried over.
+          const t = await current().open(ref(dir));
+          try {
+            expect(await formatOf(t)).toBe(F);
+            expect((await logVerify(t, ctx())).chain).toEqual({
+              intact: false,
+              broken_at: at.middle,
+            });
+          } finally {
+            await t.close();
+          }
+        },
+        T,
+      );
+    },
+  );
 });

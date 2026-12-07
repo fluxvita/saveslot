@@ -299,47 +299,47 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
   });
 
+  const TENANT = `tn_${"5".repeat(26)}`;
+
+  /** A store with a tenant made (events in its log), taken back to format 5, closed. */
+  async function atFormat5(): Promise<string> {
+    const db = pg.name();
+    const s = await pg.backend.open(pg.ref(db), { create: true });
+    try {
+      await createTenant(
+        s,
+        createOpsContext({
+          tenant: TENANT,
+          actor: `u_${"3".repeat(26)}`,
+          trigger: null,
+          task: "w",
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now: "2026-11-06T07:00:00.000Z",
+          confirmation: null,
+        }),
+      );
+      await s.write((tx) => toFormat5InTx(tx));
+    } finally {
+      await s.close();
+    }
+    return db;
+  }
+
+  const logTablesIn = async (db: string) =>
+    (
+      await pg.sql(
+        db,
+        `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public'
+          AND tablename IN ('events', 'content', 'log_events', 'log_content') ORDER BY 1`,
+      )
+    ).rows.map((r) => r["t"]);
+
   // The kernel's step from format 5 to 6 proves the log unchanged; when the proof fails, the error
   // and the event say which class of mismatch and at which `seq`, never a value, and there is no
   // SQLSTATE: it is not a statement that failed (02-architecture §8 «失败»).
   describe("the step from format 5 to 6, its proof that the log is unchanged failing", () => {
-    const TENANT = `tn_${"5".repeat(26)}`;
-
-    /** A store with a tenant made (events in its log), taken back to format 5, closed. */
-    async function atFormat5(): Promise<string> {
-      const db = pg.name();
-      const s = await pg.backend.open(pg.ref(db), { create: true });
-      try {
-        await createTenant(
-          s,
-          createOpsContext({
-            tenant: TENANT,
-            actor: `u_${"3".repeat(26)}`,
-            trigger: null,
-            task: "w",
-            visibility: { kind: "all" },
-            idempotency_window: 600_000,
-            idempotency_key_window: 86_400_000,
-            now: "2026-11-06T07:00:00.000Z",
-            confirmation: null,
-          }),
-        );
-        await s.write((tx) => toFormat5InTx(tx));
-      } finally {
-        await s.close();
-      }
-      return db;
-    }
-
-    const logTablesIn = async (db: string) =>
-      (
-        await pg.sql(
-          db,
-          `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public'
-            AND tablename IN ('events', 'content', 'log_events', 'log_content') ORDER BY 1`,
-        )
-      ).rows.map((r) => r["t"]);
-
     it(
       "a header changed in the new table: upgrade_failed with the class and seq, no SQLSTATE, told without a value; left of format 5, upgraded at the next open",
       async () => {
@@ -376,6 +376,77 @@ describe.skipIf(cell === undefined)("against a server", () => {
         expect([await formatIn(db), await logTablesIn(db)]).toEqual([5, ["content", "events"]]);
 
         // The kernel's own step, without the fault: upgraded at the next open.
+        const t = await pg.backend.open(pg.ref(db), {});
+        await t.close();
+        expect([await formatIn(db), await logTablesIn(db)]).toEqual([
+          F,
+          ["log_content", "log_events"],
+        ]);
+      },
+      T,
+    );
+  });
+
+  // The step's last part drops the old log tables (02-architecture §8 «5 → 6 这一步里日志的表»):
+  // another session that has read one holds a lock the drop waits for, under the tenant's lock; the
+  // wait is bounded, and past it the step rolls back whole. An object that depends on an old table
+  // fails the drop the same way.
+  describe("dropping the old log tables at the end of the step from format 5 to 6", () => {
+    const openFails = (db: string) =>
+      pg.backend.open(pg.ref(db), {}).then(
+        async (opened) => {
+          await opened.close();
+          return undefined;
+        },
+        (e: unknown) => e,
+      );
+
+    it(
+      "another session holding an old table: the drop waits at most its bound, then the step rolls back (55P03), format 5; upgraded once it is gone",
+      async () => {
+        const db = await atFormat5();
+        const other = await Connection.connect(pg.cell, db);
+        await other.run("BEGIN");
+        await other.run("LOCK TABLE content IN ACCESS SHARE MODE");
+        try {
+          const started = Date.now();
+          const failed = await openFails(db);
+          const waited = Date.now() - started;
+          expect(failed).toBeInstanceOf(PostgresStoreError);
+          expect({
+            code: (failed as PostgresStoreError).code,
+            sqlState: (failed as PostgresStoreError).sqlState,
+          }).toEqual({ code: "upgrade_failed", sqlState: "55P03" });
+          // The bound (5 s), not the other session's end.
+          expect(waited).toBeGreaterThanOrEqual(4_000);
+          expect(waited).toBeLessThan(30_000);
+          expect([await formatIn(db), await logTablesIn(db)]).toEqual([5, ["content", "events"]]);
+        } finally {
+          await other.run("COMMIT").catch(() => {});
+          await other.end();
+        }
+        const t = await pg.backend.open(pg.ref(db), {});
+        await t.close();
+        expect([await formatIn(db), await logTablesIn(db)]).toEqual([
+          F,
+          ["log_content", "log_events"],
+        ]);
+      },
+      T,
+    );
+
+    it(
+      "a view on an old table: the drop is refused (2BP01), the step rolls back, format 5; upgraded once the view is gone",
+      async () => {
+        const db = await atFormat5();
+        await pg.sql(db, "CREATE VIEW deployer_report AS SELECT seq, type FROM events");
+        const failed = await openFails(db);
+        expect({
+          code: (failed as PostgresStoreError).code,
+          sqlState: (failed as PostgresStoreError).sqlState,
+        }).toEqual({ code: "upgrade_failed", sqlState: "2BP01" });
+        expect([await formatIn(db), await logTablesIn(db)]).toEqual([5, ["content", "events"]]);
+        await pg.sql(db, "DROP VIEW deployer_report");
         const t = await pg.backend.open(pg.ref(db), {});
         await t.close();
         expect([await formatIn(db), await logTablesIn(db)]).toEqual([
