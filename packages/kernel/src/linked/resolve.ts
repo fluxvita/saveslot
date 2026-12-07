@@ -1,5 +1,5 @@
-// Resolving the targets of the linked tables a draft adds or re-points
-// (docs/zh-CN/process/decisions/linked-tables.md §3 «解析与读取都经提供方»): once, at submission,
+// Resolving the targets of the linked tables a draft adds or re-points (docs/zh-CN/spec/
+// 02-architecture.md §4 «外部只读表的提供方»): once, at submission,
 // outside the write transaction, before the draft is compiled; the compiler takes the result as
 // input and never asks the provider itself, and a confirmation later does not ask again.
 //

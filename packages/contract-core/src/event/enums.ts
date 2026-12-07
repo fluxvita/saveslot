@@ -338,6 +338,7 @@ export const SCHEMA_CHANGE_CODES = [
   "change_time_field",
   "add_external_key",
   "drop_external_key",
+  "change_link_target",
   "change_time_type",
   "change_entity_key",
   "change_granularity",

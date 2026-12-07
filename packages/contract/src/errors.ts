@@ -49,6 +49,9 @@ export const OUTER_ERROR_REASONS = {
     "starting",
     "stopping",
     "outdated",
+    "linked_not_configured",
+    "linked_unreachable",
+    "linked_unsupported",
   ],
   internal: [],
   import_rejected: [
