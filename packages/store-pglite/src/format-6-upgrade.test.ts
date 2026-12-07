@@ -125,8 +125,8 @@ const meal = (set: Record<string, unknown>) => ({ intent: "insert", table: "meal
 /**
  * Takes a store of format 6 back to the shape of format 5: format 5's DDL is format 6's minus
  * exactly the kernel's indexes on the base tables and their version tables (`<table>__i_…`), the
- * column `last_ver` of timeless tables, the function `saveslot_text_sha256` and the table
- * `erased_stretches`. There is no code of
+ * column `last_ver` of timeless tables, the function `saveslot_text_sha256` and the tables
+ * `erased_stretches` and `deletion_versions`. There is no code of
  * format 5 left to make such a store, so it is made of one of format 6. Closes the store.
  */
 async function toFormat5(s: PgliteTenantStore): Promise<void> {
@@ -143,6 +143,7 @@ async function toFormat5(s: PgliteTenantStore): Promise<void> {
     for (const { t } of cols.rows) await tx.query(`ALTER TABLE "${t}" DROP COLUMN last_ver`);
     await tx.query("DROP FUNCTION saveslot_text_sha256(text)");
     await tx.query("DROP TABLE erased_stretches");
+    await tx.query("DROP TABLE deletion_versions");
     await tx.query("UPDATE meta SET value = '5' WHERE key = $1", [META_KEYS.storageFormat]);
   });
   await s.close();
@@ -328,6 +329,10 @@ describe("a tombstone in a format 5 log", () => {
           tx.query("SELECT to_regclass('erased_stretches') AS t"),
         );
         expect(stretches.rows).toEqual([{ t: null }]);
+        const versions = await after.read((tx) =>
+          tx.query("SELECT to_regclass('deletion_versions') AS t"),
+        );
+        expect(versions.rows).toEqual([{ t: null }]);
       } finally {
         await after.close();
       }
@@ -464,6 +469,153 @@ describe("last_ver", () => {
         await check(t, "upgraded");
       } finally {
         await t.close();
+      }
+    },
+    T,
+  );
+});
+
+describe("deletion_versions", () => {
+  const BUDGETS = {
+    name: "budgets",
+    kind: "base",
+    description: "a budget over time",
+    time: { type: "state", granularity: "date" },
+    fields: [
+      { name: "amount", type: "text", required: true, description: "how much" },
+      { name: "note", type: "text", description: "a note" },
+    ],
+  };
+  const NOTES = {
+    name: "notes",
+    kind: "base",
+    description: "notes",
+    time: { type: "none" },
+    fields: [{ name: "what", type: "text", required: true, description: "what" }],
+  };
+
+  it(
+    "filled from the log by the step as apply fills it, before last_ver: the same rows and the same vers after an upgrade, and as a replay gives them",
+    async () => {
+      const { dir, s } = await made([BUDGETS, NOTES]);
+      const anchor = openFileAnchorStore(join(dirname(dir), "anchor.json"));
+      let k = 0;
+      const say = (ops: unknown[], text: string): Promise<Any> =>
+        write(s, ctx("w"), {
+          sv: 1,
+          idempotency_key: `k-${++k}`,
+          evidence: [{ kind: "user_message", text }],
+          ops,
+        });
+      const deleteSaid = async (text: string) => {
+        const id = (
+          await s.read((tx) =>
+            tx.query<{ source_id: string }>(
+              `SELECT s.source_id FROM sources s JOIN content c ON c.seq = s.seq
+                WHERE c.path = 'text' AND c.body LIKE $1`,
+              [`%${JSON.stringify(text)}%`],
+            ),
+          )
+        ).rows[0]?.source_id as string;
+        const { binding } = await previewDeletion(s, { sources: [id] });
+        return (await confirmDeletion(s, anchor, ctx("delete"), {
+          binding,
+          handle: `dc_${++k}`,
+        })) as Any;
+      };
+      // A state entity re-segmented by a deletion that opens no cell (01-objects «版本标记 `ver`»):
+      // an insert (S), revoked whole, refilled, the revoke's undo changing nothing; S deleted.
+      const a = await say(
+        [
+          {
+            intent: "insert",
+            table: "budgets",
+            valid_from: "2026-11-01",
+            set: { amount: "12", note: "home" },
+          },
+        ],
+        "S0",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const b = await say(
+        [{ intent: "revoke", table: "budgets", entity, ver: a.ops[0].ver }],
+        "S1",
+      );
+      const r = await say(
+        [
+          {
+            intent: "update",
+            table: "budgets",
+            entity,
+            ver: b.ops[0].ver,
+            valid_from: "2026-11-01",
+            set: { amount: "20" },
+          },
+        ],
+        "S2",
+      );
+      await say([{ table: "budgets", entity, ver: r.ops[0].ver, revert: { undo: b.seq } }], "S3");
+      const d1 = await deleteSaid("S0");
+      // A timeless row whose value a deletion takes back (a change), and one whose giver only is
+      // swapped (`sources_changed`: no version).
+      const n = await say([{ intent: "insert", table: "notes", set: { what: "one" } }], "N0");
+      const nRow = n.ops[0].target.row as string;
+      await say([{ intent: "correct", table: "notes", row: nRow, set: { what: "two" } }], "N1");
+      const d2 = await deleteSaid("N1");
+      const m = await say([{ intent: "insert", table: "notes", set: { what: "same" } }], "M0");
+      await say(
+        [
+          {
+            intent: "update",
+            table: "notes",
+            row: m.ops[0].target.row,
+            ver: m.ops[0].ver,
+            set: { what: "same" },
+          },
+        ],
+        "M1",
+      );
+      await deleteSaid("M1");
+
+      const versions = (t: PgliteTenantStore) =>
+        t.read(
+          async (tx) =>
+            (
+              await tx.query<{ table_id: string; row_id: string; op: string }>(
+                "SELECT table_id, row_id, op::text FROM deletion_versions ORDER BY 1, 2, 3",
+              )
+            ).rows,
+        );
+      const vers = async (t: PgliteTenantStore) => {
+        const out: Record<string, string[]> = {};
+        for (const table of ["budgets", "notes"])
+          out[table] = (
+            (await query(t, ctx(), { table, include_revoked: true } as never)) as Any
+          ).rows.map((x: Any) => String(x.ver));
+        return out;
+      };
+      const live = await versions(s);
+      // The entity at d1 and the note at d2; the swapped giver gives none.
+      expect(live.map((x) => [x.row_id, Number(x.op)])).toEqual(
+        [
+          [entity, Number(d1.seq)],
+          [nRow, Number(d2.seq)],
+        ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+      );
+      const before = await vers(s);
+      expect(before["budgets"]?.every((v) => v === `v${d1.seq}.0`)).toBe(true);
+
+      await toFormat5(s);
+      const t = await current().open(ref(dir));
+      const scratch = await openReusable("saveslot-format-6-deletion-versions-");
+      try {
+        expect(await versions(t)).toEqual(live);
+        expect(await vers(t)).toEqual(before);
+        const rec = await reconcileLog({ live: t, scratch: scratch.store });
+        expect(rec.mismatches).toEqual([]);
+      } finally {
+        await t.close();
+        await scratch.close();
       }
     },
     T,

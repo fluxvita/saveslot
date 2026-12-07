@@ -61,7 +61,7 @@ import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
@@ -808,7 +808,7 @@ export async function versionsAt(
     if (t === undefined || t.kind !== "base") continue;
     const at = versionOps("v", t.physical.table, "$2");
     const r = await tx.query<{ id: string; v: unknown }>(
-      `SELECT v.row_id AS id, max(${at.op}) AS v FROM "${t.physical.table}__ver" v
+      `SELECT v.row_id AS id, ${rowVer("v", t.physical.table, "v.row_id", "$2")} AS v FROM "${t.physical.table}__ver" v
        WHERE v.row_id = ANY($1) AND ${at.where} GROUP BY v.row_id`,
       [ids, upTo] as never,
     );

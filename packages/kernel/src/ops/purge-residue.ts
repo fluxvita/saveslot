@@ -77,6 +77,7 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     premise_decls: "purge",
     premise_edges: { kept: "IDs and positions" },
     erased_stretches: { kept: "IDs and positions" },
+    deletion_versions: { kept: "IDs and positions" },
     // (c) local runtime state: never written by a tombstone transaction
     meta: { kept: "local; not written by a tombstone" },
     read_log: { kept: "local; not written by a tombstone" },

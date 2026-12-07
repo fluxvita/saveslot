@@ -661,6 +661,11 @@ function planRows(
     const row = byRow.get(r.id);
     if (row === undefined || row.table.id !== r.table)
       throw inconsistent(seq, `results name ${r.table}/${r.id}, not a row the deletion touches`);
+    // A change of the row by the event's metadata is one of its versions, cell or not (01-objects
+    // «版本标记 `ver`»); recorded as written, in a replay too. Before the row's cells: a timeless
+    // row's `last_ver`, set after them (`settleRowChanges`), reads it.
+    if (r.outcome !== "sources_changed")
+      changes.push({ kind: "deletion_version", table_id: r.table, row_id: r.id, op: seq });
   }
   for (const row of input.rows) {
     const after = itemsAfter(seq, row, restated, listed);

@@ -10,12 +10,20 @@ import { interval } from "../time/index.ts";
 import {
   type DeletionInput,
   type DeletionRow,
-  planDeletionCancelled,
-  planDeletionConfirmed,
+  planDeletionCancelled as planCancelled,
+  planDeletionConfirmed as planConfirmed,
   type StoredItem,
 } from "./deletion.ts";
 import { ApplyError, type Change } from "./model.ts";
 import type { OpenCell } from "./write-base.ts";
+
+// The versions a deletion gives the rows it changed (`deletion_version`, 01-objects «版本标记 `ver`»)
+// are checked on their own below; the other changes, by position, without them.
+const notVersions = (cs: Change[]) => cs.filter((c) => c.kind !== "deletion_version");
+const planDeletionConfirmed = (...a: Parameters<typeof planConfirmed>) =>
+  notVersions(planConfirmed(...a));
+const planDeletionCancelled = (...a: Parameters<typeof planCancelled>) =>
+  notVersions(planCancelled(...a));
 
 const ENTITY = `e_${"7".repeat(26)}`;
 const ROW = `r_${"6".repeat(26)}`;
@@ -137,6 +145,12 @@ function event(over: Record<string, JsonValue> = {}): Record<string, JsonValue> 
   };
 }
 const kinds = (cs: Change[]) => cs.map((c) => c.kind);
+/** The result targets an event's blocks hold, in order. */
+const resultTargets = (blocks: Record<string, unknown>) =>
+  Object.entries(blocks)
+    .filter(([p]) => /^results\/\d+\/target$/.test(p))
+    .sort(([a], [b]) => Number(a.split("/")[1]) - Number(b.split("/")[1]))
+    .map(([, v]) => v as Record<string, unknown>);
 const stops = (f: () => unknown, reason: string, text: RegExp) => {
   let thrown: unknown;
   try {
@@ -155,6 +169,26 @@ const stops = (f: () => unknown, reason: string, text: RegExp) => {
 };
 
 describe("the plan of a deletion.confirmed", () => {
+  it("each row its results change is a version of it, cell or not; one only sources_changed is not", () => {
+    const cs = planConfirmed(SELF, event(), INPUT);
+    const versions = cs.filter((c) => c.kind === "deletion_version");
+    // Before the row's cells and `last_ver` (a timeless row's reads it).
+    expect(cs.findIndex((c) => c.kind === "deletion_version")).toBeLessThan(
+      cs.findIndex((c) => c.kind === "cells"),
+    );
+    expect(versions).toEqual(
+      resultTargets(event())
+        .filter((t) => t["outcome"] !== "sources_changed")
+        .map((t) => ({
+          kind: "deletion_version",
+          table_id: t["table"],
+          row_id: t["row"] ?? t["entity"],
+          op: SELF,
+        })),
+    );
+    expect(versions.length).toBeGreaterThan(0);
+  });
+
   it("the row settled from the source table as the deletion leaves it, as the results say", () => {
     const cs = planDeletionConfirmed(SELF, event(), INPUT);
     expect(kinds(cs)).toEqual([

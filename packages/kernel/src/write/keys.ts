@@ -31,7 +31,7 @@ import { mapsBetween, type SlotVersion, slotVersions, versionAt } from "../apply
 import type { NormalizedField } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import { zonedText } from "../time/index.ts";
 import { convertedOrInconsistent } from "./switched.ts";
 
@@ -238,7 +238,7 @@ async function snapshotOf(
   }
   const stored = (await storedKeys(tx, t, cache)).byEntity;
   const latest = await tx.query<{ row_id: string; at: unknown }>(
-    `SELECT v.row_id, max(${VER(name).op}) AS at FROM "${name}__ver" v WHERE ${VER(name).where} GROUP BY v.row_id`,
+    `SELECT v.row_id, ${rowVer("v", name, "v.row_id")} AS at FROM "${name}__ver" v WHERE ${VER(name).where} GROUP BY v.row_id`,
   );
   const at = new Map(latest.rows.map((x) => [x.row_id, Number(x.at)]));
   const valued = new Set(

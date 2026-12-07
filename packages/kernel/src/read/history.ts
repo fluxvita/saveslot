@@ -47,7 +47,7 @@ import { computedAtRead } from "../rules/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
-import { versionOps } from "../store/version-ops.ts";
+import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
 import { danglingOf, erasedTargets, revokedTargets } from "./dangling.ts";
@@ -498,7 +498,7 @@ async function versionAsOf(
 ): Promise<{ op: number; corrected: boolean } | undefined> {
   const { versions } = physical(t);
   const r = await tx.query<{ v: unknown; c: boolean | null }>(
-    `SELECT max(${VER_AT(versions).op}) AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
+    `SELECT ${rowVer("v", versions, "$1", "$2")} AS v, bool_or(v.intent = 'correct') AS c FROM ${versions} v
      WHERE v.row_id = $1 AND ${VER_AT(versions).where}`,
     [id, s],
   );

@@ -23,7 +23,7 @@ import {
   taskKnown,
   taskOfOperation,
 } from "../store/readable-content.ts";
-import { versionOpsApart } from "../store/version-ops.ts";
+import { tableIdOf, versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import type { StoredEvent } from "./record.ts";
 
@@ -255,7 +255,9 @@ export async function verFromWrite(
   task: string | null,
 ): Promise<Fallback<OpNumber>> {
   // A deletion the caller confirmed or cancelled is its own write of the row only where it changed
-  // the row (`deletionChanges`): a cell it opened otherwise (a giver swapped) is not taken. Read a
+  // the row (`deletionChanges`): a cell it opened otherwise (a giver swapped) is not taken; one that
+  // changed it without a cell is among the row's versions all the same (`deletion_versions`), so
+  // the fallback takes it before the execution as after. Read a
   // page at a time, in order, until one is taken: a run of such deletions is skipped without
   // reading the caller's whole history on the row.
   const PAGE = 8;
@@ -263,11 +265,14 @@ export async function verFromWrite(
   let x: Row | undefined;
   for (let offset = 0; x === undefined; offset += PAGE) {
     const r = await tx.query<Row>(
-      `SELECT DISTINCT v.rec_from AS v, e.type, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
-       FROM "${verTable}" v JOIN events e ON e.seq = v.rec_from
-       WHERE v.row_id = $1 AND v.intent <> 'schema_switch' AND e.actor = $2
-         AND ${taskKnown("e.seq")}
-       ORDER BY same DESC, v DESC LIMIT ${PAGE} OFFSET ${offset}`,
+      `SELECT DISTINCT x.v, e.type, ${taskOf} AS read_task, (${byCaller("$2", "$3")}) AS same
+       FROM (SELECT v.rec_from AS v FROM "${verTable}" v
+              WHERE v.row_id = $1 AND v.intent <> 'schema_switch'
+             UNION SELECT d.op FROM deletion_versions d
+              WHERE d.table_id = '${tableIdOf(verTable)}' AND d.row_id = $1) x
+       JOIN events e ON e.seq = x.v
+       WHERE e.actor = $2 AND ${taskKnown("e.seq")}
+       ORDER BY same DESC, x.v DESC LIMIT ${PAGE} OFFSET ${offset}`,
       [row, actor, task],
     );
     for (const y of r.rows) {
@@ -341,7 +346,8 @@ export async function readUnderAnotherTask(
 export async function rowVersions(tx: ReadTx, verTable: string, row: string): Promise<Set<number>> {
   const r = await tx.query<{ v: unknown }>(
     `SELECT v.rec_from AS v FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).opened.where}
-     UNION SELECT v.rec_to FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).closed.where}`,
+     UNION SELECT v.rec_to FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).closed.where}
+     UNION SELECT x.op FROM deletion_versions x WHERE x.table_id = '${tableIdOf(verTable)}' AND x.row_id = $1`,
     [row],
   );
   return new Set(r.rows.map((x) => Number(x.v)));

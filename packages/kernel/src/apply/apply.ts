@@ -1831,6 +1831,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       for (const t of c.tables) {
         await tx.query("DELETE FROM counts WHERE table_id = $1", [t]);
         await tx.query("DELETE FROM erased_stretches WHERE table_id = $1", [t]);
+        await tx.query("DELETE FROM deletion_versions WHERE table_id = $1", [t]);
       }
       await tx.query("DELETE FROM catalog WHERE slot_id = $1", [c.slot]);
       await one(tx, seq, "DELETE FROM slots WHERE id = $1", [c.slot], `no slot ${c.slot}`);
@@ -2116,6 +2117,13 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         `INSERT INTO row_origins (row_id, table_id, origin_seq) VALUES ($1, $2, $3)
          ON CONFLICT (row_id) DO UPDATE SET table_id = EXCLUDED.table_id, origin_seq = EXCLUDED.origin_seq`,
         [c.row_id, c.table_id, c.seq],
+      );
+      return;
+    case "deletion_version":
+      await tx.query(
+        `INSERT INTO deletion_versions (table_id, row_id, op) VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING`,
+        [c.table_id, c.row_id, c.op],
       );
       return;
     case "last_ver":

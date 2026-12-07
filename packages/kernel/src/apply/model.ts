@@ -433,6 +433,16 @@ export type Change =
    * definition reads use). Nothing when the row is not there.
    */
   | { readonly kind: "last_ver"; readonly table: string; readonly row_id: string }
+  /**
+   * A deletion confirmation or cancellation that changed the row by its metadata (its result's
+   * outcome is not `sources_changed`): one of the row's versions, cell or not.
+   */
+  | {
+      readonly kind: "deletion_version";
+      readonly table_id: string;
+      readonly row_id: string;
+      readonly op: Seq;
+    }
   /** A row's or entity's rows of a business table, replaced by its settled current version. */
   | {
       readonly kind: "rows_replace";

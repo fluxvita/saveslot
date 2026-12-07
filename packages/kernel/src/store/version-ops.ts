@@ -7,6 +7,9 @@
 // - a deletion confirmation or a cancellation that closed a cell (its `rec_to`): it changed the
 //   row or entity (03-deletion «重放规则», the `ver` row) even when it opened no cell, as when it
 //   deletes the only write of one stretch of a state entity.
+// - a deletion confirmation or a cancellation that changed the row by its metadata (its result's
+//   outcome is not `sources_changed`), whether or not it opened or closed a cell: `apply` records
+//   it in `deletion_versions`, read by key (`rowVer`).
 // Another operation that only closes cells gives no version: on an event or timeless table, an
 // undo of a revoke after which the row is neither present nor revoked takes it out of the version
 // table, and its `ver` stays the revoke's (04-contract §2 `ver`).
@@ -71,14 +74,34 @@ export function versionOps(
 }
 
 /**
- * The statement that sets `last_ver` of timeless table `table`'s row `$1` from its version table:
- * the operation of its `ver` (`versionOps`), NULL when no cell gives one (a row left with only a
- * schema switch's cells). `apply` runs it after a row's cells change; the upgrade to format 6 runs
- * it, without the row condition, for every row.
+ * The versions of row `row` (an SQL expression) its table's deletions give it by their metadata, up
+ * to `upTo` (`deletion_versions`, by its key): the latest, NULL when none.
+ */
+export function deletionVerSql(physical: string, row: string, upTo?: string): string {
+  return `(SELECT max(x.op) FROM deletion_versions x WHERE x.table_id = '${tableIdOf(physical)}'
+     AND x.row_id = ${row}${upTo === undefined ? "" : ` AND x.op <= ${upTo}`})`;
+}
+
+/**
+ * A row's `ver` operation, as an aggregate over its cells, alias `v` of version table `physical`
+ * filtered by `versionOps(...).where` (grouped by row where many rows are read): the latest
+ * version its cells give and its deletions give (`deletionVerSql`), whichever is later. `row` is
+ * the row as an SQL expression the aggregate may name (`v.row_id` when grouped by it, else the
+ * parameter the query is filtered by).
+ */
+export function rowVer(v: string, physical: string, row: string, upTo?: string): string {
+  return `GREATEST(max(${versionOps(v, physical, upTo).op}), ${deletionVerSql(physical, row, upTo)})`;
+}
+
+/**
+ * The statement that sets `last_ver` of timeless table `table`'s row `$1` from its version table
+ * and its deletions: the operation of its `ver` (`rowVer`), NULL when nothing gives one (a row left
+ * with only a schema switch's cells). `apply` runs it after a row's cells change; the upgrade to
+ * format 6 runs it, without the row condition, for every row, after `deletion_versions`.
  */
 export function lastVerSql(table: string, everyRow = false): string {
-  const { where, op } = versionOps("v", table);
-  return `UPDATE "${table}" b SET last_ver = (SELECT max(${op}) FROM "${table}__ver" v
+  const { where } = versionOps("v", table);
+  return `UPDATE "${table}" b SET last_ver = (SELECT ${rowVer("v", table, "b.row_id")} FROM "${table}__ver" v
      WHERE v.row_id = b.row_id AND ${where})${everyRow ? "" : " WHERE b.row_id = $1"}`;
 }
 
