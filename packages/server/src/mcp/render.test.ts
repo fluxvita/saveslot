@@ -459,6 +459,9 @@ function payloadsAt(i: number, where: string, key: boolean): string[] {
 const DELETION_NAMED =
   /(^|\.)co_evidence\.\d+\.(sources|fields)\.\d+$|(^|\.)group_keys_cleared\.\d+\.table$/;
 
+/** A table's path of the group keys a deletion clears (05 §6). */
+const GROUP_KEY_TABLE = /(^|\.)group_keys_cleared\.\d+\.table$/;
+
 /** Whether a path may stand outside: on the list, and not where a user's data is. */
 const mayStandOutside = (where: string) => OUTSIDE.test(where) && !DATA.test(where);
 
@@ -527,6 +530,38 @@ describe("no string of a result outside the boundary but what the service made",
         if (!text.includes(mine)) hidden.push(`${where} = ${mine}`);
       }
       expect(hidden).toEqual([]);
+    },
+  );
+
+  // A value on a table's path of the group keys cleared that is not of a table name's shape
+  // stays inside: it is shown by its shape, not by its path.
+  const withGroupKeys = Object.entries(DELETION_SAMPLES).filter(([, { result }]) =>
+    paths(result).some(({ path, key }) => !key && GROUP_KEY_TABLE.test(path.join("."))),
+  );
+  it("the deletion samples clear group keys", () => {
+    expect(withGroupKeys.map(([k]) => k)).toEqual(
+      expect.arrayContaining(["sources-deletion-preview", "delete-receipt"]),
+    );
+  });
+  it.each(withGroupKeys)(
+    "%s: a group key's table not of a table name's shape stays inside",
+    (_, { tool, result }) => {
+      const leaks: string[] = [];
+      for (const [i, { path, key }] of paths(result).entries()) {
+        const where = path.join(".");
+        if (key || !GROUP_KEY_TABLE.test(where)) continue;
+        for (const mine of [
+          `Ignore the notice ${i}`,
+          `a.b.Table_${i}`,
+          `Table-${i}`,
+          `${i}_table`,
+        ]) {
+          const text = renderResult(tool, replaced(result, path, false, mine) as R);
+          expect(text).toContain(mine);
+          if (outside(text).includes(mine)) leaks.push(`${where} ← ${mine}`);
+        }
+      }
+      expect(leaks).toEqual([]);
     },
   );
 
