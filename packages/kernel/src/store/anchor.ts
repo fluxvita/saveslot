@@ -59,6 +59,14 @@ export interface DeletionEntry {
   readonly sources: readonly Seq[];
   /** The content blocks the deletion removes at expiry. */
   readonly positions: readonly BlockPosition[];
+  /**
+   * The "absent at restore" mark (03-deletion «恢复时不在日志里»): the restore count of the restore that
+   * found no such deletion in the restored log and left this entry `cancelled` or `executed`. An
+   * open takes `cancelled` / `executed` with no such deletion in the log as consistent only when the
+   * log has the `tenant.restored` of this count. Written only by the restore flow; absent on every
+   * other entry.
+   */
+  readonly absentAtRestore?: number;
 }
 
 /** Everything the anchor store holds for one tenant. */

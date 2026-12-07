@@ -10,7 +10,7 @@
 // segments' length once, plus a lookup a field, plus a substring search for text and enum fields.
 
 import type { FieldType } from "@fluxvita/saveslot-contract-core";
-import { unitOf } from "../schema/units.ts";
+import { unitOf } from "../schema/index.ts";
 import { CURRENCY_SYMBOLS, expandWriting, UNIT_SYNONYM_ROWS, writingsOf } from "./literal-units.ts";
 
 /** Every unit writing of the table that stands after a number (no currency symbol). */

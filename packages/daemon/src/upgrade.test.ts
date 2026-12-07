@@ -19,7 +19,7 @@ import { TEXTS } from "./texts.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-/** An upgrade step (kernel `UpgradeStep`; the daemon does not import the kernel). */
+/** An upgrade step as a test gives it (kernel `SqlUpgradeStep`; the daemon does not import the kernel). */
 type UpgradeStep = NonNullable<PgliteBackendOptions["formatUpgrade"]>["steps"][number];
 
 /** The kernel's storage format: the one the template home's store is made with. */
@@ -46,7 +46,10 @@ function home(): string {
   return h;
 }
 
-const step = (from: number, sql: string): UpgradeStep => ({ from, sql });
+const step = (from: number, ...statements: string[]): UpgradeStep => ({
+  from,
+  statements,
+});
 
 /**
  * The service on home `h`, its store upgraded to `F + steps.length` by `steps`; `beforeStep`
@@ -105,7 +108,7 @@ describe("the service", () => {
     });
     const running = upgradingService(
       h,
-      [step(F, "CREATE TABLE up_a (x int);"), step(F + 1, "CREATE TABLE up_b (x int);")],
+      [step(F, "CREATE TABLE up_a (x int)"), step(F + 1, "CREATE TABLE up_b (x int)")],
       lines,
       async (from) => {
         if (from === F + 1) await held;
@@ -143,7 +146,7 @@ describe("the service", () => {
   it("an upgrade that fails: upgrade_failed, the step on /health, in the log (with SQLSTATE, not the message) and for status", async () => {
     const h = home();
     const lines: string[] = [];
-    const s = await upgradingService(h, [step(F, "SELECT 1/0;")], lines);
+    const s = await upgradingService(h, [step(F, "SELECT 1/0")], lines);
     expect([s.state, s.reason]).toEqual(["failed", "upgrade_failed"]);
     const b = await health(socketFile(h));
     expect(b).toMatchObject({

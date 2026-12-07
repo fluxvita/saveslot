@@ -13,7 +13,9 @@
 import { type ReadEntry, readBufferOf } from "../audit/index.ts";
 import { type EffectSlot, noteEffect } from "../log/index.ts";
 import { pendingInTx } from "../read/index.ts";
-import type { TenantStore } from "../store/ports.ts";
+import { seesWhole } from "../read/sources.ts";
+import type { AnchorStore } from "../store/anchor.ts";
+import type { ReadTx, TenantStore } from "../store/ports.ts";
 import {
   itemRow,
   normalizeResolve,
@@ -23,6 +25,7 @@ import {
 } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
 import { createOpsContext } from "./context.ts";
+import { cancelDeletion } from "./deletion-cancel.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
 import { migrationOfItem, migrationStanding, migrationStep } from "./migration-build.ts";
@@ -38,6 +41,11 @@ const LENGTH = { row: 26, entity: 26, source: 16, item: 16, partition: 16 } as c
 export interface ResolveHooks {
   /** The build right after the confirmation failed: what failed, IDs and the kind, no value. */
   readonly onMigrationFailed?: (migration: string, detail: string) => void;
+  /**
+   * The tenant's anchor store: a `deletion` item's `cancel` updates the deletion registry
+   * (./deletion-cancel.ts). Without it, resolving a `deletion` item is `internal`.
+   */
+  readonly anchor?: AnchorStore;
 }
 
 /** Resolves the pending item `params` names (a `ResolveParams` as the caller sent it). */
@@ -49,6 +57,11 @@ export async function resolve(
 ): Promise<ResolveReceipt> {
   // The reads so far are written first, in a transaction of their own (as for `write`).
   await flushReads(store, createOpsContext({ ...ctx, actor: "system", trigger: "flushReads" }));
+  // A `deletion` item (its ID the deletion's): ./deletion-cancel.ts.
+  const named = normalizeResolve(params);
+  if (named.ok && (await store.read((tx) => isDeletion(tx, named.request.id)))) {
+    return resolveDeletion(store, ctx, named.request, hooks.anchor);
+  }
   const reads = readBufferOf(store);
   // The item's detail a mismatch gives, read in the write's transaction: recorded once that
   // transaction is over (it rolls back), before the error goes up.
@@ -112,6 +125,61 @@ export async function resolve(
     if (mismatchRead !== undefined) await keepRead(store, mismatchRead);
     throw e;
   }
+}
+
+/** A resolve request as `normalizeResolve` gives it. */
+type NormalizedResolve = Extract<ReturnType<typeof normalizeResolve>, { ok: true }>["request"];
+
+/** Whether `id` is a deletion's (`deletion` items are the deletion table's, not `pending_items`). */
+async function isDeletion(tx: ReadTx, id: string): Promise<boolean> {
+  const r = await tx.query("SELECT 1 FROM deletions WHERE id = $1", [id]);
+  return r.rows.length > 0;
+}
+
+/**
+ * A `deletion` item's decision: `cancel` alone (04-contract §6), with no evidence or note (a
+ * cancellation records no source, 03-deletion «预览与回执要写明的内容» `not_deleted`); `item_ver`
+ * is not checked. Visibility is the cancellation's to check, before anything else.
+ */
+async function resolveDeletion(
+  store: TenantStore,
+  ctx: OpsContext,
+  req: NormalizedResolve,
+  anchor: AnchorStore | undefined,
+): Promise<ResolveReceipt> {
+  // Not visible: not_found before anything else (04-contract `resolve` step 1), so that what the
+  // request carries tells nothing of a deletion the caller does not see.
+  const seen = await store.read(async (tx) => {
+    const r = await tx.query<{ slot: string }>(
+      "SELECT e.slot FROM deletions d JOIN events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
+      [req.id],
+    );
+    const slot = r.rows[0]?.slot;
+    return slot !== undefined && seesWhole(ctx.visibility, slot);
+  });
+  if (!seen) throw new WriteError("not_found", "no such item", { reason: "item", param: "id" });
+  if (req.decision !== "cancel") {
+    throw new WriteError("invalid_argument", "the item does not take this decision", {
+      reason: "malformed",
+      param: "decision",
+      allowed_values: ["cancel"],
+    });
+  }
+  for (const param of ["note", "evidence"] as const) {
+    const given = param === "note" ? req.note !== undefined : req.evidence.length > 0;
+    if (given)
+      throw new WriteError("invalid_argument", `a cancellation takes no ${param}`, {
+        reason: "malformed",
+        param,
+      });
+  }
+  if (anchor === undefined) {
+    throw new WriteError("internal", "a deletion's cancellation without the anchor store", {
+      reason: "inconsistent",
+    });
+  }
+  const task = req.task ?? ctx.task;
+  return cancelDeletion(store, anchor, { ...ctx, task }, { id: req.id, request: req.requestKey });
 }
 
 /**

@@ -118,8 +118,8 @@ import { changedSinceOf, switchedVersions } from "../schema/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT, readableContentOf } from "../store/readable-content.ts";
 import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
+import type { ValueOut } from "../time/index.ts";
 import { type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
-import type { ValueOut } from "../time/zone.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
 import { WriteError } from "./errors.ts";
@@ -162,10 +162,11 @@ import {
   tookEffect,
 } from "./premises.ts";
 import {
-  deletionsSince,
+  deletionChanges,
   type Fallback,
   proposalPolicies,
   readUnderAnotherTask,
+  rowChangedSince,
   rowEvents,
   rowTable,
   rowVersions,
@@ -482,6 +483,15 @@ export function trackedItems(
       x.dropped = new Set([...(x.dropped ?? []), ...left]);
       const gone = new Set(left.flatMap((k) => candRefs.get(`${t.item}/${k}`) ?? []));
       x.refs = x.refs.filter((r) => !gone.has(refKeyOf(r)));
+    }
+    // 09 §5.8 item.refreshed `restored_candidates`: those candidates are the item's again, given
+    // again by index in the same event.
+    const back = (t as { restored_candidates?: number[] }).restored_candidates;
+    if (e.header.type === "item.refreshed" && back !== undefined && back.length > 0) {
+      x.dropped = new Set([...(x.dropped ?? [])].filter((k) => !back.includes(k)));
+      for (const [k, keys] of refsAt) candRefs.set(`${t.item}/${k}`, keys);
+      const have = new Set(x.refs.map(refKeyOf));
+      x.refs = [...x.refs, ...refs.filter((r) => !have.has(refKeyOf(r)))];
     }
     // Candidates re-given by a refresh keep their indices: only the merge base may change.
     if (e.header.type !== "item.created" && t.merge_base_op !== undefined)
@@ -2490,7 +2500,6 @@ async function writeIn(
     let seenCurrent = false;
     // A ver given under an earlier restore count, recorded as given (04-contract §15).
     let verToken: { op: number; restoreCount: number } | undefined;
-    const latest = (versions: ReadonlySet<number>) => Math.max(-1, ...versions);
     if (isNew) seen = (op - 1) as OpNumber;
     else if (work.createdHere) seen = op;
     // A write by key hitting a row: no ver, no fallback; judge takes each field's baseline position
@@ -2508,7 +2517,9 @@ async function writeIn(
       }
       seen = read.seen as OpNumber;
       seenExplicit = true;
-      seenCurrent = o.ver.restoreCount === restore && o.ver.op === latest(versions);
+      // Current: nothing changed the row after it (a deletion that did not change it aside).
+      seenCurrent =
+        o.ver.restoreCount === restore && !(await rowChangedSince(tx, versions, id, o.ver.op));
       if (o.ver.restoreCount !== restore) verToken = o.ver;
     } else if (o.kind === "undo") seen = (op - 1) as OpNumber;
     else {
@@ -2535,7 +2546,8 @@ async function writeIn(
       }
       seen = read.seen as OpNumber;
       seenCurrent =
-        given.restoreCount === restore && f.found === latest(await rowVersions(tx, verTable, id));
+        given.restoreCount === restore &&
+        !(await rowChangedSince(tx, await rowVersions(tx, verTable, id), id, f.found));
       if (given.restoreCount !== restore) verToken = given;
       warnings.push({
         code: "ver_fallback",
@@ -2555,7 +2567,7 @@ async function writeIn(
       o.kind !== "undo" &&
       !seenCurrent
     ) {
-      const missed = await deletionsSince(tx, await rowVersions(tx, verTable, id), seen, op);
+      const missed = await deletionChanges(tx, id, seen, op);
       if (missed.length > 0) {
         throw new WriteError(
           "internal",

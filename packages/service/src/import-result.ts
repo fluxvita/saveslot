@@ -34,11 +34,17 @@ export async function appendImportEventCounted(
     user: o.user,
     tenant: o.tenant,
     manifest: o.staged.manifest,
+    placeholders: o.staged.placeholders,
     now: o.now,
   });
-  const [disabledAfter, slots, removed] = await staging.read(
+  const [disabledAfter, slots, removed, carried] = await staging.read(
     async (tx) =>
-      [await countDisabled(tx), await count(tx, "slots"), await countRemoved(tx)] as const,
+      [
+        await countDisabled(tx),
+        await count(tx, "slots"),
+        await countRemoved(tx),
+        await countPending(tx),
+      ] as const,
   );
   return {
     ev,
@@ -50,9 +56,9 @@ export async function appendImportEventCounted(
       principals_disabled: disabledAfter - disabledBefore,
       slots,
       removed,
-      // An import refuses a file holding a deletion event until apply knows them (`replay_failed`),
-      // so it carries no deletion still pending and tombstones none.
-      pending_deletions: { executed: 0, carried: 0 },
+      // The deletions the imported log leaves pending. ③ adds no tombstones yet: a file holding a
+      // placeholder is refused (`replay_failed`), so none is executed by the import.
+      pending_deletions: { executed: 0, carried },
       exported_at: o.staged.manifest.exported_at,
       not_imported: NOT_IMPORTED,
     },
@@ -69,6 +75,12 @@ const countDisabled = async (tx: ReadTx): Promise<number> =>
         "SELECT count(*) AS n FROM principals WHERE state = 'disabled'",
       )
     ).rows[0]?.n ?? 0,
+  );
+
+const countPending = async (tx: ReadTx): Promise<number> =>
+  Number(
+    (await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM deletions WHERE state = 'pending'"))
+      .rows[0]?.n ?? 0,
   );
 
 const countRemoved = async (tx: ReadTx): Promise<number> =>

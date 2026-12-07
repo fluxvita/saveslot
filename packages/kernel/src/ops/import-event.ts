@@ -10,6 +10,16 @@
 // stored as a 32-bit integer) and equal to the imported log's own current restore count, or the
 // manifest does not describe the log it came with and nothing is appended. The import ID is not
 // in the event.
+//
+// Not here yet: the tombstones ③ adds after the event for a placeholder export's pending deletions
+// (`deletion.executed`, trigger `import`, reason `import_placeholder`; 03-deletion «删除之后»). They
+// need apply of `deletion.executed`, which the due execution brings. Until then a file holding a
+// placeholder is refused here (`replay_failed`, at the first such `deletion.confirmed`), before ④,
+// the tenant left empty: imported without its tombstones, the deletion would stay pending and
+// could be withdrawn, though its content never came. Which deletions are placeholders is judged by
+// the file's blocks (09 §5.2), not by the manifest's `pending_deletions`: segments may differ (§8),
+// and the manifest is under no checksum. A file that includes the pending content imports, its
+// deletions still pending.
 
 import type {
   ExportManifest,
@@ -20,7 +30,7 @@ import type {
   UserId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
+import { appendOperation, forgetRestores, ImportRejected, readTail } from "../log/index.ts";
 import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
@@ -34,6 +44,11 @@ export interface ImportEventInput {
   readonly tenant: TenantId;
   /** The first segment's manifest. */
   readonly manifest: ExportManifest;
+  /**
+   * The `deletion.confirmed` whose content the file holds as placeholders
+   * ({@link StagedImport.placeholders}); none when not given.
+   */
+  readonly placeholders?: readonly Seq[];
   readonly now: Instant;
   /** For tests: the node ID the event takes. */
   readonly node?: NodeId;
@@ -111,6 +126,16 @@ export async function appendImportEvent(
       throw new ImportEventError(
         "manifest_restore_count",
         `the manifest's restore count is not the imported log's own (${latest.restoreCount})`,
+      );
+    }
+    // Any placeholder: its deletion is pending (no tombstones yet) or was withdrawn after the
+    // segment holding it (its content never comes); executed ones wait for the tombstones too.
+    const [placeholder] = o.placeholders ?? [];
+    if (placeholder !== undefined) {
+      throw new ImportRejected(
+        "replay_failed",
+        "the tombstones of a placeholder export's deletions are not in this version",
+        { seq: placeholder },
       );
     }
     const op = await appendOperation(tx, {

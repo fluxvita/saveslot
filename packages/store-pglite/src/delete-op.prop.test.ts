@@ -10,6 +10,12 @@
 // - Applied: the version table and the source table are judge's replay, the blocks listed pending,
 //   the deletion registered; replaying the log into an empty storage gives the same tables.
 //
+// - Then one of the deletions pending is cancelled, as `resolve` `cancel` works it out and appends
+//   it (ops/deletion-cancel.ts): its replay of the row is the model of several deletions'
+//   (`DeletionSessionForTests.cancel`), its event the blocks `encodeCancellation` gives that, and
+//   applied, the version and source tables are that replay; replayed into an empty storage, the
+//   same.
+//
 // A shape this version refuses (`not_implemented`, by kind) or judge refuses skips the sample and
 // is counted. The order of the checks at confirmation and the sources' IDs are the fixed cases'
 // (delete-op.test.ts): here the plan is worked out from the sources' seqs.
@@ -17,15 +23,19 @@
 import { appendFileSync } from "node:fs";
 import {
   ApplyError,
+  appendCancellation,
   appendDeletion,
   appendOperation,
   applyEvents,
   createOpsContext,
   createTenant,
+  deletionRow,
+  encodeCancellation,
   encodeDeletion,
   eventsOf,
   JudgeError,
   type NewEvent,
+  planCancellation,
   planDeletionOf,
   positionsOf,
   type ReadTx,
@@ -606,6 +616,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     refreshed: 0,
     listed: 0,
     restated: 0,
+    cancelled: 0,
+    cancelRefused: 0,
   };
   const notYet: Record<string, number> = {};
 
@@ -818,7 +830,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         // The items superseded, by the log's IDs (judge's item layer on the log's items).
         superseded: plan.items.flatMap((x) => x.superseded).sort(),
       });
-      return { replay, plan, positions, self, listed: r.listed, blocks };
+      return { replay, plan, positions, self, listed: r.listed, blocks, deleted };
     });
     if (made === undefined) {
       seen.skipped++;
@@ -1094,6 +1106,103 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     await scratch.reset();
     const r = await reconcileLog({ live: store, scratch: scratch.store });
     expect(r.mismatches).toEqual([]);
+
+    // One of the deletions pending cancelled: the earlier one or this one, by the pick.
+    if (earlier.length === 0) session.confirm(records, DELETION, made.deleted);
+    const which = earlier.length > 0 && ((pick >> 9) & 1) === 1 ? EARLIER : DELETION;
+    let back: ReturnType<DeletionSessionForTests["cancel"]>;
+    try {
+      back = session.cancel(records, which);
+    } catch (e) {
+      if (!(e instanceof JudgeError)) throw e;
+      seen.cancelRefused++;
+      return;
+    }
+    const cancelled = await store.write(async (tx) => {
+      try {
+        const d = await deletionRow(tx, which);
+        if (d === undefined) throw new Error(`no deletion ${which}`);
+        const plan = await planCancellation(tx, d);
+        const { seq } = await appendCancellation(tx, plan, {
+          actor: USER as never,
+          now: CTX_DELETE.now as never,
+        });
+        return { plan, seq };
+      } catch (e) {
+        const a = e instanceof ApplyError ? e : (e as { cause?: unknown }).cause;
+        if (a instanceof ApplyError && a.reason === "not_implemented") return "refused" as const;
+        if (
+          e instanceof WriteError &&
+          (e.detail as { reason?: string }).reason === "not_implemented"
+        ) {
+          return "refused" as const;
+        }
+        throw e;
+      }
+    });
+    if (cancelled === "refused") {
+      seen.cancelRefused++;
+      return;
+    }
+    const cs = back.replay.state;
+    const crow = cancelled.plan.rows.find((x) => x.id === id);
+    expect(plain(view(crow?.result.replay.state ?? cs))).toEqual(plain(view(cs)));
+    // Its event: the blocks the model's replay encodes to, the items restored the log's.
+    await store.read(async (tx) => {
+      const [ev] = await readEvents(tx, cancelled.seq, cancelled.seq);
+      const got = Object.fromEntries(
+        [...(ev?.blocks ?? [])]
+          .filter(([p, b]) => p !== "ctx" && (b as { state: string }).state === "present")
+          .map(([p, b]) => [p, (b as { value?: unknown }).value]),
+      );
+      const br = back.result;
+      const want = encodeCancellation({
+        id: which,
+        origin: "request",
+        results: br.listed
+          ? [
+              {
+                table: isState ? "t2" : "t1",
+                id,
+                outcome: back.outcome as string,
+                stretches: br.stretches,
+                ...(br.gaps !== undefined ? { gaps: br.gaps } : {}),
+              },
+            ]
+          : [],
+        restated: back.replay.restated,
+        recreated: br.recreated,
+        restoredItems: [...new Set(cancelled.plan.rows.flatMap((x) => x.items.restored))].sort(),
+        keptSuperseded: [],
+        keptEffective: [],
+      });
+      expect(got).toEqual(JSON.parse(JSON.stringify(want)));
+    });
+    // Applied: the version table and the source table are the model's replay.
+    const cv = plain(view(cs));
+    expect(
+      plain(await store.read((tx) => fromCells(tx, isState, Object.keys(cv.fields).sort()))),
+    ).toEqual(cv);
+    expect(await store.read((tx) => storedItems(tx, id))).toEqual(
+      cs.items
+        .filter((x) => x.status === "applied" || x.status === "corroborated")
+        .map((x) => {
+          const w = x.valid[0];
+          const iv = isState ? `${w?.from ?? null}..${w?.to ?? null}` : "null..null";
+          return `${item(x)} ${x.status} ${iv}`;
+        })
+        .sort(),
+    );
+    await store.read(async (tx) => {
+      const d = await tx.query<{ state: string }>("SELECT state FROM deletions WHERE id = $1", [
+        which,
+      ]);
+      expect(d.rows[0]?.state).toBe("cancelled");
+    });
+    seen.cancelled++;
+    await scratch.reset();
+    const r2 = await reconcileLog({ live: store, scratch: scratch.store });
+    expect(r2.mismatches).toEqual([]);
   };
 
   it("the deletion the operation works out and appends is judge's replay, applied and replayed the same", async () => {
@@ -1116,8 +1225,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         process.env["DELETION_COUNTS"],
         `${isState ? "state" : "event"} ${JSON.stringify({ seen, notYet })}\n`,
       );
-    // The generator is not degenerate as a whole: most samples are checked.
+    // The generator is not degenerate as a whole: most samples are checked, and cancelled.
     expect(seen.samples).toBeGreaterThan(RUNS / 4);
+    expect(seen.cancelled).toBeGreaterThan(RUNS / 8);
     // The rest of what the samples must reach is built in, each counted by its own case, not left
     // to the samples hitting it.
     const from = { mode: "given", value: "2026-10-01" } as never;

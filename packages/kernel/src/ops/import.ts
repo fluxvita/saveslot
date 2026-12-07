@@ -5,10 +5,11 @@
 //   ② each event is appended as it is to a staging storage the host opened for this import, and
 //      given to `apply`, its blocks in the three states.
 //
-// Not here yet: ③ `tenant.imported` and the tombstones of placeholders, ④–⑥ the marker, the swap
-// and the anchor. Until apply knows the deletion events, a file holding any stops at the first one
-// as `replay_failed` (the event is not in this version's apply); the staging storage is then left
-// for the host to discard and the tenant stays empty.
+// Not here: ③ `tenant.imported` (./import-event.ts), ④–⑥ the marker, the swap and the anchor
+// (./import-finish.ts). Apply takes `deletion.confirmed` and `deletion.cancelled`, a placeholder
+// read as a block it cannot read; not yet `deletion.executed`, so a file holding a tombstone stops
+// at it as `replay_failed` (the event is not in this version's apply); the staging storage is then
+// left for the host to discard and the tenant stays empty.
 //
 // The staging storage is written in batches of events, each its own transaction: a file is not
 // held in memory, and a rejected import leaves a staging storage the host discards as a whole. The
@@ -40,6 +41,8 @@ export interface StagedImport {
   readonly importedUpto: Seq;
   readonly events: number;
   readonly segments: number;
+  /** The `deletion.confirmed` whose content the file holds as placeholders (09 §5.2), ascending. */
+  readonly placeholders: readonly Seq[];
 }
 
 const BATCH = 200;
@@ -95,7 +98,13 @@ export async function importIntoStaging(o: {
   }
   await flush();
   const s = reader.end();
-  return { manifest: s.manifest, importedUpto: s.upto, events: s.events, segments: s.segments };
+  return {
+    manifest: s.manifest,
+    importedUpto: s.upto,
+    events: s.events,
+    segments: s.segments,
+    placeholders: s.placeholders,
+  };
 }
 
 /** Appends a batch of checked events as they are and applies them, in one transaction. */

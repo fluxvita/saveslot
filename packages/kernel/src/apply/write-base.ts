@@ -443,6 +443,8 @@ export function settleRowChanges(
     ]),
   });
 
+  if (t.time.type === "none") changes.push({ kind: "last_ver", table: physical, row_id: rowId });
+
   const counted = isState ? settled.rows.length : settled.rows.filter((r) => !r.revoked).length;
   if (counted !== count)
     changes.push({ kind: "counts_add", table_id: t.id, delta: counted - count });

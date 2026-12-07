@@ -109,6 +109,9 @@ const PENDING_REPLAYS: readonly string[] = [
   // The delete operation's plan: it replays each row it touches as the confirmation will, from
   // every contribution, those earlier pending deletions list included.
   "kernel/src/ops/deletion-plan.ts planDeletionOf",
+  // The cancellation's plan: it replays each row the deletion touched with that deletion still
+  // pending (the state before) and without it, other pending deletions' blocks included.
+  "kernel/src/ops/deletion-cancel.ts planCancellation",
   // A write to a row gone whole: whether it exists with every pending deletion taken out, which
   // decides whether `not_found` names them; only existence is read, nothing is returned.
   "kernel/src/write/pipeline.ts existsWithoutPending",
@@ -167,6 +170,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         readRow: 1,
       },
     },
+    "upgrade/format-6.ts": {
+      why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does",
+      readers: { physicalDefinitions: 1 },
+    },
     "apply/row-items.ts": {
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
@@ -199,7 +206,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "ops/deletion-plan.ts": {
       why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); else metadata (compiled)",
-      readers: { slotVersions: 1, awaitingReferredBy: 1 },
+      readers: { compiledVersions: 1, awaitingReferredBy: 1 },
     },
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",
@@ -210,8 +217,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { keysPending: 1 },
     },
     "ops/deletion-derived.ts": {
-      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; whether an earlier deletion listed or removed a holder's `checksum` (checksumTaken)",
-      readers: { derivedPositions: 2, checksumTaken: 1 },
+      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; which derived writes' read sets hold a contribution a deletion not withdrawn took away (readsTakenEarlier): the `fields/…` and `span/…` blocks taken, from `pending_blocks` and from the `positions` block of each `deletion.executed` (block addresses, a tombstone's own metadata, which no deletion lists), never a base write's bodies",
+      readers: { derivedPositions: 2, readsTakenEarlier: 1 },
     },
     "ops/deletion-row.ts": {
       why: "the slot's earlier deletions: the blocks of their own deletion.confirmed / cancelled / executed events (positions, results, restatements), which no deletion lists, read as stored",
@@ -236,6 +243,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/principals.ts": { why: META, readers: { PRINCIPALS: 1 } },
     // The slot's current policy block, written again whole with a new auto_apply.
     "ops/policy.ts": { why: META, readers: { policyBlock: 1 } },
+    // A tombstone's `positions` block: where the blocks it cleared were, not what they held.
+    "ops/purge-residue.ts": { why: META, readers: { planOf: 1 } },
     "ops/schema-change.ts": {
       why: META,
       readers: { compiledOf: 1, receiptOf: 1, draftChangeInTx: 2 },
@@ -252,7 +261,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "ops/schema.ts": { why: META, readers: { replay: 1, schemaDraft: 1 } },
     "ops/slots.ts": { why: META, readers: { assertEmpty: 1, removed: 1 } },
-    "pending/closing.ts": { why: META, readers: { closingOf: 1, noteOf: 2 } },
+    "pending/closing.ts": { why: META, readers: { closingOf: 2, noteOf: 2 } },
     "pending/detail.ts": { why: META, readers: { itemEntries: 1 } },
     "pending/index.ts": { why: META, readers: { writerHadRead: 1 } },
     "read/catalog.ts": { why: META, readers: { policyOf: 1 } },

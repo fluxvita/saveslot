@@ -26,9 +26,11 @@
  * value sources. 4: `schema_versions.switched_seq` (where a version took effect, for reading as of a
  * moment) and its state `failed` (a migration that failed). 5: `base_sources.given_seq` and
  * `given_path` (where an item's latest judgement and content are, once a deletion restated it) and
- * `pending_blocks` (the blocks a pending deletion lists). An older store is refused, not migrated.
+ * `pending_blocks` (the blocks a pending deletion lists). 6: the kernel's indexes on base and version
+ * tables from the compiled definition (../apply/indexes.ts) and timeless tables' `last_ver`. A store
+ * of format 5 or later is upgraded in place (../upgrade); an older one is refused, not migrated.
  */
-export const STORAGE_FORMAT_VERSION = 5;
+export const STORAGE_FORMAT_VERSION = 6;
 
 /** Where a table's state comes from (§3 «日志是唯一事实来源»). */
 export type StateClass = "fact" | "materialized" | "local";
@@ -548,7 +550,23 @@ export const META_KEYS = {
   tzdbVersion: "tzdb_version",
 } as const;
 
+/**
+ * The kernel's own functions in a tenant's storage (format 6 on). `saveslot_text_sha256`: the
+ * SHA-256 of a text's UTF-8 bytes, for the indexes on text values (../apply/indexes.ts). An index's
+ * expression may call immutable functions only, and `convert_to` is stable (it depends on the
+ * database's encoding in general); here the database's encoding is UTF-8 and so is the target, so
+ * the result depends on the text alone (both backends refuse a database of another encoding when
+ * they open it). Its body names `pg_catalog` and its own `search_path` is `pg_catalog`, so no
+ * function of the same name made elsewhere in the database stands in for those it calls. (The
+ * `SET` keeps it from being inlined; an index stores the function itself, and a lookup calls it by
+ * the same name, so an index still serves the lookup.)
+ */
+export const KERNEL_FUNCTIONS_DDL = `CREATE FUNCTION saveslot_text_sha256(t TEXT) RETURNS BYTEA
+  LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+  SET search_path = pg_catalog
+  AS $$ SELECT pg_catalog.sha256(pg_catalog.convert_to(t, 'UTF8')) $$;`;
+
 /** The whole DDL script for a new tenant storage at format v1. */
 export function formatV1Ddl(): string {
-  return KERNEL_TABLES.map((t) => t.ddl).join("\n\n");
+  return [KERNEL_FUNCTIONS_DDL, ...KERNEL_TABLES.map((t) => t.ddl)].join("\n\n");
 }

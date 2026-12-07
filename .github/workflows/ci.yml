@@ -3,7 +3,10 @@
 #
 #   pull request:      title, dco, forbidden-terms, secrets; `pnpm check` as three jobs on the
 #                      pinned Node (test:unit's run in two shards, see below); age-interop when the
-#                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file.
+#                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file;
+#                      test-postgres-connector-core when it changes packages/connector-core/,
+#                      packages/connector-ts/, the fixtures and config its run on PostgreSQL uses,
+#                      scripts/test-postgres.ts, package.json, pnpm-lock.yaml or this file.
 #                      All of them are the required checks of main (of test:unit, the job that
 #                      stands for both shards). Also changesets, not required yet: it
 #                      reads the description, and an edited description does not re-run it
@@ -252,6 +255,9 @@ jobs:
   # fixed; the cluster is made with the encoding and the locale the backend gives each tenant's
   # database (§8). Nothing but this job can reach it, so it asks for no password.
   #
+  # The previous release is installed from the registry, pinned by version, for the test of it and
+  # this build on one control database and one cell; required here, as the server is.
+  #
   # The runner image ships PostgreSQL 16's client; `format-sample-server.test.ts` runs `pg_dump`
   # against the 18 server, which refuses a server newer than itself, so the 18 client is installed
   # from apt.postgresql.org (key pinned by SHA-256).
@@ -275,6 +281,12 @@ jobs:
           --health-retries 20
     env:
       SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
+      # The release before this line's, for packages/daemon/src/previous-release.test.ts. That
+      # test checks a stop-all upgrade from 0.3 (a control format change both ways, and the two
+      # event shapes 0.4.0 adds): raising this version means rewriting the test for the upgrade
+      # kind of the next minor (02-architecture §8), not only changing the number.
+      SAVESLOT_TEST_PREVIOUS_VERSION: 0.3.0
+      SAVESLOT_TEST_PREVIOUS_REQUIRED: "1"
       PGDG_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -294,25 +306,96 @@ jobs:
           /usr/lib/postgresql/18/bin/pg_dump --version
       # The in-place residue clean-up needs `wal_recycle = off` (02-architecture §7), which the
       # image leaves on: without it the clean-up refuses before its first step, and the tests
-      # would only ever see that refusal. A reload is enough for this setting; read back.
-      - name: wal_recycle off
+      # would only ever see that refusal. Its tests of what holds the clean-up back need prepared
+      # transactions (`max_prepared_transactions` > 0) and logical replication slots
+      # (`wal_level = logical`); without them those tests fail, as the run is required. A service
+      # container takes no server arguments, and the last two are read only at the server's start:
+      # set through ALTER SYSTEM, the container restarted, all three read back.
+      - name: instance settings
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
         run: |
           psql "$SAVESLOT_TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET wal_recycle = off" -c "SELECT pg_reload_conf()"
-          for _ in $(seq 50); do
-            v=$(psql "$SAVESLOT_TEST_POSTGRES_URL" -Atc "SHOW wal_recycle")
-            [ "$v" = off ] && break
+            -c "ALTER SYSTEM SET wal_recycle = off" \
+            -c "ALTER SYSTEM SET max_prepared_transactions = 5" \
+            -c "ALTER SYSTEM SET wal_level = logical"
+          docker restart "$CONTAINER"
+          for _ in $(seq 100); do
+            pg_isready -q -d "$SAVESLOT_TEST_POSTGRES_URL" && break
             sleep 0.2
           done
-          echo "wal_recycle = $v"
-          [ "$v" = off ]
+          v=$(psql "$SAVESLOT_TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 -At \
+            -c "SELECT current_setting('wal_recycle') || ' ' || current_setting('max_prepared_transactions') || ' ' || current_setting('wal_level')")
+          echo "wal_recycle, max_prepared_transactions, wal_level: $v"
+          [ "$v" = "off 5 logical" ]
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The previous release as published, outside the repository: its own lockfile-free install,
+      # no install scripts run.
+      - name: previous release
+        run: |
+          npm install --prefix "$RUNNER_TEMP/previous" --no-save --no-audit --no-fund --ignore-scripts \
+            "@fluxvita/saveslot@${SAVESLOT_TEST_PREVIOUS_VERSION}"
+          echo "SAVESLOT_TEST_PREVIOUS=$RUNNER_TEMP/previous" >> "$GITHUB_ENV"
       - run: pnpm test:postgres
+
+  # connector-core's tests on PostgreSQL, on a pull request that changes the package (or what its
+  # tests run with): PGlite runs one transaction at a time, so what goes wrong only when writes
+  # commit out of order, or two processes migrate at once, shows only here. On a main line
+  # test-postgres runs them, with the rest. As there, nothing may be skipped for want of the
+  # server: the script fails without the variable, and a test that needs the server fails when it
+  # is not there. The job passes without running the tests when the request does not touch them.
+  test-postgres-connector-core:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The base commit, to see what the pull request changes.
+          fetch-depth: 0
+      - id: scope
+        run: |
+          # A failing `git diff` fails the step (bash -e), rather than reading as "not touched".
+          changed="$(git diff --name-only "$SAVESLOT_CI_BASE" HEAD)"
+          # The packages, and what their run on PostgreSQL leans on: the run's databases (named in
+          # store-postgres's fixture, dropped by test-backend's global setup), the Vitest config
+          # that sets that up, the scripts.
+          if grep -qE '^(packages/connector-core/|packages/connector-ts/|packages/store-postgres/src/testing/server\.fixture\.ts$|packages/test-backend/src/databases\.fixture\.ts$|vitest\.config\.ts$|scripts/test-postgres\.ts$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not touched by this pull request: skipped."
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - if: steps.scope.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.scope.outputs.run == 'true'
+        run: pnpm test:postgres:connector-core
 
   # The passphrase encryption of an export against the age command line (06-cli §4.8 «导出的口令加密»):
   # age opens what saveslot writes, and saveslot opens what age writes, with the passphrase given

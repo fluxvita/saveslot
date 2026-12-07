@@ -19,6 +19,7 @@ import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { init, start, status, stop } from "./commands.ts";
+import { CURRENT_FORMAT } from "./format-sample-paths.fixture.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
 import { health } from "./local-request.ts";
 import { daemonVersion } from "./main.ts";
@@ -217,7 +218,8 @@ describe("start on a home it cannot use: a code and an exit, never a throw or a 
 describe("start on a store of another storage format: what to do, said and logged", () => {
   /**
    * The home's store with its storage format version set to `v` (02-architecture §8; `meta`'s
-   * `storage_format`). This saveslot's format is 5: 4 is an older, development one, 6 a newer one.
+   * `storage_format`). 4 is older than any released version wrote (a development format), and the
+   * one after this saveslot's format is newer.
    */
   async function withFormat(home: string, v: number) {
     const store = await testBackend().open({ kind: "pglite", dir: join(home, "data") }, {});
@@ -232,7 +234,7 @@ describe("start on a store of another storage format: what to do, said and logge
 
   for (const [label, v, text, said] of [
     ["an older, development format", 4, TEXTS.startFormatTooOld, "initialize the store anew"],
-    ["a newer format", 6, TEXTS.startFormatTooNew, "newer"],
+    ["a newer format", CURRENT_FORMAT + 1, TEXTS.startFormatTooNew, "newer"],
   ] as const) {
     it(
       `a store of ${label}: exit 5, the text for it, and the backend's words in the log`,

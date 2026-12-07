@@ -19,19 +19,20 @@ import {
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
+  type PurgeOptions,
   type PurgeOutcome,
+  PurgeRunningError,
   type QueryResult,
   type ReadTx,
   SESSION_SETTINGS,
   type SnapshotRef,
+  type SqlUpgradeStep,
   type SqlValue,
   STORAGE_FORMAT_VERSION,
   type StorageBackend,
   type TenantRef,
   type TenantStore,
   type Tx,
-  UPGRADE_STEPS,
-  type UpgradeStep,
 } from "@fluxvita/saveslot-kernel";
 import { PgliteStoreError } from "./errors.ts";
 import { fsyncPath, fsyncTree } from "./fsutil.ts";
@@ -44,7 +45,6 @@ import type {
   Durability,
   Envelope,
   HostSyncStats,
-  MaintainReply,
   MaintainStep,
   OpenResult,
   QueryReply,
@@ -85,11 +85,12 @@ export interface PgliteBackendOptions {
   readonly purgeSteps?: (steps: readonly MaintainStep[]) => readonly MaintainStep[];
   /**
    * Tests only: the format this backend takes for the kernel's, and the upgrade steps to it, in
-   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (a test's own format, steps and failures).
+   * place of STORAGE_FORMAT_VERSION and UPGRADE_STEPS (a test's own format, steps and failures; each
+   * step its statements, made a step by the kernel's `sqlStep` in the DB worker).
    */
   readonly formatUpgrade?: {
     readonly format: number;
-    readonly steps: readonly UpgradeStep[];
+    readonly steps: readonly SqlUpgradeStep[];
     /** Awaited before each step, once `upgrade_step` is told: holds a step where a test wants it. */
     readonly beforeStep?: (from: number) => Promise<void>;
   };
@@ -218,7 +219,7 @@ export class PgliteBackend implements StorageBackend {
   readonly #checkpointAfterBytes: number;
   readonly #analyze: AnalyzeMode;
   readonly #format: number;
-  readonly #upgradeSteps: readonly UpgradeStep[];
+  readonly #upgradeSteps: "kernel" | readonly SqlUpgradeStep[];
   readonly #beforeStep: ((from: number) => Promise<void>) | undefined;
   readonly #onEvent: PgliteBackendOptions["onEvent"];
   readonly #purgeSteps: PgliteBackendOptions["purgeSteps"];
@@ -230,7 +231,7 @@ export class PgliteBackend implements StorageBackend {
     this.#checkpointAfterBytes = opts.checkpointAfterBytes ?? CHECKPOINT_AFTER_BYTES;
     this.#analyze = opts.analyze ?? "stale";
     this.#format = opts.formatUpgrade?.format ?? STORAGE_FORMAT_VERSION;
-    this.#upgradeSteps = opts.formatUpgrade?.steps ?? UPGRADE_STEPS;
+    this.#upgradeSteps = opts.formatUpgrade?.steps ?? "kernel";
     this.#beforeStep = opts.formatUpgrade?.beforeStep;
     this.#onEvent = opts.onEvent;
     this.#purgeSteps = opts.purgeSteps;
@@ -336,6 +337,22 @@ export class PgliteBackend implements StorageBackend {
           ms: Math.round(performance.now() - begun),
         });
         if (analyzed !== undefined) reportAnalyzed(this.#onEvent, "upgrade", analyzed);
+        // Opened again: PGlite's single connection is the store's, so whatever a step left on it (a
+        // setting, a session's lock, a temporary table, a cursor kept open) would stay; shut down
+        // and opened anew, the store is opened as any store of this format is, its session
+        // settings applied and checked as usual.
+        await worker.call({ kind: "close" });
+        await worker.terminate();
+        worker = new WorkerClient();
+        r = await worker.call<OpenResult>({ kind: "open", params: openParams });
+        writeOwner(dir, { token, startedAt, epoch: r.epoch });
+        if (r.upgrade !== undefined || r.formatVersion !== formatVersion) {
+          // Not possible under the lock held throughout.
+          throw new PgliteStoreError(
+            "upgrade_failed",
+            `the storage is of format ${r.formatVersion} when opened again after its upgrade to ${formatVersion}`,
+          );
+        }
       }
       return new PgliteTenantStore({
         dir,
@@ -472,6 +489,8 @@ export class PgliteTenantStore implements TenantStore {
   readonly #lock: DirLockHandle;
   readonly #onEvent: PgliteBackendOptions["onEvent"];
   readonly #purgeSteps: PgliteBackendOptions["purgeSteps"];
+  /** Whether a clean-up is running on this store: a second is refused while it does. */
+  #purging = false;
   #state: State = "open";
   #tail: Promise<unknown> = Promise.resolve();
   #closed: Promise<void> | undefined;
@@ -517,15 +536,27 @@ export class PgliteTenantStore implements TenantStore {
 
   /**
    * The in-place residue clean-up (02-architecture §7 «残留清理的做法»; the kernel port's
-   * `purgeResidue`): each of `tables` rewritten, ANALYZE, the statistics rewritten, then the
-   * write-ahead log (two checkpoints around a segment switch, and one more), and the check. Each
+   * `purgeResidue`): each of `tables` rewritten, its statistics cleared, ANALYZE, the statistics
+   * rewritten, then the
+   * write-ahead log (two checkpoints around a segment switch, and one more). Each
    * step is one request through the store's queue, so writes may come between two of them (what
    * they write holds no deleted text); before each, the owner is checked, as before a checkpoint.
    * There is no other session to wait for here (single-user mode). A name that is not one of the
    * store's tables is refused before any step runs. A step that fails ends the worker
    * (`worker_failed`): the instance may be broken, as after a failed checkpoint.
    */
-  async purgeResidue(tables: readonly string[]): Promise<PurgeOutcome> {
+  async purgeResidue(tables: readonly string[], opts: PurgeOptions = {}): Promise<PurgeOutcome> {
+    if (this.#purging) throw new PurgeRunningError();
+    this.#purging = true;
+    try {
+      return await this.#purgeResidue(tables, opts);
+    } finally {
+      this.#purging = false;
+    }
+  }
+
+  /** `purgeResidue`, one at a time on this store. */
+  async #purgeResidue(tables: readonly string[], opts: PurgeOptions): Promise<PurgeOutcome> {
     const names = [...new Set(tables)].sort();
     const known = new Set(
       await this.read(async (tx) =>
@@ -542,18 +573,23 @@ export class PgliteTenantStore implements TenantStore {
     }
     const steps: MaintainStep[] = [
       ...names.map((table) => ({ op: "rewrite" as const, table })),
+      // Cleared before ANALYZE gathers them again: a table a deletion emptied gets none, and its
+      // old ones would stay live (02-architecture §7 «残留清理的做法», step 3).
+      ...names.map((table) => ({ op: "clear_statistics" as const, table })),
       { op: "analyze" },
       { op: "rewrite_statistics" },
       { op: "checkpoint" },
       { op: "switch_wal" },
       { op: "checkpoint" },
       { op: "checkpoint" },
-      { op: "check" },
     ];
-    let last: MaintainReply = {};
-    for (const step of this.#purgeSteps?.(steps) ?? steps)
-      last = await this.#enqueue(() => this.#maintain(step));
-    return last.notRemovable === 0 ? { ok: true } : { ok: false, why: "dead_not_removable" };
+    for (const step of this.#purgeSteps?.(steps) ?? steps) {
+      // Stopped between two steps: the one that ran finished, none after it runs.
+      if (opts.signal?.aborted === true) return { ok: false, why: "stopped" };
+      await this.#enqueue(() => this.#maintain(step));
+    }
+    // No other session to wait for (single-user mode): every step done is done.
+    return { ok: true };
   }
 
   async snapshot(): Promise<SnapshotRef> {
@@ -680,11 +716,11 @@ export class PgliteTenantStore implements TenantStore {
   }
 
   /** One step of `purgeResidue`, the owner checked first; one that fails ends the worker. */
-  async #maintain(step: MaintainStep): Promise<MaintainReply> {
+  async #maintain(step: MaintainStep): Promise<null> {
     this.#ensureUsable();
     this.#checkOwner();
     try {
-      return await this.#worker.call<MaintainReply>({ kind: "maintain", step });
+      return await this.#worker.call<null>({ kind: "maintain", step });
     } catch (e) {
       const code = e instanceof PgliteStoreError ? (e.sqlState ?? e.code) : "unknown";
       this.#onEvent?.("purge_failed", { step: step.op, code });
