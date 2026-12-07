@@ -439,9 +439,10 @@ export async function deletionChanges(
 /**
  * Whether the row or entity changed after operation `seen` (01-objects «版本标记 `ver`»: a `ver` is
  * current when nothing changed the row after it): one of its versions after `seen` that is not a
- * deletion confirmation or cancellation, or one that is and changed it (`deletionChanges`). A
- * deletion that did not change it may still have closed or opened its cells (a giver swapped): its
- * operation is a version a read gives, and a `ver` before it is current all the same.
+ * deletion confirmation or cancellation, or a deletion confirmation or cancellation after `seen`
+ * that changed it (`deletionChanges`), a version or not. A deletion that did not change it may
+ * still have closed or opened its cells (a giver swapped): its operation is a version a read gives,
+ * and a `ver` before it is current all the same.
  */
 export async function rowChangedSince(
   tx: ReadTx,
@@ -450,7 +451,11 @@ export async function rowChangedSince(
   seen: number,
 ): Promise<boolean> {
   const after = [...versions].filter((v) => v > seen);
-  if (after.length === 0) return false;
+  // A deletion that changed it counts whether or not it opened cells: a confirmation in its grace
+  // period leaves the version table as it was, and whether it changed the row is read from its
+  // metadata alone, the same before and after its execution (01-objects «版本标记 `ver`»).
+  if (after.length === 0)
+    return (await deletionChanges(tx, row, seen, Number.MAX_SAFE_INTEGER)).length > 0;
   const deletions = new Set(
     (
       await tx.query<{ seq: unknown }>(
@@ -460,8 +465,7 @@ export async function rowChangedSince(
     ).rows.map((x) => Number(x.seq)),
   );
   if (after.some((v) => !deletions.has(v))) return true;
-  const changes = await deletionChanges(tx, row, seen, Math.max(...after) + 1);
-  return changes.some((d) => deletions.has(d.op));
+  return (await deletionChanges(tx, row, seen, Number.MAX_SAFE_INTEGER)).length > 0;
 }
 
 /** The current restore count: taken where every path takes it (store/restore-point.ts). */

@@ -762,7 +762,7 @@ describe("a counterexample, as a fixed case", () => {
   );
 
   it(
-    "an entity revoked, refilled, the revoke's undo changing nothing, the insert's statement deleted: the refill's ver gets an answer after",
+    "an entity revoked, refilled, the revoke's undo changing nothing, the insert's statement deleted: the refill's ver missed the deletion, before the execution and after it",
     async () => {
       // A state table. #10 an entity from 2026-11-01, 12 at home (S); #13 revoked; #16 the amount v2
       // from #13's ver (it lives again); #19 the undo of #13, which changes nothing (its receipt's
@@ -788,10 +788,12 @@ describe("a counterexample, as a fixed case", () => {
       };
       const before = await run(false);
       const after = await run(true);
-      expect(before).toEqual({ write: { ops: [{ fields: { amount: "applied" } }] }, c: 22 });
-      // 01-objects «版本标记 `ver`»: "the execution adds no `not_implemented` to it"; by exception
-      // two (#19 opened no cell) at most an older version: the amount applied, merged.
-      expect(after.write.error).toBeUndefined();
+      // 01-objects «版本标记 `ver`»: the confirmation (outcome resegmented) is a change of the entity,
+      // judged by its metadata alone, the same before and after its execution; a write with #16's
+      // ver missed it (07-scope-v1 §3.4), though the confirmation opened no cell before.
+      const missed = { write: { error: "internal", reason: "not_implemented" }, c: 22 };
+      expect(before).toEqual(missed);
+      expect(after).toEqual(missed);
     },
     T,
   );
