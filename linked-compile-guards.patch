@@ -1,0 +1,65 @@
+diff --git a/packages/kernel/src/schema/compile-change.ts b/packages/kernel/src/schema/compile-change.ts
+index c2efbb19..d48d2b0f 100644
+--- a/packages/kernel/src/schema/compile-change.ts
++++ b/packages/kernel/src/schema/compile-change.ts
+@@ -370,6 +370,8 @@ function extract(
+           tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [], derived: "kind" });
+           continue;
+         }
++        if (was.kind === "linked")
++          return { code: "not_implemented", what: "a change to a linked table", param: at };
+         const text = ruleTexts.get(was.id);
+         // Unchanged, as the catalog gives it: as if not listed. A stand-in of the document's form
+         // keeps the positions of the tables after it.
+@@ -621,6 +623,14 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
+   const bv = document["base_version"];
+   if (typeof bv === "number" && Number.isSafeInteger(bv) && bv >= 1 && bv !== current.sv)
+     return fail({ code: "draft_outdated", reason: "base_version", current_sv: current.sv });
++  // A slot holding a linked table: its changes are compiled with the provider's resolution, which
++  // this compiler does not take yet.
++  if (current.tables.some(isLinked))
++    return fail({
++      code: "not_implemented",
++      what: "a schema change on a slot with a linked table",
++      param: "tables",
++    });
+   const stop = unsupportedKey(document);
+   if (stop !== undefined) return fail(stop);
+   const taken = extract(document, current, input.ruleTexts ?? new Map());
+@@ -797,6 +807,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
+         const d = derivedListed.get(t.id);
+         if (d !== undefined) return [d];
+         const path = `${UNLISTED}/${k}`;
++        if (t.kind === "linked") return [];
+         return [
+           t.kind === "base"
+             ? docTableOf(t, path, (id) => finalName.get(id) ?? id)
+@@ -1883,10 +1894,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
+   // Kept tables keep their physical tables: `since` says which version built them, which an omitted
+   // `since` no longer would (it means this version).
+   // A table rebuilt gets a physical table of this version (`since` left out: this version).
+-  const carry = <T extends CompiledTable>(t: T): T =>
+-    rebuilt.has(t.id)
+-      ? { ...t, physical: { table: `t_${t.id}_v${sv}` } }
+-      : { ...t, physical: { table: t.physical.table, since: t.physical.since ?? current.sv } };
++  const carry = (t: CompiledTable): CompiledTable =>
++    !hasPhysicalTable(t)
++      ? t
++      : rebuilt.has(t.id)
++        ? { ...t, physical: { table: `t_${t.id}_v${sv}` } }
++        : { ...t, physical: { table: t.physical.table, since: t.physical.since ?? current.sv } };
+   const { description: _currentDescription, ...currentRest } = current;
+   const compiled: CompiledSchema = {
+     ...currentRest,
+diff --git a/packages/kernel/src/schema/compile.ts b/packages/kernel/src/schema/compile.ts
+index 431addfa..035079f8 100644
+--- a/packages/kernel/src/schema/compile.ts
++++ b/packages/kernel/src/schema/compile.ts
+@@ -303,6 +303,7 @@ export function compiledWarnings(
+         ? [{ code: "single_field_external_key", table: t.name }]
+         : [];
+     }
++    if (t.kind === "linked") return [];
+     const scope = t.rule.scope;
+     return scope.kind === "group" && scope.key_from_free_text
+       ? [{ code: "group_key_free_text", table: t.name }]
