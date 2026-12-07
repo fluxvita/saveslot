@@ -28,17 +28,17 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 ```jsonc
 // schema 文档里的一张外部只读表
 {
-  "table": "sleep_sessions",
+  "name": "sleep_sessions",
   "kind": "linked",
   "link": { "provider": "channels", "target": "<提供方给的不透明字符串>" },
-  "time": { "kind": "event", "field": "start_at" },
+  "time": { "type": "event", "field": "start_at" },
   "fields": [ /* 与基础表同一套字段声明：名字、类型、单位、精度 */ ]
 }
 ```
 
 - **`target` 对内核不透明。** 内核只原样存、原样交回提供方；它指向通道的哪张表、带哪些筛选，由提供方解释。
 - **字段由提供方给出。** 编译时内核向提供方解析 `target`（第 3 节「解析」），拿到字段、类型、单位与时间类型，写进编译结果。字段 ID 照常由内核分配。之后读取都按编译结果，重放不需要提供方。
-- **草稿里写什么**：`table`、`kind: "linked"`、`description`（必填，与别的表一样）、`aliases`（可选）、`link: {provider, target}`。`time` 与 `fields` 不写，由提供方解析后回填，和 `id` 一样。上面的例子是编译之后、`catalog` 里看到的样子。
+- **草稿里写什么**：`name`、`kind: "linked"`、`description`（必填，与别的表一样）、`aliases`（可选）、`link: {provider, target}`。`time` 与 `fields` 不写，由提供方解析后回填，和 `id` 一样。上面的例子是编译之后、`catalog` 里看到的样子。
 - **原样再提交算没有改动**：把 `catalog` 给出的完整文档原样再提交，外部只读表上照 `catalog` 写的 `time`、`fields` 视为没改。
 - **字段归提供方**：字段的名字、类型、单位、说明、别名都由提供方给，草稿里不能改；提供方改了，改指向重新解析时跟上。**表的说明与别名可以改**（`change_description`、`change_aliases`，照现有规则自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
 - **别的改动整份草稿拒绝**：改它的 `fields`（含字段的说明与别名）或 `time`，或者给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。
