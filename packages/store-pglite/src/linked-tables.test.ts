@@ -13,7 +13,6 @@ import {
   type LinkedProvider,
   type LinkedResolution,
   type LinkedResolveAnswer,
-  readEvents,
   readTail,
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
@@ -120,10 +119,17 @@ describe("a linked table added", () => {
     async () => {
       await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
       expect(asked).toEqual(["sleep-v1"]);
-      const events = await s.store.read((tx) => readEvents(tx, { types: ["schema.compiled"] }));
-      const compiled = events.at(-1) as Any;
-      expect(compiled.header.v).toBe(3);
-      const def = compiled.blocks.compiled;
+      const last = await s.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ header: string; body: string }>(
+              `SELECT e.header, c.body FROM events e JOIN content c ON c.seq = e.seq AND c.path = 'compiled'
+               WHERE e.type = 'schema.compiled' ORDER BY e.seq DESC LIMIT 1`,
+            )
+          ).rows[0],
+      );
+      expect((JSON.parse(last?.header as string) as Any).v).toBe(3);
+      const def = JSON.parse(last?.body as string) as Any;
       expect(def.compiler).toBe(3);
       const t = def.tables.find((x: Any) => x.name === "sleep");
       expect(t).toMatchObject({
