@@ -471,6 +471,55 @@ describe("entity_keys through a deletion", () => {
   );
 });
 
+describe("entity_keys: where an entity was last written", () => {
+  it(
+    "a deletion's confirmation that closes an entity's cells and opens none puts it first in existing_keys (the operation of its ver, not its latest rec_from): as the reference and a replay, before and after",
+    async () => {
+      // ann: 2026-10-01 to 10-15 from one source, from 2026-11-01 from a second.
+      await w("ann in october", [budget("ann", "1", { valid_to: "2026-10-16" })]);
+      const later = await w("DELETED-WORDS ann from november", [
+        budget("ann", "2", { valid_from: "2026-11-01" }),
+      ]);
+      const ann = later.ops[0].target.entity as string;
+      await w("bob", [budget("bob", "3")]);
+      await w("SECRET-KEY", [budget("SECRET-KEY", "4")]);
+      const c = await compiled();
+      const listed = () => s.store.read((tx) => existingKeys(tx, c.budgets, 10));
+      expect(await listed()).toEqual(["SECRET-KEY", "bob", "ann"]);
+      await sameAsReference("before");
+      expect(await replayDiffers()).toEqual([]);
+
+      // The second source deleted: ann's cell from 2026-11-01 is closed, and no cell is opened
+      // (nothing else gave a value there). Its latest rec_from stays the second write's, before
+      // bob's and SECRET-KEY's; the operation of its ver is the confirmation's, after both.
+      const { binding } = await previewDeletion(s.store, {
+        sources: [(await sourceOf("DELETED-WORDS")).id],
+      });
+      const del = (await confirmDeletion(s.store, anchor, ctx(), {
+        binding,
+        handle: `dc_${++n}`,
+      })) as Any;
+      const opened = await s.store.read(async (tx) =>
+        Number(
+          (
+            await tx.query<{ n: unknown }>(
+              `SELECT count(*) AS n FROM "${c.budgets.physical.table}__ver"
+                WHERE row_id = $1 AND rec_from >= $2`,
+              [ann, del.seq],
+            )
+          ).rows[0]?.n,
+        ),
+      );
+      expect(opened).toBe(0);
+      expect((await rows()).find((r) => r.entity_id === ann)?.last_rec_from).toBe(String(del.seq));
+      expect(await listed()).toEqual(["ann", "SECRET-KEY", "bob"]);
+      await sameAsReference("after");
+      expect(await replayDiffers()).toEqual([]);
+    },
+    T,
+  );
+});
+
 describe("entity_keys read by pages", () => {
   it(
     "more than a page of the latest written with no key field readable: passed over page after page until the older ones fill the places",
