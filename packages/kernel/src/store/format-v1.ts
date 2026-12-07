@@ -374,9 +374,12 @@ CREATE INDEX pending_blocks_deletion ON pending_blocks (deletion_seq);`,
   state ${T} NOT NULL,
   decision ${T},                    -- how a resolved item was resolved
   version_op BIGINT NOT NULL,       -- operation number of the latest content change
-  -- Whether the item has held because the proposal would remove another principal's stretch
-  -- (cause \`other_writer\`). Last, with a constant default: the step from 5 to 6 adds it to an
-  -- existing table, where it lands last, and old rows read as never held.
+  -- Rebuilt from \`target.other_writer\` of the item's \`item.refreshed\` (written only by a write
+  -- or a resolution request, the first time only the user session may confirm the item while its
+  -- cause is not \`other_writer\`): set then, never cleared, kept when the item is superseded and
+  -- restored. An item created with cause \`other_writer\` keeps it false; the cause carries the
+  -- fact. The table's last column, with a constant default: the step from 5 to 6 adds it to an
+  -- existing table, where it lands last, and old rows read false.
   other_writer BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX pending_items_target ON pending_items (target_table, target_row);`,

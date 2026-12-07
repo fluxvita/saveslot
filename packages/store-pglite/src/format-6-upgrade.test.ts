@@ -2,6 +2,10 @@
 // table-indexes-format-6.md §5 "怎么验"; 02-architecture §8 «内核按 schema 建的索引»): a text value
 // near the limit in a group of duplicate keys, a step that fails half way, and a switch that changes
 // `duplicate_keys` on a table already written, and an open item carried over. Fictional data.
+//
+// Left out of the PostgreSQL run (scripts/test-postgres.ts says why); there the step, the column
+// `pending_items.other_writer` included, is covered by the kept server samples of format 5, which
+// carry open items (packages/daemon/src/format-sample-server.test.ts).
 
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -320,6 +324,70 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
         expect(now.readLogLast).toBe("fetched_rows");
         expect(now.entityKeys).toEqual(["entity_keys"]);
+        expect(now.itemColumns).toEqual(ITEM_COLUMNS);
+      } finally {
+        await t.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a step failing at other_writer: upgrade_failed, the store of format 5 with nothing of the step; the next open upgrades",
+    async () => {
+      const { dir, s } = await made([MEALS]);
+      await w(s, [meal({ day: "2026-11-01", note: "noodles" })]);
+      const expected = await expectedIndexes(s);
+      await toFormat5(s);
+
+      // A column of that name, made first: the step fails on it, after every part before it.
+      const five = await atFormat5().open(ref(dir));
+      try {
+        await five.write((tx) =>
+          tx.query("ALTER TABLE pending_items ADD COLUMN other_writer BOOLEAN"),
+        );
+      } finally {
+        await five.close();
+      }
+
+      const failed = await current()
+        .open(ref(dir))
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(failed).toBeInstanceOf(PgliteStoreError);
+      expect((failed as PgliteStoreError).code).toBe("upgrade_failed");
+      // duplicate_column: the column's name is taken.
+      expect((failed as PgliteStoreError).sqlState).toBe("42701");
+
+      const after = await atFormat5().open(ref(dir));
+      try {
+        const back = await added(after);
+        expect(back).toEqual({
+          format: 5,
+          indexes: [],
+          lastVer: [],
+          functions: [],
+          deletion: back.deletion,
+          requestKey: ["key"],
+          itemColumns: ITEM_COLUMNS,
+        });
+        // Nothing of the whole-slot deletion either, the part after this one.
+        expect(back.deletion.map((x) => x.c)).not.toContain("frozen_by");
+        expect(back.deletion.map((x) => x.c)).not.toContain("closed_by");
+        expect(back.deletion.some((x) => x.t === "deleted_slot_ids")).toBe(false);
+        await after.write((tx) => tx.query("ALTER TABLE pending_items DROP COLUMN other_writer"));
+      } finally {
+        await after.close();
+      }
+
+      const t = await current().open(ref(dir));
+      try {
+        const now = await added(t);
+        expect(now.format).toBe(F);
+        expect(now.indexes.map((x) => x.i)).toEqual(expected.map(([n]) => n).sort());
+        expect(now.functions).toEqual(["saveslot_text_sha256"]);
         expect(now.itemColumns).toEqual(ITEM_COLUMNS);
       } finally {
         await t.close();
