@@ -71,7 +71,11 @@ export async function handleLinked(
         return Response.json(await channelTables(provider, body));
     }
   } catch (err) {
-    if (err instanceof CoreError) return err.toResponse();
+    // saveslot reads a status as the interface gives it: 401 and 403 are the key refused, 404 and
+    // 501 a call not known, 429 and 5xx not reached, anything else an answer not of its shape. A
+    // request not of its shape is 400; an error of another status from below is the provider's own
+    // failure, 500, never to be read as one of those.
+    if (err instanceof CoreError && err.status === 400) return err.toResponse();
     return error(500, "internal", "the provider failed");
   }
 }

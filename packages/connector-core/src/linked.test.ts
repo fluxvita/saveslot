@@ -330,6 +330,73 @@ describe("resolve", () => {
     expect((await resolved(`cc1:${sourceAccount}/body/heart_rate`)).defaultWindowHours).toBe(50);
   });
 
+  it("gives a scale the connector did not declare by the unit: a currency's minor unit, else 6; refuses a quantity without a unit of the vocabulary", async () => {
+    const { sourceAccount, token } = await wearable();
+    const money = (name: string, fields: unknown[]) => ({
+      name,
+      kind: "base",
+      description: "Spending",
+      time: { type: "none" },
+      fields: [{ name: "id", type: "text", required: true }, ...fields],
+      external_key: ["id"],
+    });
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: {
+        document: {
+          slot: "wallet",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            money("spending", [
+              { name: "cny", type: "quantity", unit: "CNY" },
+              { name: "jpy", type: "quantity", unit: "JPY" },
+              { name: "bhd", type: "quantity", unit: "BHD" },
+              { name: "km", type: "quantity", unit: "km" },
+              { name: "declared", type: "quantity", unit: "JPY", scale: 2 },
+            ]),
+            money("loose", [{ name: "amount", type: "quantity" }]),
+            money("walks", [{ name: "steps", type: "quantity", unit: "steps" }]),
+          ],
+        },
+      },
+    });
+    expect(made.status).toBe(200);
+    const spending = await resolved(`cc1:${sourceAccount}/wallet/spending`);
+    expect(Object.fromEntries(spending.fields.map((f) => [f.name, f.scale]))).toEqual({
+      id: undefined,
+      cny: 2,
+      jpy: 0,
+      bhd: 3,
+      km: 6,
+      declared: 2,
+    });
+    expect(
+      await core.linked.resolve({
+        account: "acc_ada",
+        target: `cc1:${sourceAccount}/wallet/loose`,
+        submitter: USER,
+      }),
+    ).toEqual({
+      ok: false,
+      code: "link_refused",
+      reason: "the quantity field amount of the table loose declares no unit",
+    });
+    // A unit saveslot's vocabulary does not have: saveslot could not compile it.
+    expect(
+      await core.linked.resolve({
+        account: "acc_ada",
+        target: `cc1:${sourceAccount}/wallet/walks`,
+        submitter: USER,
+      }),
+    ).toEqual({
+      ok: false,
+      code: "link_refused",
+      reason:
+        "the quantity field steps of the table walks is in steps, which is not in saveslot's unit vocabulary",
+    });
+  });
+
   it("takes the fields a target chooses, the time field always among them, in the declared order", async () => {
     const { sourceAccount } = await wearable();
     const full = await resolved(`cc1:${sourceAccount}/body/heart_rate`);
@@ -550,8 +617,18 @@ describe("read", () => {
       ok: true,
       rows: [
         // An integer as decimal text, as the contract writes one.
-        { record_id: "b", measured_at: "2026-11-30T23:01:00+08:00", bpm: "62", app: "Watch" },
-        { record_id: "c", measured_at: "2026-11-30T23:02:00+08:00", bpm: "63", app: "Watch" },
+        {
+          record_id: "b",
+          measured_at: "2026-11-30T23:01:00+08:00[Asia/Shanghai]",
+          bpm: "62",
+          app: "Watch",
+        },
+        {
+          record_id: "c",
+          measured_at: "2026-11-30T23:02:00+08:00[Asia/Shanghai]",
+          bpm: "63",
+          app: "Watch",
+        },
       ],
       exceeded: false,
       limitedBy: null,
@@ -636,7 +713,7 @@ describe("read", () => {
     expect((await read("heart_rate")).map((r) => [r["measured_at"], r["bpm"]])).toEqual([
       // 14:00Z, then 14:30Z.
       ["2026-11-30T23:00:00+09:00[Asia/Tokyo]", "70"],
-      ["2026-11-30T22:30:00.5+08:00[Asia/Shanghai]", "71"],
+      ["2026-11-30T22:30:00.500+08:00[Asia/Shanghai]", "71"],
     ]);
   });
 

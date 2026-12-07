@@ -2,7 +2,7 @@
 // what each answers, as saveslot's provider interface (02-architecture) has them.
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { type ConnectorCore, createConnectorCore, type LinkedOptions } from "./index.ts";
+import { type ConnectorCore, CoreError, createConnectorCore, type LinkedOptions } from "./index.ts";
 import { type Clock, call, clock, KEY, testDb, write } from "./testing/core.fixture.ts";
 
 const SERVICE_KEY = "test-service-key-1";
@@ -252,20 +252,20 @@ describe("the calls", () => {
     expect((await read()).body).toEqual({
       outcome: "rows",
       rows: [
-        { measured_at: "2026-11-30T11:00:00Z", bpm: "61", spo2: null },
-        { measured_at: "2026-11-30T12:00:00Z", bpm: "62", spo2: null },
+        { measured_at: "2026-11-30T19:00:00+08:00[Asia/Shanghai]", bpm: "61", spo2: null },
+        { measured_at: "2026-11-30T20:00:00+08:00[Asia/Shanghai]", bpm: "62", spo2: null },
       ],
     });
     // Cut by the rows asked for, and said.
     expect((await read({ limits: { rows: 1, bytes: 1 << 20 } })).body).toEqual({
       outcome: "rows",
-      rows: [{ measured_at: "2026-11-30T11:00:00Z", bpm: "61", spo2: null }],
+      rows: [{ measured_at: "2026-11-30T19:00:00+08:00[Asia/Shanghai]", bpm: "61", spo2: null }],
       truncated: "rows",
     });
-    // Within the bytes asked for: the rows that fit (one is 62 bytes, with the brackets 64).
-    expect((await read({ limits: { rows: 10, bytes: 70 } })).body).toEqual({
+    // Within the bytes asked for: the rows that fit (one is 81 bytes, with the brackets 83).
+    expect((await read({ limits: { rows: 10, bytes: 89 } })).body).toEqual({
       outcome: "rows",
-      rows: [{ measured_at: "2026-11-30T11:00:00Z", bpm: "61", spo2: null }],
+      rows: [{ measured_at: "2026-11-30T19:00:00+08:00[Asia/Shanghai]", bpm: "61", spo2: null }],
       truncated: "bytes",
     });
     expect((await read({ structure_version: "s1-other" })).body).toEqual({
@@ -302,8 +302,8 @@ describe("the calls", () => {
       limits: { rows: 10, bytes: 1 << 20 },
     });
     expect(body["rows"]).toEqual([
-      { measured_at: "2026-11-30T11:00:00Z", bpm: null },
-      { measured_at: "2026-11-30T12:00:00Z", bpm: null },
+      { measured_at: "2026-11-30T19:00:00+08:00[Asia/Shanghai]", bpm: null },
+      { measured_at: "2026-11-30T20:00:00+08:00[Asia/Shanghai]", bpm: null },
     ]);
     const filtered = body["filtered"] as { reason: string }[];
     expect(filtered[0]).toEqual({
@@ -313,6 +313,34 @@ describe("the calls", () => {
     });
     // The fields held back by name, the reason as the host gave it, cut at 512 code points.
     expect(filtered[1]).toEqual({ fields: ["bpm"], reason: "x".repeat(512) });
+  });
+
+  it("answers a failure below it 500, never a status saveslot reads as the key refused or a call not known", async () => {
+    for (const thrown of [
+      new CoreError(403, "insufficient_scope", "from below"),
+      new CoreError(404, "not_found", "from below"),
+      new Error("the database went away"),
+    ]) {
+      await start({
+        key: SERVICE_KEY,
+        readPolicy: () => {
+          throw thrown;
+        },
+      });
+      const r = await resolution();
+      const answer = await provider("read", {
+        tenant: "acc_ada",
+        target,
+        structure_version: r["structure_version"],
+        caller: AGENT,
+        fields: ["bpm"],
+        limits: { rows: 10, bytes: 1 << 20 },
+      });
+      expect(answer).toEqual({
+        status: 500,
+        body: { error: { code: "internal", message: "the provider failed" } },
+      });
+    }
   });
 
   it("catalog: one entry a target asked, unavailable for one it does not have", async () => {

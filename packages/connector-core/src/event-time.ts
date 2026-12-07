@@ -127,35 +127,6 @@ function zonedInstant(value: string, layoutZone: string): number | undefined {
   return fromLocal(local, zone ?? layoutZone);
 }
 
-/**
- * A `zoned_datetime` as the contract writes it (04-contract-types §1.3): with its offset, and the
- * zone's name in brackets when it has one. One without an offset takes it from the zone it names,
- * or from the layout's time zone, which it then names; a local time the zone skips or has twice is
- * read as `eventTime` reads it. Null when it is not one, or its zone is unknown.
- */
-export function zonedWithOffset(value: string, layoutZone: string): string | null {
-  const m = DATE_TIME.exec(value);
-  if (!m) return null;
-  const [, y, mo, d, h, mi, s, frac, offset, zone] = m;
-  const fraction = frac === undefined ? "" : `.${frac}`;
-  const named = zone === undefined ? "" : `[${zone}]`;
-  if (offset !== undefined) {
-    const off = offset === "z" ? "Z" : offset;
-    return `${y}-${mo}-${d}T${h}:${mi}:${s}${fraction}${off}${named}`;
-  }
-  const where = zone ?? layoutZone;
-  const offsetAt = offsetIn(where);
-  const at = fromLocal(wall(y, mo, d, h, mi, s, ""), where);
-  if (offsetAt === undefined || at === undefined) return null;
-  const minutes = Math.round(offsetAt(at) / 60_000);
-  const local = new Date(at + minutes * 60_000).toISOString();
-  if (!/^\d{4}-/.test(local)) return null;
-  const sign = minutes < 0 ? "-" : "+";
-  const abs = Math.abs(minutes);
-  const off = `${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
-  return `${local.slice(0, 19)}${fraction}${off}[${where}]`;
-}
-
 /** A wall-clock time as if it were UTC, in milliseconds; digits past the millisecond dropped. */
 function wall(
   y: string | undefined,

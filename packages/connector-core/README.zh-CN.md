@@ -58,7 +58,7 @@ npm install @fluxvita/saveslot-connector-core
 
 它有自己的版本线，从 0.1.0 开始，和 saveslot 的包（服务和命令行）分开发布。1.0 之前，小版本可能改接口，补丁版本不会。需要 Node.js 24 系列的 24.22.1 或以上，或 26.12.1 或以上。
 
-数据库由宿主提供：一个 [`pg`](https://node-postgres.com) 连接池，或一个 [PGlite](https://pglite.dev) 实例，通过下面的适配器传入。connector-core 自己没有运行时依赖。
+数据库由宿主提供：一个 [`pg`](https://node-postgres.com) 连接池，或一个 [PGlite](https://pglite.dev) 实例，通过下面的适配器传入。唯一的运行时依赖是 [`@fluxvita/saveslot-schema-core`](../schema-core/README.md)：提供外部只读表时，值的单位和精度照内核的规则来。
 
 ## 在宿主里创建
 
@@ -362,7 +362,7 @@ const r = await core.linked.resolve({ account, target, submitter, slot: "fitness
 
 - `link_target_not_found`：不是 target、没有这张表或这个字段、不是这个账号的。
 - `link_refused`，附英文原因：状态类表（只有事件类表和无时间类表能登记）、时间字段不是 `date` 或 `zoned_datetime` 的事件类表、有外部只读表不能有的字段类型（引用）、删除后的冷却期（见下）。
-- **字段**照 schema 文档的写法：总有说明（连接器没给时用字段名）；数量类给单位，枚举给取值；小数和数量类总给 `scale`：连接器声明的（`scale` 或 `precision.scale`），没声明是 6。
+- **字段**照 schema 文档的写法：总有说明（连接器没给时用字段名）；枚举给取值；数量类给单位（连接器声明的那个；没声明单位、或单位不在 saveslot 单位词表 `units@1` 里的数量字段拒绝登记：saveslot 编译不了别的单位）；小数和数量类总给 `scale`。`scale` 用连接器声明的（`scale` 或 `precision.scale`）；没声明时，货币类数量取 ISO 4217 的小数位（CNY、USD 是 2，JPY 是 0），其他数量和小数是 6，和 saveslot 的默认一致（schema-core 的 `defaultScale`）。
 - **`structureVersion`** 是时间类型和字段的名字、类型、单位、`scale`、取值的摘要，按 target 看到的字段算：选了同样字段的两个 target，结构版本相同。
 - **`defaultWindowHours`** 是不给时间范围的读应取的窗口，按表的密度算：取事件时间在最近 7 天内的记录，除以它们覆盖的天数（从其中最早的一条到现在，至少算 1 天），得到每天的行数；窗口是按这个速率取 3,000 行要的整小时数（`WINDOW_ROW_BUDGET`，单个引用上限 5,000 行的一半），限制在 1 小时到 30 天（720 小时）。每分钟一条是 50 小时；每晚一条是 720 小时；每秒一条是 1 小时。无时间类表、最近没有记录的表给 null，用 saveslot 自己的缺省。这条规则单独是 `defaultWindowHours(recent, earliest, now)`。
 
@@ -383,6 +383,7 @@ const rows = await core.linked.read({
 ```
 
 - 值按契约的写法给，和读别的表一致：整数、小数写成十进制字符串（指数展开，小数按 `scale` 四舍五入），时刻带偏移（上报时没带的，按它写的时区或布局的时区补上，并写出时区名）。和字段对不上的值给 null。
+- **数量按字段声明的单位给。** 记录用单位词表里同一量纲的另一个单位上报的（`g` 写进 `kg` 字段），精确换算后按字段的 `scale` 舍入（schema-core 的 `convertValue`，和内核换算一致）。记录的单位换算不到字段的单位（量纲不同、货币或温度之间、不在词表里）时给 null：单位以解析时声明的为准，不随记录变，结构版本也就不会因为某条记录而变。
 - 事件类表的行按事件时间排序，走事件时间的索引；无时间类表的行按来源键排序，给了时间范围也忽略。来源已删除的记录从来不给。
 - 行数超过 `limit`，或字节数（行的 JSON）超过 `maxBytes`：给放得下的那些行，`exceeded: true`，`limitedBy` 说是哪个上限，`total` 是符合条件的总行数。
 - 表里没有的字段给 null：saveslot 按自己定义里的字段要。

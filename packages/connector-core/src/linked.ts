@@ -11,6 +11,7 @@
 // choose some of its fields.
 
 import { createHash } from "node:crypto";
+import { defaultScale, unitOf } from "@fluxvita/saveslot-schema-core/schema";
 import { contractValue } from "./contract-values.ts";
 import { timeRange } from "./event-time.ts";
 import {
@@ -975,14 +976,24 @@ function channelNames<T extends { readonly slot: string; readonly definition: Ta
   }));
 }
 
-/** A decimal's or a quantity's scale when the connector declared none, as saveslot's default for a unit that is not a currency. */
+/** A decimal's scale when the connector declared none, as saveslot's default for what is not a currency. */
 const DEFAULT_SCALE = 6;
-const SCALED = new Set(["decimal", "quantity"]);
+
+/**
+ * The scale of a field the connector declared none for: a quantity's by its unit (a currency's
+ * minor unit by ISO 4217, CNY and USD 2, JPY 0; 6 for any other unit, or one the unit vocabulary
+ * does not have), a decimal's 6. schema-core's, as the kernel defaults it.
+ */
+function scaleOf(f: FieldDocument): number {
+  const unit = typeof f["unit"] === "string" ? unitOf(f["unit"]) : undefined;
+  return f.type === "quantity" && unit !== undefined ? defaultScale(unit) : DEFAULT_SCALE;
+}
 
 /**
  * A field as the provider gives it: its name, type and description (its name when it has none), a
- * quantity's unit, a decimal's or a quantity's scale (`scale`, or `precision.scale` as the contract's
- * draft writes it; 6 when it has neither), an enum's values.
+ * quantity's unit (the one the connector declared: values are converted to it), a decimal's or a
+ * quantity's scale (`scale`, or `precision.scale` as the contract's draft writes it; `scaleOf` when
+ * it has neither), an enum's values.
  */
 function linkedField(f: FieldDocument): LinkedField {
   const precision = f["precision"];
@@ -997,7 +1008,7 @@ function linkedField(f: FieldDocument): LinkedField {
     type: f.type,
     description: typeof f.description === "string" && f.description !== "" ? f.description : f.name,
     ...(typeof f["unit"] === "string" && f["unit"] !== "" ? { unit: f["unit"] } : {}),
-    ...(SCALED.has(f.type) ? { scale: declared ?? DEFAULT_SCALE } : {}),
+    ...(f.type === "decimal" || f.type === "quantity" ? { scale: declared ?? scaleOf(f) } : {}),
     ...(f.type === "enum" && Array.isArray(f["values"]) ? { values: f["values"] as string[] } : {}),
   };
 }
@@ -1057,6 +1068,21 @@ function viewOf(table: TableDocument, chosen: readonly string[] | undefined): Vi
       ok: false,
       code: "link_refused",
       reason: `the field ${odd.name} of the table ${table.name} has type ${odd.type}, which a linked table cannot have`,
+    };
+  }
+  // A quantity is given in the unit declared for it, which saveslot compiles only from its unit
+  // vocabulary: one without a unit, or with one the vocabulary does not have, cannot be given.
+  const unitless = fields.find(
+    (f) => f.type === "quantity" && (f.unit === undefined || unitOf(f.unit) === undefined),
+  );
+  if (unitless) {
+    return {
+      ok: false,
+      code: "link_refused",
+      reason:
+        unitless.unit === undefined
+          ? `the quantity field ${unitless.name} of the table ${table.name} declares no unit`
+          : `the quantity field ${unitless.name} of the table ${table.name} is in ${unitless.unit}, which is not in saveslot's unit vocabulary`,
     };
   }
   return { ok: true, fields, time };

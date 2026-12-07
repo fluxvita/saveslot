@@ -27,6 +27,9 @@
   "engines": {
     "node": ">=24.22.1 <25 || >=26.12.1"
   },
+  "dependencies": {
+    "@fluxvita/saveslot-schema-core": "workspace:*"
+  },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.16",
     "@fluxvita/saveslot-connector-ts": "workspace:*",

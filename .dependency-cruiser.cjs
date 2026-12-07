@@ -26,7 +26,9 @@ const PACKAGE_DEPS = {
   // The TypeScript connector SDK is a caller of the service over HTTP, like a script: it imports no package.
   "connector-ts": [],
   // Keeps what connectors report and syncs it into subscribed slots: a caller of the service over HTTP too.
-  "connector-core": [],
+  // Serving linked tables, it gives values as the kernel would (units, scales): schema-core's, as any
+  // caller without the kernel does.
+  "connector-core": ["schema-core"],
 };
 
 /**
