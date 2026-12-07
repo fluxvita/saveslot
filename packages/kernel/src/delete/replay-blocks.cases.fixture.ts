@@ -427,4 +427,58 @@ export const BLOCK_CASES: readonly BlockCase[] = [
     dels: [["S1"], ["S4"], [], ["S3"]],
     script: [{ c: 1 }, { c: 1 }, { x: 3 }, { c: 3 }],
   },
+  // An item a cancellation brings back whose last restatement another pending deletion lists: #31
+  // is a candidate (it saw #10, the revoke #21 came after); D3 deletes #11 and restates #31 as in
+  // effect; D1 deletes #31; D0 deletes the revoke and lists D3's restatement of #31, which it does
+  // not give again (#31 is D1's to delete); D1 cancelled brings #31 back. With D3's restatement
+  // read no more once D0 is carried out, the cancellation must give #31 again (09 §5.9, "Which
+  // items are restated", 1).
+  {
+    name: "an item back by a cancellation, its last restatement listed by another pending deletion",
+    tables: ["state"],
+    ops: [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+        fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "revoke",
+        op: 20,
+        event: 21,
+        seen: 10,
+        valid: {
+          from: { mode: "given", value: "2026-11-01" },
+          to: { mode: "given", value: "2026-11-07" },
+        },
+        validSources: ["S20"],
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        seen: 10,
+        valid: {
+          from: { mode: "given", value: "2026-11-03" },
+          to: { mode: "given", value: "2026-11-05" },
+        },
+        fields: { f2: { value: "2", sources: ["S30"] }, f3: { value: "b", sources: ["S30"] } },
+      },
+      {
+        kind: "write",
+        op: 40,
+        event: 41,
+        seen: 0,
+        valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+        fields: { f2: { value: "9", sources: ["S2"], explicit: false } },
+      },
+    ] as unknown as Op[],
+    decisions: [],
+    dels: [["S20"], ["S30"], ["S2"], ["S10"]],
+    script: [{ c: 3 }, { c: 1 }, { c: 0 }, { x: 1 }, { x: 1 }],
+  },
 ];
