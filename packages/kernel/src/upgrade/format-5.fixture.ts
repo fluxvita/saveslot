@@ -54,7 +54,11 @@ const FORMAT_5_LOG = [
   "DROP TABLE log_events",
 ] as const;
 
-/** Takes the store in `tx`, of format 6, back to the shape of format 5. */
+/**
+ * Takes the store in `tx`, of format 6, back to the shape of format 5. `DROP COLUMN` leaves a
+ * dropped attribute behind, so a column added again has an `ordinal_position` one more than on a
+ * real store of format 5: compare column names in order, not positions.
+ */
 export async function toFormat5InTx(tx: Tx): Promise<void> {
   const idx = await tx.query<{ i: string }>(
     `SELECT indexname AS i FROM pg_indexes
