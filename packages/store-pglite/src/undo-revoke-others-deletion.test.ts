@@ -738,6 +738,22 @@ describe("a cancellation judges other_writer again, as the deletion did (§4)", 
     });
   };
 
+  /**
+   * The item still lists what confirming it would remove, B's body among it, with its writer: the
+   * cancellation's item events carry what the replay judged it removes (decision record §3).
+   */
+  const listsBsBody = async (item: string) => {
+    const d = (await pending(s.store, ctx(A), { id: item })) as Any;
+    expect(d.impact.overwritten).toContainEqual(
+      expect.objectContaining({
+        field: "body",
+        value: "final",
+        actor: expect.objectContaining({ id: B }),
+      }),
+    );
+    return d;
+  };
+
   it(
     "A's awaiting undo of B's write: the deletion keeps it awaiting, the cancellation too; B's value stays",
     async () => {
@@ -783,6 +799,14 @@ describe("a cancellation judges other_writer again, as the deletion did (§4)", 
       expect(out.status).toBe("resolved");
       expect(await values(id)).toMatchObject({ title: "plan 2", body: "final" });
       await stillTheUsers(item);
+      const d = await listsBsBody(item);
+      expect(d.impact.overwritten).toContainEqual(
+        expect.objectContaining({
+          field: "title",
+          value: "plan 2",
+          actor: expect.objectContaining({ id: A }),
+        }),
+      );
       await replaysTheSame();
     },
     T,
@@ -800,6 +824,7 @@ describe("a cancellation judges other_writer again, as the deletion did (§4)", 
       expect(out.status).toBe("resolved");
       expect(await values(id)).toMatchObject({ title: "plan", body: "final" });
       await stillTheUsers(item);
+      await listsBsBody(item);
       await replaysTheSame();
     },
     T,

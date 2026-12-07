@@ -653,6 +653,58 @@ describe("user_confirms: who may confirm", () => {
   );
 });
 
+describe("user_confirms: what a confirmation of n registered, counted when confirming an undo of n (§2.1)", () => {
+  it(
+    "opened under apply: A's undo of its own request, whose undo of B's write the user confirmed; after the change to user_confirms, the user's registration counts",
+    async () => {
+      await confirming();
+      // A inserts without `c`; B changes `b` and gives `c`.
+      const a = await w([{ intent: "insert", table: "rows", set: { b: "1" } }], A);
+      const id = row(a);
+      const b = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(a), set: { c: "y" } }],
+        B,
+      );
+      // One request of A's: a change of its own to `b`, applied, and an undo of B's write, which
+      // waits (other_writer). The user confirms the undo: the confirmation, not A's request,
+      // registers `c` as having no value. An undo of A's request takes back A's own change (09
+      // §5.7), and counts what the confirmation registered as the user's (§2.1).
+      const m = await w(
+        [
+          { intent: "update", table: "rows", row: id, ver: ver(b), set: { b: "2" } },
+          { table: "rows", row: id, revert: { undo: b.seq } },
+        ],
+        A,
+      );
+      expect(m.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const confirmed = await decide(m, "confirm", USER);
+      // Under apply, A writes `b` again and undoes its request with include_later: that takes its
+      // later write back too, so it waits (undo_includes_later), its impact listing only A's.
+      await applying();
+      const later = await w(
+        [{ intent: "update", table: "rows", row: id, ver: ver(confirmed.write), set: { b: "3" } }],
+        A,
+      );
+      const undo = await w(
+        [{ table: "rows", row: id, ver: ver(later), revert: { undo: m.seq, include_later: true } }],
+        A,
+      );
+      expect(undo.pending).toEqual([expect.objectContaining({ reason: "undo_includes_later" })]);
+      const item = itemOf(undo) as string;
+      const listed = (d: Any) => [...(d.impact.overwritten ?? []), ...(d.impact.reverted ?? [])];
+      const before = await detail(item, A);
+      expect(listed(before).filter((x: Any) => x.actor?.id !== A)).toEqual([]);
+      expect(before.user_session_only ?? []).not.toContain("confirm");
+      await confirming();
+      expect((await detail(item, A)).user_session_only ?? []).toContain("confirm");
+      expect((await failure(decide(undo, "confirm", A)))?.code).toBe("insufficient_scope");
+      expect(await failure(decide(undo, "confirm", USER))).toBeUndefined();
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+});
+
 describe("user_confirms: held first on a refresh", () => {
   it(
     "A undoes its own write with include_later; B then writes there: the refresh records other_writer, and only the user confirms",
