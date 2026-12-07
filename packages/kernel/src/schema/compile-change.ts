@@ -2000,7 +2000,15 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       ),
       ...compiledFresh,
     ];
-    const rules = toCompile.map((t) => compileRule(t, merged, bases));
+    // The linked tables as the version has them: the slot's own not dropped (re-pointed ones as
+    // they are re-pointed), and the new ones.
+    const linkedNow = [
+      ...current.tables.flatMap((t): CompiledLinkedTable[] =>
+        t.kind === "linked" && !dropped.has(t.id) ? [relinked.get(t.id) ?? t] : [],
+      ),
+      ...compiledLinked,
+    ];
+    const rules = toCompile.map((t) => compileRule(t, merged, bases, linkedNow));
     const found = ruleError(rules);
     // A rule the draft does not list, compiled again because a field it reads changed (07 «依赖方»):
     // what is wrong with it is reported at the key of the draft whose change brought it about, the

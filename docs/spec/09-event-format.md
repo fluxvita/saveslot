@@ -1867,7 +1867,7 @@ The `compiled` block of `schema.compiled`. It is produced when the first slot is
 | | `rule.rsql` | The allowlist version used when this rule was compiled. The rule is evaluated under it, and replay uses it too. A rule switches to the current allowlist version only when it is recompiled for another reason; a rule that is not touched is always evaluated under its recorded version and is copied unchanged into the `compiled` of later versions. So rules in one `compiled` may stay at different versions, and may differ from the top-level `rsql`. On a switch, the rule version of the affected items is increased by 1. A version the kernel does not recognize: `apply` stops (§1.6) |
 | | `rule.sql` | The restricted SQL bound to table IDs and field IDs; the output column names are derived field IDs |
 | | `rule.time_dependency` | `none` / `bucketed` / `now` |
-| | `rule.depends_on` | Static column-level dependencies |
+| | `rule.depends_on` | Static column-level dependencies; a table it names may be a linked table (the rule is then `time_dependency: "now"`, computed when read), never in a `ref` |
 | | `rule.scope` | The scope of recomputation: `{"kind": "group", "key": [<derived field ID>], "key_from_free_text": <boolean>}` or `{"kind": "tenant"}`. For `group`, `key_from_free_text` is required and means the group key comes from a free-text field |
 | Fields of a derived table | `type`, `unit`, `precision` | Inferred and filled in by the compiler |
 | | `aliases` | Aliases, same as `aliases` of the table |

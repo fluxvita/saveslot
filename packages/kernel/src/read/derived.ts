@@ -334,7 +334,11 @@ export async function queryDerived(
     named.slot.compiled,
     t.id,
     atRead
-      ? { now: evaluatedAt, today: dateInZone(Date.parse(evaluatedAt), named.slot.timezone) }
+      ? {
+          now: evaluatedAt,
+          today: dateInZone(Date.parse(evaluatedAt), named.slot.timezone),
+          ...(input.linkedRows !== undefined ? { linked: input.linkedRows } : {}),
+        }
       : undefined,
   );
   const item = (

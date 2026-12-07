@@ -152,6 +152,11 @@ export interface RewriteInput {
    * zoned date-time's instant).
    */
   readonly linked?: ReadonlyMap<string, readonly Readonly<Record<string, unknown>>[]>;
+  /**
+   * A linked table fetched whole for a derived rule (read/sql.ts): the default window its direct
+   * references with no time clause keep, by table ID.
+   */
+  readonly linkedWindows?: ReadonlyMap<string, { readonly from: string; readonly to: string }>;
 }
 
 /** Most identities the read record keeps of a table's rows: one more than the threshold says. */
@@ -400,8 +405,15 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const data = book.add(JSON.stringify(rows), "jsonb");
     const text = `SELECT ${cols.map((x) => `"f_${x.id}" AS ${quoteIdent(x.name)}`).join(", ")} FROM jsonb_to_recordset(${data}) AS "x"(${cols.map((x) => `"f_${x.id}" ${held(x.type)}`).join(", ")})`;
     const clause = f.time;
-    if (clause === undefined || clause.k !== "during" || t.time.type !== "event") return text;
+    if (t.time.type !== "event") return text;
     const timeField = t.time.field;
+    if (clause === undefined || clause.k !== "during") {
+      // Fetched whole for a rule: a direct reference with no time clause keeps its default window.
+      const w = input.linkedWindows?.get(t.id);
+      if (w === undefined || clause !== undefined) return text;
+      const col = `"f_${timeField}"`;
+      return `${text} WHERE ${col} >= ${book.add(w.from, "timestamptz")} AND ${col} < ${book.add(w.to, "timestamptz")}`;
+    }
     const byDay = t.fields.find((x) => x.id === timeField)?.type === "date";
     const g = byDay ? "date" : "instant";
     const a = call.operand(clause.from, g, slot.timezone);
@@ -422,7 +434,11 @@ export function rewriteSql(input: RewriteInput): Rewritten {
   function computedText(t: CompiledDerivedTable, f: TableRef, slot: SqlSlot, book: Book): string {
     const schema = { name: slot.name, tables: slot.tables } as unknown as CompiledSchema;
     const today = call.today(slot.timezone);
-    const e = evaluateRule(schema, t.id, { now: call.now, today });
+    const e = evaluateRule(schema, t.id, {
+      now: call.now,
+      today,
+      ...(input.linked !== undefined ? { linked: input.linked } : {}),
+    });
     const rows = e.rowsText((v, type) => book.add(v, type));
     for (const d of t.rule.depends_on) {
       const b = slot.tables.find((x) => x.id === d.table);

@@ -1867,7 +1867,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | | `rule.rsql` | 这条规则编译时用的白名单版本。规则按它求值，重放也按它。一条规则只在它因别的原因重新编译时才换用当前白名单版本；没被改到的规则一直按记下的版本求值，原样抄进之后各版的 `compiled`。所以同一份 `compiled` 里的规则可以停在不同版本，与顶层 `rsql` 也可以不同。换用时，用到受影响项的规则版本加 1。内核不认识的版本：`apply` 停止（§1.6） |
 | | `rule.sql` | 按表 ID、字段 ID 绑定后的受限 SQL，输出列名是派生字段 ID |
 | | `rule.time_dependency` | `none` / `bucketed` / `now` |
-| | `rule.depends_on` | 静态列级依赖 |
+| | `rule.depends_on` | 静态列级依赖；它点到的表可以是外部只读表（这样的规则是 `time_dependency: "now"`，读时现算），`ref` 不能点到外部只读表 |
 | | `rule.scope` | 重算范围：`{"kind": "group", "key": [<派生字段 ID>], "key_from_free_text": <布尔>}` 或 `{"kind": "tenant"}`。`group` 时 `key_from_free_text` 必有，表示分组键来自自由文本字段 |
 | 派生表的字段 | `type`、`unit`、`precision` | 由编译器推断回填 |
 | | `aliases` | 别名，同表的 `aliases` |

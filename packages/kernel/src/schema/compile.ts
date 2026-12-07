@@ -55,6 +55,7 @@ import {
   computedAtRead,
   type DeclaredField,
   type DerivedRuleResult,
+  linkedRuleTables,
 } from "../rules/index.ts";
 
 /** Short IDs have at most 9 digits (01-objects «标识的写法»). */
@@ -65,6 +66,7 @@ export function compileRule(
   t: DocDerivedTable,
   doc: DocSlot,
   bases: readonly CompiledBaseTable[],
+  linked: readonly CompiledLinkedTable[] = [],
 ): DerivedRuleResult {
   const fields = t.fields.map((f): DeclaredField => {
     const unit = f.unit !== undefined ? unitOf(f.unit) : undefined;
@@ -83,7 +85,7 @@ export function compileRule(
     slot: { name: doc.slot },
     tables: bases,
     derivedTables: doc.tables.filter((x) => x.kind === "derived").map((x) => x.name),
-    linkedTables: doc.tables.filter((x) => x.kind === "linked").map((x) => x.name),
+    linkedTables: linkedRuleTables(linked),
     computedAtReadTables: doc.tables
       .filter((x) => x.kind === "derived" && computedAtRead(x))
       .map((x) => x.name),
@@ -155,7 +157,22 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
   };
 
   const compiledBases = new Map(bases.map((t) => [t, compileTable(t, doc, ids)]));
-  const rules = derived.map((t) => compileRule(t, doc, [...compiledBases.values()]));
+  // Each linked table from its provider's resolution (./ops/schema-linked.ts resolved and checked
+  // them), its fields numbered from 1 as a base table's are.
+  const compiledLinked = new Map(
+    linked.map((t): [DocLinkedTable, CompiledLinkedTable] => {
+      const r = resolutions.get(t.path);
+      if (r === undefined) throw new Error(`no resolution for the linked table at ${t.path}`);
+      return [
+        t,
+        compileLinkedTable(t, tableIds.get(t) as TableId, r, (_, i) => `f${i + 1}` as FieldId),
+      ];
+    }),
+  );
+
+  const rules = derived.map((t) =>
+    compileRule(t, doc, [...compiledBases.values()], [...compiledLinked.values()]),
+  );
   const ruleStop = ruleError(rules);
   if (ruleStop !== undefined) return { ok: false, error: ruleStop };
 
@@ -182,19 +199,6 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
             ...(t.fields[i]?.aliases?.length ? { aliases: [...(t.fields[i]?.aliases ?? [])] } : {}),
           })) as unknown as CompiledDerivedTable["fields"],
         },
-      ];
-    }),
-  );
-
-  // Each linked table from its provider's resolution (./ops/schema-linked.ts resolved and checked
-  // them), its fields numbered from 1 as a base table's are.
-  const compiledLinked = new Map(
-    linked.map((t): [DocLinkedTable, CompiledLinkedTable] => {
-      const r = resolutions.get(t.path);
-      if (r === undefined) throw new Error(`no resolution for the linked table at ${t.path}`);
-      return [
-        t,
-        compileLinkedTable(t, tableIds.get(t) as TableId, r, (_, i) => `f${i + 1}` as FieldId),
       ];
     }),
   );

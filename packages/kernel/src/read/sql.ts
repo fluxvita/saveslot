@@ -42,6 +42,7 @@ import {
 } from "../request/index.ts";
 import {
   checkSql,
+  computedAtRead,
   type FormerNames,
   fingerprintOf,
   IDENTITY_CAP,
@@ -131,11 +132,20 @@ export interface LinkedSqlRef {
   readonly table: CompiledLinkedTable;
   readonly range?: { readonly from: Instant; readonly to?: Instant };
   readonly defaultWindowHours?: number;
+  /**
+   * Read by a derived rule computed when read: fetched whole (a rule asks for no range in this
+   * version). The references that read it directly still keep their own range or default window.
+   */
+  readonly whole?: true;
+  /** The default window of the references that read it directly with no time clause. */
+  readonly window?: { readonly from: Instant; readonly to: Instant };
 }
 
 /** What was fetched for one linked table: its rows by field ID, as columns hold them, and its read. */
 export interface LinkedSqlFetch {
   readonly cells: readonly Readonly<Record<string, unknown>>[];
+  /** Fetched whole for a rule: the default window its direct references keep (LinkedSqlRef). */
+  readonly window?: { readonly from: Instant; readonly to: Instant };
   readonly fetchedRows: number;
   readonly read: {
     readonly table: string;
@@ -625,7 +635,14 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
       slots,
       call,
       ...(input.linked !== undefined
-        ? { linked: new Map([...input.linked].map(([id, l]) => [id, l.cells])) }
+        ? {
+            linked: new Map([...input.linked].map(([id, l]) => [id, l.cells])),
+            linkedWindows: new Map(
+              [...input.linked].flatMap(([id, l]) =>
+                l.window !== undefined ? [[id, l.window] as const] : [],
+              ),
+            ),
+          }
         : {}),
     });
   } catch (e) {
@@ -794,7 +811,16 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
   for (const [ref, rt] of analysis.tables) {
     const slot = slots.find((s) => s.slot === rt.slot);
     const t = slot?.tables.find((x) => x.id === rt.table);
-    if (slot === undefined || t === undefined || t.kind !== "linked") continue;
+    if (slot === undefined || t === undefined) continue;
+    // A derived table computed when read: the linked tables its rule reads, fetched whole.
+    if (t.kind === "derived" && computedAtRead(t)) {
+      const ids = new Set(t.rule.depends_on.map((d) => d.table as string));
+      for (const l of slot.tables)
+        if (l.kind === "linked" && ids.has(l.id))
+          byTable.set(l.id, [...(byTable.get(l.id) ?? []), { slot, table: l, whole: true }]);
+      continue;
+    }
+    if (t.kind !== "linked") continue;
     const zone = slot.timezone;
     let one: LinkedSqlRef;
     if (ref.time !== undefined && ref.time.k === "during" && t.time.type === "event") {
@@ -813,6 +839,16 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
   // One fetch a table: the union of its references' ranges (04-contract «读外部只读表»).
   return [...byTable.values()].map((refs) => {
     const first = refs[0] as LinkedSqlRef;
+    const direct = refs.find((r) => r.defaultWindowHours !== undefined && r.range !== undefined);
+    if (refs.some((r) => r.whole === true))
+      return {
+        slot: first.slot,
+        table: first.table,
+        whole: true,
+        ...(direct?.range?.to !== undefined
+          ? { window: { from: direct.range.from, to: direct.range.to } }
+          : {}),
+      };
     const ranges = refs.map((r) => r.range).filter((r) => r !== undefined);
     if (ranges.length === 0) return first;
     const from = ranges.map((r) => r.from).sort()[0] as Instant;

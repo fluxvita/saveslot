@@ -194,6 +194,7 @@ function table(
   issues: Issues,
   sv: Json,
   fieldsOf: ReadonlyMap<Json, ReadonlySet<Json>>,
+  readableOf: ReadonlyMap<Json, ReadonlySet<Json>> = fieldsOf,
 ) {
   const kind = isObject(v) ? v["kind"] : undefined;
   if (kind === "linked") return linkedTable(v, at, issues, fieldsOf);
@@ -319,7 +320,7 @@ function table(
   check(oneOf(TIME_DEPENDENCIES, r["time_dependency"]), rat, "time_dependency", issues);
   list(r["depends_on"], `${rat}.depends_on`, issues, (d, dat, di) => {
     if (!keys(d, dat, ["table", "field"], [], di)) return;
-    const fs = fieldsOf.get(d["table"]);
+    const fs = readableOf.get(d["table"]);
     check(fs !== undefined, dat, "table", di);
     check(fs?.has(d["field"]) === true, dat, "field", di);
   });
@@ -466,14 +467,20 @@ const compiled: ShapeChecker = (v, at, issues) => {
   check(text(v["timezone"]), at, "timezone", issues);
   const tables = Array.isArray(v["tables"]) ? v["tables"] : [];
   // The fields of each table, for references inside the definition. A linked table's are not among
-  // them: its rows have no stable identity, so no `ref` or derived rule may name it (§7).
+  // those a `ref` may name (its rows have no stable identity), and are among those a derived rule
+  // may read (such a rule is computed when read, §7).
   const fieldsOf = new Map<Json, Set<Json>>();
+  const readableOf = new Map<Json, Set<Json>>();
   for (const t of tables) {
-    if (!isObject(t) || t["kind"] === "linked") continue;
+    if (!isObject(t)) continue;
     const fs = Array.isArray(t["fields"]) ? t["fields"] : [];
-    fieldsOf.set(t["id"], new Set(fs.map((f) => (isObject(f) ? f["id"] : undefined))));
+    const ids = new Set(fs.map((f) => (isObject(f) ? f["id"] : undefined)));
+    readableOf.set(t["id"], ids);
+    if (t["kind"] !== "linked") fieldsOf.set(t["id"], ids);
   }
-  list(v["tables"], `${at}.tables`, issues, (t, tat, ti) => table(t, tat, ti, v["sv"], fieldsOf));
+  list(v["tables"], `${at}.tables`, issues, (t, tat, ti) =>
+    table(t, tat, ti, v["sv"], fieldsOf, readableOf),
+  );
   const ids = tables.map((t) => (isObject(t) ? t["id"] : undefined));
   check(new Set(ids).size === ids.length, `${at}.tables`, "unique ids", issues);
 };

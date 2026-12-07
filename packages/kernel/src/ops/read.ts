@@ -4,7 +4,12 @@
 // its read buffer (`keepRead`; 02-architecture §7 «read_log 的持久性»). A caller may keep
 // less of a read than was asked for (`Fit`): what is recorded is then what it keeps.
 
-import type { CompiledLinkedTable, TenantId } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompiledDerivedTable,
+  CompiledLinkedTable,
+  CompiledTable,
+  TenantId,
+} from "@fluxvita/saveslot-contract-core";
 import { readBufferOf } from "../audit/index.ts";
 import {
   type LinkedProvider,
@@ -51,6 +56,7 @@ import {
   visibleSlots,
   withinRange,
 } from "../read/index.ts";
+import { computedAtRead } from "../rules/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
 import { flushReads, keepRead } from "./flush-reads.ts";
@@ -217,6 +223,119 @@ async function fetchLinked(
   return { rows: a.rows, filtered };
 }
 
+/** The linked tables a derived rule reads, as the slot's version has them. */
+function linkedReadBy(
+  t: CompiledDerivedTable,
+  tables: readonly CompiledTable[],
+): CompiledLinkedTable[] {
+  const ids = new Set(t.rule.depends_on.map((d) => d.table as string));
+  return tables.filter((x): x is CompiledLinkedTable => x.kind === "linked" && ids.has(x.id));
+}
+
+/**
+ * The rows fetched for the linked tables a rule reads, as cells by `f_<field ID>` (as `sql` holds
+ * them): each fetched whole, outside any transaction. Over a table's limits, `too_large` naming the
+ * derived table too, so that the way out (read the linked table itself with a time range) can be
+ * said.
+ */
+async function fetchForRule(
+  ctx: OpsContext,
+  slot: NamedTable["slot"],
+  derivedName: string,
+  reads: readonly CompiledLinkedTable[],
+  providers: LinkedProviders,
+): Promise<Map<string, Record<string, unknown>[]>> {
+  const out = new Map<string, Record<string, unknown>[]>();
+  for (const t of reads) {
+    let f: LinkedFetch;
+    try {
+      f = await fetchLinked(ctx, { slot, table: t }, {}, providers);
+    } catch (e) {
+      if (e instanceof ReadError && e.code === "too_large")
+        throw new ReadError("too_large", e.message, {
+          ...(e.detail ?? {}),
+          derived: `${slot.name}.${derivedName}`,
+        } as never);
+      throw e;
+    }
+    let decoded: ReturnType<typeof decodeLinkedRows>;
+    try {
+      decoded = decodeLinkedRows(t, f, slot.timezone);
+    } catch (e) {
+      if (e instanceof LinkedRowShape) throw new LinkedResolutionMalformed("answer_shape");
+      throw e;
+    }
+    out.set(
+      t.id,
+      decoded.map((x) =>
+        Object.fromEntries(Object.entries(x).map(([id, v]) => [`f_${id}`, cell(v)])),
+      ),
+    );
+  }
+  return out;
+}
+
+/**
+ * `query` of a derived table computed when read whose rule reads linked tables: the linked tables
+ * fetched first, whole and outside any transaction, then the rule evaluated over them in a read
+ * transaction that checks the definitions again (`handle_expired`, `definition_changed`). One fetch a
+ * call, so no later page (as a linked table's read).
+ */
+async function queryDerivedOverLinked(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: Record<string, unknown>,
+  fit: Fit | undefined,
+  opts: { readonly linked?: LinkedProviders },
+  was: NamedTable & { table: CompiledDerivedTable },
+  reads: readonly CompiledLinkedTable[],
+): Promise<QueryReadResult> {
+  if (Object.hasOwn(params, "position"))
+    throw new ReadError("invalid_argument", "malformed", {
+      reason: "malformed",
+      param: "position",
+    } as never);
+  const rows = await fetchForRule(
+    ctx,
+    was.slot,
+    was.table.name,
+    reads,
+    opts.linked ?? NO_LINKED_PROVIDERS,
+  );
+  const { result, entry } = await measured(
+    store,
+    params,
+    async (tx, p) => {
+      const named = await resolveTableAt(
+        tx,
+        params["table"],
+        "table",
+        await visibleSlots(tx, ctx.visibility),
+      ).catch(() => undefined);
+      if (named === undefined || !sameDefinition(was, named))
+        throw new ReadError("handle_expired", "a definition changed since the fetch", {
+          reason: "definition_changed",
+          param: "table",
+        } as never);
+      return queryInTx(tx, {
+        actor: ctx.actor,
+        task: ctx.task,
+        now: ctx.now,
+        visibility: ctx.visibility,
+        params: p,
+        read: newReadId(),
+        linkedRows: rows,
+      });
+    },
+    (r) => r.rows.length,
+    fit,
+  );
+  await keepRead(store, entry);
+  // One fetch a call: no later page (04-contract «读外部只读表»).
+  const { next_position: _, ...whole } = result as QueryReadResult & { next_position?: string };
+  return whole as QueryReadResult;
+}
+
 /** Whether `now` is the definition `was` was fetched for: the same slot version and table. */
 function sameDefinition(was: NamedTable, now: NamedTable): boolean {
   return (
@@ -236,17 +355,33 @@ export async function query(
 ): Promise<QueryReadResult> {
   // A linked table: its definition read first, its rows fetched outside any transaction, then
   // read in one with the definition checked again (04-contract «读外部只读表»).
-  const linked = isObj(params)
-    ? await store.read(async (tx) => {
-        const named = await resolveTableAt(
-          tx,
-          params["table"],
-          "table",
-          await visibleSlots(tx, ctx.visibility),
-        );
-        return named.table.kind === "linked" ? named : undefined;
-      })
+  const named0 = isObj(params)
+    ? await store
+        .read(async (tx) => {
+          const named = await resolveTableAt(
+            tx,
+            params["table"],
+            "table",
+            await visibleSlots(tx, ctx.visibility),
+          );
+          return named;
+        })
+        .catch(() => undefined)
     : undefined;
+  // A derived table computed when read whose rule reads linked tables: those fetched first, whole
+  // (a rule asks its provider for no range in this version), then the rule evaluated over them.
+  if (
+    named0 !== undefined &&
+    named0.table.kind === "derived" &&
+    computedAtRead(named0.table) &&
+    isObj(params)
+  ) {
+    const derivedOf = named0 as NamedTable & { table: CompiledDerivedTable };
+    const reads = linkedReadBy(derivedOf.table, derivedOf.slot.compiled.tables);
+    if (reads.length > 0)
+      return queryDerivedOverLinked(store, ctx, params, fit, opts, derivedOf, reads);
+  }
+  const linked = named0?.table.kind === "linked" ? named0 : undefined;
   if (linked !== undefined && isObj(params)) {
     const asked = linkedRange(params, linked, ctx.now);
     const fetched = await fetchLinked(ctx, linked, asked, opts.linked ?? NO_LINKED_PROVIDERS);
@@ -630,6 +765,7 @@ export async function sql(
         Object.fromEntries(Object.entries(x).map(([id, v]) => [`f_${id}`, cell(v)])),
       ),
       fetchedRows: f.rows.length,
+      ...(r.window !== undefined ? { window: r.window } : {}),
       read: {
         table: `${r.slot.name}.${r.table.name}`,
         ...(r.range !== undefined ? { range: r.range } : {}),

@@ -184,8 +184,11 @@ export interface AnalyzeInput {
   readonly derivedTables: readonly string[];
   /** Those among them computed when read: reading one is not in this version. */
   readonly computedAtReadTables?: readonly string[];
-  /** The slot's linked tables, by name: a rule does not read one in this version. */
-  readonly linkedTables?: readonly string[];
+  /**
+   * The slot's linked tables as a rule reads them (linked-rule.ts): a rule reading one is computed
+   * when read, its rows fetched from the provider then.
+   */
+  readonly linkedTables?: readonly CompiledBaseTable[];
   readonly fields: readonly DeclaredField[];
   readonly declaredTimeDependency: TimeDependency;
   /** `names`: the rule as written; `ids`: its ID-bound text (tables `t<n>`, fields `f<n>`). */
@@ -1668,7 +1671,12 @@ export class Analyzer extends ExprTyper {
     }
     const ids = this.#in.naming === "ids";
     const key = ids ? from.table : fold(from.table);
-    const tables = new Map(this.#in.tables.map((t) => [ids ? t.id : fold(t.name), t]));
+    const tables = new Map(
+      [...this.#in.tables, ...(this.#in.linkedTables ?? [])].map((t) => [
+        ids ? t.id : fold(t.name),
+        t,
+      ]),
+    );
     const t = tables.get(key);
     if (t !== undefined) return t;
     if (!ids && (this.#in.computedAtReadTables ?? []).some((d) => fold(d) === key)) {
@@ -1680,13 +1688,6 @@ export class Analyzer extends ExprTyper {
     }
     if (!ids && this.#in.derivedTables.some((d) => fold(d) === key)) {
       return notYet(from.loc, "reading a derived table");
-    }
-    if (!ids && (this.#in.linkedTables ?? []).some((d) => fold(d) === key)) {
-      throw new RsqlError({
-        kind: "not_in_this_version",
-        loc: from.loc,
-        message: "a derived rule does not read a linked table in this version",
-      });
     }
     return reject("rule_sql_rejected", "unknown_name", from.loc, `no table ${from.table}`);
   }
@@ -2041,8 +2042,11 @@ export function analyze(stmt: RuleStatement, input: AnalyzeInput): Analysis {
   // date field, saveslot_date(<field>), or date_trunc(<unit>, …) of one of these.
   const table = a.table;
   const keyExprs = groupKey.map((i) => (stmt.targets[i] as { expr: Expr }).expr);
+  // A linked table's rows are the provider's at the time of reading, with nothing in the log when
+  // they change: a rule reading one is computed when read.
+  const readsLinked = (input.linkedTables ?? []).some((t) => t.id === table.id);
   const timeDependency: TimeDependency =
-    a.usesNow || table.time.type === "state"
+    a.usesNow || table.time.type === "state" || readsLinked
       ? "now"
       : keyExprs.some((e) => a.isBucket(e))
         ? "bucketed"
@@ -2052,7 +2056,7 @@ export function analyze(stmt: RuleStatement, input: AnalyzeInput): Analysis {
       "rule_sql_rejected",
       undefined,
       undefined,
-      `the rule is ${timeDependency === "now" ? "computed at read time (it uses saveslot_now() / saveslot_today() or reads a state table)" : timeDependency === "bucketed" ? "bucketed by a date" : "independent of time"}, declared ${input.declaredTimeDependency}`,
+      `the rule is ${timeDependency === "now" ? "computed at read time (it uses saveslot_now() / saveslot_today(), or reads a state table or a linked table)" : timeDependency === "bucketed" ? "bucketed by a date" : "independent of time"}, declared ${input.declaredTimeDependency}`,
       `"time_dependency": "${timeDependency}"`,
     );
   }

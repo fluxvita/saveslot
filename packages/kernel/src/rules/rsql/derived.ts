@@ -35,7 +35,8 @@ export interface DerivedRuleInput {
   readonly derivedTables?: readonly string[];
   /** Those among them computed when read: reading one is not in this version. */
   readonly computedAtReadTables?: readonly string[];
-  readonly linkedTables?: readonly string[];
+  /** The slot's linked tables as a rule reads them (linked-rule.ts): reading one, computed when read. */
+  readonly linkedTables?: readonly CompiledBaseTable[];
   /** Where the rule is in the document, for details: `tables/<i>/rule/sql`. */
   readonly path: string;
 }

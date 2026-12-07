@@ -754,7 +754,7 @@ describe("a draft sent again, and what a linked table is not", () => {
   );
 
   it(
-    "a base table made linked: not_in_this_version, the provider not asked; a rule over it the same",
+    "a base table made linked: not_in_this_version, the provider not asked; a rule over it computed when read",
     async () => {
       await draft({ slot: "health", base_version: null, timezone: "UTC", tables: [RUNS, SLEEP] });
       const doc = await documentNow();
@@ -777,7 +777,11 @@ describe("a draft sent again, and what a linked table is not", () => {
         rule: { sql: "SELECT sum(minutes) AS total FROM sleep", time_dependency: "none" },
         fields: [{ name: "total", description: "minutes" }],
       });
-      expect(await refused(ruled)).toMatchObject({ code: "not_in_this_version" });
+      // A rule may read a linked table, and is computed when read: declared otherwise, refused with
+      // the time dependency to write (linked-derived.test.ts reads such a table).
+      const e = await refused(ruled);
+      expect(e).toMatchObject({ code: "validation_failed" });
+      expect(JSON.stringify(e.details ?? e.detail)).toContain('\\"time_dependency\\": \\"now\\"');
     },
     T,
   );

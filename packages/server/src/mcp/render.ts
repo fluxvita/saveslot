@@ -3213,6 +3213,16 @@ function ownNext(error: R): Part[] | undefined {
     const what = reason === "evidence_segment" ? t`one evidence segment` : t`a request's evidence`;
     return t`At most ${count(error["limit_bytes"])} bytes in ${what} (this has ${count(error["actual_bytes"])}): give a long text as a file_ref with the part that matters as its excerpt.`;
   }
+  // 05 §7 too_large (linked): over a linked table's limits; read less of it by business time. A
+  // derived table computed from one asks its provider for all of it in this version: the way out is
+  // the linked table itself, read with a time range.
+  if (c === "too_large" && reason === "linked") {
+    const linked = error["table"] !== undefined ? tableOf(error["table"]) : t`its linked tables`;
+    const limits = t`${count(error["limit_rows"])} rows and ${count(error["limit_bytes"])} bytes`;
+    return error["derived"] !== undefined
+      ? t`${tableOf(error["derived"])} is computed from ${linked}, all of it (a derived rule asks its provider for no time range in this version), which is over ${limits}: read ${linked} itself with a time range instead (saveslot_query with valid_during, or saveslot_sql with FOR VALID_TIME FROM … TO …).`
+      : t`What the provider gives for ${linked} is over ${limits} for one read: read a narrower time range (valid_during, or FOR VALID_TIME FROM … TO … in saveslot_sql).`;
+  }
   // 05 §7 too_large: the bound and the count, and what to do.
   if (c === "too_large" && reason === "evidence_segments" && int(error["limit"]) !== undefined) {
     return t`At most ${count(error["limit"])} evidence segments in one request (this one has ${count(error["actual"])}): split it into several writes, or merge the segments that cite the same source.`;
