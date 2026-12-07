@@ -677,6 +677,19 @@ describe("deletions on a table a derived table reads, against the reference eval
       { kind: "cancel", pick: 0 },
       { kind: "meal", day: 0, course: 1, kcal: 200 },
     ]);
+    // #567 (seed 7777): A on the first, revoked, its source deleted; B and C on the third; B
+    // revoked; C's source deleted. The third's group empties; its key is held by B's derived
+    // write, written after the first deletion, whose read set holds A's taken contribution: the
+    // reference lists it, as 09 §5.7 does.
+    await run([
+      { kind: "meal", day: 0, course: 0, kcal: 300 },
+      { kind: "revoke", pick: 0 },
+      { kind: "delete", picks: [0] },
+      { kind: "meal", day: 2, course: 0, kcal: 400 },
+      { kind: "meal", day: 2, course: 1, kcal: 200 },
+      { kind: "revoke", pick: 0 },
+      { kind: "delete", picks: [1] },
+    ]);
     // Seed 4's counterexample: a deletion cancelled, its row corrected twice, then deleted again.
     // The row was written after the earlier (cancelled) deletion: this version refuses the second
     // deletion at its preview (`ops_after_deletion`), and the property skips it, counted.
