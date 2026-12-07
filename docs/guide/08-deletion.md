@@ -399,7 +399,7 @@ Event headers deliberately keep only a few general fields (chapter 3), precisely
 
 The preview explains these one by one.
 
-**Backups.** saveslot does not encrypt content itself; deletion relies on physical erasure, not on destroying a key, and the disk encryption of the cloud service does not change this (chapter 10, section 5). Old data in backups can only disappear once the backup passes its retention period. The receipt gives the status and time of each: when the logical deletion happened, when the physical erasure happened, when the backup expires.
+**Backups.** saveslot does not encrypt content itself; deletion relies on physical erasure, not on destroying a key, and no encryption of storage would change this (chapter 10, section 5). Old data in backups can only disappear once the backup passes its retention period. The receipt gives the status and time of each: when the logical deletion happened, when the physical erasure happened, when the backup expires.
 
 **System-level backups on the local machine.** Old copies in backups such as Time Machine are not saveslot's business. Restoring from there amounts to going back to the data of that time.
 
