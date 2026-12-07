@@ -20,7 +20,7 @@ import type {
 // --- business time parameters (05-time «写状态：参数与默认»; the judge takes the same shapes) -------
 
 // The parameters themselves are time's: the request takes them, judge and apply read them.
-import type { FromParam, ToParam, ValidParam } from "../time/index.ts";
+import type { FromParam, ToParam, ValidParam } from "../time/params.ts";
 
 export type { FromParam, ToParam, ValidParam };
 

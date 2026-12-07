@@ -7,17 +7,21 @@ import { createHash } from "node:crypto";
 import { type ItemId, isId, type OpNumber } from "@fluxvita/saveslot-contract-core";
 import {
   EVIDENCE_SEGMENT_BYTES,
+  type EvidenceSegment,
   evidence,
+  get,
+  has,
   intOf,
   invalid,
+  isObj,
+  keysOf,
   notYet,
   Refused,
+  type RequestError,
   refuse,
   requestContent,
   tag,
-} from "./normalize.ts";
-import { get, has, isObj, keysOf } from "./own.ts";
-import type { EvidenceSegment, RequestError } from "./types.ts";
+} from "@fluxvita/saveslot-schema-core/request";
 
 /**
  * The decisions of this version: a conflict item's three, an awaiting item's two, a flagged item's

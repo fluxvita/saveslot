@@ -62,7 +62,7 @@ import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { versionOps } from "../store/version-ops.ts";
-import { valueOut } from "../time/zone.ts";
+import { valueOut } from "../time/index.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
 import {

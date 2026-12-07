@@ -252,6 +252,7 @@ slot 策略的结构里为"某类操作只接受用户会话的确认"留了位�
 - **判定只有一份实现**：`write`、`delete`、`schema` 需要的机械判定都调 `judge`，不各自实现。
 - **服务层只调 `ops`**，不直接碰下面的模块；外化面只调服务层。
 - 依赖检查做到**模块级**（如 dependency-cruiser 的分层规则），在 CI 里强制。
+- 几个模块里不读存储的部分放在 `schema-core` 包里（§11），由这些模块从那里导入：`values` 的运算，`time` 的时区换算，`schema` 的文档解析、编译规则的校验、基础表的编译与单位词表，`request` 的写入校验与值的规范化。不带内核的调用方可以由此按同一套规则校验；各模块的职责与依赖规则不变：`schema-core` 里每一部分按它所属模块的依赖规则导入别的部分，也只由依赖规则允许依赖那个模块的模块导入。
 - 表里的 `flags`、`maintenance`、`jobs`、`sync` 是设计上的模块，0.2.0 的内核源码里还没有它们各自的目录；表与依赖规则照设计保留，「第一版」一栏标明了各自的状态。
 
 ### 契约操作与内部操作
@@ -1035,7 +1036,8 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 | 包 | 内容 | 依赖 |
 |---|---|---|
 | `contract-core` | 数据的形状：值编码、证据、标记、意图、领域错误；事件格式的类型 | 无 |
-| `kernel` | §4 的全部模块与 `ops`；两个端口的接口；锚点存储的文件实现 | contract-core；存储只依赖 §8 的接口 |
+| `schema-core` | 读 schema 文档与校验写入的值，不带内核与存储：文档解析、编译规则的校验与基础表的编译（含派生表的文档由内核编译）、单位词表、写入请求的校验与值的规范化、十进制运算与单位换算、时区换算。内核从这里导入，不带内核的调用方用同一套规则 | contract-core |
+| `kernel` | §4 的全部模块与 `ops`；两个端口的接口；锚点存储的文件实现 | contract-core、schema-core；存储只依赖 §8 的接口 |
 | `store-pglite`、`store-postgres` | 两个后端 | kernel 的存储接口 |
 | `contract` | 对外契约：操作定义、外化面专用的字段与错误的类型 | contract-core |
 | `service` | §5 的全部组件，含控制面存储（文件、PostgreSQL 两个实现） | kernel、contract |
@@ -1050,10 +1052,10 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 | `reference`（私有，不发布） | 参考求值器（见下「测试矩阵」）：按定义写的删除重放与回掉，只作测试对照 | contract-core。不依赖 `kernel`；只有测试文件可以导入它 |
 | `test-backend`（私有，不发布） | 测试开库用的后端（见下「测试矩阵」）：默认是 PGlite，新建的存储从本次运行按建库参数造好的模板复制，测「新建」本身的用例照常真新建；一次运行指明时换成 PostgreSQL，测试仍按数据目录开库，每个目录对应一个 database，各测试文件不变 | kernel、store-pglite、store-postgres。只有测试文件可以导入它 |
 
-- **依赖方向**：`contract-core ← kernel ← service ← server ← daemon`；`kernel` 不依赖任何传输方式、不依赖 `service` 与 `contract`；适配器不能绕过 `service` 调内核。
+- **依赖方向**：`contract-core ← schema-core ← kernel ← service ← server ← daemon`；`kernel` 不依赖任何传输方式、不依赖 `service` 与 `contract`；适配器不能绕过 `service` 调内核。
   包级与模块级（§4）的依赖规则都写进 `pnpm check`，合并前必须通过（见下「CI 只调脚本」）。
 - **包的命名**：npm 组织 `@fluxvita`。对外安装的包是 `@fluxvita/saveslot`，即上表的入口包（`bin` 是 `saveslot`）；其余各包叫 `@fluxvita/saveslot-<包名>`（`@fluxvita/saveslot-kernel`、`@fluxvita/saveslot-contract-core`……）。仓库是 `fluxvita/saveslot`。
-- **发布**：入口包与它运行时依赖的各包（共 11 个：上表除 `connector-ts`、`connector-core`、`sdk`、`reference`、`test-backend` 之外的）都发到 npm，`npm install -g @fluxvita/saveslot` 把它们一起装上。它们是 Changesets 的一个 fixed 组，**同一个版本一起发**；互相依赖在仓库里写 `workspace:*`，发布时换成精确版本，不写范围。对外承诺的只有入口包：其余各包的 README 开头写明是内部包，接口不单独承诺稳定。各包只带 `dist`，不带测试夹具与构建缓存。发布前在本机临时 npm 源上从安装走到 `saveslot status`（`pnpm smoke:install`），通过才发。服务器模式的容器镜像（`deploy/Dockerfile`）随同一个版本发到 GitHub 的容器镜像仓库，`ghcr.io/fluxvita/saveslot:<版本>`，含 linux/amd64 与 linux/arm64；正式版另打 `latest`，预发布不打。
+- **发布**：入口包与它运行时依赖的各包（共 12 个：上表除 `connector-ts`、`connector-core`、`sdk`、`reference`、`test-backend` 之外的）都发到 npm，`npm install -g @fluxvita/saveslot` 把它们一起装上。它们是 Changesets 的一个 fixed 组，**同一个版本一起发**；互相依赖在仓库里写 `workspace:*`，发布时换成精确版本，不写范围。对外承诺的只有入口包：其余各包的 README 开头写明是内部包，接口不单独承诺稳定。各包只带 `dist`，不带测试夹具与构建缓存。发布前在本机临时 npm 源上从安装走到 `saveslot status`（`pnpm smoke:install`），通过才发。服务器模式的容器镜像（`deploy/Dockerfile`）随同一个版本发到 GitHub 的容器镜像仓库，`ghcr.io/fluxvita/saveslot:<版本>`，含 linux/amd64 与 linux/arm64；正式版另打 `latest`，预发布不打。
 - **工具链**：Node 24.22.1 及以上的 24 系，或 26.12.1 及以上（写进 `engines`；CI 日常检查固定在一个 24 系版本上，推到 `main` 或发布分支后与每晚另在 26 系上跑一遍）；TypeScript 严格模式，只发 ESM；pnpm workspace；测试用 Vitest，性质测试用 fast-check；格式化与 lint 用 Biome；模块依赖规则用 dependency-cruiser；构建是 `tsc -b`（项目引用）出类型与 JS，再由 `scripts/mark-bins.ts` 给可执行入口加上执行权限，不另做打包；版本与变更记录用 Changesets，1.0 之前用 0.x，事件格式版本独立于包版本。具体版本号在搭脚手架时取当时的稳定版并锁定，不写进规格。
 - **CI 只调脚本**：检查项写成根 `package.json` 里的脚本——类型检查、lint、单测、性质测试、依赖规则、文档链接检查、文档里 JSON 例子可解析、断言索引指到的测试都在（[`11-claims.md`](11-claims.md)）、代码注释里用 `«…»` 引用的规格标题都在它点名的那份规格文件里、被跟踪的文件里没有合并冲突留下的标记行——CI 配置只负责调用它们（汇总脚本叫 `check`，本地 `pnpm check` 跑的是同一组；CI 把同一组分成静态检查、单测、性质测试三个作业跑，各有各的超时，一段超时不连累另两段的结果），所以换 CI 平台不用重写检查逻辑。
 - **什么时候跑全套**：每个拉取请求上跑快检查（标题、签名、密钥、禁用词）和完整的 `pnpm check`（静态检查、单测、性质测试三段），改到导出加密相关文件时加互通测试，全部通过才能合并；作者推之前先在本地跑一遍 `pnpm check`。推到 `main` 或发布分支后再跑一遍，另加 Node 26 LTS 上的一组、PostgreSQL 上的测试与导出加密的互通测试；每晚在 `main` 上与手动触发时跑的也是这些。主分支变红时先修，暂停合并。

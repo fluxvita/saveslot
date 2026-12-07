@@ -6,6 +6,8 @@
 // A deletion's replay of one row, and which blocks are data blocks (09 §5), for the positions'
 // checks on a real log.
 export { matchPath } from "@fluxvita/saveslot-contract-core";
+// `keymatch@1`, for models that work out the keys written alike on their own.
+export { matchKey } from "@fluxvita/saveslot-schema-core";
 export { withConfirmations } from "./apply/confirmation.fixture.ts";
 // The kernel's index set of a base table, for checks of an upgrade and a switch on a store
 // (store-pglite format-6-upgrade.test).
@@ -61,8 +63,6 @@ export { Params } from "./read/select.ts";
 // `sql` in a transaction, for tests that wrap the transaction to see the statements it is given.
 export { type SqlInput, type SqlOutput, sqlInTx } from "./read/sql.ts";
 export { decodeColumns } from "./request/index.ts";
-// `keymatch@1`, for models that work out the keys written alike on their own.
-export { matchKey } from "./request/keymatch/index.ts";
 export * from "./store/anchor-conformance.fixture.ts";
 // An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test).
 export {

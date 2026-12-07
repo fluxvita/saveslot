@@ -17,8 +17,8 @@ import type {
   RawFieldValue,
 } from "@fluxvita/saveslot-contract-core";
 import { isDate, isId } from "@fluxvita/saveslot-contract-core";
-import { unitCandidates, unitOf } from "../schema/index.ts";
-import { localYear, zonedText } from "../time/index.ts";
+import { unitCandidates, unitOf } from "../schema/units.ts";
+import { localYear, zonedText } from "../time/zone.ts";
 import {
   canonical,
   compare,
@@ -31,7 +31,7 @@ import {
   type Rational,
   rationalOf,
   round,
-} from "../values/index.ts";
+} from "../values/decimal.ts";
 import { decimalText } from "./number.ts";
 import { get, has, isObj, keysOf } from "./own.ts";
 import { instantText, parseDateTime, validDate } from "./times.ts";

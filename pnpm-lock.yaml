@@ -290,6 +290,9 @@ importers:
       '@fluxvita/saveslot-contract-core':
         specifier: workspace:*
         version: link:../contract-core
+      '@fluxvita/saveslot-schema-core':
+        specifier: workspace:*
+        version: link:../schema-core
       libpg-query:
         specifier: 18.2.4
         version: 18.2.4
@@ -319,6 +322,19 @@ importers:
       '@fluxvita/saveslot-daemon':
         specifier: workspace:*
         version: link:../daemon
+
+  packages/schema-core:
+    dependencies:
+      '@fluxvita/saveslot-contract-core':
+        specifier: workspace:*
+        version: link:../contract-core
+    devDependencies:
+      '@fluxvita/saveslot-reference':
+        specifier: workspace:*
+        version: link:../reference
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
 
   packages/server:
     dependencies:

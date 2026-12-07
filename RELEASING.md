@@ -6,14 +6,14 @@ commands are the release workflow (`.github/workflows/release.yml`) and the scri
 ## What is published
 
 `npm install -g @fluxvita/saveslot` installs saveslot. That package and every package it needs at run
-time are published to npm under the `@fluxvita` scope: 11 packages, one [Changesets](https://github.com/changesets/changesets)
+time are published to npm under the `@fluxvita` scope: 12 packages, one [Changesets](https://github.com/changesets/changesets)
 fixed group (`.changeset/config.json`), always at the same version.
 
 | Package | Published | Why |
 | --- | --- | --- |
 | `@fluxvita/saveslot` | Yes | The entry: the `saveslot` command. The only package whose interface is promised. |
 | `cli`, `daemon` | Yes | The entry depends on them: the command line and the service. |
-| `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
+| `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `schema-core`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
 | `connector-ts` | No | The connector SDK; nothing the entry needs. Released on its own later. |
 | `reference`, `test-backend` | No | Test-only: the reference evaluator and the tests' storage backend. |
 
@@ -105,7 +105,7 @@ between them are `workspace:*` in the repository and the exact version when publ
    ```sh
    v=<version>
    for p in saveslot saveslot-cli saveslot-client saveslot-contract saveslot-contract-core \
-            saveslot-daemon saveslot-kernel saveslot-server saveslot-service \
+            saveslot-daemon saveslot-kernel saveslot-schema-core saveslot-server saveslot-service \
             saveslot-store-pglite saveslot-store-postgres; do
      npm dist-tag add "@fluxvita/$p@$v" next
    done

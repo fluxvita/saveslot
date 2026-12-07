@@ -17,7 +17,7 @@ import type { CompiledBaseField, CompiledUnit } from "@fluxvita/saveslot-contrac
 import { Hits, propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { unitCodes, unitOf } from "../schema/index.ts";
+import { unitCodes, unitOf } from "../schema/units.ts";
 import { jsonNumber } from "./number.ts";
 import { normalizeValue } from "./values.ts";
 

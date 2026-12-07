@@ -26,9 +26,9 @@ import {
   type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
+import { foldKey, type Match, matchKey } from "@fluxvita/saveslot-schema-core/request";
 import { mapsBetween, type SlotVersion, slotVersions, versionAt } from "../apply/shapes.ts";
 import type { NormalizedField } from "../request/index.ts";
-import { foldKey, type Match, matchKey } from "../request/keymatch/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { versionOps } from "../store/version-ops.ts";

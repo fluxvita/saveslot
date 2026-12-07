@@ -1,23 +1,22 @@
 // Values (02-architecture §4, L1 `values`): exact decimal arithmetic, conversion between units of a
-// dimension, rounding to a precision. Pure functions; no module below.
+// dimension, rounding to a precision. Pure functions; no module below. They are schema-core's,
+// which the request's checks share with callers outside the kernel.
 
 export {
   type Converted,
-  convertValue,
-  DECIMAL_INTEGER_DIGITS,
-  type NumberShape,
-} from "./convert-value.ts";
-export {
   canonical,
   compare,
+  convertValue,
+  DECIMAL_INTEGER_DIGITS,
   divide,
   exceedsScale,
   integerDigits,
   isInteger,
   multiply,
+  type NumberShape,
   type ParsedDecimal,
   parseDecimal,
   type Rational,
   rationalOf,
   round,
-} from "./decimal.ts";
+} from "@fluxvita/saveslot-schema-core/values";

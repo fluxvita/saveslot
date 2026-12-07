@@ -3,7 +3,7 @@
 // give back the same instant and zone.
 
 import { describe, expect, it } from "vitest";
-import { offsetAt, offsetToMinute, valueOut, zonedText } from "../time/index.ts";
+import { offsetAt, offsetToMinute, valueOut, zonedText } from "../time/zone.ts";
 import { parseDateTime } from "./times.ts";
 import { normalizeValue } from "./values.ts";
 

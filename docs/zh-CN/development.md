@@ -17,6 +17,7 @@
 | 包 | 里面有什么 |
 |---|---|
 | `contract-core` | 内核与契约共用的数据形状：值的编码、证据、标记、意图、领域错误、事件格式的类型 |
+| `schema-core` | 读 schema 文档、校验写入的值，不带内核和存储；内核从这里导入 |
 | `kernel` | 日志、apply、判定、写入、读取、删除与操作层；存储接口 |
 | `store-pglite` | PGlite 存储后端，本机模式用 |
 | `store-postgres` | PostgreSQL 存储后端，服务器模式用 |
