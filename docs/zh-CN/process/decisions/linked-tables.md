@@ -18,7 +18,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 ## 结论
 
 1. **加一种表：外部只读表（`kind: "linked"`）。** 它在 slot 的 schema 里有定义：字段、类型、单位、时间类型，以及指向哪条通道的哪张表（`link: {provider, target}`）。**定义进日志，行不进**：内核不存它的行，读的时候向**提供方**现取。
-2. **只读，包括结构。** 它没有写法，撤销、`undo` 都没有；它的定义只能整张加、整张删、改指向。
+2. **只读，包括结构。** 它没有写法，撤销、`undo` 都没有；它的定义只能整张加、整张删、改指向，以及改表的说明与别名。
 3. **读法不变。** `catalog`、`query`、`sql` 照常读它，`sql` 里能和同一个 slot 的表一起查；读时现算的派生表（`computed_at_read`）可以读它。
 4. **通道里的数据留多少、怎么删，内核不管。** 它归提供方与用户；内核只管这个取数口长什么样、谁能读、读出来怎么标。
 5. **通道的管理也在 saveslot 的接口里定义**（第 4 节）：列出通道和它们的表、给出加外部只读表要用的指向，实现交给提供方。用户只连一个 MCP。
@@ -30,6 +30,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 {
   "name": "sleep_sessions",
   "kind": "linked",
+  "description": "每晚的睡眠，来自手表",
   "link": { "provider": "channels", "target": "<提供方给的不透明字符串>" },
   "time": { "type": "event", "field": "start_at" },
   "fields": [ /* 与基础表同一套字段声明：名字、类型、单位、精度 */ ]
@@ -38,7 +39,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 
 - **`target` 对内核不透明。** 内核只原样存、原样交回提供方；它指向通道的哪张表、带哪些筛选，由提供方解释。
 - **字段由提供方给出。** 编译时内核向提供方解析 `target`（第 3 节「解析」），拿到字段、类型、单位与时间类型，写进编译结果。字段 ID 照常由内核分配。之后读取都按编译结果，重放不需要提供方。
-- **草稿里写什么**：`name`、`kind: "linked"`、`description`（必填，与别的表一样）、`aliases`（可选）、`link: {provider, target}`。`time` 与 `fields` 不写，由提供方解析后回填，和 `id` 一样。上面的例子是编译之后、`catalog` 里看到的样子。
+- **草稿里写什么**：`name`、`kind: "linked"`、`description`（必填，与别的表一样）、`aliases`（可选）、`link: {provider, target}`。`time` 与 `fields` 不写，由提供方解析后回填，和 `id` 一样；加表（`add_table`）的草稿里写了 `time` 或 `fields`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。上面的例子是编译之后、`catalog` 里看到的样子。
 - **原样再提交算没有改动**：把 `catalog` 给出的完整文档原样再提交，外部只读表上照 `catalog` 写的 `time`、`fields` 视为没改。
 - **字段归提供方**：字段的名字、类型、单位、说明、别名都由提供方给，草稿里不能改；提供方改了，改指向重新解析时跟上。**表的说明与别名可以改**（`change_description`、`change_aliases`，照现有规则自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
 - **别的改动整份草稿拒绝**：改它的 `fields`（含字段的说明与别名）或 `time`，或者给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。
@@ -47,7 +48,7 @@ Agent 要用这些数据：回答「我上周睡得怎么样」，拿它和自�
 - **算进每个 slot 的表数上限**（08-open-questions「接口的数值与细则」：每个 slot 至多 100 张表）。
 - **名字不叫 `external`**：schema 里已有来源键 `external_key` 和改动码 `add_external_key` / `change_external_key`，再用 `external` 分不清。
 
-## 2. 谁能加、删、改指向
+## 2. 谁能加、删、改指向、改说明
 
 | 改动 | 改动码 | 用户会话 | Slot 范围是「全部」的连接 | Slot 范围受限的连接 |
 |---|---|---|---|---|
